@@ -174,13 +174,23 @@ test("reconstructDocument separates prose from neural table grid, detects header
   assert.match(md, /EU-West \\\| IE/, "literal pipes inside cells must be escaped in GFM");
   assert.match(md, /Note: Local WASM cut egress by 34%\.$/);
 
-  // RFC 4180 CSV exporter (commas & quotes properly quoted)
+  // RFC 4180 CSV exporter (commas, quotes & formula-injection neutralization)
   const csv = formatCsv(doc);
   const csvLines = csv.split("\r\n");
   assert.equal(csvLines[0], "Region,Compute,Spend");
   assert.equal(csvLines[1], 'US-East (VA),148 nodes,"$68,400"');
   assert.equal(escapeCsvField('Hello, "World"'), '"Hello, ""World"""');
   assert.equal(escapeCsvField("Line1\nLine2"), '"Line1\nLine2"');
+  // Formula injection neutralized while preserving signed numeric cells
+  assert.equal(escapeCsvField("=SUM(A1:A5)"), "'=SUM(A1:A5)");
+  assert.equal(escapeCsvField("@cmd|'/C calc'"), "'@cmd|'/C calc'");
+  assert.equal(escapeCsvField("+cmd|calc"), "'+cmd|calc");
+  assert.equal(escapeCsvField("-cmd|calc"), "'-cmd|calc");
+  assert.equal(escapeCsvField("\tleading"), "'\tleading");
+  assert.equal(escapeCsvField("\rcr"), "\"'\rcr\"");
+  assert.equal(escapeCsvField("-12.50"), "-12.50");
+  assert.equal(escapeCsvField("+4.2%"), "+4.2%");
+  assert.equal(escapeCsvField("+ 24.1%"), "+ 24.1%");
 
   // Structured JSON exporter
   const parsed = JSON.parse(formatStructuredJson(doc));
@@ -283,6 +293,108 @@ test("detectTableCropRegion isolates a bordered sub-page table and returns null 
   assert.ok(crop, "must detect sub-page bordered table region");
   assert.ok(crop.y > 60 && crop.y <= 95, `crop.y (${crop.y}) must exclude header block`);
   assert.ok(crop.y + crop.height >= 220 && crop.y + crop.height < 258, "crop bottom must exclude footer block");
+
+  // Fully transparent PNG buffer (rgba = 0) composites over white -> null (never treated as black ink)
+  const transparent = new Uint8ClampedArray(W * H * 4);
+  assert.equal(detectTableCropRegion(transparent, W, H), null);
+  // Truncated / invalid dimensions fail closed cleanly
+  assert.equal(detectTableCropRegion(new Uint8ClampedArray(100), W, H), null);
+  assert.equal(detectTableCropRegion(rgba, NaN, H), null);
+});
+
+test("reconstructDocument re-indexes ocrLines.assignment.targetId when pruning empty phantom columns", () => {
+  const doc = reconstructDocument(
+    [
+      { text: "A", box: { x0: 50, y0: 60, x1: 110, y1: 82 }, recScore: 0.99 },
+      { text: "C", box: { x0: 360, y0: 60, x1: 420, y1: 82 }, recScore: 0.99 },
+      { text: "1", box: { x0: 50, y0: 110, x1: 110, y1: 132 }, recScore: 0.99 },
+      { text: "3", box: { x0: 360, y0: 110, x1: 420, y1: 132 }, recScore: 0.99 },
+    ],
+    [
+      { label: "table row", score: 0.98, box: { xmin: 40, ymin: 50, xmax: 450, ymax: 95 } },
+      { label: "table row", score: 0.98, box: { xmin: 40, ymin: 95, xmax: 450, ymax: 145 } },
+      { label: "table column", score: 0.98, box: { xmin: 40, ymin: 50, xmax: 160, ymax: 145 } },
+      { label: "table column", score: 0.92, box: { xmin: 160, ymin: 50, xmax: 300, ymax: 145 } }, // empty phantom
+      { label: "table column", score: 0.98, box: { xmin: 300, ymin: 50, xmax: 450, ymax: 145 } },
+    ],
+  );
+  assert.equal(doc.table.cols.length, 2);
+  assert.equal(doc.table.grid[0][1].id, "R1C2");
+  assert.equal(doc.table.grid[1][1].id, "R2C2");
+  assert.equal(doc.ocrLines[1].assignment.targetId, "R1C2");
+  assert.equal(doc.ocrLines[3].assignment.targetId, "R2C2");
+});
+
+test("OcrStageClient and TableStageClient serialize concurrent recognize() calls and close queued bitmaps on dispose()", async () => {
+  // 1. OcrStageClient serialization
+  const ocrWorkers = [];
+  const ocr = new OcrStageClient({
+    workerFactory: () => {
+      const w = createFakeWorker();
+      ocrWorkers.push(w);
+      return w;
+    },
+  });
+  const ocrLoad = ocr.load();
+  ocrWorkers[0].emit("message", { data: { type: "ready", device: "wasm", dictSize: 18383 } });
+  await ocrLoad;
+
+  const bmp1 = { id: 1, closed: false, close() { this.closed = true; } };
+  const bmp2 = { id: 2, closed: false, close() { this.closed = true; } };
+  const r1 = ocr.recognize(bmp1, { limit: 960 });
+  const r2 = ocr.recognize(bmp2, { limit: 960 });
+
+  // Only ONE { type: "run" } may be posted while the first is in-flight
+  const runsBefore = ocrWorkers[0].posted.filter((p) => p.msg.type === "run");
+  assert.equal(runsBefore.length, 1);
+  assert.equal(runsBefore[0].msg.bitmap, bmp1);
+
+  // Settle #1 -> #2 dispatches immediately afterwards
+  ocrWorkers[0].emit("message", { data: { type: "result", id: runsBefore[0].msg.id, lines: [], totalMs: 12 } });
+  const res1 = await r1;
+  assert.equal(res1.totalMs, 12);
+  const runsAfter = ocrWorkers[0].posted.filter((p) => p.msg.type === "run");
+  assert.equal(runsAfter.length, 2);
+  assert.equal(runsAfter[1].msg.bitmap, bmp2);
+
+  // Queue #3 while #2 is in-flight, then dispose() -> both #2 and #3 reject and bmp3 is closed
+  const bmp3 = { id: 3, closed: false, close() { this.closed = true; } };
+  const r3 = ocr.recognize(bmp3, { limit: 960 });
+  assert.equal(ocrWorkers[0].posted.filter((p) => p.msg.type === "run").length, 2);
+  const disp = ocr.dispose();
+  ocrWorkers[0].emit("message", { data: { type: "disposed" } });
+  await disp;
+  await assert.rejects(r2, /released from memory/);
+  await assert.rejects(r3, /released from memory/);
+  assert.equal(bmp3.closed, true, "queued bitmap must be closed when disposed before dispatch");
+
+  // 2. TableStageClient serialization
+  const tblWorkers = [];
+  const tbl = new TableStageClient({
+    workerFactory: () => {
+      const w = createFakeWorker();
+      tblWorkers.push(w);
+      return w;
+    },
+  });
+  const tblLoad = tbl.load();
+  tblWorkers[0].emit("message", { data: { type: "ready", device: "wasm", modelId: TABLE_MODEL_ID } });
+  await tblLoad;
+
+  const t1 = tbl.recognize("data:image/png;base64,MQ==", 0.25);
+  const t2 = tbl.recognize("data:image/png;base64,Mg==", 0.25);
+  const tRunsBefore = tblWorkers[0].posted.filter((p) => p.msg.type === "run");
+  assert.equal(tRunsBefore.length, 1);
+
+  tblWorkers[0].emit("message", { data: { type: "result", id: tRunsBefore[0].msg.id, parts: [], ms: 20 } });
+  const tres1 = await t1;
+  assert.equal(tres1.ms, 20);
+  const tRunsAfter = tblWorkers[0].posted.filter((p) => p.msg.type === "run");
+  assert.equal(tRunsAfter.length, 2);
+
+  tblWorkers[0].emit("message", { data: { type: "result", id: tRunsAfter[1].msg.id, parts: [], ms: 25 } });
+  const tres2 = await t2;
+  assert.equal(tres2.ms, 25);
 });
 
 test("OcrStageClient coalesces load(), handles error/messageerror with worker-identity guard, and rejects pending on dispose()", async () => {
@@ -409,12 +521,18 @@ test("showcases/doc-scanner/ enforces design tokens, exact data-lines, reused wo
   assert.match(html, /min-block-size:\s*44px/, "index.html must enforce >=44px tap targets");
   assert.match(html, /lib\/show-code\.js/, "index.html must wire lib/show-code.js");
 
-  // Zero raw hex anywhere in <style>
+  // Zero raw hex anywhere in <style> and no hardcoded aspect-ratio on .stage-canvas
   for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
     assert.doesNotMatch(
       m[1],
       /#[0-9a-fA-F]{3,8}\b/,
       "showcases/doc-scanner/index.html <style> must use design-system tokens only (zero raw hex)",
+    );
+    const canvasRule = m[1].match(/\.stage-canvas\s*\{[^}]*\}/)?.[0] || "";
+    assert.doesNotMatch(
+      canvasRule,
+      /aspect-ratio:/,
+      ".stage-canvas must not hardcode aspect-ratio so portrait/square uploads render without distortion",
     );
   }
 

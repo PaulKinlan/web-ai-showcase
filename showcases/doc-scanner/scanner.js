@@ -39,6 +39,8 @@ export class OcrStageClient {
     this._loading = false;
     this._loadWaiters = [];
     this._pending = new Map();
+    this._running = false;
+    this._runQueue = [];
     this._id = 0;
   }
 
@@ -75,6 +77,8 @@ export class OcrStageClient {
   }
 
   _rejectAll(err) {
+    this._running = false;
+
     const waiters = this._loadWaiters;
     this._loadWaiters = [];
     for (const w of waiters) w.reject(err);
@@ -82,6 +86,29 @@ export class OcrStageClient {
     const pending = [...this._pending.values()];
     this._pending.clear();
     for (const p of pending) p.reject(err);
+
+    const queued = this._runQueue;
+    this._runQueue = [];
+    for (const q of queued) {
+      q.bitmap?.close?.();
+      q.reject(err);
+    }
+  }
+
+  _drainRunQueue() {
+    while (!this._running && this._runQueue.length > 0) {
+      const next = this._runQueue.shift();
+      if (this.worker !== next.worker || !this.ready) {
+        next.bitmap?.close?.();
+        next.reject(new Error("PP-OCRv5 Mobile was released before this scan started."));
+        continue;
+      }
+      this._running = true;
+      const id = ++this._id;
+      this._pending.set(id, { resolve: next.resolve, reject: next.reject });
+      const transfer = next.bitmap ? [next.bitmap] : [];
+      next.worker.postMessage({ type: "run", id, bitmap: next.bitmap, opts: next.opts }, transfer);
+    }
   }
 
   _onMessage(msg) {
@@ -101,14 +128,18 @@ export class OcrStageClient {
       const p = this._pending.get(msg.id);
       if (p) {
         this._pending.delete(msg.id);
+        this._running = false;
         p.resolve(msg);
+        this._drainRunQueue();
       }
     } else if (msg.type === "error") {
       const err = new Error(msg.message || "PP-OCRv5 Mobile inference failed");
       if (msg.id != null && this._pending.has(msg.id)) {
         const p = this._pending.get(msg.id);
         this._pending.delete(msg.id);
+        this._running = false;
         p.reject(err);
+        this._drainRunQueue();
       } else {
         this._loading = false;
         this._rejectAll(err);
@@ -137,11 +168,10 @@ export class OcrStageClient {
       bitmap?.close?.();
       return Promise.reject(new Error("PP-OCRv5 Mobile is not initialised yet."));
     }
-    const id = ++this._id;
+    const worker = this.worker;
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      const transfer = bitmap ? [bitmap] : [];
-      this.worker.postMessage({ type: "run", id, bitmap, opts }, transfer);
+      this._runQueue.push({ worker, bitmap, opts, resolve, reject });
+      this._drainRunQueue();
     });
   }
 
@@ -182,6 +212,8 @@ export class TableStageClient {
     this._loading = false;
     this._loadWaiters = [];
     this._pending = new Map();
+    this._running = false;
+    this._runQueue = [];
     this._id = 0;
   }
 
@@ -218,6 +250,8 @@ export class TableStageClient {
   }
 
   _rejectAll(err) {
+    this._running = false;
+
     const waiters = this._loadWaiters;
     this._loadWaiters = [];
     for (const w of waiters) w.reject(err);
@@ -225,6 +259,24 @@ export class TableStageClient {
     const pending = [...this._pending.values()];
     this._pending.clear();
     for (const p of pending) p.reject(err);
+
+    const queued = this._runQueue;
+    this._runQueue = [];
+    for (const q of queued) q.reject(err);
+  }
+
+  _drainRunQueue() {
+    while (!this._running && this._runQueue.length > 0) {
+      const next = this._runQueue.shift();
+      if (this.worker !== next.worker || !this.ready) {
+        next.reject(new Error("Table Transformer Structure was released before this scan started."));
+        continue;
+      }
+      this._running = true;
+      const id = ++this._id;
+      this._pending.set(id, { resolve: next.resolve, reject: next.reject });
+      next.worker.postMessage({ type: "run", id, image: next.imageURL, threshold: next.threshold });
+    }
   }
 
   _onMessage(msg) {
@@ -244,14 +296,18 @@ export class TableStageClient {
       const p = this._pending.get(msg.id);
       if (p) {
         this._pending.delete(msg.id);
+        this._running = false;
         p.resolve(msg);
+        this._drainRunQueue();
       }
     } else if (msg.type === "error") {
       const err = new Error(msg.message || "Table Transformer inference failed");
       if (msg.id != null && this._pending.has(msg.id)) {
         const p = this._pending.get(msg.id);
         this._pending.delete(msg.id);
+        this._running = false;
         p.reject(err);
+        this._drainRunQueue();
       } else {
         this._loading = false;
         this._rejectAll(err);
@@ -279,10 +335,10 @@ export class TableStageClient {
     if (!this.worker || !this.ready) {
       return Promise.reject(new Error("Table Transformer Structure is not initialised yet."));
     }
-    const id = ++this._id;
+    const worker = this.worker;
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "run", id, image: imageURL, threshold });
+      this._runQueue.push({ worker, imageURL, threshold, resolve, reject });
+      this._drainRunQueue();
     });
   }
 
@@ -315,6 +371,8 @@ export class TableStageClient {
 
 // ── File Download & Clipboard Helpers ───────────────────────────────────────────────────────────
 
+const activeDownloadUrls = new Map();
+
 function downloadTextFile(filename, text, mime) {
   const blob = new Blob([text], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -324,7 +382,19 @@ function downloadTextFile(filename, text, mime) {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  const timerId = setTimeout(() => {
+    activeDownloadUrls.delete(url);
+    URL.revokeObjectURL(url);
+  }, 3000);
+  activeDownloadUrls.set(url, timerId);
+}
+
+function revokeAllDownloadUrls() {
+  for (const [url, timerId] of activeDownloadUrls) {
+    clearTimeout(timerId);
+    URL.revokeObjectURL(url);
+  }
+  activeDownloadUrls.clear();
 }
 
 async function copyToClipboard(text) {
@@ -427,9 +497,11 @@ export function initDocScanner({ createModelLoader }) {
 
   function syncControls() {
     const busy = anyBusy();
-    runFullBtn.disabled = !(ocrReady && tableReady) || busy;
-    runOcrBtn.disabled = !ocrReady || busy;
-    runTableBtn.disabled = !tableReady || busy;
+    const ocrUp = ocrReady && ocrClient.ready;
+    const tableUp = tableReady && tableClient.ready;
+    runFullBtn.disabled = !(ocrUp && tableUp) || busy;
+    runOcrBtn.disabled = !ocrUp || busy;
+    runTableBtn.disabled = !tableUp || busy;
 
     const hasMd = Boolean(lastMarkdown);
     const hasCsv = Boolean(lastCsv);
@@ -912,7 +984,7 @@ export function initDocScanner({ createModelLoader }) {
     }
 
     resetScanResults();
-    if (ocrReady && tableReady) {
+    if (ocrReady && ocrClient.ready && tableReady && tableClient.ready) {
       runFullScan();
     } else {
       setStatus(`Loaded "${spec.label}". Initialise both models above, then click Run Full Scan.`);
@@ -924,8 +996,17 @@ export function initDocScanner({ createModelLoader }) {
       setStatus("Please choose a valid PNG, JPEG, or WebP document image.", "err");
       return;
     }
+    const uploadDocSeq = docSeq;
     try {
       const bitmap = await createImageBitmap(file);
+      if (uploadDocSeq !== docSeq) {
+        bitmap?.close?.();
+        return;
+      }
+      if (!bitmap || bitmap.width <= 0 || bitmap.height <= 0) {
+        bitmap?.close?.();
+        throw new Error("Decoded image has empty dimensions.");
+      }
       const scale = Math.min(1, MAX_UPLOAD_SIDE / Math.max(bitmap.width, bitmap.height));
       const W = Math.max(32, Math.round(bitmap.width * scale));
       const H = Math.max(32, Math.round(bitmap.height * scale));
@@ -938,7 +1019,9 @@ export function initDocScanner({ createModelLoader }) {
 
       sourceCanvas.width = W;
       sourceCanvas.height = H;
-      sourceCtx.clearRect(0, 0, W, H);
+      // Composite transparent PNG uploads onto solid white so OCR & table-crop luma stay accurate
+      sourceCtx.fillStyle = "#ffffff";
+      sourceCtx.fillRect(0, 0, W, H);
       sourceCtx.drawImage(bitmap, 0, 0, W, H);
       bitmap.close?.();
 
@@ -955,20 +1038,22 @@ export function initDocScanner({ createModelLoader }) {
       }
 
       resetScanResults();
-      if (ocrReady && tableReady) {
+      if (ocrReady && ocrClient.ready && tableReady && tableClient.ready) {
         runFullScan();
       } else {
         setStatus(`Loaded "${file.name}" locally. Initialise both models above to scan.`);
       }
     } catch (err) {
-      setStatus(`Could not decode uploaded image: ${err?.message || err}`, "err");
+      if (uploadDocSeq === docSeq) {
+        setStatus(`Could not decode uploaded image: ${err?.message || err}`, "err");
+      }
     }
   }
 
   // ── Chained Two-Stage Inference Pipeline ──────────────────────────────────────────────────────
 
   async function runOcrOnly() {
-    if (!ocrReady || anyBusy()) return;
+    if (!ocrReady || !ocrClient.ready || anyBusy()) return;
     const seq = ++runSeq;
     const activeDocSeq = docSeq;
     ocrBusy = true;
@@ -1000,8 +1085,12 @@ export function initDocScanner({ createModelLoader }) {
         "ok",
       );
     } catch (err) {
+      ocrReady = ocrReady && ocrClient.ready;
       if (seq === runSeq && activeDocSeq === docSeq) {
-        setStatus(`Stage 1 OCR failed: ${err?.message || err}`, "err");
+        const recovery = !ocrClient.ready
+          ? " Worker terminated — click Release from memory and reload Stage 1 above."
+          : "";
+        setStatus(`Stage 1 OCR failed: ${err?.message || err}.${recovery}`, "err");
       }
     } finally {
       if (seq === runSeq) {
@@ -1064,7 +1153,7 @@ export function initDocScanner({ createModelLoader }) {
   }
 
   async function runTableOnly() {
-    if (!tableReady || anyBusy()) return;
+    if (!tableReady || !tableClient.ready || anyBusy()) return;
     const seq = ++runSeq;
     const activeDocSeq = docSeq;
     tableBusy = true;
@@ -1086,8 +1175,12 @@ export function initDocScanner({ createModelLoader }) {
         "ok",
       );
     } catch (err) {
+      tableReady = tableReady && tableClient.ready;
       if (seq === runSeq && activeDocSeq === docSeq) {
-        setStatus(`Stage 2 Table Grid failed: ${err?.message || err}`, "err");
+        const recovery = !tableClient.ready
+          ? " Worker terminated — click Release from memory and reload Stage 2 above."
+          : "";
+        setStatus(`Stage 2 Table Grid failed: ${err?.message || err}.${recovery}`, "err");
       }
     } finally {
       if (seq === runSeq) {
@@ -1100,7 +1193,7 @@ export function initDocScanner({ createModelLoader }) {
   }
 
   async function runFullScan() {
-    if (!ocrReady || !tableReady || anyBusy()) return;
+    if (!ocrReady || !ocrClient.ready || !tableReady || !tableClient.ready || anyBusy()) return;
     const seq = ++runSeq;
     const activeDocSeq = docSeq;
     ocrBusy = true;
@@ -1126,6 +1219,18 @@ export function initDocScanner({ createModelLoader }) {
 
       lastOcrRes = ocrRes;
       ocrBusy = false;
+
+      // If Stage 2 was released during Stage 1, preserve and render the completed OCR output cleanly.
+      if (!tableReady || !tableClient.ready) {
+        stopScanAnimation();
+        rebuildDocument();
+        setStatus(
+          `Stage 1 OCR complete (${ocrRes.lines.length} boxes in ${ocrRes.totalMs} ms); Stage 2 Table Transformer was released before grid parsing.`,
+          "ok",
+        );
+        return;
+      }
+
       tableBusy = true;
       syncControls();
       startScanAnimation("Stage 2/2 · Table Transformer parsing grid…");
@@ -1150,8 +1255,14 @@ export function initDocScanner({ createModelLoader }) {
         "ok",
       );
     } catch (err) {
+      ocrReady = ocrReady && ocrClient.ready;
+      tableReady = tableReady && tableClient.ready;
       if (seq === runSeq && activeDocSeq === docSeq) {
-        setStatus(`Local document scan failed: ${err?.message || err}`, "err");
+        const crashed = !ocrClient.ready || !tableClient.ready;
+        const recovery = crashed
+          ? " A worker terminated unexpectedly — use Release from memory and reload above."
+          : "";
+        setStatus(`Local document scan failed: ${err?.message || err}.${recovery}`, "err");
       }
     } finally {
       if (seq === runSeq) {
@@ -1180,22 +1291,28 @@ export function initDocScanner({ createModelLoader }) {
     onReady: () => {
       ocrReady = true;
       syncControls();
-      if (tableReady && !anyBusy()) {
+      if (tableReady && tableClient.ready && !anyBusy()) {
         runFullScan();
-      } else {
+      } else if (!anyBusy()) {
         setStatus("Stage 1 (PP-OCRv5 Mobile) ready. Initialise Stage 2 (Table Transformer) for full scan, or run OCR Only.");
       }
     },
     onDispose: () => {
       ocrReady = false;
-      runSeq++;
-      ocrBusy = false;
-      stopScanAnimation();
-      drawStage();
+      if (ocrBusy) {
+        runSeq++;
+        ocrBusy = false;
+        stopScanAnimation();
+        drawStage();
+      }
       syncControls();
-      setStatus("Stage 1 (PP-OCRv5 Mobile) released from memory. Reload above to run OCR again.");
+      if (!anyBusy()) {
+        setStatus("Stage 1 (PP-OCRv5 Mobile) released from memory. Reload above to run OCR again.");
+      }
     },
     onError: (err) => {
+      ocrReady = false;
+      syncControls();
       setStatus(`Stage 1 (PP-OCRv5 Mobile) failed to load: ${err?.message || err}`, "err");
     },
   });
@@ -1214,22 +1331,28 @@ export function initDocScanner({ createModelLoader }) {
     onReady: () => {
       tableReady = true;
       syncControls();
-      if (ocrReady && !anyBusy()) {
+      if (ocrReady && ocrClient.ready && !anyBusy()) {
         runFullScan();
-      } else {
+      } else if (!anyBusy()) {
         setStatus("Stage 2 (Table Transformer Structure) ready. Initialise Stage 1 (PP-OCRv5 Mobile) for full scan, or run Table Grid.");
       }
     },
     onDispose: () => {
       tableReady = false;
-      runSeq++;
-      tableBusy = false;
-      stopScanAnimation();
-      drawStage();
+      if (tableBusy) {
+        runSeq++;
+        tableBusy = false;
+        stopScanAnimation();
+        drawStage();
+      }
       syncControls();
-      setStatus("Stage 2 (Table Transformer Structure) released from memory. Reload above to parse table structure again.");
+      if (!anyBusy()) {
+        setStatus("Stage 2 (Table Transformer Structure) released from memory. Reload above to parse table structure again.");
+      }
     },
     onError: (err) => {
+      tableReady = false;
+      syncControls();
       setStatus(`Stage 2 (Table Transformer Structure) failed to load: ${err?.message || err}`, "err");
     },
   });
@@ -1392,10 +1515,13 @@ export function initDocScanner({ createModelLoader }) {
     setStatus(`Downloaded ${currentDocKey}.json locally.`, "ok");
   });
 
-  // Clean worker release on navigation/pagehide
+  // Clean worker & ObjectURL release on navigation/pagehide
   window.addEventListener("pagehide", () => {
     runSeq++;
+    ocrBusy = false;
+    tableBusy = false;
     stopScanAnimation();
+    revokeAllDownloadUrls();
     ocrClient.dispose();
     tableClient.dispose();
   });

@@ -341,7 +341,16 @@ export function renderDocumentPreset(ctx, presetId = "cloud-report", W = PRESET_
  * already a cropped table or has no distinct ruled sub-page region.
  */
 export function detectTableCropRegion(rgba, width, height) {
-  if (!rgba || width < 120 || height < 120) return null;
+  if (
+    !rgba ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width < 120 ||
+    height < 120 ||
+    rgba.length < width * height * 4
+  ) {
+    return null;
+  }
 
   const topSkip = Math.min(20, Math.round(height * 0.03));
   const botSkip = Math.max(topSkip + 1, height - Math.min(12, Math.round(height * 0.02)));
@@ -360,7 +369,12 @@ export function detectTableCropRegion(rgba, width, height) {
 
     for (let x = 0; x < width; x++) {
       const p = base + x * 4;
-      const luma = (rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29) >> 8;
+      // Alpha-composite transparent pixels over solid white so transparent PNGs never read as dark ink
+      const a = rgba[p + 3];
+      const r = a === 255 ? rgba[p] : ((rgba[p] * a + 255 * (255 - a)) / 255) | 0;
+      const g = a === 255 ? rgba[p + 1] : ((rgba[p + 1] * a + 255 * (255 - a)) / 255) | 0;
+      const b = a === 255 ? rgba[p + 2] : ((rgba[p + 2] * a + 255 * (255 - a)) / 255) | 0;
+      const luma = (r * 77 + g * 150 + b * 29) >> 8;
       if (luma < 246) {
         inkCount++;
         if (x < xmin) xmin = x;
@@ -758,7 +772,7 @@ export function reconstructDocument(
     const tableBox = primary
       ? {
           xmin: Math.min(primary.xmin, minColX),
-          ymin: Math.max(primary.ymin, minRowY - 4),
+          ymin: Math.min(Math.max(primary.ymin, minRowY - 4), minRowY),
           xmax: Math.max(primary.xmax, maxColX),
           ymax: Math.max(primary.ymax, maxRowY),
         }
@@ -920,7 +934,13 @@ export function reconstructDocument(
         finalCells = [];
         finalGrid = grid.map((row, r) =>
           keepColIndices.map((ci, newC) => {
-            const cell = { ...row[ci], col: newC, id: `R${r + 1}C${newC + 1}` };
+            const id = `R${r + 1}C${newC + 1}`;
+            const cell = { ...row[ci], col: newC, id };
+            for (const idx of cell.ocrIndices) {
+              if (lines[idx]?.assignment?.kind === "cell") {
+                lines[idx].assignment = { kind: "cell", targetId: id };
+              }
+            }
             finalCells.push(cell);
             return cell;
           }),
@@ -1051,7 +1071,11 @@ export function formatMarkdown(doc) {
 }
 
 export function escapeCsvField(value) {
-  const s = String(value ?? "");
+  let s = String(value ?? "");
+  // Neutralize spreadsheet formula injection while preserving signed numbers (-12.50, +4.2%)
+  if (/^[=@\t\r]|^[+-](?!\s*\d)/.test(s)) {
+    s = `'${s}`;
+  }
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
