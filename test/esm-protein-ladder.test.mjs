@@ -187,6 +187,14 @@ test("buildDmsMatrix, formatDmsCsv, formatDmsJson, and pickEvolutionCandidate wo
   assert.equal(matrix.rows[0].cells.length, 20);
   assert.equal(matrix.summary.variantCount, 4 * 19);
 
+  // Strictly conserved window (every non-WT substitution has negative LLR): maxLlr must stay < 0, not clamp to 0
+  const conservedMatrix = buildDmsMatrix("VH", [
+    { pos: 0, wt: "V", ...makeProbs("V") },
+    { pos: 1, wt: "H", ...makeProbs("H") },
+  ]);
+  assert.ok(conservedMatrix.summary.maxLlr < 0, `expected negative maxLlr, got ${conservedMatrix.summary.maxLlr}`);
+  assert.ok(conservedMatrix.summary.minLlr <= conservedMatrix.summary.maxLlr);
+
   const csv = formatDmsCsv(matrix);
   const csvLines = csv.trim().split("\n");
   assert.equal(csvLines[0], "position,wild_type,mutant,variant,prob_mut,prob_wt,llr,entropy_bits,effect_tier");
@@ -304,29 +312,72 @@ test("EsmEngine and Esm35mEngine coalesce load(), guard worker identity on error
     await assert.rejects(reload3, /User cleared cache/);
     await assert.rejects(eng8.predict("VHLT", 0), /not loaded/i);
 
-    // 5) Esm35mEngine Stage 2 lifecycle & wire protocol
+    // 5) Worker { type: "error" } during load() terminates worker & allows clean Retry respawn (8M + 35M)
+    const eng8ErrLoad = new EsmEngine();
+    const failLoad8 = eng8ErrLoad.load();
+    const w8Fail = instances.at(-1);
+    w8Fail.emit("message", { data: { type: "error", message: "Network offline during 8M fetch" } });
+    await assert.rejects(failLoad8, /Network offline during 8M fetch/);
+    assert.equal(w8Fail.terminated, 1, "8M worker terminated on load error message");
+    assert.equal(eng8ErrLoad.worker, null);
+    assert.equal(eng8ErrLoad.ready, false);
+    const retry8AfterErr = eng8ErrLoad.load();
+    const w8Retry = instances.at(-1);
+    assert.notEqual(w8Retry, w8Fail, "8M Retry after load error spawns fresh worker");
+    w8Retry.emit("message", { data: { type: "ready", device: "wasm" } });
+    assert.equal(await retry8AfterErr, "wasm");
+
+    // 6) Esm35mEngine Stage 2 load error -> terminate -> Retry respawn + serialized concurrent scan() queue
     const eng35 = new Esm35mEngine();
+    const failLoad35 = eng35.load();
+    const w35Fail = instances.at(-1);
+    w35Fail.emit("message", { data: { type: "error", message: "35M weight fetch failed" } });
+    await assert.rejects(failLoad35, /35M weight fetch failed/);
+    assert.equal(w35Fail.terminated, 1, "35M worker terminated on load error message");
+    assert.equal(eng35.worker, null);
+    assert.equal(eng35.ready, false);
+
     const p35a = eng35.load();
     const p35b = eng35.load();
     const w35 = instances.at(-1);
+    assert.notEqual(w35, w35Fail, "35M Retry spawns a fresh worker");
     assert.equal(w35.posted.filter((m) => m.type === "load").length, 1);
     w35.emit("message", { data: { type: "ready", device: "wasm" } });
     assert.deepEqual(await Promise.all([p35a, p35b]), ["wasm", "wasm"]);
 
-    const res35P = eng35.scan("VHLTPEE", 5);
-    const scanMsg = w35.posted.find((m) => m.type === "scan");
-    assert.equal(scanMsg.seq, "VHLTPEE");
-    assert.equal(scanMsg.pos, 5);
-    w35.emit("message", {
-      data: { type: "result", id: scanMsg.id, pos: 5, wtAA: "E", probs: { E: 0.7 }, ms: 42, device: "wasm" },
-    });
-    const res35 = await res35P;
-    assert.equal(res35.wtAA, "E");
-    assert.equal(res35.ms, 42);
+    // Non-integer position rejected cleanly
+    await assert.rejects(eng35.scan("VHLTPEE", 1.5), /Invalid sequence or residue position/);
+    await assert.rejects(eng35.scan("VHLTPEE", Number.NaN), /Invalid sequence or residue position/);
 
-    const pending35 = eng35.scan("VHLTPEE", 2);
+    // Concurrent scan() calls MUST serialize: only 1 scan message posted until first result resolves
+    const scanA = eng35.scan("VHLTPEE", 5);
+    const scanB = eng35.scan("VHLTPEE", 2);
+    const scansPosted1 = w35.posted.filter((m) => m.type === "scan");
+    assert.equal(scansPosted1.length, 1, "only one 35M scan posted while in-flight");
+    assert.equal(scansPosted1[0].pos, 5);
+
+    w35.emit("message", {
+      data: { type: "result", id: scansPosted1[0].id, pos: 5, wtAA: "E", probs: { E: 0.7 }, ms: 42, device: "wasm" },
+    });
+    const resA = await scanA;
+    assert.equal(resA.wtAA, "E");
+    assert.equal(resA.ms, 42);
+
+    const scansPosted2 = w35.posted.filter((m) => m.type === "scan");
+    assert.equal(scansPosted2.length, 2, "second queued 35M scan dispatches after first completes");
+    assert.equal(scansPosted2[1].pos, 2);
+    w35.emit("message", {
+      data: { type: "result", id: scansPosted2[1].id, pos: 2, wtAA: "L", probs: { L: 0.6 }, ms: 38, device: "wasm" },
+    });
+    const resB = await scanB;
+    assert.equal(resB.wtAA, "L");
+
+    // Dispose/messageerror rejects BOTH in-flight AND queued 35M scans cleanly
+    const pendingInFlight = eng35.scan("VHLTPEE", 1);
+    const pendingQueued = eng35.scan("VHLTPEE", 3);
     w35.emit("messageerror", {});
-    await assert.rejects(pending35, /deserialization/i);
+    await assert.rejects(pendingInFlight, /deserialization/i);
+    await assert.rejects(pendingQueued, /deserialization/i);
     assert.equal(w35.terminated, 1);
     assert.equal(eng35.worker, null);
   } finally {
@@ -379,13 +430,26 @@ test("all 5 esm-protein routes satisfy design tokens, safe DOM, ladder-nav, >=44
   assert.doesNotMatch(esmJs, /\.innerHTML\s*=/, "esm.js must never assign .innerHTML");
   assert.doesNotMatch(esmJs, /#[0-9a-fA-F]{3,8}\b/, "esm.js ESM_CSS must use design tokens only");
 
-  // worker.js always posts ready on "load" even when already loaded
+  // worker.js always posts ready on "load" and serializes inference via inferChain + activeJobId
   const workerJs = fs.readFileSync(path.join(ROOT, "models/esm-protein/worker.js"), "utf8");
   assert.match(
     workerJs,
-    /if\s*\(type\s*===\s*"load"\)\s*\{\s*await\s+ensureLoaded\(\);\s*post\(\{\s*type:\s*"ready"/,
+    /if\s*\(type\s*===\s*"load"\)\s*\{\s*try\s*\{\s*await\s+ensureLoaded\(\);\s*post\(\{\s*type:\s*"ready"/,
     "worker.js must always emit ready on load",
   );
+  assert.match(workerJs, /let inferChain = Promise\.resolve\(\);/);
+  assert.match(workerJs, /const jobId = \+\+activeJobId;/);
+  assert.match(workerJs, /if\s*\(jobId\s*!==\s*activeJobId\)/);
+
+  // Practical clears stale outputs on preset switch / custom apply; Wild guards busy & converged
+  const practicalHtml = fs.readFileSync(path.join(ROOT, "models/esm-protein/practical/index.html"), "utf8");
+  assert.match(practicalHtml, /function clearScanOutputs\(\)/);
+  assert.equal((practicalHtml.match(/clearScanOutputs\(\);/g) || []).length, 2);
+
+  const wildHtml = fs.readFileSync(path.join(ROOT, "models/esm-protein/wild/index.html"), "utf8");
+  assert.match(wildHtml, /if\s*\(!ready\s*\|\|\s*busy\s*\|\|\s*!engine/);
+  assert.match(wildHtml, /let converged = false;/);
+  assert.match(wildHtml, /const candidateSeq = pick\.newSeq;/);
 
   // Overview preserves original identity & IDs
   const overviewHtml = fs.readFileSync(path.join(ROOT, "models/esm-protein/index.html"), "utf8");

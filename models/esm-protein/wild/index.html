@@ -790,7 +790,7 @@
       }
 
       async function runEvolution(maxRounds) {
-        if (!ready || !engine || workingSeq.length < 4) return;
+        if (!ready || busy || !engine || workingSeq.length < 4) return;
         const snapStrategy = $("strategy-select").value;
         const snapTemp = Number($("temp-slider").value) || 0.8;
         const snapLocked = new Set(lockedPositions);
@@ -825,6 +825,7 @@
           }
 
           let applied = 0;
+          let converged = false;
           for (let step = 0; step < maxRounds; step++) {
             if (mySeq !== runSeq || stopRequested) break;
             const nextRoundNum = history[history.length - 1].round + 1;
@@ -841,21 +842,25 @@
               lockedPositions: snapLocked,
             });
             if (!pick.mutated) {
+              converged = true;
               setStatus(
                 `Converged at round ${nextRoundNum - 1}: no unlocked site offers further ESM-2 likelihood gain.`,
               );
               break;
             }
 
-            workingSeq = pick.newSeq;
-            applied++;
+            const candidateSeq = pick.newSeq;
             setStatus(
-              `Round ${nextRoundNum}: applied ${pick.mutationLabel} (site ΔLLR +${pick.llrGain.toFixed(2)}) — rescoring peptide…`,
+              `Round ${nextRoundNum}: evaluating ${pick.mutationLabel} (site ΔLLR +${pick.llrGain.toFixed(2)})…`,
             );
 
-            // Re-scan evolved sequence to measure its exact post-edit pseudo-log-likelihood
-            currentScan = await engine.scanMatrix(workingSeq, 0, workingSeq.length);
+            // Re-scan candidate sequence BEFORE mutating workingSeq so a mid-round abort/error
+            // never leaves workingSeq out of sync with history.
+            const nextScan = await engine.scanMatrix(candidateSeq, 0, candidateSeq.length);
             if (mySeq !== runSeq) return;
+            currentScan = nextScan;
+            workingSeq = candidateSeq;
+            applied++;
             totalElapsedMs += currentScan.ms;
             const postPll = computePseudoLogLikelihood(workingSeq, currentScan.rows);
 
@@ -875,7 +880,7 @@
             drawTrajectory();
           }
 
-          if (mySeq !== runSeq) return;
+          if (mySeq !== runSeq || converged) return;
           const first = history[0];
           const last = history[history.length - 1];
           const delta = last.meanPll - first.meanPll;

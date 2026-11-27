@@ -80,10 +80,8 @@ export class EsmEngine {
         const req = this._pending.get(msg.id);
         this._pending.delete(msg.id);
         req.reject(err);
-      } else {
-        const waiters = this._loadWaiters;
-        this._loadWaiters = [];
-        for (const waiter of waiters) waiter.reject(err);
+      } else if (!this.ready || this._loadWaiters.length > 0) {
+        this._terminateAndReject(err);
       }
     }
   }
@@ -104,6 +102,10 @@ export class EsmEngine {
   predict(seq, pos, topK = 6, { insertMask = false } = {}) {
     if (!this.worker || !this.ready) {
       return Promise.reject(new Error("ESM-2 8M model is not loaded"));
+    }
+    const maxPos = insertMask ? seq?.length : (seq?.length ?? 0) - 1;
+    if (!seq || !Number.isInteger(pos) || pos < 0 || pos > maxPos) {
+      return Promise.reject(new Error("Invalid sequence or residue position"));
     }
     const id = ++this._id;
     return new Promise((resolve, reject) => {
@@ -144,7 +146,8 @@ export class EsmEngine {
 
 /**
  * Lifecycle-safe client for Stage 2 (`models/protein-mutation-oracle/worker.js`, Xenova/esm2_t12_35M_UR50D).
- * Reuses the existing 35M ESM-2 worker with zero weight duplication and exact wire-protocol fidelity.
+ * Reuses the existing 35M ESM-2 worker with zero weight duplication, strict client-side scan
+ * serialization (so ONNX Session.run never overlaps), and clean worker respawn on error/Retry.
  */
 export class Esm35mEngine {
   constructor({ workerUrl = WORKER_35M_URL } = {}) {
@@ -153,6 +156,8 @@ export class Esm35mEngine {
     this.ready = false;
     this._loadWaiters = [];
     this._pending = new Map();
+    this._scanQueue = [];
+    this._scanInFlight = false;
     this._id = 0;
     this.onProgress = null;
     this.device = "wasm";
@@ -181,6 +186,7 @@ export class Esm35mEngine {
     const w = this.worker;
     this.worker = null;
     this.ready = false;
+    this._scanInFlight = false;
     try {
       w?.terminate();
     } catch { /* ignore */ }
@@ -190,6 +196,18 @@ export class Esm35mEngine {
     const pending = [...this._pending.values()];
     this._pending.clear();
     for (const req of pending) req.reject(err);
+    const queued = this._scanQueue;
+    this._scanQueue = [];
+    for (const item of queued) item.reject(err);
+  }
+
+  _drainScanQueue() {
+    if (this._scanInFlight || !this._scanQueue.length || !this.worker || !this.ready) return;
+    const next = this._scanQueue.shift();
+    this._scanInFlight = true;
+    const id = ++this._id;
+    this._pending.set(id, { resolve: next.resolve, reject: next.reject });
+    this.worker.postMessage({ type: "scan", id, seq: next.seq, pos: next.pos });
   }
 
   _onMessage(msg) {
@@ -202,22 +220,25 @@ export class Esm35mEngine {
       const waiters = this._loadWaiters;
       this._loadWaiters = [];
       for (const waiter of waiters) waiter.resolve(this.device);
+      this._drainScanQueue();
     } else if (msg.type === "result") {
       const req = this._pending.get(msg.id);
       if (req) {
         this._pending.delete(msg.id);
+        this._scanInFlight = false;
         req.resolve(msg);
+        this._drainScanQueue();
       }
     } else if (msg.type === "error") {
       const err = new Error(msg.message || "ESM-2 35M worker error");
       if (msg.id != null && this._pending.has(msg.id)) {
         const req = this._pending.get(msg.id);
         this._pending.delete(msg.id);
+        this._scanInFlight = false;
         req.reject(err);
-      } else {
-        const waiters = this._loadWaiters;
-        this._loadWaiters = [];
-        for (const waiter of waiters) waiter.reject(err);
+        this._drainScanQueue();
+      } else if (!this.ready || this._loadWaiters.length > 0) {
+        this._terminateAndReject(err);
       }
     }
   }
@@ -239,17 +260,16 @@ export class Esm35mEngine {
     if (!this.worker || !this.ready) {
       return Promise.reject(new Error("ESM-2 35M model is not loaded"));
     }
-    if (!seq || pos < 0 || pos >= seq.length) {
+    if (!seq || !Number.isInteger(pos) || pos < 0 || pos >= seq.length) {
       return Promise.reject(new Error("Invalid sequence or residue position"));
     }
-    const id = ++this._id;
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "scan", id, seq, pos });
+      this._scanQueue.push({ seq, pos, resolve, reject });
+      this._drainScanQueue();
     });
   }
 
-  /** Terminate the Stage 2 worker and immediately reject all in-flight promises cleanly. */
+  /** Terminate the Stage 2 worker and immediately reject all in-flight and queued promises cleanly. */
   dispose(reason = "ESM-2 35M engine disposed") {
     this._terminateAndReject(new Error(reason));
   }

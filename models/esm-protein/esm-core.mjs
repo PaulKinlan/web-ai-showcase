@@ -436,8 +436,8 @@ export function computeSequenceProfile(rawSeq) {
  * Each input row is `{ pos, wt, probs, logProbs? }`.
  */
 export function buildDmsMatrix(sequence, rows, aaOrder = AMINO_BY_GROUP) {
-  let minLlr = 0;
-  let maxLlr = 0;
+  let minLlr = Infinity;
+  let maxLlr = -Infinity;
   let sumLlr = 0;
   let variantCount = 0;
   let mostDamaging = null;
@@ -524,8 +524,8 @@ export function buildDmsMatrix(sequence, rows, aaOrder = AMINO_BY_GROUP) {
     rows: builtRows,
     summary: {
       variantCount,
-      minLlr,
-      maxLlr,
+      minLlr: Number.isFinite(minLlr) ? minLlr : 0,
+      maxLlr: Number.isFinite(maxLlr) ? maxLlr : 0,
       meanLlr: variantCount > 0 ? sumLlr / variantCount : 0,
       mostDamaging,
       mostConserved,

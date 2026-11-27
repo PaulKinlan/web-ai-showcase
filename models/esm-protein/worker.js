@@ -23,6 +23,8 @@ let model = null;
 let maskId = null;
 let aaIds = null;
 let loadPromise = null;
+let inferChain = Promise.resolve();
+let activeJobId = 0;
 
 function post(msg) {
   self.postMessage(msg);
@@ -122,11 +124,16 @@ async function predict(id, seq, pos, topK, insertMask = false) {
 }
 
 // Conservation scan: mask each position in turn → probability the model assigns to the TRUE residue.
-async function scan(id, seq) {
+// Aborts cleanly between residues if superseded by a newer inference request.
+async function scan(id, seq, jobId) {
   await ensureLoaded();
   const t0 = performance.now();
   const conf = new Array(seq.length);
   for (let i = 0; i < seq.length; i++) {
+    if (jobId !== activeJobId) {
+      post({ type: "error", id, message: "Scan superseded by newer request", superseded: true });
+      return;
+    }
     const { probs } = await maskedLogits(seq, i);
     conf[i] = probs[seq[i]] || 0;
     if (i % 4 === 0 || i === seq.length - 1) {
@@ -137,7 +144,8 @@ async function scan(id, seq) {
 }
 
 // Windowed DMS / full-distribution scan: mask each position in [start, end) → full 20-AA rows.
-async function scanMatrix(id, seq, start = 0, end = seq.length) {
+// Aborts cleanly between residues if superseded by a newer inference request.
+async function scanMatrix(id, seq, start = 0, end = seq.length, jobId) {
   await ensureLoaded();
   const t0 = performance.now();
   const s = Math.max(0, Math.min(seq.length, Math.floor(start)));
@@ -145,6 +153,10 @@ async function scanMatrix(id, seq, start = 0, end = seq.length) {
   const total = e - s;
   const rows = [];
   for (let i = s; i < e; i++) {
+    if (jobId !== activeJobId) {
+      post({ type: "error", id, message: "DMS scan superseded by newer request", superseded: true });
+      return;
+    }
     const { probs, logProbs } = await maskedLogits(seq, i);
     rows.push({ pos: i, wt: seq[i], probs, logProbs });
     post({ type: "scanProgress", id, done: i - s + 1, total, pos: i });
@@ -160,20 +172,40 @@ async function scanMatrix(id, seq, start = 0, end = seq.length) {
   });
 }
 
+function enqueueInference(id, fn) {
+  const run = async () => {
+    try {
+      await fn();
+    } catch (err) {
+      post({ type: "error", id, message: String(err?.message ?? err) });
+    }
+  };
+  inferChain = inferChain.then(run, run);
+}
+
 self.addEventListener("message", async (e) => {
-  const { type } = e.data || {};
-  try {
-    if (type === "load") {
+  const data = e.data || {};
+  const { type } = data;
+  if (type === "load") {
+    try {
       await ensureLoaded();
       post({ type: "ready", device: "wasm" });
-    } else if (type === "predict") {
-      await predict(e.data.id, e.data.seq, e.data.pos, e.data.topK, Boolean(e.data.insertMask));
-    } else if (type === "scan") {
-      await scan(e.data.id, e.data.seq);
-    } else if (type === "scanMatrix") {
-      await scanMatrix(e.data.id, e.data.seq, e.data.start, e.data.end);
+    } catch (err) {
+      post({ type: "error", id: data.id, message: String(err?.message ?? err) });
     }
-  } catch (err) {
-    post({ type: "error", id: e.data?.id, message: String(err?.message ?? err) });
+    return;
+  }
+
+  // Synchronously bump activeJobId so any in-flight multi-position scan aborts between residues,
+  // and serialize all ONNX model() calls through inferChain so Session.run never overlaps.
+  const jobId = ++activeJobId;
+  if (type === "predict") {
+    enqueueInference(data.id, () =>
+      predict(data.id, data.seq, data.pos, data.topK, Boolean(data.insertMask))
+    );
+  } else if (type === "scan") {
+    enqueueInference(data.id, () => scan(data.id, data.seq, jobId));
+  } else if (type === "scanMatrix") {
+    enqueueInference(data.id, () => scanMatrix(data.id, data.seq, data.start, data.end, jobId));
   }
 });
