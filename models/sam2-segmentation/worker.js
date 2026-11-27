@@ -18,7 +18,7 @@
 
 // SAM 2 lives in Transformers.js v4+ (Sam2Model). The shared webai.js is pinned to 3.7.5, which has
 // no Sam2 class, so this worker pins v4 locally — a per-model choice, not a shared-file change.
-const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0";
+const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0";
 
 let model = null;
 let processor = null;

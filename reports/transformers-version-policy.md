@@ -38,7 +38,7 @@ The shadow compatibility matrix (bead `web-ai-showcase-865`) evaluated 9 represe
 2. **Speed & Load Improvements**:
    WASM execution and model initialization under 4.3.0 show substantial speedups (up to 10x faster load on cached weights).
 3. **Identified Risk Areas**:
-   - `fill-mask` requires output schema normalization before routes on that task can adopt 4.3.0.
+   - ~~`fill-mask` requires output schema normalization before routes on that task can adopt 4.3.0.~~ *(Resolved 2026-11-27 — see §5.1: no structural schema break exists; the 865 probe delta was benign ORT `1.22 → 1.31` int8 accumulation drift, and 15/16 built `fill-mask` workers load `AutoModelForMaskedLM` directly.)*
    - Heavy generation models (`text-generation` like Qwen 0.5B / Baguettotron and `image-text-to-text` WebGPU like SmolVLM / Moondream2) were not covered by the initial 9-tuple probe and must be validated before the shared pin moves.
 
 ---
@@ -70,8 +70,8 @@ Phase 1 stages 4.3.0 locally via `allowedLocalOverrides` on an initial represent
 Phase 2 broadens local 4.3.0 adoption across the remaining green matrix groups (text classification, CTC speech recognition) and promotes the 7 existing 4.2.0 local-override routes (`apertus-1-5b`, `ernie-4-5-0-3b`, `gemma-3-270m`, `lfm2`, `qwen2.5-vl`, `sam2-segmentation`, `smoldocling-document`) with their respective acceptance suites before moving the shared pin.
 
 ### Phase 3: Structural Discrepancy Resolution & Heavy Probes
-1. Resolve the `fill-mask` output difference so masked LM routes handle 4.3.0 structures cleanly.
-2. Drive headless browser verification for representative `text-generation` and `image-text-to-text` (WebGPU) routes.
+1. ~~Resolve the `fill-mask` output difference so masked LM routes handle 4.3.0 structures cleanly.~~ *(Resolved 2026-11-27: verified schema-identical across 3.7.5 and 4.3.0; guarded against latent `tokenizer.encode(word, null, ...)` regressions via `test/fill-mask-encode-regression.test.mjs`.)*
+2. Drive headless browser verification for representative `text-generation` and `image-text-to-text` (WebGPU) routes (plus the 6 `4.2.0` override routes held during Phase 2 due to HF CDN download throttling).
 
 ### Phase 4: Shared Pin Promotion with Reverse Escape Hatch
 Once Phases 1-3 pass all acceptance criteria:
@@ -90,3 +90,46 @@ The blocked families in `AGENTS.md` (e.g. `pegasus`, `gliner`, `got-ocr2`, `layo
 1. **Separation of Concerns**: Never combine the Transformers.js shared pin upgrade with raw-ORT (`onnxruntime-web`) upgrades. Raw-ORT consolidation (`web-ai-showcase-62m`) remains on its own track.
 2. **Durable-Demo Contract**: No route may be broken by an upgrade. If a route fails under 4.3.0, it must be held at 3.7.5 via the local override hatch with documented evidence.
 3. **Gate Enforcement**: Every local pin or shared pin change must pass `scripts/audit-model-currency.mjs --check` and `deno task gate`.
+
+---
+
+## 5. Phase 2 Execution Log (2026-11-27)
+
+### 5.1 Correction of the `fill-mask` 4.3.0 Diagnosis
+- **No structural schema break exists under 4.3.0.** Re-inspecting `reports/transformers-v4-compat-matrix.json` and side-by-side headless Chrome probes (`Xenova/bert-base-uncased` and `Xenova/roberta-base`) proved that `3.7.5` and `4.3.0` load the identical `onnx/model_quantized.onnx` file, pass identical tensors, and return identical `[1, seq, vocab]` logits and identical `pipeline("fill-mask")` object schemas (`{ score, token, token_str, sequence }`) with identical top-1 predictions (`paris` / `Paris`).
+- The numeric probability difference reported by bead `865` is solely a benign `onnxruntime-web` `1.22 → 1.31` WASM int8 `QLinearMatMul` accumulation precision shift (BERT top-1 logit `11.2585 → 11.7721`; RoBERTa `17.3086 → 16.5511`).
+- Furthermore, **15 of 16** built `fill-mask` routes load `AutoTokenizer` + `AutoModelForMaskedLM` directly rather than calling `pipeline("fill-mask")` (the 16th, `chinese-spell-check`, uses raw ORT).
+
+### 5.2 Latent `tokenizer.encode(word, null, ...)` Fixes & Regression Guard
+- Four `fill-mask` workers previously passed `null` as the 2nd argument to `tokenizer.encode(word, null, { add_special_tokens: false })`, which threw `TypeError: Cannot read properties of null (reading 'text_pair')` under both `3.7.5` and `4.3.0` whenever `scoreCandidates()` was invoked:
+  - `models/bert-fill-mask/worker.js`
+  - `models/bio-clinicalbert/worker.js`
+  - `models/xlm-roberta-fill-mask/worker.js`
+  - `models/modernbert-fill-mask/worker.js`
+- All four were fixed on `main` in commit `ea3eb29` to pass `{ add_special_tokens: false }` as argument 2; static sweep confirms **0 remaining `.encode(..., null, ...)` calls** across all `models/**/worker*.js` files.
+- Added `test/fill-mask-encode-regression.test.mjs` (6/6 passing): scans every worker under `models/` for `.encode(..., null` and executes `scoreCandidates()` in the real worker source of `bert-fill-mask`, `bio-clinicalbert`, `xlm-roberta-fill-mask`, `modernbert-fill-mask`, and `roberta-fill-mask` against a strict mock tokenizer that throws on `options === null` and verifies `add_special_tokens: false`.
+- **Live headless Chrome proof (`models/bert-fill-mask/`):** loaded `Xenova/bert-base-uncased` (WASM `q8`), rendered UI `fill()` (`"The capital of France is paris."`, `#1 paris 32.5% logit 11.26`), and invoked `FillMaskEngine.scoreCandidates("The capital of France is [MASK].", ["paris", "lyon", "london", "berlin"])` → returned 4 real scored candidates in `46 ms` (`paris`: `tokenId 3000, logit 11.2585, prob 0.3254`; `lyon`: `logit 9.3931, prob 0.0504`; `london`: `logit 2.5106`; `berlin`: `logit 1.9750`) with `0` console/page/network errors.
+
+### 5.3 Per-Route Evaluation of the 7 Existing `4.2.0` Local-Override Routes
+Each route was probed against `@huggingface/transformers@4.3.0` in real headless Google Chrome (`scripts/browser.mjs`), enforcing a strict **evidence-first / fail-closed** rule: promote to `4.3.0` **only** after live in-browser inference completes cleanly with 0 console/network errors and 0 desktop/mobile overflow. During this run, Hugging Face CDN weight downloads were throttled to `~130–387 KB/s` (`0.13–0.38 MB/s`), preventing `>= 258 MB` ONNX weight downloads from completing within the 120s per-route hard timeout.
+
+| Slug | Model (`model_type`) | Target Backend / Dtype (Weight Size) | 4.3.0 Class & Config Probe | Verdict | Live Chrome Evidence |
+|---|---|---|---|---|---|
+| `sam2-segmentation` | `onnx-community/sam2.1-hiera-tiny-ONNX` (`sam2`) | WASM `fp16` vision + `fp32` decoder (`84 MB`) | PASS (`Sam2Model`, `Sam2Processor` exported) | **PROMOTED to 4.3.0** | **5/5 routes verified on 4.3.0** (0 console/network errors, 0px desktop + 0px mobile overflow across all 5): `overview` (`embed 6841 ms`, `segment 128 ms`, `IoU 0.964`, 3 cands `0.964 · 0.575 · 0.806`), `basics/` (`auto-init 6.5 s`, `segment 133 ms`, `IoU 0.969`), `practical/` (box `segment 133 ms`, `IoU 0.730`, `area 4.9%`), `wild/` (`segment 138 ms`, `pts 1`, `IoU 0.720`), `multi-model/` (SAM 2 `158 ms`, `IoU 0.968` → MobileViT `139 ms`, top-5 labels rendered). |
+| `lfm2` | `onnx-community/LFM2-350M-ONNX` (`lfm2`) | WebGPU `q4f16` (`258.5 MB`) / WASM `fp32` (`1,454 MB`) | PASS (`inCausal: true`) | **HELD at 4.2.0** | Live 4.3.0 Metal WebGPU test detected WebGPU cleanly (`q4f16`), then reached `15 MB / 247 MB (6%)` in `115 s` (~130 KB/s) and tripped the 120s hard timeout; `worker.js` reverted cleanly to `4.2.0`. |
+| `smoldocling-document` | `docling-project/SmolDocling-256M-preview` (`idefics3`) | WebGPU-only `q4` (`267.7 MB`) | PASS (`AutoModelForVision2Seq` + `inV2S: true`) | **HELD at 4.2.0** | Weight download (`267.7 MB`) exceeds 120s budget at measured ~130–387 KB/s HF CDN speed (~12–34 min). CPU `--disable-gpu` check verified honest needs-WebGPU degradation (`#run` disabled, `#gpuFallback` visible, `0/0` overflow, `0` errors). |
+| `gemma-3-270m` | `onnx-community/gemma-3-270m-it-ONNX` (`gemma3_text`) | WebGPU `q4f16` (`293.2 MB`) / WASM `fp32` (`1,160 MB`) | PASS (`inCausal: true`) | **HELD at 4.2.0** | Weight download (`293.2 MB` WebGPU / `1,160 MB` WASM) exceeds 120s budget at measured ~130–387 KB/s HF CDN speed; no live 4.3.0 inference run completed, so kept on `4.2.0`. |
+| `ernie-4-5-0-3b` | `onnx-community/ERNIE-4.5-0.3B-ONNX` (`ernie4_5`) | WebGPU `q4f16` (`394.9 MB`) / WASM `q8` (`434.2 MB`) | PASS (`inCausal: true`) | **HELD at 4.2.0** | Weight download (`394.9–434.2 MB`) exceeds 120s budget at measured ~130–387 KB/s HF CDN speed; no live 4.3.0 inference run completed, so kept on `4.2.0`. |
+| `apertus-1-5b` | `onnx-community/Apertus-v1.1-1.5B-Instruct-QAD-INT4-ONNX` (`apertus`) | WASM-only `q4` (`1,867.0 MB`) | PASS (`inCausal: true`) | **HELD at 4.2.0** | Weight download (`1.87 GB`) exceeds 120s budget at measured ~130–387 KB/s HF CDN speed; kept on `4.2.0` pending high-bandwidth live Chrome inference run. |
+| `qwen2.5-vl` | `onnx-community/Qwen2.5-VL-3B-Instruct-ONNX` (`qwen2_5_vl`) | WebGPU-only `q4f16` + `fp16` (`3,755.0 MB`) | PASS (`Qwen2_5_VLForConditionalGeneration` exported, `inIT2T: true`) | **HELD at 4.2.0** | Weight download (`3.76 GB`) exceeds 120s budget at measured ~130–387 KB/s HF CDN speed. CPU `--disable-gpu` check verified honest needs-WebGPU degradation (`#run` disabled, `0/0` overflow, `0` errors). |
+
+### 5.4 Allowlist Action for Parent / Integrator (`scripts/runtime-pin-allowlist.json`)
+- **Move from `"4.2.0"` → `"4.3.0"`:**
+  - `sam2-segmentation`
+- **Retain under `"4.2.0"` (pending higher-bandwidth live Chrome inference verification):**
+  - `apertus-1-5b`
+  - `ernie-4-5-0-3b`
+  - `gemma-3-270m`
+  - `lfm2`
+  - `qwen2.5-vl`
+  - `smoldocling-document`
