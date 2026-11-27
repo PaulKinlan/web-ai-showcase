@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Multi-model — Visual OCR → 201-Language ID · PP-OCRv5 Mobile</title>
+    <meta
+      name="description"
+      content="Two-stage local browser AI pipeline: Stage 1 runs PP-OCRv5 Mobile (21.5 MB ONNX) to read multilingual signage; Stage 2 feeds the extracted text into mBERT Language Detection (28 MB, 201 languages) to identify the language."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🌍</text></svg>"
+    />
+  </head>
+  <body>
+    <p class="crumbs">
+      <a href="/web-ai-showcase/">← All models</a> ·
+      <a href="../">PP-OCRv5 Mobile</a>
+    </p>
+
+    <header>
+      <p class="eyebrow">Multi-model · Visual OCR → Language ID · WASM · 49.5 MB combined</p>
+      <h1>Two-Stage Visual OCR → 201-Language Identification</h1>
+      <p class="lede">
+        Chain two distinct browser AI runtimes locally in one tab: <strong>Stage 1</strong> runs
+        <strong>PP-OCRv5 Mobile</strong> (<code>onnxruntime-web</code>, 21.5 MB) to detect and
+        transcribe multilingual text from an image, then <strong>Stage 2</strong> feeds the extracted
+        transcript into <a href="../../mbert-language-detection/">mBERT Language Detection</a>
+        (<code>transformers.js</code>, <code>onnx-community/language_detection-ONNX</code>, 28 MB,
+        201 FLORES-200 languages) to identify the language and script.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="loaders-h">
+      <h3 id="loaders-h">Models (two independent on-device stages)</h3>
+      <div class="stage-grid">
+        <div class="stage-card">
+          <h4>Stage 1 · PP-OCRv5 Mobile (Visual OCR · 21.5 MB)</h4>
+          <div id="loader-ocr"></div>
+        </div>
+        <div class="stage-card">
+          <h4>Stage 2 · mBERT Language ID (201 Languages · 28 MB)</h4>
+          <div id="loader-lid"></div>
+        </div>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="panel" aria-labelledby="run-h">
+      <h3 id="run-h">Run the two-stage pipeline</h3>
+      <div class="sample-strip" id="samples" role="group" aria-label="Multilingual procedural signs"></div>
+      <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Upload or drop any multilingual sign or document">
+        <span id="dropText">Drop or choose your own image in any supported script</span>
+        <input type="file" id="file" accept="image/*" hidden />
+      </div>
+
+      <div class="controls-row">
+        <button id="run" type="button" disabled>Run Stage 1 (OCR) → Stage 2 (Language ID)</button>
+      </div>
+
+      <div class="two-col">
+        <div>
+          <div class="canvas-frame">
+            <canvas
+              class="ocr-canvas"
+              id="canvas"
+              width="640"
+              height="380"
+              role="img"
+              aria-label="Multilingual sign image with Stage 1 OCR boxes"
+            ></canvas>
+          </div>
+          <div id="ocrWrap" hidden style="margin-top:0.65rem">
+            <h4 style="font-size:0.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin:0 0 0.35rem">
+              Stage 1 output — extracted text
+            </h4>
+            <ol class="ocr-list" id="ocrLines" aria-label="Stage 1 OCR extracted lines"></ol>
+          </div>
+        </div>
+
+        <div>
+          <div id="lidWrap" hidden>
+            <h4 style="font-size:0.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin:0 0 0.35rem">
+              Stage 2 output — detected language (201-class softmax)
+            </h4>
+            <div id="lidTop"></div>
+            <div class="li-bars" id="lidBars" aria-label="Top language probabilities"></div>
+
+            <div class="readout" style="margin-top:0.85rem">
+              <span>Stage 1 OCR <b id="rOcrMs">–</b></span>
+              <span>Stage 2 Lang ID <b id="rLidMs">–</b></span>
+              <span>total <b id="rTotalMs">–</b></span>
+              <span>lines <b id="rLineCount">–</b></span>
+            </div>
+          </div>
+          <p id="emptyHint" class="muted" style="font-size:0.86rem">
+            Download or auto-initialise both models above, pick a multilingual sign (French, Spanish,
+            German, Japanese, or English), and run the full two-stage pipeline locally.
+          </p>
+        </div>
+      </div>
+
+      <p class="privacy-note">
+        Both models run off the main thread in separate Web Workers (ONNX Runtime Web + Transformers.js). Zero data leaves your browser.
+      </p>
+    </section>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      <a href="../">← Back to PP-OCRv5 Mobile</a>
+    </footer>
+
+    <script type="module">
+      import {
+        canvasToBitmap,
+        drawImageFit,
+        drawOcrOverlay,
+        escapeHTML,
+        fileToBitmap,
+        MODEL_INFO,
+        MULTI_SAMPLES,
+        PPOCR_CSS,
+        PpOcrEngine,
+        renderMultiSampleCanvas,
+      } from "../ocr.js";
+      import {
+        LANGID_CSS,
+        LangIdEngine,
+        langName,
+        renderBars,
+        renderTop,
+      } from "/web-ai-showcase/models/mbert-language-detection/mbertlid.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = PPOCR_CSS + "\n" + LANGID_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const ocrEngine = new PpOcrEngine();
+      let lidEngine = null;
+
+      const state = { bmp: null, ocrReady: false, lidReady: false };
+
+      function syncRunButton() {
+        $("run").disabled = !(state.ocrReady && state.lidReady);
+      }
+
+      const sampleStrip = $("samples");
+      for (const s of MULTI_SAMPLES) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "sample-btn";
+        b.dataset.sample = s.id;
+        b.textContent = s.label;
+        b.setAttribute("aria-pressed", "false");
+        b.addEventListener("click", () => pickSample(s.id));
+        sampleStrip.append(b);
+      }
+
+      async function setImage(bitmap, alt) {
+        state.bmp?.close?.();
+        state.bmp = bitmap;
+        drawImageFit($("canvas"), await createImageBitmap(bitmap), 640);
+        $("canvas").setAttribute("aria-label", alt || "Multilingual sign");
+        $("ocrWrap").hidden = true;
+        $("lidWrap").hidden = true;
+        $("emptyHint").hidden = false;
+      }
+
+      async function pickSample(id) {
+        const meta = MULTI_SAMPLES.find((s) => s.id === id) || MULTI_SAMPLES[0];
+        for (const btn of sampleStrip.children) {
+          const on = btn.dataset.sample === meta.id;
+          btn.classList.toggle("active", on);
+          btn.setAttribute("aria-pressed", String(on));
+        }
+        await setImage(await canvasToBitmap(renderMultiSampleCanvas(meta.id)), meta.alt);
+      }
+
+      const drop = $("drop");
+      const file = $("file");
+      drop.addEventListener("click", () => file.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          file.click();
+        }
+      });
+      ["dragover", "dragenter"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.add("drag");
+        })
+      );
+      ["dragleave", "drop"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.remove("drag");
+        })
+      );
+      async function loadFile(f) {
+        if (!f || !f.type.startsWith("image/")) return;
+        for (const btn of sampleStrip.children) {
+          btn.classList.remove("active");
+          btn.setAttribute("aria-pressed", "false");
+        }
+        $("dropText").textContent = f.name;
+        await setImage(await fileToBitmap(f), `Uploaded image: ${f.name}`);
+      }
+      file.addEventListener("change", () => loadFile(file.files[0]));
+      drop.addEventListener("drop", (e) => loadFile(e.dataTransfer?.files?.[0]));
+
+      await pickSample("fr-poster");
+
+      // Stage 1 independent loader: PP-OCRv5 Mobile
+      createModelLoader({
+        mount: $("loader-ocr"),
+        model: MODEL_INFO,
+        load: (p) => ocrEngine.load(p),
+        onReady: () => {
+          state.ocrReady = true;
+          syncRunButton();
+        },
+        dispose: (inst) => inst.dispose(),
+        onDispose: () => {
+          state.ocrReady = false;
+          syncRunButton();
+        },
+      });
+
+      // Stage 2 independent loader: mBERT Language Detection (28 MB, 201 languages)
+      createModelLoader({
+        mount: $("loader-lid"),
+        model: {
+          modelId: "onnx-community/language_detection-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 28,
+          requiresWebGPU: false,
+        },
+        load: async (p) => {
+          lidEngine = new LangIdEngine();
+          await lidEngine.load(p);
+          return lidEngine;
+        },
+        onReady: () => {
+          state.lidReady = true;
+          syncRunButton();
+        },
+        dispose: async (inst) => {
+          try {
+            inst?.worker?.terminate?.();
+          } catch { /* ignore */ }
+          lidEngine = null;
+        },
+        onDispose: () => {
+          state.lidReady = false;
+          syncRunButton();
+        },
+      });
+
+      $("run").addEventListener("click", async () => {
+        if (!state.bmp || !state.ocrReady || !state.lidReady) return;
+        $("run").disabled = true;
+        $("status").classList.remove("err", "ok");
+        $("status").textContent = "Stage 1: running PP-OCRv5 Mobile on image…";
+        try {
+          const t0 = performance.now();
+          const ocrRes = await ocrEngine.recognize(await createImageBitmap(state.bmp), {
+            detThresh: 0.3,
+            boxThresh: 0.5,
+            minRecScore: 0.25,
+          });
+          const fit = drawImageFit($("canvas"), await createImageBitmap(state.bmp), 640);
+          drawOcrOverlay($("canvas"), ocrRes.lines, fit.scale, { showIndex: true, showText: false });
+
+          $("ocrWrap").hidden = false;
+          $("ocrLines").replaceChildren(
+            ...ocrRes.lines.map((l, i) => {
+              const li = document.createElement("li");
+              li.innerHTML =
+                `<span class="line-idx">${i + 1}</span>` +
+                `<span class="line-text">${escapeHTML(l.text)}</span>` +
+                `<span class="line-meta">${(l.recScore * 100).toFixed(0)}%</span>`;
+              return li;
+            }),
+          );
+
+          const transcript = ocrRes.lines.map((l) => l.text).join(" ").trim();
+          if (!transcript) {
+            throw new Error("Stage 1 OCR found no readable text to send to Stage 2.");
+          }
+
+          $("status").textContent = `Stage 2: identifying language of "${transcript.slice(0, 48)}…" with mBERT…`;
+          const lidRes = await lidEngine.detect(transcript);
+          const totalMs = Math.round(performance.now() - t0);
+
+          $("lidWrap").hidden = false;
+          $("emptyHint").hidden = true;
+          renderTop($("lidTop"), lidRes.scores);
+          renderBars($("lidBars"), lidRes.scores, 5);
+
+          $("rOcrMs").textContent = `${ocrRes.totalMs} ms`;
+          $("rLidMs").textContent = `${lidRes.ms} ms`;
+          $("rTotalMs").textContent = `${totalMs} ms`;
+          $("rLineCount").textContent = String(ocrRes.lines.length);
+
+          const top = lidRes.scores[0];
+          $("status").textContent =
+            `Done — Stage 1 read ${ocrRes.lines.length} line(s) (${ocrRes.totalMs} ms) → Stage 2 identified ${langName(top.label)} (${top.label}, ${(top.score * 100).toFixed(1)}%, ${lidRes.ms} ms).`;
+          $("status").classList.add("ok");
+        } catch (err) {
+          $("status").textContent = `Pipeline failed: ${err?.message ?? err}`;
+          $("status").classList.add("err");
+        } finally {
+          syncRunButton();
+        }
+      });
+    </script>
+  </body>
+</html>

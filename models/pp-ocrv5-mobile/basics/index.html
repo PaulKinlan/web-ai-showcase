@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Basics — Multilingual Text Detection &amp; Recognition · PP-OCRv5 Mobile</title>
+    <meta
+      name="description"
+      content="Pick a procedural multilingual sample or upload an image, tune DBNet detection and CTC recognition thresholds, and inspect every oriented text box and recognized line locally."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📄</text></svg>"
+    />
+  </head>
+  <body>
+    <p class="crumbs">
+      <a href="/web-ai-showcase/">← All models</a> ·
+      <a href="../">PP-OCRv5 Mobile</a>
+    </p>
+
+    <header>
+      <p class="eyebrow">Basics · image-to-text · WASM · 21.5 MB</p>
+      <h1>Multilingual Text Detection &amp; Recognition</h1>
+      <p class="lede">
+        See the two-stage pipeline plainly: DBNet locates each line of text as an oriented polygon,
+        then the CTC recognizer reads English, Chinese, Japanese, European Latin scripts, and numbers
+        using a single 18,383-character dictionary. Adjust the thresholds to see how sensitivity trades
+        recall against precision.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="run-h">
+      <h3 id="run-h">Detect &amp; recognize</h3>
+      <div id="model-loader"></div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+
+      <div class="sample-strip" id="samples" role="group" aria-label="Procedural sample images"></div>
+      <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Upload or drop your own image">
+        <span id="dropText">Drop or choose your own image</span>
+        <input type="file" id="file" accept="image/*" hidden />
+      </div>
+
+      <div class="param-grid">
+        <div class="param">
+          <label for="detThresh">Detection pixel threshold <b id="detThreshVal">0.30</b></label>
+          <input type="range" id="detThresh" min="0.15" max="0.65" step="0.05" value="0.30" />
+        </div>
+        <div class="param">
+          <label for="boxThresh">Minimum box score <b id="boxThreshVal">0.55</b></label>
+          <input type="range" id="boxThresh" min="0.25" max="0.85" step="0.05" value="0.55" />
+        </div>
+        <div class="param">
+          <label for="minRecScore">Minimum recognition confidence <b id="minRecScoreVal">0.30</b></label>
+          <input type="range" id="minRecScore" min="0.05" max="0.90" step="0.05" value="0.30" />
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <button id="run" type="button" disabled>Detect &amp; read text</button>
+        <button id="toggleOverlay" type="button" class="secondary" aria-pressed="true">Show overlay text</button>
+      </div>
+
+      <div class="two-col">
+        <div>
+          <div class="canvas-frame">
+            <canvas
+              class="ocr-canvas"
+              id="canvas"
+              width="680"
+              height="440"
+              role="img"
+              aria-label="Sample image with oriented OCR bounding polygons"
+            ></canvas>
+          </div>
+        </div>
+        <div>
+          <div id="resultWrap" hidden>
+            <p class="big-verdict">
+              <span class="count-num" id="countNum">–</span>
+              <span id="countText">lines read</span>
+            </p>
+            <div class="readout">
+              <span>det <b id="rDet">–</b></span>
+              <span>rec <b id="rRec">–</b></span>
+              <span>boxes <b id="rBoxes">–</b></span>
+              <span>backend <b id="rDev">–</b></span>
+            </div>
+            <ol class="ocr-list" id="lineList" aria-label="Detected boxes and recognized text lines"></ol>
+          </div>
+          <p id="emptyHint" class="muted" style="font-size:0.86rem">
+            Run OCR to view every detected polygon, recognized text string, and per-line detection + recognition confidence.
+          </p>
+        </div>
+      </div>
+      <p class="privacy-note">All processing stays on your device inside a Web Worker.</p>
+    </section>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      <a href="../">← Back to PP-OCRv5 Mobile</a>
+    </footer>
+
+    <script type="module">
+      import {
+        canvasToBitmap,
+        drawImageFit,
+        drawOcrOverlay,
+        escapeHTML,
+        fileToBitmap,
+        MODEL_INFO,
+        PPOCR_CSS,
+        PpOcrEngine,
+        renderSampleCanvas,
+        SAMPLES,
+      } from "../ocr.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = PPOCR_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new PpOcrEngine();
+      const state = { bmp: null, last: null, showText: true, activeIdx: -1 };
+
+      const sampleStrip = $("samples");
+      for (const s of SAMPLES) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "sample-btn";
+        b.dataset.sample = s.id;
+        b.textContent = s.label;
+        b.setAttribute("aria-pressed", "false");
+        b.addEventListener("click", () => pickSample(s.id));
+        sampleStrip.append(b);
+      }
+
+      async function setImage(bitmap, alt) {
+        state.bmp?.close?.();
+        state.bmp = bitmap;
+        state.last = null;
+        state.activeIdx = -1;
+        drawImageFit($("canvas"), await createImageBitmap(bitmap), 680);
+        $("canvas").setAttribute("aria-label", alt || "Selected image");
+        $("resultWrap").hidden = true;
+        $("emptyHint").hidden = false;
+      }
+
+      async function pickSample(id) {
+        const meta = SAMPLES.find((s) => s.id === id) || SAMPLES[1];
+        for (const btn of sampleStrip.children) {
+          const on = btn.dataset.sample === meta.id;
+          btn.classList.toggle("active", on);
+          btn.setAttribute("aria-pressed", String(on));
+        }
+        await setImage(await canvasToBitmap(renderSampleCanvas(meta.id)), meta.alt);
+      }
+
+      const drop = $("drop");
+      const file = $("file");
+      drop.addEventListener("click", () => file.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          file.click();
+        }
+      });
+      ["dragover", "dragenter"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.add("drag");
+        })
+      );
+      ["dragleave", "drop"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.remove("drag");
+        })
+      );
+      async function loadFile(f) {
+        if (!f || !f.type.startsWith("image/")) return;
+        for (const btn of sampleStrip.children) {
+          btn.classList.remove("active");
+          btn.setAttribute("aria-pressed", "false");
+        }
+        $("dropText").textContent = f.name;
+        await setImage(await fileToBitmap(f), `Uploaded image: ${f.name}`);
+      }
+      file.addEventListener("change", () => loadFile(file.files[0]));
+      drop.addEventListener("drop", (e) => loadFile(e.dataTransfer?.files?.[0]));
+
+      $("detThresh").addEventListener("input", () => {
+        $("detThreshVal").textContent = (+$("detThresh").value).toFixed(2);
+      });
+      $("boxThresh").addEventListener("input", () => {
+        $("boxThreshVal").textContent = (+$("boxThresh").value).toFixed(2);
+      });
+      $("minRecScore").addEventListener("input", () => {
+        $("minRecScoreVal").textContent = (+$("minRecScore").value).toFixed(2);
+      });
+
+      async function redraw() {
+        if (!state.bmp || !state.last) return;
+        const fit = drawImageFit($("canvas"), await createImageBitmap(state.bmp), 680);
+        drawOcrOverlay($("canvas"), state.last.lines, fit.scale, {
+          showIndex: true,
+          showText: state.showText,
+          highlightIndex: state.activeIdx,
+        });
+      }
+
+      $("toggleOverlay").addEventListener("click", () => {
+        state.showText = !state.showText;
+        $("toggleOverlay").setAttribute("aria-pressed", String(state.showText));
+        $("toggleOverlay").textContent = state.showText ? "Show overlay text" : "Numbers only";
+        redraw();
+      });
+
+      // Default to the multilingual transit sign on Basics!
+      await pickSample("multilingual");
+
+      const autoRun = new URLSearchParams(location.search).has("auto");
+      createModelLoader({
+        mount: $("model-loader"),
+        model: MODEL_INFO,
+        load: (p) => engine.load(p),
+        onReady: () => {
+          $("run").disabled = false;
+          if (autoRun) $("run").click();
+        },
+        dispose: (inst) => inst.dispose(),
+        onDispose: () => {
+          $("run").disabled = true;
+        },
+      });
+
+      $("run").addEventListener("click", async () => {
+        if (!state.bmp) return;
+        $("run").disabled = true;
+        $("status").classList.remove("err", "ok");
+        $("status").textContent = "Detecting and recognizing text lines…";
+        try {
+          const res = await engine.recognize(await createImageBitmap(state.bmp), {
+            detThresh: +$("detThresh").value,
+            boxThresh: +$("boxThresh").value,
+            minRecScore: +$("minRecScore").value,
+          });
+          state.last = res;
+          state.activeIdx = -1;
+          await redraw();
+
+          $("resultWrap").hidden = false;
+          $("emptyHint").hidden = true;
+          $("countNum").textContent = String(res.lines.length);
+          $("countText").textContent = res.lines.length === 1 ? "line read" : "lines read";
+          $("rDet").textContent = `${res.detMs} ms`;
+          $("rRec").textContent = `${res.recMs} ms`;
+          $("rBoxes").textContent = String(res.totalBoxesDetected);
+          $("rDev").textContent = res.device.toUpperCase();
+
+          $("lineList").replaceChildren(
+            ...res.lines.map((line, i) => {
+              const li = document.createElement("li");
+              li.tabIndex = 0;
+              li.setAttribute("role", "button");
+              li.setAttribute("aria-label", `Highlight line ${i + 1}: ${line.text}`);
+              li.innerHTML =
+                `<span class="line-idx">${i + 1}</span>` +
+                `<span class="line-text">${escapeHTML(line.text)}</span>` +
+                `<span class="line-meta">rec ${(line.recScore * 100).toFixed(0)}% · det ${(line.detScore * 100).toFixed(0)}%</span>`;
+              const select = () => {
+                state.activeIdx = i;
+                for (const item of $("lineList").children) item.classList.remove("is-selected");
+                li.classList.add("is-selected");
+                redraw();
+              };
+              li.addEventListener("click", select);
+              li.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  select();
+                }
+              });
+              return li;
+            }),
+          );
+          $("status").textContent = `Done — read ${res.lines.length} line(s) in ${res.totalMs} ms.`;
+          $("status").classList.add("ok");
+        } catch (err) {
+          $("status").textContent = `OCR failed: ${err?.message ?? err}`;
+          $("status").classList.add("err");
+        } finally {
+          $("run").disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PP-OCRv5 Mobile — multilingual two-stage OCR, on-device · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run PaddleOCR v5 Mobile (PP-OCRv5_mobile_det_onnx + PP-OCRv5_mobile_rec_onnx, 21.5 MB, Apache-2.0) locally in your browser via ONNX Runtime Web: DBNet text detection + deskewed CTC recognition across an 18,383-character multilingual dictionary, completely off the main thread."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📄</text></svg>"
+    />
+  </head>
+  <body>
+    <p class="crumbs"><a href="/web-ai-showcase/">← All models</a></p>
+
+    <header>
+      <p class="eyebrow">image-to-text (OCR) · vision · WASM · 21.5 MB</p>
+      <h1>PP-OCRv5 Mobile — full multilingual OCR in 21.5 MB</h1>
+      <p class="lede">
+        <strong>PaddleOCR v5 Mobile</strong> packs a complete, production two-stage optical character
+        recognition pipeline into <strong>21.5 MB</strong> of Apache-2.0 ONNX weights. Stage 1
+        (<strong>DBNet</strong>) locates oriented text lines anywhere on the page; Stage 2 straightens
+        each crop and runs a <strong>CTC recognizer</strong> over an <strong>18,383-character</strong>
+        dictionary covering Latin scripts, Simplified &amp; Traditional Chinese, Japanese Kana/Kanji,
+        digits, and punctuation. Everything runs locally on your device via ONNX Runtime Web — no
+        receipt, invoice, or document ever leaves your browser.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="glance-h">
+      <h3 id="glance-h">At a glance</h3>
+      <table class="inside-table">
+        <tbody>
+          <tr>
+            <th>Detector</th>
+            <td>
+              <a
+                href="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx"
+                target="_blank"
+                rel="noopener"
+              >PaddlePaddle/PP-OCRv5_mobile_det_onnx</a>
+              (<code>inference.onnx</code>, 4.83 MB) — DBNet oriented text-line detector
+            </td>
+          </tr>
+          <tr>
+            <th>Recognizer</th>
+            <td>
+              <a
+                href="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx"
+                target="_blank"
+                rel="noopener"
+              >PaddlePaddle/PP-OCRv5_mobile_rec_onnx</a>
+              (<code>inference.onnx</code>, 16.53 MB + <code>inference.yml</code>, 0.15 MB, 18,383 chars)
+            </td>
+          </tr>
+          <tr>
+            <th>Task</th>
+            <td><code>image-to-text</code> (two-stage scene &amp; document OCR: DBNet detect → deskew crop → CTC recognize)</td>
+          </tr>
+          <tr>
+            <th>Runtime</th>
+            <td>ONNX Runtime Web (WASM EP, off-thread Web Worker — transformers.js has no PaddleOCR class)</td>
+          </tr>
+          <tr>
+            <th>Detector I/O</th>
+            <td><code>[1, 3, H, W]</code> BGR ImageNet-normalised (H, W multiples of 32, max side 960) → <code>[1, 1, H, W]</code> text probability map</td>
+          </tr>
+          <tr>
+            <th>Recognizer I/O</th>
+            <td><code>[1, 3, 48, W]</code> BGR <code>(v/255 − 0.5) / 0.5</code> deskewed crop → <code>[1, T, 18385]</code> CTC probabilities (blank=0, 18,383 chars, space=18384)</td>
+          </tr>
+          <tr>
+            <th>Quantization</th>
+            <td><code>fp32</code> ONNX</td>
+          </tr>
+          <tr>
+            <th>Backend</th>
+            <td>WebAssembly (WASM — runs on desktop &amp; mobile without requiring WebGPU)</td>
+          </tr>
+          <tr>
+            <th>Download</th>
+            <td>21.5 MB total (4.83 MB det + 16.53 MB rec + 0.15 MB dictionary), cached in Cache Storage</td>
+          </tr>
+          <tr>
+            <th>License</th>
+            <td>Apache-2.0 (PaddlePaddle)</td>
+          </tr>
+          <tr>
+            <th>Web APIs</th>
+            <td>WebAssembly, Web Workers, OffscreenCanvas, Canvas 2D, Cache Storage — all Baseline widely available</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" aria-labelledby="run-h">
+      <h3 id="run-h">Run it</h3>
+      <p class="muted">
+        Pick one of the procedural sample documents (generated live on canvas — zero external images)
+        or drop your own image, then run two-stage OCR locally.
+      </p>
+
+      <div id="model-loader"></div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+
+      <div class="two-col">
+        <div>
+          <div class="canvas-frame">
+            <canvas
+              class="ocr-canvas"
+              id="canvas"
+              width="560"
+              height="560"
+              role="img"
+              aria-label="Document image with detected OCR text polygons"
+            ></canvas>
+          </div>
+          <div class="sample-strip" id="samples" role="group" aria-label="Procedural sample documents"></div>
+          <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Upload or drop your own image">
+            <span id="dropText">Drop or choose your own image (stays on device)</span>
+            <input type="file" id="file" accept="image/*" hidden />
+          </div>
+        </div>
+
+        <div>
+          <div class="param-grid">
+            <div class="param">
+              <label for="detThresh">DB pixel threshold <b id="detThreshVal">0.30</b></label>
+              <input type="range" id="detThresh" min="0.15" max="0.65" step="0.05" value="0.30" />
+            </div>
+            <div class="param">
+              <label for="boxThresh">Box score ≥ <b id="boxThreshVal">0.55</b></label>
+              <input type="range" id="boxThresh" min="0.25" max="0.85" step="0.05" value="0.55" />
+            </div>
+            <div class="param">
+              <label for="minRecScore">Min rec confidence <b id="minRecScoreVal">0.30</b></label>
+              <input type="range" id="minRecScore" min="0.05" max="0.90" step="0.05" value="0.30" />
+            </div>
+            <div class="param">
+              <label for="limit">Max detect side <b id="limitVal">960</b>px</label>
+              <input type="range" id="limit" min="320" max="1280" step="64" value="960" />
+            </div>
+          </div>
+
+          <div class="controls-row">
+            <button id="run" type="button" disabled>Run OCR</button>
+            <button id="toggleLabels" type="button" class="secondary" aria-pressed="true">Overlay text: On</button>
+            <button id="copyText" type="button" class="secondary" disabled>Copy extracted text</button>
+          </div>
+
+          <div id="resultWrap" hidden>
+            <p class="big-verdict">
+              <span class="count-num" id="lineCount">–</span>
+              <span id="lineLabel">lines recognized</span>
+            </p>
+            <div class="readout" id="readout">
+              <span>backend <b id="rBackend">–</b></span>
+              <span>det <b id="rDet">–</b></span>
+              <span>rec <b id="rRec">–</b></span>
+              <span>total <b id="rTotal">–</b></span>
+              <span>map <b id="rDims">–</b></span>
+            </div>
+            <ol class="ocr-list" id="lineList" aria-label="Recognized text lines in reading order"></ol>
+            <label for="fullText" class="muted" style="font-size:0.8rem;display:block;margin-top:0.5rem">
+              Combined extracted text
+            </label>
+            <textarea id="fullText" class="transcript-box" readonly aria-label="Combined extracted text"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <p class="privacy-note">
+        100% local inference in a Web Worker — your image, crops, and extracted text never leave the tab.
+      </p>
+    </section>
+
+    <section class="panel" aria-labelledby="inside-h">
+      <h3 id="inside-h">See inside</h3>
+      <p class="muted">
+        Inspect both stages of the pipeline directly: the <strong>DBNet probability heatmap</strong>
+        (where Stage 1 predicts text pixels before polygon unclipping), the exact <strong>det vs rec
+        latency split</strong>, and the <strong>per-character CTC probabilities</strong> emitted by
+        Stage 2 across the 18,383-token dictionary.
+      </p>
+      <div id="insideEmpty" class="muted" style="font-family:var(--font-mono);font-size:0.82rem">
+        Run OCR on an image to inspect the DBNet heatmap, stage timings, and CTC character confidences.
+      </div>
+      <div id="insideWrap" hidden>
+        <div class="two-col">
+          <div>
+            <figure style="margin:0">
+              <canvas
+                class="heat-canvas"
+                id="heat"
+                width="360"
+                height="360"
+                role="img"
+                aria-label="DBNet per-pixel text probability heatmap"
+              ></canvas>
+              <figcaption class="muted" style="font-size:0.8rem;margin-top:0.35rem">
+                Stage 1 DBNet probability map (<span id="heatMeta">–</span>)
+              </figcaption>
+            </figure>
+          </div>
+          <div>
+            <h4 style="font-size:0.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin:0 0 0.35rem">
+              Latency breakdown (det vs rec)
+            </h4>
+            <div class="bar-split" aria-hidden="true">
+              <div class="bar-det" id="barDet" style="width:50%"></div>
+              <div class="bar-rec" id="barRec" style="width:50%"></div>
+            </div>
+            <p class="readout" style="margin-top:0.25rem">
+              <span>Stage 1 DBNet det: <b id="insideDet">–</b></span>
+              <span>Stage 2 CTC rec: <b id="insideRec">–</b></span>
+              <span>Vocab: <b id="insideVocab">18,383 chars</b></span>
+            </p>
+
+            <h4 style="font-size:0.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin:1rem 0 0.35rem">
+              CTC character confidences — <span id="selectedLineTitle">Line 1</span>
+            </h4>
+            <p class="muted" style="font-size:0.8rem;margin:0 0 0.4rem">
+              Select any line in the list above to inspect every non-blank CTC symbol and its softmax probability.
+            </p>
+            <div class="char-strip" id="charStrip" aria-label="Per-character CTC confidence chips"></div>
+            <p class="readout" id="charMeta"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="why-h">
+      <h2 id="why-h">Why it matters</h2>
+      <p>
+        Most browser OCR setups either ship a single-line recognizer (requiring manual cropping) or
+        download hundreds of megabytes of vision-language weights. PP-OCRv5 Mobile gives web apps a
+        <strong>21.5 MB</strong> end-to-end multilingual OCR engine that runs in milliseconds on CPU
+        WebAssembly:
+      </p>
+      <ul>
+        <li>
+          <strong>Zero-upload document workflows</strong> — extract line items, dates, totals, emails,
+          and URLs from receipts and invoices without ever transmitting sensitive photos to a cloud OCR API.
+        </li>
+        <li>
+          <strong>One recognizer for multiple scripts</strong> — a single 16.5 MB CTC model handles
+          English, European Latin scripts, Chinese, Japanese, and numbers in the same image.
+        </li>
+        <li>
+          <strong>Rotated &amp; tilted resilience</strong> — DBNet fits oriented polygons and deskews
+          each crop before recognition, handling skewed phone captures and angled signage cleanly.
+        </li>
+        <li>
+          <strong>Composable first stage</strong> — feed extracted text straight into another local
+          browser model (language identification, translation, NER, or embeddings).
+        </li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="uc-h">
+      <h2 id="uc-h">Use cases</h2>
+      <div class="model-grid">
+        <a class="model-card" href="basics/">
+          <h3>Basics</h3>
+          <p class="muted">Multilingual text detection &amp; recognition — tune thresholds and inspect oriented boxes, text lines, and confidence scores.</p>
+        </a>
+        <a class="model-card" href="practical/">
+          <h3>Practical</h3>
+          <p class="muted">Private receipt &amp; document extractor — auto-highlight dates, totals, emails, and URLs, and copy plain text or structured JSON.</p>
+        </a>
+        <a class="model-card" href="wild/">
+          <h3>Wild</h3>
+          <p class="muted">Live type-to-canvas &amp; whiteboard stress test — compose or sketch rotated, blurred, noisy, multilingual text and watch OCR read it live.</p>
+        </a>
+        <a class="model-card" href="multi-model/">
+          <h3>Multi-model</h3>
+          <p class="muted">Visual OCR → 201-language ID: extract text from signs with PP-OCRv5 Mobile, then classify its language locally with mBERT.</p>
+        </a>
+      </div>
+    </section>
+
+    <section aria-labelledby="api-h">
+      <h2 id="api-h">How the API works</h2>
+      <p>
+        Both models run via <code>onnxruntime-web</code> inside a dedicated Web Worker. Stage 1
+        detects oriented polygons; Stage 2 deskews each box to height 48 and runs greedy CTC decoding
+        using the 18,383-character dictionary from <code>inference.yml</code>:
+      </p>
+      <pre><code>import * as ort from "onnxruntime-web";
+
+const detSess = await ort.InferenceSession.create(detBytes, { executionProviders: ["wasm"] });
+const recSess = await ort.InferenceSession.create(recBytes, { executionProviders: ["wasm"] });
+
+// Stage 1: DBNet detection — [1, 3, H, W] BGR ImageNet-normalised -> [1, 1, H, W] probability map
+const detOut = await detSess.run({ x: new ort.Tensor("float32", detInput, [1, 3, H, W]) });
+const boxes = decodeDB(detOut.fetch_name_0.data, W, H, { detThresh: 0.3, boxThresh: 0.55 });
+
+// Stage 2: Deskew each box to [1, 3, 48, cropW] BGR -> [1, T, 18385] CTC softmax probabilities
+for (const box of boxes) {
+  const recOut = await recSess.run({ x: new ort.Tensor("float32", cropTo48(img, box), [1, 3, 48, cropW]) });
+  const { text, recScore, chars } = decodeCTC(recOut.fetch_name_0.data, T, 18385, charset);
+}</code></pre>
+    </section>
+
+    <section aria-labelledby="ref-h">
+      <h2 id="ref-h">References</h2>
+      <ul>
+        <li>
+          <a href="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx" target="_blank" rel="noopener">
+            Detector — PaddlePaddle/PP-OCRv5_mobile_det_onnx (Apache-2.0)
+          </a>
+        </li>
+        <li>
+          <a href="https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx" target="_blank" rel="noopener">
+            Recognizer — PaddlePaddle/PP-OCRv5_mobile_rec_onnx (Apache-2.0)
+          </a>
+        </li>
+        <li>
+          <a href="https://github.com/PaddlePaddle/PaddleOCR" target="_blank" rel="noopener">
+            PaddleOCR — PP-OCRv5 technical overview &amp; open-source repository
+          </a>
+        </li>
+        <li>
+          <a href="https://onnxruntime.ai/docs/tutorials/web/" target="_blank" rel="noopener">
+            ONNX Runtime Web documentation
+          </a>
+        </li>
+      </ul>
+    </section>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://onnxruntime.ai/docs/tutorials/web/" target="_blank" rel="noopener">ONNX Runtime Web</a>.
+      <a href="/web-ai-showcase/">Back to the showcase →</a>
+    </footer>
+
+    <script type="module">
+      import {
+        canvasToBitmap,
+        drawHeatmap,
+        drawImageFit,
+        drawOcrOverlay,
+        escapeHTML,
+        fileToBitmap,
+        MODEL_INFO,
+        PPOCR_CSS,
+        PpOcrEngine,
+        renderSampleCanvas,
+        SAMPLES,
+      } from "./ocr.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = PPOCR_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new PpOcrEngine();
+      const state = { bmp: null, last: null, showText: true, selectedLine: 0 };
+
+      // Build procedural sample buttons
+      const sampleStrip = $("samples");
+      for (const s of SAMPLES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sample-btn";
+        btn.dataset.sample = s.id;
+        btn.textContent = s.label;
+        btn.setAttribute("aria-pressed", "false");
+        btn.addEventListener("click", () => pickSample(s.id));
+        sampleStrip.append(btn);
+      }
+
+      async function setImage(bitmap, altText) {
+        state.bmp?.close?.();
+        state.bmp = bitmap;
+        state.last = null;
+        state.selectedLine = 0;
+        drawImageFit($("canvas"), await createImageBitmap(bitmap), 640);
+        $("canvas").setAttribute("aria-label", altText || "Selected document image");
+        $("resultWrap").hidden = true;
+        $("insideWrap").hidden = true;
+        $("insideEmpty").hidden = false;
+        $("copyText").disabled = true;
+      }
+
+      async function pickSample(id) {
+        const meta = SAMPLES.find((s) => s.id === id) || SAMPLES[0];
+        for (const btn of sampleStrip.children) {
+          const active = btn.dataset.sample === meta.id;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-pressed", String(active));
+        }
+        const c = renderSampleCanvas(meta.id);
+        await setImage(await canvasToBitmap(c), meta.alt);
+      }
+
+      // Dropzone + file input
+      const drop = $("drop");
+      const fileInput = $("file");
+      drop.addEventListener("click", () => fileInput.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+      ["dragover", "dragenter"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.add("drag");
+        })
+      );
+      ["dragleave", "drop"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.remove("drag");
+        })
+      );
+      async function loadFile(f) {
+        if (!f || !f.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file.";
+          $("status").classList.add("err");
+          return;
+        }
+        for (const btn of sampleStrip.children) {
+          btn.classList.remove("active");
+          btn.setAttribute("aria-pressed", "false");
+        }
+        $("dropText").textContent = f.name;
+        await setImage(await fileToBitmap(f), `Uploaded image: ${f.name}`);
+      }
+      fileInput.addEventListener("change", () => loadFile(fileInput.files[0]));
+      drop.addEventListener("drop", (e) => loadFile(e.dataTransfer?.files?.[0]));
+
+      // Parameter value labels
+      $("detThresh").addEventListener("input", () => {
+        $("detThreshVal").textContent = (+$("detThresh").value).toFixed(2);
+      });
+      $("boxThresh").addEventListener("input", () => {
+        $("boxThreshVal").textContent = (+$("boxThresh").value).toFixed(2);
+      });
+      $("minRecScore").addEventListener("input", () => {
+        $("minRecScoreVal").textContent = (+$("minRecScore").value).toFixed(2);
+      });
+      $("limit").addEventListener("input", () => {
+        $("limitVal").textContent = $("limit").value;
+      });
+
+      async function redrawOverlay() {
+        if (!state.bmp || !state.last) return;
+        const fit = drawImageFit($("canvas"), await createImageBitmap(state.bmp), 640);
+        drawOcrOverlay($("canvas"), state.last.lines, fit.scale, {
+          showIndex: true,
+          showText: state.showText,
+          highlightIndex: state.selectedLine,
+        });
+      }
+
+      $("toggleLabels").addEventListener("click", () => {
+        state.showText = !state.showText;
+        $("toggleLabels").setAttribute("aria-pressed", String(state.showText));
+        $("toggleLabels").textContent = state.showText ? "Overlay text: On" : "Overlay text: Off";
+        redrawOverlay();
+      });
+
+      $("copyText").addEventListener("click", async () => {
+        const txt = $("fullText").value;
+        if (!txt) return;
+        try {
+          await navigator.clipboard.writeText(txt);
+          $("status").textContent = "Copied extracted text to clipboard.";
+          $("status").classList.remove("err");
+          $("status").classList.add("ok");
+        } catch {
+          $("fullText").select();
+          $("status").textContent = "Clipboard permission unavailable — text selected for manual copy.";
+        }
+      });
+
+      function renderCharInspector(index) {
+        const res = state.last;
+        if (!res || !res.lines[index]) {
+          $("charStrip").replaceChildren();
+          $("charMeta").textContent = "";
+          return;
+        }
+        state.selectedLine = index;
+        const line = res.lines[index];
+        $("selectedLineTitle").textContent = `Line ${index + 1}: "${line.text}"`;
+        $("charStrip").replaceChildren(
+          ...line.chars.map((c) => {
+            const chip = document.createElement("span");
+            const tier = c.prob >= 0.9 ? "hi" : c.prob >= 0.7 ? "mid" : "lo";
+            chip.className = `char-chip ${tier}`;
+            chip.title = `CTC step t=${c.step}, p=${(c.prob * 100).toFixed(1)}%`;
+            chip.innerHTML = `<span class="ch">${escapeHTML(c.char === " " ? "␣" : c.char)}</span><span class="cp">${Math.round(c.prob * 100)}%</span>`;
+            return chip;
+          }),
+        );
+        $("charMeta").innerHTML =
+          `<span>rec conf <b>${(line.recScore * 100).toFixed(1)}%</b></span>` +
+          `<span>det conf <b>${(line.detScore * 100).toFixed(1)}%</b></span>` +
+          `<span>angle <b>${line.angle.toFixed(1)}°</b></span>` +
+          `<span>crop <b>${line.cropW}×48px</b></span>` +
+          `<span>CTC steps <b>${line.timeSteps}</b></span>` +
+          `<span>rec time <b>${line.recMs} ms</b></span>`;
+
+        for (const li of $("lineList").children) {
+          li.classList.toggle("is-selected", Number(li.dataset.idx) === index);
+        }
+        redrawOverlay();
+      }
+
+      // Initialize first procedural sample immediately
+      await pickSample("receipt");
+
+      const autoRun = new URLSearchParams(location.search).has("auto");
+      createModelLoader({
+        mount: $("model-loader"),
+        model: MODEL_INFO,
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          $("run").disabled = false;
+          if (autoRun) $("run").click();
+        },
+        dispose: (inst) => inst.dispose(),
+        onDispose: () => {
+          $("run").disabled = true;
+        },
+      });
+
+      $("run").addEventListener("click", async () => {
+        if (!state.bmp) {
+          $("status").textContent = "Pick or upload an image first.";
+          return;
+        }
+        $("run").disabled = true;
+        $("status").classList.remove("err", "ok");
+        $("status").textContent = "Running Stage 1 (DBNet detection) → Stage 2 (CTC recognition)…";
+        try {
+          const opts = {
+            detThresh: +$("detThresh").value,
+            boxThresh: +$("boxThresh").value,
+            minRecScore: +$("minRecScore").value,
+            limit: +$("limit").value,
+          };
+          const res = await engine.recognize(await createImageBitmap(state.bmp), opts);
+          state.last = res;
+          state.selectedLine = 0;
+
+          await redrawOverlay();
+          $("canvas").setAttribute(
+            "aria-label",
+            `Document image with ${res.lines.length} recognized text line(s)`,
+          );
+
+          $("resultWrap").hidden = false;
+          $("lineCount").textContent = String(res.lines.length);
+          $("lineLabel").textContent =
+            res.lines.length === 1 ? "line recognized" : "lines recognized";
+          $("rBackend").textContent = res.device.toUpperCase();
+          $("rDet").textContent = `${res.detMs} ms`;
+          $("rRec").textContent = `${res.recMs} ms`;
+          $("rTotal").textContent = `${res.totalMs} ms`;
+          $("rDims").textContent = `${res.mapW}×${res.mapH}`;
+
+          $("lineList").replaceChildren(
+            ...res.lines.map((line, i) => {
+              const li = document.createElement("li");
+              li.dataset.idx = String(i);
+              li.tabIndex = 0;
+              li.setAttribute("role", "button");
+              li.setAttribute("aria-label", `Inspect line ${i + 1}: ${line.text}`);
+              li.innerHTML =
+                `<span class="line-idx">${i + 1}</span>` +
+                `<span class="line-text">${escapeHTML(line.text)}</span>` +
+                `<span class="line-meta">${(line.recScore * 100).toFixed(1)}% · ${line.recMs}ms</span>`;
+              li.addEventListener("click", () => renderCharInspector(i));
+              li.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  renderCharInspector(i);
+                }
+              });
+              return li;
+            }),
+          );
+
+          const joined = res.lines.map((l) => l.text).join("\n");
+          $("fullText").value = joined;
+          $("copyText").disabled = joined.length === 0;
+
+          // Update "See inside"
+          $("insideEmpty").hidden = true;
+          $("insideWrap").hidden = false;
+          drawHeatmap($("heat"), res.heat, res.mapW, res.mapH, 360);
+          $("heatMeta").textContent = `${res.mapW}×${res.mapH} · ${res.totalBoxesDetected} boxes detected`;
+
+          const total = Math.max(1, res.detMs + res.recMs);
+          const detPct = Math.round((res.detMs / total) * 100);
+          $("barDet").style.width = `${detPct}%`;
+          $("barRec").style.width = `${100 - detPct}%`;
+          $("insideDet").textContent = `${res.detMs} ms (${detPct}%)`;
+          $("insideRec").textContent = `${res.recMs} ms (${100 - detPct}%)`;
+          $("insideVocab").textContent = `${res.dictSize.toLocaleString()} chars`;
+
+          if (res.lines.length > 0) {
+            renderCharInspector(0);
+          } else {
+            $("selectedLineTitle").textContent = "No lines above threshold";
+            $("charStrip").replaceChildren();
+            $("charMeta").textContent = "Try lowering DB pixel threshold or box score.";
+          }
+
+          $("status").textContent = `Done — recognized ${res.lines.length} line(s) in ${res.totalMs} ms (det ${res.detMs} ms + rec ${res.recMs} ms).`;
+          $("status").classList.add("ok");
+        } catch (err) {
+          $("status").textContent = `OCR failed: ${err?.message ?? err}`;
+          $("status").classList.add("err");
+        } finally {
+          $("run").disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
