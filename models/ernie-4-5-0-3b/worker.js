@@ -3,8 +3,8 @@
 //
 // ERNIE 4.5 is Baidu's 2025 open family; the 0.3B is its smallest post-trained chat model — a compact,
 // strongly BILINGUAL (English + Chinese) instruct LLM at a size that runs anywhere. This ONNX build has
-// the `ernie4_5` architecture, whose model class landed in Transformers.js **4.2.0** — newer than the
-// repo's shared 3.7.5 pin — so this ONE worker imports 4.2.0 LOCALLY (the isolated version-pin escape
+// the `ernie4_5` architecture, whose model class landed in Transformers.js **4.2.0+** — newer than the
+// repo's shared 3.7.5 pin — so this ONE worker imports 4.3.0 LOCALLY (the isolated version-pin escape
 // hatch; the shared lib/webai.js and every other page stay on 3.7.5, and lib/model-cache.js is
 // version-agnostic so auto-init still works). At ~0.36B params it runs on the UNIVERSAL WebAssembly/CPU
 // path (dtype q8, onnx/model_quantized.onnx, ~430 MB); when a real WebGPU adapter is present the worker
@@ -13,7 +13,7 @@
 
 // Isolated version pin: ernie4_5 requires Transformers.js >= 4.2.0 (absent from the shared 3.7.5).
 // Scoped to THIS worker only — do not bump shared lib/webai.js (precedent: sam2-segmentation/worker.js).
-const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0";
+const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0";
 
 const MODEL_ID = "onnx-community/ERNIE-4.5-0.3B-ONNX";
 let generator = null;
@@ -46,7 +46,7 @@ async function ensureLoaded() {
   DEVICE = picked.device;
   DTYPE = picked.dtype;
   console.log(
-    `[ernie worker] loading ${MODEL_ID} on ${DEVICE} (${DTYPE}) via transformers.js 4.2.0`,
+    `[ernie worker] loading ${MODEL_ID} on ${DEVICE} (${DTYPE}) via transformers.js 4.3.0`,
   );
   // String literal at the call site (portfolio gate): the model id must be statically extractable;
   // MODEL_ID stays for the honest logging above.

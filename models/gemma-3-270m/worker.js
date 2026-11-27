@@ -3,8 +3,8 @@
 //
 // Gemma 3 270M is Google's SMALLEST Gemma 3 (2025) — a ~270M-parameter instruction-tuned chat model,
 // the "runs anywhere" tier of the Gemma 3 family. This ONNX build has the `gemma3_text` architecture,
-// whose model class landed in Transformers.js **4.2.0** — newer than the repo's shared 3.7.5 pin — so
-// this ONE worker imports 4.2.0 LOCALLY (the isolated version-pin escape hatch; the shared lib/webai.js
+// whose model class landed in Transformers.js **4.2.0+** — newer than the repo's shared 3.7.5 pin — so
+// this ONE worker imports 4.3.0 LOCALLY (the isolated version-pin escape hatch; the shared lib/webai.js
 // and every other page stay on 3.7.5, and lib/model-cache.js is version-agnostic so auto-init still
 // works). Precedent: models/sam2-segmentation/worker.js and models/ernie-4-5-0-3b/worker.js.
 //
@@ -19,7 +19,7 @@
 
 // Isolated version pin: gemma3_text requires Transformers.js >= 4.2.0 (absent from the shared 3.7.5).
 // Scoped to THIS worker only — do not bump shared lib/webai.js.
-const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0";
+const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0";
 
 const MODEL_ID = "onnx-community/gemma-3-270m-it-ONNX";
 let generator = null;
@@ -53,7 +53,7 @@ async function ensureLoaded() {
   DEVICE = picked.device;
   DTYPE = picked.dtype;
   console.log(
-    `[gemma3-270m worker] loading ${MODEL_ID} on ${DEVICE} (${DTYPE}) via transformers.js 4.2.0`,
+    `[gemma3-270m worker] loading ${MODEL_ID} on ${DEVICE} (${DTYPE}) via transformers.js 4.3.0`,
   );
   generator = await pipeline("text-generation", "onnx-community/gemma-3-270m-it-ONNX", {
     device: DEVICE,

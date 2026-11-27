@@ -4,7 +4,7 @@
 //
 // ERNIE-4.5-0.3B is Baidu's 2025 open family — a compact, strongly bilingual (English + Chinese)
 // instruct LLM. The ONNX build (onnx-community/ERNIE-4.5-0.3B-ONNX) has the `ernie4_5` architecture,
-// whose class landed in Transformers.js 4.2.0, so the worker pins that version LOCALLY. The worker
+// whose class landed in Transformers.js 4.2.0+, so the worker pins 4.3.0 LOCALLY. The worker
 // probes for a real WebGPU adapter and runs on WebGPU (dtype q4f16) when present, else on the universal
 // WebAssembly/CPU path (dtype q8) — the point of this ~0.36B model is that it runs on ANY device.
 

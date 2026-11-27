@@ -4,8 +4,8 @@
 // interleaves short-range gated convolution blocks with grouped-query attention, designed from the
 // ground up for fast CPU/edge inference rather than being a scaled-down transformer. Its model class
 // (`lfm2`) is NOT registered in the shared Transformers.js 3.7.5 pin, so this worker uses the isolated
-// **version-pin escape hatch** (precedent: models/sam2-segmentation/worker.js pins 4.2.0) — it imports
-// @huggingface/transformers@4.2.0 LOCALLY here only. lib/webai.js and every other page stay on 3.7.5.
+// **version-pin escape hatch** (precedent: models/sam2-segmentation/worker.js pins 4.3.0) — it imports
+// @huggingface/transformers@4.3.0 LOCALLY here only. lib/webai.js and every other page stay on 3.7.5.
 //
 // DTYPE is device-adaptive, and both paths are REAL:
 //   • WebGPU present → dtype "q4f16" (~260 MB). The onnx-community quantized export block-quantizes the
@@ -17,7 +17,7 @@
 // The page picks the device+dtype (from a real adapter probe) and tells us which to load, so the
 // download label always matches what is actually fetched — never a silent large download.
 
-const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0";
+const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0";
 const MODEL_ID = "onnx-community/LFM2-350M-ONNX";
 
 let generator = null;

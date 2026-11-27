@@ -13,7 +13,7 @@
 //          vision encoder + SmolLM2 decoder, fine-tuned on synthetic document/table/formula/chart data.
 // Classes: AutoProcessor + AutoModelForVision2Seq. idefics3 loads in 3.7.5 for SmolVLM v1, BUT
 //          SmolDocling's ONNX only loads under Transformers.js v4+ (in 3.7.5 the session build aborts
-//          with a bare numeric error — verified). So this worker PINS v4.2.0 locally, exactly like the
+//          with a bare numeric error — verified). So this worker PINS v4.3.0 locally, exactly like the
 //          SAM2 worker pins v4 for Sam2Model. The shared lib/webai.js stays 3.7.5; model-cache is
 //          version-agnostic so the auto-init loader still works.
 // dtype:   q4 — VERIFIED to produce coherent DocTags on WebGPU. The q4f16 / fp16 / int8 exports are all
@@ -23,7 +23,7 @@
 
 // SmolDocling's ONNX needs Transformers.js v4+; the shared webai.js is pinned to 3.7.5. Pin v4 LOCALLY
 // here only — a per-model choice, not a shared-file change. Precedent: models/sam2-segmentation/worker.js
-const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.2.0";
+const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0";
 
 const MODEL_ID = "docling-project/SmolDocling-256M-preview";
 let processor = null;
