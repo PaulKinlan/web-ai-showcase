@@ -11,7 +11,8 @@ const WORKER_URL = new URL("./worker.js", import.meta.url);
 const KOKORO_WORKER_URL = new URL("../kokoro-text-to-speech/worker.js", import.meta.url);
 
 export class Lfm25VlEngine {
-  constructor() {
+  constructor({ workerFactory = null } = {}) {
+    this._workerFactory = workerFactory;
     this.worker = null;
     this.ready = false;
     this.device = "wasm";
@@ -20,6 +21,8 @@ export class Lfm25VlEngine {
     this.reason = null;
     this.doImageSplittingDefault = false;
     this.gpu = null;
+    this.requestedBackend = null;
+    this._loadingBackend = null;
     this.onProgress = null;
     this._loadWaiters = [];
     this._probeWaiters = [];
@@ -29,12 +32,29 @@ export class Lfm25VlEngine {
 
   _ensureWorker() {
     if (this.worker) return this.worker;
-    const worker = new Worker(WORKER_URL, { type: "module" });
-    worker.addEventListener("message", (e) => this._onMessage(e.data));
-    worker.addEventListener("error", (e) => {
-      const err = new Error(e.message || "LFM2.5-VL-450M worker crashed or failed to start");
-      this._rejectAll(err);
+    const worker = this._workerFactory
+      ? this._workerFactory(WORKER_URL)
+      : new Worker(WORKER_URL, { type: "module" });
+    const onFatal = (err) => {
+      if (this.worker !== worker) return;
+      try {
+        worker.terminate();
+      } catch { /* ignore */ }
+      this.worker = null;
       this.ready = false;
+      this.requestedBackend = null;
+      this._loadingBackend = null;
+      this._rejectAll(err);
+    };
+    worker.addEventListener("message", (e) => {
+      if (this.worker !== worker) return;
+      this._onMessage(e.data);
+    });
+    worker.addEventListener("error", (e) => {
+      onFatal(new Error(e?.message || "LFM2.5-VL-450M worker crashed or failed to start"));
+    });
+    worker.addEventListener("messageerror", () => {
+      onFatal(new Error("LFM2.5-VL-450M worker sent an unreadable message"));
     });
     this.worker = worker;
     return worker;
@@ -77,6 +97,8 @@ export class Lfm25VlEngine {
         this.reason = msg.reason || null;
         this.doImageSplittingDefault = Boolean(msg.doImageSplittingDefault);
         this.gpu = msg.gpu || this.gpu;
+        this.requestedBackend = this._loadingBackend || this.requestedBackend || "auto";
+        this._loadingBackend = null;
         const info = {
           device: this.device,
           dtypeLabel: this.dtypeLabel,
@@ -150,6 +172,7 @@ export class Lfm25VlEngine {
           this._active = null;
           current.reject(err);
         } else {
+          this._loadingBackend = null;
           this._rejectAll(err);
         }
         break;
@@ -167,10 +190,29 @@ export class Lfm25VlEngine {
 
   load(onProgress, { backend = "auto" } = {}) {
     if (onProgress) this.onProgress = onProgress;
+    const reqBackend = String(backend || "auto").toLowerCase();
+    if (
+      this.ready &&
+      this.worker &&
+      (this.requestedBackend === reqBackend || (reqBackend === "wasm" && this.device === "wasm"))
+    ) {
+      return Promise.resolve({
+        device: this.device,
+        dtypeLabel: this.dtypeLabel,
+        sizeMB: this.sizeMB,
+        reason: this.reason,
+        doImageSplittingDefault: this.doImageSplittingDefault,
+        gpu: this.gpu,
+      });
+    }
     const worker = this._ensureWorker();
+    const shouldPost = this._loadWaiters.length === 0 || this._loadingBackend !== reqBackend;
+    this._loadingBackend = reqBackend;
     return new Promise((resolve, reject) => {
       this._loadWaiters.push({ resolve, reject });
-      worker.postMessage({ type: "load", backend });
+      if (shouldPost) {
+        worker.postMessage({ type: "load", backend: reqBackend });
+      }
     });
   }
 
@@ -226,6 +268,8 @@ export class Lfm25VlEngine {
    */
   dispose(reason = "LFM2.5-VL-450M engine disposed") {
     this.ready = false;
+    this.requestedBackend = null;
+    this._loadingBackend = null;
     this._rejectAll(new Error(reason));
     if (this.worker) {
       try {
@@ -244,12 +288,14 @@ export class Lfm25VlEngine {
  * with genuine dispose() that terminates the worker and rejects every pending Promise cleanly.
  */
 export class KokoroTtsStage {
-  constructor() {
+  constructor({ workerFactory = null } = {}) {
+    this._workerFactory = workerFactory;
     this.worker = null;
     this.ready = false;
     this.device = "wasm";
     this.voices = [];
     this.onProgress = null;
+    this._loading = false;
     this._loadWaiters = [];
     this._pending = new Map();
     this._id = 0;
@@ -257,11 +303,28 @@ export class KokoroTtsStage {
 
   _ensureWorker() {
     if (this.worker) return this.worker;
-    const worker = new Worker(KOKORO_WORKER_URL, { type: "module" });
-    worker.addEventListener("message", (e) => this._onMessage(e.data));
-    worker.addEventListener("error", (e) => {
-      this._rejectAll(new Error(e.message || "Kokoro TTS worker failed to start"));
+    const worker = this._workerFactory
+      ? this._workerFactory(KOKORO_WORKER_URL)
+      : new Worker(KOKORO_WORKER_URL, { type: "module" });
+    const onFatal = (err) => {
+      if (this.worker !== worker) return;
+      try {
+        worker.terminate();
+      } catch { /* ignore */ }
+      this.worker = null;
       this.ready = false;
+      this._loading = false;
+      this._rejectAll(err);
+    };
+    worker.addEventListener("message", (e) => {
+      if (this.worker !== worker) return;
+      this._onMessage(e.data);
+    });
+    worker.addEventListener("error", (e) => {
+      onFatal(new Error(e?.message || "Kokoro TTS worker crashed or failed to start"));
+    });
+    worker.addEventListener("messageerror", () => {
+      onFatal(new Error("Kokoro TTS worker sent an unreadable message"));
     });
     this.worker = worker;
     return worker;
@@ -283,6 +346,7 @@ export class KokoroTtsStage {
       this.onProgress?.(msg.p);
     } else if (msg.type === "ready") {
       this.ready = true;
+      this._loading = false;
       this.device = msg.device || "wasm";
       this.voices = Array.isArray(msg.voices) ? msg.voices : [];
       const waiters = this._loadWaiters;
@@ -301,6 +365,7 @@ export class KokoroTtsStage {
         this._pending.delete(msg.id);
         p.reject(err);
       } else {
+        this._loading = false;
         this._rejectAll(err);
       }
     }
@@ -314,7 +379,10 @@ export class KokoroTtsStage {
     const worker = this._ensureWorker();
     return new Promise((resolve, reject) => {
       this._loadWaiters.push({ resolve, reject });
-      worker.postMessage({ type: "load", device });
+      if (this._loadWaiters.length === 1 && !this._loading) {
+        this._loading = true;
+        worker.postMessage({ type: "load", device });
+      }
     });
   }
 
@@ -331,6 +399,7 @@ export class KokoroTtsStage {
 
   dispose(reason = "Kokoro-82M TTS disposed") {
     this.ready = false;
+    this._loading = false;
     this._rejectAll(new Error(reason));
     if (this.worker) {
       try {
@@ -698,8 +767,8 @@ export function drawTokenSparkline(canvas, tokenTimestamps = []) {
   const muted = cs.getPropertyValue("--muted").trim() || "GrayText";
 
   const dpr = Math.min(2, self.devicePixelRatio || 1);
-  const cssW = canvas.clientWidth || canvas.width || 480;
-  const cssH = canvas.clientHeight || canvas.height || 84;
+  const cssW = canvas.clientWidth || 480;
+  const cssH = canvas.clientHeight || 84;
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
 
@@ -758,8 +827,8 @@ export function drawAudioWaveform(canvas, pcm, progress = 0) {
   const muted = cs.getPropertyValue("--muted").trim() || "GrayText";
 
   const dpr = Math.min(2, self.devicePixelRatio || 1);
-  const cssW = canvas.clientWidth || canvas.width || 560;
-  const cssH = canvas.clientHeight || canvas.height || 86;
+  const cssW = canvas.clientWidth || 560;
+  const cssH = canvas.clientHeight || 86;
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
 

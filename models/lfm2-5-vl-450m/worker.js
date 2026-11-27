@@ -16,6 +16,10 @@ let mod = null;
 let processor = null;
 let model = null;
 let activeConfig = null;
+let activeRequestedBackend = null;
+let loadingPromise = null;
+let loadingBackend = null;
+let loadEpoch = 0;
 let activeStopper = null;
 let activeRunId = null;
 
@@ -64,78 +68,141 @@ async function probeGPU() {
 }
 
 async function disposeLoaded() {
+  loadEpoch += 1;
+  loadingPromise = null;
+  loadingBackend = null;
   if (activeStopper) {
     try {
       activeStopper.interrupt();
     } catch { /* ignore */ }
     activeStopper = null;
   }
-  try {
-    await model?.dispose?.();
-  } catch { /* ignore */ }
+  const prevModel = model;
   model = null;
   processor = null;
   activeConfig = null;
+  activeRequestedBackend = null;
+  try {
+    await prevModel?.dispose?.();
+  } catch { /* ignore */ }
 }
 
-async function ensureLoaded(preferredBackend = "auto") {
+async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}) {
+  const reqBackend = String(preferredBackend || "auto").toLowerCase();
+
+  // Coalesce concurrent loads for the same requested backend.
+  if (loadingPromise && loadingBackend === reqBackend) {
+    const res = await loadingPromise;
+    if (emitReady && model && processor && activeConfig) {
+      post({ type: "ready", ...activeConfig, gpu: res.gpu });
+    }
+    return activeConfig;
+  }
+
   const gpu = await probeGPU();
   const target = selectBackendConfig({
-    preferredBackend,
+    preferredBackend: reqBackend,
     hasWebGPU: gpu.hasWebGPU,
     hasShaderF16: gpu.hasShaderF16,
   });
 
-  if (model && processor && activeConfig && activeConfig.device === target.device) {
-    post({ type: "ready", ...activeConfig, gpu });
+  // Reuse an already-loaded model when the requested backend matches (including "auto" after
+  // a WebGPU -> WASM fallback, so subsequent "auto" loads never re-attempt a failing WebGPU init).
+  const canReuse = Boolean(
+    model &&
+      processor &&
+      activeConfig &&
+      (activeConfig.device === target.device ||
+        (reqBackend === "auto" && activeRequestedBackend === "auto")),
+  );
+  if (canReuse) {
+    if (emitReady) post({ type: "ready", ...activeConfig, gpu });
     return activeConfig;
   }
 
-  if (model || processor) {
+  if (model || processor || loadingPromise) {
     await disposeLoaded();
   }
 
-  if (!mod) {
-    mod = await import(TRANSFORMERS_URL);
-  }
-  const { AutoProcessor, AutoModelForImageTextToText, env } = mod;
-  env.allowLocalModels = false;
+  const myEpoch = ++loadEpoch;
+  loadingBackend = reqBackend;
 
-  processor = await AutoProcessor.from_pretrained("onnx-community/LFM2.5-VL-450M-ONNX", {
-    progress_callback: postProgress,
-  });
+  const task = (async () => {
+    if (!mod) {
+      mod = await import(TRANSFORMERS_URL);
+    }
+    if (myEpoch !== loadEpoch) {
+      throw new Error("Model load cancelled by dispose");
+    }
+    const { AutoProcessor, AutoModelForImageTextToText, env } = mod;
+    env.allowLocalModels = false;
 
-  let chosen = target;
-  try {
-    model = await AutoModelForImageTextToText.from_pretrained("onnx-community/LFM2.5-VL-450M-ONNX", {
-      device: chosen.device,
-      dtype: chosen.dtype,
+    const loadedProcessor = await AutoProcessor.from_pretrained("onnx-community/LFM2.5-VL-450M-ONNX", {
       progress_callback: postProgress,
     });
-  } catch (err) {
-    if (chosen.device === "webgpu") {
-      // Honest degradation to CPU WASM with fp32 embed_tokens when WebGPU init fails.
-      post({
-        type: "progress",
-        p: { status: "initiate", file: "WebGPU init failed — switching to CPU WASM…" },
-      });
-      chosen = {
-        ...selectBackendConfig({ preferredBackend: "wasm" }),
-        reason: `webgpu-load-failed: ${String(err?.message || err).slice(0, 120)}`,
-      };
-      model = await AutoModelForImageTextToText.from_pretrained("onnx-community/LFM2.5-VL-450M-ONNX", {
+    if (myEpoch !== loadEpoch) {
+      throw new Error("Model load cancelled by dispose");
+    }
+
+    let chosen = target;
+    let loadedModel;
+    try {
+      loadedModel = await AutoModelForImageTextToText.from_pretrained("onnx-community/LFM2.5-VL-450M-ONNX", {
         device: chosen.device,
         dtype: chosen.dtype,
         progress_callback: postProgress,
       });
-    } else {
-      throw err;
+    } catch (err) {
+      if (myEpoch !== loadEpoch) {
+        throw new Error("Model load cancelled by dispose");
+      }
+      if (chosen.device === "webgpu") {
+        // Honest degradation to CPU WASM with fp32 embed_tokens when WebGPU init fails.
+        post({
+          type: "progress",
+          p: { status: "initiate", file: "WebGPU init failed — switching to CPU WASM…" },
+        });
+        chosen = {
+          ...selectBackendConfig({ preferredBackend: "wasm" }),
+          reason: `webgpu-load-failed: ${String(err?.message || err).slice(0, 120)}`,
+        };
+        loadedModel = await AutoModelForImageTextToText.from_pretrained("onnx-community/LFM2.5-VL-450M-ONNX", {
+          device: chosen.device,
+          dtype: chosen.dtype,
+          progress_callback: postProgress,
+        });
+      } else {
+        throw err;
+      }
+    }
+
+    if (myEpoch !== loadEpoch) {
+      try {
+        await loadedModel?.dispose?.();
+      } catch { /* ignore */ }
+      throw new Error("Model load cancelled by dispose");
+    }
+
+    processor = loadedProcessor;
+    model = loadedModel;
+    activeConfig = chosen;
+    activeRequestedBackend = reqBackend;
+    return { config: chosen, gpu };
+  })();
+
+  loadingPromise = task;
+  try {
+    const res = await task;
+    if (emitReady && myEpoch === loadEpoch) {
+      post({ type: "ready", ...res.config, gpu: res.gpu });
+    }
+    return res.config;
+  } finally {
+    if (loadingPromise === task) {
+      loadingPromise = null;
+      loadingBackend = null;
     }
   }
-
-  activeConfig = chosen;
-  post({ type: "ready", ...activeConfig, gpu });
-  return activeConfig;
 }
 
 async function runInference({
@@ -148,42 +215,9 @@ async function runInference({
   doImageSplitting = null,
 }) {
   if (!model || !processor || !activeConfig) {
-    await ensureLoaded("auto");
+    await ensureLoaded("auto", { emitReady: false });
   }
   const { TextStreamer, load_image, RawImage, InterruptableStoppingCriteria } = mod;
-
-  const useSplitting = doImageSplitting == null
-    ? activeConfig.doImageSplittingDefault
-    : Boolean(doImageSplitting);
-  if (processor.image_processor && "do_image_splitting" in processor.image_processor) {
-    processor.image_processor.do_image_splitting = useSplitting;
-  }
-
-  const template = processor.apply_chat_template(messages, { add_generation_prompt: true });
-  post({ type: "prompt", id, template });
-
-  const img = typeof load_image === "function"
-    ? await load_image(image)
-    : await RawImage.fromURL(image);
-
-  const inputs = await processor(img, template, { add_special_tokens: false });
-  const promptTokens = inputs.input_ids?.dims?.at(-1) ?? null;
-  const pixelShape = inputs.pixel_values?.dims ? Array.from(inputs.pixel_values.dims) : null;
-  const spatialShapes = inputs.spatial_shapes?.dims ? Array.from(inputs.spatial_shapes.dims) : null;
-  post({
-    type: "shape",
-    id,
-    promptTokens,
-    pixelShape,
-    spatialShapes,
-    doImageSplitting: useSplitting,
-  });
-
-  const t0 = performance.now();
-  let ttftMs = null;
-  let tokenCount = 0;
-  let streamedText = "";
-  const tokenTimestamps = [];
 
   const stopper = typeof InterruptableStoppingCriteria === "function"
     ? new InterruptableStoppingCriteria()
@@ -191,82 +225,150 @@ async function runInference({
   activeStopper = stopper;
   activeRunId = id;
 
-  const streamer = new TextStreamer(processor.tokenizer, {
-    skip_prompt: true,
-    skip_special_tokens: true,
-    token_callback_function: (ids) => {
-      const now = Math.round(performance.now() - t0);
-      const n = Array.isArray(ids) ? ids.length : 1;
-      for (let i = 0; i < n; i++) tokenTimestamps.push(now);
-      tokenCount += n;
-      if (ttftMs === null) ttftMs = now;
-    },
-    callback_function: (chunk) => {
-      if (!chunk) return;
-      streamedText += chunk;
-      post({
-        type: "token",
-        id,
-        chunk,
-        tokens: tokenCount,
-        t: Math.round(performance.now() - t0),
-        ttftMs,
-      });
-    },
-  });
-
-  const clampedMax = Math.max(16, Math.min(512, Number(maxNewTokens) || 128));
-  const temp = Math.max(0, Math.min(1.2, Number(temperature) || 0));
-  const genArgs = {
-    ...inputs,
-    max_new_tokens: clampedMax,
-    do_sample: temp > 0,
-    repetition_penalty: Math.max(1.0, Math.min(1.5, Number(repetitionPenalty) || 1.05)),
-    streamer,
-  };
-  if (temp > 0) {
-    genArgs.temperature = temp;
-    genArgs.top_p = 0.9;
-  }
-  if (stopper) {
-    genArgs.stopping_criteria = [stopper];
-  }
-
-  let outputs;
   try {
-    outputs = await model.generate(genArgs);
+    const useSplitting = doImageSplitting == null
+      ? activeConfig.doImageSplittingDefault
+      : Boolean(doImageSplitting);
+    if (processor.image_processor && "do_image_splitting" in processor.image_processor) {
+      processor.image_processor.do_image_splitting = useSplitting;
+    }
+
+    const template = processor.apply_chat_template(messages, { add_generation_prompt: true });
+    post({ type: "prompt", id, template });
+
+    const img = typeof load_image === "function"
+      ? await load_image(image)
+      : await RawImage.fromURL(image);
+
+    if (stopper?.interrupted) {
+      post({
+        type: "done",
+        id,
+        text: "",
+        ms: 0,
+        ttftMs: 0,
+        tokens: 0,
+        promptTokens: null,
+        pixelShape: null,
+        tokenTimestamps: [],
+        cancelled: true,
+        device: activeConfig.device,
+        dtypeLabel: activeConfig.dtypeLabel,
+      });
+      return;
+    }
+
+    const inputs = await processor(img, template, { add_special_tokens: false });
+    const promptTokens = inputs.input_ids?.dims?.at(-1) ?? null;
+    const pixelShape = inputs.pixel_values?.dims ? Array.from(inputs.pixel_values.dims) : null;
+    const spatialShapes = inputs.spatial_shapes?.dims ? Array.from(inputs.spatial_shapes.dims) : null;
+    post({
+      type: "shape",
+      id,
+      promptTokens,
+      pixelShape,
+      spatialShapes,
+      doImageSplitting: useSplitting,
+    });
+
+    if (stopper?.interrupted) {
+      post({
+        type: "done",
+        id,
+        text: "",
+        ms: 0,
+        ttftMs: 0,
+        tokens: 0,
+        promptTokens,
+        pixelShape,
+        tokenTimestamps: [],
+        cancelled: true,
+        device: activeConfig.device,
+        dtypeLabel: activeConfig.dtypeLabel,
+      });
+      return;
+    }
+
+    const t0 = performance.now();
+    let ttftMs = null;
+    let tokenCount = 0;
+    let streamedText = "";
+    const tokenTimestamps = [];
+
+    const streamer = new TextStreamer(processor.tokenizer, {
+      skip_prompt: true,
+      skip_special_tokens: true,
+      token_callback_function: (ids) => {
+        const now = Math.round(performance.now() - t0);
+        const n = Array.isArray(ids) ? ids.length : 1;
+        for (let i = 0; i < n; i++) tokenTimestamps.push(now);
+        tokenCount += n;
+        if (ttftMs === null) ttftMs = now;
+      },
+      callback_function: (chunk) => {
+        if (!chunk) return;
+        streamedText += chunk;
+        post({
+          type: "token",
+          id,
+          chunk,
+          tokens: tokenCount,
+          t: Math.round(performance.now() - t0),
+          ttftMs,
+        });
+      },
+    });
+
+    const clampedMax = Math.max(16, Math.min(512, Number(maxNewTokens) || 128));
+    const temp = Math.max(0, Math.min(1.2, Number(temperature) || 0));
+    const genArgs = {
+      ...inputs,
+      max_new_tokens: clampedMax,
+      do_sample: temp > 0,
+      repetition_penalty: Math.max(1.0, Math.min(1.5, Number(repetitionPenalty) || 1.05)),
+      streamer,
+    };
+    if (temp > 0) {
+      genArgs.temperature = temp;
+      genArgs.top_p = 0.9;
+    }
+    if (stopper) {
+      genArgs.stopping_criteria = [stopper];
+    }
+
+    const outputs = await model.generate(genArgs);
+
+    let decodedText = streamedText;
+    try {
+      if (outputs && promptTokens != null && typeof processor.batch_decode === "function") {
+        const sliced = outputs.slice(null, [promptTokens, null]);
+        const decoded = processor.batch_decode(sliced, { skip_special_tokens: true });
+        if (Array.isArray(decoded) && decoded[0]) decodedText = decoded[0];
+      }
+    } catch { /* keep streamed accumulator */ }
+
+    const ms = Math.round(performance.now() - t0);
+    const text = cleanGeneratedText(decodedText || streamedText);
+    post({
+      type: "done",
+      id,
+      text,
+      ms,
+      ttftMs: ttftMs ?? ms,
+      tokens: tokenCount,
+      promptTokens,
+      pixelShape,
+      tokenTimestamps,
+      cancelled: Boolean(stopper?.interrupted),
+      device: activeConfig.device,
+      dtypeLabel: activeConfig.dtypeLabel,
+    });
   } finally {
     if (activeRunId === id) {
       activeStopper = null;
       activeRunId = null;
     }
   }
-
-  let decodedText = streamedText;
-  try {
-    if (outputs && promptTokens != null && typeof processor.batch_decode === "function") {
-      const sliced = outputs.slice(null, [promptTokens, null]);
-      const decoded = processor.batch_decode(sliced, { skip_special_tokens: true });
-      if (Array.isArray(decoded) && decoded[0]) decodedText = decoded[0];
-    }
-  } catch { /* keep streamed accumulator */ }
-
-  const ms = Math.round(performance.now() - t0);
-  const text = cleanGeneratedText(decodedText || streamedText);
-  post({
-    type: "done",
-    id,
-    text,
-    ms,
-    ttftMs: ttftMs ?? ms,
-    tokens: tokenCount,
-    promptTokens,
-    pixelShape,
-    tokenTimestamps,
-    cancelled: Boolean(stopper?.interrupted),
-    device: activeConfig.device,
-    dtypeLabel: activeConfig.dtypeLabel,
-  });
 }
 
 self.addEventListener("message", async (e) => {
@@ -282,7 +384,7 @@ self.addEventListener("message", async (e) => {
       });
       post({ type: "probe-result", gpu, recommended });
     } else if (type === "load") {
-      await ensureLoaded(data.backend || "auto");
+      await ensureLoaded(data.backend || "auto", { emitReady: true });
     } else if (type === "run") {
       await runInference(data);
     } else if (type === "cancel") {

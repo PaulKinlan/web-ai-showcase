@@ -605,6 +605,9 @@
       let loaded = false;
       let busy = false;
       let camStream = null;
+      let unloading = false;
+      let sampleSeq = 0;
+      let runSeq = 0;
       let lastAnswer = "";
 
       // Render 16-layer hybrid Conv+GQA architecture map
@@ -619,9 +622,11 @@
       function updateRunButtons() {
         runBtn.disabled = !loaded || busy;
         stopBtn.disabled = !busy;
+        $("backendSelect").disabled = busy;
       }
 
       async function selectSample(kind, id) {
+        const seq = ++sampleSeq;
         for (const btn of document.querySelectorAll(".sample-btn")) {
           const on = btn.dataset.kind === kind && btn.dataset.id === id;
           btn.setAttribute("aria-pressed", String(on));
@@ -629,15 +634,18 @@
         try {
           if (kind === "scene") {
             const spec = renderProceduralScene(previewCanvas, id);
+            if (seq !== sampleSeq) return;
             $("sourceCaption").textContent = `Active input: ${spec.label} (procedural HTML5 Canvas 2D)`;
           } else {
             const item = LICENSED_SAMPLES.find((s) => s.id === id) || LICENSED_SAMPLES[0];
             await drawImageSourceToCanvas(previewCanvas, `../../${item.path}`);
+            if (seq !== sampleSeq) return;
             $("sourceCaption").textContent = `Active input: ${item.label} (${item.creator} · ${item.license})`;
           }
           const preview = formatPromptPreview(buildChatMessages({ prompt: promptInput.value }));
           $("insideTemplate").textContent = preview;
         } catch (err) {
+          if (seq !== sampleSeq) return;
           runStatus.className = "status err";
           runStatus.textContent = `Could not render selected image: ${err?.message || err}`;
         }
@@ -680,6 +688,7 @@
             `LFM2.5-VL-450M ready on ${engine.device.toUpperCase()} (${engine.dtypeLabel}). Click Ask LFM2.5-VL-450M to stream.`;
         },
         onDispose: () => {
+          runSeq += 1;
           loaded = false;
           busy = false;
           updateRunButtons();
@@ -727,8 +736,10 @@
       $("fileInput").addEventListener("change", async () => {
         const file = $("fileInput").files?.[0];
         if (!file) return;
+        const seq = ++sampleSeq;
         try {
           const dims = await drawImageSourceToCanvas(previewCanvas, file);
+          if (seq !== sampleSeq) return;
           for (const btn of document.querySelectorAll(".sample-btn")) {
             btn.setAttribute("aria-pressed", "false");
           }
@@ -736,6 +747,7 @@
           runStatus.className = "status";
           runStatus.textContent = `Loaded local upload ${file.name} (${dims.width}×${dims.height}).`;
         } catch (err) {
+          if (seq !== sampleSeq) return;
           runStatus.className = "status err";
           runStatus.textContent = `Could not decode uploaded image: ${err?.message || err}`;
         }
@@ -757,13 +769,20 @@
           runStatus.textContent = "Camera API (getUserMedia) is unavailable in this browser context.";
           return;
         }
+        stopCamera();
         try {
-          camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          if (unloading) {
+            for (const t of stream.getTracks()) t.stop();
+            return;
+          }
+          camStream = stream;
           $("camVideo").srcObject = camStream;
           $("camBox").hidden = false;
           runStatus.className = "status";
           runStatus.textContent = "Camera preview live — click Capture frame to freeze an image for LFM2.5-VL-450M.";
         } catch (err) {
+          if (unloading) return;
           runStatus.className = "status err";
           runStatus.textContent = `Camera access denied or unavailable: ${err?.message || err}`;
         }
@@ -772,6 +791,7 @@
       $("snapBtn").addEventListener("click", () => {
         const video = $("camVideo");
         if (!video.videoWidth || !video.videoHeight) return;
+        sampleSeq += 1;
         const scale = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
         previewCanvas.width = Math.round(video.videoWidth * scale);
         previewCanvas.height = Math.round(video.videoHeight * scale);
@@ -803,6 +823,7 @@
 
       runBtn.addEventListener("click", async () => {
         if (!loaded || busy) return;
+        const seq = ++runSeq;
         const prompt = promptInput.value.trim() || "Describe this image.";
         busy = true;
         lastAnswer = "";
@@ -826,13 +847,16 @@
             temperature,
             doImageSplitting,
             onPrompt: (template) => {
+              if (seq !== runSeq) return;
               $("insideTemplate").textContent = template;
             },
             onShape: ({ promptTokens, pixelShape }) => {
+              if (seq !== runSeq) return;
               $("mPromptTok").textContent = promptTokens != null ? String(promptTokens) : "–";
               $("mPixelShape").textContent = pixelShape ? `[${pixelShape.join("×")}]` : "–";
             },
             onToken: ({ chunk, tokens, t, ttftMs }) => {
+              if (seq !== runSeq) return;
               streamed += chunk;
               responseBox.textContent = streamed;
               $("mTtft").textContent = ttftMs != null ? `${ttftMs} ms` : "–";
@@ -840,6 +864,7 @@
               $("mTotalMs").textContent = `${t} ms`;
             },
           });
+          if (seq !== runSeq) return;
 
           lastAnswer = res.text || streamed;
           responseBox.textContent = lastAnswer || "(Model returned an empty response.)";
@@ -855,16 +880,21 @@
             ? `Stopped early at ${res.tokens} tokens (${res.ms} ms) on ${res.device.toUpperCase()}.`
             : `Completed in ${res.ms} ms (TTFT ${res.ttftMs} ms · ${res.tokens} tokens · ${res.decodeTokensPerSec} tok/s) on ${res.device.toUpperCase()}.`;
         } catch (err) {
+          if (seq !== runSeq) return;
           runStatus.className = "status err";
           runStatus.textContent = `Inference failed: ${err?.message || err}`;
           responseBox.textContent = `Error: ${err?.message || err}`;
         } finally {
-          busy = false;
-          updateRunButtons();
+          if (seq === runSeq) {
+            busy = false;
+            updateRunButtons();
+          }
         }
       });
 
       window.addEventListener("pagehide", () => {
+        unloading = true;
+        runSeq += 1;
         stopCamera();
         engine.dispose("Page unloading");
       });

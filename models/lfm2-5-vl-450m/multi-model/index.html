@@ -17,6 +17,7 @@
     />
     <style>
       button,
+      .button,
       .model-loader button,
       select,
       input[type="range"],
@@ -314,15 +315,19 @@
 
       let vlmReady = false;
       let ttsReady = false;
-      let busy = false;
+      let vlmBusy = false;
+      let ttsBusy = false;
+      let activeStage = null; // null | "vlm" | "tts"
+      let runSeq = 0;
+      let sampleSeq = 0;
       let lastWavUrl = null;
       let lastPcm = null;
 
       function syncButtons() {
-        runPipelineBtn.disabled = !(vlmReady && ttsReady) || busy;
-        runStage1Btn.disabled = !vlmReady || busy;
-        runStage2Btn.disabled = !ttsReady || busy || !scriptBox.value.trim();
-        voiceSelect.disabled = !ttsReady;
+        runPipelineBtn.disabled = !(vlmReady && ttsReady) || vlmBusy || ttsBusy;
+        runStage1Btn.disabled = !vlmReady || vlmBusy;
+        runStage2Btn.disabled = !ttsReady || ttsBusy || !scriptBox.value.trim();
+        voiceSelect.disabled = !ttsReady || ttsBusy;
       }
 
       function populateVoices(voices) {
@@ -340,19 +345,23 @@
       }
 
       async function selectInput(kind, id) {
+        const seq = ++sampleSeq;
         for (const btn of document.querySelectorAll(".sample-btn")) {
           btn.setAttribute("aria-pressed", String(btn.dataset.kind === kind && btn.dataset.id === id));
         }
         try {
           if (kind === "scene") {
             const spec = renderProceduralScene(sceneCanvas, id);
+            if (seq !== sampleSeq) return;
             $("sourceMeta").textContent = `Active: ${spec.label} (procedural HTML5 Canvas 2D)`;
           } else {
             const item = LICENSED_SAMPLES.find((s) => s.id === id) || LICENSED_SAMPLES[1];
             await drawImageSourceToCanvas(sceneCanvas, `../../../${item.path}`, 640);
+            if (seq !== sampleSeq) return;
             $("sourceMeta").textContent = `Active: ${item.label} (${item.creator} · ${item.license})`;
           }
         } catch (err) {
+          if (seq !== sampleSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Could not load scene: ${err?.message || err}`;
         }
@@ -381,7 +390,13 @@
         },
         onDispose: () => {
           vlmReady = false;
-          busy = false;
+          if (vlmBusy) {
+            vlmBusy = false;
+            if (activeStage === "vlm") {
+              activeStage = null;
+              runSeq += 1;
+            }
+          }
           $("s1Stat").textContent = "released";
           syncButtons();
         },
@@ -411,13 +426,19 @@
         },
         onDispose: () => {
           ttsReady = false;
-          busy = false;
+          if (ttsBusy) {
+            ttsBusy = false;
+            if (activeStage === "tts") {
+              activeStage = null;
+              runSeq += 1;
+            }
+          }
           $("s2Stat").textContent = "released";
           syncButtons();
         },
       });
 
-      async function runStage1Describe() {
+      async function runStage1Describe(seq) {
         let streamed = "";
         scriptBox.value = "";
         $("s1Stat").textContent = "generating…";
@@ -427,11 +448,13 @@
           maxNewTokens: PROMPT_PRESETS.audio_describe.maxNewTokens,
           temperature: 0,
           onToken: ({ chunk, tokens, t }) => {
+            if (seq !== runSeq) return;
             streamed += chunk;
             scriptBox.value = streamed;
             $("s1Stat").textContent = `streaming ${tokens} tok (${t} ms)`;
           },
         });
+        if (seq !== runSeq) return null;
         const finalText = (res.text || streamed).trim();
         scriptBox.value = finalText;
         $("s1Stat").textContent =
@@ -439,13 +462,14 @@
         return res;
       }
 
-      async function runStage2Speak(text) {
+      async function runStage2Speak(text, seq) {
         const clean = String(text || "").trim();
         if (!clean) throw new Error("Stage 1 produced an empty description to narrate.");
         const voice = voiceSelect.value || "af_heart";
         const speed = Number($("speedRange").value) || 1.0;
         $("s2Stat").textContent = `synthesizing (${voice})…`;
         const out = await tts.speak(clean, voice, speed);
+        if (seq !== runSeq) return null;
         if (lastWavUrl) URL.revokeObjectURL(lastWavUrl);
         lastWavUrl = URL.createObjectURL(new Blob([out.wav], { type: "audio/wav" }));
         lastPcm = out.pcm;
@@ -463,6 +487,10 @@
         if (!lastPcm || !audioEl.duration) return;
         drawAudioWaveform(waveCanvas, lastPcm, audioEl.currentTime / audioEl.duration);
       });
+      audioEl.addEventListener("ended", () => {
+        if (!lastPcm) return;
+        drawAudioWaveform(waveCanvas, lastPcm, 1);
+      });
 
       for (const btn of document.querySelectorAll(".sample-btn")) {
         btn.addEventListener("click", () => selectInput(btn.dataset.kind, btn.dataset.id));
@@ -472,11 +500,14 @@
       $("fileInput").addEventListener("change", async () => {
         const file = $("fileInput").files?.[0];
         if (!file) return;
+        const seq = ++sampleSeq;
         try {
           const dims = await drawImageSourceToCanvas(sceneCanvas, file, 640);
+          if (seq !== sampleSeq) return;
           for (const b of document.querySelectorAll(".sample-btn")) b.setAttribute("aria-pressed", "false");
           $("sourceMeta").textContent = `Active: ${file.name} (${dims.width}×${dims.height}, stays local)`;
         } catch (err) {
+          if (seq !== sampleSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Failed to load uploaded image: ${err?.message || err}`;
         }
@@ -489,71 +520,111 @@
       scriptBox.addEventListener("input", syncButtons);
 
       runPipelineBtn.addEventListener("click", async () => {
-        if (!vlmReady || !ttsReady || busy) return;
-        busy = true;
+        if (!vlmReady || !ttsReady || vlmBusy || ttsBusy) return;
+        const seq = ++runSeq;
+        vlmBusy = true;
+        activeStage = "vlm";
         syncButtons();
         try {
           statusEl.className = "status";
           statusEl.textContent = "Stage 1/2: Describing image with LFM2.5-VL-450M…";
-          const vlmRes = await runStage1Describe();
+          const vlmRes = await runStage1Describe(seq);
+          if (seq !== runSeq || !vlmRes) return;
+          vlmBusy = false;
 
+          if (!ttsReady) {
+            activeStage = null;
+            statusEl.className = "status";
+            statusEl.textContent =
+              `Stage 1 finished in ${vlmRes.ms} ms, but Stage 2 (Kokoro-82M) was released before narration.`;
+            syncButtons();
+            return;
+          }
+
+          ttsBusy = true;
+          activeStage = "tts";
+          syncButtons();
           statusEl.textContent = `Stage 2/2: Stage 1 finished in ${vlmRes.ms} ms — narrating with Kokoro-82M TTS…`;
-          const ttsRes = await runStage2Speak(scriptBox.value);
+          const ttsRes = await runStage2Speak(scriptBox.value, seq);
+          if (seq !== runSeq || !ttsRes) return;
 
           statusEl.className = "status ok";
           statusEl.textContent =
             `2-stage audio description complete: LFM2.5-VL-450M (${vlmRes.ms} ms, ${vlmRes.tokens} tok) → Kokoro-82M (${ttsRes.ms} ms, ${ttsRes.durSec.toFixed(2)} s WAV).`;
         } catch (err) {
+          if (seq !== runSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Multi-model pipeline failed: ${err?.message || err}`;
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            vlmBusy = false;
+            ttsBusy = false;
+            activeStage = null;
+            syncButtons();
+          }
         }
       });
 
       runStage1Btn.addEventListener("click", async () => {
-        if (!vlmReady || busy) return;
-        busy = true;
+        if (!vlmReady || vlmBusy) return;
+        const seq = ++runSeq;
+        vlmBusy = true;
+        activeStage = "vlm";
         syncButtons();
         try {
           statusEl.className = "status";
           statusEl.textContent = "Running Stage 1 (LFM2.5-VL-450M) locally…";
-          const res = await runStage1Describe();
+          const res = await runStage1Describe(seq);
+          if (seq !== runSeq || !res) return;
           statusEl.className = "status ok";
           statusEl.textContent = `Stage 1 complete in ${res.ms} ms (${res.tokens} tokens). Click Stage 2 Only to narrate.`;
         } catch (err) {
+          if (seq !== runSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Stage 1 failed: ${err?.message || err}`;
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            vlmBusy = false;
+            if (activeStage === "vlm") activeStage = null;
+            syncButtons();
+          }
         }
       });
 
       runStage2Btn.addEventListener("click", async () => {
-        if (!ttsReady || busy || !scriptBox.value.trim()) return;
-        busy = true;
+        if (!ttsReady || ttsBusy || !scriptBox.value.trim()) return;
+        const seq = ++runSeq;
+        ttsBusy = true;
+        activeStage = "tts";
         syncButtons();
         try {
           statusEl.className = "status";
           statusEl.textContent = "Running Stage 2 (Kokoro-82M TTS) locally…";
-          const out = await runStage2Speak(scriptBox.value);
+          const out = await runStage2Speak(scriptBox.value, seq);
+          if (seq !== runSeq || !out) return;
           statusEl.className = "status ok";
           statusEl.textContent = `Stage 2 synthesized ${out.durSec.toFixed(2)} s WAV in ${out.ms} ms on ${out.device.toUpperCase()}.`;
         } catch (err) {
+          if (seq !== runSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Stage 2 failed: ${err?.message || err}`;
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            ttsBusy = false;
+            if (activeStage === "tts") activeStage = null;
+            syncButtons();
+          }
         }
       });
 
       window.addEventListener("pagehide", () => {
+        runSeq += 1;
         vlm.dispose("Page unloading");
         tts.dispose("Page unloading");
-        if (lastWavUrl) URL.revokeObjectURL(lastWavUrl);
+        if (lastWavUrl) {
+          URL.revokeObjectURL(lastWavUrl);
+          lastWavUrl = null;
+        }
       });
 
       selectInput("photo", "obj-cat");

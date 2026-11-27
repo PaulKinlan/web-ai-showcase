@@ -471,9 +471,9 @@ export function evaluateAltText(rawText, { maxAltChars = 125 } = {}) {
   let longDesc = "";
   let visibleText = "";
 
-  const altMatch = cleaned.match(/^\s*ALT\s*:\s*(.+)$/im);
-  const longMatch = cleaned.match(/^\s*LONG\s*:\s*(.+)$/im);
-  const textMatch = cleaned.match(/^\s*TEXT\s*:\s*(.+)$/im);
+  const altMatch = cleaned.match(/^\s*ALT\s*:[ \t]*(.*)$/im);
+  const longMatch = cleaned.match(/^\s*LONG\s*:[ \t]*(.*)$/im);
+  const textMatch = cleaned.match(/^\s*TEXT\s*:[ \t]*(.*)$/im);
 
   if (altMatch) {
     alt = altMatch[1].trim().replace(/^["']|["']$/g, "");

@@ -291,7 +291,7 @@
       <details
         class="show-code"
         data-src="../worker.js"
-        data-lines="141-270"
+        data-lines="208-372"
         data-label="models/lfm2-5-vl-450m/worker.js (runInference)"
       >
         <summary>Show the code — LFM2.5-VL-450M worker inference &amp; TextStreamer loop</summary>
@@ -330,6 +330,8 @@
 
       let loaded = false;
       let busy = false;
+      let sampleSeq = 0;
+      let runSeq = 0;
       let activeFrame = "caption";
       const runHistory = [];
 
@@ -355,6 +357,7 @@
       }
 
       async function selectInput(kind, id) {
+        const seq = ++sampleSeq;
         for (const btn of document.querySelectorAll(".sample-btn")) {
           btn.setAttribute("aria-pressed", String(btn.dataset.kind === kind && btn.dataset.id === id));
         }
@@ -364,8 +367,10 @@
           } else {
             const item = LICENSED_SAMPLES.find((s) => s.id === id) || LICENSED_SAMPLES[0];
             await drawImageSourceToCanvas(canvas, `../../../${item.path}`);
+            if (seq !== sampleSeq) return;
           }
         } catch (err) {
+          if (seq !== sampleSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Could not draw test image: ${err?.message || err}`;
         }
@@ -404,9 +409,9 @@
         }
       }
 
-      async function executeFrame(frameKey, promptText, maxNewTokens) {
+      async function executeFrame(frameKey, promptText, maxNewTokens, imageDataUrl, seq) {
         const label = PROMPT_PRESETS[frameKey]?.label || frameKey;
-        const dataUrl = canvas.toDataURL("image/png");
+        const dataUrl = imageDataUrl || canvas.toDataURL("image/png");
         let streamed = "";
         $("streamOut").textContent = `Streaming ${label} locally…`;
         $("jsonBadge").className = "b-badge";
@@ -417,14 +422,19 @@
           prompt: promptText,
           maxNewTokens,
           temperature: 0,
-          onPrompt: (tpl) => { $("templateOut").textContent = tpl; },
+          onPrompt: (tpl) => {
+            if (seq !== runSeq) return;
+            $("templateOut").textContent = tpl;
+          },
           onToken: ({ chunk, tokens, t, ttftMs }) => {
+            if (seq !== runSeq) return;
             streamed += chunk;
             $("streamOut").textContent = streamed;
             $("timingLine").textContent =
               `TTFT: ${ttftMs ?? "–"} ms · Tokens: ${tokens} · Elapsed: ${t} ms`;
           },
         });
+        if (seq !== runSeq) return null;
 
         const finalText = res.text || streamed;
         if (frameKey === "json") {
@@ -482,9 +492,12 @@
           statusEl.textContent = `LFM2.5-VL-450M ready on ${engine.device.toUpperCase()} (${engine.dtypeLabel}). Run any prompt frame below.`;
         },
         onDispose: () => {
+          runSeq += 1;
           loaded = false;
           busy = false;
           syncButtons();
+          statusEl.className = "status";
+          statusEl.textContent = "Model released from memory. Reload above to run prompt probes again.";
         },
       });
 
@@ -498,50 +511,70 @@
 
       runFrameBtn.addEventListener("click", async () => {
         if (!loaded || busy) return;
+        const seq = ++runSeq;
+        const frameKey = activeFrame;
+        const label = PROMPT_PRESETS[frameKey]?.label || frameKey;
+        const promptText = framePrompt.value.trim();
+        const maxTok = PROMPT_PRESETS[frameKey]?.maxNewTokens || 112;
+        const imageDataUrl = canvas.toDataURL("image/png");
         busy = true;
         syncButtons();
         statusEl.className = "status";
-        statusEl.textContent = `Running ${PROMPT_PRESETS[activeFrame]?.label || activeFrame} prompt locally…`;
+        statusEl.textContent = `Running ${label} prompt locally…`;
         try {
-          const maxTok = PROMPT_PRESETS[activeFrame]?.maxNewTokens || 112;
-          const res = await executeFrame(activeFrame, framePrompt.value.trim(), maxTok);
+          const res = await executeFrame(frameKey, promptText, maxTok, imageDataUrl, seq);
+          if (seq !== runSeq || !res) return;
           statusEl.className = "status ok";
           statusEl.textContent =
-            `Finished ${PROMPT_PRESETS[activeFrame]?.label || activeFrame} in ${res.ms} ms (TTFT ${res.ttftMs} ms · ${res.tokens} tokens).`;
+            `Finished ${label} in ${res.ms} ms (TTFT ${res.ttftMs} ms · ${res.tokens} tokens).`;
         } catch (err) {
+          if (seq !== runSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Prompt run failed: ${err?.message || err}`;
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
         }
       });
 
       compareAllBtn.addEventListener("click", async () => {
         if (!loaded || busy) return;
+        const seq = ++runSeq;
+        const imageDataUrl = canvas.toDataURL("image/png");
         busy = true;
         syncButtons();
         const frames = ["caption", "ocr", "json"];
         try {
           for (let i = 0; i < frames.length; i++) {
+            if (seq !== runSeq) return;
             const key = frames[i];
             selectFrame(key);
             statusEl.className = "status";
             statusEl.textContent = `Comparing frame ${i + 1}/${frames.length}: ${PROMPT_PRESETS[key].label}…`;
-            await executeFrame(key, PROMPT_PRESETS[key].prompt, PROMPT_PRESETS[key].maxNewTokens);
+            const res = await executeFrame(key, PROMPT_PRESETS[key].prompt, PROMPT_PRESETS[key].maxNewTokens, imageDataUrl, seq);
+            if (seq !== runSeq || !res) return;
           }
+          if (seq !== runSeq) return;
           statusEl.className = "status ok";
           statusEl.textContent = "All 3 core task frames completed on the same image — compare timings and outputs in the table below.";
         } catch (err) {
+          if (seq !== runSeq) return;
           statusEl.className = "status err";
           statusEl.textContent = `Comparison halted: ${err?.message || err}`;
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
         }
       });
 
-      window.addEventListener("pagehide", () => engine.dispose("Page unloading"));
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
 
       selectFrame("caption");
       selectInput("scene", "cafe-receipt");

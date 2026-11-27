@@ -31,6 +31,7 @@ import {
   WEBGPU_SIZE_MB,
 } from "../models/lfm2-5-vl-450m/lfm25vl-core.mjs";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
+import { KokoroTtsStage, Lfm25VlEngine } from "../models/lfm2-5-vl-450m/lfm25vl.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -161,6 +162,16 @@ test("evaluateAltText and formatAltTextReport enforce WCAG brevity checks and cl
   assert.ok(redundant.warnings.some((w) => w.includes("exceeds 125")));
   assert.ok(redundant.warnings.some((w) => w.includes("Image/Photo of")));
 
+  // Empty ALT: line must NOT steal the following LONG: line or falsely report PASS
+  const emptyAlt = evaluateAltText("ALT:\nLONG: A sunlit cobblestone street.\nTEXT: None");
+  assert.equal(emptyAlt.alt, "");
+  assert.equal(emptyAlt.altChars, 0);
+  assert.equal(emptyAlt.longDesc, "A sunlit cobblestone street.");
+  assert.equal(emptyAlt.visibleText, "None");
+  assert.equal(emptyAlt.withinLimit, false);
+  assert.equal(emptyAlt.pass, false);
+  assert.ok(emptyAlt.warnings.some((w) => w.includes("empty")));
+
   const md = formatAltTextReport([{ id: "obj-cat", label: "Domestic Cat", src: "media/assets/obj-cat.jpg", ...good, ms: 3200, device: "wasm" }], "md");
   assert.match(md, /# LFM2\.5-VL-450M WCAG Alt-Text Audit Report/);
   assert.match(md, /LiquidAI\/LFM2\.5-VL-450M/);
@@ -287,7 +298,11 @@ test("all 5 LFM2.5-VL-450M routes enforce design tokens, pin hygiene, literal lo
   const multiHtml = fs.readFileSync(path.join(dir, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /modelId:\s*"onnx-community\/Kokoro-82M-v1\.0-ONNX"/);
+  assert.match(multiHtml, /\.button[\s\S]{0,160}min-block-size:\s*44px/);
   assert.match(engineSrc, /kokoro-text-to-speech\/worker\.js/);
+  assert.match(workerSrc, /loadEpoch/);
+  assert.match(workerSrc, /loadingPromise/);
+  assert.match(workerSrc, /activeRequestedBackend/);
 
   // Validate conformance.json & acceptance.json & _questions.json (when present)
   const conf = JSON.parse(fs.readFileSync(path.join(dir, "conformance.json"), "utf8"));
@@ -307,4 +322,129 @@ test("all 5 LFM2.5-VL-450M routes enforce design tokens, pin hygiene, literal lo
     const q = JSON.parse(fs.readFileSync(qPath, "utf8"));
     assert.deepEqual(validateCritique(q), [], "_questions.json must pass validateCritique");
   }
+});
+
+function createFakeWorker() {
+  const listeners = new Map();
+  const posted = [];
+  let terminated = false;
+  return {
+    posted,
+    get terminated() { return terminated; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    postMessage(msg) {
+      posted.push(msg);
+    },
+    terminate() {
+      terminated = true;
+    },
+    emit(type, payload) {
+      for (const fn of listeners.get(type) || []) fn(payload);
+    },
+  };
+}
+
+test("Lfm25VlEngine terminates worker on error/messageerror so Retry spawns a clean worker, and coalesces concurrent load()", async () => {
+  const spawned = [];
+  const engine = new Lfm25VlEngine({
+    workerFactory: () => {
+      const w = createFakeWorker();
+      spawned.push(w);
+      return w;
+    },
+  });
+
+  // Concurrent loads for "auto" coalesce to ONE worker load message
+  const p1 = engine.load(null, { backend: "auto" });
+  const p2 = engine.load(null, { backend: "auto" });
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].posted.filter((m) => m.type === "load").length, 1);
+
+  // Worker crashes with "error" -> terminates worker, clears ready, rejects both promises
+  spawned[0].emit("error", { message: "WASM init boom" });
+  await assert.rejects(p1, /WASM init boom/);
+  await assert.rejects(p2, /WASM init boom/);
+  assert.equal(spawned[0].terminated, true);
+  assert.equal(engine.worker, null);
+  assert.equal(engine.ready, false);
+
+  // Retry spawns a fresh worker and resolves cleanly (simulating WebGPU -> WASM auto fallback)
+  const retryP = engine.load(null, { backend: "auto" });
+  assert.equal(spawned.length, 2);
+  spawned[1].emit("message", {
+    data: {
+      type: "ready",
+      device: "wasm",
+      dtypeLabel: "embed:fp32 · vision:q8 · decoder:q4",
+      sizeMB: 642.1,
+      reason: "no-webgpu-adapter",
+      doImageSplittingDefault: false,
+    },
+  });
+  const info = await retryP;
+  assert.equal(info.device, "wasm");
+  assert.equal(engine.ready, true);
+
+  // Subsequent "auto" load reuses ready instance with ZERO extra worker messages
+  const reused = await engine.load(null, { backend: "auto" });
+  assert.equal(reused.device, "wasm");
+  assert.equal(spawned[1].posted.filter((m) => m.type === "load").length, 1);
+
+  // Worker "messageerror" during active generation terminates worker & rejects cleanly
+  const genP = engine.generate({ image: "data:image/png;base64,AA==", prompt: "hi" });
+  spawned[1].emit("messageerror", {});
+  await assert.rejects(genP, /unreadable message/);
+  assert.equal(spawned[1].terminated, true);
+  assert.equal(engine.worker, null);
+  assert.equal(engine.ready, false);
+});
+
+test("KokoroTtsStage coalesces concurrent load() calls and recovers cleanly from worker error/messageerror", async () => {
+  const spawned = [];
+  const stage = new KokoroTtsStage({
+    workerFactory: () => {
+      const w = createFakeWorker();
+      spawned.push(w);
+      return w;
+    },
+  });
+
+  // Two concurrent load() calls post ONLY ONE { type: "load" } message
+  const l1 = stage.load();
+  const l2 = stage.load();
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].posted.filter((m) => m.type === "load").length, 1);
+
+  // Worker crashes -> terminates worker, clears ready, rejects both
+  spawned[0].emit("error", { message: "Kokoro worker failed" });
+  await assert.rejects(l1, /Kokoro worker failed/);
+  await assert.rejects(l2, /Kokoro worker failed/);
+  assert.equal(spawned[0].terminated, true);
+  assert.equal(stage.worker, null);
+  assert.equal(stage.ready, false);
+
+  // Retry spawns worker #2 and resolves
+  const retry = stage.load();
+  assert.equal(spawned.length, 2);
+  spawned[1].emit("message", {
+    data: { type: "ready", device: "wasm", voices: [{ id: "af_heart", name: "Heart" }] },
+  });
+  const info = await retry;
+  assert.equal(info.device, "wasm");
+  assert.equal(info.voices.length, 1);
+
+  // Subsequent load() when ready sends ZERO extra messages
+  await stage.load();
+  assert.equal(spawned[1].posted.filter((m) => m.type === "load").length, 1);
+
+  // Worker "messageerror" during speak() terminates worker & rejects pending speak Promise
+  const sp = stage.speak("Hello world", "af_heart", 1.0);
+  spawned[1].emit("messageerror", {});
+  await assert.rejects(sp, /unreadable message/);
+  assert.equal(spawned[1].terminated, true);
+  assert.equal(stage.worker, null);
+  assert.equal(stage.ready, false);
 });

@@ -261,6 +261,7 @@
 
       let loaded = false;
       let busy = false;
+      let runSeq = 0;
       let activeSceneId = "road-sign";
       let sceneParams = { ...PROCEDURAL_SCENES["road-sign"].defaults };
       let doodleStrokes = [];
@@ -349,6 +350,11 @@
       }
 
       function selectScene(sceneId) {
+        if (busy) {
+          runSeq += 1;
+          engine.cancel();
+          busy = false;
+        }
         activeSceneId = sceneId;
         sceneParams = { ...PROCEDURAL_SCENES[sceneId].defaults };
         doodleStrokes = [];
@@ -365,9 +371,23 @@
         syncButtons();
       }
 
-      function renderThread(streamingText = null) {
+      function createTurnNode(role, text, { streaming = false } = {}) {
+        const div = document.createElement("div");
+        div.className = `w-turn ${role}`;
+        const tag = document.createElement("span");
+        tag.className = "role-tag";
+        tag.textContent = role === "user"
+          ? "You"
+          : (streaming ? "LFM2.5-VL-450M (streaming…)" : "LFM2.5-VL-450M");
+        const body = document.createElement("div");
+        body.textContent = text;
+        div.append(tag, body);
+        return { div, tag, body };
+      }
+
+      function renderThread() {
         chatThread.replaceChildren();
-        if (!history.length && streamingText === null) {
+        if (!history.length) {
           const p = document.createElement("p");
           p.className = "muted";
           p.style.margin = "0";
@@ -376,26 +396,7 @@
           return;
         }
         for (const turn of history) {
-          const div = document.createElement("div");
-          div.className = `w-turn ${turn.role}`;
-          const tag = document.createElement("span");
-          tag.className = "role-tag";
-          tag.textContent = turn.role === "user" ? "You" : "LFM2.5-VL-450M";
-          const body = document.createElement("div");
-          body.textContent = turn.text;
-          div.append(tag, body);
-          chatThread.append(div);
-        }
-        if (streamingText !== null) {
-          const div = document.createElement("div");
-          div.className = "w-turn assistant";
-          const tag = document.createElement("span");
-          tag.className = "role-tag";
-          tag.textContent = "LFM2.5-VL-450M (streaming…)";
-          const body = document.createElement("div");
-          body.textContent = streamingText || "…";
-          div.append(tag, body);
-          chatThread.append(div);
+          chatThread.append(createTurnNode(turn.role, turn.text).div);
         }
         chatThread.scrollTop = chatThread.scrollHeight;
       }
@@ -429,6 +430,11 @@
       });
 
       $("resetChatBtn").addEventListener("click", () => {
+        if (busy) {
+          runSeq += 1;
+          engine.cancel();
+          busy = false;
+        }
         history = [];
         renderThread();
         drawTokenSparkline(sparkCanvas, []);
@@ -439,14 +445,20 @@
       async function askQuestion(question) {
         const q = String(question || "").trim();
         if (!loaded || busy || !q) return;
+        const seq = ++runSeq;
         busy = true;
         syncButtons();
 
         const priorHistory = history.slice();
         history.push({ role: "user", text: q });
-        renderThread("");
+        renderThread();
+        const streamNode = createTurnNode("assistant", "…", { streaming: true });
+        chatThread.append(streamNode.div);
+        chatThread.scrollTop = chatThread.scrollHeight;
+
+        const sceneLabel = PROCEDURAL_SCENES[activeSceneId].label;
         statusEl.className = "status";
-        statusEl.textContent = `Interrogating live ${PROCEDURAL_SCENES[activeSceneId].label} canvas locally…`;
+        statusEl.textContent = `Interrogating live ${sceneLabel} canvas locally…`;
 
         const liveTimestamps = [];
         let streamed = "";
@@ -458,18 +470,23 @@
             maxNewTokens: 96,
             temperature: 0,
             onToken: ({ chunk, tokens, t, ttftMs }) => {
+              if (seq !== runSeq) return;
               streamed += chunk;
               liveTimestamps.push(t);
-              renderThread(streamed);
+              streamNode.body.textContent = streamed;
+              chatThread.scrollTop = chatThread.scrollHeight;
               drawTokenSparkline(sparkCanvas, liveTimestamps);
               $("sparkMetrics").textContent =
                 `TTFT: ${ttftMs ?? "–"} ms · Tokens: ${tokens} · Elapsed: ${t} ms · Turns: ${Math.ceil(history.length / 2)}`;
             },
           });
+          if (seq !== runSeq) return;
 
           const answer = res.text || streamed || "(Empty response)";
           history.push({ role: "assistant", text: answer });
-          renderThread();
+          streamNode.tag.textContent = "LFM2.5-VL-450M";
+          streamNode.body.textContent = answer;
+          chatThread.scrollTop = chatThread.scrollHeight;
           drawTokenSparkline(sparkCanvas, res.tokenTimestamps.length ? res.tokenTimestamps : liveTimestamps);
           const turns = Math.floor(history.length / 2);
           $("sparkMetrics").textContent =
@@ -478,13 +495,16 @@
           statusEl.textContent =
             `Turn ${turns} answered in ${res.ms} ms (${res.tokens} tokens, ${res.decodeTokensPerSec} tok/s) on ${res.device.toUpperCase()}.`;
         } catch (err) {
+          if (seq !== runSeq) return;
           history.pop(); // remove unanswered user turn on failure
           renderThread();
           statusEl.className = "status err";
           statusEl.textContent = `Visual interrogation failed: ${err?.message || err}`;
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
         }
       }
 
@@ -511,9 +531,17 @@
           statusEl.textContent = `LFM2.5-VL-450M ready on ${engine.device.toUpperCase()}. Edit the canvas and click Ask Model!`;
         },
         onDispose: () => {
+          const wasBusy = busy;
+          runSeq += 1;
           loaded = false;
           busy = false;
+          if (wasBusy && history.length && history[history.length - 1].role === "user") {
+            history.pop();
+            renderThread();
+          }
           syncButtons();
+          statusEl.className = "status";
+          statusEl.textContent = "Model released from memory. Reload above to continue visual Q&A.";
         },
       });
 
@@ -536,7 +564,10 @@
         askQuestion(q);
       });
 
-      window.addEventListener("pagehide", () => engine.dispose("Page unloading"));
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
 
       selectScene("road-sign");
     </script>
