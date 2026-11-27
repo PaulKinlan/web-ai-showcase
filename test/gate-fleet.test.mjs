@@ -3,8 +3,8 @@
 // These test the CHAIN CONSTRUCTION and its contracts without running any stage:
 //   * the static prefix is exactly the nine CI stages, in .github/workflows/gate.yml order, with
 //     portfolio-acceptance absent unless --with-portfolio (the 9je exclusion is a tracked contract);
-//   * the default chain runs the whole default Node suite + the Deno server suite (no browser,
-//     ever — test-browser/ is jdz-gated and lives outside this chain);
+//   * the default chain runs the whole default Node suite (including test/cloudflare-worker.test.mjs;
+//     no browser, ever — test-browser/ is jdz-gated and lives outside this chain);
 //   * the fast chain ends with the fail-closed changed-test router (bead 360);
 //   * the child environment strips NODE_TEST_CONTEXT — a child `node --test` that inherits it
 //     skips every file and exits 0 (vacuous green), the exact trap scripts/test-changed.mjs guards;
@@ -21,7 +21,6 @@ import {
   STATIC_STAGES,
   PORTFOLIO_STAGE,
   SUITE_STAGE,
-  DENO_STAGE,
   ROUTER_STAGE,
   parseArgs,
   buildChain,
@@ -67,18 +66,16 @@ test("portfolio-acceptance is excluded by default and only reachable via --with-
   assert.match(PORTFOLIO_STAGE.label, /9je/, "the stage label must keep naming the red-main reason");
 });
 
-test("default chain: statics -> full default Node suite -> Deno server suite; never a browser", () => {
+test("default chain: statics -> full default Node suite (including Cloudflare Worker); never a browser", () => {
   const chain = buildChain({ mode: "default" });
-  assert.equal(chain.length, 11);
+  assert.equal(chain.length, 10);
   assert.equal(chain[9], SUITE_STAGE);
-  assert.equal(chain[10], DENO_STAGE);
   assert.deepEqual(SUITE_STAGE.args, ["--test", "test/**/*.test.mjs"]);
   assert.ok(!SUITE_STAGE.args.some((a) => a.includes('"')), "no literal quote characters in argv (spawn has no shell)");
   assert.ok(!SUITE_STAGE.args[1].includes("test-browser"), "the suite stage must stay browser-free");
-  assert.equal(DENO_STAGE.args.join(" "), "task test:server");
 });
 
-test("fast chain: statics -> fail-closed changed-test router; no suite, no deno duplication", () => {
+test("fast chain: statics -> fail-closed changed-test router; no suite duplication", () => {
   const chain = buildChain({ mode: "fast" });
   assert.equal(chain.length, 10);
   assert.equal(chain[9], ROUTER_STAGE);
@@ -88,7 +85,7 @@ test("fast chain: statics -> fail-closed changed-test router; no suite, no deno 
 
 test("with-portfolio inserts the stage after the statics, before the tier tail", () => {
   const chain = buildChain({ mode: "default", withPortfolio: true });
-  assert.equal(chain.length, 12);
+  assert.equal(chain.length, 11);
   assert.equal(chain[9], PORTFOLIO_STAGE);
   assert.equal(chain[10], SUITE_STAGE);
 });
@@ -135,8 +132,7 @@ test("--list prints the chain and executes nothing (safe under a test runner)", 
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /\[gate-fleet\] chain \(default\)/);
   assert.match(res.stdout, /node-suite/);
-  assert.match(res.stdout, /deno-server/);
-  assert.ok(!res.stdout.includes("stage 1/11:"), "--list must not execute stages");
+  assert.ok(!res.stdout.includes("stage 1/10:"), "--list must not execute stages");
   const fast = spawnSync(process.execPath, [SCRIPT, "--list", "--fast"], { encoding: "utf8", timeout: 30_000 });
   assert.equal(fast.status, 0, fast.stderr);
   assert.match(fast.stdout, /chain \(fast\)/);

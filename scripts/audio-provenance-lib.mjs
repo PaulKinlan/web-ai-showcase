@@ -32,7 +32,7 @@ export const KNOWN_MEDIA_EXT = new Set([
 // container extensions. An MPEG-TS file renamed `.ts` or `.mts` is therefore out of scope BY CONSTRUCTION —
 // the deliberate counterpart of `.m2ts`, which stays in scope and fails closed. That asymmetry is a
 // decision, not an oversight: `.mts` cannot be pulled out of scope-safety without also pulling `.ts`, and
-// the repo really does track `.ts` source (search-protocol.ts, server.ts, server_test.ts) that must stay
+// the repo really does track `.ts` source (search-protocol.ts) that must stay
 // out of scope. If the repo ever bundles a real MPEG-TS `.ts`/`.mts`, the classification has to change
 // (and that is a reviewable diff).
 //

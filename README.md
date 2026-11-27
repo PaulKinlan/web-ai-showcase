@@ -7,8 +7,8 @@ No servers, no API keys, no uploads. Each model loads and runs on your device vi
 [🤗 Transformers.js](https://github.com/huggingface/transformers.js) (WebGPU, with a WASM fallback),
 cached offline by a service worker.
 
-Live: **https://paulkinlan.github.io/web-ai-showcase/** · Cross-origin-isolated deployment:
-**https://web-ai-showcase.paulkinlan-ea.deno.net/web-ai-showcase/** · A sibling of
+Live: **https://webai.show/** (Cloudflare Workers with Static Assets, cross-origin isolated) ·
+Compatibility mirror: **https://paulkinlan.github.io/web-ai-showcase/** · A sibling of
 [chrome-platform-showcase](https://github.com/PaulKinlan/chrome-platform-showcase) and
 [image-embedding-lab](https://github.com/PaulKinlan/image-embedding-lab).
 
@@ -25,21 +25,23 @@ Every model gets:
 
 ## Develop
 
-Static client-side site. The Deno command runs the same COOP/COEP edge proxy used in production,
-backed by the published GitHub Pages files:
+Static client-side site hosted on **Cloudflare Workers with Static Assets** (`wrangler.jsonc`,
+`worker.mjs`, `scripts/build-cloudflare.mjs`). Cloudflare's Git integration automatically runs
+`node scripts/build-cloudflare.mjs` (staging only the public allowlisted files into `dist/`,
+rewriting legacy `/web-ai-showcase/` URLs, injecting canonical metadata, and generating
+`dist/_headers`) and deploys with Wrangler:
 
 ```bash
-deno task serve   # then open http://localhost:8000/web-ai-showcase/
+npm run build        # stage ./dist for Cloudflare Workers Static Assets
+npx wrangler dev     # preview locally with COOP/COEP headers and Worker redirects
+npm run test:worker  # run Cloudflare Worker + staging build unit tests
 ```
 
-The small Deno edge proxy adds `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp` to the GitHub Pages responses, enabling
-`crossOriginIsolated`, `SharedArrayBuffer`, and the zero-copy audio ring-buffer path without moving
-inference or model data onto a server. GitHub Pages remains the compatibility deployment and uses
-transferable `postMessage` because it cannot set those headers. Production browser evidence is
-retained in [`reports/deno-isolation-validation.json`](reports/deno-isolation-validation.json): SAB
-was shared with a Worker through `Atomics`, the audio pipeline selected `sab-isolated`, and
-`performance.measureUserAgentSpecificMemory()` returned a real breakdown.
+`dist/_headers` and `worker.mjs` attach `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp` to every response, enabling `crossOriginIsolated`,
+`SharedArrayBuffer`, and the zero-copy audio ring-buffer path without moving inference or model data
+onto a server. GitHub Pages remains a compatibility mirror and redirects its root to
+`https://webai.show/`.
 
 `models.json` is the catalogue; `models/<slug>/` holds each model's pages; `lib/webai.js` is the
 shared model-loading helper; `sw.js` caches the shell + model blobs. See **[CLAUDE.md](CLAUDE.md)**

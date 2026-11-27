@@ -41,9 +41,13 @@ The thesis (Paul): people don't know what models actually _do_ or unlock. Ground
 runnable, legible demos — and for each model make the case for _why a business or developer should
 be excited_: what it enables, what it unlocks, what it replaces.
 
-- Hosted on **GitHub Pages** (compatibility deployment) and a cross-origin-isolated **Deno Deploy**
-  edge proxy. Inference, model discovery, and caching remain client-side; Deno proxies the published
-  GitHub Pages files and adds COOP/COEP so SharedArrayBuffer/threaded WASM paths can run.
+- Hosted on **Cloudflare Workers with Static Assets** (`wrangler.jsonc`, `worker.mjs`,
+  `scripts/build-cloudflare.mjs`) at `https://webai.show` via Cloudflare's Git push integration,
+  with **GitHub Pages** remaining as a compatibility mirror. Inference, model discovery, and caching
+  remain client-side; the build stages only the public allowlisted files into `dist/` with COOP/COEP
+  `_headers` and rewritten URLs, while `worker.mjs` handles legacy `/web-ai-showcase/*` redirects,
+  405/404 isolation headers, and open-redirect protection so SharedArrayBuffer/threaded WASM paths
+  can run.
 - Sibling projects:
   [chrome-platform-showcase](https://github.com/PaulKinlan/chrome-platform-showcase) (web-platform
   demos), [gendn](https://github.com/PaulKinlan/gendn) (MDN-style docs),

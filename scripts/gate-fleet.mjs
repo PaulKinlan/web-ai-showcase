@@ -11,8 +11,8 @@
 // so a reprovisioned VM inherits the gate from the repo instead of from a stale local file.
 //
 // THE CHAIN (mirrors gate.yml exactly; CI order)
-//   DEFAULT: deps precondition -> 9 static stages -> node --test "test/**/*.test.mjs" (the 48-file
-//            default suite: no browser, no network) -> deno task test:server.
+//   DEFAULT: deps precondition -> 9 static stages -> node --test "test/**/*.test.mjs" (the default
+//            Node suite, including test/cloudflare-worker.test.mjs: no browser, no network).
 //   --fast:  deps precondition -> 9 static stages -> node scripts/test-changed.mjs (the fail-closed
 //            changed-test router, bead 360: unmapped/deleted/unresolvable anything falls back to
 //            the whole unit suite — never a green "nothing to run"; heavy tests are deferred with a
@@ -76,13 +76,6 @@ export const SUITE_STAGE = {
   args: ["--test", "test/**/*.test.mjs"],
 };
 
-export const DENO_STAGE = {
-  id: "deno-server",
-  label: "Deno server test suite (same-origin proxy/redirect invariants)",
-  cmd: "deno",
-  args: ["task", "test:server"],
-};
-
 export const ROUTER_STAGE = {
   id: "changed-router",
   label: "Changed-test router (fail-closed fast tier, bead 360)",
@@ -110,7 +103,7 @@ export function buildChain(opts) {
   if (opts.mode === "fast") {
     chain.push(ROUTER_STAGE);
   } else {
-    chain.push(SUITE_STAGE, DENO_STAGE);
+    chain.push(SUITE_STAGE);
   }
   return chain;
 }
@@ -170,7 +163,7 @@ function runStage(stage, index, total) {
 const HELP = `gate-fleet — tracked fleet gate entrypoint (web-ai-showcase-j7s)
 
   node scripts/gate-fleet.mjs                 full chain: deps check, 9 static stages,
-                                              node --test "test/**/*.test.mjs", deno task test:server
+                                              node --test "test/**/*.test.mjs"
   node scripts/gate-fleet.mjs --fast          fast tier: 9 static stages + the fail-closed
                                               changed-test router (scripts/test-changed.mjs)
   node scripts/gate-fleet.mjs --with-portfolio also run check-portfolio-acceptance.mjs (opt-in;
