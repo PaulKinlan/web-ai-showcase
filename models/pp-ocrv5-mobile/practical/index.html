@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Practical — Private Receipt &amp; Document Text Extractor · PP-OCRv5 Mobile</title>
+    <meta
+      name="description"
+      content="Extract structured text from receipts and invoices locally in the browser with PP-OCRv5 Mobile — auto-highlights dates, totals, emails, and URLs, and exports plain text or bounding-box JSON with zero server upload."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧾</text></svg>"
+    />
+  </head>
+  <body>
+    <p class="crumbs">
+      <a href="/web-ai-showcase/">← All models</a> ·
+      <a href="../">PP-OCRv5 Mobile</a>
+    </p>
+
+    <header>
+      <p class="eyebrow">Practical · private document extraction · WASM · 21.5 MB</p>
+      <h1>Private Receipt &amp; Document Text Extractor</h1>
+      <p class="lede">
+        Expense receipts and invoices contain account numbers, purchase histories, and emails you
+        should never have to upload to a third-party OCR API. Extract every line locally with PP-OCRv5
+        Mobile, automatically tag <strong>dates</strong>, <strong>totals / amounts</strong>,
+        <strong>emails</strong>, and <strong>URLs</strong>, and copy clean text or structured JSON
+        with exact polygon coordinates.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="run-h">
+      <h3 id="run-h">Extract structured document data</h3>
+      <div id="model-loader"></div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+
+      <div class="sample-strip" id="samples" role="group" aria-label="Sample financial documents"></div>
+      <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Upload or drop a receipt or invoice image">
+        <span id="dropText">Drop or choose a receipt / invoice image (100% local, zero upload)</span>
+      </div>
+      <input type="file" id="file" accept="image/*" hidden />
+
+      <div class="controls-row">
+        <button id="run" type="button" disabled>Extract document</button>
+        <button id="copyPlain" type="button" class="secondary" disabled>Copy plain text</button>
+        <button id="copyJson" type="button" class="secondary" disabled>Copy JSON</button>
+        <button id="dlJson" type="button" class="secondary" disabled>Download JSON</button>
+      </div>
+
+      <div class="two-col">
+        <div>
+          <div class="canvas-frame">
+            <canvas
+              class="ocr-canvas"
+              id="canvas"
+              width="560"
+              height="560"
+              role="img"
+              aria-label="Receipt or invoice with detected line polygons"
+            ></canvas>
+          </div>
+        </div>
+
+        <div>
+          <div id="resultWrap" hidden>
+            <div class="readout" style="margin-top:0">
+              <span>lines <b id="rLines">–</b></span>
+              <span>fields <b id="rFields">–</b></span>
+              <span>det <b id="rDet">–</b></span>
+              <span>rec <b id="rRec">–</b></span>
+            </div>
+
+            <h4 style="font-size:0.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin:0.75rem 0 0.35rem">
+              Auto-highlighted fields
+            </h4>
+            <table class="inside-table" id="entityTable" aria-label="Detected structured fields">
+              <tbody></tbody>
+            </table>
+
+            <h4 style="font-size:0.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.05em;margin:0.85rem 0 0.35rem">
+              Extracted lines (click to locate on document)
+            </h4>
+            <ol class="ocr-list" id="lineList" aria-label="Extracted document lines with entity tags"></ol>
+
+            <label for="jsonPreview" class="muted" style="font-size:0.8rem;display:block;margin-top:0.6rem">
+              Structured JSON output (lines + bounding boxes + entities)
+            </label>
+            <textarea id="jsonPreview" class="transcript-box" readonly aria-label="Structured JSON extraction output"></textarea>
+          </div>
+          <p id="emptyHint" class="muted" style="font-size:0.86rem">
+            Run extraction on the receipt or invoice sample (or your own scan) to parse fields and inspect JSON coordinates.
+          </p>
+        </div>
+      </div>
+
+      <p class="privacy-note">
+        Zero server upload — all OCR and entity parsing run locally inside your browser.
+      </p>
+    </section>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      <a href="../">← Back to PP-OCRv5 Mobile</a>
+    </footer>
+
+    <script type="module">
+      import {
+        canvasToBitmap,
+        drawImageFit,
+        drawOcrOverlay,
+        escapeHTML,
+        fileToBitmap,
+        MODEL_INFO,
+        PPOCR_CSS,
+        PpOcrEngine,
+        renderSampleCanvas,
+        SAMPLES,
+      } from "../ocr.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = PPOCR_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new PpOcrEngine();
+      const state = { bmp: null, last: null, structured: null, activeIdx: -1 };
+
+      const PATTERNS = {
+        date: /\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\b/g,
+        amount: /(?:[$€£¥]\s?\d[\d,]*(?:\.\d{2})?|\b\d[\d,]*\.\d{2}\s?(?:USD|EUR|GBP)\b)/gi,
+        email: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
+        url: /\bhttps?:\/\/[^\s<>]+/gi,
+      };
+
+      function extractEntities(lines) {
+        const found = { dates: [], amounts: [], emails: [], urls: [] };
+        const perLine = lines.map((line) => {
+          const tags = [];
+          for (const m of line.text.matchAll(PATTERNS.date)) {
+            found.dates.push(m[0]);
+            tags.push({ type: "date", value: m[0] });
+          }
+          for (const m of line.text.matchAll(PATTERNS.amount)) {
+            found.amounts.push(m[0]);
+            tags.push({ type: "amount", value: m[0] });
+          }
+          for (const m of line.text.matchAll(PATTERNS.email)) {
+            found.emails.push(m[0]);
+            tags.push({ type: "email", value: m[0] });
+          }
+          for (const m of line.text.matchAll(PATTERNS.url)) {
+            found.urls.push(m[0]);
+            tags.push({ type: "url", value: m[0] });
+          }
+          return tags;
+        });
+        return { found, perLine };
+      }
+
+      const sampleStrip = $("samples");
+      const docSamples = [SAMPLES[0], SAMPLES[2], SAMPLES[3], SAMPLES[1]];
+      for (const s of docSamples) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "sample-btn";
+        b.dataset.sample = s.id;
+        b.textContent = s.label;
+        b.setAttribute("aria-pressed", "false");
+        b.addEventListener("click", () => pickSample(s.id));
+        sampleStrip.append(b);
+      }
+
+      async function setImage(bitmap, alt) {
+        state.bmp?.close?.();
+        state.bmp = bitmap;
+        state.last = null;
+        state.structured = null;
+        state.activeIdx = -1;
+        drawImageFit($("canvas"), await createImageBitmap(bitmap), 640);
+        $("canvas").setAttribute("aria-label", alt || "Selected document");
+        $("resultWrap").hidden = true;
+        $("emptyHint").hidden = false;
+        $("copyPlain").disabled = true;
+        $("copyJson").disabled = true;
+        $("dlJson").disabled = true;
+      }
+
+      async function pickSample(id) {
+        const meta = SAMPLES.find((s) => s.id === id) || SAMPLES[0];
+        for (const btn of sampleStrip.children) {
+          const on = btn.dataset.sample === meta.id;
+          btn.classList.toggle("active", on);
+          btn.setAttribute("aria-pressed", String(on));
+        }
+        await setImage(await canvasToBitmap(renderSampleCanvas(meta.id)), meta.alt);
+      }
+
+      const drop = $("drop");
+      const file = $("file");
+      drop.addEventListener("click", () => file.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          file.click();
+        }
+      });
+      ["dragover", "dragenter"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.add("drag");
+        })
+      );
+      ["dragleave", "drop"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.remove("drag");
+        })
+      );
+      async function loadFile(f) {
+        if (!f) return;
+        if (!f.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file.";
+          $("status").classList.remove("ok");
+          $("status").classList.add("err");
+          return;
+        }
+        try {
+          const bmp = await fileToBitmap(f);
+          for (const btn of sampleStrip.children) {
+            btn.classList.remove("active");
+            btn.setAttribute("aria-pressed", "false");
+          }
+          $("dropText").textContent = f.name;
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = "";
+          await setImage(bmp, `Uploaded document: ${f.name}`);
+        } catch (err) {
+          $("status").textContent = `Could not decode image: ${err?.message ?? err}`;
+          $("status").classList.remove("ok");
+          $("status").classList.add("err");
+        }
+      }
+      file.addEventListener("change", () => loadFile(file.files[0]));
+      drop.addEventListener("drop", (e) => loadFile(e.dataTransfer?.files?.[0]));
+
+      async function redraw() {
+        if (!state.bmp || !state.last) return;
+        const fit = drawImageFit($("canvas"), await createImageBitmap(state.bmp), 640);
+        drawOcrOverlay($("canvas"), state.last.lines, fit.scale, {
+          showIndex: true,
+          showText: false,
+          highlightIndex: state.activeIdx,
+        });
+      }
+
+      $("copyPlain").addEventListener("click", async () => {
+        if (!state.last) return;
+        const txt = state.last.lines.map((l) => l.text).join("\n");
+        try {
+          await navigator.clipboard.writeText(txt);
+          $("status").textContent = "Copied plain text to clipboard.";
+          $("status").classList.remove("err");
+          $("status").classList.add("ok");
+        } catch {
+          $("status").textContent = "Clipboard unavailable — copy from the output box below.";
+        }
+      });
+
+      $("copyJson").addEventListener("click", async () => {
+        if (!state.structured) return;
+        const json = JSON.stringify(state.structured, null, 2);
+        try {
+          await navigator.clipboard.writeText(json);
+          $("status").textContent = "Copied structured JSON to clipboard.";
+          $("status").classList.remove("err");
+          $("status").classList.add("ok");
+        } catch {
+          $("jsonPreview").select();
+          $("status").textContent = "Clipboard unavailable — JSON selected for manual copy.";
+        }
+      });
+
+      $("dlJson").addEventListener("click", () => {
+        if (!state.structured) return;
+        const blob = new Blob([JSON.stringify(state.structured, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "pp-ocrv5-extracted-document.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      });
+
+      await pickSample("receipt");
+
+      const autoRun = new URLSearchParams(location.search).has("auto");
+      createModelLoader({
+        mount: $("model-loader"),
+        model: MODEL_INFO,
+        load: (p) => engine.load(p),
+        onReady: () => {
+          $("run").disabled = false;
+          if (autoRun) $("run").click();
+        },
+        dispose: (inst) => inst.dispose(),
+        onDispose: () => {
+          $("run").disabled = true;
+        },
+      });
+
+      $("run").addEventListener("click", async () => {
+        if (!state.bmp) return;
+        $("run").disabled = true;
+        $("status").classList.remove("err", "ok");
+        $("status").textContent = "Extracting document text & structured fields locally…";
+        try {
+          const res = await engine.recognize(await createImageBitmap(state.bmp), {
+            detThresh: 0.3,
+            boxThresh: 0.5,
+            minRecScore: 0.3,
+          });
+          state.last = res;
+          state.activeIdx = -1;
+          await redraw();
+
+          const { found, perLine } = extractEntities(res.lines);
+          const totalFields =
+            found.dates.length + found.amounts.length + found.emails.length + found.urls.length;
+
+          state.structured = {
+            model: "PaddlePaddle/PP-OCRv5_mobile_det_onnx + PaddlePaddle/PP-OCRv5_mobile_rec_onnx",
+            imageSize: { width: res.imgW, height: res.imgH },
+            timingsMs: { det: res.detMs, rec: res.recMs, total: res.totalMs },
+            entities: found,
+            lines: res.lines.map((l, idx) => ({
+              index: idx + 1,
+              text: l.text,
+              recScore: l.recScore,
+              detScore: l.detScore,
+              angleDeg: l.angle,
+              box: {
+                x0: Math.round(l.box.x0),
+                y0: Math.round(l.box.y0),
+                x1: Math.round(l.box.x1),
+                y1: Math.round(l.box.y1),
+              },
+              polygon: l.points.map((p) => [Math.round(p.x), Math.round(p.y)]),
+              entities: perLine[idx],
+            })),
+          };
+
+          $("resultWrap").hidden = false;
+          $("emptyHint").hidden = true;
+          $("rLines").textContent = String(res.lines.length);
+          $("rFields").textContent = String(totalFields);
+          $("rDet").textContent = `${res.detMs} ms`;
+          $("rRec").textContent = `${res.recMs} ms`;
+
+          const tbody = $("entityTable").querySelector("tbody");
+          tbody.innerHTML =
+            `<tr><th>Dates</th><td>${found.dates.length ? found.dates.map((v) => `<span class="entity-badge date">${escapeHTML(v)}</span>`).join("") : '<span class="muted">None detected</span>'}</td></tr>` +
+            `<tr><th>Amounts / Totals</th><td>${found.amounts.length ? found.amounts.map((v) => `<span class="entity-badge amount">${escapeHTML(v)}</span>`).join("") : '<span class="muted">None detected</span>'}</td></tr>` +
+            `<tr><th>Emails</th><td>${found.emails.length ? found.emails.map((v) => `<span class="entity-badge">${escapeHTML(v)}</span>`).join("") : '<span class="muted">None detected</span>'}</td></tr>` +
+            `<tr><th>URLs</th><td>${found.urls.length ? found.urls.map((v) => `<span class="entity-badge">${escapeHTML(v)}</span>`).join("") : '<span class="muted">None detected</span>'}</td></tr>`;
+
+          $("lineList").replaceChildren(
+            ...res.lines.map((l, i) => {
+              const li = document.createElement("li");
+              li.tabIndex = 0;
+              li.setAttribute("role", "button");
+              li.setAttribute("aria-label", `Locate line ${i + 1}: ${l.text}`);
+              const badges = perLine[i]
+                .map(
+                  (t) =>
+                    `<span class="entity-badge ${t.type === "amount" ? "amount" : t.type === "date" ? "date" : ""}">${escapeHTML(t.type)}</span>`,
+                )
+                .join("");
+              li.innerHTML =
+                `<span class="line-idx">${i + 1}</span>` +
+                `<span class="line-text">${escapeHTML(l.text)}${badges}</span>` +
+                `<span class="line-meta">${(l.recScore * 100).toFixed(0)}%</span>`;
+              const select = () => {
+                state.activeIdx = i;
+                for (const item of $("lineList").children) item.classList.remove("is-selected");
+                li.classList.add("is-selected");
+                redraw();
+              };
+              li.addEventListener("click", select);
+              li.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  select();
+                }
+              });
+              return li;
+            }),
+          );
+
+          $("jsonPreview").value = JSON.stringify(state.structured, null, 2);
+          $("copyPlain").disabled = res.lines.length === 0;
+          $("copyJson").disabled = false;
+          $("dlJson").disabled = false;
+
+          $("status").textContent = `Extracted ${res.lines.length} line(s) and ${totalFields} structured field(s) in ${res.totalMs} ms.`;
+          $("status").classList.add("ok");
+        } catch (err) {
+          $("status").textContent = `Extraction failed: ${err?.message ?? err}`;
+          $("status").classList.add("err");
+        } finally {
+          if (engine.ready) $("run").disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
