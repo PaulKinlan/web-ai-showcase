@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FunctionGemma Wild — Natural-Language Canvas &amp; Synth Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Paint on an HTML canvas and synthesize real Web Audio chords using natural-language tool calls generated locally in your browser by FunctionGemma 270M."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⚙️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="visually-hidden">Skip to main content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a> ·
+      <a href="/web-ai-showcase/models/functiongemma-270m/">FunctionGemma 270M</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · wild · canvas &amp; web audio tool agent</p>
+      <h1>Wild: Natural-Language Canvas &amp; Synth Studio</h1>
+      <p class="lede">
+        Give FunctionGemma 270M creative tools wired straight into an HTML <code>&lt;canvas&gt;</code>
+        artboard and the <strong>Web Audio API</strong>. Describe shapes, starry bursts, or musical
+        chords — the model emits structured function calls that paint pixels and play live
+        synthesized audio right in the tab.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel">
+        <h2>1. Studio prompt</h2>
+        <div id="model-loader"></div>
+        <model-run-status id="run-status"></model-run-status>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+
+        <form id="studio-form" class="fg-stack" novalidate style="margin-top:.7rem">
+          <div>
+            <p class="eyebrow" style="margin-bottom:.25rem">Creative commands</p>
+            <div class="chips" id="studio-chips" role="group" aria-label="Sample canvas and synth commands">
+              <button type="button" class="chip" data-cmd="Draw a crimson circle at x 320 y 180 with radius 80.">
+                Crimson circle
+              </button>
+              <button type="button" class="chip" data-cmd="Scatter 12 gold stars across the canvas.">
+                Scatter 12 gold stars
+              </button>
+              <button type="button" class="chip" data-cmd="Draw a teal rectangle at x 90 y 120 width 140 height 90.">
+                Teal rectangle
+              </button>
+              <button type="button" class="chip" data-cmd="Play a C major chord for 2 seconds.">
+                Play C major chord
+              </button>
+              <button type="button" class="chip" data-cmd="Play an A minor chord for 2 seconds.">
+                Play A minor chord
+              </button>
+              <button type="button" class="chip" data-cmd="Clear the canvas with midnightblue background.">
+                Clear midnight sky
+              </button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="studio-input">Creative instruction</label>
+            <div class="composer">
+              <input
+                id="studio-input"
+                name="instruction"
+                type="text"
+                value="Draw a crimson circle at x 320 y 180 with radius 80."
+                placeholder="Describe a shape to draw or a chord to synthesize…"
+                disabled
+              />
+              <button id="run-btn" type="submit" disabled>Invoke studio tool</button>
+              <button id="stop-btn" type="button" class="secondary" hidden>Stop</button>
+              <button id="clear-btn" type="button" class="secondary">Clear canvas</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel">
+        <h2>2. Live artboard &amp; Web Audio synth</h2>
+        <div class="canvas-wrap">
+          <canvas
+            id="artboard"
+            width="640"
+            height="360"
+            role="img"
+            aria-label="Interactive artboard controlled by FunctionGemma tool calls"
+          ></canvas>
+        </div>
+
+        <div class="fg-row" style="margin-top:.75rem;justify-content:space-between">
+          <p class="muted" id="synth-readout" role="status" aria-live="polite" style="margin:0;font-size:.85rem">
+            Synth idle · Ready for <code>play_chord</code> calls.
+          </p>
+          <span class="badge" id="shape-count">0 shapes drawn</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>3. Tool call trace</h2>
+        <div id="trace-log" class="call-list" aria-live="polite">
+          <p class="muted" style="margin:0">
+            Canvas mutations and synthesized Web Audio frequencies appear here after each run.
+          </p>
+        </div>
+        <div class="readout" id="readout" hidden>
+          <span>backend <b id="r-backend">–</b></span>
+          <span>tokens <b id="r-tok">–</b></span>
+          <span>time <b id="r-ms">–</b></span>
+          <span>tok/s <b id="r-tps">–</b></span>
+        </div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      <a href="/web-ai-showcase/models/functiongemma-270m/practical/">← Previous: Practical</a> ·
+      <a href="/web-ai-showcase/models/functiongemma-270m/multi-model/">Next: Multi-model →</a>
+    </footer>
+
+    <style>
+      .canvas-wrap {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        overflow: hidden;
+        background: var(--bg-raised);
+      }
+      #artboard {
+        display: block;
+        inline-size: 100%;
+        block-size: auto;
+        aspect-ratio: 16 / 9;
+      }
+    </style>
+
+    <script type="module">
+      import {
+        FunctionGemmaEngine,
+        FN_GEMMA_CSS,
+        buildMessages,
+        makeTool,
+        escapeHTML,
+        highlightSpecialTokens,
+        detectExpectedModelSpec,
+      } from "../fn-gemma.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/model-run-status.mjs";
+
+      const style = document.createElement("style");
+      style.textContent = FN_GEMMA_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new FunctionGemmaEngine();
+      const runStatus = $("run-status");
+
+      const canvas = $("artboard");
+      const ctx = canvas.getContext("2d");
+      let shapeCount = 0;
+      let audioCtx = null;
+
+      function themeColor(varName, fallback) {
+        return getComputedStyle(document.documentElement).getPropertyValue(varName).trim() || fallback;
+      }
+
+      function initCanvas(bg) {
+        const fill = bg || themeColor("--bg-secondary", "whitesmoke");
+        ctx.save();
+        ctx.fillStyle = fill;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = themeColor("--border", "lightgray");
+        ctx.lineWidth = 1;
+        for (let x = 80; x < canvas.width; x += 80) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, canvas.height);
+          ctx.stroke();
+        }
+        for (let y = 60; y < canvas.height; y += 60) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(canvas.width, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      initCanvas();
+
+      function drawStar(cx, cy, outerR, innerR, color) {
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const r = i % 2 === 0 ? outerR : innerR;
+          const angle = (Math.PI / 5) * i - Math.PI / 2;
+          const x = cx + Math.cos(angle) * r;
+          const y = cy + Math.sin(angle) * r;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const NOTE_MIDI = {
+        C: 60, "C#": 61, DB: 61, D: 62, "D#": 63, EB: 63, E: 64,
+        F: 65, "F#": 66, GB: 66, G: 67, "G#": 68, AB: 68, A: 69, "A#": 70, BB: 70, B: 71,
+      };
+      const CHORD_INTERVALS = {
+        major: [0, 4, 7],
+        minor: [0, 3, 7],
+        seventh: [0, 4, 7, 10],
+        diminished: [0, 3, 6],
+      };
+
+      function synthesizeChord(root = "C", quality = "major", duration = 1.2) {
+        const cleanRoot = String(root).toUpperCase().replace(/\s+/g, "");
+        const baseMidi = NOTE_MIDI[cleanRoot] ?? 60;
+        const cleanQual = CHORD_INTERVALS[String(quality).toLowerCase()] ? String(quality).toLowerCase() : "major";
+        const dur = Math.max(0.25, Math.min(3.5, Number(duration) || 1.2));
+        const freqs = CHORD_INTERVALS[cleanQual].map((semi) =>
+          Number((440 * Math.pow(2, (baseMidi + semi - 69) / 12)).toFixed(1)),
+        );
+
+        let audioNote = "AudioContext unavailable";
+        const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
+        if (AC) {
+          try {
+            if (!audioCtx) audioCtx = new AC();
+            if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+            const now = audioCtx.currentTime;
+            const master = audioCtx.createGain();
+            master.gain.setValueAtTime(0.001, now);
+            master.gain.exponentialRampToValueAtTime(0.18, now + 0.04);
+            master.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+            master.connect(audioCtx.destination);
+            for (const f of freqs) {
+              const osc = audioCtx.createOscillator();
+              osc.type = "triangle";
+              osc.frequency.setValueAtTime(f, now);
+              osc.connect(master);
+              osc.start(now);
+              osc.stop(now + dur + 0.05);
+            }
+            audioNote = `Web Audio (${audioCtx.state})`;
+          } catch (err) {
+            audioNote = `Web Audio notice: ${err.message}`;
+          }
+        }
+        $("synth-readout").textContent =
+          `Synthesized ${cleanRoot} ${cleanQual} chord (${freqs.join(" Hz, ")} Hz) · ${dur.toFixed(1)}s · ${audioNote}`;
+        return { root: cleanRoot, quality: cleanQual, durationSec: dur, frequenciesHz: freqs, audioNote };
+      }
+
+      const STUDIO_TOOLS = [
+        makeTool(
+          "draw_circle",
+          "Draw a filled circle on the 640x360 canvas.",
+          {
+            color: { type: "string", description: "CSS color name, e.g. crimson, indigo, coral" },
+            x: { type: "number", description: "Center X coordinate (0 to 640, center is 320)" },
+            y: { type: "number", description: "Center Y coordinate (0 to 360, center is 180)" },
+            radius: { type: "number", description: "Circle radius in pixels (10 to 160)" },
+          },
+          ["color", "radius"],
+        ),
+        makeTool(
+          "draw_rectangle",
+          "Draw a filled rectangle on the 640x360 canvas.",
+          {
+            color: { type: "string", description: "CSS color name, e.g. teal, navy, amber" },
+            x: { type: "number", description: "Top-left X coordinate" },
+            y: { type: "number", description: "Top-left Y coordinate" },
+            width: { type: "number", description: "Rectangle width in pixels" },
+            height: { type: "number", description: "Rectangle height in pixels" },
+          },
+          ["color", "width", "height"],
+        ),
+        makeTool(
+          "scatter_stars",
+          "Scatter five-pointed stars across the canvas.",
+          {
+            count: { type: "integer", description: "Number of stars to scatter (1 to 40)" },
+            color: { type: "string", description: "CSS color name, e.g. gold, white, cyan" },
+          },
+          ["count", "color"],
+        ),
+        makeTool(
+          "clear_canvas",
+          "Clear the canvas and fill it with a background color.",
+          {
+            background: { type: "string", description: "CSS background color name, e.g. midnightblue or ivory" },
+          },
+          ["background"],
+        ),
+        makeTool(
+          "play_chord",
+          "Play a musical chord using the browser Web Audio synthesizer.",
+          {
+            root: { type: "string", description: "Root note letter, e.g. C, D, E, F, G, A, B" },
+            quality: { type: "string", description: "Chord quality", enum: ["major", "minor", "seventh", "diminished"] },
+            duration: { type: "integer", description: "Chord duration in whole seconds (1 to 3)" },
+          },
+          ["root", "quality"],
+        ),
+      ];
+
+      function updateCount() {
+        $("shape-count").textContent = `${shapeCount} shape${shapeCount === 1 ? "" : "s"} drawn`;
+      }
+
+      const HANDLERS = {
+        draw_circle({ color = "crimson", x = 320, y = 180, radius = 60 }) {
+          const cx = Math.max(0, Math.min(640, Number(x) || 320));
+          const cy = Math.max(0, Math.min(360, Number(y) || 180));
+          const r = Math.max(8, Math.min(170, Number(radius) || 60));
+          ctx.save();
+          ctx.fillStyle = String(color);
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          shapeCount += 1;
+          updateCount();
+          return `Drew ${color} circle at (${cx}, ${cy}) radius ${r}px.`;
+        },
+        draw_rectangle({ color = "teal", x = 120, y = 100, width = 140, height = 90 }) {
+          const rx = Math.max(0, Math.min(620, Number(x) || 120));
+          const ry = Math.max(0, Math.min(340, Number(y) || 100));
+          const rw = Math.max(10, Math.min(640, Number(width) || 140));
+          const rh = Math.max(10, Math.min(360, Number(height) || 90));
+          ctx.save();
+          ctx.fillStyle = String(color);
+          ctx.fillRect(rx, ry, rw, rh);
+          ctx.restore();
+          shapeCount += 1;
+          updateCount();
+          return `Drew ${color} rectangle (${rw}×${rh}) at (${rx}, ${ry}).`;
+        },
+        scatter_stars({ count = 10, color = "gold" }) {
+          const n = Math.max(1, Math.min(40, Number(count) || 10));
+          for (let i = 0; i < n; i++) {
+            const x = 24 + ((i * 97 + shapeCount * 53) % 592);
+            const y = 24 + ((i * 67 + shapeCount * 31) % 312);
+            const r = 10 + (i % 4) * 4;
+            drawStar(x, y, r, r * 0.45, String(color));
+          }
+          shapeCount += n;
+          updateCount();
+          return `Scattered ${n} ${color} stars across the artboard.`;
+        },
+        clear_canvas({ background = "midnightblue" }) {
+          shapeCount = 0;
+          updateCount();
+          initCanvas(String(background));
+          return `Cleared artboard to ${background}.`;
+        },
+        play_chord({ root = "C", quality = "major", duration = 1.2 }) {
+          const info = synthesizeChord(root, quality, duration);
+          return `Played ${info.root} ${info.quality} (${info.frequenciesHz.join(", ")} Hz) for ${info.durationSec}s.`;
+        },
+      };
+
+      for (const chip of $("studio-chips").querySelectorAll(".chip")) {
+        chip.addEventListener("click", () => {
+          $("studio-input").value = chip.dataset.cmd;
+          $("studio-input").focus();
+        });
+      }
+
+      $("clear-btn").addEventListener("click", () => {
+        shapeCount = 0;
+        updateCount();
+        initCanvas();
+        $("status").textContent = "Canvas cleared.";
+      });
+
+      let loaded = false;
+      let running = false;
+      const setEnabled = (on) => {
+        $("studio-input").disabled = !on;
+        $("run-btn").disabled = !on;
+      };
+
+      const spec = await detectExpectedModelSpec();
+      createModelLoader({
+        mount: $("model-loader"),
+        model: spec,
+        load: (onProgress) => engine.load(onProgress),
+        onReady: ({ device, dtype }) => {
+          loaded = true;
+          setEnabled(true);
+          $("status").classList.remove("err");
+          $("status").classList.add("ok");
+          $("status").textContent = `Ready on ${String(device).toUpperCase()} (${dtype}).`;
+        },
+        dispose: async () => engine.dispose(),
+        onDispose: () => {
+          loaded = false;
+          setEnabled(false);
+        },
+      });
+
+      $("studio-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!loaded || running) return;
+        const cmd = $("studio-input").value.trim();
+        if (!cmd) return;
+
+        running = true;
+        setEnabled(false);
+        $("stop-btn").hidden = false;
+        $("status").classList.remove("err", "ok");
+        $("status").textContent = "Generating studio tool call…";
+        await runStatus.start({ phase: "Decoding canvas/synth tool call…" });
+
+        try {
+          const res = await engine.call(buildMessages(cmd), STUDIO_TOOLS, {
+            doSample: false,
+            maxTokens: 140,
+            onToken: (_tok, count, elapsed) => runStatus.token(count, elapsed),
+          });
+
+          const placeholder = $("trace-log").querySelector("p.muted");
+          if (placeholder) placeholder.remove();
+
+          if (res.calls.length === 0) {
+            const card = document.createElement("div");
+            card.className = "call-card err";
+            card.innerHTML =
+              `<div class="call-head"><span class="call-name">No studio tool called</span><span class="badge warn">text</span></div>` +
+              `<p style="margin:0">${escapeHTML(res.text || res.raw)}</p>`;
+            $("trace-log").prepend(card);
+          } else {
+            for (const c of res.calls) {
+              const fn = HANDLERS[c.name];
+              const summary = fn ? fn(c.arguments || {}) : `Unknown tool: ${c.name}`;
+              const card = document.createElement("div");
+              card.className = "call-card " + (fn ? "ok" : "err");
+              card.innerHTML =
+                `<div class="call-head"><span class="call-name">${escapeHTML(c.name)}(${escapeHTML(JSON.stringify(c.arguments))})</span>` +
+                `<span class="badge ${fn ? "good" : "bad"}">${fn ? "executed" : "unknown"}</span></div>` +
+                `<p style="margin:.2rem 0">${escapeHTML(summary)}</p>` +
+                `<pre class="code-box" style="margin-top:.35rem">${highlightSpecialTokens(c.rawCall)}</pre>`;
+              $("trace-log").prepend(card);
+            }
+          }
+
+          $("readout").hidden = false;
+          $("r-backend").textContent = String(res.device).toUpperCase();
+          $("r-tok").textContent = res.tokens;
+          $("r-ms").textContent = `${res.ms} ms`;
+          $("r-tps").textContent = res.ms > 0 ? (res.tokens / (res.ms / 1000)).toFixed(1) : "–";
+
+          runStatus.complete({ label: "Studio tool executed", tokens: res.tokens, ms: res.ms });
+          $("status").classList.add("ok");
+          $("status").textContent = `Executed ${res.calls.length} studio tool(s) in ${res.ms} ms.`;
+        } catch (err) {
+          runStatus.fail(err.message);
+          $("status").classList.add("err");
+          $("status").textContent = "Studio call failed: " + err.message;
+        } finally {
+          running = false;
+          $("stop-btn").hidden = true;
+          if (loaded) setEnabled(true);
+        }
+      });
+
+      $("stop-btn").addEventListener("click", () => engine.stop());
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/web-ai-showcase/sw.js").catch(() => {});
+      }
+    </script>
+  </body>
+</html>
