@@ -27,6 +27,7 @@ export const PUBLIC_DIRECTORIES = new Set([
   "public",
   "reports",
   "search",
+  "showcases",
   "storage",
   "workflows",
 ]);
