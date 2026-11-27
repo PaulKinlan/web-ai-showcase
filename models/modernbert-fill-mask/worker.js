@@ -126,7 +126,7 @@ async function fillMany(id, texts, topk) {
 // Word-initial BPE token id for a candidate word (prepend a space so it isn't scored as a sub-word).
 // Multi-token candidates are compared by their leading token — a disclosed simplification.
 function firstTokenId(word) {
-  const enc = tokenizer.encode(" " + String(word).trim(), null, { add_special_tokens: false });
+  const enc = tokenizer.encode(" " + String(word).trim(), { add_special_tokens: false });
   return enc && enc.length ? enc[0] : null;
 }
 

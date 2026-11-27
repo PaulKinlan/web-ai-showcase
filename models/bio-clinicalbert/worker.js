@@ -128,7 +128,7 @@ async function compare(id, text, topk) {
 }
 
 function firstTokenId(word, tokenizer) {
-  const enc = tokenizer.encode(word, null, { add_special_tokens: false });
+  const enc = tokenizer.encode(word, { add_special_tokens: false });
   return enc && enc.length ? enc[0] : null;
 }
 

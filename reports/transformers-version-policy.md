@@ -29,7 +29,7 @@ The shadow compatibility matrix (bead `web-ai-showcase-865`) evaluated 9 represe
 | `zero-shot-classification-q8-wasm` | 3 | Yes | RUNS (11936ms load / 37ms infer) | RUNS (1553ms load / 57ms infer) | **same** | Classification labels and probabilities identical. |
 | `asr-ctc-q4-wasm` | 4 | Yes | RUNS (26467ms load / 2269ms infer) | RUNS (2535ms load / 1500ms infer) | **same** | CTC transcript identical despite `@huggingface/tokenizers` split. |
 | `image-classification-q8-wasm` | 1 | No | RUNS (13835ms load / 1904ms infer) | RUNS (704ms load / 1553ms infer) | **differs (minor)** | Label identical (`sfw`), score Δ = 4.57e-3 due to underlying onnxruntime-web 1.22 -> 1.31 float math. |
-| `fill-mask-q8-wasm` | 1 | Yes | RUNS (14046ms load / 306ms infer) | RUNS (2394ms load / 281ms infer) | **differs (structural)** | Output shape differs in token packaging without comparable text; needs handler alignment before upgrading. |
+| `fill-mask-q8-wasm` | 1 | Yes | RUNS (14046ms load / 306ms infer) | RUNS (2394ms load / 281ms infer) | **differs (minor)** | Re-verified 2026-11-27: identical `[1, seq, vocab]` logits & `pipeline("fill-mask")` schema; probability delta is ORT 1.22→1.31 int8 GEMM precision only (no structural break). Separately fixed latent 3-arg `tokenizer.encode(word, null, opts)` bugs in 4 fill-mask workers (`bert`, `bio-clinicalbert`, `xlm-roberta`, `modernbert`). |
 | `text-to-speech-fp32-wasm` | 10 | Yes | FAILS (missing `tokenizer.json`) | FAILS (missing `tokenizer.json`) | **both-fail** | Upstream model packaging issue; route uses custom AutoModel directly, not `pipeline()`. |
 
 ### Key Insights from the Matrix
