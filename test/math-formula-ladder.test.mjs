@@ -241,6 +241,9 @@ test("all 5 Math-formula OCR routes preserve design tokens, shared loader, ladde
         new RegExp(`<link rel="canonical" href="https://webai\\.show/models/math-formula-ocr/${rung}/" />`),
         `${rel} has exact canonical URL`,
       );
+      assert.match(html, /<main>[\s\S]*<\/main>/, `${rel} wraps sections in <main> landmark`);
+      assert.match(html, /\.model-loader button\s*\{\s*min-block-size:\s*44px;/, `${rel} enforces >=44px button targets`);
+      assert.doesNotMatch(html, /\.innerHTML\s*=/, `${rel} avoids innerHTML assignments`);
       assert.match(html, /pagehide/, `${rel} disposes worker on pagehide`);
       assert.match(html, /dispose:/, `${rel} hooks createModelLoader dispose`);
       assert.match(html, /status err/, `${rel} surfaces errors visibly via .status.err`);
