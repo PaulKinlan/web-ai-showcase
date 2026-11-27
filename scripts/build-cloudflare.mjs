@@ -172,6 +172,7 @@ export function formatLlmsTxt(payload) {
     `- [Catalogue Home](${CANONICAL_ORIGIN}/): Grouped model browser, instant lexical search, and device-aware quick filters.`,
     `- [Visual Showcases & Primitives](${CANONICAL_ORIGIN}/showcases/): Outcome-first 3:2 visual gallery of flagship demos plus copyable /lib/ Web AI building blocks.`,
     `- [Interactive AI Vision Lens](${CANONICAL_ORIGIN}/showcases/ai-lens/): Tactile multi-model spotlight lens switching live between Depth Anything v2, YOLOS-Tiny, and Table Transformer.`,
+    `- [Privacy Screenshot & Document Redactor](${CANONICAL_ORIGIN}/showcases/privacy-redactor/): Local 2-stage PP-OCRv5 + DeBERTa-v3 PII screenshot redactor with pixel-destructive PNG export.`,
     `- [Multi-Model Workflows Hub](${CANONICAL_ORIGIN}/workflows/): 260+ chained multi-model demos grouped by developer and business workflow.`,
     `- [Side-by-Side Model Arena](${CANONICAL_ORIGIN}/compare/): Live dual-worker in-browser model comparison on identical inputs.`,
     `- [Chrome Built-in AI (0 MB)](${CANONICAL_ORIGIN}/builtin-ai/): Browser-native Prompt, Summarizer, Translator, LanguageDetector, Writer, and Rewriter APIs with cross-browser fallbacks.`,
