@@ -12,6 +12,7 @@
 //   3. Single source of truth: allowlist, isolation headers, and URL/canonical rewrites are
 //      imported directly from worker.mjs, and dist/_headers is generated from ISOLATION_HEADERS.
 
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -408,6 +409,41 @@ export function buildCloudflareSite({
     maxAssetBytes,
     stats,
   });
+
+  // Stamp dist/sw.js with a deterministic content hash of the shell assets so every deploy
+  // automatically rotates webai-shell-* without touching webai-runtime-v1 or transformers-cache.
+  const stagedSwPath = join(resolvedOut, "sw.js");
+  if (existsSync(stagedSwPath)) {
+    const swRaw = readFileSync(stagedSwPath, "utf8");
+    const stampRe = /^const SW_VERSION = "[^"]*"; \/\/ __SW_BUILD_STAMP__$/m;
+    if (stampRe.test(swRaw)) {
+      const h = createHash("sha256");
+      for (
+        const rel of [
+          "sw.js",
+          "public/styles.css",
+          "home.js",
+          "home-core.mjs",
+          "lib/model-loader.js",
+          "lib/model-cache.js",
+        ]
+      ) {
+        const p = join(resolvedOut, rel);
+        if (existsSync(p)) {
+          h.update(rel);
+          h.update("\0");
+          h.update(readFileSync(p));
+        }
+      }
+      const stamp = `cf-${h.digest("hex").slice(0, 12)}`;
+      const stamped = swRaw.replace(
+        stampRe,
+        `const SW_VERSION = "${stamp}"; // __SW_BUILD_STAMP__`,
+      );
+      writeFileSync(stagedSwPath, stamped, "utf8");
+      stats.swBuildStamp = stamp;
+    }
+  }
 
   const headersContent = formatHeadersFile();
   writeFileSync(join(resolvedOut, "_headers"), headersContent, "utf8");

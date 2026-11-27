@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-10-08T03:11:34.964Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-27T10:02:18.520Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **328** · scanned: **328** · unique HF repos health-checked: **342**
-  (325 cited · 310 weight-serving · 39 config/tokenizer-only)
-- transformers.js shared pin: **3.7.5** · latest published: **4.3.1** (recent stable: 4.0.0, 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1)
+- Built routes: **329** · scanned: **329** · unique HF repos health-checked: **344**
+  (326 cited · 311 weight-serving · 40 config/tokenizer-only)
+- transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.2.0` on 7 route(s), `4.3.1` on 1 route(s), `4.3.0` on 1 route(s)
-- Checkpoint/pin findings: **52**
+- Checkpoint/pin findings: **61**
 
 ### Recorded vocabulary equivalences (33 routes)
 
@@ -17,7 +17,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `feature-extraction -> sentence-similarity` × 4 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
 - `audio-feature-extraction -> feature-extraction` × 2 — same behaviour — TJS audio task name vs card tag
 - `sentence-similarity -> feature-extraction` × 2 — same behaviour — TJS pipeline name vs card tag; the embedding is the retrieval model
-- `image-text-to-text -> text-generation` × 1 — card tag is a poor fit for this VLM; demo uses image-text-to-text
+- `fill-mask -> text-generation` × 1 — spell-correction checkpoint driven as fill-mask over masked spans
 - `image-to-image -> image-to-text` × 1 — card tag is a poor fit for this unwarping model; demo uses image-to-image
 - `image-to-image -> text-to-image` × 1 — card tag is a poor fit for this restoration model; demo uses image-to-image
 - `text-classification -> zero-shot-classification` × 1 — NLI checkpoint driven as classification
@@ -28,64 +28,73 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 
 ## Findings by kind
 
-- deferred: 42
+- deferred: 44
+- upstreamMoved: 12
 - gatedInformational: 5
-- upstreamMoved: 5
 
 ## Findings
 
+- `HuggingFaceTB/SmolLM3-3B-ONNX` — {"upstreamMoved":{"from":"af50613703","to":"583cadea14","fromDate":"2025-07-14T21:57:00.000Z","toDate":"2026-10-28T03:54:56.000Z"}}
+- `HuggingFaceTB/SmolVLM-256M-Instruct` — {"upstreamMoved":{"from":"7e3e67edbb","to":"d039ab0d4b","fromDate":"2025-04-08T21:39:50.000Z","toDate":"2026-11-13T08:37:48.000Z"}}
+- `HuggingFaceTB/SmolVLM2-256M-Video-Instruct` — {"upstreamMoved":{"from":"067788b187","to":"9cda5c165b","fromDate":"2025-04-08T07:25:59.000Z","toDate":"2026-11-13T08:37:27.000Z"}}
+- `Xenova/clip-vit-base-patch32` — {"upstreamMoved":{"from":"d15189d702","to":"6b7c523703","fromDate":"2025-07-08T14:46:01.000Z","toDate":"2026-10-28T21:01:33.000Z"}}
+- `Xenova/swin2SR-classical-sr-x2-64` — {"upstreamMoved":{"from":"93dfc9089a","to":"71e28a83cf","fromDate":"2025-07-07T18:53:33.000Z","toDate":"2026-11-10T19:22:30.000Z"}}
+- `Xenova/trocr-small-handwritten` — {"upstreamMoved":{"from":"2432e24d18","to":"02bea33ca0","fromDate":"2024-10-08T13:42:50.000Z","toDate":"2026-10-28T21:03:06.000Z"}}
+- `Xenova/vit-gpt2-image-captioning` — {"upstreamMoved":{"from":"215b4edcb7","to":"077550ae07","fromDate":"2024-10-08T13:29:18.000Z","toDate":"2026-10-28T21:03:44.000Z"}}
+- `Xenova/yolos-tiny` — {"upstreamMoved":{"from":"e2f9c7673f","to":"4c9a10a995","fromDate":"2025-06-30T18:45:03.000Z","toDate":"2026-11-23T21:12:16.000Z"}}
+- `briaai/RMBG-1.4` — {"upstreamMoved":{"from":"2ceba5a5ef","to":"da1d078376","fromDate":"2025-07-06T08:27:49.000Z","toDate":"2026-11-16T17:50:57.000Z"}}
+- `google/embeddinggemma-2` — {"upstreamMoved":{"from":"914f7f8914","to":"f9972ac22e","fromDate":"2026-10-06T15:29:23.000Z","toDate":"2026-10-28T07:19:46.000Z"}}
 - `google/embeddinggemma-300m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/gemma-2-2b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/gemma-3-1b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-1B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-3B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
-- `onnx-community/LFM2-350M-ONNX` — {"upstreamMoved":{"from":"1888d14314","to":"ecc51d35a7","fromDate":"2026-03-30T17:58:09.000Z","toDate":"2026-10-07T16:03:48.000Z"}}
-- `onnx-community/Qwen2.5-0.5B-Instruct` — {"upstreamMoved":{"from":"cc5cc01a65","to":"22942cb7d7","fromDate":"2024-10-08T13:29:33.000Z","toDate":"2026-10-07T16:05:01.000Z"}}
-- `onnx-community/Qwen3-0.6B-ONNX` — {"upstreamMoved":{"from":"da1453100c","to":"1e0a4a196e","fromDate":"2026-04-20T14:04:21.000Z","toDate":"2026-10-07T16:18:17.000Z"}}
-- `onnx-community/SMOGY-Ai-images-detector-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/granite-3.0-2b-instruct` — {"upstreamMoved":{"from":"220cda8f00","to":"39154f076d","fromDate":"2025-03-06T17:20:13.000Z","toDate":"2026-10-07T16:37:49.000Z"}}
-- `onnx-community/granite-4.0-350m-ONNX-web` — {"upstreamMoved":{"from":"25ed491901","to":"62fc8f345c","fromDate":"2025-10-28T15:13:40.000Z","toDate":"2026-10-07T16:06:13.000Z"}}
-- `onnx-community/silero-vad` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/stanford-deidentifier-base-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/swin-finetuned-food101-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/tanaos-spam-detection-v1-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/tiny_starcoder_py-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/twitter-roberta-large-hate-latest-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/twitter-xlm-roberta-base-sentiment-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/vitpose-base-simple` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/wav2vec2-base-10k-voxpopuli-ft-pl-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/wav2vec2-base-Speech_Emotion_Recognition-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/wav2vec2-large-xlsr-53-chinese-zh-cn-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/wav2vec2-large-xlsr-53-russian-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/whisper-base_timestamped` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/whisper-large-v3-turbo` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/xlm-roberta-base-finetuned-squad2-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/xlm-roberta-base-language-detection-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/yolos-base-signature-detection-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnx-community/yolov10n` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.961Z"}
-- `onnxmodelzoo/candy-9` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `opencv/deblurring_nafnet` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `opencv/face_image_quality_assessment_ediffiqa` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `opencv/optical_flow_estimation_raft` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `opencv/person_reid_youtureid` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `patrickjohncyh/fashion-clip` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `phatvo/deberta_finetuned_pii-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `prithivida/Splade_PP_en_v1` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `protectai/deberta-v3-base-prompt-injection-v2` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `rocca/informative-drawings-line-art-onnx` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `sentence-transformers/all-distilroberta-v1` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `shethjenil/Audio2Midi_Models` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `shibing624/macbert4csc-base-chinese` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `spotify/basic-pitch` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `stabilityai/stablelm-2-zephyr-1_6b` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `tarekziade/topic_classification` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `timm/mobilenetv3_small_100.lamb_in1k` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `timm/mobilenetv4_conv_small.e2400_r224_in1k` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `tjruesch/xlm-roberta-base-ner-hrl-onnx` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `vumichien/AnimeGANv2_Hayao` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `webnn/yolo11n` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `welcomyou/convtasnet-libri2mix-16k-onnx` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
-- `yzd-v/DWPose` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-09-24T15:25:40.962Z"}
+- `onnx-community/Baguettotron-ONNX` — {"upstreamMoved":{"from":"15554aeb75","to":"ef6eeade39","fromDate":"2025-11-15T20:39:03.000Z","toDate":"2026-11-04T01:18:15.000Z"}}
+- `onnx-community/NuExtract-1.5-tiny-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/OuteTTS-0.2-500M` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/Phi-3.5-vision-instruct` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/Qwen2-VL-2B-Instruct` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/Qwen2.5-0.5B-Instruct` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/Qwen2.5-VL-3B-Instruct-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/Qwen3-0.6B-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/Qwen3-Embedding-0.6B-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/depth-anything-v2-small` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/dfine_s_coco-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/dinov2-with-registers-small` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/distilbert-base-german-cased-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/embeddinggemma-2-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/embeddinggemma-300m-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/emotion-english-distilroberta-base-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/fineweb-edu-classifier-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.109Z"}
+- `onnx-community/gemma-3-270m-it-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/gliner_small-v2.1` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/glm-edge-1.5b-chat-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/granite-3.0-2b-instruct` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/granite-4.0-350m-ONNX-web` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/granite-embedding-97m-multilingual-r2-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/grounding-dino-tiny-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/hate_speech_en-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/ijepa_vith14_1k` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/language_detection-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/manga-ocr-base-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/metric3d-vit-small` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/mgp-str-base` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/mms-300m-1130-forced-aligner-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/mobilenet_v2_1.0_224` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/mobilenetv3_small_100.lamb_in1k` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/mobilenetv4_conv_small.e2400_r224_in1k` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/moonshine-base-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/nli-deberta-v3-xsmall-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/paligemma2-3b-pt-224` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/phishing-email-detection-distilbert_v2.4.1-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/pyannote-segmentation-3.0` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/roberta-base-openai-detector-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/rtdetr_r18vd` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.110Z"}
+- `onnx-community/rtdetr_v2_r18vd-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.111Z"}
+- `onnx-community/sam2.1-hiera-tiny-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.111Z"}
+- `onnx-community/sapiens-normal-0.3b` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.111Z"}
+- `onnx-community/siglip2-base-patch16-224-ONNX` — {"deferred":"not re-checked this run (request budget 300) — cached evidence 2026-10-08T03:11:33.111Z"}
+- `timm/mobilenetv3_small_100.lamb_in1k` — {"upstreamMoved":{"from":"1824797e78","to":"76b303ec28","fromDate":"2025-10-19T16:12:11.000Z","toDate":"2026-10-30T09:10:51.000Z"}}
 
 ## Catalogue dtype vs worker dtype (8)
 
@@ -269,6 +278,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `speaker-diarization` (transformers.js, fp32): `onnx-community/pyannote-segmentation-3.0`
 - `pos-tagging` (transformers.js, q8): `Xenova/french-camembert-postag-model`
 - `jina-embeddings` (transformers.js, q8): `Xenova/jina-embeddings-v2-base-en`
+- `table-transformer-structure` (transformers.js, q8): no explicit model id in source
 - `code-embeddings` (transformers.js, q8): `jinaai/jina-embeddings-v2-base-code`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
@@ -336,7 +346,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `xlmr-multilingual-ner` (transformers.js, q8): `tjruesch/xlm-roberta-base-ner-hrl-onnx`
 - `gte-modernbert-embeddings` (transformers.js, q8): `Alibaba-NLP/gte-modernbert-base`
 - `embeddinggemma` (transformers.js, q8): `onnx-community/embeddinggemma-300m-ONNX`
-- `embeddinggemma-2` (transformers.js, q4): `onnx-community/embeddinggemma-2-ONNX`
+- `embeddinggemma-2` (transformers.js, q4): `onnx-community/embeddinggemma-2-ONNX` · config-only: `onnx-community/embeddinggemma-2-ONNX`
 - `speech-commands` (transformers.js, q8): `Xenova/ast-finetuned-speech-commands-v2`
 - `yolo11-detection` (raw-ort, fp32): `webnn/yolo11n`
 - `spam-detection` (transformers.js, q8): `onnx-community/tanaos-spam-detection-v1-ONNX`
