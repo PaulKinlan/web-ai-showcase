@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-11-27T14:13:05.859Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-27T22:21:24.901Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **335** · scanned: **335** · unique HF repos health-checked: **356**
-  (332 cited · 317 weight-serving · 40 config/tokenizer-only)
+- Built routes: **336** · scanned: **336** · unique HF repos health-checked: **357**
+  (333 cited · 318 weight-serving · 40 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 6 route(s), `4.3.1` on 1 route(s)
+- Local version overrides: `4.3.0` on 7 route(s), `4.2.0` on 6 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **8**
 
 ### Recorded vocabulary equivalences (34 routes)
@@ -396,3 +396,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `supertonic-tts-2` (transformers.js, fp32): `onnx-community/Supertonic-TTS-2-ONNX`
 - `moonshine-streaming-small` (transformers.js, q8): no explicit model id in source
 - `parakeet-ctc-0-6b` (transformers.js, int8): `onnx-community/parakeet-ctc-0.6b-ONNX`
+- `kitten-tts-nano-0-8` (raw-ort, int8): `KittenML/kitten-tts-nano-0.8-int8`
