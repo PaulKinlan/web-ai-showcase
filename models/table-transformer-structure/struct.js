@@ -1401,7 +1401,7 @@ export const STRUCT_CSS = `
   margin-block: 0.5rem;
 }
 .slider-row label { font-size: 0.88rem; font-weight: 600; }
-.slider-row input[type="range"] { flex: 1 1 180px; min-block-size: 32px; }
+.slider-row input[type="range"] { flex: 1 1 180px; min-block-size: 44px; }
 .slider-row output { font-family: var(--font-mono); font-size: 0.85rem; min-inline-size: 3.2em; text-align: right; }
 
 .canvas-wrap {
@@ -1503,7 +1503,7 @@ export const STRUCT_CSS = `
   color: var(--color);
   border: none;
   padding: 0.25rem 0.35rem;
-  min-block-size: 34px;
+  min-block-size: 44px;
   inline-size: 100%;
   text-align: left;
   font-family: var(--font-mono);
@@ -1593,6 +1593,7 @@ export const STRUCT_CSS = `
 .wireframe-table input {
   inline-size: 100%;
   min-inline-size: 52px;
+  min-block-size: 44px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--color);
