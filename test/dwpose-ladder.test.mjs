@@ -296,17 +296,38 @@ test("all 5 DWPose routes satisfy design tokens, loader, ladder-nav, provenance,
     }
   }
 
-  // Basics includes Show the code panels
+  // Basics includes Show the code panels, synced swatches, and touch pointerdown inspection
   const basicsHtml = fs.readFileSync(path.join(ROOT, "models/dwpose-wholebody/basics/index.html"), "utf8");
   assert.match(basicsHtml, /lib\/show-code\.js/);
   assert.match(basicsHtml, /class="show-code"/);
+  assert.match(basicsHtml, /data-lines="1-128"/);
+  assert.match(basicsHtml, /addEventListener\("pointerdown"/);
+  assert.match(basicsHtml, /SWATCH_MAP/);
 
-  // Multi-model chains YOLOv10n + DWPose
+  // Practical enforces >=44px summary tap target and previews both CSV & JSON
+  const practicalHtml = fs.readFileSync(path.join(ROOT, "models/dwpose-wholebody/practical/index.html"), "utf8");
+  assert.match(practicalHtml, /\.dw-export-preview\s*>\s*summary[\s\S]*?min-block-size:\s*44px/);
+  assert.match(practicalHtml, /id="preview-csv"/);
+  assert.match(practicalHtml, /id="preview-json"/);
+
+  // Multi-model chains YOLOv10n + DWPose and resets in-flight lock on dispose
   const multiHtml = fs.readFileSync(path.join(ROOT, "models/dwpose-wholebody/multi-model/index.html"), "utf8");
   assert.match(multiHtml, /onnx-community\/yolov10n/);
   assert.match(multiHtml, /yzd-v\/DWPose/);
   assert.match(multiHtml, /YoloEngine/);
   assert.match(multiHtml, /PoseEngine/);
+  assert.equal((multiHtml.match(/runSeq\+\+;\s*running = false;\s*syncRunButton\(\);/g) || []).length, 2);
+
+  // All 4 new rungs guard catch blocks against superseded runs
+  for (const rel of [
+    "models/dwpose-wholebody/basics/index.html",
+    "models/dwpose-wholebody/practical/index.html",
+    "models/dwpose-wholebody/wild/index.html",
+    "models/dwpose-wholebody/multi-model/index.html",
+  ]) {
+    const html = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    assert.match(html, /catch\s*\(err\)\s*\{\s*if\s*\(mySeq\s*!==\s*runSeq\)\s*return;/, `${rel} guards catch against stale runs`);
+  }
 
   // Worker keeps ORT 1.21.0 pin unchanged
   const workerJs = fs.readFileSync(path.join(ROOT, "models/dwpose-wholebody/worker.js"), "utf8");
