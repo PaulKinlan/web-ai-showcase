@@ -1,0 +1,1406 @@
+// Interactive dual-worker controller for /showcases/doc-scanner/
+// (Tactile Document-to-Markdown & Table Scanner).
+//
+// Chains TWO existing local workers with ZERO weight duplication (~51.8 MB total):
+//   Stage 1: ../../models/pp-ocrv5-mobile/worker.js (21.5 MB, onnxruntime-web@1.21.0 WASM)
+//   Stage 2: ../../models/table-transformer-structure/worker.js (30.3 MB, transformers.js 3.7.5 q8 WASM)
+//
+// Zero DOM access at module top-level so Node unit tests can directly import and test
+// OcrStageClient and TableStageClient without a browser.
+
+import {
+  detectTableCropRegion,
+  DOCUMENT_PRESETS,
+  formatCsv,
+  formatMarkdown,
+  formatStructuredJson,
+  hitTestElement,
+  OVERLAY_COLORS,
+  PRESET_HEIGHT,
+  PRESET_WIDTH,
+  reconstructDocument,
+  renderDocumentPreset,
+} from "./scanner-core.mjs";
+
+const OCR_WORKER_URL = new URL("../../models/pp-ocrv5-mobile/worker.js", import.meta.url);
+const TABLE_WORKER_URL = new URL("../../models/table-transformer-structure/worker.js", import.meta.url);
+const MAX_UPLOAD_SIDE = 1280;
+
+// ── Lifecycle-Safe Local Worker Clients ─────────────────────────────────────────────────────────
+
+export class OcrStageClient {
+  constructor({ workerFactory = null } = {}) {
+    this._workerFactory = workerFactory;
+    this.worker = null;
+    this.ready = false;
+    this.device = "wasm";
+    this.dictSize = 18383;
+    this.onProgress = null;
+    this._loading = false;
+    this._loadWaiters = [];
+    this._pending = new Map();
+    this._id = 0;
+  }
+
+  _ensureWorker() {
+    if (this.worker) return this.worker;
+    const worker = this._workerFactory
+      ? this._workerFactory(OCR_WORKER_URL)
+      : new Worker(OCR_WORKER_URL, { type: "module" });
+
+    const onFatal = (err) => {
+      if (this.worker !== worker) return;
+      try {
+        worker.terminate();
+      } catch { /* ignore */ }
+      this.worker = null;
+      this.ready = false;
+      this._loading = false;
+      this._rejectAll(err);
+    };
+
+    worker.addEventListener("message", (e) => {
+      if (this.worker !== worker) return;
+      this._onMessage(e.data);
+    });
+    worker.addEventListener("error", (e) => {
+      onFatal(new Error(e?.message || "PP-OCRv5 Mobile worker crashed or failed to start"));
+    });
+    worker.addEventListener("messageerror", () => {
+      onFatal(new Error("PP-OCRv5 Mobile worker sent an unreadable message"));
+    });
+
+    this.worker = worker;
+    return worker;
+  }
+
+  _rejectAll(err) {
+    const waiters = this._loadWaiters;
+    this._loadWaiters = [];
+    for (const w of waiters) w.reject(err);
+
+    const pending = [...this._pending.values()];
+    this._pending.clear();
+    for (const p of pending) p.reject(err);
+  }
+
+  _onMessage(msg) {
+    if (!msg) return;
+    if (msg.type === "progress") {
+      this.onProgress?.(msg.p);
+    } else if (msg.type === "ready") {
+      this.ready = true;
+      this._loading = false;
+      this.device = msg.device || "wasm";
+      if (msg.dictSize) this.dictSize = msg.dictSize;
+      const info = { device: this.device, dictSize: this.dictSize };
+      const waiters = this._loadWaiters;
+      this._loadWaiters = [];
+      for (const w of waiters) w.resolve(info);
+    } else if (msg.type === "result") {
+      const p = this._pending.get(msg.id);
+      if (p) {
+        this._pending.delete(msg.id);
+        p.resolve(msg);
+      }
+    } else if (msg.type === "error") {
+      const err = new Error(msg.message || "PP-OCRv5 Mobile inference failed");
+      if (msg.id != null && this._pending.has(msg.id)) {
+        const p = this._pending.get(msg.id);
+        this._pending.delete(msg.id);
+        p.reject(err);
+      } else {
+        this._loading = false;
+        this._rejectAll(err);
+      }
+    }
+  }
+
+  load(onProgress) {
+    if (onProgress) this.onProgress = onProgress;
+    if (this.ready && this.worker) {
+      return Promise.resolve({ device: this.device, dictSize: this.dictSize });
+    }
+    const worker = this._ensureWorker();
+    const shouldPost = !this._loading;
+    this._loading = true;
+    return new Promise((resolve, reject) => {
+      this._loadWaiters.push({ resolve, reject });
+      if (shouldPost) {
+        worker.postMessage({ type: "load" });
+      }
+    });
+  }
+
+  recognize(bitmap, opts = {}) {
+    if (!this.worker || !this.ready) {
+      bitmap?.close?.();
+      return Promise.reject(new Error("PP-OCRv5 Mobile is not initialised yet."));
+    }
+    const id = ++this._id;
+    return new Promise((resolve, reject) => {
+      this._pending.set(id, { resolve, reject });
+      const transfer = bitmap ? [bitmap] : [];
+      this.worker.postMessage({ type: "run", id, bitmap, opts }, transfer);
+    });
+  }
+
+  async dispose() {
+    const w = this.worker;
+    this.worker = null;
+    this.ready = false;
+    this._loading = false;
+    this._rejectAll(new Error("PP-OCRv5 Mobile released from memory"));
+    if (!w) return;
+    try {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 350);
+        w.addEventListener("message", (e) => {
+          if (e.data?.type === "disposed") {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+        w.postMessage({ type: "dispose" });
+      });
+    } catch { /* ignore teardown errors */ } finally {
+      try {
+        w.terminate();
+      } catch { /* ignore */ }
+    }
+  }
+}
+
+export class TableStageClient {
+  constructor({ workerFactory = null } = {}) {
+    this._workerFactory = workerFactory;
+    this.worker = null;
+    this.ready = false;
+    this.device = "wasm";
+    this.modelId = "Xenova/table-transformer-structure-recognition-v1.1-all";
+    this.onProgress = null;
+    this._loading = false;
+    this._loadWaiters = [];
+    this._pending = new Map();
+    this._id = 0;
+  }
+
+  _ensureWorker() {
+    if (this.worker) return this.worker;
+    const worker = this._workerFactory
+      ? this._workerFactory(TABLE_WORKER_URL)
+      : new Worker(TABLE_WORKER_URL, { type: "module" });
+
+    const onFatal = (err) => {
+      if (this.worker !== worker) return;
+      try {
+        worker.terminate();
+      } catch { /* ignore */ }
+      this.worker = null;
+      this.ready = false;
+      this._loading = false;
+      this._rejectAll(err);
+    };
+
+    worker.addEventListener("message", (e) => {
+      if (this.worker !== worker) return;
+      this._onMessage(e.data);
+    });
+    worker.addEventListener("error", (e) => {
+      onFatal(new Error(e?.message || "Table Transformer worker crashed or failed to start"));
+    });
+    worker.addEventListener("messageerror", () => {
+      onFatal(new Error("Table Transformer worker sent an unreadable message"));
+    });
+
+    this.worker = worker;
+    return worker;
+  }
+
+  _rejectAll(err) {
+    const waiters = this._loadWaiters;
+    this._loadWaiters = [];
+    for (const w of waiters) w.reject(err);
+
+    const pending = [...this._pending.values()];
+    this._pending.clear();
+    for (const p of pending) p.reject(err);
+  }
+
+  _onMessage(msg) {
+    if (!msg) return;
+    if (msg.type === "progress") {
+      this.onProgress?.(msg.p);
+    } else if (msg.type === "ready") {
+      this.ready = true;
+      this._loading = false;
+      this.device = msg.device || "wasm";
+      if (msg.modelId) this.modelId = msg.modelId;
+      const info = { device: this.device, modelId: this.modelId };
+      const waiters = this._loadWaiters;
+      this._loadWaiters = [];
+      for (const w of waiters) w.resolve(info);
+    } else if (msg.type === "result") {
+      const p = this._pending.get(msg.id);
+      if (p) {
+        this._pending.delete(msg.id);
+        p.resolve(msg);
+      }
+    } else if (msg.type === "error") {
+      const err = new Error(msg.message || "Table Transformer inference failed");
+      if (msg.id != null && this._pending.has(msg.id)) {
+        const p = this._pending.get(msg.id);
+        this._pending.delete(msg.id);
+        p.reject(err);
+      } else {
+        this._loading = false;
+        this._rejectAll(err);
+      }
+    }
+  }
+
+  load(onProgress) {
+    if (onProgress) this.onProgress = onProgress;
+    if (this.ready && this.worker) {
+      return Promise.resolve({ device: this.device, modelId: this.modelId });
+    }
+    const worker = this._ensureWorker();
+    const shouldPost = !this._loading;
+    this._loading = true;
+    return new Promise((resolve, reject) => {
+      this._loadWaiters.push({ resolve, reject });
+      if (shouldPost) {
+        worker.postMessage({ type: "load" });
+      }
+    });
+  }
+
+  recognize(imageURL, threshold = 0.25) {
+    if (!this.worker || !this.ready) {
+      return Promise.reject(new Error("Table Transformer Structure is not initialised yet."));
+    }
+    const id = ++this._id;
+    return new Promise((resolve, reject) => {
+      this._pending.set(id, { resolve, reject });
+      this.worker.postMessage({ type: "run", id, image: imageURL, threshold });
+    });
+  }
+
+  async dispose() {
+    const w = this.worker;
+    this.worker = null;
+    this.ready = false;
+    this._loading = false;
+    this._rejectAll(new Error("Table Transformer Structure released from memory"));
+    if (!w) return;
+    try {
+      const id = ++this._id;
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 400);
+        w.addEventListener("message", (e) => {
+          if (e.data?.type === "disposed" && (e.data.id == null || e.data.id === id)) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+        w.postMessage({ type: "dispose", id });
+      });
+    } catch { /* ignore teardown errors */ } finally {
+      try {
+        w.terminate();
+      } catch { /* ignore */ }
+    }
+  }
+}
+
+// ── File Download & Clipboard Helpers ───────────────────────────────────────────────────────────
+
+function downloadTextFile(filename, text, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+async function copyToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.append(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if (!ok) throw new Error("Clipboard unavailable");
+}
+
+// ── Main Interactive Studio Controller ──────────────────────────────────────────────────────────
+
+export function initDocScanner({ createModelLoader }) {
+  const $ = (id) => document.getElementById(id);
+
+  const stageFrame = $("stageFrame");
+  const stageCanvas = $("stageCanvas");
+  const stageCtx = stageCanvas.getContext("2d", { willReadFrequently: true });
+  const presetStrip = $("presetStrip");
+  const fileInput = $("fileInput");
+  const uploadBtn = $("uploadBtn");
+  const runFullBtn = $("runFullBtn");
+  const runOcrBtn = $("runOcrBtn");
+  const runTableBtn = $("runTableBtn");
+  const stageStatus = $("stageStatus");
+  const docMeta = $("docMeta");
+  const selectionHint = $("selectionHint");
+
+  const toggleOcrBtn = $("toggleOcrBtn");
+  const toggleGridBtn = $("toggleGridBtn");
+  const toggleLinkBtn = $("toggleLinkBtn");
+  const threshInput = $("threshInput");
+  const threshOut = $("threshOut");
+
+  const tableHost = $("interactiveTableHost");
+  const mdCode = $("mdCode");
+  const csvCode = $("csvCode");
+  const jsonCode = $("jsonCode");
+
+  const copyMdBtn = $("copyMdBtn");
+  const dlMdBtn = $("dlMdBtn");
+  const copyCsvBtn = $("copyCsvBtn");
+  const dlCsvBtn = $("dlCsvBtn");
+  const copyJsonBtn = $("copyJsonBtn");
+  const dlJsonBtn = $("dlJsonBtn");
+
+  const sourceCanvas = document.createElement("canvas");
+  const sourceCtx = sourceCanvas.getContext("2d", { willReadFrequently: true });
+
+  const ocrClient = new OcrStageClient();
+  const tableClient = new TableStageClient();
+
+  let ocrReady = false;
+  let tableReady = false;
+  let ocrBusy = false;
+  let tableBusy = false;
+  let runSeq = 0;
+  let docSeq = 0;
+
+  let currentDocKey = DOCUMENT_PRESETS[0].id;
+  let currentDocLabel = DOCUMENT_PRESETS[0].label;
+
+  let showOcrBoxes = true;
+  let showTableGrid = true;
+  let showCrossLink = true;
+  let tableThreshold = 0.5;
+
+  let lastOcrRes = null;
+  let lastTableRes = null;
+  let currentDoc = null;
+  let hoveredElement = null;
+  let selectedElement = null;
+  let lastMarkdown = "";
+  let lastCsv = "";
+  let lastJson = "";
+
+  // Scan sweep animation state (disabled automatically under prefers-reduced-motion: reduce)
+  let scanRaf = null;
+  let scanStartedAt = 0;
+  let scanStageLabel = "";
+
+  const anyBusy = () => ocrBusy || tableBusy;
+  const prefersReducedMotion = () =>
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+  function setStatus(text, cls = "") {
+    stageStatus.textContent = text;
+    stageStatus.className = cls ? `status ${cls}` : "status";
+  }
+
+  function syncControls() {
+    const busy = anyBusy();
+    runFullBtn.disabled = !(ocrReady && tableReady) || busy;
+    runOcrBtn.disabled = !ocrReady || busy;
+    runTableBtn.disabled = !tableReady || busy;
+
+    const hasMd = Boolean(lastMarkdown);
+    const hasCsv = Boolean(lastCsv);
+    const hasJson = Boolean(currentDoc);
+    copyMdBtn.disabled = !hasMd;
+    dlMdBtn.disabled = !hasMd;
+    copyCsvBtn.disabled = !hasCsv;
+    dlCsvBtn.disabled = !hasCsv;
+    copyJsonBtn.disabled = !hasJson;
+    dlJsonBtn.disabled = !hasJson;
+  }
+
+  function startScanAnimation(label) {
+    scanStageLabel = label;
+    if (prefersReducedMotion()) {
+      drawStage();
+      return;
+    }
+    if (scanRaf !== null) return;
+    scanStartedAt = performance.now();
+    const tick = () => {
+      if (!anyBusy()) {
+        scanRaf = null;
+        drawStage();
+        return;
+      }
+      drawStage(performance.now());
+      scanRaf = requestAnimationFrame(tick);
+    };
+    scanRaf = requestAnimationFrame(tick);
+  }
+
+  function stopScanAnimation() {
+    if (scanRaf !== null) {
+      cancelAnimationFrame(scanRaf);
+      scanRaf = null;
+    }
+    scanStageLabel = "";
+  }
+
+  // ── High-DPI Document Canvas & Overlay Rendering ──────────────────────────────────────────────
+
+  function drawStage(now = 0) {
+    const W = sourceCanvas.width || PRESET_WIDTH;
+    const H = sourceCanvas.height || PRESET_HEIGHT;
+    if (stageCanvas.width !== W || stageCanvas.height !== H) {
+      stageCanvas.width = W;
+      stageCanvas.height = H;
+    }
+
+    stageCtx.clearRect(0, 0, W, H);
+    stageCtx.drawImage(sourceCanvas, 0, 0, W, H);
+
+    // 1. Table Transformer structural bands (rows, columns, headers, spanning cells)
+    if (showTableGrid && currentDoc?.tableParts?.length) {
+      const order = [
+        "table",
+        "table row",
+        "table column",
+        "table column header",
+        "table projected row header",
+        "table spanning cell",
+      ];
+      for (const label of order) {
+        const color = OVERLAY_COLORS[label] || OVERLAY_COLORS.table;
+        for (const p of currentDoc.tableParts) {
+          if (p.label !== label) continue;
+          const { xmin, ymin, xmax, ymax } = p.box;
+          const bw = xmax - xmin;
+          const bh = ymax - ymin;
+          stageCtx.save();
+          if (label === "table") {
+            stageCtx.setLineDash([8, 5]);
+            stageCtx.lineWidth = 2.2;
+            stageCtx.strokeStyle = color;
+            stageCtx.strokeRect(xmin, ymin, bw, bh);
+          } else if (label === "table column header" || label === "table spanning cell") {
+            stageCtx.fillStyle = `${color}26`;
+            stageCtx.fillRect(xmin, ymin, bw, bh);
+            stageCtx.lineWidth = 2;
+            stageCtx.strokeStyle = color;
+            stageCtx.strokeRect(xmin, ymin, bw, bh);
+          } else {
+            stageCtx.fillStyle = `${color}12`;
+            stageCtx.fillRect(xmin, ymin, bw, bh);
+            stageCtx.lineWidth = 1.4;
+            stageCtx.strokeStyle = color;
+            stageCtx.strokeRect(xmin, ymin, bw, bh);
+          }
+          stageCtx.restore();
+        }
+      }
+    } else if (showTableGrid && currentDoc?.table?.source === "fallback") {
+      // Honest visual cue when displaying geometric fallback cells
+      stageCtx.save();
+      stageCtx.strokeStyle = OVERLAY_COLORS["table column"];
+      stageCtx.setLineDash([5, 4]);
+      stageCtx.lineWidth = 1.4;
+      for (const cell of currentDoc.table.cells) {
+        const b = cell.box;
+        stageCtx.strokeRect(b.xmin, b.ymin, b.xmax - b.xmin, b.ymax - b.ymin);
+      }
+      stageCtx.restore();
+    }
+
+    // 2. PP-OCRv5 Mobile oriented polygons
+    if (showOcrBoxes && currentDoc?.ocrLines?.length) {
+      stageCtx.save();
+      stageCtx.strokeStyle = OVERLAY_COLORS.ocr;
+      stageCtx.fillStyle = OVERLAY_COLORS.ocrFill;
+      stageCtx.lineWidth = 1.6;
+      for (const line of currentDoc.ocrLines) {
+        if (line.points && line.points.length >= 4) {
+          stageCtx.beginPath();
+          stageCtx.moveTo(line.points[0].x, line.points[0].y);
+          for (let k = 1; k < line.points.length; k++) {
+            stageCtx.lineTo(line.points[k].x, line.points[k].y);
+          }
+          stageCtx.closePath();
+          stageCtx.fill();
+          stageCtx.stroke();
+        } else {
+          const b = line.box;
+          stageCtx.fillRect(b.xmin, b.ymin, b.xmax - b.xmin, b.ymax - b.ymin);
+          stageCtx.strokeRect(b.xmin, b.ymin, b.xmax - b.xmin, b.ymax - b.ymin);
+        }
+      }
+      stageCtx.restore();
+    }
+
+    // 3. Cross-Link Spotlight (hovered or clicked cell/prose block)
+    const active = showCrossLink ? (hoveredElement || selectedElement) : null;
+    if (active?.box) {
+      const b = active.box;
+      const bw = Math.max(4, b.xmax - b.xmin);
+      const bh = Math.max(4, b.ymax - b.ymin);
+      stageCtx.save();
+      stageCtx.fillStyle = OVERLAY_COLORS.activeFill;
+      stageCtx.fillRect(b.xmin, b.ymin, bw, bh);
+      stageCtx.lineWidth = 3;
+      stageCtx.strokeStyle = OVERLAY_COLORS.activeStroke;
+      stageCtx.strokeRect(b.xmin, b.ymin, bw, bh);
+
+      // Callout pill anchored cleanly inside canvas bounds
+      const tag = active.kind === "cell"
+        ? `${active.id} · ${active.text || "(empty)"}`
+        : `${active.role || "text"} · ${active.text || ""}`;
+      const clipped = tag.length > 42 ? `${tag.slice(0, 41)}…` : tag;
+      stageCtx.font = "600 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+      const pillW = Math.min(W - 16, stageCtx.measureText(clipped).width + 16);
+      const pillH = 24;
+      const pillX = Math.max(8, Math.min(W - pillW - 8, b.xmin));
+      const pillY = b.ymin >= pillH + 8 ? b.ymin - pillH - 4 : Math.min(H - pillH - 8, b.ymax + 4);
+      stageCtx.fillStyle = OVERLAY_COLORS.activeStroke;
+      stageCtx.beginPath();
+      stageCtx.roundRect(pillX, pillY, pillW, pillH, 6);
+      stageCtx.fill();
+      stageCtx.fillStyle = "#ffffff";
+      stageCtx.textBaseline = "middle";
+      stageCtx.fillText(clipped, pillX + 8, pillY + pillH / 2);
+      stageCtx.restore();
+    }
+
+    // 4. Live scan sweep line during active inference
+    if (anyBusy()) {
+      stageCtx.save();
+      if (!prefersReducedMotion() && now > 0) {
+        const period = 1900;
+        const phase = ((now - scanStartedAt) % period) / period;
+        const sweepY = phase * H;
+        const grad = stageCtx.createLinearGradient(0, Math.max(0, sweepY - 64), 0, sweepY);
+        grad.addColorStop(0, "rgba(63, 53, 232, 0)");
+        grad.addColorStop(1, "rgba(63, 53, 232, 0.22)");
+        stageCtx.fillStyle = grad;
+        stageCtx.fillRect(0, Math.max(0, sweepY - 64), W, Math.min(64, sweepY));
+
+        stageCtx.strokeStyle = "#3f35e8";
+        stageCtx.lineWidth = 2.5;
+        stageCtx.beginPath();
+        stageCtx.moveTo(0, sweepY);
+        stageCtx.lineTo(W, sweepY);
+        stageCtx.stroke();
+      }
+      if (scanStageLabel) {
+        stageCtx.font = "600 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = stageCtx.measureText(scanStageLabel).width + 22;
+        stageCtx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        stageCtx.beginPath();
+        stageCtx.roundRect(14, 14, Math.min(W - 28, tw), 28, 8);
+        stageCtx.fill();
+        stageCtx.fillStyle = "#ffffff";
+        stageCtx.textBaseline = "middle";
+        stageCtx.fillText(scanStageLabel, 25, 28);
+      }
+      stageCtx.restore();
+    }
+  }
+
+  // ── Cross-Linked Selection & Inspector Highlighting ───────────────────────────────────────────
+
+  function updateSelectionReadout() {
+    const active = hoveredElement || selectedElement;
+    if (!active) {
+      selectionHint.textContent = currentDoc
+        ? "Hover or click any box on the document canvas or any cell in the reconstructed table to spotlight it."
+        : "Initialise both models above and run a scan to link document pixels 1:1 with table cells and Markdown.";
+      return;
+    }
+    const b = active.box;
+    const confStr = active.confidence != null ? ` · OCR ${(active.confidence * 100).toFixed(1)}%` : "";
+    const prefix = active.kind === "cell"
+      ? `Cell ${active.id}${active.isHeader ? " (Header)" : ""}`
+      : active.kind === "prose"
+        ? `Prose (${active.role})`
+        : `OCR Box ${active.id}`;
+    const lockTag = selectedElement && active.id === selectedElement.id ? " [pinned]" : "";
+    selectionHint.textContent = `${prefix}${lockTag}: "${active.text || "(empty)"}"${confStr} · box [${b.xmin}, ${b.ymin}, ${b.xmax}, ${b.ymax}]`;
+  }
+
+  function syncInspectorHighlights(scrollToSelected = false) {
+    const activeId = (hoveredElement || selectedElement)?.id || null;
+    const selectedId = selectedElement?.id || null;
+    for (const el of tableHost.querySelectorAll("[data-el-id]")) {
+      const id = el.dataset.elId;
+      el.classList.toggle("is-linked-hover", Boolean(activeId && id === activeId));
+      el.setAttribute("aria-pressed", String(Boolean(selectedId && id === selectedId)));
+      if (scrollToSelected && selectedId && id === selectedId) {
+        el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+  }
+
+  function setHoveredElement(el) {
+    if (hoveredElement?.id === el?.id) return;
+    hoveredElement = el;
+    drawStage();
+    updateSelectionReadout();
+    syncInspectorHighlights(false);
+  }
+
+  function toggleSelectedElement(el, scrollInspector = false) {
+    if (!el) {
+      selectedElement = null;
+    } else if (selectedElement?.id === el.id) {
+      selectedElement = null;
+    } else {
+      selectedElement = el;
+    }
+    drawStage();
+    updateSelectionReadout();
+    syncInspectorHighlights(scrollInspector);
+  }
+
+  // ── Reconstruction & Structured Inspector Rendering ───────────────────────────────────────────
+
+  function renderInteractiveInspector(doc) {
+    tableHost.replaceChildren();
+    if (!doc || (!doc.prose.length && !doc.table)) {
+      const p = document.createElement("p");
+      p.className = "muted empty-hint";
+      p.textContent = "Run a local scan to reconstruct linked prose blocks, interactive table cells, Markdown, CSV, and JSON.";
+      tableHost.append(p);
+      return;
+    }
+
+    const bindLinkedControl = (btn, el) => {
+      btn.dataset.elId = el.id;
+      btn.setAttribute("aria-pressed", String(selectedElement?.id === el.id));
+      btn.addEventListener("pointerenter", () => setHoveredElement(el));
+      btn.addEventListener("pointerleave", () => {
+        if (hoveredElement?.id === el.id) setHoveredElement(null);
+      });
+      btn.addEventListener("focus", () => setHoveredElement(el));
+      btn.addEventListener("blur", () => {
+        if (hoveredElement?.id === el.id) setHoveredElement(null);
+      });
+      btn.addEventListener("click", () => toggleSelectedElement(el, false));
+    };
+
+    const appendProseGroup = (blocks, headingText) => {
+      if (!blocks.length) return;
+      const group = document.createElement("div");
+      group.className = "prose-group";
+      const lbl = document.createElement("p");
+      lbl.className = "inspector-subhead";
+      lbl.textContent = headingText;
+      group.append(lbl);
+
+      for (const block of blocks) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `secondary prose-chip prose-${block.role}`;
+        const badge = document.createElement("span");
+        badge.className = "chip-tag";
+        badge.textContent = block.role;
+        const txt = document.createElement("span");
+        txt.className = "chip-text";
+        txt.textContent = block.text;
+        btn.append(badge, txt);
+        bindLinkedControl(btn, {
+          kind: "prose",
+          id: block.id,
+          role: block.role,
+          text: block.text,
+          confidence: block.confidence,
+          box: block.box,
+        });
+        group.append(btn);
+      }
+      tableHost.append(group);
+    };
+
+    appendProseGroup(doc.proseBefore, "Detected Header & Context Prose");
+
+    if (doc.table && doc.table.grid.length > 0) {
+      const metaRow = document.createElement("p");
+      metaRow.className = "inspector-subhead";
+      metaRow.textContent = doc.table.source === "neural"
+        ? `Reconstructed Table (${doc.table.rows.length} rows × ${doc.table.cols.length} cols · Table Transformer Structure v1.1)`
+        : `Reconstructed Table (${doc.table.rows.length} rows × ${doc.table.cols.length} cols · Geometric Fallback)`;
+      tableHost.append(metaRow);
+
+      const scrollWrap = document.createElement("div");
+      scrollWrap.className = "recon-table-wrap";
+
+      const tbl = document.createElement("table");
+      tbl.className = "recon-table";
+
+      const headerSet = new Set(doc.table.headerRows);
+      const thead = document.createElement("thead");
+      const tbody = document.createElement("tbody");
+
+      for (let r = 0; r < doc.table.grid.length; r++) {
+        const tr = document.createElement("tr");
+        const isHead = headerSet.has(r);
+        for (const cell of doc.table.grid[r]) {
+          const td = document.createElement(isHead ? "th" : "td");
+          if (isHead) td.scope = "col";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cell-link-btn";
+          btn.textContent = cell.text || "—";
+          btn.setAttribute(
+            "aria-label",
+            `Row ${cell.row + 1}, Column ${cell.col + 1}${isHead ? " header" : ""}: ${cell.text || "empty"}`,
+          );
+          bindLinkedControl(btn, {
+            kind: "cell",
+            id: cell.id,
+            row: cell.row,
+            col: cell.col,
+            isHeader: cell.isHeader,
+            text: cell.text,
+            confidence: cell.confidence,
+            box: cell.box,
+          });
+          td.append(btn);
+          tr.append(td);
+        }
+        if (isHead) thead.append(tr);
+        else tbody.append(tr);
+      }
+
+      if (thead.childElementCount > 0) tbl.append(thead);
+      if (tbody.childElementCount > 0) tbl.append(tbody);
+      scrollWrap.append(tbl);
+      tableHost.append(scrollWrap);
+    }
+
+    appendProseGroup(doc.proseAfter, "Detected Footer & Trailing Notes");
+  }
+
+  function updateTelemetry() {
+    const ocrLinesCount = lastOcrRes?.lines?.length;
+    $("mOcrCount").textContent = ocrLinesCount != null ? String(ocrLinesCount) : "—";
+
+    if (currentDoc?.table) {
+      const src = currentDoc.table.source === "neural" ? "neural" : "fallback";
+      $("mGridDims").textContent = `${currentDoc.table.rows.length} × ${currentDoc.table.cols.length} (${src})`;
+    } else if (lastTableRes) {
+      $("mGridDims").textContent = "0 × 0";
+    } else {
+      $("mGridDims").textContent = "—";
+    }
+
+    const ocrMs = lastOcrRes?.totalMs ?? null;
+    const tableMs = lastTableRes?.ms ?? null;
+    $("mOcrMs").textContent = ocrMs != null ? `${ocrMs} ms` : "—";
+    $("mTableMs").textContent = tableMs != null ? `${tableMs} ms` : "—";
+    const totalMs = (ocrMs ?? 0) + (tableMs ?? 0);
+    $("mTotalMs").textContent = ocrMs != null || tableMs != null ? `${totalMs} ms` : "—";
+
+    const meanConf = currentDoc?.stats?.meanConfidence;
+    $("mMeanConf").textContent = meanConf != null ? `${(meanConf * 100).toFixed(1)}%` : "—";
+  }
+
+  function rebuildDocument() {
+    hoveredElement = null;
+    selectedElement = null;
+
+    if (!lastOcrRes && !lastTableRes) {
+      currentDoc = null;
+      lastMarkdown = "";
+      lastCsv = "";
+      lastJson = "";
+      mdCode.textContent = "// Run a scan to generate GitHub Flavored Markdown.";
+      csvCode.textContent = "// Run a scan to generate RFC 4180 CSV.";
+      jsonCode.textContent = "// Run a scan to inspect structured JSON output.";
+      renderInteractiveInspector(null);
+      updateTelemetry();
+      updateSelectionReadout();
+      drawStage();
+      syncControls();
+      return;
+    }
+
+    currentDoc = reconstructDocument(
+      lastOcrRes?.lines || [],
+      lastTableRes?.parts || [],
+      {
+        imgWidth: sourceCanvas.width || PRESET_WIDTH,
+        imgHeight: sourceCanvas.height || PRESET_HEIGHT,
+        tableThreshold,
+      },
+    );
+
+    lastMarkdown = formatMarkdown(currentDoc);
+    lastCsv = formatCsv(currentDoc);
+    lastJson = formatStructuredJson(currentDoc);
+
+    mdCode.textContent = lastMarkdown || "// No OCR text detected yet (run Stage 1 OCR or Full Scan).";
+    csvCode.textContent = lastCsv || "// No tabular cells detected yet.";
+    jsonCode.textContent = lastJson;
+
+    renderInteractiveInspector(currentDoc);
+    updateTelemetry();
+    updateSelectionReadout();
+    drawStage();
+    syncControls();
+  }
+
+  // ── Document Preset & Local Image Loading ─────────────────────────────────────────────────────
+
+  function resetScanResults() {
+    lastOcrRes = null;
+    lastTableRes = null;
+    currentDoc = null;
+    hoveredElement = null;
+    selectedElement = null;
+    rebuildDocument();
+  }
+
+  function selectPreset(presetId) {
+    const spec = DOCUMENT_PRESETS.find((p) => p.id === presetId) || DOCUMENT_PRESETS[0];
+    runSeq++;
+    docSeq++;
+    ocrBusy = false;
+    tableBusy = false;
+    stopScanAnimation();
+
+    currentDocKey = spec.id;
+    currentDocLabel = spec.label;
+
+    sourceCanvas.width = PRESET_WIDTH;
+    sourceCanvas.height = PRESET_HEIGHT;
+    renderDocumentPreset(sourceCtx, spec.id, PRESET_WIDTH, PRESET_HEIGHT);
+
+    stageCanvas.width = PRESET_WIDTH;
+    stageCanvas.height = PRESET_HEIGHT;
+    stageCanvas.setAttribute(
+      "aria-label",
+      `Document preview: ${spec.label}. ${spec.summary}`,
+    );
+    docMeta.textContent = `Document: ${spec.label} (${PRESET_WIDTH}×${PRESET_HEIGHT} procedural Canvas 2D · expected ${spec.expectedGrid} table)`;
+
+    for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
+      const active = btn.dataset.preset === spec.id;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+
+    resetScanResults();
+    if (ocrReady && tableReady) {
+      runFullScan();
+    } else {
+      setStatus(`Loaded "${spec.label}". Initialise both models above, then click Run Full Scan.`);
+    }
+  }
+
+  async function loadUploadedFile(file) {
+    if (!file || !file.type.startsWith("image/")) {
+      setStatus("Please choose a valid PNG, JPEG, or WebP document image.", "err");
+      return;
+    }
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, MAX_UPLOAD_SIDE / Math.max(bitmap.width, bitmap.height));
+      const W = Math.max(32, Math.round(bitmap.width * scale));
+      const H = Math.max(32, Math.round(bitmap.height * scale));
+
+      runSeq++;
+      docSeq++;
+      ocrBusy = false;
+      tableBusy = false;
+      stopScanAnimation();
+
+      sourceCanvas.width = W;
+      sourceCanvas.height = H;
+      sourceCtx.clearRect(0, 0, W, H);
+      sourceCtx.drawImage(bitmap, 0, 0, W, H);
+      bitmap.close?.();
+
+      stageCanvas.width = W;
+      stageCanvas.height = H;
+      currentDocKey = file.name.replace(/\.[^.]+$/, "").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() || "document";
+      currentDocLabel = file.name;
+      stageCanvas.setAttribute("aria-label", `Uploaded local document: ${file.name} (${W}×${H} px)`);
+      docMeta.textContent = `Uploaded image: ${file.name} (${W}×${H} px · processed 100% locally)`;
+
+      for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
+        btn.classList.remove("active");
+        btn.setAttribute("aria-pressed", "false");
+      }
+
+      resetScanResults();
+      if (ocrReady && tableReady) {
+        runFullScan();
+      } else {
+        setStatus(`Loaded "${file.name}" locally. Initialise both models above to scan.`);
+      }
+    } catch (err) {
+      setStatus(`Could not decode uploaded image: ${err?.message || err}`, "err");
+    }
+  }
+
+  // ── Chained Two-Stage Inference Pipeline ──────────────────────────────────────────────────────
+
+  async function runOcrOnly() {
+    if (!ocrReady || anyBusy()) return;
+    const seq = ++runSeq;
+    const activeDocSeq = docSeq;
+    ocrBusy = true;
+    syncControls();
+    startScanAnimation("Stage 1 · PP-OCRv5 Mobile reading text…");
+    setStatus("Stage 1: Running PP-OCRv5 Mobile text detection + CTC recognition locally…");
+
+    try {
+      const bitmap = await createImageBitmap(sourceCanvas);
+      if (seq !== runSeq || activeDocSeq !== docSeq) {
+        bitmap.close?.();
+        return;
+      }
+      const res = await ocrClient.recognize(bitmap, {
+        limit: 960,
+        maxLines: 100,
+        detThresh: 0.3,
+        boxThresh: 0.5,
+        unclipRatio: 1.5,
+        minRecScore: 0.3,
+      });
+      if (seq !== runSeq || activeDocSeq !== docSeq) return;
+      lastOcrRes = res;
+      ocrBusy = false;
+      stopScanAnimation();
+      rebuildDocument();
+      setStatus(
+        `Stage 1 OCR complete: ${res.lines.length} text boxes in ${res.totalMs} ms (det ${res.detMs} ms + rec ${res.recMs} ms).`,
+        "ok",
+      );
+    } catch (err) {
+      if (seq === runSeq && activeDocSeq === docSeq) {
+        setStatus(`Stage 1 OCR failed: ${err?.message || err}`, "err");
+      }
+    } finally {
+      if (seq === runSeq) {
+        ocrBusy = false;
+        stopScanAnimation();
+        drawStage();
+        syncControls();
+      }
+    }
+  }
+
+  // Run Stage 2 Table Transformer Structure v1.1-all on the detected table ROI when a full-page
+  // document contains a distinct ruled table region, then translate boxes back to page coordinates.
+  async function recognizeTableOnSource() {
+    const W = sourceCanvas.width || PRESET_WIDTH;
+    const H = sourceCanvas.height || PRESET_HEIGHT;
+    const imgData = sourceCtx.getImageData(0, 0, W, H);
+    const crop = detectTableCropRegion(imgData.data, W, H);
+
+    let dataUrl;
+    let offsetX = 0;
+    let offsetY = 0;
+    if (crop) {
+      const roi = document.createElement("canvas");
+      roi.width = crop.width;
+      roi.height = crop.height;
+      roi.getContext("2d").drawImage(
+        sourceCanvas,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height,
+      );
+      dataUrl = roi.toDataURL("image/png");
+      offsetX = crop.x;
+      offsetY = crop.y;
+    } else {
+      dataUrl = sourceCanvas.toDataURL("image/png");
+    }
+
+    const res = await tableClient.recognize(dataUrl, 0.25);
+    if (!offsetX && !offsetY) return res;
+    return {
+      ...res,
+      crop,
+      parts: (res.parts || []).map((p) => ({
+        ...p,
+        box: {
+          xmin: p.box.xmin + offsetX,
+          ymin: p.box.ymin + offsetY,
+          xmax: p.box.xmax + offsetX,
+          ymax: p.box.ymax + offsetY,
+        },
+      })),
+    };
+  }
+
+  async function runTableOnly() {
+    if (!tableReady || anyBusy()) return;
+    const seq = ++runSeq;
+    const activeDocSeq = docSeq;
+    tableBusy = true;
+    syncControls();
+    startScanAnimation("Stage 2 · Table Transformer parsing grid…");
+    setStatus("Stage 2: Running Table Transformer Structure v1.1-all locally…");
+
+    try {
+      const res = await recognizeTableOnSource();
+      if (seq !== runSeq || activeDocSeq !== docSeq) return;
+      lastTableRes = res;
+      tableBusy = false;
+      stopScanAnimation();
+      rebuildDocument();
+      const rows = currentDoc?.table?.rows?.length ?? 0;
+      const cols = currentDoc?.table?.cols?.length ?? 0;
+      setStatus(
+        `Stage 2 Table Grid complete: detected ${rows} × ${cols} structure (${res.parts.length} raw DETR boxes) in ${res.ms} ms.`,
+        "ok",
+      );
+    } catch (err) {
+      if (seq === runSeq && activeDocSeq === docSeq) {
+        setStatus(`Stage 2 Table Grid failed: ${err?.message || err}`, "err");
+      }
+    } finally {
+      if (seq === runSeq) {
+        tableBusy = false;
+        stopScanAnimation();
+        drawStage();
+        syncControls();
+      }
+    }
+  }
+
+  async function runFullScan() {
+    if (!ocrReady || !tableReady || anyBusy()) return;
+    const seq = ++runSeq;
+    const activeDocSeq = docSeq;
+    ocrBusy = true;
+    syncControls();
+    startScanAnimation("Stage 1/2 · PP-OCRv5 Mobile reading text…");
+    setStatus("Stage 1/2: Running PP-OCRv5 Mobile text detection + CTC recognition…");
+
+    try {
+      const bitmap = await createImageBitmap(sourceCanvas);
+      if (seq !== runSeq || activeDocSeq !== docSeq) {
+        bitmap.close?.();
+        return;
+      }
+      const ocrRes = await ocrClient.recognize(bitmap, {
+        limit: 960,
+        maxLines: 100,
+        detThresh: 0.3,
+        boxThresh: 0.5,
+        unclipRatio: 1.5,
+        minRecScore: 0.3,
+      });
+      if (seq !== runSeq || activeDocSeq !== docSeq) return;
+
+      lastOcrRes = ocrRes;
+      ocrBusy = false;
+      tableBusy = true;
+      syncControls();
+      startScanAnimation("Stage 2/2 · Table Transformer parsing grid…");
+      setStatus(
+        `Stage 2/2: OCR recognized ${ocrRes.lines.length} boxes (${ocrRes.totalMs} ms) — parsing table structure…`,
+      );
+
+      const tableRes = await recognizeTableOnSource();
+      if (seq !== runSeq || activeDocSeq !== docSeq) return;
+
+      lastTableRes = tableRes;
+      tableBusy = false;
+      stopScanAnimation();
+      rebuildDocument();
+
+      const totalMs = ocrRes.totalMs + tableRes.ms;
+      const rows = currentDoc?.table?.rows?.length ?? 0;
+      const cols = currentDoc?.table?.cols?.length ?? 0;
+      const srcNote = currentDoc?.table?.source === "fallback" ? " (geometric fallback)" : "";
+      setStatus(
+        `Scan complete for "${currentDocLabel}": ${ocrRes.lines.length} OCR boxes + ${rows}×${cols} table${srcNote} joined in ${totalMs} ms (${ocrRes.totalMs} ms OCR + ${tableRes.ms} ms Table · 0 bytes uploaded).`,
+        "ok",
+      );
+    } catch (err) {
+      if (seq === runSeq && activeDocSeq === docSeq) {
+        setStatus(`Local document scan failed: ${err?.message || err}`, "err");
+      }
+    } finally {
+      if (seq === runSeq) {
+        ocrBusy = false;
+        tableBusy = false;
+        stopScanAnimation();
+        drawStage();
+        syncControls();
+      }
+    }
+  }
+
+  // ── Shared Auto-Init Loaders (Exact Cache Keys — Zero Weight Duplication) ─────────────────────
+
+  createModelLoader({
+    mount: $("loader-ocr"),
+    model: {
+      modelId: "PaddlePaddle/PP-OCRv5_mobile_det_onnx",
+      runtime: "onnxruntime-web",
+      dtype: "fp32",
+      sizeMB: 21.5,
+      requiresWebGPU: false,
+    },
+    load: (onProgress) => ocrClient.load(onProgress),
+    dispose: () => ocrClient.dispose(),
+    onReady: () => {
+      ocrReady = true;
+      syncControls();
+      if (tableReady && !anyBusy()) {
+        runFullScan();
+      } else {
+        setStatus("Stage 1 (PP-OCRv5 Mobile) ready. Initialise Stage 2 (Table Transformer) for full scan, or run OCR Only.");
+      }
+    },
+    onDispose: () => {
+      ocrReady = false;
+      runSeq++;
+      ocrBusy = false;
+      stopScanAnimation();
+      drawStage();
+      syncControls();
+      setStatus("Stage 1 (PP-OCRv5 Mobile) released from memory. Reload above to run OCR again.");
+    },
+    onError: (err) => {
+      setStatus(`Stage 1 (PP-OCRv5 Mobile) failed to load: ${err?.message || err}`, "err");
+    },
+  });
+
+  createModelLoader({
+    mount: $("loader-table"),
+    model: {
+      modelId: "Xenova/table-transformer-structure-recognition-v1.1-all",
+      runtime: "transformers.js",
+      dtype: "q8",
+      sizeMB: 30.3,
+      requiresWebGPU: false,
+    },
+    load: (onProgress) => tableClient.load(onProgress),
+    dispose: () => tableClient.dispose(),
+    onReady: () => {
+      tableReady = true;
+      syncControls();
+      if (ocrReady && !anyBusy()) {
+        runFullScan();
+      } else {
+        setStatus("Stage 2 (Table Transformer Structure) ready. Initialise Stage 1 (PP-OCRv5 Mobile) for full scan, or run Table Grid.");
+      }
+    },
+    onDispose: () => {
+      tableReady = false;
+      runSeq++;
+      tableBusy = false;
+      stopScanAnimation();
+      drawStage();
+      syncControls();
+      setStatus("Stage 2 (Table Transformer Structure) released from memory. Reload above to parse table structure again.");
+    },
+    onError: (err) => {
+      setStatus(`Stage 2 (Table Transformer Structure) failed to load: ${err?.message || err}`, "err");
+    },
+  });
+
+  // ── UI Event Wiring ───────────────────────────────────────────────────────────────────────────
+
+  // Build preset document switcher buttons cleanly via DOM APIs
+  for (const preset of DOCUMENT_PRESETS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "secondary preset-btn";
+    btn.dataset.preset = preset.id;
+    btn.setAttribute("aria-pressed", "false");
+
+    const title = document.createElement("strong");
+    title.textContent = preset.shortLabel;
+    const meta = document.createElement("span");
+    meta.textContent = `${preset.category} · ${preset.expectedGrid}`;
+    btn.append(title, meta);
+
+    btn.addEventListener("click", () => selectPreset(preset.id));
+    presetStrip.append(btn);
+  }
+
+  uploadBtn.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    if (file) loadUploadedFile(file);
+    fileInput.value = "";
+  });
+
+  stageFrame.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    stageFrame.dataset.dropHover = "true";
+  });
+  stageFrame.addEventListener("dragleave", () => {
+    delete stageFrame.dataset.dropHover;
+  });
+  stageFrame.addEventListener("drop", (e) => {
+    e.preventDefault();
+    delete stageFrame.dataset.dropHover;
+    const file = e.dataTransfer?.files?.[0];
+    if (file) loadUploadedFile(file);
+  });
+
+  runFullBtn.addEventListener("click", () => runFullScan());
+  runOcrBtn.addEventListener("click", () => runOcrOnly());
+  runTableBtn.addEventListener("click", () => runTableOnly());
+
+  // Accessible switch toggles for canvas overlays
+  const wireSwitch = (btn, getter, setter) => {
+    btn.addEventListener("click", () => {
+      const next = !getter();
+      setter(next);
+      btn.setAttribute("aria-checked", String(next));
+      btn.classList.toggle("active", next);
+      drawStage();
+    });
+  };
+  wireSwitch(toggleOcrBtn, () => showOcrBoxes, (v) => { showOcrBoxes = v; });
+  wireSwitch(toggleGridBtn, () => showTableGrid, (v) => { showTableGrid = v; });
+  wireSwitch(toggleLinkBtn, () => showCrossLink, (v) => { showCrossLink = v; });
+
+  threshInput.addEventListener("input", () => {
+    tableThreshold = Number(threshInput.value);
+    threshOut.textContent = tableThreshold.toFixed(2);
+    if (lastOcrRes || lastTableRes) rebuildDocument();
+  });
+
+  // Bidirectional canvas pointer hover + click hit-testing
+  function canvasCoordsFromEvent(e) {
+    const rect = stageCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * stageCanvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * stageCanvas.height,
+    };
+  }
+
+  stageCanvas.addEventListener("pointermove", (e) => {
+    if (!currentDoc || !showCrossLink) return;
+    const pt = canvasCoordsFromEvent(e);
+    if (!pt) return;
+    const hit = hitTestElement(pt.x, pt.y, currentDoc);
+    setHoveredElement(hit);
+  });
+  stageCanvas.addEventListener("pointerleave", () => {
+    if (hoveredElement) setHoveredElement(null);
+  });
+  stageCanvas.addEventListener("click", (e) => {
+    if (!currentDoc) return;
+    const pt = canvasCoordsFromEvent(e);
+    if (!pt) return;
+    const hit = hitTestElement(pt.x, pt.y, currentDoc);
+    toggleSelectedElement(hit, true);
+  });
+
+  // Accessible output format tablist with keyboard navigation
+  const tabButtons = [...document.querySelectorAll('[role="tab"][data-tab]')];
+  const tabPanels = [...document.querySelectorAll('[role="tabpanel"][data-panel]')];
+
+  function activateTab(tabName) {
+    for (const btn of tabButtons) {
+      const active = btn.dataset.tab === tabName;
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      btn.classList.toggle("active", active);
+    }
+    for (const panel of tabPanels) {
+      panel.hidden = panel.dataset.panel !== tabName;
+    }
+  }
+
+  tabButtons.forEach((btn, idx) => {
+    btn.addEventListener("click", () => activateTab(btn.dataset.tab));
+    btn.addEventListener("keydown", (e) => {
+      let targetIdx = null;
+      if (e.key === "ArrowRight") targetIdx = (idx + 1) % tabButtons.length;
+      else if (e.key === "ArrowLeft") targetIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+      else if (e.key === "Home") targetIdx = 0;
+      else if (e.key === "End") targetIdx = tabButtons.length - 1;
+      if (targetIdx !== null) {
+        e.preventDefault();
+        activateTab(tabButtons[targetIdx].dataset.tab);
+        tabButtons[targetIdx].focus();
+      }
+    });
+  });
+
+  // Copy & Download actions
+  const wireCopy = (btn, getter, label) => {
+    btn.addEventListener("click", async () => {
+      const content = getter();
+      if (!content) return;
+      try {
+        await copyToClipboard(content);
+        setStatus(`Copied ${label} to clipboard.`, "ok");
+      } catch {
+        setStatus(`Clipboard permission unavailable — select the ${label} block manually.`, "err");
+      }
+    });
+  };
+  wireCopy(copyMdBtn, () => lastMarkdown, "GitHub Markdown");
+  wireCopy(copyCsvBtn, () => lastCsv, "CSV");
+  wireCopy(copyJsonBtn, () => lastJson, "JSON");
+
+  dlMdBtn.addEventListener("click", () => {
+    if (!lastMarkdown) return;
+    downloadTextFile(`${currentDocKey}.md`, lastMarkdown, "text/markdown;charset=utf-8");
+    setStatus(`Downloaded ${currentDocKey}.md locally.`, "ok");
+  });
+  dlCsvBtn.addEventListener("click", () => {
+    if (!lastCsv) return;
+    downloadTextFile(`${currentDocKey}.csv`, lastCsv, "text/csv;charset=utf-8");
+    setStatus(`Downloaded ${currentDocKey}.csv locally.`, "ok");
+  });
+  dlJsonBtn.addEventListener("click", () => {
+    if (!lastJson) return;
+    downloadTextFile(`${currentDocKey}.json`, lastJson, "application/json;charset=utf-8");
+    setStatus(`Downloaded ${currentDocKey}.json locally.`, "ok");
+  });
+
+  // Clean worker release on navigation/pagehide
+  window.addEventListener("pagehide", () => {
+    runSeq++;
+    stopScanAnimation();
+    ocrClient.dispose();
+    tableClient.dispose();
+  });
+
+  // Boot with first high-DPI procedural document preset
+  activateTab("table");
+  selectPreset(DOCUMENT_PRESETS[0].id);
+}

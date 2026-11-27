@@ -1,0 +1,864 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/showcases/doc-scanner/" />
+    <meta property="og:url" content="https://webai.show/showcases/doc-scanner/" />
+    <title>Tactile Document-to-Markdown &amp; Table Scanner — PP-OCRv5 + Table Transformer · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Turn any document or table screenshot into linked interactive tables, GitHub Flavored Markdown, RFC 4180 CSV, and structured JSON 100% locally in your browser by chaining PP-OCRv5 Mobile (21.5 MB) and Table Transformer Structure v1.1 (30.3 MB)."
+    />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⊞</text></svg>"
+    />
+    <style>
+      /* Every interactive control meets >= 44px WCAG touch target dimensions */
+      button,
+      .model-loader button,
+      select,
+      input:not([type="hidden"]),
+      summary,
+      [role="tab"],
+      [role="switch"] {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .crumbs a,
+      .byline a,
+      .model-link-pill,
+      details.show-code .sc-meta a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+
+      /* ── Editorial engineering question banner ────────────────────────────── */
+      .question-box {
+        border-inline-start: 3px solid var(--accent);
+        background: var(--bg-raised);
+        padding: 1rem 1.2rem;
+        border-radius: var(--radius);
+        border-top: 1px solid var(--border);
+        border-right: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        margin: 1.15rem 0;
+        box-shadow: var(--shadow-sm);
+      }
+      .question-box p {
+        margin: 0.35rem 0 0;
+        font-size: 0.98rem;
+        line-height: 1.58;
+      }
+
+      /* ── Dual-stage model loaders ─────────────────────────────────────────── */
+      .loaders-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+        gap: 0.85rem;
+        margin: 0.85rem 0 0.25rem;
+      }
+      .loader-slot {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        padding: 0.85rem 0.95rem;
+        min-inline-size: 0;
+      }
+      .loader-slot-title {
+        margin: 0 0 0.5rem;
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+      }
+
+      /* ── Preset document switcher & action bar ────────────────────────────── */
+      .preset-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+        gap: 0.55rem;
+        margin: 0.75rem 0;
+      }
+      .preset-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 0.12rem;
+        text-align: start;
+        padding: 0.55rem 0.85rem;
+        min-block-size: 52px;
+      }
+      .preset-btn strong {
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--color);
+      }
+      .preset-btn span {
+        font-family: var(--font-mono);
+        font-size: 0.71rem;
+        color: var(--muted);
+      }
+      .preset-btn.active {
+        background: color-mix(in srgb, var(--accent) 11%, var(--bg-raised));
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent), var(--shadow-sm);
+      }
+      .preset-btn.active strong {
+        color: var(--accent);
+      }
+
+      .action-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        margin: 0.75rem 0;
+      }
+      .doc-meta {
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+        margin: 0.25rem 0 0.5rem;
+      }
+
+      /* ── Tactile Two-Pane Studio Workbench ────────────────────────────────── */
+      .studio-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+        gap: 1rem;
+        align-items: start;
+        margin-top: 0.85rem;
+      }
+      @media (max-width: 900px) {
+        .studio-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+
+      .studio-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 0.7rem;
+        min-inline-size: 0;
+      }
+
+      .stage-frame {
+        position: relative;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.55rem;
+        box-shadow: var(--shadow-md);
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .stage-frame[data-drop-hover="true"] {
+        border-color: var(--accent);
+        outline: 3px dashed var(--accent);
+        outline-offset: -4px;
+      }
+      .stage-canvas {
+        display: block;
+        inline-size: 100%;
+        block-size: auto;
+        aspect-ratio: 3 / 2;
+        border-radius: calc(var(--radius) - 5px);
+        background: var(--bg-secondary);
+        cursor: crosshair;
+      }
+
+      .overlay-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+      }
+      .overlay-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.4rem 0.75rem;
+        font-size: 0.82rem;
+        border-radius: 999px;
+      }
+      .overlay-switch.active {
+        background: color-mix(in srgb, var(--accent) 12%, var(--bg-raised));
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .switch-dot {
+        inline-size: 10px;
+        block-size: 10px;
+        border-radius: 50%;
+        background: var(--border-strong);
+        flex-shrink: 0;
+      }
+      .overlay-switch.active .dot-ocr {
+        background: var(--accent);
+      }
+      .overlay-switch.active .dot-grid {
+        background: var(--warn);
+      }
+      .overlay-switch.active .dot-link {
+        background: var(--good);
+      }
+
+      .thresh-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.55rem;
+        padding: 0.45rem 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+      }
+      .thresh-row label {
+        font-size: 0.82rem;
+        font-weight: 500;
+        color: var(--color);
+      }
+      .thresh-row input[type="range"] {
+        flex: 1 1 120px;
+      }
+      .thresh-row output {
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        color: var(--muted);
+        min-inline-size: 2.8rem;
+        text-align: end;
+      }
+
+      .selection-hint {
+        margin: 0;
+        padding: 0.55rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        line-height: 1.45;
+        color: var(--muted);
+      }
+
+      /* ── Linked Structured Output Inspector ───────────────────────────────── */
+      .inspector-shell {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        box-shadow: var(--shadow-sm);
+        overflow: hidden;
+        min-inline-size: 0;
+        content-visibility: auto;
+        contain-intrinsic-size: auto 440px;
+      }
+      @supports not (content-visibility: auto) {
+        .inspector-shell {
+          contain: layout style paint;
+        }
+      }
+
+      .tab-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        padding: 0.45rem;
+        background: var(--bg-secondary);
+        border-bottom: 1px solid var(--border);
+      }
+      .tab-btn {
+        flex: 1 1 auto;
+        font-size: 0.82rem;
+        font-weight: 500;
+        padding: 0.45rem 0.7rem;
+        background: transparent;
+        color: var(--muted);
+        border-color: transparent;
+        box-shadow: none;
+      }
+      .tab-btn:hover {
+        color: var(--color);
+        background: color-mix(in srgb, var(--bg-raised) 70%, transparent);
+        transform: none;
+        box-shadow: none;
+      }
+      .tab-btn.active {
+        background: var(--accent);
+        color: var(--accent-ink);
+        border-color: var(--accent);
+        box-shadow: var(--shadow-sm);
+      }
+      .tab-btn.active:hover {
+        background: var(--accent-hover);
+        color: var(--accent-ink);
+      }
+
+      .tab-panel {
+        padding: 0.85rem;
+        min-inline-size: 0;
+      }
+
+      .inspector-subhead {
+        margin: 0 0 0.45rem;
+        font-family: var(--font-mono);
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .prose-group {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        margin-bottom: 0.85rem;
+      }
+      .prose-group:last-child {
+        margin-bottom: 0;
+        margin-top: 0.85rem;
+      }
+      .prose-chip {
+        inline-size: 100%;
+        justify-content: flex-start;
+        text-align: start;
+        padding: 0.45rem 0.65rem;
+        gap: 0.55rem;
+        font-size: 0.86rem;
+      }
+      .prose-chip.prose-heading .chip-text {
+        font-family: var(--font-display);
+        font-size: 0.98rem;
+        font-weight: 600;
+      }
+      .chip-tag {
+        flex-shrink: 0;
+        font-family: var(--font-mono);
+        font-size: 0.68rem;
+        text-transform: uppercase;
+        padding: 0.12rem 0.4rem;
+        border-radius: 5px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border);
+        color: var(--muted);
+      }
+      .chip-text {
+        min-inline-size: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .recon-table-wrap {
+        overflow-x: auto;
+        max-inline-size: 100%;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+      }
+      .recon-table {
+        inline-size: 100%;
+        border-collapse: collapse;
+        font-size: 0.84rem;
+      }
+      .recon-table th,
+      .recon-table td {
+        padding: 0.2rem;
+        border: 1px solid var(--border);
+        vertical-align: middle;
+      }
+      .recon-table thead th {
+        background: var(--bg-secondary);
+      }
+      .cell-link-btn {
+        inline-size: 100%;
+        justify-content: flex-start;
+        text-align: start;
+        padding: 0.4rem 0.5rem;
+        background: transparent;
+        color: var(--color);
+        border: 1px solid transparent;
+        box-shadow: none;
+        font-size: 0.82rem;
+        font-weight: 500;
+        border-radius: 6px;
+      }
+      .recon-table thead .cell-link-btn {
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.02em;
+      }
+      .cell-link-btn:hover {
+        background: color-mix(in srgb, var(--good) 12%, var(--bg-raised));
+        border-color: var(--good);
+        color: var(--color);
+        transform: none;
+        box-shadow: none;
+      }
+      .cell-link-btn.is-linked-hover,
+      .prose-chip.is-linked-hover {
+        background: color-mix(in srgb, var(--good) 16%, var(--bg-raised));
+        border-color: var(--good);
+        color: var(--color);
+      }
+      .cell-link-btn[aria-pressed="true"],
+      .prose-chip[aria-pressed="true"] {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-ink);
+      }
+      .prose-chip[aria-pressed="true"] .chip-tag {
+        background: color-mix(in srgb, var(--accent-ink) 16%, transparent);
+        border-color: color-mix(in srgb, var(--accent-ink) 40%, transparent);
+        color: var(--accent-ink);
+      }
+
+      .export-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-bottom: 0.65rem;
+      }
+      .code-output {
+        margin: 0;
+        max-block-size: 360px;
+        overflow: auto;
+        white-space: pre;
+        overflow-wrap: normal;
+        font-size: 0.78rem;
+        line-height: 1.5;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 0.75rem 0.9rem;
+        box-shadow: none;
+      }
+      .code-output code {
+        white-space: pre;
+        overflow-wrap: normal;
+      }
+      .empty-hint {
+        margin: 0.25rem 0;
+        font-size: 0.9rem;
+      }
+
+      /* ── Diagnostics Telemetry Strip ──────────────────────────────────────── */
+      .metrics-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+        gap: 0.55rem;
+        margin-top: 0.95rem;
+      }
+      .metric-tile {
+        padding: 0.6rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+      }
+      .metric-tile span {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 0.7rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .metric-tile strong {
+        font-family: var(--font-mono);
+        font-size: 0.92rem;
+        color: var(--color);
+      }
+
+      /* ── Findings & Model Links ───────────────────────────────────────────── */
+      .findings-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+        gap: 0.85rem;
+        margin: 0.9rem 0;
+      }
+      .finding-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 1rem 1.1rem;
+        box-shadow: var(--shadow-sm);
+      }
+      .finding-card h3 {
+        margin: 0 0 0.4rem;
+        font-size: 1.02rem;
+      }
+      .finding-card p {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--muted);
+      }
+      .model-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+        margin-top: 0.85rem;
+      }
+      .model-link-pill {
+        padding: 0.45rem 0.85rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--accent);
+        text-decoration: none;
+        font-size: 0.86rem;
+        font-weight: 500;
+      }
+      .model-link-pill:hover {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .stage-frame,
+        .cell-link-btn,
+        .prose-chip {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../">Web AI Showcase</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Visual Showcases</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Document-to-Markdown &amp; Table Scanner</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">signature showcase · document ai · PP-OCRv5 Mobile + Table Transformer v1.1 · 51.8 MB total · 100% local</p>
+      <h1>Tactile Document-to-Markdown &amp; Table Scanner</h1>
+      <p class="lede">
+        Drop an invoice, lab panel, schedule, or engineering report onto the studio lens — or test the
+        four high-DPI procedural documents below. Two chained local neural networks read every text line
+        and parse every row, column, and header right inside your browser, spatially joining them into a
+        <strong>1:1 cross-linked interactive table</strong>, clean <strong>GitHub Markdown</strong>,
+        <strong>RFC 4180 CSV</strong>, and <strong>JSON</strong> with zero bytes uploaded.
+      </p>
+    </header>
+
+    <aside class="question-box" aria-labelledby="question-h">
+      <strong id="question-h">The Engineering Question</strong>
+      <p>
+        Can we chain two compact, specialized browser models — <strong>PP-OCRv5 Mobile</strong>
+        (21.5 MB raw ONNX Runtime Web WASM) and <strong>Table Transformer Structure v1.1-all</strong>
+        (30.3 MB Transformers.js q8 WASM) — reusing their existing workers and Cache Storage with zero
+        duplicate weights, and spatially join OCR polygons with DETR table bands into crisp Markdown &amp;
+        CSV at 1:1 visual fidelity?
+      </p>
+    </aside>
+
+    <main>
+      <section class="panel" aria-labelledby="models-h">
+        <h2 id="models-h" style="margin-top:0;border-bottom:0;padding-bottom:0">
+          1 · Chained Local Workers (Shared Cache Storage · 51.8 MB Total)
+        </h2>
+        <p class="muted" style="margin:0.35rem 0 0">
+          Each stage reuses its existing model worker directly — returning visitors who already cached
+          either model auto-initialise from disk with zero duplicate downloads.
+        </p>
+        <div class="loaders-grid">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · PP-OCRv5 Mobile (~21.5 MB · ONNX WASM)</p>
+            <div id="loader-ocr"></div>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · Table Transformer Structure v1.1 (~30.3 MB · q8 WASM)</p>
+            <div id="loader-table"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="studio-h">
+        <h2 id="studio-h" style="margin-top:0;border-bottom:0;padding-bottom:0">
+          2 · Interactive Document Lens &amp; Structured Reconstruction Studio
+        </h2>
+
+        <div class="preset-grid" id="presetStrip" role="group" aria-label="High-DPI procedural document presets"></div>
+
+        <div class="action-bar" role="group" aria-label="Document upload and scan actions">
+          <button type="button" id="runFullBtn" disabled>Run Full Scan (OCR + Table)</button>
+          <button type="button" class="secondary" id="runOcrBtn" disabled>OCR Only</button>
+          <button type="button" class="secondary" id="runTableBtn" disabled>Table Grid</button>
+          <button type="button" class="secondary" id="uploadBtn">Upload document image…</button>
+          <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/*" hidden />
+        </div>
+
+        <p class="doc-meta" id="docMeta"></p>
+        <p class="status" id="stageStatus" role="status" aria-live="polite">
+          Initialise both models above to scan documents into linked tables, Markdown, CSV, and JSON.
+        </p>
+
+        <div class="studio-grid">
+          <div class="studio-pane">
+            <div class="stage-frame" id="stageFrame">
+              <canvas
+                id="stageCanvas"
+                class="stage-canvas"
+                width="960"
+                height="640"
+                role="img"
+                aria-label="Interactive document scan canvas with OCR polygons, Table Transformer grid bands, and bidirectional cell spotlight"
+              ></canvas>
+            </div>
+
+            <div class="overlay-controls" role="group" aria-label="Canvas overlay layer toggles">
+              <button
+                type="button"
+                class="secondary overlay-switch active"
+                id="toggleOcrBtn"
+                role="switch"
+                aria-checked="true"
+              >
+                <span class="switch-dot dot-ocr" aria-hidden="true"></span>
+                OCR Boxes
+              </button>
+              <button
+                type="button"
+                class="secondary overlay-switch active"
+                id="toggleGridBtn"
+                role="switch"
+                aria-checked="true"
+              >
+                <span class="switch-dot dot-grid" aria-hidden="true"></span>
+                Table Grid
+              </button>
+              <button
+                type="button"
+                class="secondary overlay-switch active"
+                id="toggleLinkBtn"
+                role="switch"
+                aria-checked="true"
+              >
+                <span class="switch-dot dot-link" aria-hidden="true"></span>
+                Cell Cross-Link
+              </button>
+            </div>
+
+            <div class="thresh-row">
+              <label for="threshInput">Table structure threshold</label>
+              <input type="range" id="threshInput" min="0.25" max="0.90" step="0.05" value="0.50" />
+              <output id="threshOut" for="threshInput">0.50</output>
+            </div>
+
+            <p class="selection-hint" id="selectionHint" role="status" aria-live="polite">
+              Initialise both models above and run a scan to link document pixels 1:1 with table cells and Markdown.
+            </p>
+          </div>
+
+          <div class="studio-pane">
+            <div class="inspector-shell">
+              <div class="tab-bar" role="tablist" aria-label="Extracted document output views">
+                <button
+                  type="button"
+                  class="tab-btn active"
+                  id="tab-btn-table"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="panel-table"
+                  data-tab="table"
+                  tabindex="0"
+                >
+                  Interactive Table
+                </button>
+                <button
+                  type="button"
+                  class="tab-btn"
+                  id="tab-btn-markdown"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-markdown"
+                  data-tab="markdown"
+                  tabindex="-1"
+                >
+                  GitHub Markdown
+                </button>
+                <button
+                  type="button"
+                  class="tab-btn"
+                  id="tab-btn-csv"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-csv"
+                  data-tab="csv"
+                  tabindex="-1"
+                >
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  class="tab-btn"
+                  id="tab-btn-json"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-json"
+                  data-tab="json"
+                  tabindex="-1"
+                >
+                  JSON
+                </button>
+              </div>
+
+              <div
+                class="tab-panel"
+                id="panel-table"
+                role="tabpanel"
+                aria-labelledby="tab-btn-table"
+                data-panel="table"
+              >
+                <div id="interactiveTableHost"></div>
+              </div>
+
+              <div
+                class="tab-panel"
+                id="panel-markdown"
+                role="tabpanel"
+                aria-labelledby="tab-btn-markdown"
+                data-panel="markdown"
+                hidden
+              >
+                <div class="export-toolbar">
+                  <button type="button" class="secondary" id="copyMdBtn" disabled>Copy .md</button>
+                  <button type="button" id="dlMdBtn" disabled>Download .md</button>
+                </div>
+                <pre class="code-output" tabindex="0"><code id="mdCode">// Run a scan to generate GitHub Flavored Markdown.</code></pre>
+              </div>
+
+              <div
+                class="tab-panel"
+                id="panel-csv"
+                role="tabpanel"
+                aria-labelledby="tab-btn-csv"
+                data-panel="csv"
+                hidden
+              >
+                <div class="export-toolbar">
+                  <button type="button" class="secondary" id="copyCsvBtn" disabled>Copy CSV</button>
+                  <button type="button" id="dlCsvBtn" disabled>Download .csv</button>
+                </div>
+                <pre class="code-output" tabindex="0"><code id="csvCode">// Run a scan to generate RFC 4180 CSV.</code></pre>
+              </div>
+
+              <div
+                class="tab-panel"
+                id="panel-json"
+                role="tabpanel"
+                aria-labelledby="tab-btn-json"
+                data-panel="json"
+                hidden
+              >
+                <div class="export-toolbar">
+                  <button type="button" class="secondary" id="copyJsonBtn" disabled>Copy JSON</button>
+                  <button type="button" id="dlJsonBtn" disabled>Download .json</button>
+                </div>
+                <pre class="code-output" tabindex="0"><code id="jsonCode">// Run a scan to inspect structured JSON output.</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="metrics-strip" aria-label="Dual-stage local inference diagnostics">
+          <div class="metric-tile"><span>OCR Boxes</span><strong id="mOcrCount">—</strong></div>
+          <div class="metric-tile"><span>Table Grid</span><strong id="mGridDims">—</strong></div>
+          <div class="metric-tile"><span>Stage 1 OCR</span><strong id="mOcrMs">—</strong></div>
+          <div class="metric-tile"><span>Stage 2 Table</span><strong id="mTableMs">—</strong></div>
+          <div class="metric-tile"><span>Total Scan</span><strong id="mTotalMs">—</strong></div>
+          <div class="metric-tile"><span>Mean OCR Conf</span><strong id="mMeanConf">—</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border-bottom:0;padding-bottom:0">
+          3 · Inspect the Spatial-Join Reconstruction Code
+        </h2>
+        <details
+          class="show-code"
+          data-src="./scanner-core.mjs"
+          data-lines="725-992"
+          data-label="showcases/doc-scanner/scanner-core.mjs — reconstructDocument()"
+        >
+          <summary>Show spatial-join reconstruction engine (scanner-core.mjs)</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="./scanner-core.mjs"
+          data-lines="1003-1051"
+          data-label="showcases/doc-scanner/scanner-core.mjs — formatMarkdown()"
+        >
+          <summary>Show aligned GitHub Markdown exporter (scanner-core.mjs)</summary>
+        </details>
+      </section>
+
+      <section aria-labelledby="findings-h">
+        <h2 id="findings-h">Architecture &amp; Honest Trade-Offs</h2>
+        <div class="findings-grid">
+          <article class="finding-card">
+            <h3>51.8 MB Total, Zero Duplicate Weights</h3>
+            <p>
+              Both workers are imported directly from their standalone model suites and reuse the exact
+              Cache Storage keys. Running PP-OCRv5 Mobile (21.5 MB) and Table Transformer Structure v1.1
+              (30.3 MB) in separate Web Workers keeps the main UI thread smooth during heavy inference.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Spatial Join &amp; Bidirectional Spotlight</h3>
+            <p>
+              PP-OCRv5 reads text lines without knowing which column they belong to; Table Transformer
+              parses rows, columns, and headers without reading a single character. Joining their pixel
+              coordinates produces a 1:1 linked grid where every Markdown cell traces back to its exact
+              pixel bounding box.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Honest Borderless Fallback</h3>
+            <p>
+              Table Transformer Structure v1.1 excels on cropped or prominent bordered tables. When a
+              user uploads a borderless receipt or runs OCR Only without neural table bands, the spatial
+              engine falls back transparently to horizontal-gutter clustering and labels the grid source
+              as <code>fallback</code>.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Strict On-Device Document Privacy</h3>
+            <p>
+              Financial reports, clinical lab panels, and wholesale invoices stay exclusively inside
+              your browser's memory. Exporting Markdown, CSV, or JSON synthesizes local Blob downloads
+              with zero network requests.
+            </p>
+          </article>
+        </div>
+
+        <div class="model-links" aria-label="Underlying standalone model pages">
+          <a class="model-link-pill" href="../../models/pp-ocrv5-mobile/">Explore PP-OCRv5 Mobile (21.5 MB · Apache-2.0)</a>
+          <a class="model-link-pill" href="../../models/table-transformer-structure/">Explore Table Transformer Structure v1.1 (30.3 MB · MIT)</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Part of <a href="../../">Web AI Showcase</a> · <a href="../">Visual Showcases</a> ·
+      Powered locally by <a href="../../models/pp-ocrv5-mobile/">PP-OCRv5 Mobile</a> and
+      <a href="../../models/table-transformer-structure/">Table Transformer Structure v1.1</a>. Zero server uploads.
+    </footer>
+
+    <script type="module" src="../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import { initDocScanner } from "./scanner.js";
+      initDocScanner({ createModelLoader });
+    </script>
+  </body>
+</html>
