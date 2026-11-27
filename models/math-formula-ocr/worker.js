@@ -39,6 +39,7 @@ async function recognise(id, imageURL, maxTokens) {
   const { TextStreamer } = mod;
   const t0 = performance.now();
   let i = 0;
+  let subIdx = 0;
 
   // Best-effort token streaming for a live "LaTeX forming" effect. If the pipeline ignores the streamer we
   // still resolve with the real final LaTeX below — never a faked result.
@@ -47,6 +48,23 @@ async function recognise(id, imageURL, maxTokens) {
     streamer = new TextStreamer(pipe.tokenizer, {
       skip_prompt: true,
       skip_special_tokens: true,
+      token_callback_function: (ids) => {
+        try {
+          const arr = Array.from(ids, (v) => Number(v));
+          for (const tokenId of arr) {
+            const piece = pipe.tokenizer.decode([tokenId], { skip_special_tokens: true });
+            if (!piece) continue;
+            post({
+              type: "subtoken",
+              id,
+              token: piece,
+              tokenId,
+              t: Math.round(performance.now() - t0),
+              i: subIdx++,
+            });
+          }
+        } catch { /* fallback to callback_function */ }
+      },
       callback_function: (token) => {
         if (!token) return;
         post({ type: "token", id, token, t: Math.round(performance.now() - t0), i: i++ });
@@ -62,7 +80,19 @@ async function recognise(id, imageURL, maxTokens) {
   const first = Array.isArray(out) ? out[0] : out;
   const latex = (first?.generated_text ?? "").trim();
   const ms = Math.round(performance.now() - t0);
-  post({ type: "result", id, latex, tokens: i, ms, device });
+  post({ type: "result", id, latex, tokens: subIdx || i, ms, device });
+}
+
+async function disposeModel() {
+  if (pipe) {
+    try {
+      await pipe.dispose?.();
+    } catch {
+      // Ignore disposal errors during teardown.
+    }
+    pipe = null;
+  }
+  post({ type: "disposed" });
 }
 
 self.addEventListener("message", async (e) => {
@@ -70,6 +100,7 @@ self.addEventListener("message", async (e) => {
   try {
     if (d.type === "load") await ensureLoaded();
     else if (d.type === "recognise") await recognise(d.id, d.imageURL, d.maxTokens);
+    else if (d.type === "dispose") await disposeModel();
   } catch (err) {
     post({ type: "error", id: d?.id, message: String(err?.message ?? err) });
   }

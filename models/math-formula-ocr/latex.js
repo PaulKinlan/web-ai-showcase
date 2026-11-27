@@ -6,22 +6,36 @@ const WORKER_URL = "/web-ai-showcase/models/math-formula-ocr/worker.js";
 
 export class LatexEngine {
   constructor() {
-    this.worker = new Worker(WORKER_URL, { type: "module" });
+    this.worker = null;
     this.ready = false;
     this.device = "wasm";
     this.onProgress = null;
     this.onToken = null;
+    this.onSubtoken = null;
     this._loadWaiters = [];
     this._pending = new Map();
     this._id = 0;
-    this.worker.addEventListener("message", (e) => this._onMessage(e.data));
-    this.worker.addEventListener("error", (e) => {
-      const err = new Error(e.message || "Worker failed to start");
-      for (const w of this._loadWaiters) w.reject(err);
-      this._loadWaiters = [];
-      for (const [, p] of this._pending) p.reject(err);
-      this._pending.clear();
+    this._ensureWorker();
+  }
+  _ensureWorker() {
+    if (this.worker) return this.worker;
+    const worker = new Worker(WORKER_URL, { type: "module" });
+    this.worker = worker;
+    worker.addEventListener("message", (e) => {
+      if (this.worker === worker) this._onMessage(e.data);
     });
+    worker.addEventListener("error", (e) => {
+      if (this.worker !== worker) return;
+      const err = new Error(e.message || "Worker failed to start");
+      this._rejectAll(err);
+    });
+    return worker;
+  }
+  _rejectAll(err) {
+    for (const w of this._loadWaiters) w.reject(err);
+    this._loadWaiters = [];
+    for (const [, p] of this._pending) p.reject(err);
+    this._pending.clear();
   }
   _onMessage(msg) {
     if (msg.type === "progress") this.onProgress?.(msg.p);
@@ -32,6 +46,8 @@ export class LatexEngine {
       this._loadWaiters = [];
     } else if (msg.type === "token") {
       this.onToken?.(msg);
+    } else if (msg.type === "subtoken") {
+      this.onSubtoken?.(msg);
     } else if (msg.type === "result") {
       const p = this._pending.get(msg.id);
       if (p) {
@@ -50,19 +66,42 @@ export class LatexEngine {
   }
   load(onProgress) {
     if (onProgress) this.onProgress = onProgress;
-    if (this.ready) return Promise.resolve(this.device);
+    if (this.ready && this.worker) return Promise.resolve(this.device);
+    const worker = this._ensureWorker();
     return new Promise((resolve, reject) => {
       this._loadWaiters.push({ resolve, reject });
-      this.worker.postMessage({ type: "load" });
+      worker.postMessage({ type: "load" });
     });
   }
   /** Recognise the LaTeX of an equation image (data/URL string). Returns { latex, ms, device, tokens }. */
   recognise(imageURL, maxTokens) {
+    const worker = this._ensureWorker();
+    const resolvedURL =
+      typeof imageURL === "string" &&
+      !/^(?:data:|blob:|https?:)/i.test(imageURL) &&
+      typeof location !== "undefined"
+        ? new URL(imageURL, location.href).href
+        : imageURL;
     const id = ++this._id;
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "recognise", id, imageURL, maxTokens });
+      worker.postMessage({ type: "recognise", id, imageURL: resolvedURL, maxTokens });
     });
+  }
+  /** Release the worker and ONNX WASM session cleanly. Subsequent load() creates a fresh worker. */
+  dispose() {
+    this.ready = false;
+    this._rejectAll(new Error("LatexEngine disposed"));
+    if (this.worker) {
+      const worker = this.worker;
+      this.worker = null;
+      try {
+        worker.postMessage({ type: "dispose" });
+      } catch { /* ignore */ }
+      try {
+        worker.terminate();
+      } catch { /* ignore */ }
+    }
   }
 }
 
