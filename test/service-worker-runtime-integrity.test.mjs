@@ -360,6 +360,68 @@ test("verifiedLibraryResponse avoids .clone() on both cache hits and network hit
   assert.equal(clones, 0, "cache hit path must not call .clone()");
 });
 
+test("verifiedLibraryResponse strips Content-Encoding and sets decoded Content-Length on network and cache hits", async () => {
+  const decodedBytes = encoder.encode(CLEAN);
+  const compressedLen = String(Math.max(1, decodedBytes.byteLength - 10));
+  const encodedResponse = () =>
+    new Response(CLEAN, {
+      status: 200,
+      headers: {
+        "content-type": "text/javascript",
+        "content-encoding": "br",
+        "content-length": compressedLen,
+      },
+    });
+
+  // Network path: jsDelivr sends Content-Encoding: br + compressed Content-Length while arrayBuffer()
+  // yields decoded bytes. Both the served response and stored RUNTIME_CACHE entry must strip
+  // content-encoding and report the decoded byte length.
+  const net = await loadWorker({
+    stored: new Map(),
+    network: () => Promise.resolve(encodedResponse()),
+  });
+  const served = await net.request(ALLOWED);
+  assert.equal(await served.text(), CLEAN);
+  assert.equal(served.headers.get("content-encoding"), null, "served response must omit content-encoding");
+  assert.equal(served.headers.get("content-length"), String(decodedBytes.byteLength));
+  assert.equal(served.headers.get("content-type"), "text/javascript");
+
+  const cachedEntry = net.store.get(ALLOWED);
+  assert.ok(cachedEntry, "verified entry must be persisted in webai-runtime-v1");
+  assert.equal(cachedEntry.headers.get("content-encoding"), null, "cached entry must omit content-encoding");
+  assert.equal(cachedEntry.headers.get("content-length"), String(decodedBytes.byteLength));
+
+  // Legacy cache-hit path: even if an older cache entry still carried Content-Encoding: br,
+  // serving from cache must also strip it and set decoded Content-Length.
+  const legacyHit = await loadWorker({
+    stored: new Map([[ALLOWED, encodedResponse()]]),
+    network: () => Promise.reject(new Error("should not touch network")),
+  });
+  const servedCached = await legacyHit.request(ALLOWED);
+  assert.equal(await servedCached.text(), CLEAN);
+  assert.equal(servedCached.headers.get("content-encoding"), null, "cache hit must omit content-encoding");
+  assert.equal(servedCached.headers.get("content-length"), String(decodedBytes.byteLength));
+});
+
+test("same-origin 206 Partial Content responses are returned without attempting SHELL_CACHE.put()", async () => {
+  const audioUrl = "https://webai.show/models/demo/sample.wav";
+  const { request, shellStore, calls } = await loadWorker({
+    shellStored: new Map(),
+    network: () =>
+      Promise.resolve(
+        new Response("RIFF", {
+          status: 206,
+          headers: { "content-type": "audio/wav", "content-range": "bytes 0-3/100" },
+        }),
+      ),
+  });
+  const res = await request(audioUrl);
+  assert.equal(res.status, 206);
+  assert.equal(await res.text(), "RIFF");
+  assert.equal(shellStore.has(audioUrl), false, "206 responses must not be written to SHELL_CACHE");
+  assert.equal(calls.waitUntilCount, 0);
+});
+
 // The cache-scoping fix, made discriminating: a poisoned copy in a cache this worker does not own must
 // not shadow the clean copy it does own. A caches.match() lookup would read the foreign poison, fail
 // verification, evict the GOOD shell entry, and - offline - return 502 even though a verified copy was

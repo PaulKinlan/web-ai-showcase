@@ -212,6 +212,15 @@ function runtimeIntegrityKey(url) {
   return `${parsed.origin}${parsed.pathname}`;
 }
 
+function decodedResponseInit(res, byteLength) {
+  const headers = new Headers(res.headers);
+  // fetch().arrayBuffer() returns decompressed bytes, so retaining upstream Content-Encoding
+  // (e.g. `br`/`gzip` from jsDelivr) or compressed Content-Length causes ERR_CONTENT_DECODING_FAILED.
+  headers.delete("content-encoding");
+  headers.set("content-length", String(byteLength));
+  return { status: res.status, statusText: res.statusText, headers };
+}
+
 async function verifiedLibraryResponse(req, sha256, event) {
   // Cache operations use the SAME normalised key as the manifest lookup. Cache Storage matches on the
   // full URL including the query string, so keying by req would store a second copy under "...?ts=1"
@@ -236,11 +245,7 @@ async function verifiedLibraryResponse(req, sha256, event) {
       }
     }
     if (cachedHash === sha256 && buf) {
-      return new Response(buf, {
-        status: cached.status,
-        statusText: cached.statusText,
-        headers: cached.headers,
-      });
+      return new Response(buf, decodedResponseInit(cached, buf.byteLength));
     }
     // Poisoned or unreadable after storage. Evict BEFORE refetching, and await it: a delete left in
     // flight can land after the clean copy is stored and wipe the good entry instead of the bad one.
@@ -268,11 +273,7 @@ async function verifiedLibraryResponse(req, sha256, event) {
     return integrityFailure();
   }
   if ((await sha256Hex(buf)) !== sha256) return integrityFailure();
-  const init = {
-    status: res.status,
-    statusText: res.statusText,
-    headers: res.headers,
-  };
+  const init = decodedResponseInit(res, buf.byteLength);
   const write = runtimeCache.put(key, new Response(buf, init)).catch(() => {});
   if (typeof event?.waitUntil === "function") event.waitUntil(write);
   return new Response(buf, init);
@@ -350,7 +351,7 @@ self.addEventListener("fetch", (e) => {
             }
           }
           const res = preloaded || (await fetch(req));
-          if (res.ok) {
+          if (res.ok && res.status === 200) {
             const copy = res.clone();
             const write = caches.open(SHELL_CACHE).then((shell) => shell.put(req, copy)).catch(() => {});
             if (typeof e.waitUntil === "function") e.waitUntil(write);
