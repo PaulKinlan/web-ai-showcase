@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hum-to-MIDI &amp; Standard .mid Exporter — Basic Pitch Practical · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Practical rung for Spotify Basic Pitch: hum, play, or upload audio, quantize transcribed MIDI notes to 1/4, 1/8, or 1/16 beat grids, estimate key and BPM, and download a real binary Standard MIDI File (.mid) or JSON score for your DAW."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>💾</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">Basic Pitch</a>
+      <span aria-hidden="true">·</span>
+      <span>Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Basic Pitch use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · DAW-ready MIDI export · WASM · ~0.3 MB</p>
+      <h1>Hum-to-MIDI &amp; Standard <code>.mid</code> Exporter</h1>
+      <p class="lede">
+        Turn a hummed idea or instrument clip into a clean, beat-quantized
+        <strong>Standard MIDI File (<code>.mid</code>, SMF Type 0)</strong> ready to drop straight
+        into Ableton Live, Logic Pro, GarageBand, or FL Studio. Basic Pitch transcribes the notes on
+        your device; client-side music theory estimates the musical key and BPM, snaps notes to your
+        chosen grid, and writes the real binary MIDI bytes locally.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="loader-h">
+      <h2 id="loader-h">1 · Model</h2>
+      <div id="model-loader"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="capture-h">
+      <h2 id="capture-h">2 · Capture or pick musical idea</h2>
+      <div class="bp-toolbar" id="presets" role="group" aria-label="Procedural musical presets">
+        <button class="bp-chip" type="button" data-preset="vocal-hum" aria-pressed="true">
+          Hummed Melody (Ode Motif)
+        </button>
+        <button class="bp-chip" type="button" data-preset="jazz-ii-v-i" aria-pressed="false">
+          Jazz ii–V–I Chords
+        </button>
+        <button class="bp-chip" type="button" data-preset="pop-chords" aria-pressed="false">
+          Pop Chords (C–G–Am–F)
+        </button>
+        <button class="bp-chip" type="button" data-preset="bass-melody-duet" aria-pressed="false">
+          Bass + Melody Duet
+        </button>
+        <button class="secondary" id="recBtn" type="button">Hum into mic (8 s)</button>
+      </div>
+
+      <div class="bp-drop" id="drop" tabindex="0" role="button" aria-label="Upload or drop an audio clip">
+        <span id="dropLabel">Drop a voice memo or instrument recording here, or click to browse</span>
+        <input type="file" id="file" accept="audio/*" hidden />
+      </div>
+
+      <div class="bp-audio-bar">
+        <audio id="sourcePlayer" controls preload="metadata" aria-label="Original input recording"></audio>
+        <button id="transcribeBtn" type="button" disabled>Transcribe &amp; quantize</button>
+      </div>
+
+      <p class="status" id="status" role="status" aria-live="polite">
+        Preparing Basic Pitch (~0.3 MB)…
+      </p>
+    </section>
+
+    <section class="panel" aria-labelledby="quant-h">
+      <h2 id="quant-h">3 · Quantize, inspect &amp; export to DAW</h2>
+
+      <div class="bp-sliders">
+        <div class="bp-field">
+          <label for="bpmInput">
+            <span>Export Tempo (BPM)</span>
+            <output id="bpmOut" for="bpmInput">120 BPM</output>
+          </label>
+          <input id="bpmInput" type="range" min="60" max="180" step="1" value="120" />
+        </div>
+        <div class="bp-field">
+          <label for="gridSelect">
+            <span>Quantize snap grid</span>
+          </label>
+          <select id="gridSelect">
+            <option value="1/4">1/4 beat (quarter notes)</option>
+            <option value="1/8" selected>1/8 beat (eighth notes)</option>
+            <option value="1/16">1/16 beat (sixteenth notes)</option>
+            <option value="off">Off (raw unquantized timings)</option>
+          </select>
+        </div>
+        <div class="bp-field">
+          <label for="sensSelect">
+            <span>Extraction profile</span>
+          </label>
+          <select id="sensSelect">
+            <option value="balanced" selected>Balanced (onset 0.35 / frame 0.28)</option>
+            <option value="hum">Sensitive hum (onset 0.25 / frame 0.22)</option>
+            <option value="strict">Strict chords (onset 0.50 / frame 0.35)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="bp-toolbar">
+        <button id="useEstBpmBtn" type="button" class="secondary" disabled>Snap to estimated BPM</button>
+        <button id="playBtn" type="button" class="secondary" disabled>Preview quantized MIDI</button>
+        <button id="downloadMidBtn" type="button" disabled>Download .mid (SMF Type 0)</button>
+        <button id="downloadJsonBtn" type="button" class="secondary" disabled>Download .json score</button>
+      </div>
+
+      <div class="bp-metrics" aria-label="Musical analysis summary">
+        <div class="bp-metric"><span class="k">Detected key</span><span class="v" id="mKey">–</span></div>
+        <div class="bp-metric"><span class="k">Estimated BPM</span><span class="v" id="mEstBpm">–</span></div>
+        <div class="bp-metric"><span class="k">Quantized notes</span><span class="v" id="mCount">–</span></div>
+        <div class="bp-metric"><span class="k">SMF .mid size</span><span class="v" id="mBytes">–</span></div>
+      </div>
+
+      <div class="bp-canvas-wrap">
+        <canvas
+          id="roll"
+          class="bp-canvas"
+          width="960"
+          height="260"
+          role="img"
+          aria-label="Quantized MIDI piano roll with beat grid lines"
+        ></canvas>
+      </div>
+
+      <details style="margin-top: 0.75rem">
+        <summary>Inspect generated Standard MIDI File (SMF Type 0) binary header &amp; score</summary>
+        <p class="muted" id="smfMeta" style="margin: 0.5rem 0">Run transcription to generate a binary .mid file.</p>
+        <pre><code id="smfHex">MThd header bytes will appear here after transcription.</code></pre>
+      </details>
+    </section>
+
+    <p class="crumbs">
+      <a href="../basics/">← Basics</a>
+      <span aria-hidden="true">·</span>
+      <a href="../wild/">Next: Wild (Guitar TAB &amp; Chord Synth Studio) →</a>
+    </p>
+
+    <script type="module">
+      import { decodeToMono22k, pickNotes, TranscribeEngine } from "../transcribe.js";
+      import {
+        drawRichPianoRoll,
+        encodeMidiFile,
+        estimateKey,
+        estimateTempo,
+        floatToWavBlob,
+        NotePlayer,
+        quantizeNotes,
+        STUDIO_CSS,
+        synthPreset,
+      } from "../studio.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = STUDIO_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const player = new NotePlayer();
+
+      let engine = null;
+      let ready = false;
+      let busy = false;
+      let currentPcm = null;
+      let currentLabel = "";
+      let audioUrl = null;
+      let lastRoll = null;
+      let rawNotes = [];
+      let qNotes = [];
+      let lastKey = null;
+      let lastTempo = { bpm: 120, confidence: "low" };
+      let lastMidi = null;
+
+      const PROFILES = {
+        balanced: { onsetThresh: 0.35, noteThresh: 0.28, minFrames: 3 },
+        hum: { onsetThresh: 0.25, noteThresh: 0.22, minFrames: 3 },
+        strict: { onsetThresh: 0.50, noteThresh: 0.35, minFrames: 5 },
+      };
+
+      function setStatus(text, kind = "") {
+        const el = $("status");
+        el.textContent = text;
+        el.classList.toggle("err", kind === "err");
+        el.classList.toggle("ok", kind === "ok");
+      }
+
+      function rebuildExport(playheadSec = -1) {
+        if (!lastRoll) return;
+        const prof = PROFILES[$("sensSelect").value] || PROFILES.balanced;
+        rawNotes = pickNotes(lastRoll, prof);
+        lastKey = estimateKey(rawNotes);
+        lastTempo = estimateTempo(rawNotes, Number($("bpmInput").value));
+        const bpm = Number($("bpmInput").value);
+        const grid = $("gridSelect").value;
+        qNotes = quantizeNotes(rawNotes, { bpm, grid });
+        lastMidi = encodeMidiFile(qNotes, {
+          bpm,
+          trackName: `Basic Pitch - ${currentLabel}`.slice(0, 48),
+        });
+
+        drawRichPianoRoll($("roll"), lastRoll, qNotes, {
+          threshold: prof.noteThresh,
+          playheadSec,
+          bpm,
+          grid,
+        });
+
+        $("mKey").textContent = lastKey.label;
+        $("mEstBpm").textContent = `${lastTempo.bpm} BPM`;
+        $("mCount").textContent = String(qNotes.length);
+        $("mBytes").textContent = `${lastMidi.bytes.length} B`;
+
+        const hasNotes = qNotes.length > 0;
+        $("useEstBpmBtn").disabled = !hasNotes;
+        $("playBtn").disabled = !hasNotes;
+        $("downloadMidBtn").disabled = !hasNotes;
+        $("downloadJsonBtn").disabled = !hasNotes;
+
+        $("smfMeta").textContent =
+          `Format 0 SMF · 480 TPQ · ${bpm} BPM · ${lastMidi.eventCount} MIDI note-on/off events · ${lastMidi.bytes.length} bytes · Key: ${lastKey.label} (grid: ${grid})`;
+        $("smfHex").textContent =
+          `First 32 bytes (hex): ${lastMidi.hexHeader}\n` +
+          `Header ASCII: ${String.fromCharCode(...lastMidi.bytes.slice(0, 4))} | Track chunk: ${String.fromCharCode(...lastMidi.bytes.slice(14, 18))}`;
+      }
+
+      function loadClip(pcm22k, label, defaultBpm) {
+        player.stop();
+        $("playBtn").textContent = "Preview quantized MIDI";
+        currentPcm = pcm22k;
+        currentLabel = label;
+        if (defaultBpm) {
+          $("bpmInput").value = String(defaultBpm);
+          $("bpmOut").textContent = `${defaultBpm} BPM`;
+        }
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrl = URL.createObjectURL(floatToWavBlob(pcm22k));
+        $("sourcePlayer").src = audioUrl;
+        $("transcribeBtn").disabled = !ready || busy;
+      }
+
+      async function runTranscribe() {
+        if (!ready || !engine || !currentPcm || busy) return;
+        busy = true;
+        $("transcribeBtn").disabled = true;
+        player.stop();
+        $("playBtn").textContent = "Preview quantized MIDI";
+        setStatus(`Transcribing "${currentLabel}" via Basic Pitch…`);
+        try {
+          lastRoll = await engine.transcribe(currentPcm);
+          rebuildExport();
+          setStatus(
+            `Ready to export "${currentLabel}": ${qNotes.length} notes · ${lastKey.label} · ${lastMidi.bytes.length}-byte .mid (${lastRoll.ms} ms).`,
+            "ok",
+          );
+        } catch (err) {
+          setStatus(`Transcription failed: ${err?.message || err}`, "err");
+        } finally {
+          busy = false;
+          $("transcribeBtn").disabled = !ready || !currentPcm;
+        }
+      }
+
+      function triggerDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      async function selectPreset(btn) {
+        for (const b of document.querySelectorAll("#presets .bp-chip")) {
+          b.setAttribute("aria-pressed", String(b === btn));
+        }
+        const { preset, pcm22k } = synthPreset(btn.dataset.preset);
+        loadClip(pcm22k, preset.label, preset.bpm);
+        if (ready) await runTranscribe();
+      }
+      for (const b of document.querySelectorAll("#presets .bp-chip")) {
+        b.addEventListener("click", () => selectPreset(b));
+      }
+
+      $("bpmInput").addEventListener("input", () => {
+        $("bpmOut").textContent = `${$("bpmInput").value} BPM`;
+        rebuildExport();
+      });
+      $("gridSelect").addEventListener("change", () => rebuildExport());
+      $("sensSelect").addEventListener("change", () => rebuildExport());
+      $("useEstBpmBtn").addEventListener("click", () => {
+        $("bpmInput").value = String(lastTempo.bpm);
+        $("bpmOut").textContent = `${lastTempo.bpm} BPM`;
+        rebuildExport();
+      });
+
+      $("downloadMidBtn").addEventListener("click", () => {
+        if (!lastMidi) return;
+        const slug = currentLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "transcription";
+        triggerDownload(lastMidi.blob, `basic-pitch-${slug}.mid`);
+        setStatus(`Downloaded basic-pitch-${slug}.mid (${lastMidi.bytes.length} bytes, SMF Type 0).`, "ok");
+      });
+
+      $("downloadJsonBtn").addEventListener("click", () => {
+        if (!qNotes.length) return;
+        const payload = {
+          model: "spotify/basic-pitch",
+          source: currentLabel,
+          bpm: Number($("bpmInput").value),
+          estimatedBpm: lastTempo.bpm,
+          key: lastKey?.label || "Undetermined",
+          grid: $("gridSelect").value,
+          notes: qNotes,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+        const slug = currentLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "score";
+        triggerDownload(blob, `basic-pitch-${slug}.json`);
+        setStatus(`Downloaded basic-pitch-${slug}.json (${qNotes.length} notes).`, "ok");
+      });
+
+      $("playBtn").addEventListener("click", () => {
+        if (player.playing) {
+          player.stop();
+          $("playBtn").textContent = "Preview quantized MIDI";
+          rebuildExport(-1);
+          return;
+        }
+        if (!qNotes.length) return;
+        $("playBtn").textContent = "Stop preview";
+        player.play(qNotes, {
+          timbre: "piano",
+          onTime: (sec) => rebuildExport(sec),
+          onEnd: () => {
+            $("playBtn").textContent = "Preview quantized MIDI";
+            rebuildExport(-1);
+          },
+        });
+      });
+
+      // Upload / Drop
+      const drop = $("drop"), file = $("file");
+      drop.addEventListener("click", () => file.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          file.click();
+        }
+      });
+      ["dragenter", "dragover"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.add("drag");
+        })
+      );
+      ["dragleave", "drop"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.remove("drag");
+        })
+      );
+      async function handleFile(f) {
+        for (const b of document.querySelectorAll("#presets .bp-chip")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        $("dropLabel").textContent = `Loaded: ${f.name}`;
+        try {
+          const pcm = await decodeToMono22k(await f.arrayBuffer());
+          loadClip(pcm, f.name);
+          if (ready) await runTranscribe();
+        } catch (err) {
+          setStatus(`Could not decode audio file: ${err?.message || err}`, "err");
+        }
+      }
+      file.addEventListener("change", () => file.files[0] && handleFile(file.files[0]));
+      drop.addEventListener("drop", (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (f) handleFile(f);
+      });
+
+      // Mic recording (8 s)
+      let rec = null, recording = false, recTimer = 0;
+      $("recBtn").addEventListener("click", async () => {
+        if (recording) {
+          rec?.stop();
+          return;
+        }
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+          setStatus("Microphone recording is not supported in this browser.", "err");
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const chunks = [];
+          rec = new MediaRecorder(stream);
+          rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+          rec.onstop = async () => {
+            clearTimeout(recTimer);
+            recording = false;
+            $("recBtn").textContent = "Hum into mic (8 s)";
+            stream.getTracks().forEach((t) => t.stop());
+            try {
+              const pcm = await decodeToMono22k(await new Blob(chunks).arrayBuffer());
+              for (const b of document.querySelectorAll("#presets .bp-chip")) {
+                b.setAttribute("aria-pressed", "false");
+              }
+              loadClip(pcm, "Hummed mic clip");
+              if (ready) await runTranscribe();
+            } catch (err) {
+              setStatus(`Could not decode recording: ${err?.message || err}`, "err");
+            }
+          };
+          rec.start();
+          recording = true;
+          $("recBtn").textContent = "Stop recording";
+          setStatus("Hum or play a melody into your microphone (auto-stops at 8 s)…");
+          recTimer = setTimeout(() => recording && rec?.stop(), 8000);
+        } catch (err) {
+          setStatus(`Microphone unavailable or permission denied: ${err?.message || err}`, "err");
+        }
+      });
+
+      $("transcribeBtn").addEventListener("click", runTranscribe);
+
+      selectPreset(document.querySelector("#presets .bp-chip"));
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "spotify/basic-pitch",
+          runtime: "onnxruntime-web",
+          dtype: "fp32",
+          sizeMB: 0.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => {
+          engine = new TranscribeEngine();
+          return engine.load(onProgress).then(() => engine);
+        },
+        dispose: (inst) => {
+          inst.dispose();
+          engine = null;
+        },
+        onDispose: () => {
+          ready = false;
+          $("transcribeBtn").disabled = true;
+          setStatus("Model released from memory. Reload to transcribe again.");
+        },
+        onReady: async () => {
+          ready = true;
+          $("transcribeBtn").disabled = !currentPcm;
+          await runTranscribe();
+        },
+        onError: (err) => {
+          setStatus(`Model load failed: ${err?.message || err}`, "err");
+        },
+      });
+    </script>
+  </body>
+</html>

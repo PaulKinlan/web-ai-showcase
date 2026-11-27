@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Polyphonic Audio-to-MIDI Piano Roll — Basic Pitch Basics · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Basics rung for Spotify Basic Pitch: run polyphonic audio-to-MIDI note transcription in-browser, tune onset/frame thresholds live, inspect exact MIDI note tables, and play back the transcribed notes via Web Audio."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎹</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">Basic Pitch</a>
+      <span aria-hidden="true">·</span>
+      <span>Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Basic Pitch use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · polyphonic audio → MIDI · WASM · ~0.3 MB</p>
+      <h1>Polyphonic Audio-to-MIDI Piano Roll</h1>
+      <p class="lede">
+        Explore what Spotify's <strong>Basic Pitch</strong> actually outputs. Pick a procedurally
+        synthesized musical preset, record from your mic, or drop any audio clip — then tune the
+        <strong>onset</strong>, <strong>frame</strong>, and <strong>minimum note length</strong>
+        thresholds live to see how raw activation frames become discrete MIDI notes you can play
+        back right in the browser.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="loader-h">
+      <h2 id="loader-h">1 · Model</h2>
+      <div id="model-loader"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="input-h">
+      <h2 id="input-h">2 · Choose or record polyphonic audio</h2>
+      <p class="muted">
+        Presets are synthesized live in your browser with pure JS (no bundled audio files). Recording
+        and uploaded files stay strictly on your device.
+      </p>
+
+      <div class="bp-toolbar" id="presets" role="group" aria-label="Procedural audio presets">
+        <button class="bp-chip" type="button" data-preset="piano-arpeggio" aria-pressed="true">
+          Piano C-Major Arpeggio
+        </button>
+        <button class="bp-chip" type="button" data-preset="pop-chords" aria-pressed="false">
+          Pop Chords (C–G–Am–F)
+        </button>
+        <button class="bp-chip" type="button" data-preset="jazz-ii-v-i" aria-pressed="false">
+          Jazz ii–V–I Progression
+        </button>
+        <button class="bp-chip" type="button" data-preset="bass-melody-duet" aria-pressed="false">
+          Bass + Melody Duet
+        </button>
+        <button class="secondary" id="recBtn" type="button">Record mic (6 s)</button>
+      </div>
+
+      <div class="bp-drop" id="drop" tabindex="0" role="button" aria-label="Upload or drop an audio file">
+        <span id="dropLabel">Drop an audio file here, or click to choose</span>
+        <input type="file" id="file" accept="audio/*" hidden />
+      </div>
+
+      <div class="bp-audio-bar">
+        <audio id="sourcePlayer" controls preload="metadata" aria-label="Original input audio"></audio>
+        <button id="transcribeBtn" type="button" disabled>Transcribe clip</button>
+        <button id="playMidiBtn" type="button" class="secondary" disabled>Play transcribed MIDI</button>
+      </div>
+
+      <p class="status" id="status" role="status" aria-live="polite">
+        Preparing Basic Pitch (~0.3 MB)…
+      </p>
+    </section>
+
+    <section class="panel" aria-labelledby="roll-h">
+      <h2 id="roll-h">3 · Live threshold tuning &amp; piano roll</h2>
+      <p class="muted">
+        Sliders re-extract discrete MIDI events from the model's real <code>note</code> and
+        <code>onset</code> activation heads instantly — no second inference pass needed.
+      </p>
+
+      <div class="bp-sliders">
+        <div class="bp-field">
+          <label for="onsetSlider">
+            <span>Onset threshold</span>
+            <output id="onsetOut" for="onsetSlider">0.35</output>
+          </label>
+          <input id="onsetSlider" type="range" min="0.15" max="0.85" step="0.05" value="0.35" />
+        </div>
+        <div class="bp-field">
+          <label for="noteSlider">
+            <span>Frame threshold</span>
+            <output id="noteOut" for="noteSlider">0.28</output>
+          </label>
+          <input id="noteSlider" type="range" min="0.15" max="0.75" step="0.01" value="0.28" />
+        </div>
+        <div class="bp-field">
+          <label for="minFramesSlider">
+            <span>Min note length</span>
+            <output id="minFramesOut" for="minFramesSlider">3 frames (~35 ms)</output>
+          </label>
+          <input id="minFramesSlider" type="range" min="2" max="14" step="1" value="3" />
+        </div>
+      </div>
+
+      <div class="bp-metrics" aria-label="Transcription diagnostics">
+        <div class="bp-metric"><span class="k">Notes</span><span class="v" id="mNotes">–</span></div>
+        <div class="bp-metric"><span class="k">Max polyphony</span><span class="v" id="mPoly">–</span></div>
+        <div class="bp-metric"><span class="k">Pitch range</span><span class="v" id="mRange">–</span></div>
+        <div class="bp-metric"><span class="k">Inference</span><span class="v" id="mMs">–</span></div>
+        <div class="bp-metric"><span class="k">Backend</span><span class="v" id="mBackend">WASM fp32</span></div>
+      </div>
+
+      <div class="bp-canvas-wrap">
+        <canvas
+          id="roll"
+          class="bp-canvas"
+          width="960"
+          height="280"
+          role="img"
+          aria-label="Interactive polyphonic piano roll showing Basic Pitch note activations and extracted MIDI notes"
+        ></canvas>
+      </div>
+
+      <h3>Extracted MIDI note list</h3>
+      <div class="bp-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Pitch</th>
+              <th>MIDI #</th>
+              <th>Start (s)</th>
+              <th>End (s)</th>
+              <th>Duration</th>
+              <th>Confidence</th>
+            </tr>
+          </thead>
+          <tbody id="noteRows">
+            <tr><td colspan="7" class="muted">Run transcription to populate MIDI notes.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <p class="crumbs">
+      <a href="../">← Overview</a>
+      <span aria-hidden="true">·</span>
+      <a href="../practical/">Next: Practical (Hum-to-MIDI &amp; .mid Export) →</a>
+    </p>
+
+    <script type="module">
+      import { decodeToMono22k, midiToName, pickNotes, TranscribeEngine } from "../transcribe.js";
+      import {
+        drawRichPianoRoll,
+        escapeHTML,
+        floatToWavBlob,
+        NotePlayer,
+        STUDIO_CSS,
+        synthPreset,
+        yieldToMain,
+      } from "../studio.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = STUDIO_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const player = new NotePlayer();
+
+      let engine = null;
+      let ready = false;
+      let busy = false;
+      let currentPcm = null;
+      let currentLabel = "";
+      let audioUrl = null;
+      let lastRoll = null;
+      let lastNotes = [];
+
+      function setStatus(text, kind = "") {
+        const el = $("status");
+        el.textContent = text;
+        el.classList.toggle("err", kind === "err");
+        el.classList.toggle("ok", kind === "ok");
+      }
+
+      function computeMaxPolyphony(notes) {
+        if (!notes.length) return 0;
+        const pts = [];
+        for (const n of notes) {
+          pts.push([n.startSec, 1]);
+          pts.push([n.startSec + n.durSec, -1]);
+        }
+        pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        let cur = 0, mx = 0;
+        for (const [, d] of pts) {
+          cur += d;
+          if (cur > mx) mx = cur;
+        }
+        return mx;
+      }
+
+      function getThresholds() {
+        return {
+          onsetThresh: Number($("onsetSlider").value),
+          noteThresh: Number($("noteSlider").value),
+          minFrames: Number($("minFramesSlider").value),
+        };
+      }
+
+      async function renderExtracted(playheadSec = -1) {
+        if (!lastRoll) return;
+        const cfg = getThresholds();
+        lastNotes = pickNotes(lastRoll, cfg);
+        drawRichPianoRoll($("roll"), lastRoll, lastNotes, {
+          threshold: cfg.noteThresh,
+          playheadSec,
+        });
+
+        $("mNotes").textContent = String(lastNotes.length);
+        const maxPoly = computeMaxPolyphony(lastNotes);
+        $("mPoly").textContent = maxPoly ? `${maxPoly} ${maxPoly === 1 ? "note" : "notes"}` : "0";
+        if (lastNotes.length) {
+          const mids = lastNotes.map((n) => n.midi);
+          $("mRange").textContent = `${midiToName(Math.min(...mids))}–${midiToName(Math.max(...mids))}`;
+        } else {
+          $("mRange").textContent = "–";
+        }
+        $("mMs").textContent = `${lastRoll.ms} ms`;
+        $("playMidiBtn").disabled = lastNotes.length === 0;
+
+        if (!lastNotes.length) {
+          $("noteRows").innerHTML =
+            `<tr><td colspan="7" class="muted">No discrete notes above current thresholds — try lowering Onset or Frame threshold.</td></tr>`;
+          return;
+        }
+
+        await yieldToMain();
+        $("noteRows").innerHTML = lastNotes
+          .map((n, idx) => {
+            const endSec = n.startSec + n.durSec;
+            return `<tr>
+              <td>${idx + 1}</td>
+              <td><strong>${escapeHTML(n.name)}</strong></td>
+              <td><code>${n.midi}</code></td>
+              <td>${n.startSec.toFixed(2)}</td>
+              <td>${endSec.toFixed(2)}</td>
+              <td>${Math.round(n.durSec * 1000)} ms</td>
+              <td>${Math.round(n.conf * 100)}%</td>
+            </tr>`;
+          })
+          .join("");
+      }
+
+      function loadClip(pcm22k, label) {
+        player.stop();
+        $("playMidiBtn").textContent = "Play transcribed MIDI";
+        currentPcm = pcm22k;
+        currentLabel = label;
+        if (audioUrl) URL.revokeObjectURL(audioUrl);
+        audioUrl = URL.createObjectURL(floatToWavBlob(pcm22k));
+        $("sourcePlayer").src = audioUrl;
+        $("transcribeBtn").disabled = !ready || busy;
+      }
+
+      async function runTranscribe() {
+        if (!ready || !engine || !currentPcm || busy) return;
+        busy = true;
+        $("transcribeBtn").disabled = true;
+        player.stop();
+        $("playMidiBtn").textContent = "Play transcribed MIDI";
+        setStatus(`Transcribing "${currentLabel}" in Web Worker…`);
+        try {
+          lastRoll = await engine.transcribe(currentPcm);
+          await renderExtracted();
+          setStatus(
+            `Transcribed "${currentLabel}": ${lastNotes.length} MIDI note${lastNotes.length === 1 ? "" : "s"} in ${lastRoll.ms} ms (WASM).`,
+            "ok",
+          );
+        } catch (err) {
+          setStatus(`Transcription failed: ${err?.message || err}`, "err");
+        } finally {
+          busy = false;
+          $("transcribeBtn").disabled = !ready || !currentPcm;
+        }
+      }
+
+      // Procedural presets
+      async function selectPreset(btn) {
+        for (const b of document.querySelectorAll("#presets .bp-chip")) {
+          b.setAttribute("aria-pressed", String(b === btn));
+        }
+        const { preset, pcm22k } = synthPreset(btn.dataset.preset);
+        loadClip(pcm22k, preset.label);
+        if (ready) await runTranscribe();
+      }
+      for (const b of document.querySelectorAll("#presets .bp-chip")) {
+        b.addEventListener("click", () => selectPreset(b));
+      }
+
+      // Sliders (instant re-pick without re-running ONNX)
+      function syncSliderOutputs() {
+        $("onsetOut").textContent = Number($("onsetSlider").value).toFixed(2);
+        $("noteOut").textContent = Number($("noteSlider").value).toFixed(2);
+        const mf = Number($("minFramesSlider").value);
+        $("minFramesOut").textContent = `${mf} frames (~${Math.round(mf * 11.57)} ms)`;
+      }
+      for (const id of ["onsetSlider", "noteSlider", "minFramesSlider"]) {
+        $(id).addEventListener("input", () => {
+          syncSliderOutputs();
+          renderExtracted();
+        });
+      }
+      syncSliderOutputs();
+
+      // Upload / Drop
+      const drop = $("drop"), file = $("file");
+      drop.addEventListener("click", () => file.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          file.click();
+        }
+      });
+      ["dragenter", "dragover"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.add("drag");
+        })
+      );
+      ["dragleave", "drop"].forEach((ev) =>
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          drop.classList.remove("drag");
+        })
+      );
+      async function handleFile(f) {
+        for (const b of document.querySelectorAll("#presets .bp-chip")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        $("dropLabel").textContent = `Loaded: ${f.name}`;
+        setStatus(`Decoding "${f.name}" to 22050 Hz mono…`);
+        try {
+          const pcm = await decodeToMono22k(await f.arrayBuffer());
+          loadClip(pcm, f.name);
+          if (ready) await runTranscribe();
+        } catch (err) {
+          setStatus(`Could not decode audio file: ${err?.message || err}`, "err");
+        }
+      }
+      file.addEventListener("change", () => file.files[0] && handleFile(file.files[0]));
+      drop.addEventListener("drop", (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (f) handleFile(f);
+      });
+
+      // Mic recording (user-initiated, bounded 6 s)
+      let rec = null, recording = false, recTimer = 0;
+      $("recBtn").addEventListener("click", async () => {
+        if (recording) {
+          rec?.stop();
+          return;
+        }
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+          setStatus("Microphone recording is not supported in this browser.", "err");
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const chunks = [];
+          rec = new MediaRecorder(stream);
+          rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+          rec.onstop = async () => {
+            clearTimeout(recTimer);
+            recording = false;
+            $("recBtn").textContent = "Record mic (6 s)";
+            stream.getTracks().forEach((t) => t.stop());
+            try {
+              const blob = new Blob(chunks);
+              const pcm = await decodeToMono22k(await blob.arrayBuffer());
+              for (const b of document.querySelectorAll("#presets .bp-chip")) {
+                b.setAttribute("aria-pressed", "false");
+              }
+              loadClip(pcm, "Microphone recording");
+              if (ready) await runTranscribe();
+            } catch (err) {
+              setStatus(`Could not decode mic recording: ${err?.message || err}`, "err");
+            }
+          };
+          rec.start();
+          recording = true;
+          $("recBtn").textContent = "Stop recording";
+          setStatus("Recording from microphone (auto-stops at 6 s)…");
+          recTimer = setTimeout(() => recording && rec?.stop(), 6000);
+        } catch (err) {
+          setStatus(`Microphone unavailable or permission denied: ${err?.message || err}`, "err");
+        }
+      });
+
+      $("transcribeBtn").addEventListener("click", runTranscribe);
+
+      $("playMidiBtn").addEventListener("click", () => {
+        if (player.playing) {
+          player.stop();
+          $("playMidiBtn").textContent = "Play transcribed MIDI";
+          if (lastRoll) drawRichPianoRoll($("roll"), lastRoll, lastNotes, { threshold: getThresholds().noteThresh });
+          return;
+        }
+        if (!lastNotes.length) return;
+        $("playMidiBtn").textContent = "Stop MIDI playback";
+        player.play(lastNotes, {
+          timbre: "piano",
+          onTime: (sec) => {
+            if (lastRoll) {
+              drawRichPianoRoll($("roll"), lastRoll, lastNotes, {
+                threshold: getThresholds().noteThresh,
+                playheadSec: sec,
+              });
+            }
+          },
+          onEnd: () => {
+            $("playMidiBtn").textContent = "Play transcribed MIDI";
+          },
+        });
+      });
+
+      // Initialize default procedural preset immediately (ready for playback even before model loads)
+      selectPreset(document.querySelector("#presets .bp-chip"));
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "spotify/basic-pitch",
+          runtime: "onnxruntime-web",
+          dtype: "fp32",
+          sizeMB: 0.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => {
+          engine = new TranscribeEngine();
+          return engine.load(onProgress).then(() => engine);
+        },
+        dispose: (inst) => {
+          inst.dispose();
+          engine = null;
+        },
+        onDispose: () => {
+          ready = false;
+          $("transcribeBtn").disabled = true;
+          setStatus("Model released from memory. Reload to transcribe again.");
+        },
+        onReady: async () => {
+          ready = true;
+          $("transcribeBtn").disabled = !currentPcm;
+          await runTranscribe();
+        },
+        onError: (err) => {
+          setStatus(`Model load failed: ${err?.message || err}`, "err");
+        },
+      });
+    </script>
+  </body>
+</html>
