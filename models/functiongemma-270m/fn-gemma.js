@@ -647,7 +647,7 @@ p code, li code, td code { overflow-wrap: anywhere; word-break: break-word; }
 .controls { display: flex; flex-wrap: wrap; gap: .85rem 1.3rem; align-items: center; margin: .5rem 0; }
 .controls label { display: flex; flex-direction: column; gap: .2rem; font-size: .8rem; color: var(--muted); }
 .controls label b { color: var(--color); font-family: var(--font-mono); }
-.controls input[type="range"] { inline-size: 9.5rem; max-inline-size: 100%; accent-color: var(--accent); min-block-size: 32px; }
+.controls input[type="range"] { inline-size: 9.5rem; max-inline-size: 100%; accent-color: var(--accent); min-block-size: 44px; }
 .controls input[type="checkbox"] { inline-size: 1.15rem; block-size: 1.15rem; accent-color: var(--accent); }
 
 .call-list { display: flex; flex-direction: column; gap: .65rem; }
@@ -683,12 +683,12 @@ p code, li code, td code { overflow-wrap: anywhere; word-break: break-word; }
 }
 .tok-ctrl {
   display: inline; padding: .05rem .28rem; border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
   color: var(--accent); font-weight: 600;
 }
 .tok-esc {
   display: inline; padding: .05rem .22rem; border-radius: 4px;
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-raised));
   color: var(--warn); font-weight: 600;
 }
 

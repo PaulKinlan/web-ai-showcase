@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-27T10:12:55.183Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-27T10:28:35.922Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **330** · scanned: **330** · unique HF repos health-checked: **346**
-  (327 cited · 312 weight-serving · 40 config/tokenizer-only)
+- Built routes: **331** · scanned: **331** · unique HF repos health-checked: **348**
+  (328 cited · 313 weight-serving · 40 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.2.0` on 7 route(s), `4.3.1` on 1 route(s), `4.3.0` on 1 route(s)
-- Checkpoint/pin findings: **7**
+- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Checkpoint/pin findings: **6**
 
 ### Recorded vocabulary equivalences (34 routes)
 
@@ -29,18 +29,16 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 
 ## Findings by kind
 
-- gatedInformational: 5
-- upstreamMoved: 2
+- gatedInformational: 6
 
 ## Findings
 
 - `google/embeddinggemma-300m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
+- `google/functiongemma-270m-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/gemma-2-2b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/gemma-3-1b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-1B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-3B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
-- `onnx-community/Qwen3-0.6B-ONNX` — {"upstreamMoved":{"from":"1e0a4a196e","to":"79346d370d","fromDate":"2026-10-07T16:18:17.000Z","toDate":"2026-11-11T21:55:30.000Z"}}
-- `onnx-community/granite-3.0-2b-instruct` — {"upstreamMoved":{"from":"39154f076d","to":"866e8f6898","fromDate":"2026-10-07T16:37:49.000Z","toDate":"2026-10-23T09:52:22.000Z"}}
 
 ## Catalogue dtype vs worker dtype (8)
 
@@ -389,3 +387,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mms-tts-romanian` (transformers.js, q8): `Xenova/mms-tts-ron`
 - `codegen-350m-multi` (transformers.js, q8): `Xenova/codegen-350M-multi`
 - `mms-tts-bengali` (transformers.js, fp32): `naklitechie/mms-tts-bn-ONNX`
+- `functiongemma-270m` (transformers.js, fp16): no explicit model id in source

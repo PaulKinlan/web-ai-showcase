@@ -1302,4 +1302,9 @@ export const STUDIO_CSS = `
   .button {
     min-block-size: 44px;
   }
+  @media (prefers-reduced-motion: reduce) {
+    .bp-chord-card {
+      transition: none;
+    }
+  }
 `;
