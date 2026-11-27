@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Basics: Table Structure Anatomy · Table Transformer Structure v1.1-all · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore every structural class detected by Table Transformer Structure Recognition v1.1-all: color-coded rows, columns, column headers, projected row headers, and spanning cells with live score threshold and class filters."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⊞</text></svg>" />
+  </head>
+  <body>
+    <p class="crumbs">
+      <a href="/web-ai-showcase/">← All models</a> /
+      <a href="../">Table Transformer Structure v1.1-all</a> / Basics
+    </p>
+
+    <header>
+      <p class="eyebrow">basics · object-detection · 6 structural classes · WASM · 30.3 MB</p>
+      <h1>Table Structure Anatomy</h1>
+      <p class="lede">
+        What does Table Transformer actually see inside a table? Upload or pick a table image, then isolate each
+        of the <strong>6 structural classes</strong> — table boundary, rows, columns, column headers, projected
+        row headers, and spanning cells — and drag the threshold slider to see how confident each prediction is.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="lab-h">
+      <h3 id="lab-h">Anatomy overlay lab</h3>
+      <div id="model-loader"></div>
+
+      <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Upload or drop a table image">
+        <span>Drop any table image here, or click to upload</span>
+        <input type="file" id="file" accept="image/*" hidden />
+      </div>
+
+      <div class="sample-strip" id="samples" role="group" aria-label="Sample tables"></div>
+
+      <div class="tts-row" style="margin-block:0.5rem">
+        <button id="run" type="button" class="pill-btn" disabled>Analyse anatomy</button>
+        <button id="soloAll" type="button" class="secondary pill-btn">All layers</button>
+        <button id="soloRows" type="button" class="secondary pill-btn">Rows only</button>
+        <button id="soloCols" type="button" class="secondary pill-btn">Columns only</button>
+        <button id="soloHeaders" type="button" class="secondary pill-btn">Headers &amp; spans</button>
+      </div>
+
+      <div class="slider-row">
+        <label for="thresh">Score threshold</label>
+        <input type="range" id="thresh" min="0.25" max="0.99" step="0.01" value="0.50" />
+        <output id="threshOut" for="thresh">0.50</output>
+      </div>
+
+      <div class="toggle-row" id="layerToggles" role="group" aria-label="Per-label visibility checkboxes"></div>
+
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+
+      <div class="canvas-wrap">
+        <canvas
+          id="stage"
+          class="stage-canvas"
+          aria-label="Table image with color-coded structural class bounding boxes"
+        ></canvas>
+      </div>
+
+      <div class="readout" id="readout" hidden>
+        <span>backend <b id="rBackend">–</b></span>
+        <span>latency <b id="rMs">–</b></span>
+        <span>visible boxes <b id="rVis">–</b></span>
+        <span>rows × cols <b id="rDim">–</b></span>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="breakdown-h">
+      <h3 id="breakdown-h">Class-by-class anatomy breakdown</h3>
+      <p class="muted">
+        Each row below summarises what the model predicted for that structural class above your current score
+        threshold, including mean and peak confidence.
+      </p>
+      <div class="inside-scroll">
+        <table class="inside-table">
+          <thead>
+            <tr>
+              <th>Class</th>
+              <th>Role in table geometry</th>
+              <th>Count</th>
+              <th>Mean score</th>
+              <th>Max score</th>
+            </tr>
+          </thead>
+          <tbody id="anatomyBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="next-h">
+      <h2 id="next-h">Next on the ladder</h2>
+      <div class="model-grid">
+        <a class="model-card" href="../practical/">
+          <h3>Practical · Invoice Grid Extractor →</h3>
+          <p class="muted">Turn these row and column bands into exact cell crops, JSON coordinates, and HTML skeletons.</p>
+        </a>
+        <a class="model-card" href="../wild/">
+          <h3>Wild · Whiteboard Blueprint Maker →</h3>
+          <p class="muted">Sketch a grid by hand and watch Table Transformer parse it into an editable HTML table.</p>
+        </a>
+      </div>
+    </section>
+
+    <footer class="byline">
+      <a href="../">← Back to Table Transformer Structure v1.1-all</a> ·
+      <a href="/web-ai-showcase/">All models</a>
+    </footer>
+
+    <script type="module">
+      import {
+        SAMPLE_TABLES,
+        STRUCT_CSS,
+        STRUCT_LABELS,
+        STRUCT_META,
+        STRUCT_MODEL_ID,
+        StructureClient,
+        decodeImage,
+        drawStructureOverlay,
+        escapeHTML,
+        fileToDataURL,
+        filterParts,
+        reconstructGrid,
+      } from "../struct.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = STRUCT_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const client = new StructureClient();
+
+      let currentURL = null;
+      let currentImg = null;
+      let rawParts = [];
+      let lastMs = 0;
+      let lastDevice = "wasm";
+      const enabledLabels = new Set(STRUCT_LABELS);
+      const checkboxes = new Map();
+
+      function setStatus(text, cls = "") {
+        const el = $("status");
+        el.textContent = text;
+        el.className = "status" + (cls ? " " + cls : "");
+      }
+
+      // Samples
+      const sampleButtons = new Map();
+      for (const s of SAMPLE_TABLES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sample-btn";
+        btn.dataset.sample = s.id;
+        btn.setAttribute("aria-pressed", "false");
+        btn.innerHTML = `<strong>${escapeHTML(s.label)}</strong><span>${escapeHTML(s.blurb)}</span>`;
+        btn.addEventListener("click", () => selectSample(s));
+        $("samples").append(btn);
+        sampleButtons.set(s.id, btn);
+      }
+
+      // Per-label toggles
+      for (const label of STRUCT_LABELS) {
+        const meta = STRUCT_META[label];
+        const wrap = document.createElement("label");
+        wrap.className = "layer-toggle";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = true;
+        cb.addEventListener("change", () => {
+          if (cb.checked) enabledLabels.add(label);
+          else enabledLabels.delete(label);
+          render();
+        });
+        checkboxes.set(label, cb);
+
+        const sw = document.createElement("span");
+        sw.className = "layer-swatch";
+        sw.style.background = meta.color;
+        sw.setAttribute("aria-hidden", "true");
+
+        const name = document.createElement("span");
+        name.textContent = meta.short;
+
+        const cnt = document.createElement("span");
+        cnt.className = "muted";
+        cnt.dataset.countFor = label;
+        cnt.textContent = "(0)";
+
+        wrap.append(cb, sw, name, cnt);
+        $("layerToggles").append(wrap);
+      }
+
+      function applyLayerPreset(list) {
+        enabledLabels.clear();
+        for (const l of list) enabledLabels.add(l);
+        for (const [label, cb] of checkboxes) cb.checked = enabledLabels.has(label);
+        render();
+      }
+
+      $("soloAll").addEventListener("click", () => applyLayerPreset(STRUCT_LABELS));
+      $("soloRows").addEventListener("click", () => applyLayerPreset(["table row"]));
+      $("soloCols").addEventListener("click", () => applyLayerPreset(["table column"]));
+      $("soloHeaders").addEventListener("click", () =>
+        applyLayerPreset(["table column header", "table projected row header", "table spanning cell"])
+      );
+
+      async function loadTable(url, name) {
+        currentURL = url;
+        currentImg = await decodeImage(url);
+        rawParts = [];
+        $("readout").hidden = true;
+        const c = $("stage");
+        c.width = currentImg.naturalWidth;
+        c.height = currentImg.naturalHeight;
+        c.getContext("2d").drawImage(currentImg, 0, 0);
+        renderAnatomyTable([]);
+        setStatus(`Loaded ${name} (${currentImg.naturalWidth}×${currentImg.naturalHeight} px).`);
+      }
+
+      async function selectSample(sample) {
+        for (const [id, btn] of sampleButtons) {
+          btn.setAttribute("aria-pressed", id === sample.id ? "true" : "false");
+        }
+        await loadTable(sample.render(), sample.label);
+        if (client.ready) await runInference();
+      }
+
+      function renderAnatomyTable(aboveThresh) {
+        const rowsHtml = STRUCT_LABELS.map((label) => {
+          const meta = STRUCT_META[label];
+          const hits = aboveThresh.filter((p) => p.label === label);
+          const mean = hits.length
+            ? `${((hits.reduce((a, b) => a + b.score, 0) / hits.length) * 100).toFixed(1)}%`
+            : "—";
+          const max = hits.length
+            ? `${(Math.max(...hits.map((h) => h.score)) * 100).toFixed(1)}%`
+            : "—";
+          const cntEl = $("layerToggles").querySelector(`[data-count-for="${label}"]`);
+          if (cntEl) cntEl.textContent = `(${hits.length})`;
+          return `<tr>
+            <td><span class="layer-swatch" style="background:${meta.color};margin-inline-end:0.4rem" aria-hidden="true"></span><code>${escapeHTML(label)}</code></td>
+            <td>${escapeHTML(meta.desc)}</td>
+            <td><b>${hits.length}</b></td>
+            <td>${mean}</td>
+            <td>${max}</td>
+          </tr>`;
+        }).join("");
+        $("anatomyBody").innerHTML = rowsHtml;
+      }
+
+      function render() {
+        if (!currentImg) return;
+        const thresh = Number($("thresh").value);
+        $("threshOut").textContent = thresh.toFixed(2);
+
+        const above = filterParts(rawParts, thresh);
+        const visible = filterParts(rawParts, thresh, enabledLabels);
+        renderAnatomyTable(above);
+
+        drawStructureOverlay($("stage"), currentImg, visible, { enabledLabels });
+
+        if (!rawParts.length) return;
+        const grid = reconstructGrid(above);
+        $("readout").hidden = false;
+        $("rBackend").textContent = lastDevice;
+        $("rMs").textContent = `${lastMs} ms`;
+        $("rVis").textContent = `${visible.length} / ${above.length}`;
+        $("rDim").textContent = `${grid.rows.length} × ${grid.cols.length}`;
+      }
+
+      async function runInference() {
+        if (!currentURL || !client.ready) return;
+        $("run").disabled = true;
+        setStatus("Running structure recognition in Web Worker…");
+        try {
+          const res = await client.recognize(currentURL, 0.25);
+          rawParts = res.parts || [];
+          lastMs = res.ms;
+          lastDevice = res.device || "wasm";
+          render();
+          const above = filterParts(rawParts, Number($("thresh").value));
+          setStatus(`Found ${above.length} structural boxes above threshold in ${lastMs} ms (${lastDevice}).`, "ok");
+        } catch (err) {
+          setStatus(`Anatomy pass failed: ${err?.message || err}`, "err");
+        } finally {
+          $("run").disabled = !client.ready;
+        }
+      }
+
+      const drop = $("drop");
+      const fileInput = $("file");
+      drop.addEventListener("click", () => fileInput.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+      });
+      drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("drag"); });
+      drop.addEventListener("dragleave", () => drop.classList.remove("drag"));
+      drop.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        drop.classList.remove("drag");
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        for (const btn of sampleButtons.values()) btn.setAttribute("aria-pressed", "false");
+        try {
+          await loadTable(await fileToDataURL(f), f.name);
+          if (client.ready) await runInference();
+        } catch (err) {
+          setStatus(`Image load error: ${err?.message || err}`, "err");
+        }
+      });
+      fileInput.addEventListener("change", async () => {
+        const f = fileInput.files?.[0];
+        if (!f) return;
+        for (const btn of sampleButtons.values()) btn.setAttribute("aria-pressed", "false");
+        try {
+          await loadTable(await fileToDataURL(f), f.name);
+          if (client.ready) await runInference();
+        } catch (err) {
+          setStatus(`Image load error: ${err?.message || err}`, "err");
+        }
+      });
+
+      $("run").addEventListener("click", runInference);
+      $("thresh").addEventListener("input", render);
+
+      selectSample(SAMPLE_TABLES[2]); // Start on Lab Schedule to highlight headers & spans!
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: STRUCT_MODEL_ID,
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 30.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => client.load(onProgress),
+        onReady: () => {
+          $("run").disabled = false;
+          runInference();
+        },
+        dispose: () => client.dispose(),
+        onDispose: () => {
+          $("run").disabled = true;
+          setStatus("Model released from memory.");
+        },
+        onError: (err) => setStatus(`Model load failed: ${err?.message || err}`, "err"),
+      });
+    </script>
+  </body>
+</html>
