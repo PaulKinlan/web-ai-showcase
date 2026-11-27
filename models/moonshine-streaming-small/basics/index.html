@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>80-Sample Frame Alignment &amp; Streaming Window Lab — Moonshine Streaming Small Basics · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Basics rung for Moonshine Streaming Small: inspect exact % 80 frame padding required by the ONNX encoder reshape, benchmark 1.5s / 3s / 6s streaming windows on CPU WASM, and view the worker code."
+    />
+    <link rel="canonical" href="https://webai.show/models/moonshine-streaming-small/basics/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📐</text></svg>"
+    />
+    <style>
+      .ms-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem 0.85rem;
+        align-items: center;
+        margin: 0.65rem 0;
+      }
+      .ms-bar button,
+      .ms-bar select,
+      .ms-bar input {
+        min-block-size: 44px;
+      }
+      .ms-bar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+      .ms-bar select {
+        font: inherit;
+        font-size: 0.88rem;
+        padding: 0.35rem 0.65rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--color);
+      }
+      .ms-align-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+        gap: 0.55rem;
+        margin: 0.75rem 0;
+      }
+      .ms-stat {
+        padding: 0.55rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+        min-inline-size: 0;
+      }
+      .ms-stat span {
+        display: block;
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .ms-stat strong {
+        font-family: var(--font-mono);
+        font-size: 0.92rem;
+        overflow-wrap: anywhere;
+      }
+      .ms-stat strong.ok {
+        color: var(--good);
+      }
+      .ms-stat strong.warn {
+        color: var(--warn);
+      }
+      .ms-table-wrap {
+        overflow-x: auto;
+        max-inline-size: 100%;
+      }
+      .ms-table {
+        inline-size: 100%;
+        border-collapse: collapse;
+        font-size: 0.85rem;
+      }
+      .ms-table th,
+      .ms-table td {
+        text-align: left;
+        padding: 0.5rem 0.65rem;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+      .ms-table td.mono {
+        font-family: var(--font-mono);
+        white-space: nowrap;
+      }
+      .ms-window-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+        gap: 0.8rem;
+        margin-top: 0.85rem;
+      }
+      .ms-card {
+        padding: 0.85rem;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        box-shadow: var(--shadow-sm);
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+      }
+      .ms-card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.45rem;
+      }
+      .ms-card-meta {
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+      }
+      .ms-card-text {
+        margin: 0;
+        font-size: 0.92rem;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+      }
+      .ms-note {
+        font-size: 0.82rem;
+        color: var(--muted);
+        margin: 0.35rem 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">Moonshine Streaming Small</a>
+      <span aria-hidden="true">·</span>
+      <span>Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Moonshine Streaming Small use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · 80-sample alignment &amp; chunk benchmark · WASM q8 · ~169.5 MB</p>
+      <h1>80-Sample Frame Alignment &amp; Streaming Window Lab</h1>
+      <p class="lede">
+        Moonshine Streaming Small's ONNX encoder reshapes 16 kHz audio into 5 ms frames of
+        <strong>80 samples</strong>. Any clip whose length is not divisible by 80 triggers an ONNX Runtime
+        <code>ReshapeHelper</code> failure unless zero-padded with <code>padToFrameMultiple(pcm, 80)</code>.
+        Inspect exact sample padding below and benchmark <strong>1.5s, 3s, and 6s</strong> streaming windows live.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h">1 · Model</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="align-h">
+        <h2 id="align-h">2 · Inspect 80-sample alignment &amp; benchmark streaming windows</h2>
+        <div class="ms-bar">
+          <label>
+            Clip
+            <select id="clipSelect" aria-label="Audio clip for benchmark">
+              <option value="/web-ai-showcase/models/moonshine-asr/jfk.wav" selected>JFK inaugural (11s)</option>
+              <option value="/web-ai-showcase/models/moonshine-asr/ted.wav">Talk excerpt (12s)</option>
+              <option value="/web-ai-showcase/models/silero-vad/speech.wav">Speech with pauses (11s)</option>
+            </select>
+          </label>
+          <label>
+            Simulated trim offset
+            <select id="offsetSelect" aria-label="Intentional unaligned sample trim">
+              <option value="0">0 samples (exact clip)</option>
+              <option value="37" selected>-37 samples (forces +37 pad to % 80)</option>
+              <option value="53">-53 samples (forces +53 pad to % 80)</option>
+            </select>
+          </label>
+          <button id="benchBtn" type="button" disabled>Run 1.5s / 3s / 6s window benchmark</button>
+        </div>
+        <p class="ms-note">
+          JFK inaugural / speech clip: John F. Kennedy (20 January 1961), public domain U.S. government work ·
+          <a href="https://github.com/PaulKinlan/web-ai-showcase/blob/ab33435d6c4a50ca5d02184e8445b61998eb88fc/audio-provenance/ledger.json#L98-L133" target="_blank" rel="noopener">audio provenance record</a>.
+        </p>
+
+        <div class="ms-align-grid" aria-label="80-sample alignment diagnostics">
+          <div class="ms-stat"><span>Raw samples</span><strong id="aRaw">—</strong></div>
+          <div class="ms-stat"><span>Raw % 80</span><strong id="aRem">—</strong></div>
+          <div class="ms-stat"><span>Trailing zero pad</span><strong id="aPad">—</strong></div>
+          <div class="ms-stat"><span>Padded samples</span><strong id="aOut">—</strong></div>
+          <div class="ms-stat"><span>Encoder check</span><strong id="aCheck">—</strong></div>
+        </div>
+
+        <p class="status" id="status" role="status" aria-live="polite">
+          Preparing Moonshine Streaming Small (~169.5 MB)…
+        </p>
+
+        <div class="ms-window-cards" id="windowCards"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="tbl-h">
+        <h2 id="tbl-h">3 · Per-Chunk Latency &amp; RTF Table</h2>
+        <div class="ms-table-wrap">
+          <table class="ms-table">
+            <thead>
+              <tr>
+                <th scope="col">Window</th>
+                <th scope="col">Chunk #</th>
+                <th scope="col">Range</th>
+                <th scope="col">Raw → Padded (% 80)</th>
+                <th scope="col">Latency</th>
+                <th scope="col">RTF</th>
+                <th scope="col">Chunk Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="tblBody">
+              <tr>
+                <td colspan="7" class="muted">Run the 1.5s / 3s / 6s benchmark above to populate per-chunk timings.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">4 · Inspect the 80-sample padding &amp; worker code</h2>
+        <details
+          class="show-code"
+          data-src="/web-ai-showcase/models/moonshine-streaming-small/worker.js"
+          data-lines="57-124"
+          data-label="worker.js — padToFrameMultiple(pcm, 80) + pipeline() inference"
+        >
+          <summary><span class="sc-badge">&lt;/&gt;</span> Show transcribe() worker code (worker.js)</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="/web-ai-showcase/models/moonshine-streaming-small/streaming-core.mjs"
+          data-lines="36-115"
+          data-label="streaming-core.mjs — padToFrameMultiple &amp; sliceStreamingChunks"
+        >
+          <summary><span class="sc-badge">&lt;/&gt;</span> Show frame alignment helper (streaming-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      Model: <a href="https://huggingface.co/UsefulSensors/moonshine-streaming-small" target="_blank" rel="noopener">UsefulSensors/moonshine-streaming-small</a> (MIT).
+      Source on <a href="https://github.com/PaulKinlan/web-ai-showcase/tree/main/models/moonshine-streaming-small/basics" target="_blank" rel="noopener">GitHub</a>.
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import { hydrateShowCode } from "/web-ai-showcase/lib/show-code.js";
+      import {
+        computeRtf,
+        FRAME_ALIGNMENT,
+        inspectFrameAlignment,
+        mergeStreamingTranscript,
+        MODEL_REPO,
+        MODEL_SIZE_MB,
+        SAMPLE_RATE,
+        sliceStreamingChunks,
+      } from "../streaming-core.mjs";
+      import { escapeHTML, MoonshineStreamingEngine, urlToMono16k } from "../streaming.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MoonshineStreamingEngine();
+      let modelReady = false;
+      let busy = false;
+      let rawClipPcm = null;
+
+      function setStatus(msg, isErr = false) {
+        const el = $("status");
+        el.textContent = msg;
+        el.className = isErr ? "status err" : "status";
+      }
+
+      function activePcm() {
+        if (!rawClipPcm) return null;
+        const trim = Number($("offsetSelect").value) || 0;
+        const len = Math.max(FRAME_ALIGNMENT, rawClipPcm.length - trim);
+        return rawClipPcm.subarray(0, len);
+      }
+
+      function renderAlignment() {
+        const pcm = activePcm();
+        if (!pcm) return;
+        const info = inspectFrameAlignment(pcm.length, FRAME_ALIGNMENT, SAMPLE_RATE);
+        $("aRaw").textContent = `${info.originalSamples.toLocaleString()}`;
+        $("aRem").textContent = `${info.remainder} / ${FRAME_ALIGNMENT}`;
+        $("aRem").className = info.wasAligned ? "ok" : "warn";
+        $("aPad").textContent = `+${info.padSamples} (${info.padMs} ms)`;
+        $("aOut").textContent = `${info.alignedSamples.toLocaleString()}`;
+        $("aCheck").textContent = info.alignedSamples % FRAME_ALIGNMENT === 0 ? "PASS (% 80 === 0)" : "UNALIGNED";
+        $("aCheck").className = info.alignedSamples % FRAME_ALIGNMENT === 0 ? "ok" : "warn";
+      }
+
+      function syncButtons() {
+        $("benchBtn").disabled = !(modelReady && rawClipPcm && !busy);
+      }
+
+      async function loadSelectedClip() {
+        try {
+          const url = $("clipSelect").value;
+          const { pcm } = await urlToMono16k(url);
+          rawClipPcm = pcm;
+          renderAlignment();
+          syncButtons();
+        } catch (err) {
+          setStatus(`Failed to decode sample clip: ${err.message}`, true);
+        }
+      }
+
+      $("clipSelect").addEventListener("change", loadSelectedClip);
+      $("offsetSelect").addEventListener("change", renderAlignment);
+
+      async function runBenchmark() {
+        const pcm = activePcm();
+        if (!modelReady || !pcm || busy) return;
+        busy = true;
+        syncButtons();
+        $("windowCards").innerHTML = "";
+        $("tblBody").innerHTML = "";
+
+        const windows = [1.5, 3, 6];
+        try {
+          for (const winSec of windows) {
+            const chunks = sliceStreamingChunks(pcm, winSec, winSec, SAMPLE_RATE);
+            const texts = [];
+            let totalMs = 0;
+            let totalPad = 0;
+
+            for (const ch of chunks) {
+              setStatus(
+                `Benchmarking ${winSec}s window · chunk ${ch.index + 1}/${chunks.length} (${ch.startSec.toFixed(1)}–${ch.endSec.toFixed(1)}s)…`,
+              );
+              // Pass unpadded raw slice so worker's padToFrameMultiple(pcm, 80) is exercised live!
+              const rawSlice = pcm.subarray(ch.startSample, ch.endSample);
+              const res = await engine.transcribe(rawSlice, { audioDur: ch.durSec });
+              totalMs += res.ms;
+              totalPad += res.padSamples;
+              texts.push(res.text);
+
+              const tr = document.createElement("tr");
+              tr.innerHTML =
+                `<td class="mono">${winSec}s</td>` +
+                `<td class="mono">${ch.index + 1}/${chunks.length}</td>` +
+                `<td class="mono">${ch.startSec.toFixed(1)}–${ch.endSec.toFixed(1)}s</td>` +
+                `<td class="mono">${res.originalSamples.toLocaleString()} → ${res.paddedSamples.toLocaleString()} (+${res.padSamples})</td>` +
+                `<td class="mono">${res.ms} ms</td>` +
+                `<td class="mono">${res.rtf.toFixed(3)}×</td>` +
+                `<td>${escapeHTML(res.text || "(silence)")}</td>`;
+              $("tblBody").appendChild(tr);
+            }
+
+            const clipSec = pcm.length / SAMPLE_RATE;
+            const totalRtf = computeRtf(totalMs, clipSec);
+            const avgMs = Math.round(totalMs / Math.max(1, chunks.length));
+            const merged = mergeStreamingTranscript(texts);
+
+            const card = document.createElement("article");
+            card.className = "ms-card";
+            card.innerHTML =
+              `<div class="ms-card-head"><strong>${winSec}s chunks (${chunks.length}×)</strong>` +
+              `<span class="ms-card-meta">${totalMs} ms total · ${totalRtf.toFixed(3)}× RTF</span></div>` +
+              `<div class="ms-card-meta">avg ${avgMs} ms/chunk · +${totalPad} pad samples</div>` +
+              `<p class="ms-card-text">${escapeHTML(merged || "(no speech)")}</p>`;
+            $("windowCards").appendChild(card);
+          }
+          setStatus(`Completed 1.5s / 3s / 6s streaming window benchmark on ${engine.device} q8.`);
+        } catch (err) {
+          setStatus(`Benchmark failed: ${err.message}`, true);
+        } finally {
+          busy = false;
+          syncButtons();
+        }
+      }
+
+      $("benchBtn").addEventListener("click", runBenchmark);
+
+      loadSelectedClip();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: MODEL_REPO,
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress).then(() => engine),
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          setStatus("Ready — click Run 1.5s / 3s / 6s window benchmark to measure live streaming chunks.");
+        },
+        dispose: () => engine.dispose(),
+        onDispose: () => {
+          modelReady = false;
+          syncButtons();
+        },
+      });
+
+      window.addEventListener("pagehide", () => engine.dispose());
+    </script>
+  </body>
+</html>
