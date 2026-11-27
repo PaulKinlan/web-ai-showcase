@@ -84,11 +84,12 @@ function modelMeta(models, modelId, entryUrl = null) {
 }
 
 export function buildStorageInventory(
-  { records = [], cacheEntries = [], partials = [], models = [] },
+  { records = [], cacheEntries = [], opfsEntries = [], partials = [], models = [] },
 ) {
+  const allEntries = [...cacheEntries, ...opfsEntries];
   const runtimeEntries = [];
   const modelCacheEntries = [];
-  for (const entry of cacheEntries) {
+  for (const entry of allEntries) {
     if (isRuntimeCache(entry.cacheName)) {
       runtimeEntries.push(entry);
     } else if (!isAppShellCache(entry.cacheName)) {
@@ -158,9 +159,14 @@ export function buildStorageInventory(
       validatedAt: group.records.map((record) =>
         record.validatedAt
       ).filter(Boolean).sort().at(-1) || null,
-      lastUsedAt: group.records.map((record) =>
-        record.lastUsedAt || record.validatedAt
-      ).filter(Boolean).sort().at(-1) || null,
+      lastUsedAt: [
+        ...group.records.map((record) => record.lastUsedAt || record.validatedAt),
+        ...unique.map((entry) => entry.lastUsedAt || entry.storedAt),
+      ].filter(Boolean).map((v) => (typeof v === "number" ? new Date(v).toISOString() : String(v)))
+        .sort().at(-1) || null,
+      stores: [
+        ...new Set(unique.map((entry) => entry.store || "cache-storage")),
+      ],
     };
   }).filter((group) => group.fileCount > 0 || group.records.length > 0)
     .sort((a, b) => b.knownBytes - a.knownBytes || a.title.localeCompare(b.title));
@@ -172,5 +178,66 @@ export function buildStorageInventory(
     claimedUrls: [...claimedUrls],
     totalKnownBytes: downloaded.reduce((sum, group) => sum + group.knownBytes, 0) +
       partials.reduce((sum, partial) => sum + (partial.receivedBytes || 0), 0),
+  };
+}
+
+function timestampMs(value) {
+  if (!value) return 0;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Sort downloaded model groups by size, LRU recency, or title without mutating the input array. */
+export function sortDownloadedModels(downloaded = [], sortBy = "size-desc") {
+  const list = downloaded.slice();
+  if (sortBy === "lru-asc") {
+    return list.sort((a, b) =>
+      timestampMs(a.lastUsedAt) - timestampMs(b.lastUsedAt) ||
+      b.knownBytes - a.knownBytes ||
+      a.title.localeCompare(b.title)
+    );
+  }
+  if (sortBy === "recent-desc") {
+    return list.sort((a, b) =>
+      timestampMs(b.lastUsedAt) - timestampMs(a.lastUsedAt) ||
+      b.knownBytes - a.knownBytes ||
+      a.title.localeCompare(b.title)
+    );
+  }
+  if (sortBy === "name-asc") {
+    return list.sort((a, b) => a.title.localeCompare(b.title));
+  }
+  return list.sort((a, b) => b.knownBytes - a.knownBytes || a.title.localeCompare(b.title));
+}
+
+/**
+ * Plan least-recently-used eviction to bring known model storage at or below `maxBytes`.
+ * Never mutates the input; models with unknown timestamps are evicted earliest (tie-broken by size).
+ */
+export function planLruEviction(downloaded = [], { maxBytes = 0 } = {}) {
+  const budget = Math.max(0, Number(maxBytes) || 0);
+  const currentBytes = downloaded.reduce((sum, g) => sum + (Number(g.knownBytes) || 0), 0);
+  if (currentBytes <= budget) {
+    return { evict: [], keep: downloaded.slice(), currentBytes, reclaimBytes: 0, remainingBytes: currentBytes };
+  }
+  const ordered = sortDownloadedModels(downloaded, "lru-asc");
+  const evict = [];
+  const keep = [];
+  let remaining = currentBytes;
+  for (const group of ordered) {
+    if (remaining > budget && (Number(group.knownBytes) || 0) > 0) {
+      evict.push(group);
+      remaining -= Number(group.knownBytes) || 0;
+    } else {
+      keep.push(group);
+    }
+  }
+  return {
+    evict,
+    keep,
+    currentBytes,
+    reclaimBytes: currentBytes - remaining,
+    remainingBytes: remaining,
   };
 }

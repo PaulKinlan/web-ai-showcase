@@ -6,6 +6,8 @@ import {
   inferHuggingFaceModelId,
   inferModelId,
   matchesModelId,
+  planLruEviction,
+  sortDownloadedModels,
 } from "../storage/storage-core.mjs";
 
 test("formats sizes without pretending unknown values are zero", () => {
@@ -98,4 +100,46 @@ test("filters webai-runtime-* and webai-shell-* out of model inventory and recog
   assert.equal(inventory.runtimeKnownBytes, 21_000_000);
   assert.equal(inventory.totalKnownBytes, 4_950_000);
   assert.equal(inventory.claimedUrls.includes(runtimeUrl), false);
+});
+
+test("merges OPFS entries, sorts by LRU/recency/name, and plans least-recently-used budget eviction", () => {
+  const u1 = "https://huggingface.co/acme/old-heavy/resolve/main/model.onnx";
+  const u2 = "https://huggingface.co/acme/mid-opfs/resolve/main/model.onnx";
+  const u3 = "https://huggingface.co/acme/fresh/resolve/main/model.onnx";
+
+  const inv = buildStorageInventory({
+    records: [
+      { key: "k1", modelId: "acme/old-heavy", files: [u1], lastUsedAt: "2026-11-01T10:00:00Z" },
+      { key: "k2", modelId: "acme/mid-opfs", files: [u2], lastUsedAt: "2026-11-15T10:00:00Z" },
+      { key: "k3", modelId: "acme/fresh", files: [u3], lastUsedAt: "2026-11-26T10:00:00Z" },
+    ],
+    cacheEntries: [
+      { cacheName: "transformers-cache", url: u1, bytes: 600_000_000 },
+      { cacheName: "transformers-cache", url: u3, bytes: 300_000_000 },
+    ],
+    opfsEntries: [
+      { cacheName: "opfs:webai-models-v1", store: "opfs", url: u2, bytes: 400_000_000, lastUsedAt: Date.parse("2026-11-15T10:00:00Z") },
+    ],
+    models: [
+      { hfId: "acme/old-heavy", title: "Old Heavy", slug: "old-heavy" },
+      { hfId: "acme/mid-opfs", title: "Mid OPFS", slug: "mid-opfs" },
+      { hfId: "acme/fresh", title: "Fresh", slug: "fresh" },
+    ],
+  });
+
+  assert.equal(inv.downloaded.length, 3);
+  const opfsModel = inv.downloaded.find((g) => g.modelId === "acme/mid-opfs");
+  assert.deepEqual(opfsModel.stores, ["opfs"]);
+
+  const lru = sortDownloadedModels(inv.downloaded, "lru-asc");
+  assert.deepEqual(lru.map((g) => g.slug), ["old-heavy", "mid-opfs", "fresh"]);
+
+  const recent = sortDownloadedModels(inv.downloaded, "recent-desc");
+  assert.deepEqual(recent.map((g) => g.slug), ["fresh", "mid-opfs", "old-heavy"]);
+
+  // Total 1.3 GB, budget 800 MB -> evicts oldest (600 MB), leaving 700 MB <= 800 MB!
+  const plan = planLruEviction(inv.downloaded, { maxBytes: 800_000_000 });
+  assert.deepEqual(plan.evict.map((g) => g.slug), ["old-heavy"]);
+  assert.equal(plan.reclaimBytes, 600_000_000);
+  assert.equal(plan.remainingBytes, 700_000_000);
 });

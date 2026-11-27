@@ -6,7 +6,15 @@ import {
   storageEstimate,
 } from "../lib/model-cache.js";
 import { clearPartial, listResumeStates } from "../lib/model-download.js";
-import { buildStorageInventory, formatBytes, inferHuggingFaceModelId } from "./storage-core.mjs";
+import { deleteOpfsEntries, listOpfsEntries } from "../lib/model-store.mjs";
+import {
+  buildStorageInventory,
+  formatBytes,
+  inferHuggingFaceModelId,
+  isRuntimeCache,
+  planLruEviction,
+  sortDownloadedModels,
+} from "./storage-core.mjs";
 
 const els = {
   status: document.querySelector("#status"),
@@ -15,9 +23,19 @@ const els = {
   partials: document.querySelector("#partials"),
   modelCount: document.querySelector("#model-count"),
   knownSize: document.querySelector("#known-size"),
+  runtimeSize: document.querySelector("#runtime-size"),
   originUsage: document.querySelector("#origin-usage"),
   quotaCopy: document.querySelector("#quota-copy"),
   quotaMeter: document.querySelector("#quota-meter"),
+  persistStatus: document.querySelector("#persist-status"),
+  requestPersist: document.querySelector("#request-persist"),
+  lruBudget: document.querySelector("#lru-budget"),
+  trimLru: document.querySelector("#trim-lru"),
+  lruHint: document.querySelector("#lru-hint"),
+  runtimePanel: document.querySelector("#runtime-panel"),
+  runtimeCopy: document.querySelector("#runtime-copy"),
+  clearRuntimes: document.querySelector("#clear-runtimes"),
+  sortSelect: document.querySelector("#sort-select"),
   refresh: document.querySelector("#refresh"),
   clearAll: document.querySelector("#clear-all"),
   dialog: document.querySelector("#confirm-dialog"),
@@ -27,7 +45,14 @@ const els = {
   confirm: document.querySelector("#confirm-delete"),
 };
 
-let inventory = { downloaded: [], partials: [], totalKnownBytes: 0 };
+let inventory = {
+  downloaded: [],
+  partials: [],
+  runtimeEntries: [],
+  runtimeKnownBytes: 0,
+  totalKnownBytes: 0,
+};
+let displayedDownloaded = [];
 let pendingAction = null;
 let returnFocus = null;
 
@@ -59,6 +84,12 @@ function downloadedItem(group, index) {
     link.textContent = group.title;
     title.append(link);
   } else title.textContent = group.title;
+  if (group.stores?.includes("opfs")) {
+    const badge = document.createElement("span");
+    badge.className = "store-badge";
+    badge.textContent = group.stores.length > 1 ? "OPFS + Cache" : "OPFS";
+    title.append(badge);
+  }
   const id = document.createElement("p");
   id.className = "muted";
   const code = document.createElement("code");
@@ -68,9 +99,10 @@ function downloadedItem(group, index) {
   details.textContent = detailLine(group);
   const state = document.createElement("p");
   state.className = "muted";
+  const timestamp = group.lastUsedAt || group.validatedAt;
   state.textContent = group.verified
     ? `Validated local model${group.variants.length ? ` · ${group.variants.join(" / ")}` : ""}${
-      group.validatedAt ? ` · ${new Date(group.validatedAt).toLocaleString()}` : ""
+      timestamp ? ` · Last used ${new Date(timestamp).toLocaleString()}` : ""
     }`
     : "Cached model files that have not completed validation.";
   body.append(title, id, details, state);
@@ -112,16 +144,60 @@ function partialItem(partial, index) {
   return li;
 }
 
-function render(estimate) {
-  els.downloaded.replaceChildren();
-  if (!inventory.downloaded.length) {
-    els.downloaded.append(empty("No downloaded model files were found in this browser profile."));
+function updateLruBudgetUi() {
+  const budgetBytes = Number(els.lruBudget.value) || 1_000_000_000;
+  const plan = planLruEviction(inventory.downloaded, { maxBytes: budgetBytes });
+  if (plan.evict.length === 0) {
+    els.trimLru.disabled = true;
+    els.lruHint.textContent = inventory.downloaded.length
+      ? `Already within the ${formatBytes(budgetBytes)} budget.`
+      : "";
   } else {
-    const list = document.createElement("ul");
-    list.className = "storage-list";
-    inventory.downloaded.forEach((group, index) => list.append(downloadedItem(group, index)));
-    els.downloaded.append(list);
+    els.trimLru.disabled = false;
+    els.lruHint.textContent = `Would remove ${plan.evict.length} oldest model${
+      plan.evict.length === 1 ? "" : "s"
+    } to free ~${formatBytes(plan.reclaimBytes)}.`;
   }
+}
+
+function renderDownloadedList() {
+  displayedDownloaded = sortDownloadedModels(inventory.downloaded, els.sortSelect.value);
+  els.downloaded.replaceChildren();
+  if (!displayedDownloaded.length) {
+    els.downloaded.append(empty("No downloaded model files were found in this browser profile."));
+    return;
+  }
+  const list = document.createElement("ul");
+  list.className = "storage-list";
+  displayedDownloaded.forEach((group, index) => list.append(downloadedItem(group, index)));
+  els.downloaded.append(list);
+}
+
+async function refreshPersistenceUi() {
+  if (!navigator.storage || typeof navigator.storage.persisted !== "function") {
+    els.persistStatus.textContent = "Persistent storage status is not exposed by this browser.";
+    els.requestPersist.hidden = true;
+    return;
+  }
+  try {
+    const granted = await navigator.storage.persisted();
+    if (granted) {
+      els.persistStatus.textContent =
+        "✓ Persistent storage granted — cached models are protected against automatic browser eviction.";
+      els.requestPersist.hidden = true;
+    } else {
+      els.persistStatus.textContent =
+        "Storage is best-effort — the browser may evict cached models when disk space runs low.";
+      els.requestPersist.hidden = typeof navigator.storage.persist !== "function";
+    }
+  } catch {
+    els.persistStatus.textContent = "Could not query persistent storage status.";
+    els.requestPersist.hidden = true;
+  }
+}
+
+function render(estimate) {
+  renderDownloadedList();
   els.partials.replaceChildren();
   els.partialSection.hidden = inventory.partials.length === 0;
   if (inventory.partials.length) {
@@ -134,13 +210,27 @@ function render(estimate) {
   els.knownSize.textContent = inventory.totalKnownBytes
     ? `At least ${formatBytes(inventory.totalKnownBytes)}`
     : "None reported";
+  els.runtimeSize.textContent = inventory.runtimeEntries.length
+    ? formatBytes(inventory.runtimeKnownBytes)
+    : "0 B";
+
+  if (inventory.runtimeEntries.length > 0) {
+    els.runtimePanel.hidden = false;
+    els.runtimeCopy.textContent =
+      `${inventory.runtimeEntries.length} SHA-256 verified runtime file${
+        inventory.runtimeEntries.length === 1 ? "" : "s"
+      } (${formatBytes(inventory.runtimeKnownBytes)}) cached separately from site HTML so WASM binaries survive deploys.`;
+  } else {
+    els.runtimePanel.hidden = true;
+  }
+
   if (estimate && Number.isFinite(estimate.usage)) {
     els.originUsage.textContent = formatBytes(estimate.usage);
     if (Number.isFinite(estimate.quota) && estimate.quota > 0) {
       const ratio = Math.min(1, estimate.usage / estimate.quota);
       els.quotaCopy.textContent = `${formatBytes(estimate.usage)} used of ${
         formatBytes(estimate.quota)
-      } available to this site. Total includes app files and browser overhead.`;
+      } available to this site. Total includes app files, verified runtimes, and browser overhead.`;
       els.quotaMeter.hidden = false;
       els.quotaMeter.value = ratio;
       els.quotaMeter.querySelector("span").textContent = `${Math.round(ratio * 100)}%`;
@@ -151,6 +241,7 @@ function render(estimate) {
     els.quotaMeter.hidden = true;
   }
   els.clearAll.disabled = inventory.downloaded.length === 0 && inventory.partials.length === 0;
+  updateLruBudgetUi();
 }
 
 async function fetchCatalogueModels() {
@@ -171,13 +262,24 @@ async function fetchCatalogueModels() {
   return [];
 }
 
+async function deleteModelGroup(group) {
+  const urls = group.entries.map((entry) => entry.url);
+  const [cacheFiles, opfsFiles] = await Promise.all([
+    clearCachedUrls(urls),
+    deleteOpfsEntries(urls).catch(() => 0),
+  ]);
+  await clearModelRecords(group.modelId);
+  return cacheFiles + opfsFiles;
+}
+
 async function refresh(message = "") {
   els.refresh.disabled = true;
   els.status.textContent = "Checking local model storage…";
   try {
-    const [records, cacheEntries, partials, models, estimate] = await Promise.all([
+    const [records, cacheEntries, opfsEntries, partials, models, estimate] = await Promise.all([
       listValidationRecords(),
       scanCacheInventory(),
+      listOpfsEntries().catch(() => []),
       listResumeStates(),
       fetchCatalogueModels(),
       storageEstimate(),
@@ -185,10 +287,12 @@ async function refresh(message = "") {
     inventory = buildStorageInventory({
       records,
       cacheEntries,
+      opfsEntries,
       partials,
       models,
     });
     render(estimate);
+    await refreshPersistenceUi();
     els.status.textContent = message ||
       `Found ${inventory.downloaded.length} downloaded model${
         inventory.downloaded.length === 1 ? "" : "s"
@@ -212,12 +316,13 @@ async function refresh(message = "") {
   }
 }
 
-function askDelete({ title, copy, action }, invoker) {
+function askDelete({ title, copy, confirmLabel, action }, invoker) {
   pendingAction = action;
   returnFocus = invoker;
   els.dialogTitle.textContent = title;
   els.dialogCopy.textContent = copy;
-  els.confirm.textContent = title.startsWith("Delete all") ? "Delete all model data" : "Delete";
+  els.confirm.textContent =
+    confirmLabel || (title.startsWith("Delete all") ? "Delete all model data" : "Delete");
   if (typeof els.dialog.showModal === "function") els.dialog.showModal();
   else if (window.confirm(copy)) runPendingAction();
 }
@@ -245,14 +350,13 @@ async function runPendingAction() {
 els.downloaded.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-model-index]");
   if (!button) return;
-  const group = inventory.downloaded[Number(button.dataset.modelIndex)];
+  const group = displayedDownloaded[Number(button.dataset.modelIndex)];
   if (!group) return;
   askDelete({
     title: "Delete model?",
     copy: `Delete ${group.title} from this browser? Its demos will need to download it again.`,
     action: async () => {
-      const files = await clearCachedUrls(group.entries.map((entry) => entry.url));
-      await clearModelRecords(group.modelId);
+      const files = await deleteModelGroup(group);
       return `Deleted ${group.title} (${files} cached file${files === 1 ? "" : "s"}).`;
     },
   }, button);
@@ -282,17 +386,70 @@ els.clearAll.addEventListener("click", () =>
       inventory.downloaded.length === 1 ? "" : "s"
     } and ${inventory.partials.length} interrupted download${
       inventory.partials.length === 1 ? "" : "s"
-    }? App files and unrelated browser data will be kept.`,
+    }? App files, verified runtimes, and unrelated browser data will be kept.`,
     action: async () => {
-      const files = await clearCachedUrls(
-        inventory.downloaded.flatMap((group) => group.entries.map((entry) => entry.url)),
-      );
-      for (const group of inventory.downloaded) await clearModelRecords(group.modelId);
+      let files = 0;
+      for (const group of inventory.downloaded) files += await deleteModelGroup(group);
       for (const partial of inventory.partials) await clearPartial(partial.url);
       return `Deleted all listed model data (${files} cached file${files === 1 ? "" : "s"}).`;
     },
   }, els.clearAll));
 
+els.trimLru.addEventListener("click", () => {
+  const budgetBytes = Number(els.lruBudget.value) || 1_000_000_000;
+  const plan = planLruEviction(inventory.downloaded, { maxBytes: budgetBytes });
+  if (!plan.evict.length) return;
+  const names = plan.evict.slice(0, 6).map((g) => g.title).join(", ");
+  const more = plan.evict.length > 6 ? `, plus ${plan.evict.length - 6} more` : "";
+  askDelete({
+    title: `Trim ${plan.evict.length} least-recently-used model${plan.evict.length === 1 ? "" : "s"}?`,
+    copy: `Remove ${names}${more} to reclaim ~${formatBytes(plan.reclaimBytes)} and stay under ${formatBytes(budgetBytes)}?`,
+    confirmLabel: "Trim oldest models",
+    action: async () => {
+      let files = 0;
+      for (const group of plan.evict) files += await deleteModelGroup(group);
+      return `Trimmed ${plan.evict.length} oldest model${
+        plan.evict.length === 1 ? "" : "s"
+      } (${files} cached file${files === 1 ? "" : "s"}, ~${formatBytes(plan.reclaimBytes)} freed).`;
+    },
+  }, els.trimLru);
+});
+
+els.clearRuntimes.addEventListener("click", () =>
+  askDelete({
+    title: "Clear verified WASM runtime cache?",
+    copy: `Remove ${inventory.runtimeEntries.length} cached runtime files (${formatBytes(inventory.runtimeKnownBytes)})? Models remain cached, and runtimes will re-download and re-verify on next use.`,
+    confirmLabel: "Clear runtimes",
+    action: async () => {
+      let removedCaches = 0;
+      if ("caches" in self) {
+        const names = await caches.keys();
+        for (const name of names) {
+          if (isRuntimeCache(name)) {
+            await caches.delete(name);
+            removedCaches++;
+          }
+        }
+      }
+      return `Cleared verified runtime cache (${removedCaches} bucket${removedCaches === 1 ? "" : "s"}).`;
+    },
+  }, els.clearRuntimes));
+
+els.requestPersist.addEventListener("click", async () => {
+  els.requestPersist.disabled = true;
+  try {
+    const granted = await navigator.storage?.persist?.();
+    els.persistStatus.textContent = granted
+      ? "✓ Persistent storage granted — cached models are now protected from automatic eviction."
+      : "Browser kept storage in best-effort mode (some browsers require bookmarking or frequent visits before granting persistence).";
+    if (granted) els.requestPersist.hidden = true;
+  } finally {
+    els.requestPersist.disabled = false;
+  }
+});
+
+els.sortSelect.addEventListener("change", () => renderDownloadedList());
+els.lruBudget.addEventListener("change", () => updateLruBudgetUi());
 els.refresh.addEventListener("click", () => refresh());
 els.cancel.addEventListener("click", () => els.dialog.close());
 els.confirm.addEventListener("click", runPendingAction);
