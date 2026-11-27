@@ -26,6 +26,12 @@ const DET_ONNX_URL = `https://huggingface.co/${DET_MODEL_ID}/resolve/main/infere
 const REC_ONNX_URL = `https://huggingface.co/${REC_MODEL_ID}/resolve/main/inference.onnx`;
 const REC_YML_URL = `https://huggingface.co/${REC_MODEL_ID}/resolve/main/inference.yml`;
 
+// Key all 3 artifacts in Cache Storage under DET_MODEL_ID so lib/model-cache.js scanCachedFiles(),
+// partial-eviction detection, and Clear Cached Model track all 21.5 MB across both repos.
+const DET_CACHE_KEY = `https://huggingface.co/${DET_MODEL_ID}/resolve/main/det/inference.onnx`;
+const REC_CACHE_KEY = `https://huggingface.co/${DET_MODEL_ID}/resolve/main/rec/inference.onnx`;
+const YML_CACHE_KEY = `https://huggingface.co/${DET_MODEL_ID}/resolve/main/rec/inference.yml`;
+
 const CACHE_NAME = "pp-ocrv5-mobile-onnx-cache";
 
 // ImageNet normalisation used by PaddleOCR PP-OCRv5 detection (BGR order per inference.yml).
@@ -47,10 +53,10 @@ function post(msg, transfer) {
 }
 
 // Fetch a remote artifact through Cache Storage with per-file byte progress so <model-download-status>
-// renders real multi-file progress and lib/model-cache.js sees the cached files for returning-visit auto-init.
-async function fetchCachedBytes(url, fileLabel, contentType = "application/octet-stream") {
+// renders real multi-file progress and lib/model-cache.js sees all cached files under DET_MODEL_ID.
+async function fetchCachedBytes(fetchUrl, cacheKey, fileLabel, contentType = "application/octet-stream") {
   const cache = await caches.open(CACHE_NAME);
-  const cached = await cache.match(url);
+  const cached = await cache.match(cacheKey);
   if (cached) {
     const buf = new Uint8Array(await cached.arrayBuffer());
     post({
@@ -61,7 +67,7 @@ async function fetchCachedBytes(url, fileLabel, contentType = "application/octet
   }
 
   post({ type: "progress", p: { status: "initiate", file: fileLabel } });
-  const net = await fetch(url);
+  const net = await fetch(fetchUrl);
   if (!net.ok || !net.body) {
     throw new Error(`Failed to fetch ${fileLabel} (HTTP ${net.status})`);
   }
@@ -98,7 +104,7 @@ async function fetchCachedBytes(url, fileLabel, contentType = "application/octet
   }
   try {
     await cache.put(
-      url,
+      cacheKey,
       new Response(buf, {
         headers: { "content-length": String(received), "content-type": contentType },
       }),
@@ -145,9 +151,14 @@ async function ensureLoaded() {
   ort.env.wasm.numThreads = 1; // works everywhere without requiring SharedArrayBuffer
 
   const [detBytes, recBytes, ymlBytes] = await Promise.all([
-    fetchCachedBytes(DET_ONNX_URL, "PP-OCRv5_mobile_det_onnx/inference.onnx"),
-    fetchCachedBytes(REC_ONNX_URL, "PP-OCRv5_mobile_rec_onnx/inference.onnx"),
-    fetchCachedBytes(REC_YML_URL, "PP-OCRv5_mobile_rec_onnx/inference.yml", "text/yaml; charset=utf-8"),
+    fetchCachedBytes(DET_ONNX_URL, DET_CACHE_KEY, "PP-OCRv5_mobile_det_onnx/inference.onnx"),
+    fetchCachedBytes(REC_ONNX_URL, REC_CACHE_KEY, "PP-OCRv5_mobile_rec_onnx/inference.onnx"),
+    fetchCachedBytes(
+      REC_YML_URL,
+      YML_CACHE_KEY,
+      "PP-OCRv5_mobile_rec_onnx/inference.yml",
+      "text/yaml; charset=utf-8",
+    ),
   ]);
 
   const ymlText = new TextDecoder("utf-8").decode(ymlBytes);

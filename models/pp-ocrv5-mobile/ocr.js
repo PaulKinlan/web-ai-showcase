@@ -604,7 +604,7 @@ export const PPOCR_CSS = `
 }
 .param input[type="range"] {
   inline-size: 100%;
-  min-block-size: 32px;
+  min-block-size: 44px;
 }
 .big-verdict {
   font-size: 1.25rem;
@@ -654,6 +654,10 @@ export const PPOCR_CSS = `
   border-radius: var(--radius-sm);
   background: var(--bg-raised);
   font-size: 0.86rem;
+}
+.ocr-list li[role="button"] {
+  min-block-size: 44px;
+  cursor: pointer;
 }
 .ocr-list li.is-selected {
   border-color: var(--good);
@@ -754,15 +758,15 @@ export const PPOCR_CSS = `
   font-size: 0.72rem;
   font-weight: 600;
   margin-inline-start: 0.35rem;
-  background: color-mix(in srgb, var(--accent) 14%, var(--bg-secondary));
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
   color: var(--accent);
 }
 .entity-badge.amount {
-  background: color-mix(in srgb, var(--good) 14%, var(--bg-secondary));
+  background: color-mix(in srgb, var(--good) 8%, var(--bg-raised));
   color: var(--good);
 }
 .entity-badge.date {
-  background: color-mix(in srgb, var(--warn) 16%, var(--bg-secondary));
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-raised));
   color: var(--warn);
 }
 .transcript-box {
@@ -837,6 +841,12 @@ export const PPOCR_CSS = `
 }
 .bar-rec {
   background: var(--good);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sample-btn,
+  .dropzone {
+    transition: none;
+  }
 }
 @media (max-width: 640px) {
   .inside-table th {
