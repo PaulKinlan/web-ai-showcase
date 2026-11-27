@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Table Transformer Structure v1.1-all — parse rows, columns &amp; headers in your browser · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run Microsoft's Table Transformer Structure Recognition v1.1-all (PubTables-1M + FinTabNet.c) locally in your browser via WebAssembly: decompose any table image into rows, columns, column headers, projected row headers, and spanning cells — private and on-device."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⊞</text></svg>" />
+  </head>
+  <body>
+    <p class="crumbs"><a href="/web-ai-showcase/">← All models</a></p>
+
+    <header>
+      <p class="eyebrow">object-detection · document AI · WASM · 30.3 MB</p>
+      <h1>Table Transformer Structure v1.1-all — turn table pixels into rows, columns &amp; cells</h1>
+      <p class="lede">
+        Finding where a table sits on a page (<a href="../table-transformer/">Table Transformer Detection</a>) is
+        only half the job. <strong>Table Transformer Structure Recognition v1.1-all</strong> (Microsoft, trained
+        jointly on <strong>PubTables-1M</strong> and <strong>FinTabNet.c</strong>) looks inside a table image and
+        predicts its exact structural geometry — <strong>rows, columns, column headers, projected row headers, and
+        spanning cells</strong> — in a single DETR object-detection pass on your device.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="glance-h">
+      <h3 id="glance-h">At a glance</h3>
+      <div class="inside-scroll">
+        <table class="inside-table">
+          <tbody>
+            <tr>
+              <th>Model</th>
+              <td>
+                <a href="https://huggingface.co/Xenova/table-transformer-structure-recognition-v1.1-all" target="_blank" rel="noopener">Xenova/table-transformer-structure-recognition-v1.1-all</a>
+                (ONNX export of <a href="https://huggingface.co/microsoft/table-transformer-structure-recognition-v1.1-all" target="_blank" rel="noopener">microsoft/table-transformer-structure-recognition-v1.1-all</a>)
+              </td>
+            </tr>
+            <tr>
+              <th>Task / pipeline</th>
+              <td><code>object-detection</code> — cropped table image → structural bounding boxes + scores</td>
+            </tr>
+            <tr>
+              <th>Architecture</th>
+              <td><code>TableTransformerForObjectDetection</code> — ResNet-18 backbone + 6-layer encoder / 6-layer decoder pre-norm DETR (<code>d_model: 256</code>, 8 heads, 125 object queries; longest edge resized to 800 px)</td>
+            </tr>
+            <tr>
+              <th>Classes (6)</th>
+              <td><code>table</code>, <code>table column</code>, <code>table row</code>, <code>table column header</code>, <code>table projected row header</code>, <code>table spanning cell</code></td>
+            </tr>
+            <tr>
+              <th>Training data</th>
+              <td>Aligned <strong>PubTables-1M</strong> + <strong>FinTabNet.c</strong> (v1.1-all — stronger on financial statements, borderless tables, and multi-row headers than v1.0)</td>
+            </tr>
+            <tr>
+              <th>Quantization</th>
+              <td><code>q8</code> (8-bit ONNX, <code>onnx/model_quantized.onnx</code>)</td>
+            </tr>
+            <tr>
+              <th>Backend</th>
+              <td>WebAssembly (WASM) — runs on every modern desktop &amp; mobile browser; no WebGPU required</td>
+            </tr>
+            <tr>
+              <th>Download</th>
+              <td>30.3 MB (28.8 MiB, q8 ONNX + configs) — cached in browser storage after first download</td>
+            </tr>
+            <tr>
+              <th>License</th>
+              <td>MIT (Microsoft Table Transformer)</td>
+            </tr>
+            <tr>
+              <th>Web APIs</th>
+              <td>WebAssembly, Web Workers, Canvas 2D, FileReader, Cache Storage — Baseline widely available</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="run-h">
+      <h3 id="run-h">Run it — parse any table into structural geometry</h3>
+      <p class="muted">
+        Choose a procedurally rendered sample table below or drop your own screenshot/scan of a table, then run
+        structure recognition. Inference runs off the main thread in a Web Worker at a <code>0.25</code> floor so
+        dragging the score threshold slider or toggling layers updates immediately without re-running the model.
+      </p>
+
+      <div id="model-loader"></div>
+
+      <div class="dropzone" id="drop" tabindex="0" role="button" aria-label="Upload or drop a table image">
+        <span id="dropText">Drop a cropped table screenshot here, or click to choose an image</span>
+        <input type="file" id="file" accept="image/*" hidden />
+      </div>
+
+      <div class="sample-strip" id="samples" role="group" aria-label="Procedural sample tables"></div>
+
+      <div class="tts-row" style="margin-block:0.6rem">
+        <button id="run" type="button" class="pill-btn" disabled>Recognise structure</button>
+        <label class="layer-toggle">
+          <input type="checkbox" id="showCellIds" />
+          <span>Show cell IDs on canvas</span>
+        </label>
+      </div>
+
+      <div class="slider-row">
+        <label for="thresh">Confidence threshold</label>
+        <input type="range" id="thresh" min="0.25" max="0.99" step="0.01" value="0.50" />
+        <output id="threshOut" for="thresh">0.50</output>
+      </div>
+
+      <div class="toggle-row" id="layerToggles" role="group" aria-label="Structural class overlay filters"></div>
+
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+
+      <div class="tts-grid-2">
+        <div class="tts-stack">
+          <div class="canvas-wrap">
+            <canvas
+              id="stage"
+              class="stage-canvas"
+              aria-label="Table image overlaid with detected row, column, header, and spanning-cell bounding boxes"
+            ></canvas>
+          </div>
+          <p class="muted" id="cellHint" style="font-size:0.82rem;margin:0">
+            Run structure recognition, then click any cell in the reconstructed grid to highlight its exact pixel region on the canvas.
+          </p>
+        </div>
+
+        <div class="tts-stack">
+          <p class="muted" style="font-size:0.82rem;margin:0">
+            Reconstructed logical grid (derived from row × column intersections, headers, and spanning cells):
+          </p>
+          <div class="grid-scroll" id="gridWrap">
+            <p class="muted" style="padding:0.85rem;margin:0;font-family:var(--font-mono);font-size:0.8rem">
+              Waiting for a real structure pass…
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="readout" id="readout" hidden>
+        <span>backend <b id="rBackend">–</b></span>
+        <span>inference <b id="rMs">–</b></span>
+        <span>grid <b id="rGrid">–</b></span>
+        <span>header rows <b id="rHeaders">–</b></span>
+        <span>spanning <b id="rSpans">–</b></span>
+        <span>boxes shown <b id="rBoxes">–</b></span>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="inside-h">
+      <h3 id="inside-h">See inside — 125 DETR object queries → structural boxes</h3>
+      <p class="muted">
+        Table Transformer does not trace pixel grid lines or run OCR. Its decoder emits <strong>125 learned object
+        queries</strong> in parallel; each query predicts one of the 6 structural classes (or <em>no-object</em>)
+        and a bounding box in image pixel coordinates. Below is the exact raw output from your run — every query
+        that cleared the <code>0.25</code> floor, sorted by confidence, alongside per-class query counts.
+      </p>
+
+      <div id="insideEmpty" class="muted" style="font-family:var(--font-mono);font-size:0.8rem">
+        Run structure recognition above to inspect raw DETR boxes, scores, and pixel coordinates.
+      </div>
+
+      <div id="insideWrap" hidden>
+        <div class="readout" style="margin-block-start:0;padding-block-start:0;border-top:none;margin-block-end:0.75rem">
+          <span>decoder queries <b>125</b></span>
+          <span>above floor (≥0.25) <b id="iRaw">–</b></span>
+          <span>above slider <b id="iShown">–</b></span>
+          <span>reconstructed cells <b id="iCells">–</b></span>
+        </div>
+
+        <div class="inside-scroll">
+          <table class="inside-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Class</th>
+                <th>Confidence</th>
+                <th>xmin</th>
+                <th>ymin</th>
+                <th>width × height</th>
+              </tr>
+            </thead>
+            <tbody id="insideRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="why-h">
+      <h2 id="why-h">Why it matters</h2>
+      <p>
+        Optical character recognition reads words, not tables: feed an invoice or earnings report to plain OCR and
+        columns collapse into a flat stream of disconnected numbers. Microsoft's <code>v1.1-all</code> structure
+        model solves the geometry half directly in the browser — 30.3 MB cached once, zero server upload, and
+        trained across both scientific articles (PubTables-1M) and borderless financial filings (FinTabNet.c).
+      </p>
+      <ul>
+        <li><strong>Private financial &amp; invoice ingestion</strong> — extract exact cell coordinates from sensitive PDFs and statements before a single byte leaves the user's laptop.</li>
+        <li><strong>Borderless &amp; multi-header tables</strong> — predicts semantic column headers, projected section headers, and merged spanning cells even when vertical grid lines are absent.</li>
+        <li><strong>OCR-ready cell routing</strong> — pair the reconstructed cell boxes with an in-browser OCR engine or VLM to rebuild typed CSV/JSON with column alignment intact.</li>
+        <li><strong>Accessible table recovery</strong> — reconstruct semantic <code>&lt;thead&gt;</code>, <code>&lt;th&gt;</code>, <code>colspan</code>, and <code>rowspan</code> markup from screenshots for screen readers.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="uc-h">
+      <h2 id="uc-h">Use-case ladder</h2>
+      <div class="model-grid">
+        <a class="model-card" href="basics/">
+          <h3>Basics · Table Structure Anatomy</h3>
+          <p class="muted">Inspect all 6 structural classes with color-coded bands, live threshold slider, class soloing, and per-class confidence stats.</p>
+        </a>
+        <a class="model-card" href="practical/">
+          <h3>Practical · Invoice &amp; Financial Grid Extractor</h3>
+          <p class="muted">Compute exact cell bounding boxes, inspect zoomed OCR-ready cell crops, and export structured JSON, HTML <code>&lt;table&gt;</code>, or CSV coordinates.</p>
+        </a>
+        <a class="model-card" href="wild/">
+          <h3>Wild · Whiteboard Table Blueprint Maker</h3>
+          <p class="muted">Sketch a grid or schedule freehand on a whiteboard canvas and watch Table Transformer turn your drawing into a live editable HTML table.</p>
+        </a>
+        <a class="model-card" href="multi-model/">
+          <h3>Multi-model · Two-Stage Document Pipeline</h3>
+          <p class="muted">Stage 1 locates tables on a full document page (<code>table-transformer-detection</code>) → crops → Stage 2 parses exact rows, columns &amp; headers with <code>v1.1-all</code>.</p>
+        </a>
+      </div>
+    </section>
+
+    <section aria-labelledby="api-h">
+      <h2 id="api-h">How the API works</h2>
+      <p>
+        Because Table Transformer formulates structure recognition as standard <code>object-detection</code>, the
+        Transformers.js API is one pipeline call returning pixel-space bounding boxes:
+      </p>
+      <pre><code>import { pipeline } from "@huggingface/transformers";
+
+const recognise = await pipeline(
+  "object-detection",
+  "Xenova/table-transformer-structure-recognition-v1.1-all",
+  { device: "wasm", dtype: "q8" },
+);
+
+const parts = await recognise(tableCropDataURL, {
+  threshold: 0.25,
+  percentage: false,
+});
+// → [
+//   { label: "table", score: 0.999, box: { xmin, ymin, xmax, ymax } },
+//   { label: "table column", score: 0.998, box: { ... } },
+//   { label: "table row", score: 0.996, box: { ... } },
+//   { label: "table column header", score: 0.994, box: { ... } },
+//   ...
+// ]</code></pre>
+      <p class="muted">
+        To reconstruct cells, sort <code>table row</code> boxes by <code>ymin</code>, sort <code>table column</code>
+        boxes by <code>xmin</code>, intersect each row × column band, and tag header or merged regions using
+        <code>table column header</code>, <code>table projected row header</code>, and <code>table spanning cell</code>.
+      </p>
+    </section>
+
+    <section aria-labelledby="ref-h">
+      <h2 id="ref-h">References</h2>
+      <ul>
+        <li><a href="https://huggingface.co/Xenova/table-transformer-structure-recognition-v1.1-all" target="_blank" rel="noopener">Model card — Xenova/table-transformer-structure-recognition-v1.1-all (ONNX)</a></li>
+        <li><a href="https://huggingface.co/microsoft/table-transformer-structure-recognition-v1.1-all" target="_blank" rel="noopener">Upstream weights — microsoft/table-transformer-structure-recognition-v1.1-all (MIT)</a></li>
+        <li><a href="https://arxiv.org/abs/2303.00716" target="_blank" rel="noopener">Paper — Aligning benchmark datasets for table structure recognition (Smock et al., 2023)</a></li>
+        <li><a href="../table-transformer/">Sibling showcase — Table Transformer Detection (Stage 1)</a></li>
+        <li><a href="https://huggingface.co/docs/transformers.js/index" target="_blank" rel="noopener">Transformers.js documentation</a></li>
+      </ul>
+    </section>
+
+    <footer class="byline">
+      Made for <a href="/web-ai-showcase/">Web AI Showcase</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">Transformers.js</a>.
+      <a href="/web-ai-showcase/">Back to the showcase →</a>
+    </footer>
+
+    <script type="module">
+      import {
+        SAMPLE_TABLES,
+        STRUCT_CSS,
+        STRUCT_LABELS,
+        STRUCT_META,
+        STRUCT_MODEL_ID,
+        StructureClient,
+        decodeImage,
+        drawStructureOverlay,
+        escapeHTML,
+        fileToDataURL,
+        filterParts,
+        reconstructGrid,
+        structColor,
+      } from "./struct.js";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const style = document.createElement("style");
+      style.textContent = STRUCT_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const client = new StructureClient();
+
+      let currentURL = null;
+      let currentImg = null;
+      let rawParts = [];
+      let lastMs = 0;
+      let lastDevice = "wasm";
+      let selectedCellId = null;
+
+      const enabledLabels = new Set(STRUCT_LABELS);
+
+      function setStatus(text, cls = "") {
+        const el = $("status");
+        el.textContent = text;
+        el.className = "status" + (cls ? " " + cls : "");
+      }
+
+      // Build procedural sample selector buttons
+      const sampleButtons = new Map();
+      const sampleStrip = $("samples");
+      for (const s of SAMPLE_TABLES) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sample-btn";
+        btn.dataset.sample = s.id;
+        btn.setAttribute("aria-pressed", "false");
+        btn.innerHTML = `<strong>${escapeHTML(s.label)}</strong><span>${escapeHTML(s.blurb)}</span>`;
+        btn.addEventListener("click", () => selectSample(s));
+        sampleStrip.append(btn);
+        sampleButtons.set(s.id, btn);
+      }
+
+      // Build structural class toggles
+      const togglesWrap = $("layerToggles");
+      for (const label of STRUCT_LABELS) {
+        const meta = STRUCT_META[label];
+        const lbl = document.createElement("label");
+        lbl.className = "layer-toggle";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = true;
+        cb.dataset.label = label;
+        cb.addEventListener("change", () => {
+          if (cb.checked) enabledLabels.add(label);
+          else enabledLabels.delete(label);
+          renderResults();
+        });
+        const sw = document.createElement("span");
+        sw.className = "layer-swatch";
+        sw.style.background = meta.color;
+        sw.setAttribute("aria-hidden", "true");
+        const txt = document.createElement("span");
+        txt.textContent = meta.short;
+        const cnt = document.createElement("span");
+        cnt.className = "muted";
+        cnt.dataset.countFor = label;
+        cnt.textContent = "(0)";
+        lbl.append(cb, sw, txt, cnt);
+        togglesWrap.append(lbl);
+      }
+
+      async function loadTableURL(url, labelText = "") {
+        currentURL = url;
+        currentImg = await decodeImage(url);
+        rawParts = [];
+        selectedCellId = null;
+        $("readout").hidden = true;
+        $("insideWrap").hidden = true;
+        $("insideEmpty").hidden = false;
+        $("gridWrap").innerHTML =
+          `<p class="muted" style="padding:0.85rem;margin:0;font-family:var(--font-mono);font-size:0.8rem">Ready — click Recognise structure to parse this table.</p>`;
+        updateCounts([]);
+
+        const c = $("stage");
+        c.width = currentImg.naturalWidth;
+        c.height = currentImg.naturalHeight;
+        c.getContext("2d").drawImage(currentImg, 0, 0);
+
+        if (labelText) setStatus(`Loaded ${labelText} (${currentImg.naturalWidth}×${currentImg.naturalHeight} px).`);
+      }
+
+      async function selectSample(sample) {
+        for (const [id, btn] of sampleButtons) {
+          btn.setAttribute("aria-pressed", id === sample.id ? "true" : "false");
+        }
+        const url = sample.render();
+        await loadTableURL(url, sample.label);
+        if (client.ready) await runInference();
+      }
+
+      function updateCounts(parts) {
+        const counts = new Map();
+        for (const p of parts) counts.set(p.label, (counts.get(p.label) || 0) + 1);
+        for (const el of togglesWrap.querySelectorAll("[data-count-for]")) {
+          const lbl = el.dataset.countFor;
+          el.textContent = `(${counts.get(lbl) || 0})`;
+        }
+      }
+
+      function renderResults() {
+        if (!currentImg) return;
+        const thresh = Number($("thresh").value);
+        $("threshOut").textContent = thresh.toFixed(2);
+
+        const aboveThresh = filterParts(rawParts, thresh);
+        updateCounts(aboveThresh);
+
+        const visible = filterParts(rawParts, thresh, enabledLabels);
+        const grid = reconstructGrid(aboveThresh);
+        const selectedCell = grid.cells.find((c) => c.id === selectedCellId) || null;
+
+        drawStructureOverlay($("stage"), currentImg, visible, {
+          enabledLabels,
+          cells: grid.cells,
+          showCellIds: $("showCellIds").checked,
+          selectedCell,
+        });
+
+        if (!rawParts.length) return;
+
+        // Reconstructed HTML grid preview
+        if (grid.rows.length && grid.cols.length) {
+          const table = document.createElement("table");
+          table.className = "recon-grid";
+          const tbody = document.createElement("tbody");
+          for (let r = 0; r < grid.rows.length; r++) {
+            const tr = document.createElement("tr");
+            const rowCells = grid.cells.filter((cell) => cell.r === r);
+            for (const cell of rowCells) {
+              const el = document.createElement(cell.isHeader || cell.isProjectedHeader ? "th" : "td");
+              if (cell.colspan > 1) el.colSpan = cell.colspan;
+              if (cell.rowspan > 1) el.rowSpan = cell.rowspan;
+              if (cell.isSpanning) el.dataset.spanning = "true";
+
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "cell-btn";
+              btn.setAttribute("aria-pressed", cell.id === selectedCellId ? "true" : "false");
+              const tag = cell.isHeader ? " [H]" : cell.isProjectedHeader ? " [SH]" : "";
+              const spanTag = cell.isSpanning ? ` ${cell.rowspan}×${cell.colspan}` : "";
+              btn.textContent = `${cell.id}${tag}${spanTag}`;
+              btn.addEventListener("click", () => {
+                selectedCellId = selectedCellId === cell.id ? null : cell.id;
+                $("cellHint").textContent = selectedCellId
+                  ? `Selected ${cell.id}: pixel box (${cell.box.xmin}, ${cell.box.ymin}) → (${cell.box.xmax}, ${cell.box.ymax}) · ${cell.box.xmax - cell.box.xmin}×${cell.box.ymax - cell.box.ymin} px`
+                  : "Click any cell in the reconstructed grid to highlight its pixel region on the canvas.";
+                renderResults();
+              });
+              el.append(btn);
+              tr.append(el);
+            }
+            tbody.append(tr);
+          }
+          table.append(tbody);
+          $("gridWrap").replaceChildren(table);
+        } else {
+          $("gridWrap").innerHTML =
+            `<p class="muted" style="padding:0.85rem;margin:0;font-family:var(--font-mono);font-size:0.8rem">No complete row × column grid above ${thresh.toFixed(2)} — try lowering the confidence threshold.</p>`;
+        }
+
+        // Readout
+        $("readout").hidden = false;
+        $("rBackend").textContent = lastDevice;
+        $("rMs").textContent = `${lastMs} ms`;
+        $("rGrid").textContent = `${grid.rows.length} rows × ${grid.cols.length} cols (${grid.cells.length} cells)`;
+        $("rHeaders").textContent = String(grid.headerRowSet.size);
+        $("rSpans").textContent = String(grid.spans.length);
+        $("rBoxes").textContent = `${visible.length} / ${rawParts.length}`;
+
+        // See inside panel
+        $("insideEmpty").hidden = true;
+        $("insideWrap").hidden = false;
+        $("iRaw").textContent = String(rawParts.length);
+        $("iShown").textContent = String(aboveThresh.length);
+        $("iCells").textContent = String(grid.cells.length);
+
+        const sorted = [...aboveThresh].sort((a, b) => b.score - a.score);
+        const tbody = $("insideRows");
+        tbody.innerHTML = sorted.map((p, idx) => {
+          const bw = Math.round(p.box.xmax - p.box.xmin);
+          const bh = Math.round(p.box.ymax - p.box.ymin);
+          const pct = (p.score * 100).toFixed(1);
+          return `<tr>
+            <td>${idx + 1}</td>
+            <td><span class="layer-swatch" style="background:${structColor(p.label)};margin-inline-end:0.35rem" aria-hidden="true"></span><code>${escapeHTML(p.label)}</code></td>
+            <td>
+              <div style="display:flex;align-items:center;gap:0.45rem">
+                <div class="conf-bar-track"><div class="conf-bar-fill" style="inline-size:${pct}%"></div></div>
+                <span>${pct}%</span>
+              </div>
+            </td>
+            <td>${Math.round(p.box.xmin)}</td>
+            <td>${Math.round(p.box.ymin)}</td>
+            <td>${bw} × ${bh}</td>
+          </tr>`;
+        }).join("");
+      }
+
+      async function runInference() {
+        if (!currentURL || !client.ready) return;
+        $("run").disabled = true;
+        setStatus("Running Table Transformer Structure v1.1-all in Web Worker…");
+        try {
+          const res = await client.recognize(currentURL, 0.25);
+          rawParts = res.parts || [];
+          lastMs = res.ms;
+          lastDevice = res.device || "wasm";
+          selectedCellId = null;
+          renderResults();
+          const grid = reconstructGrid(filterParts(rawParts, Number($("thresh").value)));
+          setStatus(
+            `Parsed ${grid.rows.length} rows × ${grid.cols.length} columns (${grid.cells.length} cells, ${rawParts.length} raw boxes) in ${lastMs} ms on ${lastDevice}.`,
+            "ok",
+          );
+        } catch (err) {
+          setStatus(`Structure recognition failed: ${err?.message || err}`, "err");
+        } finally {
+          $("run").disabled = !client.ready;
+        }
+      }
+
+      // Dropzone & file upload
+      const drop = $("drop");
+      const fileInput = $("file");
+      drop.addEventListener("click", () => fileInput.click());
+      drop.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          fileInput.click();
+        }
+      });
+      drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("drag"); });
+      drop.addEventListener("dragleave", () => drop.classList.remove("drag"));
+      drop.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        drop.classList.remove("drag");
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        for (const btn of sampleButtons.values()) btn.setAttribute("aria-pressed", "false");
+        try {
+          await loadTableURL(await fileToDataURL(f), f.name);
+          if (client.ready) await runInference();
+        } catch (err) {
+          setStatus(`Could not load image: ${err?.message || err}`, "err");
+        }
+      });
+      fileInput.addEventListener("change", async () => {
+        const f = fileInput.files?.[0];
+        if (!f) return;
+        for (const btn of sampleButtons.values()) btn.setAttribute("aria-pressed", "false");
+        try {
+          await loadTableURL(await fileToDataURL(f), f.name);
+          if (client.ready) await runInference();
+        } catch (err) {
+          setStatus(`Could not load image: ${err?.message || err}`, "err");
+        }
+      });
+
+      $("run").addEventListener("click", runInference);
+      $("thresh").addEventListener("input", renderResults);
+      $("showCellIds").addEventListener("change", renderResults);
+
+      // Select first procedural sample immediately
+      selectSample(SAMPLE_TABLES[0]);
+
+      // Shared auto-init model loader (no hand-rolled Load button!)
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: STRUCT_MODEL_ID,
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 30.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => client.load(onProgress),
+        onReady: () => {
+          $("run").disabled = false;
+          runInference();
+        },
+        dispose: () => client.dispose(),
+        onDispose: () => {
+          $("run").disabled = true;
+          setStatus("Model released from memory. Re-initialise above to run again.");
+        },
+        onError: (err) => {
+          setStatus(`Model load failed: ${err?.message || err}`, "err");
+        },
+      });
+    </script>
+  </body>
+</html>
