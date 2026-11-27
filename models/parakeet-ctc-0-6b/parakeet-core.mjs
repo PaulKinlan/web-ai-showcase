@@ -9,32 +9,25 @@ export const SAMPLE_RATE = 16000;
 export const WASM_SIZE_MB = 612.7;
 export const WEBGPU_SIZE_MB = 455.4;
 
-// Reused ledgered audio clips already tracked in audio-provenance/ledger.json (zero new audio files).
+// Reused rights-cleared, attributed audio clips already in this repo (zero new bundled audio files).
 export const SAMPLE_CLIPS = Object.freeze([
   Object.freeze({
     id: "jfk",
     label: "JFK inaugural (11.0 s)",
     shortLabel: "JFK inaugural",
-    url: "/web-ai-showcase/models/moonshine-asr/jfk.wav",
+    url: "/web-ai-showcase/models/whisper-speech-to-text/jfk.wav",
     durationHintSec: 11.0,
     attribution:
       "John F. Kennedy inaugural address excerpt (20 January 1961) — public domain, U.S. government work.",
   }),
   Object.freeze({
-    id: "ted",
-    label: "TED talk excerpt (12.0 s)",
-    shortLabel: "TED talk clip",
-    url: "/web-ai-showcase/models/moonshine-asr/ted.wav",
-    durationHintSec: 12.0,
-    attribution: "TED talk speech excerpt (16 kHz mono WAV).",
-  }),
-  Object.freeze({
-    id: "speech",
-    label: "VAD speech clip (11.0 s)",
-    shortLabel: "VAD speech clip",
-    url: "/web-ai-showcase/models/silero-vad/speech.wav",
-    durationHintSec: 11.0,
-    attribution: "16 kHz mono reference speech clip (public domain, U.S. government work).",
+    id: "libri",
+    label: "LibriSpeech Robin Hood (4.9 s)",
+    shortLabel: "LibriSpeech clip",
+    url: "/web-ai-showcase/models/whisper-speech-to-text/libri-61-70968-0000-16k-mono.wav",
+    durationHintSec: 4.91,
+    attribution:
+      "LibriSpeech test-clean 61-70968-0000 — Paul-Gabriel Wiener reading Robin Hood, ch. 4 (OpenSLR SLR12, CC BY 4.0).",
   }),
 ]);
 
@@ -46,11 +39,11 @@ export function escapeHTML(str) {
 
 /**
  * Guard against an upstream ParakeetFeatureExtractor / 8x FastConformer subsampling mask bug in
- * @huggingface/transformers@4.3.0: when floor(samples / 160) % 8 === 0 (e.g. exact even-second
- * 16 kHz clips like 12.0 s ted.wav or 8.80 s at 1.25x), centered STFT produces num_frames = 8k + 1
- * while features_length = 8k, causing a 1-frame post-subsampling attention-mask mismatch that
- * collapses CTC logits to empty. Appending 1 hop (160 samples = 10 ms) of silence aligns both
- * lengths cleanly without altering the spoken audio.
+ * Transformers.js 4.3.0: when floor(samples / 160) % 8 === 0 (e.g. exact even-second 16 kHz clips
+ * like 8.0 s or 8.80 s at 1.25x), centered STFT produces num_frames = 8k + 1 while
+ * features_length = 8k, causing a 1-frame post-subsampling attention-mask mismatch that collapses
+ * CTC logits to empty. Appending 1 hop (160 samples = 10 ms) of silence aligns both lengths cleanly
+ * without altering the spoken audio.
  */
 export function padForFastConformerSubsampling(pcm) {
   if (!pcm || pcm.length === 0) return new Float32Array(0);

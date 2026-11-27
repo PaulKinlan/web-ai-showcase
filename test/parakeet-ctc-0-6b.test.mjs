@@ -22,21 +22,21 @@ import {
 const ROOT = path.resolve(import.meta.dirname, "..");
 
 test("padForFastConformerSubsampling pads frames % 8 === 0 clips by 1 hop without altering safe lengths", () => {
-  const tedLen = new Float32Array(192017); // 1200 frames, 1200 % 8 === 0
-  tedLen[0] = 0.25;
-  tedLen[192016] = -0.15;
-  const paddedTed = padForFastConformerSubsampling(tedLen);
-  assert.equal(paddedTed.length, 192017 + 160);
-  assert.equal(Math.floor(paddedTed.length / 160) % 8, 1);
-  assert.equal(paddedTed[0], 0.25);
-  assert.equal(paddedTed[192016], Math.fround(-0.15));
-  assert.equal(paddedTed[paddedTed.length - 1], 0);
+  const evenSec8 = new Float32Array(128000); // 8.0 s = 800 frames, 800 % 8 === 0
+  evenSec8[0] = 0.25;
+  evenSec8[127999] = -0.15;
+  const padded8 = padForFastConformerSubsampling(evenSec8);
+  assert.equal(padded8.length, 128000 + 160);
+  assert.equal(Math.floor(padded8.length / 160) % 8, 1);
+  assert.equal(padded8[0], 0.25);
+  assert.equal(padded8[127999], Math.fround(-0.15));
+  assert.equal(padded8[padded8.length - 1], 0);
 
-  const speed125 = new Float32Array(140800); // 880 frames, 880 % 8 === 0
+  const speed125 = new Float32Array(140800); // 8.8 s = 880 frames, 880 % 8 === 0
   const padded125 = padForFastConformerSubsampling(speed125);
   assert.equal(padded125.length, 140800 + 160);
 
-  const jfkLen = new Float32Array(176017); // 1100 frames, 1100 % 8 === 4 (safe)
+  const jfkLen = new Float32Array(176017); // 11.0 s = 1100 frames, 1100 % 8 === 4 (safe)
   const keptJfk = padForFastConformerSubsampling(jfkLen);
   assert.equal(keptJfk.length, 176017);
 });
@@ -170,7 +170,11 @@ test("encodeMonoWav writes a valid 16 kHz mono 16-bit PCM RIFF WAV header", () =
 test("all 5 Parakeet CTC 0.6B routes enforce design tokens, canonical URLs, 4.3.0 pin, and zero bundled audio", () => {
   assert.equal(WASM_SIZE_MB, 612.7);
   assert.equal(WEBGPU_SIZE_MB, 455.4);
-  assert.equal(SAMPLE_CLIPS.length, 3);
+  assert.equal(SAMPLE_CLIPS.length, 2);
+  assert.ok(SAMPLE_CLIPS.every((c) => !c.url.includes("ted.wav") && !c.url.includes("silero-vad")));
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, "models/parakeet-ctc-0-6b/parakeet-core.mjs"), "utf8");
+  assert.doesNotMatch(coreSrc, /@huggingface\/transformers@[0-9.]+:/);
 
   const worker = fs.readFileSync(path.join(ROOT, "models/parakeet-ctc-0-6b/worker.js"), "utf8");
   assert.match(worker, /@huggingface\/transformers@4\.3\.0/);
@@ -216,10 +220,15 @@ test("all 5 Parakeet CTC 0.6B routes enforce design tokens, canonical URLs, 4.3.
   assert.match(overview, /455\.4/);
   assert.match(overview, /@huggingface\/transformers@4\.3\.0/);
 
-  // Basics wires Show the code
+  // Basics wires Show the code with clean function boundary lines
   const basics = fs.readFileSync(path.join(ROOT, "models/parakeet-ctc-0-6b/basics/index.html"), "utf8");
   assert.match(basics, /\/web-ai-showcase\/lib\/show-code\.js/);
   assert.match(basics, /class="show-code"/);
+  const lineMatch = basics.match(/data-lines="(\d+)-(\d+)"/);
+  assert.ok(lineMatch, "basics/index.html missing data-lines on show-code");
+  const workerLines = worker.split("\n");
+  assert.match(workerLines[Number(lineMatch[1]) - 1], /^async function /);
+  assert.equal(workerLines[Number(lineMatch[2]) - 1].trim(), "}");
 
   // Multi-model wires both Parakeet CTC and DeBERTa-v3 PII loaders
   const multi = fs.readFileSync(path.join(ROOT, "models/parakeet-ctc-0-6b/multi-model/index.html"), "utf8");
