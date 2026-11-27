@@ -14,6 +14,14 @@
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a></p>
 
+    <nav class="ladder-nav" aria-label="Speech separation use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics</a>
+      <a href="./practical/">Practical</a>
+      <a href="./wild/">Wild</a>
+      <a href="./multi-model/">Multi-model</a>
+    </nav>
+
     <header>
       <p class="eyebrow">speech separation · audio · WASM · ~20 MB</p>
       <h1>Speech separation (cocktail party)</h1>
@@ -27,6 +35,7 @@
       </p>
     </header>
 
+    <main>
     <section class="panel" aria-labelledby="glance-h">
       <h3 id="glance-h">At a glance</h3>
       <table class="inside-table">
@@ -34,7 +43,7 @@
           <tr><th>Model</th><td><a href="https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k" target="_blank" rel="noopener">ConvTasNet</a> (Libri2Mix, clean 2-speaker, 16 kHz)</td></tr>
           <tr><th>Task</th><td><code>audio-to-audio</code> — 2-speaker separation, run via raw ONNX Runtime Web (see note below)</td></tr>
           <tr><th>Runtime</th><td>onnxruntime-web 1.21 (transformers.js has no speech-separation task)</td></tr>
-          <tr><th>Input</th><td><code>mixture</code> <code>[1, samples]</code> float32 — mono at 16 kHz</td></tr>
+          <tr><th>Input</th><td><code>mixture</code> <code>[1, samples]</code> float32 (fp32) — mono at 16 kHz</td></tr>
           <tr><th>Output</th><td><code>sources</code> <code>[1, 2, samples]</code> — two separated speaker waveforms</td></tr>
           <tr><th>Architecture</th><td>time-domain (learned encoder → masking → decoder, no STFT) — light + fast</td></tr>
           <tr><th>Download</th><td>~20 MB, cached after first load (auto-inits on return)</td></tr>
@@ -95,6 +104,29 @@
       </p>
     </section>
 
+    <section aria-labelledby="uc-h">
+      <h2 id="uc-h">Use-case ladder</h2>
+      <div class="model-grid">
+        <a class="model-card" href="./basics/">
+          <h3>Basics · Two-Track Mixer &amp; Permutation-Invariant Unmixer Lab</h3>
+          <p class="muted">Mix two tracks at configurable SNR and overlap offset, run ConvTasNet, solve speaker permutation ambiguity automatically, and inspect real correlation &amp; SI-SDRi improvement.</p>
+        </a>
+        <a class="model-card" href="./practical/">
+          <h3>Practical · Podcast &amp; Interview Cross-Talk Splitter</h3>
+          <p class="muted">Isolate overlapping speakers from a mono interview, control live synchronized Solo, Mute, and Gain faders over a dual-color waveform timeline, and export Mono or Stereo L/R <code>.wav</code> stems.</p>
+        </a>
+        <a class="model-card" href="./wild/">
+          <h3>Wild · Spatial 3D Cocktail-Party Panner</h3>
+          <p class="muted">Pull two overlapping voices apart in 3D space on an interactive room canvas wired to live Web Audio HRTF panning, listener head orientation, and spotlight focus.</p>
+        </a>
+        <a class="model-card" href="./multi-model/">
+          <h3>Multi-model · Cocktail-Party Transcriber (ConvTasNet → Moonshine ASR)</h3>
+          <p class="muted">Chain ConvTasNet (~20 MB) with Moonshine Base ASR (~65 MB) in isolated Web Workers to compare transcripts of the tangled raw mix against each cleanly separated speaker.</p>
+        </a>
+      </div>
+    </section>
+    </main>
+
     <footer class="byline">
       Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Model runs
       locally via <a href="https://onnxruntime.ai/docs/tutorials/web/" target="_blank" rel="noopener">ONNX Runtime Web</a>.
@@ -110,8 +142,8 @@
       document.head.append(style);
       const $ = (id) => document.getElementById(id);
 
-      const engine = new SeparationEngine();
-      let ready = false, busy = false, selectedMix = null, selectedLabel = "";
+      let engine = null;
+      let ready = false, busy = false, selectedMix = null, selectedLabel = "", runSeq = 0;
       const MAX = SR * 6;
       const setAudio = (el, samples) => {
         if (el.dataset.objectUrl) URL.revokeObjectURL(el.dataset.objectUrl);
@@ -129,7 +161,8 @@
       };
 
       async function runSelected() {
-        if (!selectedMix || !ready || busy) return;
+        if (!selectedMix || !ready || busy || !engine) return;
+        const mySeq = ++runSeq;
         busy = true;
         syncRunControl();
         $("status").setAttribute("aria-busy", "true");
@@ -137,6 +170,7 @@
         setStatus(`Separating ${selectedLabel}…`);
         try {
           const { s1, s2, ms } = await engine.separate(selectedMix);
+          if (mySeq !== runSeq) return;
           setAudio($("s1Audio"), s1);
           setAudio($("s2Audio"), s2);
           drawWave($("s1Wave"), s1, waveColor());
@@ -144,11 +178,14 @@
           $("sepOut").hidden = false;
           setStatus(`Separated into 2 speaker tracks · ${(selectedMix.length / SR).toFixed(1)} s · ${ms} ms`);
         } catch (error) {
+          if (mySeq !== runSeq) return;
           setStatus(`Could not separate this file: ${error.message}`, true);
         } finally {
-          busy = false;
-          $("status").removeAttribute("aria-busy");
-          syncRunControl();
+          if (mySeq === runSeq) {
+            busy = false;
+            $("status").removeAttribute("aria-busy");
+            syncRunControl();
+          }
         }
       }
 
@@ -191,12 +228,31 @@
       createModelLoader({
         mount: $("model-loader"),
         model: { modelId: "welcomyou/convtasnet-libri2mix-16k-onnx", runtime: "onnxruntime-web", dtype: "fp32", sizeMB: 20, requiresWebGPU: false },
-        load: (onProgress) => engine.load(onProgress).then(() => engine),
+        load: (onProgress) => {
+          if (!engine || engine.disposed) engine = new SeparationEngine();
+          return engine.load(onProgress).then(() => engine);
+        },
         onReady: () => {
           ready = true;
           syncRunControl();
           if (!selectedMix) setStatus("ConvTasNet is ready. Choose a local two-voice audio file to continue.");
         },
+        dispose: async (inst, reason) => {
+          inst?.dispose?.(reason);
+          engine = null;
+        },
+        onDispose: () => {
+          ready = false;
+          runSeq++;
+          busy = false;
+          $("status").removeAttribute("aria-busy");
+          syncRunControl();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine?.dispose?.("Page closed");
+        engine = null;
       });
     </script>
   </body>

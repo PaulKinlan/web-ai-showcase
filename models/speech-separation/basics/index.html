@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Two-Track Mixer &amp; Permutation-Invariant Unmixer Lab — Speech Separation Basics · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Basics rung for ConvTasNet speech separation: mix two voice tracks at custom SNR and overlap offset, run ConvTasNet locally via ONNX Runtime Web, solve speaker permutation ambiguity automatically, and inspect real correlation and SI-SDRi improvement."
+    />
+    <link rel="canonical" href="https://webai.show/models/speech-separation/basics/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🎚️</text></svg>"
+    />
+    <style>
+      .ss-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.55rem 0.85rem;
+        margin: 0.65rem 0;
+      }
+      .ss-toolbar button,
+      .model-loader button {
+        min-block-size: 44px;
+      }
+      .model-loader summary {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+      }
+      .ss-preset-btn {
+        min-block-size: 44px;
+        padding: 0.45rem 0.9rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-size: 0.86rem;
+        box-shadow: var(--shadow-sm);
+      }
+      .ss-preset-btn[aria-pressed="true"] {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 12%, var(--bg-raised));
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .ss-preset-btn:hover {
+        border-color: var(--accent);
+        background: var(--bg-raised);
+        color: var(--accent);
+      }
+      .ss-upload-label {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-block-size: 44px;
+        padding: 0.45rem 0.9rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-size: 0.86rem;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .ss-upload-label:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .ss-upload-label:focus-within {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .sr-only-input {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .ss-slider-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+        gap: 0.75rem;
+        margin: 0.75rem 0;
+      }
+      .ss-slider-card {
+        padding: 0.65rem 0.8rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .ss-slider-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.5rem;
+        font-size: 0.85rem;
+      }
+      .ss-slider-head output {
+        font-family: var(--font-mono);
+        font-weight: 600;
+        color: var(--accent);
+      }
+      .ss-slider-card input[type="range"] {
+        inline-size: 100%;
+        min-block-size: 44px;
+      }
+      .ss-track-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+        gap: 0.9rem;
+        margin: 0.85rem 0;
+      }
+      .ss-track-card {
+        padding: 0.85rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+      .ss-track-card.is-mix {
+        border-inline-start: 4px solid var(--warn);
+      }
+      .ss-track-card.is-a {
+        border-inline-start: 4px solid var(--accent);
+      }
+      .ss-track-card.is-b {
+        border-inline-start: 4px solid var(--good);
+      }
+      .ss-track-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.4rem;
+      }
+      .ss-track-head h3 {
+        margin: 0;
+        font-size: 0.98rem;
+      }
+      .ss-badge {
+        display: inline-flex;
+        align-items: center;
+        font-family: var(--font-mono);
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+        color: var(--muted);
+      }
+      .ss-badge.match-a {
+        border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+        background: color-mix(in srgb, var(--accent) 10%, var(--bg-raised));
+        color: var(--accent);
+      }
+      .ss-badge.match-b {
+        border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+        background: color-mix(in srgb, var(--good) 10%, var(--bg-raised));
+        color: var(--good);
+      }
+      .ss-wave {
+        inline-size: 100%;
+        block-size: 68px;
+        display: block;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+      }
+      .ss-track-card audio {
+        inline-size: 100%;
+        max-inline-size: 100%;
+      }
+      .ss-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+        gap: 0.55rem;
+        margin: 0.85rem 0;
+      }
+      .ss-metric {
+        padding: 0.65rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .ss-metric span {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 0.7rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .ss-metric strong {
+        display: block;
+        margin-top: 0.15rem;
+        font-family: var(--font-mono);
+        font-size: 0.96rem;
+        color: var(--color);
+      }
+      .ss-metric strong.is-good {
+        color: var(--good);
+      }
+      .ss-credit-note {
+        font-size: 0.82rem;
+        color: var(--muted);
+        padding: 0.6rem 0.8rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        margin: 0.65rem 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">Speech separation</a>
+      <span aria-hidden="true">·</span>
+      <span>Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Speech separation use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · ConvTasNet 16 kHz · WASM · ~20 MB</p>
+      <h1>Two-Track Mixer &amp; Permutation-Invariant Unmixer Lab</h1>
+      <p class="lede">
+        Because <strong>ConvTasNet</strong> has no notion of who is “Speaker 1” or “Speaker 2”, its two
+        output slots <code>[1, 2, N]</code> arrive in arbitrary order — a core problem in source
+        separation called <strong>permutation ambiguity</strong>. Mix two known tracks below at any SNR
+        and overlap offset, separate the mixture on-device, and watch permutation-invariant matching
+        (PIT) pair <code>s1</code> / <code>s2</code> back to <code>Track A</code> / <code>Track B</code>
+        while measuring real correlation and <strong>SI-SDR improvement</strong> against the raw mix.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h">1 · Model &amp; two-track mixture builder</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="run-status" role="status" aria-live="polite">
+          Prepare ConvTasNet above to separate the two-track mixture on-device.
+        </p>
+        <p class="status err" id="err-status" role="alert" hidden></p>
+
+        <div class="ss-toolbar" role="group" aria-label="Built-in source pairs">
+          <button
+            type="button"
+            class="ss-preset-btn"
+            id="preset-speech"
+            aria-pressed="true"
+          >
+            JFK + LibriSpeech (real speech pair)
+          </button>
+          <button
+            type="button"
+            class="ss-preset-btn"
+            id="preset-synth"
+            aria-pressed="false"
+          >
+            Synthesized dual-voice formants (instant offline)
+          </button>
+        </div>
+
+        <div class="ss-toolbar">
+          <label class="ss-upload-label" for="file-a">
+            Upload custom Track A
+            <input type="file" id="file-a" class="sr-only-input" accept="audio/*" />
+          </label>
+          <label class="ss-upload-label" for="file-b">
+            Upload custom Track B
+            <input type="file" id="file-b" class="sr-only-input" accept="audio/*" />
+          </label>
+        </div>
+
+        <div class="ss-slider-grid">
+          <div class="ss-slider-card">
+            <div class="ss-slider-head">
+              <label for="snr-slider">Mix SNR (Track A vs B)</label>
+              <output id="snr-out" for="snr-slider">0 dB</output>
+            </div>
+            <input type="range" id="snr-slider" min="-6" max="6" step="1" value="0" />
+          </div>
+          <div class="ss-slider-card">
+            <div class="ss-slider-head">
+              <label for="offset-slider">Track B overlap offset</label>
+              <output id="offset-out" for="offset-slider">0.0 s</output>
+            </div>
+            <input type="range" id="offset-slider" min="0" max="1.5" step="0.1" value="0" />
+          </div>
+          <div class="ss-slider-card">
+            <div class="ss-slider-head">
+              <label for="dur-slider">Mixture window length</label>
+              <output id="dur-out" for="dur-slider">4.0 s</output>
+            </div>
+            <input type="range" id="dur-slider" min="2" max="5" step="0.5" value="4" />
+          </div>
+        </div>
+
+        <div class="ss-toolbar">
+          <button type="button" id="btn-separate" disabled>Separate mixture with ConvTasNet</button>
+          <button type="button" class="secondary" id="btn-rebuild">Rebuild mix only</button>
+        </div>
+
+        <p class="ss-credit-note" id="source-credit">
+          <strong>Client-side mixed clips (zero bundled media in speech-separation):</strong>
+          Track A: JFK Inaugural Address excerpt (20 Jan 1961, Public Domain — U.S. government work).
+          Track B: LibriSpeech <code>test-clean</code> <code>61-70968-0000</code> (Paul-Gabriel Wiener
+          reading <em>Robin Hood</em> ch. 4; Panayotov et al., OpenSLR SLR12,
+          <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>).
+        </p>
+      </section>
+
+      <section class="panel" aria-labelledby="mix-h">
+        <h2 id="mix-h">2 · Clean references &amp; mono cocktail-party mixture</h2>
+        <div class="ss-track-grid">
+          <article class="ss-track-card is-a">
+            <div class="ss-track-head">
+              <h3 id="label-a">Track A · JFK (1961)</h3>
+              <span class="ss-badge match-a" id="rms-a">– dBFS</span>
+            </div>
+            <audio id="audio-a" controls aria-label="Clean reference Track A"></audio>
+            <canvas id="wave-a" class="ss-wave" width="440" height="68" role="img" aria-label="Track A waveform"></canvas>
+          </article>
+
+          <article class="ss-track-card is-b">
+            <div class="ss-track-head">
+              <h3 id="label-b">Track B · LibriSpeech</h3>
+              <span class="ss-badge match-b" id="rms-b">– dBFS</span>
+            </div>
+            <audio id="audio-b" controls aria-label="Clean reference Track B"></audio>
+            <canvas id="wave-b" class="ss-wave" width="440" height="68" role="img" aria-label="Track B waveform"></canvas>
+          </article>
+
+          <article class="ss-track-card is-mix">
+            <div class="ss-track-head">
+              <h3>Mono Mixture (A + B)</h3>
+              <span class="ss-badge" id="mix-meta">–</span>
+            </div>
+            <audio id="audio-mix" controls aria-label="Combined mono mixture fed to ConvTasNet"></audio>
+            <canvas id="wave-mix" class="ss-wave" width="440" height="68" role="img" aria-label="Mono mixture waveform"></canvas>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="out-h">
+        <h2 id="out-h">3 · Separated outputs &amp; permutation-invariant evaluation</h2>
+        <div class="ss-metrics" aria-label="Permutation-invariant separation metrics">
+          <div class="ss-metric">
+            <span>Permutation solved</span>
+            <strong id="m-perm">–</strong>
+          </div>
+          <div class="ss-metric">
+            <span>Track A · SI-SDR / |r|</span>
+            <strong id="m-a">–</strong>
+          </div>
+          <div class="ss-metric">
+            <span>Track B · SI-SDR / |r|</span>
+            <strong id="m-b">–</strong>
+          </div>
+          <div class="ss-metric">
+            <span>Mean SI-SDRi vs mix</span>
+            <strong id="m-sdri">–</strong>
+          </div>
+          <div class="ss-metric">
+            <span>Losing permutation</span>
+            <strong id="m-alt">–</strong>
+          </div>
+          <div class="ss-metric">
+            <span>Latency / RTF</span>
+            <strong id="m-latency">–</strong>
+          </div>
+        </div>
+
+        <div class="ss-track-grid" id="out-grid">
+          <article class="ss-track-card" id="card-s1">
+            <div class="ss-track-head">
+              <h3>ConvTasNet Output <code>s1</code></h3>
+              <span class="ss-badge" id="badge-s1">Waiting for inference</span>
+            </div>
+            <audio id="audio-s1" controls aria-label="Separated speaker output s1"></audio>
+            <canvas id="wave-s1" class="ss-wave" width="440" height="68" role="img" aria-label="Separated output s1 waveform"></canvas>
+          </article>
+
+          <article class="ss-track-card" id="card-s2">
+            <div class="ss-track-head">
+              <h3>ConvTasNet Output <code>s2</code></h3>
+              <span class="ss-badge" id="badge-s2">Waiting for inference</span>
+            </div>
+            <audio id="audio-s2" controls aria-label="Separated speaker output s2"></audio>
+            <canvas id="wave-s2" class="ss-wave" width="440" height="68" role="img" aria-label="Separated output s2 waveform"></canvas>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">4 · Inside the ONNX worker &amp; permutation-invariant scorer</h2>
+        <p class="muted">
+          Inspect the exact raw ONNX Runtime Web inference path and the pure SI-SDR / permutation
+          matcher driving the live numbers above.
+        </p>
+        <details
+          class="show-code"
+          data-src="../worker.js"
+          data-lines="59-88"
+          data-label="models/speech-separation/worker.js (ORT session &amp; sources [1, 2, N] split)"
+        >
+          <summary>Show the code — ConvTasNet inference in worker.js</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="../separation-core.mjs"
+          data-lines="220-328"
+          data-label="models/speech-separation/separation-core.mjs (SI-SDR &amp; PIT permutation matching)"
+        >
+          <summary>Show the code — SI-SDR &amp; permutation-invariant matcher</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      Model: <a href="https://huggingface.co/JorisCos/ConvTasNet_Libri2Mix_sepclean_16k" target="_blank" rel="noopener">ConvTasNet Libri2Mix 16 kHz</a>
+      (CC BY-SA 4.0) via <a href="https://onnxruntime.ai/docs/tutorials/web/" target="_blank" rel="noopener">ONNX Runtime Web</a> (onnxruntime-web 1.21).
+      Sample voices: JFK Inaugural Address (Public Domain) &amp; LibriSpeech 61-70968-0000 (CC BY 4.0).
+    </footer>
+
+    <script type="module">
+      import {
+        decodeTo16kMono,
+        drawWave,
+        fetchAudio16kMono,
+        floatToWavBlob,
+        SeparationEngine,
+        SR,
+      } from "../separation.js";
+      import {
+        CLIP_SOURCES,
+        matchPermutation,
+        mixSignals,
+        rmsToDb,
+        synthDualToneMix,
+      } from "../separation-core.mjs";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+
+      const $ = (id) => document.getElementById(id);
+
+      let engine = null;
+      let ready = false;
+      let busy = false;
+      let hasAutoRun = false;
+      let runSeq = 0;
+
+      let sourceMode = "speech"; // "speech" | "synth" | "custom"
+      let rawA = null;
+      let rawB = null;
+      let labelA = CLIP_SOURCES.jfk.shortLabel;
+      let labelB = CLIP_SOURCES.libri.shortLabel;
+      let currentMix = null; // output of mixSignals()
+
+      const cachedClips = new Map();
+      const objectUrls = new Map();
+
+      function tokenColor(name) {
+        return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      }
+
+      function setAudioEl(id, samples) {
+        const el = $(id);
+        const prev = objectUrls.get(id);
+        if (prev) URL.revokeObjectURL(prev);
+        const url = URL.createObjectURL(floatToWavBlob(samples, SR));
+        objectUrls.set(id, url);
+        el.src = url;
+      }
+
+      function showError(msg) {
+        $("err-status").textContent = msg;
+        $("err-status").hidden = !msg;
+      }
+
+      function setStatus(msg) {
+        $("run-status").textContent = msg;
+      }
+
+      function syncButtons() {
+        $("btn-separate").disabled = !ready || !currentMix || busy;
+        $("btn-rebuild").disabled = !rawA || !rawB || busy;
+      }
+
+      function updatePresetButtons() {
+        $("preset-speech").setAttribute("aria-pressed", String(sourceMode === "speech"));
+        $("preset-synth").setAttribute("aria-pressed", String(sourceMode === "synth"));
+      }
+
+      async function getClip(srcObj) {
+        if (cachedClips.has(srcObj.id)) return cachedClips.get(srcObj.id);
+        const pcm = await fetchAudio16kMono(srcObj.urlFromRung);
+        cachedClips.set(srcObj.id, pcm);
+        return pcm;
+      }
+
+      function rebuildMix() {
+        if (!rawA || !rawB) return null;
+        const snrDb = Number($("snr-slider").value);
+        const offsetSec = Number($("offset-slider").value);
+        const durationSec = Number($("dur-slider").value);
+
+        const mixed = mixSignals(rawA, rawB, { snrDb, offsetSec, sr: SR, durationSec });
+        currentMix = mixed;
+
+        $("label-a").textContent = `Track A · ${labelA}`;
+        $("label-b").textContent = `Track B · ${labelB}`;
+        $("rms-a").textContent = `${rmsToDb(mixed.rmsA).toFixed(1)} dBFS`;
+        $("rms-b").textContent = `${rmsToDb(mixed.rmsB).toFixed(1)} dBFS`;
+        $("mix-meta").textContent =
+          `${mixed.durationSec.toFixed(1)} s · SNR ${mixed.actualSnrDb >= 0 ? "+" : ""}${mixed.actualSnrDb.toFixed(1)} dB`;
+
+        setAudioEl("audio-a", mixed.refA);
+        setAudioEl("audio-b", mixed.refB);
+        setAudioEl("audio-mix", mixed.mix);
+        drawWave($("wave-a"), mixed.refA, tokenColor("--accent"));
+        drawWave($("wave-b"), mixed.refB, tokenColor("--good"));
+        drawWave($("wave-mix"), mixed.mix, tokenColor("--warn"));
+
+        syncButtons();
+        return mixed;
+      }
+
+      async function loadSpeechPair() {
+        showError("");
+        sourceMode = "speech";
+        updatePresetButtons();
+        setStatus("Loading JFK + LibriSpeech clips client-side…");
+        try {
+          const [a, b] = await Promise.all([
+            getClip(CLIP_SOURCES.jfk),
+            getClip(CLIP_SOURCES.libri),
+          ]);
+          rawA = a;
+          rawB = b;
+          labelA = CLIP_SOURCES.jfk.shortLabel;
+          labelB = CLIP_SOURCES.libri.shortLabel;
+          rebuildMix();
+          setStatus(
+            ready
+              ? "JFK + LibriSpeech mixture ready. Press Separate mixture or tune SNR/offset."
+              : "JFK + LibriSpeech mixture built locally. Prepare ConvTasNet above to separate.",
+          );
+        } catch (err) {
+          showError(`Could not load speech clips: ${err?.message || err}`);
+          setStatus("Failed to build speech pair — see error above.");
+        }
+      }
+
+      function loadSynthPair() {
+        showError("");
+        sourceMode = "synth";
+        updatePresetButtons();
+        const dur = Number($("dur-slider").value);
+        const synth = synthDualToneMix(SR, Math.max(dur, 5));
+        rawA = synth.sigA;
+        rawB = synth.sigB;
+        labelA = "Voice A (135 Hz formant)";
+        labelB = "Voice B (235 Hz formant)";
+        rebuildMix();
+        setStatus(
+          ready
+            ? "Offline dual-voice formant mix ready. Press Separate mixture to run ConvTasNet."
+            : "Offline dual-voice formant mix ready. Prepare ConvTasNet above to separate.",
+        );
+      }
+
+      async function runSeparation() {
+        if (!ready || !engine || !currentMix || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncButtons();
+        showError("");
+        setStatus(`Running ConvTasNet on ${currentMix.durationSec.toFixed(1)} s mixture (WASM)…`);
+        try {
+          const { s1, s2, ms } = await engine.separate(currentMix.mix);
+          if (mySeq !== runSeq) return;
+
+          const pit = matchPermutation(currentMix.refA, currentMix.refB, s1, s2, currentMix.mix);
+          const s1Target = pit.swapped ? "B" : "A";
+          const s2Target = pit.swapped ? "A" : "B";
+
+          setAudioEl("audio-s1", s1);
+          setAudioEl("audio-s2", s2);
+          drawWave($("wave-s1"), s1, tokenColor(s1Target === "A" ? "--accent" : "--good"));
+          drawWave($("wave-s2"), s2, tokenColor(s2Target === "A" ? "--accent" : "--good"));
+
+          const card1 = $("card-s1");
+          const card2 = $("card-s2");
+          card1.classList.toggle("is-a", s1Target === "A");
+          card1.classList.toggle("is-b", s1Target === "B");
+          card2.classList.toggle("is-a", s2Target === "A");
+          card2.classList.toggle("is-b", s2Target === "B");
+
+          const b1 = $("badge-s1");
+          const b2 = $("badge-s2");
+          b1.textContent = `Matched → Track ${s1Target} (${s1Target === "A" ? labelA : labelB})`;
+          b1.className = `ss-badge ${s1Target === "A" ? "match-a" : "match-b"}`;
+          b2.textContent = `Matched → Track ${s2Target} (${s2Target === "A" ? labelA : labelB})`;
+          b2.className = `ss-badge ${s2Target === "A" ? "match-a" : "match-b"}`;
+
+          const fmtSigned = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} dB`;
+          $("m-perm").textContent = pit.swapped
+            ? "Swapped (s1↔B, s2↔A)"
+            : "Straight (s1↔A, s2↔B)";
+          $("m-a").textContent = `${pit.siSdrA.toFixed(1)} dB · |r|=${pit.absCorrA.toFixed(2)}`;
+          $("m-b").textContent = `${pit.siSdrB.toFixed(1)} dB · |r|=${pit.absCorrB.toFixed(2)}`;
+          const sdriEl = $("m-sdri");
+          sdriEl.textContent = fmtSigned(pit.meanSiSdrImprovement);
+          sdriEl.classList.toggle("is-good", pit.meanSiSdrImprovement > 0);
+          $("m-alt").textContent = `${pit.altMeanSiSdr.toFixed(1)} dB (wrong order)`;
+          const rtf = (ms / 1000) / currentMix.durationSec;
+          $("m-latency").textContent = `${ms} ms · ${rtf.toFixed(2)}× RTF`;
+
+          setStatus(
+            `Separated in ${ms} ms · PIT chose ${pit.swapped ? "swapped" : "straight"} order · mean SI-SDRi ${fmtSigned(pit.meanSiSdrImprovement)} (A: ${fmtSigned(pit.siSdrImprovementA)}, B: ${fmtSigned(pit.siSdrImprovementB)}).`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq) return;
+          showError(`ConvTasNet separation failed: ${err?.message || err}`);
+          setStatus("Separation failed — see error above.");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      $("snr-slider").addEventListener("input", () => {
+        const v = Number($("snr-slider").value);
+        $("snr-out").textContent = `${v > 0 ? "+" : ""}${v} dB`;
+        rebuildMix();
+      });
+      $("offset-slider").addEventListener("input", () => {
+        $("offset-out").textContent = `${Number($("offset-slider").value).toFixed(1)} s`;
+        rebuildMix();
+      });
+      $("dur-slider").addEventListener("input", () => {
+        $("dur-out").textContent = `${Number($("dur-slider").value).toFixed(1)} s`;
+        rebuildMix();
+      });
+
+      $("preset-speech").addEventListener("click", async () => {
+        await loadSpeechPair();
+        if (ready && currentMix) void runSeparation();
+      });
+      $("preset-synth").addEventListener("click", () => {
+        loadSynthPair();
+        if (ready && currentMix) void runSeparation();
+      });
+      $("btn-rebuild").addEventListener("click", () => {
+        rebuildMix();
+        setStatus("Mixture rebuilt with updated SNR / offset. Press Separate mixture to run ConvTasNet.");
+      });
+      $("btn-separate").addEventListener("click", () => void runSeparation());
+
+      async function handleUpload(which, file) {
+        if (!file) return;
+        showError("");
+        try {
+          const decoded = await decodeTo16kMono(await file.arrayBuffer());
+          if (!decoded.length) throw new Error("Decoded file has no audio samples.");
+          sourceMode = "custom";
+          updatePresetButtons();
+          if (which === "A") {
+            rawA = decoded;
+            labelA = file.name;
+          } else {
+            rawB = decoded;
+            labelB = file.name;
+          }
+          rebuildMix();
+          setStatus(`Loaded custom Track ${which} (${file.name}). Press Separate mixture to evaluate.`);
+        } catch (err) {
+          showError(`Could not decode Track ${which}: ${err?.message || err}`);
+        }
+      }
+      $("file-a").addEventListener("change", (e) => void handleUpload("A", e.target.files?.[0]));
+      $("file-b").addEventListener("change", (e) => void handleUpload("B", e.target.files?.[0]));
+
+      // Preload default speech mix immediately so players & waveforms populate right away.
+      const initialMixPromise = loadSpeechPair();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "welcomyou/convtasnet-libri2mix-16k-onnx",
+          runtime: "onnxruntime-web",
+          dtype: "fp32",
+          sizeMB: 20,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => {
+          if (!engine || engine.disposed) engine = new SeparationEngine();
+          return engine.load(onProgress).then(() => engine);
+        },
+        onReady: async () => {
+          ready = true;
+          showError("");
+          await initialMixPromise;
+          syncButtons();
+          if (!hasAutoRun && currentMix) {
+            hasAutoRun = true;
+            await runSeparation();
+          }
+        },
+        dispose: async (inst, reason) => {
+          inst?.dispose?.(reason);
+          engine = null;
+        },
+        onDispose: () => {
+          ready = false;
+          runSeq++;
+          busy = false;
+          syncButtons();
+        },
+        onError: (err) => showError(`ConvTasNet load error: ${err?.message || err}`),
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine?.dispose?.("Page closed");
+        engine = null;
+        for (const url of objectUrls.values()) URL.revokeObjectURL(url);
+        objectUrls.clear();
+      });
+    </script>
+  </body>
+</html>
