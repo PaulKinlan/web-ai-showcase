@@ -253,7 +253,7 @@
         <p class="ss-credit-note">
           <strong>Client-side mixed clips (zero bundled media in speech-separation):</strong>
           JFK Inaugural Address (20 Jan 1961, Public Domain) + LibriSpeech <code>test-clean</code>
-          <code>61-70968-0000</code> (Paul-Gabriel Wiener reading <em>Robin Hood</em> ch. 4; OpenSLR SLR12,
+          <code>61-70968-0000</code> (Paul-Gabriel Wiener reading <em>Robin Hood</em> ch. 4; Panayotov et al., OpenSLR SLR12,
           <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>),
           plus offline synthesized dual-voice formants.
         </p>
@@ -292,7 +292,8 @@
               width="520"
               height="416"
               tabindex="0"
-              role="img"
+              role="application"
+              aria-roledescription="interactive 2D room"
               aria-label="Top-down 2D room canvas with listener at center and draggable Speaker 1 and Speaker 2 tokens. Press 1 or 2 to select a speaker and arrow keys to move, or use the coordinate sliders."
             ></canvas>
             <p class="ss-room-hint" id="room-hint">
@@ -422,6 +423,8 @@
 
       let audioCtx = null;
       let playing = false;
+      let playSeq = 0;
+      let sourceSeq = 0;
       let graph = null; // { srcMix, src1, src2, gMix, g1, g2, pan1, pan2, kind }
       let rafId = null;
 
@@ -517,6 +520,7 @@
       }
 
       function stopAudio() {
+        playSeq++;
         if (rafId != null) {
           cancelAnimationFrame(rafId);
           rafId = null;
@@ -527,6 +531,11 @@
               src.onended = null;
               src.stop();
               src.disconnect();
+            } catch { /* ignore */ }
+          }
+          for (const node of [graph.gMix, graph.g1, graph.g2, graph.pan1, graph.pan2]) {
+            try {
+              node.disconnect();
             } catch { /* ignore */ }
           }
           graph = null;
@@ -561,58 +570,71 @@
       async function startAudio() {
         if (!mixPcm || !s1Pcm || !s2Pcm) return;
         stopAudio();
-        const AC = self.AudioContext || self.webkitAudioContext;
-        if (!audioCtx || audioCtx.state === "closed") audioCtx = new AC();
-        if (audioCtx.state === "suspended") await audioCtx.resume();
+        const myPlaySeq = ++playSeq;
+        const snapMix = mixPcm;
+        const snapS1 = s1Pcm;
+        const snapS2 = s2Pcm;
+        try {
+          const AC = self.AudioContext || self.webkitAudioContext;
+          if (!audioCtx || audioCtx.state === "closed") audioCtx = new AC();
+          if (audioCtx.state === "suspended") await audioCtx.resume();
+          if (myPlaySeq !== playSeq || !mixPcm || !s1Pcm || !s2Pcm || mixPcm !== snapMix) return;
 
-        const loop = $("loop-toggle").checked;
-        const srcMix = audioCtx.createBufferSource();
-        const src1 = audioCtx.createBufferSource();
-        const src2 = audioCtx.createBufferSource();
-        srcMix.buffer = makeBuffer(audioCtx, peakNormalize(mixPcm, 0.9));
-        src1.buffer = makeBuffer(audioCtx, peakNormalize(s1Pcm, 0.9));
-        src2.buffer = makeBuffer(audioCtx, peakNormalize(s2Pcm, 0.9));
-        srcMix.loop = loop;
-        src1.loop = loop;
-        src2.loop = loop;
+          const loop = $("loop-toggle").checked;
+          const srcMix = audioCtx.createBufferSource();
+          const src1 = audioCtx.createBufferSource();
+          const src2 = audioCtx.createBufferSource();
+          srcMix.buffer = makeBuffer(audioCtx, peakNormalize(snapMix, 0.9));
+          src1.buffer = makeBuffer(audioCtx, peakNormalize(snapS1, 0.9));
+          src2.buffer = makeBuffer(audioCtx, peakNormalize(snapS2, 0.9));
+          srcMix.loop = loop;
+          src1.loop = loop;
+          src2.loop = loop;
 
-        const gMix = audioCtx.createGain();
-        const g1 = audioCtx.createGain();
-        const g2 = audioCtx.createGain();
-        const p1 = createSpatialPanner(audioCtx);
-        const p2 = createSpatialPanner(audioCtx);
+          const gMix = audioCtx.createGain();
+          const g1 = audioCtx.createGain();
+          const g2 = audioCtx.createGain();
+          const p1 = createSpatialPanner(audioCtx);
+          const p2 = createSpatialPanner(audioCtx);
 
-        $("audio-backend-note").textContent = p1.kind === "hrtf"
-          ? "Spatial engine: Web Audio HRTF PannerNode (3D binaural)"
-          : "Spatial engine: Web Audio StereoPannerNode (fallback)";
+          $("audio-backend-note").textContent = p1.kind === "hrtf"
+            ? "Spatial engine: Web Audio HRTF PannerNode (3D binaural)"
+            : "Spatial engine: Web Audio StereoPannerNode (fallback)";
 
-        srcMix.connect(gMix).connect(audioCtx.destination);
-        src1.connect(g1).connect(p1.node).connect(audioCtx.destination);
-        src2.connect(g2).connect(p2.node).connect(audioCtx.destination);
+          srcMix.connect(gMix).connect(audioCtx.destination);
+          src1.connect(g1).connect(p1.node).connect(audioCtx.destination);
+          src2.connect(g2).connect(p2.node).connect(audioCtx.destination);
 
-        graph = { srcMix, src1, src2, gMix, g1, g2, pan1: p1.node, pan2: p2.node, kind: p1.kind };
-        applySpatialAudio();
+          graph = { srcMix, src1, src2, gMix, g1, g2, pan1: p1.node, pan2: p2.node, kind: p1.kind };
+          applySpatialAudio();
 
-        const t0 = audioCtx.currentTime + 0.02;
-        srcMix.start(t0);
-        src1.start(t0);
-        src2.start(t0);
-        playing = true;
-        syncControls();
+          const t0 = audioCtx.currentTime + 0.02;
+          srcMix.start(t0);
+          src1.start(t0);
+          src2.start(t0);
+          playing = true;
+          syncControls();
 
-        src1.onended = () => {
-          if (playing && !$("loop-toggle").checked) stopAudio();
-        };
-
-        if (!reducedMotion()) {
-          const animate = () => {
-            if (!playing) return;
-            drawRoom(performance.now());
-            rafId = requestAnimationFrame(animate);
+          src1.onended = () => {
+            if (myPlaySeq === playSeq && playing && !$("loop-toggle").checked) stopAudio();
           };
-          rafId = requestAnimationFrame(animate);
-        } else {
-          drawRoom();
+
+          if (!reducedMotion()) {
+            const animate = () => {
+              if (myPlaySeq !== playSeq || !playing) return;
+              drawRoom(performance.now());
+              rafId = requestAnimationFrame(animate);
+            };
+            rafId = requestAnimationFrame(animate);
+          } else {
+            drawRoom();
+          }
+        } catch (err) {
+          if (myPlaySeq === playSeq) {
+            playing = false;
+            syncControls();
+            showError(`Spatial audio playback failed: ${err?.message || err}`);
+          }
         }
       }
 
@@ -954,8 +976,8 @@
           btn.setAttribute("aria-pressed", String(p.id === activePresetId));
           btn.textContent = p.label;
           btn.addEventListener("click", async () => {
-            await loadPreset(p.id);
-            if (ready && mixPcm) void runSeparation();
+            const ok = await loadPreset(p.id);
+            if (ok && ready && mixPcm) void runSeparation();
           });
           strip.append(btn);
         }
@@ -968,6 +990,9 @@
       }
 
       async function loadPreset(id) {
+        const mySourceSeq = ++sourceSeq;
+        runSeq++;
+        busy = false;
         const preset = MIX_PRESETS.find((p) => p.id === id) || MIX_PRESETS[0];
         stopAudio();
         showError("");
@@ -976,43 +1001,53 @@
         updatePresetPressed();
         s1Pcm = null;
         s2Pcm = null;
+        syncControls();
         try {
+          let nextMix;
           if (preset.kind === "synth") {
-            mixPcm = synthDualToneMix(SR, preset.durationSec).mix;
+            nextMix = synthDualToneMix(SR, preset.durationSec).mix;
           } else {
             setStatus(`Mixing ${preset.label} client-side…`);
             const [a, b] = await Promise.all([
               getClip(CLIP_SOURCES.jfk),
               getClip(CLIP_SOURCES.libri),
             ]);
-            mixPcm = mixSignals(a, b, {
+            if (mySourceSeq !== sourceSeq) return false;
+            nextMix = mixSignals(a, b, {
               snrDb: preset.snrDb,
               offsetSec: preset.offsetSec,
               sr: SR,
               durationSec: preset.durationSec,
             }).mix;
           }
+          if (mySourceSeq !== sourceSeq) return false;
+          mixPcm = nextMix;
           syncControls();
           setStatus(
             ready
               ? `${preset.label} ready. Press Separate into 3D stage.`
               : `${preset.label} ready. Prepare ConvTasNet above to separate into 3D space.`,
           );
+          return true;
         } catch (err) {
+          if (mySourceSeq !== sourceSeq) return false;
           showError(`Could not load preset: ${err?.message || err}`);
+          return false;
         }
       }
 
       async function runSeparation() {
-        if (!ready || !engine || !mixPcm || busy) return;
+        if (!ready || !engine || !mixPcm) return;
+        const snapMix = mixPcm;
+        const snapLabel = currentLabel;
         const mySeq = ++runSeq;
         stopAudio();
         busy = true;
         syncControls();
         showError("");
-        setStatus(`Separating “${currentLabel}” for 3D room placement…`);
+        setStatus(`Separating “${snapLabel}” for 3D room placement…`);
         try {
-          const { s1, s2, ms } = await engine.separate(mixPcm);
+          const { s1, s2, ms } = await engine.separate(snapMix);
           if (mySeq !== runSeq) return;
           s1Pcm = s1;
           s2Pcm = s2;
@@ -1038,10 +1073,15 @@
       $("file-input").addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const mySourceSeq = ++sourceSeq;
+        runSeq++;
+        busy = false;
         stopAudio();
         showError("");
+        syncControls();
         try {
           let pcm = await decodeTo16kMono(await file.arrayBuffer());
+          if (mySourceSeq !== sourceSeq) return;
           if (!pcm.length) throw new Error("Decoded audio is empty.");
           if (pcm.length > MAX_SAMPLES) pcm = pcm.subarray(0, MAX_SAMPLES);
           activePresetId = "";
@@ -1053,6 +1093,7 @@
           syncControls();
           if (ready) await runSeparation();
         } catch (err) {
+          if (mySourceSeq !== sourceSeq) return;
           showError(`Could not decode audio file: ${err?.message || err}`);
         }
       });
@@ -1073,9 +1114,13 @@
             showError(`Microphone unavailable or denied: ${err?.message || err}. Presets and upload remain ready.`);
           }
         } else {
+          const mySourceSeq = ++sourceSeq;
+          runSeq++;
+          busy = false;
           $("btn-mic").disabled = true;
           try {
             const { samples } = await mic.stop();
+            if (mySourceSeq !== sourceSeq) return;
             let pcm = samples.length > MAX_SAMPLES ? samples.subarray(0, MAX_SAMPLES) : samples;
             if (!pcm.length) throw new Error("Recording contained no samples.");
             activePresetId = "";
@@ -1087,6 +1132,7 @@
             syncControls();
             if (ready) await runSeparation();
           } catch (err) {
+            if (mySourceSeq !== sourceSeq) return;
             showError(`Recording decode failed: ${err?.message || err}`);
           } finally {
             $("btn-mic").textContent = "Record microphone";
@@ -1131,6 +1177,7 @@
           runSeq++;
           busy = false;
           stopAudio();
+          setStatus("ConvTasNet released from memory. Reload or download above to separate into 3D space.");
           syncControls();
         },
         onError: (err) => showError(`ConvTasNet load error: ${err?.message || err}`),

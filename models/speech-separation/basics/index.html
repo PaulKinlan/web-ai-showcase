@@ -429,7 +429,7 @@
         <details
           class="show-code"
           data-src="../separation-core.mjs"
-          data-lines="220-328"
+          data-lines="220-337"
           data-label="models/speech-separation/separation-core.mjs (SI-SDR &amp; PIT permutation matching)"
         >
           <summary>Show the code — SI-SDR &amp; permutation-invariant matcher</summary>
@@ -470,6 +470,7 @@
       let busy = false;
       let hasAutoRun = false;
       let runSeq = 0;
+      let sourceSeq = 0;
 
       let sourceMode = "speech"; // "speech" | "synth" | "custom"
       let rawA = null;
@@ -522,6 +523,8 @@
 
       function rebuildMix() {
         if (!rawA || !rawB) return null;
+        runSeq++;
+        busy = false;
         const snrDb = Number($("snr-slider").value);
         const offsetSec = Number($("offset-slider").value);
         const durationSec = Number($("dur-slider").value);
@@ -548,15 +551,20 @@
       }
 
       async function loadSpeechPair() {
+        const mySourceSeq = ++sourceSeq;
+        runSeq++;
+        busy = false;
         showError("");
         sourceMode = "speech";
         updatePresetButtons();
         setStatus("Loading JFK + LibriSpeech clips client-side…");
+        syncButtons();
         try {
           const [a, b] = await Promise.all([
             getClip(CLIP_SOURCES.jfk),
             getClip(CLIP_SOURCES.libri),
           ]);
+          if (mySourceSeq !== sourceSeq) return false;
           rawA = a;
           rawB = b;
           labelA = CLIP_SOURCES.jfk.shortLabel;
@@ -567,13 +575,19 @@
               ? "JFK + LibriSpeech mixture ready. Press Separate mixture or tune SNR/offset."
               : "JFK + LibriSpeech mixture built locally. Prepare ConvTasNet above to separate.",
           );
+          return true;
         } catch (err) {
+          if (mySourceSeq !== sourceSeq) return false;
           showError(`Could not load speech clips: ${err?.message || err}`);
           setStatus("Failed to build speech pair — see error above.");
+          return false;
         }
       }
 
       function loadSynthPair() {
+        sourceSeq++;
+        runSeq++;
+        busy = false;
         showError("");
         sourceMode = "synth";
         updatePresetButtons();
@@ -592,17 +606,20 @@
       }
 
       async function runSeparation() {
-        if (!ready || !engine || !currentMix || busy) return;
+        if (!ready || !engine || !currentMix) return;
+        const snapMix = currentMix;
+        const snapLabelA = labelA;
+        const snapLabelB = labelB;
         const mySeq = ++runSeq;
         busy = true;
         syncButtons();
         showError("");
-        setStatus(`Running ConvTasNet on ${currentMix.durationSec.toFixed(1)} s mixture (WASM)…`);
+        setStatus(`Running ConvTasNet on ${snapMix.durationSec.toFixed(1)} s mixture (WASM)…`);
         try {
-          const { s1, s2, ms } = await engine.separate(currentMix.mix);
+          const { s1, s2, ms } = await engine.separate(snapMix.mix);
           if (mySeq !== runSeq) return;
 
-          const pit = matchPermutation(currentMix.refA, currentMix.refB, s1, s2, currentMix.mix);
+          const pit = matchPermutation(snapMix.refA, snapMix.refB, s1, s2, snapMix.mix);
           const s1Target = pit.swapped ? "B" : "A";
           const s2Target = pit.swapped ? "A" : "B";
 
@@ -620,9 +637,9 @@
 
           const b1 = $("badge-s1");
           const b2 = $("badge-s2");
-          b1.textContent = `Matched → Track ${s1Target} (${s1Target === "A" ? labelA : labelB})`;
+          b1.textContent = `Matched → Track ${s1Target} (${s1Target === "A" ? snapLabelA : snapLabelB})`;
           b1.className = `ss-badge ${s1Target === "A" ? "match-a" : "match-b"}`;
-          b2.textContent = `Matched → Track ${s2Target} (${s2Target === "A" ? labelA : labelB})`;
+          b2.textContent = `Matched → Track ${s2Target} (${s2Target === "A" ? snapLabelA : snapLabelB})`;
           b2.className = `ss-badge ${s2Target === "A" ? "match-a" : "match-b"}`;
 
           const fmtSigned = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} dB`;
@@ -635,7 +652,7 @@
           sdriEl.textContent = fmtSigned(pit.meanSiSdrImprovement);
           sdriEl.classList.toggle("is-good", pit.meanSiSdrImprovement > 0);
           $("m-alt").textContent = `${pit.altMeanSiSdr.toFixed(1)} dB (wrong order)`;
-          const rtf = (ms / 1000) / currentMix.durationSec;
+          const rtf = (ms / 1000) / snapMix.durationSec;
           $("m-latency").textContent = `${ms} ms · ${rtf.toFixed(2)}× RTF`;
 
           setStatus(
@@ -668,8 +685,8 @@
       });
 
       $("preset-speech").addEventListener("click", async () => {
-        await loadSpeechPair();
-        if (ready && currentMix) void runSeparation();
+        const ok = await loadSpeechPair();
+        if (ok && ready && currentMix) void runSeparation();
       });
       $("preset-synth").addEventListener("click", () => {
         loadSynthPair();
@@ -683,9 +700,14 @@
 
       async function handleUpload(which, file) {
         if (!file) return;
+        const mySourceSeq = ++sourceSeq;
+        runSeq++;
+        busy = false;
         showError("");
+        syncButtons();
         try {
           const decoded = await decodeTo16kMono(await file.arrayBuffer());
+          if (mySourceSeq !== sourceSeq) return;
           if (!decoded.length) throw new Error("Decoded file has no audio samples.");
           sourceMode = "custom";
           updatePresetButtons();
@@ -699,6 +721,7 @@
           rebuildMix();
           setStatus(`Loaded custom Track ${which} (${file.name}). Press Separate mixture to evaluate.`);
         } catch (err) {
+          if (mySourceSeq !== sourceSeq) return;
           showError(`Could not decode Track ${which}: ${err?.message || err}`);
         }
       }
@@ -739,6 +762,7 @@
           ready = false;
           runSeq++;
           busy = false;
+          setStatus("ConvTasNet released from memory. Reload or download above to separate again.");
           syncButtons();
         },
         onError: (err) => showError(`ConvTasNet load error: ${err?.message || err}`),

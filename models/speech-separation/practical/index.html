@@ -333,7 +333,7 @@
         <p class="ss-credit-note">
           <strong>Client-side mixed presets (zero bundled audio here):</strong>
           JFK Inaugural Address (20 Jan 1961, Public Domain) + LibriSpeech <code>test-clean</code>
-          <code>61-70968-0000</code> (Paul-Gabriel Wiener reading <em>Robin Hood</em> ch. 4; OpenSLR SLR12,
+          <code>61-70968-0000</code> (Paul-Gabriel Wiener reading <em>Robin Hood</em> ch. 4; Panayotov et al., OpenSLR SLR12,
           <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>),
           mixed live in your browser, plus an offline formant-voice test generator.
         </p>
@@ -439,7 +439,7 @@
     <script type="module">
       import {
         decodeTo16kMono,
-        drawWaveDual,
+        drawWaveDualFromBins,
         fetchAudio16kMono,
         fmtSec,
         MicRecorder,
@@ -452,6 +452,7 @@
         CLIP_SOURCES,
         computeCorrelation,
         computeEnergyRms,
+        computeWaveformBins,
         encodeMonoWav,
         encodeStereoWav,
         MIX_PRESETS,
@@ -471,6 +472,7 @@
       let busy = false;
       let hasAutoRun = false;
       let runSeq = 0;
+      let sourceSeq = 0;
 
       let activePresetId = MIX_PRESETS[0].id;
       let currentLabel = MIX_PRESETS[0].label;
@@ -481,10 +483,20 @@
       // Live synchronized Web Audio playback state
       let audioCtx = null;
       let playing = false;
+      let playSeq = 0;
       let playStartCtxTime = 0;
       let playOffsetSec = 0;
       let rafId = null;
       let activeNodes = null; // { srcMix, src1, src2, gMix, g1, g2 }
+
+      // Cached waveform bins & resolved theme tokens (rebuilt only on stem/size/theme change, never per frame)
+      const waveCache = {
+        width: 0,
+        height: 0,
+        bins1: null,
+        bins2: null,
+        colors: null,
+      };
 
       // Channel console state
       let solo = null; // null | "s1" | "s2"
@@ -494,6 +506,35 @@
 
       const clipCache = new Map();
       const mic = new MicRecorder();
+
+      function resolveWaveColors() {
+        const cs = getComputedStyle(document.documentElement);
+        waveCache.colors = {
+          color1: cs.getPropertyValue("--accent").trim(),
+          color2: cs.getPropertyValue("--good").trim(),
+          guideColor: cs.getPropertyValue("--border-strong").trim(),
+          playheadColor: cs.getPropertyValue("--color").trim(),
+        };
+      }
+
+      function rebuildWaveCache() {
+        const canvas = $("dual-wave");
+        const w = Math.max(120, Math.round(canvas.clientWidth || canvas.width || 640));
+        const h = Math.max(64, Math.round(canvas.clientHeight || canvas.height || 120));
+        waveCache.width = w;
+        waveCache.height = h;
+        if (!waveCache.colors) resolveWaveColors();
+        if (s1Pcm && s2Pcm) {
+          waveCache.bins1 = computeWaveformBins(peakNormalize(s1Pcm, 0.95), w);
+          waveCache.bins2 = computeWaveformBins(peakNormalize(s2Pcm, 0.95), w);
+        } else if (mixPcm) {
+          waveCache.bins1 = computeWaveformBins(peakNormalize(mixPcm, 0.95), w);
+          waveCache.bins2 = null;
+        } else {
+          waveCache.bins1 = null;
+          waveCache.bins2 = null;
+        }
+      }
 
       function showError(msg) {
         $("err-status").textContent = msg;
@@ -557,6 +598,7 @@
       }
 
       function stopPlayback({ resetOffset = false } = {}) {
+        playSeq++;
         if (rafId != null) {
           cancelAnimationFrame(rafId);
           rafId = null;
@@ -569,12 +611,23 @@
               src.disconnect();
             } catch { /* ignore */ }
           }
+          for (const g of [activeNodes.gMix, activeNodes.g1, activeNodes.g2]) {
+            try {
+              g.disconnect();
+            } catch { /* ignore */ }
+          }
           activeNodes = null;
         }
         if (playing && audioCtx && !resetOffset) {
           const dur = clipDuration();
-          const elapsed = audioCtx.currentTime - playStartCtxTime;
-          playOffsetSec = dur > 0 ? (playOffsetSec + elapsed) % dur : 0;
+          const elapsed = Math.max(0, audioCtx.currentTime - playStartCtxTime);
+          if (dur > 0) {
+            playOffsetSec = $("loop-toggle").checked
+              ? (playOffsetSec + elapsed) % dur
+              : Math.min(dur, playOffsetSec + elapsed);
+          } else {
+            playOffsetSec = 0;
+          }
         }
         if (resetOffset) playOffsetSec = 0;
         playing = false;
@@ -591,57 +644,70 @@
       async function startPlayback(fromSec = playOffsetSec) {
         if (!mixPcm || !s1Pcm || !s2Pcm) return;
         stopPlayback({ resetOffset: false });
-        const AC = self.AudioContext || self.webkitAudioContext;
-        if (!audioCtx || audioCtx.state === "closed") audioCtx = new AC();
-        if (audioCtx.state === "suspended") await audioCtx.resume();
+        const myPlaySeq = ++playSeq;
+        const snapMix = mixPcm;
+        const snapS1 = s1Pcm;
+        const snapS2 = s2Pcm;
+        try {
+          const AC = self.AudioContext || self.webkitAudioContext;
+          if (!audioCtx || audioCtx.state === "closed") audioCtx = new AC();
+          if (audioCtx.state === "suspended") await audioCtx.resume();
+          if (myPlaySeq !== playSeq || !mixPcm || !s1Pcm || !s2Pcm || mixPcm !== snapMix) return;
 
-        const dur = clipDuration();
-        const offset = Math.max(0, Math.min(Math.max(0, dur - 0.01), fromSec));
-        const loop = $("loop-toggle").checked;
+          const dur = snapMix.length / SR;
+          const offset = Math.max(0, Math.min(Math.max(0, dur - 0.01), fromSec));
+          const loop = $("loop-toggle").checked;
 
-        const srcMix = audioCtx.createBufferSource();
-        const src1 = audioCtx.createBufferSource();
-        const src2 = audioCtx.createBufferSource();
-        srcMix.buffer = makeBuffer(audioCtx, peakNormalize(mixPcm, 0.92));
-        src1.buffer = makeBuffer(audioCtx, peakNormalize(s1Pcm, 0.92));
-        src2.buffer = makeBuffer(audioCtx, peakNormalize(s2Pcm, 0.92));
-        srcMix.loop = loop;
-        src1.loop = loop;
-        src2.loop = loop;
+          const srcMix = audioCtx.createBufferSource();
+          const src1 = audioCtx.createBufferSource();
+          const src2 = audioCtx.createBufferSource();
+          srcMix.buffer = makeBuffer(audioCtx, peakNormalize(snapMix, 0.92));
+          src1.buffer = makeBuffer(audioCtx, peakNormalize(snapS1, 0.92));
+          src2.buffer = makeBuffer(audioCtx, peakNormalize(snapS2, 0.92));
+          srcMix.loop = loop;
+          src1.loop = loop;
+          src2.loop = loop;
 
-        const gMix = audioCtx.createGain();
-        const g1 = audioCtx.createGain();
-        const g2 = audioCtx.createGain();
+          const gMix = audioCtx.createGain();
+          const g1 = audioCtx.createGain();
+          const g2 = audioCtx.createGain();
 
-        srcMix.connect(gMix).connect(audioCtx.destination);
-        src1.connect(g1).connect(audioCtx.destination);
-        src2.connect(g2).connect(audioCtx.destination);
+          srcMix.connect(gMix).connect(audioCtx.destination);
+          src1.connect(g1).connect(audioCtx.destination);
+          src2.connect(g2).connect(audioCtx.destination);
 
-        activeNodes = { srcMix, src1, src2, gMix, g1, g2 };
-        applyLiveGains();
+          activeNodes = { srcMix, src1, src2, gMix, g1, g2 };
+          applyLiveGains();
 
-        const tStart = audioCtx.currentTime + 0.02;
-        srcMix.start(tStart, offset);
-        src1.start(tStart, offset);
-        src2.start(tStart, offset);
+          const tStart = audioCtx.currentTime + 0.02;
+          srcMix.start(tStart, offset);
+          src1.start(tStart, offset);
+          src2.start(tStart, offset);
 
-        playStartCtxTime = tStart;
-        playOffsetSec = offset;
-        playing = true;
-        syncControls();
+          playStartCtxTime = tStart;
+          playOffsetSec = offset;
+          playing = true;
+          syncControls();
 
-        src1.onended = () => {
-          if (playing && !$("loop-toggle").checked) {
-            stopPlayback({ resetOffset: true });
-          }
-        };
+          src1.onended = () => {
+            if (myPlaySeq === playSeq && playing && !$("loop-toggle").checked) {
+              stopPlayback({ resetOffset: true });
+            }
+          };
 
-        const tick = () => {
-          if (!playing || !audioCtx) return;
-          paintTimeline();
+          const tick = () => {
+            if (myPlaySeq !== playSeq || !playing || !audioCtx) return;
+            paintTimeline();
+            rafId = requestAnimationFrame(tick);
+          };
           rafId = requestAnimationFrame(tick);
-        };
-        rafId = requestAnimationFrame(tick);
+        } catch (err) {
+          if (myPlaySeq === playSeq) {
+            playing = false;
+            syncControls();
+            showError(`Audio playback failed: ${err?.message || err}`);
+          }
+        }
       }
 
       function currentPlaySec() {
@@ -659,12 +725,14 @@
         const frac = dur > 0 ? pos / dur : 0;
         $("time-readout").textContent = `${fmtSec(pos)} / ${fmtSec(dur)}`;
         $("seek-slider").value = String(Math.round(frac * 1000));
-        if (s1Pcm && s2Pcm) {
-          drawWaveDual($("dual-wave"), peakNormalize(s1Pcm, 0.95), peakNormalize(s2Pcm, 0.95), {
+        if (!waveCache.colors) resolveWaveColors();
+        if (waveCache.bins1) {
+          drawWaveDualFromBins($("dual-wave"), waveCache.bins1, waveCache.bins2, {
+            ...waveCache.colors,
             playhead: frac,
+            width: waveCache.width,
+            height: waveCache.height,
           });
-        } else if (mixPcm) {
-          drawWaveDual($("dual-wave"), peakNormalize(mixPcm, 0.95), null, { playhead: frac });
         }
       }
 
@@ -686,8 +754,8 @@
           btn.setAttribute("aria-pressed", String(p.id === activePresetId));
           btn.textContent = p.label;
           btn.addEventListener("click", async () => {
-            await loadPreset(p.id);
-            if (ready && mixPcm) void runSeparation();
+            const ok = await loadPreset(p.id);
+            if (ok && ready && mixPcm) void runSeparation();
           });
           strip.append(btn);
         }
@@ -700,6 +768,9 @@
       }
 
       async function loadPreset(id) {
+        const mySourceSeq = ++sourceSeq;
+        runSeq++;
+        busy = false;
         const preset = MIX_PRESETS.find((p) => p.id === id) || MIX_PRESETS[0];
         stopPlayback({ resetOffset: true });
         showError("");
@@ -709,25 +780,29 @@
         s1Pcm = null;
         s2Pcm = null;
         $("active-source-label").textContent = `Active clip: ${preset.label}`;
+        syncControls();
         try {
+          let nextMix;
           if (preset.kind === "synth") {
-            const synth = synthDualToneMix(SR, preset.durationSec);
-            mixPcm = synth.mix;
+            nextMix = synthDualToneMix(SR, preset.durationSec).mix;
           } else {
             setStatus(`Mixing ${preset.label} client-side…`);
             const [a, b] = await Promise.all([
               getClip(CLIP_SOURCES.jfk),
               getClip(CLIP_SOURCES.libri),
             ]);
-            const mixed = mixSignals(a, b, {
+            if (mySourceSeq !== sourceSeq) return false;
+            nextMix = mixSignals(a, b, {
               snrDb: preset.snrDb,
               offsetSec: preset.offsetSec,
               sr: SR,
               durationSec: preset.durationSec,
-            });
-            mixPcm = mixed.mix;
+            }).mix;
           }
+          if (mySourceSeq !== sourceSeq) return false;
+          mixPcm = nextMix;
           $("m-dur").textContent = `${clipDuration().toFixed(2)} s`;
+          rebuildWaveCache();
           paintTimeline();
           syncControls();
           setStatus(
@@ -735,22 +810,28 @@
               ? `${preset.label} ready (${clipDuration().toFixed(1)} s). Press Separate speakers.`
               : `${preset.label} ready. Prepare ConvTasNet above to split cross-talk.`,
           );
+          return true;
         } catch (err) {
+          if (mySourceSeq !== sourceSeq) return false;
           showError(`Could not prepare preset: ${err?.message || err}`);
           setStatus("Preset load failed — see error above.");
+          return false;
         }
       }
 
       async function runSeparation() {
-        if (!ready || !engine || !mixPcm || busy) return;
+        if (!ready || !engine || !mixPcm) return;
+        const snapMix = mixPcm;
+        const snapLabel = currentLabel;
+        const snapDur = snapMix.length / SR;
         const mySeq = ++runSeq;
         stopPlayback({ resetOffset: true });
         busy = true;
         syncControls();
         showError("");
-        setStatus(`Splitting cross-talk in “${currentLabel}” (${clipDuration().toFixed(1)} s)…`);
+        setStatus(`Splitting cross-talk in “${snapLabel}” (${snapDur.toFixed(1)} s)…`);
         try {
-          const { s1, s2, ms } = await engine.separate(mixPcm);
+          const { s1, s2, ms } = await engine.separate(snapMix);
           if (mySeq !== runSeq) return;
           s1Pcm = s1;
           s2Pcm = s2;
@@ -760,10 +841,11 @@
 
           $("rms-s1").textContent = `${rmsToDb(r1).toFixed(1)} dBFS`;
           $("rms-s2").textContent = `${rmsToDb(r2).toFixed(1)} dBFS`;
-          $("m-dur").textContent = `${clipDuration().toFixed(2)} s`;
+          $("m-dur").textContent = `${snapDur.toFixed(2)} s`;
           $("m-ms").textContent = `${ms} ms`;
           $("m-corr").textContent = `|r| = ${corr.toFixed(3)}`;
 
+          rebuildWaveCache();
           paintTimeline();
           syncControls();
           setStatus(
@@ -894,10 +976,15 @@
       $("file-input").addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const mySourceSeq = ++sourceSeq;
+        runSeq++;
+        busy = false;
         stopPlayback({ resetOffset: true });
         showError("");
+        syncControls();
         try {
           let pcm = await decodeTo16kMono(await file.arrayBuffer());
+          if (mySourceSeq !== sourceSeq) return;
           if (!pcm.length) throw new Error("Decoded file contains no samples.");
           if (pcm.length > MAX_SAMPLES) pcm = pcm.subarray(0, MAX_SAMPLES);
           activePresetId = "";
@@ -907,11 +994,13 @@
           s1Pcm = null;
           s2Pcm = null;
           $("active-source-label").textContent = `Active clip: ${file.name} (${clipDuration().toFixed(1)} s)`;
+          rebuildWaveCache();
           paintTimeline();
           syncControls();
           setStatus(`Loaded ${file.name}. Press Separate speakers to isolate voices.`);
           if (ready) await runSeparation();
         } catch (err) {
+          if (mySourceSeq !== sourceSeq) return;
           showError(`Could not decode audio file: ${err?.message || err}`);
         }
       });
@@ -932,9 +1021,13 @@
             showError(`Microphone unavailable or permission denied: ${err?.message || err}. Presets and file upload remain ready.`);
           }
         } else {
+          const mySourceSeq = ++sourceSeq;
+          runSeq++;
+          busy = false;
           $("btn-mic").disabled = true;
           try {
             const { samples } = await mic.stop();
+            if (mySourceSeq !== sourceSeq) return;
             let pcm = samples.length > MAX_SAMPLES ? samples.subarray(0, MAX_SAMPLES) : samples;
             if (!pcm.length) throw new Error("Recording contained no audio samples.");
             activePresetId = "";
@@ -944,11 +1037,13 @@
             s1Pcm = null;
             s2Pcm = null;
             $("active-source-label").textContent = `Active clip: Microphone (${clipDuration().toFixed(1)} s)`;
+            rebuildWaveCache();
             paintTimeline();
             syncControls();
             setStatus(`Recorded ${clipDuration().toFixed(1)} s. Separating speakers…`);
             if (ready) await runSeparation();
           } catch (err) {
+            if (mySourceSeq !== sourceSeq) return;
             showError(`Could not process recording: ${err?.message || err}`);
           } finally {
             $("btn-mic").textContent = "Record from microphone";
@@ -992,12 +1087,22 @@
           runSeq++;
           busy = false;
           stopPlayback({ resetOffset: false });
+          setStatus("ConvTasNet released from memory. Reload or download above to split speakers again.");
           syncControls();
         },
         onError: (err) => showError(`ConvTasNet load error: ${err?.message || err}`),
       });
 
-      window.addEventListener("resize", () => paintTimeline());
+      window.addEventListener("resize", () => {
+        rebuildWaveCache();
+        paintTimeline();
+      });
+      if (window.matchMedia) {
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+          resolveWaveColors();
+          paintTimeline();
+        });
+      }
       window.addEventListener("pagehide", () => {
         stopPlayback({ resetOffset: true });
         mic.cancel();

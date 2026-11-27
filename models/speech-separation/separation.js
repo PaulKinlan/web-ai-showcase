@@ -29,12 +29,10 @@ export class SeparationEngine {
 
     this.worker.addEventListener("message", (e) => this._onMessage(e.data));
     this.worker.addEventListener("error", (e) => {
-      this.ready = false;
-      failAll(new Error(e.message || "Worker failed to start"));
+      this.dispose(e.message || "Worker failed to start");
     });
     this.worker.addEventListener("messageerror", () => {
-      this.ready = false;
-      failAll(new Error("Worker message deserialization failed"));
+      this.dispose("Worker message deserialization failed");
     });
   }
 
@@ -76,7 +74,9 @@ export class SeparationEngine {
     if (this.ready) return Promise.resolve(this.device);
     return new Promise((resolve, reject) => {
       this._loadWaiters.push({ resolve, reject });
-      this.worker.postMessage({ type: "load" });
+      if (this._loadWaiters.length === 1) {
+        this.worker.postMessage({ type: "load" });
+      }
     });
   }
 
@@ -187,12 +187,18 @@ export class MicRecorder {
     }
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     this.chunks = [];
-    this.rec = new MediaRecorder(this.stream);
-    this.rec.addEventListener("dataavailable", (e) => {
-      if (e.data && e.data.size > 0) this.chunks.push(e.data);
-    });
-    this.active = true;
-    this.rec.start();
+    try {
+      this.rec = new MediaRecorder(this.stream);
+      this.rec.addEventListener("dataavailable", (e) => {
+        if (e.data && e.data.size > 0) this.chunks.push(e.data);
+      });
+      this.rec.start();
+      this.active = true;
+    } catch (err) {
+      this.active = false;
+      this._stopTracks();
+      throw err;
+    }
   }
 
   stop() {
@@ -258,22 +264,16 @@ export function drawWave(canvas, samples, color = "#2bb59a") {
   ctx.stroke();
 }
 
-/** Draw two overlapping speaker waveforms in distinct colors with an optional 0..1 playhead line. */
-export function drawWaveDual(
+/** Draw two precomputed waveform bin arrays with zero per-frame allocations or style reads. */
+export function drawWaveDualFromBins(
   canvas,
-  s1,
-  s2,
-  { color1, color2, playhead = null, guideColor, playheadColor } = {},
+  bins1,
+  bins2,
+  { color1, color2, playhead = null, guideColor, playheadColor, width = null, height = null } = {},
 ) {
-  const cs = getComputedStyle(document.documentElement);
-  const c1 = color1 || cs.getPropertyValue("--accent").trim();
-  const c2 = color2 || cs.getPropertyValue("--good").trim();
-  const gCol = guideColor || cs.getPropertyValue("--border-strong").trim();
-  const pCol = playheadColor || cs.getPropertyValue("--color").trim();
-
   const dpr = self.devicePixelRatio || 1;
-  const w = Math.max(120, Math.round(canvas.clientWidth || canvas.width || 640));
-  const h = Math.max(64, Math.round(canvas.clientHeight || canvas.height || 120));
+  const w = Math.max(120, Math.round(width || canvas.clientWidth || canvas.width || 640));
+  const h = Math.max(64, Math.round(height || canvas.clientHeight || canvas.height || 120));
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -284,7 +284,7 @@ export function drawWaveDual(
   ctx.clearRect(0, 0, w, h);
 
   const mid = h / 2;
-  ctx.strokeStyle = gCol;
+  ctx.strokeStyle = guideColor;
   ctx.globalAlpha = 0.35;
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -292,35 +292,62 @@ export function drawWaveDual(
   ctx.lineTo(w, mid);
   ctx.stroke();
 
-  const paintSeries = (samples, color, alpha) => {
-    if (!samples || !samples.length) return;
-    const bins = computeWaveformBins(samples, w);
+  const paintBins = (bins, color, alpha) => {
+    if (!bins || !bins.length) return;
+    const scaleX = w / bins.length;
     ctx.strokeStyle = color;
     ctx.globalAlpha = alpha;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    for (let x = 0; x < bins.length; x++) {
-      const yMin = mid + bins[x].min * (mid * 0.88);
-      const yMax = mid + bins[x].max * (mid * 0.88);
-      ctx.moveTo(x + 0.5, yMin);
-      ctx.lineTo(x + 0.5, yMax);
+    for (let i = 0; i < bins.length; i++) {
+      const x = i * scaleX + 0.5;
+      const yMin = mid + bins[i].min * (mid * 0.88);
+      const yMax = mid + bins[i].max * (mid * 0.88);
+      ctx.moveTo(x, yMin);
+      ctx.lineTo(x, yMax);
     }
     ctx.stroke();
   };
 
-  paintSeries(s1, c1, 0.72);
-  paintSeries(s2, c2, 0.65);
+  paintBins(bins1, color1, 0.72);
+  paintBins(bins2, color2, 0.65);
   ctx.globalAlpha = 1;
 
   if (playhead != null && Number.isFinite(playhead)) {
     const px = Math.max(1, Math.min(w - 1, playhead * w));
-    ctx.strokeStyle = pCol;
+    ctx.strokeStyle = playheadColor;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(px, 0);
     ctx.lineTo(px, h);
     ctx.stroke();
   }
+}
+
+/** Draw two overlapping speaker waveforms in distinct colors with an optional 0..1 playhead line. */
+export function drawWaveDual(
+  canvas,
+  s1,
+  s2,
+  { color1, color2, playhead = null, guideColor, playheadColor } = {},
+) {
+  const cs = getComputedStyle(document.documentElement);
+  const w = Math.max(120, Math.round(canvas.clientWidth || canvas.width || 640));
+  const h = Math.max(64, Math.round(canvas.clientHeight || canvas.height || 120));
+  drawWaveDualFromBins(
+    canvas,
+    s1 && s1.length ? computeWaveformBins(s1, w) : null,
+    s2 && s2.length ? computeWaveformBins(s2, w) : null,
+    {
+      color1: color1 || cs.getPropertyValue("--accent").trim(),
+      color2: color2 || cs.getPropertyValue("--good").trim(),
+      guideColor: guideColor || cs.getPropertyValue("--border-strong").trim(),
+      playheadColor: playheadColor || cs.getPropertyValue("--color").trim(),
+      playhead,
+      width: w,
+      height: h,
+    },
+  );
 }
 
 export const SEP_CSS = `

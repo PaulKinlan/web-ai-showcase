@@ -104,12 +104,27 @@ test("computeCorrelation and computeSiSdr obey scale invariance and exact orthog
   const sdr0 = computeSiSdr(s, mix0dB);
   const sdr20 = computeSiSdr(s, mix20dB);
   const sdr20Scaled = computeSiSdr(s, scaledMix20dB);
+  const tinyMix20dB = mix20dB.map((v) => v * 1e-5);
+  const sdr20Tiny = computeSiSdr(s, tinyMix20dB);
 
   assert.ok(Math.abs(sdr0 - 0) < 0.05, `expected ~0 dB, got ${sdr0}`);
   assert.ok(Math.abs(sdr20 - 20) < 0.05, `expected ~20 dB, got ${sdr20}`);
   assert.ok(Math.abs(sdr20 - sdr20Scaled) < 1e-4, "SI-SDR must be scale-invariant");
+  assert.ok(
+    Math.abs(sdr20 - sdr20Tiny) < 1e-3,
+    `SI-SDR must remain scale-invariant for tiny estimates (got ${sdr20Tiny} vs ${sdr20})`,
+  );
   assert.equal(computeSiSdr(s, s), 60);
   assert.equal(computeSiSdr(s, new Float32Array(SR)), -60);
+
+  // NaN / Infinity inputs return finite -60 floor, never NaN
+  const withNaN = s.slice();
+  withNaN[10] = Number.NaN;
+  const withInf = s.slice();
+  withInf[5] = Number.POSITIVE_INFINITY;
+  assert.equal(computeSiSdr(withNaN, s), -60);
+  assert.equal(computeSiSdr(s, withNaN), -60);
+  assert.equal(computeSiSdr(s, withInf), -60);
 });
 
 test("matchPermutation solves straight and swapped speaker order and computes SI-SDRi vs raw mix", () => {
@@ -207,6 +222,18 @@ test("computeWaveformBins, synthDualToneMix, spatialCoordsToPanGain, and formatT
   }
   assert.equal(computeWaveformBins(new Float32Array(0), 16).length, 16);
 
+  // Waveform bins accurately track signals outside [-1, 1] and strictly positive signals
+  const unclippedBins = computeWaveformBins(new Float32Array([1.5, 2.0, 2.5, 3.0]), 2);
+  assert.equal(unclippedBins[0].min, 1.5);
+  assert.equal(unclippedBins[0].max, 2.0);
+  assert.equal(unclippedBins[1].min, 2.5);
+  assert.equal(unclippedBins[1].max, 3.0);
+
+  // Spatial room math: origin (0, 0) returns exact 0 deg azimuth (not 180 deg from atan2(0, -0))
+  const originSpatial = spatialCoordsToPanGain(0, 0, { headAngleDeg: 0 });
+  assert.ok(Object.is(originSpatial.azimuthDeg, 0), `expected exact 0 deg, got ${originSpatial.azimuthDeg}`);
+  assert.equal(originSpatial.pan, 0);
+
   // Spatial room math: front-left vs front-right, plus 90-degree clockwise head turn
   const leftFront = spatialCoordsToPanGain(-0.8, -0.4, { headAngleDeg: 0 });
   const rightFront = spatialCoordsToPanGain(0.8, -0.4, { headAngleDeg: 0 });
@@ -246,37 +273,70 @@ test("computeWaveformBins, synthDualToneMix, spatialCoordsToPanGain, and formatT
   assert.ok(MIX_PRESETS.length >= 3);
 });
 
-test("SeparationEngine.dispose terminates worker and rejects all in-flight Promises cleanly", async () => {
-  let terminated = 0;
+test("SeparationEngine disposes cleanly on dispose(), worker error/messageerror, and coalesces concurrent load()", async () => {
+  const instances = [];
   class MockWorker {
     constructor() {
       this.listeners = new Map();
+      this.posted = [];
+      this.terminated = 0;
+      instances.push(this);
     }
     addEventListener(type, fn) {
       this.listeners.set(type, fn);
     }
-    postMessage() {}
+    postMessage(msg) {
+      this.posted.push(msg);
+    }
     terminate() {
-      terminated++;
+      this.terminated++;
+    }
+    emit(type, evt) {
+      this.listeners.get(type)?.(evt);
     }
   }
   const prevWorker = globalThis.Worker;
   globalThis.Worker = MockWorker;
   try {
     const { SeparationEngine } = await import("../models/speech-separation/separation.js");
+
+    // 1) Explicit dispose() terminates worker & rejects all in-flight Promises; concurrent load() coalesces
     const eng = new SeparationEngine();
-    const loadPromise = eng.load();
+    const w1 = instances.at(-1);
+    const load1 = eng.load();
+    const load2 = eng.load();
+    assert.equal(w1.posted.filter((m) => m.type === "load").length, 1, "concurrent load() posts once");
     const sepPromise = eng.separate(new Float32Array(32));
 
     eng.dispose("Cleared mid-run");
-    assert.equal(terminated, 1);
+    assert.equal(w1.terminated, 1);
     assert.equal(eng.disposed, true);
     assert.equal(eng.ready, false);
 
-    await assert.rejects(loadPromise, /Cleared mid-run/);
+    await assert.rejects(load1, /Cleared mid-run/);
+    await assert.rejects(load2, /Cleared mid-run/);
     await assert.rejects(sepPromise, /Cleared mid-run/);
     await assert.rejects(eng.separate(new Float32Array(16)), /disposed/i);
     await assert.rejects(eng.load(), /disposed/i);
+
+    // 2) Fatal worker "error" event disposes engine so Retry spawns a fresh worker
+    const engErr = new SeparationEngine();
+    const w2 = instances.at(-1);
+    const errLoad = engErr.load();
+    w2.emit("error", { message: "Script load failed" });
+    await assert.rejects(errLoad, /Script load failed/);
+    assert.equal(engErr.disposed, true);
+    assert.equal(w2.terminated, 1);
+    await assert.rejects(engErr.load(), /disposed/i);
+
+    // 3) Fatal worker "messageerror" event disposes engine too
+    const engMsgErr = new SeparationEngine();
+    const w3 = instances.at(-1);
+    const msgErrLoad = engMsgErr.load();
+    w3.emit("messageerror", {});
+    await assert.rejects(msgErrLoad, /deserialization/i);
+    assert.equal(engMsgErr.disposed, true);
+    assert.equal(w3.terminated, 1);
   } finally {
     globalThis.Worker = prevWorker;
   }
@@ -323,6 +383,7 @@ test("all 5 speech-separation routes satisfy design tokens, ladder-nav, provenan
       assert.match(html, /pagehide/, `${rel} disposes worker on pagehide`);
       assert.match(html, /class="status err"/, `${rel} exposes visible .status.err`);
       assert.match(html, /min-block-size:\s*44px/, `${rel} enforces >=44px interactive targets`);
+      assert.match(html, /Panayotov et al\./, `${rel} includes full LibriSpeech CC BY 4.0 attribution`);
       assert.match(
         html,
         /catch\s*\(err\)\s*\{\s*if\s*\(mySeq\s*!==\s*runSeq\)\s*return;/,
@@ -330,6 +391,15 @@ test("all 5 speech-separation routes satisfy design tokens, ladder-nav, provenan
       );
     }
   }
+
+  // Practical & Wild enforce playSeq guards and Wild canvas uses interactive application role
+  const practicalHtml = fs.readFileSync(path.join(ROOT, "models/speech-separation/practical/index.html"), "utf8");
+  assert.match(practicalHtml, /let playSeq = 0;/);
+  assert.match(practicalHtml, /drawWaveDualFromBins/);
+  const wildHtml = fs.readFileSync(path.join(ROOT, "models/speech-separation/wild/index.html"), "utf8");
+  assert.match(wildHtml, /let playSeq = 0;/);
+  assert.match(wildHtml, /role="application"/);
+  assert.match(wildHtml, /aria-roledescription="interactive 2D room"/);
 
   // Overview preserves consumer-only upload contract
   const overviewHtml = fs.readFileSync(path.join(ROOT, "models/speech-separation/index.html"), "utf8");

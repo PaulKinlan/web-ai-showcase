@@ -246,7 +246,15 @@ export function computeSiSdr(reference, estimate) {
     dot += sh * s;
   }
 
-  if (refEnergy <= 1e-18 || estEnergy <= 1e-18) return -60;
+  if (
+    !Number.isFinite(refEnergy) ||
+    !Number.isFinite(estEnergy) ||
+    !Number.isFinite(dot) ||
+    refEnergy <= 1e-18 ||
+    estEnergy <= 1e-18
+  ) {
+    return -60;
+  }
 
   const alpha = dot / refEnergy;
   let targetEnergy = 0;
@@ -260,7 +268,8 @@ export function computeSiSdr(reference, estimate) {
     noiseEnergy += en * en;
   }
 
-  const eps = 1e-12 * Math.max(refEnergy, estEnergy, 1e-12);
+  if (!Number.isFinite(targetEnergy) || !Number.isFinite(noiseEnergy)) return -60;
+  const eps = 1e-12 * estEnergy;
   if (targetEnergy <= eps) return -60;
   if (noiseEnergy <= eps) return 60;
   const db = 10 * Math.log10(targetEnergy / noiseEnergy);
@@ -491,8 +500,8 @@ export function computeWaveformBins(samples, binCount = 128) {
   for (let b = 0; b < count; b++) {
     const start = Math.floor((b * n) / count);
     const end = Math.max(start + 1, Math.floor(((b + 1) * n) / count));
-    let min = 1;
-    let max = -1;
+    let min = Infinity;
+    let max = -Infinity;
     let sumSq = 0;
     let k = 0;
     for (let i = start; i < end && i < n; i++) {
@@ -597,7 +606,8 @@ export function spatialCoordsToPanGain(
   const backDamp = relZ > 0 ? 1 - 0.18 * Math.min(1, relZ) : 1;
   const gain = Math.max(0, Math.min(1.5, distGain * backDamp * spotlightScale));
 
-  const azimuthDeg = Math.round((Math.atan2(relX, -relZ) * 180) / Math.PI);
+  const rawAzimuth = unitDist > 1e-4 ? Math.round((Math.atan2(relX, -relZ) * 180) / Math.PI) : 0;
+  const azimuthDeg = rawAzimuth === 0 ? 0 : rawAzimuth;
 
   return {
     x: cx,
