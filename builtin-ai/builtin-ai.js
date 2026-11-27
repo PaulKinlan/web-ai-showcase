@@ -14,6 +14,7 @@ import {
   probeAllApis,
   probeApi,
   readSessionDiagnostics,
+  resolveLanguageModelSampling,
   runApiSession,
 } from "./apis.mjs";
 
@@ -48,6 +49,10 @@ const state = {
   formValues: new Map(), // apiId -> object of current user inputs/options
   lastRunApiId: null,
 };
+
+// Live DOM refs inside the currently mounted tabpanel so streaming chunks and downloadprogress
+// events update strictly in place without tearing down <form>, Stop button focus, or aria-live.
+let mountedPanelRefs = null;
 
 const langDisplayNames = (() => {
   try {
@@ -749,10 +754,7 @@ function makeSelectField(id, labelText, currentValue, options, disabled, onChang
   );
 }
 
-function renderOutputArea(api) {
-  const out = state.outputs.get(api.id);
-  const isRunning = Boolean(state.running.get(api.id));
-
+function formatOutputMetrics(out, isRunning) {
   const metrics = [];
   if (out) {
     metrics.push(`elapsed: ${out.elapsedMs} ms`);
@@ -770,6 +772,19 @@ function renderOutputArea(api) {
   } else if (isRunning) {
     metrics.push("Running on-device…");
   }
+  return metrics;
+}
+
+function renderOutputArea(api) {
+  const out = state.outputs.get(api.id);
+  const isRunning = Boolean(state.running.get(api.id));
+  const metrics = formatOutputMetrics(out, isRunning);
+
+  const telemetryStrip = el(
+    "div",
+    { className: "telemetry-strip" },
+    metrics.map((m) => el("span", { textContent: m })),
+  );
 
   const body = el("div", {
     className: "output-body",
@@ -818,21 +833,47 @@ function renderOutputArea(api) {
     body.textContent = out.text || (isRunning ? "Streaming…" : "(empty response)");
   }
 
-  return el(
+  const panel = el(
     "div",
     { className: "output-panel" },
     el(
       "div",
       { className: "output-head" },
       el("span", { className: "output-title", textContent: "Live on-device output" }),
-      el(
-        "div",
-        { className: "telemetry-strip" },
-        metrics.map((m) => el("span", { textContent: m })),
-      ),
+      telemetryStrip,
     ),
     body,
   );
+  return { panel, telemetryStrip, outputBody: body };
+}
+
+function updateDownloadProgressInPlace(apiId) {
+  if (!mountedPanelRefs || mountedPanelRefs.apiId !== apiId) return;
+  const dlProg = state.downloadProgress.get(apiId);
+  const active = Boolean(dlProg && dlProg.active);
+  mountedPanelRefs.progressBox.hidden = !active;
+  if (active) {
+    mountedPanelRefs.progressLabel.textContent = `Browser model download: ${
+      dlProg.percent.toFixed(1)
+    }% (${dlProg.loaded} / ${dlProg.total})`;
+    mountedPanelRefs.progressBar.value = dlProg.percent;
+  }
+}
+
+function updateStreamingOutputInPlace(apiId) {
+  if (!mountedPanelRefs || mountedPanelRefs.apiId !== apiId) return;
+  const out = state.outputs.get(apiId);
+  const isRunning = Boolean(state.running.get(apiId));
+  if (!out) return;
+
+  const metrics = formatOutputMetrics(out, isRunning);
+  mountedPanelRefs.telemetryStrip.replaceChildren(
+    ...metrics.map((m) => el("span", { textContent: m })),
+  );
+  mountedPanelRefs.outputBody.setAttribute("aria-busy", isRunning ? "true" : "false");
+  delete mountedPanelRefs.outputBody.dataset.empty;
+  mountedPanelRefs.outputBody.textContent = out.text ||
+    (isRunning ? "Streaming…" : "(empty response)");
 }
 
 function renderActivePanel() {
@@ -989,22 +1030,28 @@ function renderActivePanel() {
   );
   children.push(form);
 
-  if (dlProg && dlProg.active) {
-    const progEl = el("progress", { value: dlProg.percent, max: 100 });
-    children.push(
-      el(
-        "div",
-        { className: "progress-box", role: "status", "aria-live": "polite" },
-        el("p", {
-          className: "status",
-          textContent: `Browser model download: ${
-            dlProg.percent.toFixed(1)
-          }% (${dlProg.loaded} / ${dlProg.total})`,
-        }),
-        progEl,
-      ),
-    );
-  }
+  const progressLabel = el("p", {
+    className: "status",
+    textContent: dlProg && dlProg.active
+      ? `Browser model download: ${dlProg.percent.toFixed(1)}% (${dlProg.loaded} / ${dlProg.total})`
+      : "",
+  });
+  const progressBar = el("progress", {
+    value: dlProg && dlProg.active ? dlProg.percent : 0,
+    max: 100,
+  });
+  const progressBox = el(
+    "div",
+    {
+      className: "progress-box",
+      role: "status",
+      "aria-live": "polite",
+      hidden: !(dlProg && dlProg.active),
+    },
+    progressLabel,
+    progressBar,
+  );
+  children.push(progressBox);
 
   if (errText) {
     children.push(
@@ -1016,7 +1063,8 @@ function renderActivePanel() {
     );
   }
 
-  children.push(renderOutputArea(api));
+  const outputArea = renderOutputArea(api);
+  children.push(outputArea.panel);
 
   // Always show verified cross-browser equivalents when the API is available too
   if (canRun) {
@@ -1032,9 +1080,17 @@ function renderActivePanel() {
   }
 
   els.tabpanel.replaceChildren(...children);
+  mountedPanelRefs = {
+    apiId: api.id,
+    progressBox,
+    progressLabel,
+    progressBar,
+    telemetryStrip: outputArea.telemetryStrip,
+    outputBody: outputArea.outputBody,
+  };
 }
 
-function buildCreateOptions(api, vals) {
+function buildCreateOptions(api, vals, probe) {
   if (api.id === "prompt") {
     const opts = {
       expectedInputs: [{ type: "text", languages: ["en"] }],
@@ -1043,10 +1099,14 @@ function buildCreateOptions(api, vals) {
     if (vals.systemPrompt && vals.systemPrompt.trim()) {
       opts.initialPrompts = [{ role: "system", content: vals.systemPrompt.trim() }];
     }
-    const temp = Number(vals.temperature);
-    const topK = Number(vals.topK);
-    if (vals.temperature !== "" && Number.isFinite(temp)) opts.temperature = temp;
-    if (vals.topK !== "" && Number.isFinite(topK)) opts.topK = Math.round(topK);
+    Object.assign(
+      opts,
+      resolveLanguageModelSampling({
+        temperature: vals.temperature,
+        topK: vals.topK,
+        params: probe?.params,
+      }),
+    );
     return opts;
   }
   if (api.id === "summarizer") {
@@ -1099,7 +1159,7 @@ async function executeApiRun(apiId) {
   renderActivePanel();
 
   try {
-    const createOptions = buildCreateOptions(api, vals);
+    const createOptions = buildCreateOptions(api, vals, probe);
     const sessionKey = JSON.stringify(createOptions);
     let managed = state.sessions.get(apiId);
 
@@ -1115,13 +1175,14 @@ async function executeApiRun(apiId) {
           state.downloadProgress.set(apiId, { ...rec, active: true });
           state.downloadLog.unshift({ apiId, globalName: api.globalName, ...rec });
           if (state.downloadLog.length > 40) state.downloadLog.length = 40;
-          if (state.activeId === apiId) renderActivePanel();
-          renderDiagnostics();
+          if (state.activeId === apiId) updateDownloadProgressInPlace(apiId);
+          renderDownloadLogDiagnostics();
         },
       });
       managed.key = sessionKey;
       state.sessions.set(apiId, managed);
       state.downloadProgress.set(apiId, { percent: 100, loaded: 1, total: 1, active: false });
+      if (state.activeId === apiId) updateDownloadProgressInPlace(apiId);
       // Refresh probe state after successful creation (e.g. downloadable -> available).
       const updated = await probeApi(apiId, {
         options: apiId === "translator"
@@ -1153,7 +1214,7 @@ async function executeApiRun(apiId) {
           charsPerSec: seconds > 0 ? Math.round((text.length / seconds) * 10) / 10 : null,
           estTokensPerSec: seconds > 0 ? Math.round((estTokens / seconds) * 10) / 10 : null,
         });
-        if (state.activeId === apiId) renderActivePanel();
+        if (state.activeId === apiId) updateStreamingOutputInPlace(apiId);
       },
     });
 
@@ -1319,6 +1380,10 @@ function renderDiagnostics() {
   }
 
   // 4. Download monitor log
+  renderDownloadLogDiagnostics();
+}
+
+function renderDownloadLogDiagnostics() {
   els.diagDownloadLog.replaceChildren();
   if (state.downloadLog.length === 0) {
     els.diagDownloadSummary.textContent =

@@ -17,6 +17,7 @@ import {
   probeAllApis,
   probeApi,
   readSessionDiagnostics,
+  resolveLanguageModelSampling,
   runApiSession,
 } from "../builtin-ai/apis.mjs";
 
@@ -422,6 +423,61 @@ test("every fallback slug in builtin-ai/apis.mjs exists as a built model in mode
   }
 });
 
+test("createManagedSession destroys session and throws AbortError if signal aborts during create()", async () => {
+  let destroyed = 0;
+  const ac = new AbortController();
+  const fakeEnv = {
+    LanguageModel: {
+      availability: async () => "available",
+      create: async () => {
+        ac.abort();
+        return {
+          destroy() {
+            destroyed += 1;
+          },
+        };
+      },
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      createManagedSession("prompt", {
+        env: fakeEnv,
+        signal: ac.signal,
+        now: makeClock(10),
+      }),
+    (err) => isAbortError(err),
+  );
+  assert.equal(destroyed, 1, "created session must be destroyed if signal aborted mid-create");
+});
+
+test("resolveLanguageModelSampling pairs temperature and topK when only one is supplied", () => {
+  const params = { defaultTemperature: 0.9, maxTemperature: 2, defaultTopK: 8, maxTopK: 128 };
+
+  assert.deepEqual(resolveLanguageModelSampling({ temperature: "", topK: "", params }), {});
+  assert.deepEqual(
+    resolveLanguageModelSampling({ temperature: "0.4", topK: "", params }),
+    { temperature: 0.4, topK: 8 },
+  );
+  assert.deepEqual(
+    resolveLanguageModelSampling({ temperature: "", topK: "12", params }),
+    { temperature: 0.9, topK: 12 },
+  );
+  assert.deepEqual(
+    resolveLanguageModelSampling({ temperature: "0.7", topK: "5", params }),
+    { temperature: 0.7, topK: 5 },
+  );
+  assert.deepEqual(
+    resolveLanguageModelSampling({ temperature: "0.5", topK: "", params: null }),
+    { temperature: 0.5, topK: 3 },
+  );
+  assert.deepEqual(
+    resolveLanguageModelSampling({ temperature: "", topK: "10", params: null }),
+    { temperature: 1, topK: 10 },
+  );
+});
+
 test("builtin-ai/index.html adheres to design-system, relative stylesheet, and accessibility landmarks", () => {
   const html = readFileSync(join(ROOT, "builtin-ai/index.html"), "utf8");
   assert.match(html, /href="\.\.\/public\/styles\.css"/, "must link ../public/styles.css");
@@ -438,6 +494,19 @@ test("builtin-ai/index.html adheres to design-system, relative stylesheet, and a
     /#[0-9a-fA-F]{3,8}\b/.test(css),
     false,
     "page-local CSS must not hardcode raw hex colors — use public/styles.css variables",
+  );
+  assert.match(
+    css,
+    /\.summary-actions button\s*\{[^}]*min-block-size:\s*2\.75rem/,
+    "#reprobe-btn must meet 44px touch target minimum",
+  );
+  assert.equal(
+    /\.state-pill\[data-state="[^"]+"\][^{]*\{[^}]*(?<![a-z-])color:\s*var\(--(?:warn|good|bad)\)/
+      .test(
+        css,
+      ),
+    false,
+    ".state-pill text must stay var(--color) for WCAG AA contrast",
   );
   assert.ok(getApiSpec("prompt"), "getApiSpec resolves canonical id");
   assert.equal(getApiSpec("nonexistent"), null);

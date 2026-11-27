@@ -820,6 +820,10 @@ export async function createManagedSession(
   if (signal) options.signal = signal;
 
   const session = await detected.ctor.create(options);
+  if (signal?.aborted) {
+    destroySession(session);
+    throw createAbortError();
+  }
   return {
     id: spec.id,
     globalName: spec.globalName,
@@ -827,6 +831,32 @@ export async function createManagedSession(
     createdMs: roundMs(now() - started),
     downloadEvents,
     diagnostics: readSessionDiagnostics(session),
+  };
+}
+
+/**
+ * Resolve LanguageModel sampling options safely: Chrome's Prompt API throws NotSupportedError if
+ * only one of `temperature` or `topK` is passed to `LanguageModel.create()`. When one is provided,
+ * auto-populate its partner from `LanguageModel.params()` defaults (falling back to spec defaults).
+ */
+export function resolveLanguageModelSampling({ temperature, topK, params } = {}) {
+  const hasTemp = temperature !== "" && temperature !== null && temperature !== undefined &&
+    Number.isFinite(Number(temperature));
+  const hasTopK = topK !== "" && topK !== null && topK !== undefined &&
+    Number.isFinite(Number(topK));
+
+  if (!hasTemp && !hasTopK) return {};
+
+  const resolvedTemp = hasTemp
+    ? Number(temperature)
+    : (Number.isFinite(params?.defaultTemperature) ? params.defaultTemperature : 1);
+  const resolvedTopK = hasTopK
+    ? Math.round(Number(topK))
+    : (Number.isFinite(params?.defaultTopK) ? Math.round(params.defaultTopK) : 3);
+
+  return {
+    temperature: resolvedTemp,
+    topK: resolvedTopK,
   };
 }
 
