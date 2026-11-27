@@ -14,6 +14,14 @@
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a></p>
 
+    <nav class="ladder-nav" aria-label="ESM-2 protein language model use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics</a>
+      <a href="./practical/">Practical</a>
+      <a href="./wild/">Wild</a>
+      <a href="./multi-model/">Multi-model</a>
+    </nav>
+
     <header>
       <p class="eyebrow">protein language model · biology · WASM · ~8 MB</p>
       <h1>Protein language model (ESM-2)</h1>
@@ -28,6 +36,7 @@
       </p>
     </header>
 
+    <main>
     <section class="panel" aria-labelledby="glance-h">
       <h3 id="glance-h">At a glance</h3>
       <table class="inside-table">
@@ -55,14 +64,14 @@
         <textarea id="seq" spellcheck="false"></textarea>
       </div>
       <div class="esm-controls">
-        <button class="chip" type="button" id="scanBtn">Scan conservation</button>
+        <button class="chip" type="button" id="scanBtn" disabled>Scan conservation</button>
         <span class="esm-legend"><span>variable</span> <i></i> <span>conserved</span></span>
       </div>
 
       <p class="muted" style="margin:.3rem 0">Click any residue to mask it and see the model's prediction.</p>
       <div class="esm-seq" id="seqView" role="group" aria-label="Protein residues (click to predict)"></div>
       <div class="esm-pred" id="pred"></div>
-      <p class="esm-status" id="status" role="status" aria-live="polite"></p>
+      <p class="esm-status status" id="status" role="status" aria-live="polite"></p>
     </section>
 
     <section class="panel">
@@ -76,6 +85,29 @@
       </p>
     </section>
 
+    <section aria-labelledby="uc-h">
+      <h2 id="uc-h">Use-case ladder</h2>
+      <div class="model-grid">
+        <a class="model-card" href="./basics/">
+          <h3>Basics · Masked-Residue &amp; Amino-Acid Biochemistry Lab</h3>
+          <p class="muted">Place <code>&lt;mask&gt;</code> on any residue in an interactive ribbon to inspect all 20 canonical amino-acid probabilities grouped by biochemistry, wild-type rank, Shannon entropy, and the underlying worker code.</p>
+        </a>
+        <a class="model-card" href="./practical/">
+          <h3>Practical · Deep Mutational Scanning (DMS) Variant Effect Heatmap</h3>
+          <p class="muted">Scan a window across hemoglobin β (<code>E6V</code>), insulin, GFP, or your own FASTA to compute an interactive <code>L × 20</code> log-likelihood ratio heatmap with per-variant inspection and CSV/JSON export.</p>
+        </a>
+        <a class="model-card" href="./wild/">
+          <h3>Wild · In-Silico Directed Evolution &amp; Sequence Optimizer</h3>
+          <p class="muted">Start from a damaged peptide and run iterative ESM-2 optimization rounds with greedy or temperature-sampled edits, watching the live pseudo-log-likelihood fitness curve, residue diff, and biochemical profile evolve.</p>
+        </a>
+        <a class="model-card" href="./multi-model/">
+          <h3>Multi-model · ESM-2 8M vs ESM-2 35M Scaling-Law Comparator</h3>
+          <p class="muted">Run the exact same masked site and point mutation through both 6-layer 8M (~8 MB) and 12-layer 35M (~35 MB) ESM-2 models side-by-side to compare LLR deltas, KL divergence, Spearman rank correlation, and latency.</p>
+        </a>
+      </div>
+    </section>
+    </main>
+
     <footer class="byline">
       Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Model runs
       locally via <a href="https://huggingface.co/docs/transformers.js" target="_blank" rel="noopener">transformers.js</a>.
@@ -84,7 +116,7 @@
     </footer>
 
     <script type="module">
-      import { cleanSeq, ESM_CSS, EsmEngine, escapeHTML, renderSequence } from "./esm.js";
+      import { cleanSeq, ESM_CSS, EsmEngine, renderSequence } from "./esm.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       const style = document.createElement("style");
       style.textContent = ESM_CSS;
@@ -92,8 +124,8 @@
       const $ = (id) => document.getElementById(id);
 
       const engine = new EsmEngine();
-      let ready = false, busy = false;
-      let seq = "", conf = null, selected = -1;
+      let ready = false, busy = false, runSeq = 0;
+      let seq = "", conf = null, selected = -1, activeExample = 0;
 
       // Real proteins (short, so the conservation scan is quick).
       const EXAMPLES = [
@@ -102,9 +134,34 @@
         { name: "Melittin", seq: "GIGAVLKVLTTGLPALISWIKRKRQQ" },
         { name: "Cytochrome c (N-term)", seq: "GDVEKGKKIFIMKCSQCHTVEKGGKHKTGPNLHGLFGRKTGQAPGYSYTAANKNKGIIWGEDTLMEYLENPKKYIPGTKMIFVGIKKKEERADLIAYLKKATNE" },
       ];
-      $("chips").innerHTML = EXAMPLES.map((e, i) => `<button class="chip" type="button" data-i="${i}">${escapeHTML(e.name)}</button>`).join("");
-      for (const b of $("chips").querySelectorAll(".chip")) {
-        b.addEventListener("click", () => { setSeq(EXAMPLES[+b.dataset.i].seq); });
+
+      function syncControls() {
+        $("scanBtn").disabled = !ready || busy || !seq;
+      }
+
+      function setStatus(text, isErr = false) {
+        const el = $("status");
+        el.textContent = text;
+        el.classList.toggle("err", isErr);
+      }
+
+      function renderChips() {
+        const frag = document.createDocumentFragment();
+        EXAMPLES.forEach((ex, i) => {
+          const btn = document.createElement("button");
+          btn.className = "chip";
+          btn.type = "button";
+          btn.dataset.i = String(i);
+          btn.setAttribute("aria-pressed", String(i === activeExample));
+          btn.textContent = ex.name;
+          btn.addEventListener("click", () => {
+            activeExample = i;
+            setSeq(ex.seq);
+            renderChips();
+          });
+          frag.append(btn);
+        });
+        $("chips").replaceChildren(frag);
       }
 
       function draw() {
@@ -113,60 +170,134 @@
           b.addEventListener("click", () => onResidue(+b.dataset.i));
         }
       }
+
       function setSeq(s) {
+        runSeq++;
+        busy = false;
         seq = cleanSeq(s).slice(0, 120);
         $("seq").value = seq;
         conf = null;
         selected = -1;
-        $("pred").innerHTML = "";
+        $("pred").replaceChildren();
         draw();
+        syncControls();
+      }
+
+      function renderPredictions(top, truth) {
+        const frag = document.createDocumentFragment();
+        for (const t of top) {
+          const span = document.createElement("span");
+          span.className = t.aa === truth ? "esm-pbar hit" : "esm-pbar";
+          span.textContent = `${t.aa} ${(t.prob * 100) | 0}%`;
+          frag.append(span);
+        }
+        $("pred").replaceChildren(frag);
       }
 
       async function onResidue(i) {
-        if (!ready || busy) return;
+        if (!ready || busy || i < 0 || i >= seq.length) return;
+        const snapSeq = seq;
+        const mySeq = ++runSeq;
         busy = true;
         selected = i;
         draw();
-        $("status").textContent = `Masking position ${i + 1} (${seq[i]})…`;
+        syncControls();
+        setStatus(`Masking position ${i + 1} (${snapSeq[i]})…`);
         try {
-          const { truth, top, ms } = await engine.predict(seq, i);
-          $("pred").innerHTML = top.map((t) =>
-            `<span class="esm-pbar${t.aa === truth ? " hit" : ""}">${t.aa} ${(t.prob * 100) | 0}%</span>`
-          ).join("");
+          const { truth, top, ms } = await engine.predict(snapSeq, i);
+          if (mySeq !== runSeq) return;
+          renderPredictions(top, truth);
           const hit = top[0].aa === truth;
-          $("status").innerHTML = `Position ${i + 1}: true residue <b>${truth}</b> · top prediction <b>${top[0].aa}</b> ${hit ? "✓ recovered" : "(a substitution)"} · ${ms} ms`;
+          const el = $("status");
+          el.classList.remove("err");
+          const bTruth = document.createElement("b");
+          bTruth.textContent = truth;
+          const bTop = document.createElement("b");
+          bTop.textContent = top[0].aa;
+          el.replaceChildren(
+            `Position ${i + 1}: true residue `,
+            bTruth,
+            " · top prediction ",
+            bTop,
+            ` ${hit ? "✓ recovered" : "(a substitution)"} · ${ms} ms`,
+          );
         } catch (e) {
-          $("status").textContent = "Error: " + e.message;
+          if (mySeq !== runSeq) return;
+          setStatus("Error: " + (e?.message || e), true);
         } finally {
-          busy = false;
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
         }
       }
 
       async function scan() {
         if (!ready || busy || !seq) return;
+        const snapSeq = seq;
+        const mySeq = ++runSeq;
         busy = true;
-        $("status").textContent = `Scanning ${seq.length} positions…`;
+        syncControls();
+        setStatus(`Scanning ${snapSeq.length} positions…`);
         try {
-          const res = await engine.scan(seq);
+          const res = await engine.scan(snapSeq, (p) => {
+            if (mySeq === runSeq) {
+              setStatus(`Scanning ${p.done}/${p.total} positions…`);
+            }
+          });
+          if (mySeq !== runSeq) return;
           conf = res.conf;
           draw();
           const avg = conf.reduce((a, b) => a + b, 0) / conf.length;
-          $("status").textContent = `Conservation map: ${seq.length} positions · mean fit ${(avg * 100) | 0}% · ${res.ms} ms`;
+          setStatus(`Conservation map: ${snapSeq.length} positions · mean fit ${(avg * 100) | 0}% · ${res.ms} ms`);
         } catch (e) {
-          $("status").textContent = "Error: " + e.message;
+          if (mySeq !== runSeq) return;
+          setStatus("Error: " + (e?.message || e), true);
         } finally {
-          busy = false;
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
         }
       }
 
+      renderChips();
+      setSeq(EXAMPLES[0].seq);
       $("scanBtn").addEventListener("click", scan);
-      $("seq").addEventListener("input", () => setSeq($("seq").value));
+      $("seq").addEventListener("input", () => {
+        activeExample = -1;
+        setSeq($("seq").value);
+        renderChips();
+      });
 
       createModelLoader({
         mount: $("model-loader"),
         model: { modelId: "Xenova/esm2_t6_8M_UR50D", runtime: "transformers.js", dtype: "q8", sizeMB: 8, requiresWebGPU: false },
         load: async (onProgress) => { await engine.load(onProgress); return engine; },
-        onReady: async () => { ready = true; setSeq(EXAMPLES[0].seq); await scan(); },
+        onReady: async () => {
+          ready = true;
+          syncControls();
+          if (!seq) setSeq(EXAMPLES[0].seq);
+          await scan();
+        },
+        dispose: async (inst, reason) => {
+          inst?.dispose?.(reason);
+        },
+        onDispose: () => {
+          ready = false;
+          runSeq++;
+          busy = false;
+          syncControls();
+          setStatus("Model released from memory. Reload or download above to continue.");
+        },
+        onError: (err) => {
+          setStatus("Model load error: " + (err?.message || err), true);
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        engine.dispose("Page closed");
       });
     </script>
   </body>

@@ -1,0 +1,1037 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Deep Mutational Scanning (DMS) Variant Effect Heatmap — ESM-2 Practical · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Practical rung for Meta's ESM-2 8M protein language model: run an in-browser Deep Mutational Scan across a sequence window to build an interactive L × 20 log-likelihood ratio heatmap, inspect variant effects like hemoglobin E6V, and export CSV or JSON."
+    />
+    <link rel="canonical" href="https://webai.show/models/esm-protein/practical/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🧪</text></svg>"
+    />
+    <style>
+      .model-loader button,
+      .dms-toolbar button,
+      .dms-toolbar select,
+      .dms-inspector-controls select {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .model-loader summary,
+      details.dms-preview > summary {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+        cursor: pointer;
+        font-weight: 500;
+      }
+      .dms-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 0.75rem;
+        margin: 0.65rem 0;
+      }
+      .dms-preset-btn {
+        min-block-size: 44px;
+        padding: 0.45rem 0.9rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-size: 0.86rem;
+        box-shadow: var(--shadow-sm);
+      }
+      .dms-preset-btn:hover {
+        border-color: var(--accent);
+        background: var(--bg-raised);
+        color: var(--accent);
+      }
+      .dms-preset-btn[aria-pressed="true"] {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 12%, var(--bg-raised));
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .dms-field {
+        margin: 0.6rem 0;
+      }
+      .dms-field label {
+        display: block;
+        font-size: 0.86rem;
+        font-weight: 500;
+        margin-block-end: 0.3rem;
+        color: var(--muted);
+      }
+      .dms-field textarea {
+        inline-size: 100%;
+        min-block-size: 4.2rem;
+        font-family: var(--font-mono);
+        font-size: 0.86rem;
+        letter-spacing: 0.04em;
+        resize: vertical;
+        word-break: break-all;
+      }
+      .dms-slider-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+        gap: 0.7rem;
+        margin: 0.7rem 0;
+      }
+      .dms-slider-card {
+        padding: 0.65rem 0.8rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .dms-slider-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.5rem;
+        font-size: 0.85rem;
+      }
+      .dms-slider-head output {
+        font-family: var(--font-mono);
+        font-weight: 600;
+        color: var(--accent);
+      }
+      .dms-slider-card input[type="range"] {
+        inline-size: 100%;
+        min-block-size: 44px;
+      }
+      .dms-canvas-wrap {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.65rem;
+        overflow: hidden;
+      }
+      .dms-canvas {
+        display: block;
+        inline-size: 100%;
+        max-inline-size: 100%;
+        block-size: auto;
+        border-radius: var(--radius-sm);
+        cursor: crosshair;
+        touch-action: manipulation;
+      }
+      .dms-legend {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 0.9rem;
+        margin-top: 0.6rem;
+        font-size: 0.78rem;
+        color: var(--muted);
+        font-family: var(--font-mono);
+      }
+      .dms-scale-bar {
+        display: inline-block;
+        inline-size: 8.5rem;
+        block-size: 0.75rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: linear-gradient(
+          90deg,
+          color-mix(in srgb, var(--bad) 85%, var(--bg-raised)),
+          var(--bg-raised) 65%,
+          color-mix(in srgb, var(--good) 80%, var(--bg-raised))
+        );
+      }
+      .dms-inspector {
+        margin-top: 0.9rem;
+        padding: 0.9rem 1rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        content-visibility: auto;
+        contain-intrinsic-size: auto 220px;
+      }
+      @supports not (content-visibility: auto) {
+        .dms-inspector {
+          contain: layout style paint;
+        }
+      }
+      .dms-inspector-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-bottom: 0.65rem;
+      }
+      .dms-inspector-head h3 {
+        margin: 0;
+        font-size: 1.05rem;
+      }
+      .dms-tier-badge {
+        display: inline-flex;
+        align-items: center;
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 0.22rem 0.65rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+        color: var(--muted);
+      }
+      .dms-tier-badge.tone-good {
+        border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+        background: color-mix(in srgb, var(--good) 12%, var(--bg-raised));
+        color: var(--good);
+      }
+      .dms-tier-badge.tone-warn {
+        border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+        background: color-mix(in srgb, var(--warn) 12%, var(--bg-raised));
+        color: var(--warn);
+      }
+      .dms-tier-badge.tone-bad {
+        border-color: color-mix(in srgb, var(--bad) 45%, var(--border));
+        background: color-mix(in srgb, var(--bad) 12%, var(--bg-raised));
+        color: var(--bad);
+      }
+      .dms-inspector-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.55rem 0.85rem;
+        margin-bottom: 0.7rem;
+      }
+      .dms-inspector-controls label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.84rem;
+        color: var(--muted);
+      }
+      .dms-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+        gap: 0.55rem;
+        margin: 0.65rem 0;
+      }
+      .dms-metric {
+        padding: 0.6rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+        min-inline-size: 0;
+      }
+      .dms-metric span {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 0.69rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .dms-metric strong {
+        display: block;
+        margin-top: 0.16rem;
+        font-family: var(--font-mono);
+        font-size: 0.92rem;
+        color: var(--color);
+      }
+      .dms-metric strong.is-good {
+        color: var(--good);
+      }
+      .dms-metric strong.is-bad {
+        color: var(--bad);
+      }
+      .dms-disclaimer {
+        margin: 0.7rem 0 0;
+        padding: 0.6rem 0.8rem;
+        border-inline-start: 3px solid var(--warn);
+        border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+        background: color-mix(in srgb, var(--warn) 8%, var(--bg-raised));
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+      details.dms-preview {
+        margin-top: 0.75rem;
+        padding: 0.25rem 0.8rem 0.6rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+      }
+      details.dms-preview pre {
+        margin-top: 0.45rem;
+        max-block-size: 16rem;
+        font-size: 0.78rem;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">ESM-2 protein</a>
+      <span aria-hidden="true">·</span>
+      <span>Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="ESM-2 protein language model use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · ESM-2 t6 8M (q8) · WASM · ~8 MB</p>
+      <h1>Deep Mutational Scanning (DMS) Variant Effect Heatmap</h1>
+      <p class="lede">
+        Mask every position in a protein window in turn to build an exhaustive
+        <strong>L × 20 masked-marginal log-likelihood ratio (LLR)</strong> matrix
+        <code>ln P(mut) − ln P(wt)</code> right in your browser. Inspect classic variants such as
+        human hemoglobin β <strong>E6V</strong> (sickle-cell), explore site-by-site evolutionary
+        constraint on an interactive Canvas 2D heatmap, and export the full scan as <code>.csv</code>
+        or <code>.json</code>.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="cfg-h">
+        <h2 id="cfg-h">1 · Model, target protein &amp; scan window</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="run-status" role="status" aria-live="polite">
+          Prepare ESM-2 8M above to compute the L × 20 Deep Mutational Scan on-device.
+        </p>
+        <p class="status err" id="err-status" role="alert" hidden></p>
+
+        <div class="dms-toolbar" id="preset-bar" role="group" aria-label="Protein target presets"></div>
+        <p class="muted" id="preset-note"></p>
+
+        <div class="dms-field">
+          <label for="seq-input">Protein sequence or FASTA (up to 150 amino acids)</label>
+          <textarea id="seq-input" spellcheck="false" autocomplete="off"></textarea>
+        </div>
+
+        <div class="dms-slider-grid">
+          <div class="dms-slider-card">
+            <div class="dms-slider-head">
+              <label for="win-start">Window start (1-based residue)</label>
+              <output id="win-start-out" for="win-start">1</output>
+            </div>
+            <input type="range" id="win-start" min="1" max="35" step="1" value="1" />
+          </div>
+          <div class="dms-slider-card">
+            <div class="dms-slider-head">
+              <label for="win-len">Scan window length (L positions)</label>
+              <output id="win-len-out" for="win-len">16 aa (320 cells)</output>
+            </div>
+            <input type="range" id="win-len" min="10" max="20" step="1" value="16" />
+          </div>
+        </div>
+
+        <div class="dms-toolbar">
+          <button type="button" id="btn-scan" disabled>Run DMS scan</button>
+          <button type="button" class="secondary" id="btn-apply">Apply pasted sequence</button>
+          <button type="button" class="secondary" id="btn-featured" hidden>Inspect featured variant</button>
+        </div>
+
+        <p class="dms-disclaimer">
+          <strong>Research signal, not a clinical diagnosis:</strong> Zero-shot ESM-2 masked-marginal
+          LLR reflects evolutionary plausibility learned from UniRef50 sequences using the compact 8M
+          model. Use it for hypothesis exploration and variant triage — never clinical decisions.
+        </p>
+      </section>
+
+      <section class="panel" aria-labelledby="map-h">
+        <h2 id="map-h">2 · Interactive L × 20 mutational heatmap</h2>
+        <p class="muted">
+          Hover or click any cell on the heatmap — or focus the canvas and use Arrow keys — to inspect
+          exact LLR and biochemical shift. Amino-acid rows are grouped by biochemical class; dots mark
+          the wild-type reference residue.
+        </p>
+
+        <div class="dms-canvas-wrap">
+          <canvas
+            id="dms-canvas"
+            class="dms-canvas"
+            width="860"
+            height="540"
+            tabindex="0"
+            role="application"
+            aria-roledescription="interactive mutational heatmap"
+            aria-label="Deep Mutational Scanning L by 20 log-likelihood ratio heatmap. Use arrow keys to move between position and amino-acid cells."
+          ></canvas>
+        </div>
+
+        <div class="dms-legend" aria-label="Heatmap color scale">
+          <span>Damaging (LLR ≤ −5)</span>
+          <i class="dms-scale-bar" aria-hidden="true"></i>
+          <span>Favorable (LLR &gt; 0)</span>
+          <span>● = Wild-type</span>
+        </div>
+
+        <div class="dms-inspector" aria-live="polite">
+          <div class="dms-inspector-head">
+            <h3 id="insp-title">Select a cell after scanning</h3>
+            <span class="dms-tier-badge" id="insp-tier">Awaiting scan</span>
+          </div>
+
+          <div class="dms-inspector-controls">
+            <label for="inspect-pos">
+              Position
+              <select id="inspect-pos" disabled></select>
+            </label>
+            <label for="inspect-aa">
+              Substitution
+              <select id="inspect-aa" disabled></select>
+            </label>
+          </div>
+
+          <div class="dms-metrics" aria-label="Selected variant details">
+            <div class="dms-metric"><span>LLR ln(Pmut/Pwt)</span><strong id="v-llr">–</strong></div>
+            <div class="dms-metric"><span>P(mut) vs P(wt)</span><strong id="v-probs">–</strong></div>
+            <div class="dms-metric"><span>Site entropy</span><strong id="v-entropy">–</strong></div>
+            <div class="dms-metric"><span>Biochemical shift</span><strong id="v-chem">–</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sum-h">
+        <h2 id="sum-h">3 · Window summary &amp; CSV / JSON export</h2>
+        <div class="dms-metrics" aria-label="DMS summary statistics">
+          <div class="dms-metric"><span>Variants scored</span><strong id="s-count">–</strong></div>
+          <div class="dms-metric"><span>Mean LLR</span><strong id="s-mean">–</strong></div>
+          <div class="dms-metric"><span>Most constrained site</span><strong id="s-conserved">–</strong></div>
+          <div class="dms-metric"><span>Lowest-LLR mutation</span><strong id="s-worst">–</strong></div>
+          <div class="dms-metric"><span>Scan latency</span><strong id="s-latency">–</strong></div>
+        </div>
+
+        <div class="dms-toolbar">
+          <button type="button" id="btn-csv" disabled>Export DMS (.csv)</button>
+          <button type="button" class="secondary" id="btn-json" disabled>Export report (.json)</button>
+        </div>
+
+        <details class="dms-preview">
+          <summary>Preview CSV output (first 24 lines)</summary>
+          <pre><code id="csv-preview">Run a DMS scan to generate CSV output.</code></pre>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      Model: <a href="https://huggingface.co/facebook/esm2_t6_8M_UR50D" target="_blank" rel="noopener">facebook/esm2_t6_8M_UR50D</a>
+      (MIT) via <a href="https://huggingface.co/docs/transformers.js" target="_blank" rel="noopener">transformers.js</a> 3.7.5 (WASM q8).
+      Source on <a href="https://github.com/PaulKinlan/web-ai-showcase/tree/main/models/esm-protein" target="_blank" rel="noopener">GitHub</a>.
+    </footer>
+
+    <script type="module">
+      import { EsmEngine, getTokenColor, triggerBlobDownload } from "../esm.js";
+      import {
+        AA_GROUPS,
+        AA_META,
+        AMINO_BY_GROUP,
+        buildDmsMatrix,
+        formatDmsCsv,
+        formatDmsJson,
+        parseProteinSequence,
+        PROTEIN_PRESETS,
+      } from "../esm-core.mjs";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+
+      const $ = (id) => document.getElementById(id);
+      const canvas = $("dms-canvas");
+      const ctx = canvas.getContext("2d");
+
+      const engine = new EsmEngine();
+      let ready = false;
+      let busy = false;
+      let hasAutoRun = false;
+      let runSeq = 0;
+
+      let activePresetId = PROTEIN_PRESETS[0].id;
+      let currentSeq = PROTEIN_PRESETS[0].seq;
+      let currentMatrix = null;
+      let lastScanMs = 0;
+      let selectedCol = 0;
+      let selectedRow = 0;
+      let hoverCell = null; // { col, row }
+      let layout = null; // { left, top, cellW, cellH, cols, rows }
+
+      // Compute group divider rows along AMINO_BY_GROUP
+      const GROUP_BREAKS = [];
+      {
+        let acc = 0;
+        for (let g = 0; g < AA_GROUPS.length - 1; g++) {
+          acc += AA_GROUPS[g].members.length;
+          GROUP_BREAKS.push(acc);
+        }
+      }
+
+      function showError(msg) {
+        $("err-status").textContent = msg;
+        $("err-status").hidden = !msg;
+      }
+
+      function setStatus(msg) {
+        $("run-status").textContent = msg;
+      }
+
+      function resolveTokenRgb(tokenName) {
+        const val = getTokenColor(tokenName);
+        const probe = document.createElement("canvas");
+        probe.width = 1;
+        probe.height = 1;
+        const pctx = probe.getContext("2d");
+        pctx.fillStyle = val;
+        pctx.fillRect(0, 0, 1, 1);
+        const d = pctx.getImageData(0, 0, 1, 1).data;
+        return [d[0], d[1], d[2]];
+      }
+
+      function mixRgb(a, b, t) {
+        const u = Math.max(0, Math.min(1, t));
+        return `rgb(${Math.round(a[0] + (b[0] - a[0]) * u)} ${Math.round(a[1] + (b[1] - a[1]) * u)} ${Math.round(a[2] + (b[2] - a[2]) * u)})`;
+      }
+
+      function syncWindowSliders() {
+        const seqLen = Math.max(1, currentSeq.length);
+        const lenSlider = $("win-len");
+        const startSlider = $("win-start");
+        const maxLen = Math.min(20, seqLen);
+        const minLen = Math.min(10, seqLen);
+        lenSlider.min = String(minLen);
+        lenSlider.max = String(maxLen);
+        const winLen = Math.max(minLen, Math.min(maxLen, Number(lenSlider.value) || maxLen));
+        lenSlider.value = String(winLen);
+
+        const maxStart = Math.max(1, seqLen - winLen + 1);
+        startSlider.min = "1";
+        startSlider.max = String(maxStart);
+        const winStart = Math.max(1, Math.min(maxStart, Number(startSlider.value) || 1));
+        startSlider.value = String(winStart);
+
+        $("win-start-out").textContent = `${winStart}–${winStart + winLen - 1} of ${seqLen}`;
+        $("win-len-out").textContent = `${winLen} aa (${winLen * 20} cells)`;
+      }
+
+      function syncButtons() {
+        $("btn-scan").disabled = !ready || busy || currentSeq.length === 0;
+        const hasMatrix = Boolean(currentMatrix && currentMatrix.rows.length);
+        $("btn-csv").disabled = !hasMatrix;
+        $("btn-json").disabled = !hasMatrix;
+        $("inspect-pos").disabled = !hasMatrix;
+        $("inspect-aa").disabled = !hasMatrix;
+        const preset = PROTEIN_PRESETS.find((p) => p.id === activePresetId);
+        const featBtn = $("btn-featured");
+        if (preset?.featuredMutation) {
+          featBtn.hidden = false;
+          featBtn.textContent = `Inspect ${preset.featuredMutation.label}`;
+          featBtn.disabled = !hasMatrix;
+        } else {
+          featBtn.hidden = true;
+        }
+      }
+
+      function renderPresets() {
+        const frag = document.createDocumentFragment();
+        for (const preset of PROTEIN_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "dms-preset-btn";
+          btn.dataset.presetId = preset.id;
+          btn.setAttribute("aria-pressed", String(preset.id === activePresetId));
+          btn.textContent = preset.shortName;
+          btn.addEventListener("click", () => {
+            selectPreset(preset.id);
+            if (ready) void runDmsScan();
+          });
+          frag.append(btn);
+        }
+        $("preset-bar").replaceChildren(frag);
+      }
+
+      function selectPreset(id) {
+        const preset = PROTEIN_PRESETS.find((p) => p.id === id) || PROTEIN_PRESETS[0];
+        runSeq++;
+        busy = false;
+        showError("");
+        activePresetId = preset.id;
+        currentSeq = preset.seq;
+        $("seq-input").value = `>${preset.name} (${preset.uniprot})\n${preset.seq}`;
+        $("preset-note").textContent = preset.summary;
+        $("win-start").value = String(preset.defaultWindow.start + 1);
+        $("win-len").value = String(preset.defaultWindow.length);
+        syncWindowSliders();
+        renderPresets();
+        syncButtons();
+      }
+
+      function applyInputSequence() {
+        const parsed = parseProteinSequence($("seq-input").value, { maxLength: 150 });
+        runSeq++;
+        busy = false;
+        showError("");
+        if (parsed.length < 3) {
+          showError("Enter at least 3 canonical amino acids to run a Deep Mutational Scan.");
+          return false;
+        }
+        activePresetId = "";
+        currentSeq = parsed.sequence;
+        $("preset-note").textContent = parsed.header
+          ? `Parsed FASTA “${parsed.header}” (${parsed.length} aa).`
+          : `Parsed custom protein sequence (${parsed.length} aa).`;
+        $("win-start").value = "1";
+        $("win-len").value = String(Math.min(16, parsed.length));
+        syncWindowSliders();
+        renderPresets();
+        syncButtons();
+        return true;
+      }
+
+      function populateInspectorSelects() {
+        if (!currentMatrix) return;
+        const posFrag = document.createDocumentFragment();
+        currentMatrix.rows.forEach((row, idx) => {
+          const opt = document.createElement("option");
+          opt.value = String(idx);
+          opt.textContent = `${row.wt}${row.pos1} (pos ${row.pos1})`;
+          if (idx === selectedCol) opt.selected = true;
+          posFrag.append(opt);
+        });
+        $("inspect-pos").replaceChildren(posFrag);
+
+        const aaFrag = document.createDocumentFragment();
+        currentMatrix.aaOrder.forEach((aa, idx) => {
+          const meta = AA_META[aa];
+          const opt = document.createElement("option");
+          opt.value = String(idx);
+          opt.textContent = `${aa} · ${meta.name} (${meta.group})`;
+          if (idx === selectedRow) opt.selected = true;
+          aaFrag.append(opt);
+        });
+        $("inspect-aa").replaceChildren(aaFrag);
+      }
+
+      function renderInspector() {
+        if (!currentMatrix || !currentMatrix.rows.length) return;
+        const col = Math.max(0, Math.min(currentMatrix.rows.length - 1, selectedCol));
+        const row = Math.max(0, Math.min(currentMatrix.aaOrder.length - 1, selectedRow));
+        selectedCol = col;
+        selectedRow = row;
+
+        const posRow = currentMatrix.rows[col];
+        const cell = posRow.cells[row];
+        const wtMeta = AA_META[posRow.wt];
+        const mutMeta = AA_META[cell.aa];
+
+        $("inspect-pos").value = String(col);
+        $("inspect-aa").value = String(row);
+
+        $("insp-title").textContent = cell.isWt
+          ? `${posRow.wt}${posRow.pos1} · Wild-type ${wtMeta.name}`
+          : `${posRow.wt}${posRow.pos1}${cell.aa} · ${wtMeta.name} → ${mutMeta.name}`;
+
+        const badge = $("insp-tier");
+        badge.textContent = cell.tierLabel;
+        badge.className = `dms-tier-badge tone-${cell.tone}`;
+
+        const llrEl = $("v-llr");
+        llrEl.textContent = cell.isWt
+          ? "0.00 (wild-type)"
+          : `${cell.llr >= 0 ? "+" : ""}${cell.llr.toFixed(2)}`;
+        llrEl.className = cell.isWt ? "" : cell.llr >= 0 ? "is-good" : cell.llr < -5 ? "is-bad" : "";
+
+        $("v-probs").textContent = `${(cell.prob * 100).toFixed(2)}% vs ${(posRow.wtProb * 100).toFixed(2)}%`;
+        $("v-entropy").textContent = `${posRow.entropy.toFixed(2)} bits`;
+
+        const dCharge = mutMeta.charge - wtMeta.charge;
+        const dHydro = mutMeta.hydropathy - wtMeta.hydropathy;
+        $("v-chem").textContent = cell.isWt
+          ? `${wtMeta.group} (unchanged)`
+          : `${wtMeta.group} → ${mutMeta.group} (Δq ${dCharge >= 0 ? "+" : ""}${dCharge.toFixed(1)}, ΔH ${dHydro >= 0 ? "+" : ""}${dHydro.toFixed(1)})`;
+      }
+
+      function drawHeatmap() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = Math.max(280, Math.round(canvas.parentElement?.clientWidth - 20 || 820));
+        const cols = currentMatrix ? currentMatrix.rows.length : 16;
+        const rows = AMINO_BY_GROUP.length;
+        const leftPad = cssW < 420 ? 34 : 50;
+        const topPad = cssW < 420 ? 36 : 44;
+        const rightPad = 10;
+        const bottomPad = 14;
+        const availW = Math.max(180, cssW - leftPad - rightPad);
+        const cellW = Math.max(12, Math.floor(availW / cols));
+        const cellH = cssW < 420 ? 18 : 22;
+        const logicalW = leftPad + cols * cellW + rightPad;
+        const logicalH = topPad + rows * cellH + bottomPad;
+
+        canvas.width = Math.round(logicalW * dpr);
+        canvas.height = Math.round(logicalH * dpr);
+        canvas.style.aspectRatio = `${logicalW} / ${logicalH}`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const bgRaised = getTokenColor("--bg-raised");
+        const bgSecondary = getTokenColor("--bg-secondary");
+        const ink = getTokenColor("--color");
+        const muted = getTokenColor("--muted");
+        const border = getTokenColor("--border");
+        const borderStrong = getTokenColor("--border-strong");
+        const accent = getTokenColor("--accent");
+
+        const rgbNeutral = resolveTokenRgb("--bg-raised");
+        const rgbBad = resolveTokenRgb("--bad");
+        const rgbGood = resolveTokenRgb("--good");
+
+        ctx.fillStyle = bgRaised;
+        ctx.fillRect(0, 0, logicalW, logicalH);
+
+        if (!currentMatrix || !currentMatrix.rows.length) {
+          ctx.fillStyle = muted;
+          ctx.font = `500 13px "Avenir Next", system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Run DMS scan to render the L × 20 variant-effect heatmap.", logicalW / 2, logicalH / 2);
+          layout = null;
+          return;
+        }
+
+        layout = { left: leftPad, top: topPad, cellW, cellH, cols, rows, logicalW, logicalH };
+
+        // Column headers (wild-type residue + 1-based position)
+        const colFont = cssW < 420 ? 10 : 11;
+        ctx.textAlign = "center";
+        for (let c = 0; c < cols; c++) {
+          const r = currentMatrix.rows[c];
+          const cx = leftPad + c * cellW + cellW / 2;
+          ctx.fillStyle = c === selectedCol ? accent : muted;
+          ctx.font = `500 ${Math.max(9, colFont - 1)}px "SF Mono", ui-monospace, monospace`;
+          ctx.textBaseline = "bottom";
+          ctx.fillText(String(r.pos1), cx, topPad - 17);
+          ctx.fillStyle = c === selectedCol ? accent : ink;
+          ctx.font = `700 ${colFont + 1}px "SF Mono", ui-monospace, monospace`;
+          ctx.fillText(r.wt, cx, topPad - 4);
+        }
+
+        // Row labels (20 AAs grouped by biochemistry)
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (let r = 0; r < rows; r++) {
+          const aa = currentMatrix.aaOrder[r];
+          const cy = topPad + r * cellH + cellH / 2;
+          ctx.fillStyle = r === selectedRow ? accent : ink;
+          ctx.font = `${r === selectedRow ? "700" : "600"} ${colFont}px "SF Mono", ui-monospace, monospace`;
+          ctx.fillText(aa, leftPad - 8, cy);
+        }
+
+        // Heatmap cells
+        for (let c = 0; c < cols; c++) {
+          const posRow = currentMatrix.rows[c];
+          for (let r = 0; r < rows; r++) {
+            const cell = posRow.cells[r];
+            const x = leftPad + c * cellW;
+            const y = topPad + r * cellH;
+
+            if (cell.isWt) {
+              ctx.fillStyle = bgSecondary;
+            } else if (cell.llr < 0) {
+              const t = 0.12 + 0.78 * Math.min(1, Math.abs(cell.llr) / 7.5);
+              ctx.fillStyle = mixRgb(rgbNeutral, rgbBad, t);
+            } else {
+              const t = 0.14 + 0.72 * Math.min(1, cell.llr / 3.0);
+              ctx.fillStyle = mixRgb(rgbNeutral, rgbGood, t);
+            }
+            ctx.fillRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+
+            ctx.strokeStyle = border;
+            ctx.lineWidth = 0.5;
+            ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+
+            if (cell.isWt) {
+              ctx.fillStyle = ink;
+              ctx.beginPath();
+              ctx.arc(x + cellW / 2, y + cellH / 2, Math.min(cellW, cellH) * 0.18, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        // Subtle group dividers between biochemical classes
+        ctx.strokeStyle = borderStrong;
+        ctx.lineWidth = 1.25;
+        for (const brk of GROUP_BREAKS) {
+          const y = topPad + brk * cellH;
+          ctx.beginPath();
+          ctx.moveTo(leftPad - 4, y);
+          ctx.lineTo(leftPad + cols * cellW, y);
+          ctx.stroke();
+        }
+
+        // Hover ring
+        if (
+          hoverCell &&
+          (hoverCell.col !== selectedCol || hoverCell.row !== selectedRow) &&
+          hoverCell.col >= 0 &&
+          hoverCell.col < cols &&
+          hoverCell.row >= 0 &&
+          hoverCell.row < rows
+        ) {
+          const hx = leftPad + hoverCell.col * cellW;
+          const hy = topPad + hoverCell.row * cellH;
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(hx + 1, hy + 1, cellW - 2, cellH - 2);
+        }
+
+        // Selected cell highlight
+        const sx = leftPad + selectedCol * cellW;
+        const sy = topPad + selectedRow * cellH;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(sx + 1, sy + 1, cellW - 2, cellH - 2);
+      }
+
+      function hitTestCanvas(clientX, clientY) {
+        if (!layout) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const x = ((clientX - rect.left) / rect.width) * layout.logicalW;
+        const y = ((clientY - rect.top) / rect.height) * layout.logicalH;
+        const col = Math.floor((x - layout.left) / layout.cellW);
+        const row = Math.floor((y - layout.top) / layout.cellH);
+        if (col < 0 || col >= layout.cols || row < 0 || row >= layout.rows) return null;
+        return { col, row };
+      }
+
+      function focusFeaturedOrWorst() {
+        if (!currentMatrix || !currentMatrix.rows.length) return;
+        const preset = PROTEIN_PRESETS.find((p) => p.id === activePresetId);
+        if (preset?.featuredMutation) {
+          const colIdx = currentMatrix.rows.findIndex((r) => r.pos === preset.featuredMutation.pos);
+          const rowIdx = currentMatrix.aaOrder.indexOf(preset.featuredMutation.mut);
+          if (colIdx >= 0 && rowIdx >= 0) {
+            selectedCol = colIdx;
+            selectedRow = rowIdx;
+            return;
+          }
+        }
+        const worst = currentMatrix.summary.mostDamaging;
+        if (worst) {
+          const colIdx = currentMatrix.rows.findIndex((r) => r.pos === worst.pos);
+          const rowIdx = currentMatrix.aaOrder.indexOf(worst.mut);
+          if (colIdx >= 0 && rowIdx >= 0) {
+            selectedCol = colIdx;
+            selectedRow = rowIdx;
+            return;
+          }
+        }
+        selectedCol = 0;
+        selectedRow = 0;
+      }
+
+      function renderSummary() {
+        if (!currentMatrix) return;
+        const sum = currentMatrix.summary;
+        $("s-count").textContent = `${currentMatrix.length} × 20 (${sum.variantCount} muts)`;
+        $("s-mean").textContent = `${sum.meanLlr >= 0 ? "+" : ""}${sum.meanLlr.toFixed(2)} LLR`;
+        $("s-conserved").textContent = sum.mostConserved
+          ? `${sum.mostConserved.wt}${sum.mostConserved.pos1} (${sum.mostConserved.entropy.toFixed(2)} bits)`
+          : "–";
+        $("s-worst").textContent = sum.mostDamaging
+          ? `${sum.mostDamaging.variant} (${sum.mostDamaging.llr.toFixed(2)})`
+          : "–";
+        $("s-latency").textContent = `${lastScanMs} ms (${Math.round(lastScanMs / Math.max(1, currentMatrix.length))} ms/site)`;
+
+        const csv = formatDmsCsv(currentMatrix);
+        const previewLines = csv.trim().split("\n").slice(0, 24).join("\n");
+        $("csv-preview").textContent = previewLines;
+      }
+
+      async function runDmsScan() {
+        if (!ready || !engine || !currentSeq.length) return;
+        const snapSeq = currentSeq;
+        const start0 = Math.max(0, Number($("win-start").value) - 1);
+        const len = Math.max(1, Math.min(20, Number($("win-len").value) || 16));
+        const end0 = Math.min(snapSeq.length, start0 + len);
+        const mySeq = ++runSeq;
+        busy = true;
+        syncButtons();
+        showError("");
+        setStatus(`Scanning DMS window ${start0 + 1}–${end0} (${end0 - start0} masked passes)…`);
+        try {
+          const res = await engine.scanMatrix(snapSeq, start0, end0, (p) => {
+            if (mySeq === runSeq) {
+              setStatus(`Scanning residue ${p.done}/${p.total} (pos ${p.pos + 1})…`);
+            }
+          });
+          if (mySeq !== runSeq) return;
+          lastScanMs = res.ms;
+          currentMatrix = buildDmsMatrix(snapSeq, res.rows, AMINO_BY_GROUP);
+          focusFeaturedOrWorst();
+          populateInspectorSelects();
+          renderInspector();
+          renderSummary();
+          drawHeatmap();
+          setStatus(
+            `DMS complete: ${currentMatrix.length} positions × 20 AAs (${currentMatrix.summary.variantCount} substitutions) · mean LLR ${currentMatrix.summary.meanLlr.toFixed(2)} · ${res.ms} ms.`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq) return;
+          showError(`DMS scan failed: ${err?.message || err}`);
+          setStatus("DMS scan failed — see error above.");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      canvas.addEventListener("pointermove", (e) => {
+        const hit = hitTestCanvas(e.clientX, e.clientY);
+        if (!hit) {
+          if (hoverCell) {
+            hoverCell = null;
+            drawHeatmap();
+          }
+          return;
+        }
+        if (!hoverCell || hoverCell.col !== hit.col || hoverCell.row !== hit.row) {
+          hoverCell = hit;
+          drawHeatmap();
+        }
+      });
+      canvas.addEventListener("pointerleave", () => {
+        if (hoverCell) {
+          hoverCell = null;
+          drawHeatmap();
+        }
+      });
+      canvas.addEventListener("click", (e) => {
+        const hit = hitTestCanvas(e.clientX, e.clientY);
+        if (!hit) return;
+        selectedCol = hit.col;
+        selectedRow = hit.row;
+        renderInspector();
+        drawHeatmap();
+      });
+      canvas.addEventListener("keydown", (e) => {
+        if (!currentMatrix || !currentMatrix.rows.length) return;
+        let handled = true;
+        if (e.key === "ArrowLeft") selectedCol = Math.max(0, selectedCol - 1);
+        else if (e.key === "ArrowRight") selectedCol = Math.min(currentMatrix.rows.length - 1, selectedCol + 1);
+        else if (e.key === "ArrowUp") selectedRow = Math.max(0, selectedRow - 1);
+        else if (e.key === "ArrowDown") selectedRow = Math.min(currentMatrix.aaOrder.length - 1, selectedRow + 1);
+        else handled = false;
+        if (handled) {
+          e.preventDefault();
+          renderInspector();
+          drawHeatmap();
+        }
+      });
+
+      $("inspect-pos").addEventListener("change", () => {
+        selectedCol = Number($("inspect-pos").value) || 0;
+        renderInspector();
+        drawHeatmap();
+      });
+      $("inspect-aa").addEventListener("change", () => {
+        selectedRow = Number($("inspect-aa").value) || 0;
+        renderInspector();
+        drawHeatmap();
+      });
+      $("btn-featured").addEventListener("click", () => {
+        if (!currentMatrix) return;
+        focusFeaturedOrWorst();
+        renderInspector();
+        drawHeatmap();
+      });
+
+      $("win-start").addEventListener("input", () => {
+        runSeq++;
+        busy = false;
+        syncWindowSliders();
+        syncButtons();
+      });
+      $("win-len").addEventListener("input", () => {
+        runSeq++;
+        busy = false;
+        syncWindowSliders();
+        syncButtons();
+      });
+      $("btn-apply").addEventListener("click", () => {
+        if (applyInputSequence() && ready) void runDmsScan();
+      });
+      $("btn-scan").addEventListener("click", () => void runDmsScan());
+
+      $("btn-csv").addEventListener("click", () => {
+        if (!currentMatrix) return;
+        const csv = formatDmsCsv(currentMatrix);
+        triggerBlobDownload(
+          new Blob([csv], { type: "text/csv;charset=utf-8" }),
+          `esm2-dms-${activePresetId || "custom"}.csv`,
+        );
+      });
+      $("btn-json").addEventListener("click", () => {
+        if (!currentMatrix) return;
+        const json = formatDmsJson(currentMatrix, { ms: lastScanMs });
+        triggerBlobDownload(
+          new Blob([json], { type: "application/json;charset=utf-8" }),
+          `esm2-dms-${activePresetId || "custom"}.json`,
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (currentMatrix) drawHeatmap();
+      });
+
+      selectPreset(PROTEIN_PRESETS[0].id);
+      drawHeatmap();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/esm2_t6_8M_UR50D",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 8,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: async () => {
+          ready = true;
+          showError("");
+          syncButtons();
+          if (!hasAutoRun) {
+            hasAutoRun = true;
+            await runDmsScan();
+          }
+        },
+        dispose: async (inst, reason) => {
+          inst?.dispose?.(reason);
+        },
+        onDispose: () => {
+          ready = false;
+          runSeq++;
+          busy = false;
+          syncButtons();
+          setStatus("ESM-2 8M released from memory. Reload or download above to run a DMS scan.");
+        },
+        onError: (err) => showError(`ESM-2 8M load error: ${err?.message || err}`),
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        engine.dispose("Page closed");
+      });
+    </script>
+  </body>
+</html>
