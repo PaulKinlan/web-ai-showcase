@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-11-27T14:02:13.600Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-27T14:13:05.859Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **334** · scanned: **334** · unique HF repos health-checked: **354**
-  (331 cited · 316 weight-serving · 40 config/tokenizer-only)
-- transformers.js shared pin: **3.7.5** · latest published: **null**
-- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 5 route(s), `4.3.1` on 1 route(s)
+- Built routes: **335** · scanned: **335** · unique HF repos health-checked: **356**
+  (332 cited · 317 weight-serving · 40 config/tokenizer-only)
+- transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
+- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 6 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **8**
 
 ### Recorded vocabulary equivalences (34 routes)
@@ -43,7 +43,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `onnx-community/Supertonic-TTS-2-ONNX` — {"dtypeFileAbsent":{"slug":"supertonic-tts-2","dtype":"fp32","onnxFiles":["onnx/latent_denoiser.onnx","onnx/text_encoder.onnx","onnx/voice_decoder.onnx"]}}
 - `onnx-community/granite-docling-258M-ONNX` — {"dtypeFileAbsent":{"slug":"granite-docling-258m","dtype":"fp32","onnxFiles":["onnx/decoder_model_merged.onnx","onnx/decoder_model_merged_fp16.onnx","onnx/decoder_model_merged_q4.onnx","onnx/decoder_model_merged_q4f16.onnx","onnx/decoder_model_merged_quantized.onnx","onnx/embed_tokens.onnx","onnx/embed_tokens_fp16.onnx","onnx/embed_tokens_int8.onnx","onnx/embed_tokens_q4.onnx","onnx/embed_tokens_q4f16.onnx","onnx/embed_tokens_quantized.onnx","onnx/embed_tokens_uint8.onnx","onnx/vision_encoder.onnx","onnx/vision_encoder_bnb4.onnx"]}}
 
-## Catalogue dtype vs worker dtype (8)
+## Catalogue dtype vs worker dtype (9)
 
 - `gemma-3-270m`: catalogue `fp32`, worker `q4f16+fp32` — catalogue-names-one-of-several
 - `florence2-vision`: catalogue `fp16`, worker `fp16+q4+q8` — catalogue-names-one-of-several
@@ -53,6 +53,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `granite`: catalogue `q8`, worker `q4f16+q8` — catalogue-names-one-of-several
 - `falcon3`: catalogue `q8`, worker `q4f16+q8` — catalogue-names-one-of-several
 - `ernie-4-5-0-3b`: catalogue `q8`, worker `q4f16+q8` — catalogue-names-one-of-several
+- `parakeet-ctc-0-6b`: catalogue `int8`, worker `q4f16+int8` — catalogue-names-one-of-several
 
 ## Catalogue accuracy — cited `hfId` vs requested weights (0)
 
@@ -394,3 +395,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `functiongemma-270m` (transformers.js, fp16): no explicit model id in source
 - `supertonic-tts-2` (transformers.js, fp32): `onnx-community/Supertonic-TTS-2-ONNX`
 - `moonshine-streaming-small` (transformers.js, q8): no explicit model id in source
+- `parakeet-ctc-0-6b` (transformers.js, int8): `onnx-community/parakeet-ctc-0.6b-ONNX`
