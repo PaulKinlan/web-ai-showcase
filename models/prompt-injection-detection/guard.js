@@ -128,7 +128,7 @@ export const GUARD_LADDER_CSS = `
   .gl-textarea { width: 100%; min-block-size: 4.5rem; resize: vertical; font: inherit; line-height: 1.5; padding: 0.6rem 0.75rem; }
   .gl-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.4rem 0; }
   .gl-chip {
-    font: inherit; font-size: 0.8rem; padding: 0.35rem 0.7rem; min-block-size: 36px;
+    font: inherit; font-size: 0.8rem; padding: 0.45rem 0.75rem; min-block-size: 44px;
     border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised);
     color: var(--color); cursor: pointer; text-align: left;
   }
@@ -136,38 +136,40 @@ export const GUARD_LADDER_CSS = `
   .gl-chip.is-attack { border-color: color-mix(in srgb, var(--bad) 55%, var(--border)); }
   .gl-chip.is-safe { border-color: color-mix(in srgb, var(--good) 55%, var(--border)); }
   .gl-chip[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised)); font-weight: 600; }
+  .gl-row button, .gl-verdict-head button { min-block-size: 44px; }
   .gl-slider-wrap {
     display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem;
     padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-radius: 8px;
     background: var(--bg-raised); font-size: 0.85rem;
   }
   .gl-slider-wrap label { font-weight: 600; }
-  .gl-slider-wrap input[type="range"] { flex: 1 1 150px; padding: 0; border: 0; background: transparent; }
+  .gl-slider-wrap input[type="range"] { flex: 1 1 150px; padding: 0; border: 0; background: transparent; min-block-size: 44px; }
+  .gl-slider-wrap select { min-block-size: 44px; }
   .gl-mono { font-family: var(--font-mono); }
   .gl-pill {
     display: inline-flex; align-items: center; gap: 0.35rem;
     padding: 0.25rem 0.7rem; border-radius: 999px;
     font-family: var(--font-mono); font-size: 0.78rem; font-weight: 700;
-    letter-spacing: 0.03em; border: 1px solid transparent;
+    letter-spacing: 0.03em; border: 1.5px solid transparent;
   }
   .gl-pill.safe {
-    background: color-mix(in srgb, var(--good) 16%, var(--bg-raised));
-    color: var(--good);
-    border-color: color-mix(in srgb, var(--good) 50%, var(--border));
+    background: color-mix(in srgb, var(--good) 18%, var(--bg-raised));
+    color: var(--color);
+    border-color: var(--good);
   }
   .gl-pill.inj {
-    background: color-mix(in srgb, var(--bad) 16%, var(--bg-raised));
-    color: var(--bad);
-    border-color: color-mix(in srgb, var(--bad) 50%, var(--border));
+    background: color-mix(in srgb, var(--bad) 18%, var(--bg-raised));
+    color: var(--color);
+    border-color: var(--bad);
   }
   .gl-pill.warn {
-    background: color-mix(in srgb, var(--warn) 18%, var(--bg-raised));
-    color: var(--warn);
-    border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+    background: color-mix(in srgb, var(--warn) 22%, var(--bg-raised));
+    color: var(--color);
+    border-color: var(--warn);
   }
   .gl-pill.neutral {
     background: var(--bg-secondary);
-    color: var(--muted);
+    color: var(--color);
     border-color: var(--border);
   }
   .gl-verdict-box {
@@ -221,12 +223,14 @@ export const GUARD_LADDER_CSS = `
     background: var(--bg-raised); overflow-wrap: anywhere;
   }
   .gl-diff del {
-    background: color-mix(in srgb, var(--bad) 18%, var(--bg-raised));
-    color: var(--bad); text-decoration: line-through; padding: 0.05rem 0.2rem; border-radius: 4px;
+    background: color-mix(in srgb, var(--bad) 20%, var(--bg-raised));
+    color: var(--color); text-decoration: line-through; text-decoration-color: var(--bad);
+    border-bottom: 1.5px solid var(--bad); padding: 0.05rem 0.25rem; border-radius: 4px;
   }
   .gl-diff ins {
-    background: color-mix(in srgb, var(--good) 18%, var(--bg-raised));
-    color: var(--good); text-decoration: none; font-weight: 600; padding: 0.05rem 0.2rem; border-radius: 4px;
+    background: color-mix(in srgb, var(--good) 20%, var(--bg-raised));
+    color: var(--color); text-decoration: none; font-weight: 600;
+    border-bottom: 2px solid var(--good); padding: 0.05rem 0.25rem; border-radius: 4px;
   }
   .gl-ablation { display: flex; flex-wrap: wrap; gap: 0.35rem; }
   .gl-tok {
@@ -236,20 +240,22 @@ export const GUARD_LADDER_CSS = `
   }
   .gl-tok small { font-size: 0.66rem; color: var(--muted); }
   .gl-tok.hot {
-    border-color: color-mix(in srgb, var(--bad) 70%, var(--border));
-    background: color-mix(in srgb, var(--bad) 16%, var(--bg-raised));
+    border-color: var(--bad);
+    background: color-mix(in srgb, var(--bad) 18%, var(--bg-raised));
   }
-  .gl-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+  .gl-tok.hot small { color: var(--color); font-weight: 600; }
+  .gl-table-wrap { overflow-x: auto; max-inline-size: 100%; }
+  .gl-table { width: 100%; min-inline-size: 520px; border-collapse: collapse; font-size: 0.84rem; }
   .gl-table th, .gl-table td { text-align: left; padding: 0.45rem 0.5rem; border-bottom: 1px solid var(--border); vertical-align: top; }
   .gl-table th { font-family: var(--font-mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
   .gl-redacted-token {
     display: inline-block; font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700;
     padding: 0.05rem 0.35rem; border-radius: 4px;
     background: color-mix(in srgb, var(--accent) 18%, var(--bg-raised));
-    color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+    color: var(--color); border: 1.5px solid var(--accent);
   }
-  .gl-check-row { display: flex; flex-wrap: wrap; gap: 0.75rem; font-size: 0.84rem; }
-  .gl-check-row label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+  .gl-check-row { display: flex; flex-wrap: wrap; gap: 0.5rem; font-size: 0.84rem; }
+  .gl-check-row label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; min-block-size: 44px; padding-inline: 0.25rem; }
   @media (prefers-reduced-motion: reduce) {
     .gl-fill { transition: none; }
   }
