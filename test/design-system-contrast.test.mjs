@@ -228,7 +228,7 @@ test("WCAG AA non-text UI contrast (>= 3.0:1) holds for focus rings and strong b
       );
     }
 
-    for (const surface of ["--background", "--bg-raised"]) {
+    for (const surface of ["--background", "--bg-secondary", "--bg-raised"]) {
       const bg = hexToRgb(resolveToken(theme, surface));
       const borderRatio = contrastRatio(borderStrong, bg);
       assert.ok(
@@ -237,6 +237,15 @@ test("WCAG AA non-text UI contrast (>= 3.0:1) holds for focus rings and strong b
       );
     }
   }
+});
+
+test("public/styles.css avoids specificity collisions on .site-nav, .crumbs, and native inputs", () => {
+  const css = stripComments(RAW_CSS);
+  assert.match(css, /:where\(\.site-nav:not\(:has\(ul\)\)\)/);
+  assert.match(css, /:where\(\.site-nav a:not\(\.button,\s*\.nav-link\)\)/);
+  assert.match(css, /:where\(p\.crumbs,\s*nav\.crumbs\)/);
+  assert.match(css, /:where\(input,\s*textarea,\s*select\)\s*\{[\s\S]*border:\s*1px solid var\(--border\);/);
+  assert.match(css, /:where\(input\[type="range"\],\s*input\[type="checkbox"\],\s*input\[type="radio"\]\)/);
 });
 
 test("public/styles.css preserves critical layout, motion, and accessibility invariants", () => {
