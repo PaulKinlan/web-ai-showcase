@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>28×28 Retina Inspector &amp; Stroke Lab — QuickDraw Basics · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Basics rung for QuickDraw MobileViT: inspect the exact 28×28 tight-cropped grayscale tensor fed into ONNX Runtime Web, adjust crop margin and stroke width, and replay multi-stroke sketches to see predictions evolve stroke by stroke."
+    />
+    <link rel="canonical" href="https://webai.show/models/quickdraw-sketch-recognition/basics/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🔬</text></svg>"
+    />
+    <style>
+      .qd-lab-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+        gap: 1.25rem;
+        align-items: start;
+      }
+      @media (max-width: 780px) {
+        .qd-lab-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .qd-stage {
+        position: relative;
+        width: 280px;
+        max-width: 100%;
+        aspect-ratio: 1;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        overflow: hidden;
+        background: var(--bg-secondary);
+      }
+      .qd-stage canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+        cursor: crosshair;
+      }
+      .qd-stage canvas.qd-bbox-overlay {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .qd-controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem 1rem;
+        align-items: center;
+        margin: 0.75rem 0;
+      }
+      .qd-controls label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        color: var(--muted);
+      }
+      .qd-controls input[type="range"] {
+        min-block-size: 44px;
+        width: 7.5rem;
+      }
+      .qd-controls output {
+        color: var(--color);
+        font-weight: 600;
+        min-inline-size: 2.5rem;
+      }
+      .qd-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 0.65rem 0;
+      }
+      .qd-chip {
+        min-block-size: 44px;
+        padding: 0.4rem 0.8rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--color);
+        font: inherit;
+        font-size: 0.84rem;
+        cursor: pointer;
+      }
+      .qd-chip:hover,
+      .qd-chip:focus-visible {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .qd-chip[aria-pressed="true"] {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-ink);
+      }
+      .qd-retina-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        align-items: flex-start;
+        margin-bottom: 1rem;
+      }
+      .qd-retina-box {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        align-items: flex-start;
+      }
+      .qd-retina-canvas {
+        width: 140px;
+        height: 140px;
+        image-rendering: pixelated;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background: var(--bg-secondary);
+        cursor: crosshair;
+      }
+      .qd-metrics {
+        flex: 1;
+        min-width: 12rem;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(7.2rem, 1fr));
+        gap: 0.5rem;
+      }
+      .qd-metric {
+        padding: 0.55rem 0.7rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+      }
+      .qd-metric span {
+        display: block;
+        font-size: 0.72rem;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .qd-metric strong {
+        font-family: var(--font-mono);
+        font-size: 0.92rem;
+        color: var(--color);
+      }
+      .qd-bars {
+        display: flex;
+        flex-direction: column;
+        gap: 0.32rem;
+      }
+      .qd-bar-row {
+        display: grid;
+        grid-template-columns: minmax(0, 8.5rem) minmax(0, 1fr) 3rem;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 0.85rem;
+      }
+      .qd-bar-row.is-top .qd-bar-label {
+        font-weight: 700;
+        color: var(--accent);
+      }
+      .qd-bar-label {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .qd-bar-track {
+        height: 9px;
+        border-radius: 999px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border);
+        overflow: hidden;
+      }
+      .qd-bar-fill {
+        display: block;
+        height: 100%;
+        background: color-mix(in srgb, var(--accent) 65%, var(--bg-raised));
+      }
+      .qd-bar-row.is-top .qd-bar-fill {
+        background: var(--accent);
+      }
+      .qd-bar-pct {
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        text-align: right;
+        color: var(--muted);
+      }
+      .qd-table-wrap {
+        overflow-x: auto;
+        max-width: 100%;
+      }
+      .qd-traj {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.84rem;
+      }
+      .qd-traj th,
+      .qd-traj td {
+        text-align: left;
+        padding: 0.45rem 0.6rem;
+        border-bottom: 1px solid var(--border);
+      }
+      .qd-traj th {
+        color: var(--muted);
+        font-weight: 600;
+        font-size: 0.76rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .qd-traj td.mono {
+        font-family: var(--font-mono);
+      }
+      .qd-pixel-readout {
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+        min-height: 1.2rem;
+      }
+      .qd-action-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-top: 0.65rem;
+      }
+      .qd-action-row button {
+        min-block-size: 44px;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">QuickDraw</a>
+      <span aria-hidden="true">·</span>
+      <span>Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="QuickDraw use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · 28×28 retina &amp; stroke lab · WASM · ~21 MB</p>
+      <h1>28×28 Retina Inspector &amp; Stroke Lab</h1>
+      <p class="lede">
+        Before <strong>quickdraw-mobilevit-small</strong> ever guesses your doodle, your browser tight-crops
+        the ink bounding box, pads it into a square, and shrinks it to a single-channel
+        <code>[1, 1, 28, 28]</code> float32 tensor. Draw freely or replay a multi-stroke preset to see that
+        exact 28×28 retina live and watch Top-10 probabilities shift after every stroke.
+      </p>
+    </header>
+
+    <section class="panel" aria-labelledby="loader-h">
+      <h2 id="loader-h">1 · Model</h2>
+      <div id="model-loader"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="lab-h">
+      <h2 id="lab-h">2 · Draw or replay a multi-stroke sketch</h2>
+      <div class="qd-chip-row" id="presetBar" role="group" aria-label="Multi-stroke preset sketches">
+        <button class="qd-chip" type="button" data-preset="ladder">🪜 Ladder (6 strokes)</button>
+        <button class="qd-chip" type="button" data-preset="sun">☀️ Sun (9 strokes)</button>
+        <button class="qd-chip" type="button" data-preset="clock">🕒 Clock (5 strokes)</button>
+        <button class="qd-chip" type="button" data-preset="cat">🐱 Cat (9 strokes)</button>
+        <button class="qd-chip" type="button" data-preset="house">🏠 House (4 strokes)</button>
+        <button class="qd-chip" type="button" data-preset="umbrella">☂️ Umbrella (3 strokes)</button>
+        <button class="qd-chip" type="button" data-preset="sailboat">⛵ Sailboat (4 strokes)</button>
+        <button class="qd-chip" type="button" data-preset="eyeglasses">👓 Eyeglasses (5 strokes)</button>
+      </div>
+
+      <div class="qd-controls">
+        <label>
+          Stroke width
+          <input id="brushWidth" type="range" min="6" max="20" step="1" value="12" />
+          <output id="brushOut">12 px</output>
+        </label>
+        <label>
+          Crop margin
+          <input id="marginRatio" type="range" min="0" max="36" step="2" value="18" />
+          <output id="marginOut">18%</output>
+        </label>
+      </div>
+
+      <div class="qd-lab-grid">
+        <div>
+          <div class="qd-stage">
+            <canvas
+              id="pad"
+              width="280"
+              height="280"
+              role="img"
+              aria-label="Drawing pad — draw strokes with mouse, touch, or pick a preset"
+            ></canvas>
+            <canvas id="bboxOverlay" class="qd-bbox-overlay" width="280" height="280" aria-hidden="true"></canvas>
+          </div>
+          <div class="qd-action-row">
+            <button id="replayBtn" type="button" disabled>Replay stroke-by-stroke</button>
+            <button id="undoBtn" type="button" class="secondary" disabled>Undo stroke</button>
+            <button id="clearBtn" type="button" class="secondary">Clear</button>
+          </div>
+          <p class="status" id="status" role="status" aria-live="polite">
+            Preparing QuickDraw MobileViT (~21 MB)…
+          </p>
+        </div>
+
+        <div>
+          <div class="qd-retina-row">
+            <div class="qd-retina-box">
+              <canvas
+                id="retina"
+                class="qd-retina-canvas"
+                width="28"
+                height="28"
+                role="img"
+                aria-label="28 by 28 grayscale tensor input fed to MobileViT"
+              ></canvas>
+              <span class="qd-pixel-readout" id="pixelReadout">Hover 28×28 retina to inspect float32 value</span>
+            </div>
+            <div class="qd-metrics">
+              <div class="qd-metric">
+                <span>Top guess</span>
+                <strong id="mGuess">—</strong>
+              </div>
+              <div class="qd-metric">
+                <span>Latency</span>
+                <strong id="mMs">—</strong>
+              </div>
+              <div class="qd-metric">
+                <span>Entropy</span>
+                <strong id="mEntropy">—</strong>
+              </div>
+              <div class="qd-metric">
+                <span>Ink crop</span>
+                <strong id="mCrop">—</strong>
+              </div>
+              <div class="qd-metric">
+                <span>Active cells</span>
+                <strong id="mCells">—</strong>
+              </div>
+              <div class="qd-metric">
+                <span>Strokes</span>
+                <strong id="mStrokes">0</strong>
+              </div>
+            </div>
+          </div>
+
+          <h3>Top-10 predictions (345 classes)</h3>
+          <div class="qd-bars" id="bars">
+            <p class="muted">Draw a stroke or click a preset above to run MobileViT.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="traj-h">
+      <h2 id="traj-h">3 · Stroke-by-stroke confidence trajectory</h2>
+      <p class="muted">
+        Every completed stroke triggers a fresh 28×28 crop and real WASM inference so you can observe how
+        much visual evidence MobileViT needs before locking onto a class.
+      </p>
+      <div class="qd-table-wrap">
+        <table class="qd-traj">
+          <thead>
+            <tr>
+              <th>Stroke</th>
+              <th>Note</th>
+              <th>Top-1 Guess</th>
+              <th>Confidence</th>
+              <th>Runner-up</th>
+              <th>Entropy</th>
+              <th>Time</th>
+            </tr>
+          </thead>
+          <tbody id="trajBody">
+            <tr>
+              <td colspan="7" class="muted">No strokes classified yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="code-h">
+      <h2 id="code-h">4 · Inspect the real preprocessing &amp; worker code</h2>
+      <details
+        class="show-code"
+        data-src="/web-ai-showcase/models/quickdraw-sketch-recognition/draw.js"
+        data-lines="86-132"
+        data-title="canvasToGray28WithMeta() — tight crop + 28×28 grayscale normalization"
+      >
+        <summary><span class="sc-badge">&lt;/&gt;</span> Show preprocessing code (draw.js)</summary>
+      </details>
+      <details
+        class="show-code"
+        data-src="/web-ai-showcase/models/quickdraw-sketch-recognition/worker.js"
+        data-lines="97-120"
+        data-title="ONNX Runtime Web [1, 1, 28, 28] inference worker"
+      >
+        <summary><span class="sc-badge">&lt;/&gt;</span> Show ONNX Runtime worker (worker.js)</summary>
+      </details>
+    </section>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      Model: <a href="https://huggingface.co/VinayHajare/quickdraw-mobilevit-small-onnx" target="_blank" rel="noopener">quickdraw-mobilevit-small</a> (MIT) via ONNX Runtime Web.
+      Source on <a href="https://github.com/PaulKinlan/web-ai-showcase/tree/main/models/quickdraw-sketch-recognition/basics" target="_blank" rel="noopener">GitHub</a>.
+    </footer>
+
+    <script type="module">
+      import { canvasToGray28WithMeta, escapeHTML, SIZE, SketchEngine } from "../draw.js";
+      import { computeEntropyBits, PRESET_SKETCHES } from "../studio-core.mjs";
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import { hydrateShowCode } from "/web-ai-showcase/lib/show-code.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const pad = $("pad");
+      const ctx = pad.getContext("2d");
+      const overlay = $("bboxOverlay");
+      const octx = overlay.getContext("2d");
+      const retina = $("retina");
+      const rctx = retina.getContext("2d");
+
+      const engine = new SketchEngine();
+      let ready = false;
+      let replaying = false;
+      let activePresetKey = "ladder";
+      let strokes = []; // [{ name, pts: [[nx, ny], ...] }]
+      let history = [];
+      let lastGray = null;
+
+      function setStatus(msg, isErr = false) {
+        const el = $("status");
+        el.textContent = msg;
+        el.className = isErr ? "status err" : "status";
+      }
+
+      function clearCanvasOnly() {
+        ctx.fillStyle = "#0b0f14";
+        ctx.fillRect(0, 0, pad.width, pad.height);
+        octx.clearRect(0, 0, overlay.width, overlay.height);
+        rctx.fillStyle = "#0b0f14";
+        rctx.fillRect(0, 0, SIZE, SIZE);
+      }
+
+      function drawStrokesOnPad(list) {
+        clearCanvasOnly();
+        const lw = Number($("brushWidth").value) || 12;
+        ctx.strokeStyle = "#eaf6f2";
+        ctx.lineWidth = lw;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const s of list) {
+          if (!s.pts || s.pts.length < 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(s.pts[0][0] * pad.width, s.pts[0][1] * pad.height);
+          for (let i = 1; i < s.pts.length; i++) {
+            ctx.lineTo(s.pts[i][0] * pad.width, s.pts[i][1] * pad.height);
+          }
+          ctx.stroke();
+        }
+      }
+
+      function drawRetina(gray) {
+        const img = rctx.createImageData(SIZE, SIZE);
+        for (let i = 0; i < SIZE * SIZE; i++) {
+          const v = Math.max(0, Math.min(255, Math.round(gray[i] * 255)));
+          img.data[i * 4] = v;
+          img.data[i * 4 + 1] = v;
+          img.data[i * 4 + 2] = v;
+          img.data[i * 4 + 3] = 255;
+        }
+        rctx.putImageData(img, 0, 0);
+      }
+
+      function drawBbox(bbox) {
+        octx.clearRect(0, 0, overlay.width, overlay.height);
+        if (!bbox) return;
+        octx.strokeStyle = "#8cb4ff";
+        octx.lineWidth = 1.5;
+        octx.setLineDash([5, 4]);
+        octx.strokeRect(bbox.minX, bbox.minY, bbox.bw, bbox.bh);
+        octx.setLineDash([]);
+      }
+
+      function renderBars(top) {
+        $("bars").innerHTML = top
+          .map((t, i) => {
+            const pct = Math.round(t.prob * 100);
+            return `<div class="qd-bar-row${i === 0 ? " is-top" : ""}">` +
+              `<span class="qd-bar-label">${escapeHTML(t.label)}</span>` +
+              `<span class="qd-bar-track"><i class="qd-bar-fill" style="width:${Math.max(2, pct)}%"></i></span>` +
+              `<span class="qd-bar-pct">${pct}%</span></div>`;
+          })
+          .join("");
+      }
+
+      function renderTrajectory() {
+        if (!history.length) {
+          $("trajBody").innerHTML = `<tr><td colspan="7" class="muted">No strokes classified yet.</td></tr>`;
+          return;
+        }
+        $("trajBody").innerHTML = history
+          .map(
+            (row) =>
+              `<tr>` +
+              `<td class="mono">#${row.strokeNum}</td>` +
+              `<td>${escapeHTML(row.note)}</td>` +
+              `<td><strong>${escapeHTML(row.top1)}</strong></td>` +
+              `<td class="mono">${Math.round(row.prob1 * 100)}%</td>` +
+              `<td>${escapeHTML(row.top2)} (${Math.round(row.prob2 * 100)}%)</td>` +
+              `<td class="mono">${row.entropy.toFixed(2)} b</td>` +
+              `<td class="mono">${row.ms} ms</td>` +
+              `</tr>`,
+          )
+          .join("");
+      }
+
+      async function classifyCurrent(note = "User stroke", recordHistory = true) {
+        $("mStrokes").textContent = String(strokes.length);
+        $("undoBtn").disabled = strokes.length === 0 || replaying;
+        const margin = (Number($("marginRatio").value) || 18) / 100;
+        const meta = canvasToGray28WithMeta(pad, margin);
+        if (!meta) {
+          lastGray = null;
+          drawBbox(null);
+          $("mGuess").textContent = "—";
+          $("mMs").textContent = "—";
+          $("mEntropy").textContent = "—";
+          $("mCrop").textContent = "—";
+          $("mCells").textContent = "—";
+          $("bars").innerHTML = `<p class="muted">Draw a stroke or click a preset above to run MobileViT.</p>`;
+          return null;
+        }
+        lastGray = meta.gray;
+        drawRetina(meta.gray);
+        drawBbox(meta.bbox);
+        $("mCrop").textContent = `${meta.bbox.bw}×${meta.bbox.bh}px`;
+        $("mCells").textContent = `${meta.activeCells28}/784`;
+
+        if (!ready) {
+          setStatus("Model not ready yet — finish download/init above to classify.");
+          return null;
+        }
+        try {
+          const { top, ms } = await engine.classify(meta.gray, 10);
+          const entropy = computeEntropyBits(top);
+          $("mGuess").textContent = `${top[0].label} (${Math.round(top[0].prob * 100)}%)`;
+          $("mMs").textContent = `${ms} ms`;
+          $("mEntropy").textContent = `${entropy.toFixed(2)} bits`;
+          renderBars(top);
+          if (recordHistory) {
+            history.push({
+              strokeNum: strokes.length,
+              note,
+              top1: top[0].label,
+              prob1: top[0].prob,
+              top2: top[1]?.label || "—",
+              prob2: top[1]?.prob || 0,
+              entropy,
+              ms,
+            });
+            renderTrajectory();
+          }
+          setStatus(`Classified stroke #${strokes.length} in ${ms} ms · Top-1: ${top[0].label} (${Math.round(top[0].prob * 100)}%)`);
+          return { top, ms, entropy };
+        } catch (err) {
+          setStatus(`Inference error: ${err.message}`, true);
+          return null;
+        }
+      }
+
+      async function runPresetReplay(key) {
+        const preset = PRESET_SKETCHES[key];
+        if (!preset || replaying) return;
+        activePresetKey = key;
+        for (const btn of $("presetBar").querySelectorAll("button[data-preset]")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.preset === key));
+        }
+        replaying = true;
+        $("replayBtn").disabled = true;
+        $("undoBtn").disabled = true;
+        strokes = [];
+        history = [];
+        renderTrajectory();
+        clearCanvasOnly();
+
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        const stepDelay = reduceMotion ? 30 : 180;
+
+        try {
+          for (let i = 0; i < preset.strokes.length; i++) {
+            const st = preset.strokes[i];
+            strokes.push({ name: st.name, pts: st.pts });
+            drawStrokesOnPad(strokes);
+            await classifyCurrent(st.name, true);
+            if (i < preset.strokes.length - 1) {
+              await new Promise((r) => setTimeout(r, stepDelay));
+            }
+          }
+        } finally {
+          replaying = false;
+          $("replayBtn").disabled = !ready;
+          $("undoBtn").disabled = strokes.length === 0;
+        }
+      }
+
+      // Pointer drawing
+      let drawing = false;
+      let currentStroke = null;
+      const toNorm = (e) => {
+        const r = pad.getBoundingClientRect();
+        return [
+          Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
+          Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)),
+        ];
+      };
+      pad.addEventListener("pointerdown", (e) => {
+        if (replaying) return;
+        drawing = true;
+        pad.setPointerCapture(e.pointerId);
+        const pt = toNorm(e);
+        currentStroke = { name: `Hand stroke ${strokes.length + 1}`, pts: [pt] };
+        strokes.push(currentStroke);
+      });
+      pad.addEventListener("pointermove", (e) => {
+        if (!drawing || !currentStroke) return;
+        const pt = toNorm(e);
+        const prev = currentStroke.pts[currentStroke.pts.length - 1];
+        currentStroke.pts.push(pt);
+        ctx.strokeStyle = "#eaf6f2";
+        ctx.lineWidth = Number($("brushWidth").value) || 12;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(prev[0] * pad.width, prev[1] * pad.height);
+        ctx.lineTo(pt[0] * pad.width, pt[1] * pad.height);
+        ctx.stroke();
+      });
+      const finishStroke = () => {
+        if (!drawing) return;
+        drawing = false;
+        const st = currentStroke;
+        currentStroke = null;
+        if (st && st.pts.length < 2) {
+          // Draw a dot if user tapped
+          st.pts.push([Math.min(1, st.pts[0][0] + 0.008), Math.min(1, st.pts[0][1] + 0.008)]);
+          drawStrokesOnPad(strokes);
+        }
+        classifyCurrent(st?.name || "Hand stroke", true);
+      };
+      pad.addEventListener("pointerup", finishStroke);
+      pad.addEventListener("pointercancel", finishStroke);
+
+      // Retina pixel hover inspector
+      retina.addEventListener("pointermove", (e) => {
+        if (!lastGray) return;
+        const r = retina.getBoundingClientRect();
+        const x = Math.max(0, Math.min(SIZE - 1, Math.floor(((e.clientX - r.left) / r.width) * SIZE)));
+        const y = Math.max(0, Math.min(SIZE - 1, Math.floor(((e.clientY - r.top) / r.height) * SIZE)));
+        const val = lastGray[y * SIZE + x];
+        $("pixelReadout").textContent = `tensor[0, 0, ${y}, ${x}] = ${val.toFixed(3)}`;
+      });
+
+      // Controls
+      $("brushWidth").addEventListener("input", () => {
+        $("brushOut").textContent = `${$("brushWidth").value} px`;
+        if (strokes.length) {
+          drawStrokesOnPad(strokes);
+          classifyCurrent("Brush adjusted", false);
+        }
+      });
+      $("marginRatio").addEventListener("input", () => {
+        $("marginOut").textContent = `${$("marginRatio").value}%`;
+        if (strokes.length) classifyCurrent("Margin adjusted", false);
+      });
+      $("presetBar").addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-preset]");
+        if (btn) runPresetReplay(btn.dataset.preset);
+      });
+      $("replayBtn").addEventListener("click", () => runPresetReplay(activePresetKey));
+      $("undoBtn").addEventListener("click", () => {
+        if (!strokes.length || replaying) return;
+        strokes.pop();
+        history.pop();
+        drawStrokesOnPad(strokes);
+        renderTrajectory();
+        classifyCurrent("Undo", false);
+      });
+      $("clearBtn").addEventListener("click", () => {
+        if (replaying) return;
+        strokes = [];
+        history = [];
+        clearCanvasOnly();
+        renderTrajectory();
+        classifyCurrent("Cleared", false);
+        setStatus(ready ? "Canvas cleared — draw or pick a preset." : "Canvas cleared.");
+      });
+
+      clearCanvasOnly();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "VinayHajare/quickdraw-mobilevit-small-onnx",
+          runtime: "onnxruntime-web",
+          dtype: "fp32",
+          sizeMB: 21,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress).then(() => engine),
+        onReady: () => {
+          ready = true;
+          $("replayBtn").disabled = false;
+          setStatus("Ready — running Ladder stroke-by-stroke replay…");
+          runPresetReplay("ladder");
+        },
+      });
+
+      window.addEventListener("pagehide", () => engine.dispose());
+    </script>
+  </body>
+</html>

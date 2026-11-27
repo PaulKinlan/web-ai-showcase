@@ -72,13 +72,26 @@ async function ensureLoaded() {
   ort.env.wasm.numThreads = 1;
   const cache = await caches.open(CACHE_NAME);
   const key = `https://huggingface.co/${REPO}/resolve/main/model.onnx`;
-  const cfg = await (await fetch(CONFIG_URL)).json();
+  const cfgBytes = await fetchCached(CONFIG_URL, CONFIG_URL, cache);
+  const cfg = JSON.parse(new TextDecoder().decode(cfgBytes));
   id2label = cfg.id2label;
   const bytes = await fetchCached(MODEL_URL, key, cache, (r, t) => {
     if (t) post({ type: "progress", p: { status: "progress", progress: (r / t) * 98 } });
   });
   session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
   post({ type: "ready", device: "wasm" });
+}
+
+async function disposeSession() {
+  if (session) {
+    try {
+      await session.release?.();
+    } catch {
+      // Ignore release errors during teardown.
+    }
+    session = null;
+  }
+  post({ type: "disposed" });
 }
 
 // Classify a 28x28 grayscale sketch (Float32Array length 784, 0-1, white-on-black) → top-k [{label,prob}].
@@ -99,6 +112,7 @@ self.addEventListener("message", async (e) => {
   try {
     if (type === "load") await ensureLoaded();
     else if (type === "classify") await classify(e.data.id, e.data.gray, e.data.topK);
+    else if (type === "dispose") await disposeSession();
   } catch (err) {
     console.error("[quickdraw worker] error", err);
     post({ type: "error", id: e.data?.id, message: String(err?.message ?? err) });
