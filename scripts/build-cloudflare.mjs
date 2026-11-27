@@ -174,6 +174,7 @@ export function formatLlmsTxt(payload) {
     `- [Interactive AI Vision Lens](${CANONICAL_ORIGIN}/showcases/ai-lens/): Tactile multi-model spotlight lens switching live between Depth Anything v2, YOLOS-Tiny, and Table Transformer.`,
     `- [Privacy Screenshot & Document Redactor](${CANONICAL_ORIGIN}/showcases/privacy-redactor/): Local 2-stage PP-OCRv5 + DeBERTa-v3 PII screenshot redactor with pixel-destructive PNG export.`,
     `- [Tactile Voice Memo Cassette Deck](${CANONICAL_ORIGIN}/showcases/voice-deck/): Offline 3-model audio deck chaining Silero VAD v5, Moonshine Base ASR, and Kokoro 82M TTS with physical spinning reels and analog VU/VAD meters.`,
+    `- [Document-to-Markdown & Table Scanner](${CANONICAL_ORIGIN}/showcases/doc-scanner/): Local 2-stage PP-OCRv5 Mobile + Table Transformer Structure scanner (~52 MB total) with cross-linked bounding boxes and Markdown, CSV, and JSON export.`,
     `- [Multi-Model Workflows Hub](${CANONICAL_ORIGIN}/workflows/): 260+ chained multi-model demos grouped by developer and business workflow.`,
     `- [Side-by-Side Model Arena](${CANONICAL_ORIGIN}/compare/): Live dual-worker in-browser model comparison on identical inputs.`,
     `- [Chrome Built-in AI (0 MB)](${CANONICAL_ORIGIN}/builtin-ai/): Browser-native Prompt, Summarizer, Translator, LanguageDetector, Writer, and Rewriter APIs with cross-browser fallbacks.`,
