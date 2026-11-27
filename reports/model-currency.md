@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-27T11:28:33.737Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-27T12:00:55.107Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **332** · scanned: **332** · unique HF repos health-checked: **350**
-  (329 cited · 314 weight-serving · 40 config/tokenizer-only)
+- Built routes: **333** · scanned: **333** · unique HF repos health-checked: **352**
+  (330 cited · 315 weight-serving · 40 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 3 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **7**
+- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 4 route(s), `4.3.1` on 1 route(s)
+- Checkpoint/pin findings: **8**
 
 ### Recorded vocabulary equivalences (34 routes)
 
@@ -30,7 +30,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 ## Findings by kind
 
 - gatedInformational: 6
-- dtypeFileAbsent: 1
+- dtypeFileAbsent: 2
 
 ## Findings
 
@@ -40,6 +40,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `google/gemma-3-1b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-1B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-3B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
+- `onnx-community/Supertonic-TTS-2-ONNX` — {"dtypeFileAbsent":{"slug":"supertonic-tts-2","dtype":"fp32","onnxFiles":["onnx/latent_denoiser.onnx","onnx/text_encoder.onnx","onnx/voice_decoder.onnx"]}}
 - `onnx-community/granite-docling-258M-ONNX` — {"dtypeFileAbsent":{"slug":"granite-docling-258m","dtype":"fp32","onnxFiles":["onnx/decoder_model_merged.onnx","onnx/decoder_model_merged_fp16.onnx","onnx/decoder_model_merged_q4.onnx","onnx/decoder_model_merged_q4f16.onnx","onnx/decoder_model_merged_quantized.onnx","onnx/embed_tokens.onnx","onnx/embed_tokens_fp16.onnx","onnx/embed_tokens_int8.onnx","onnx/embed_tokens_q4.onnx","onnx/embed_tokens_q4f16.onnx","onnx/embed_tokens_quantized.onnx","onnx/embed_tokens_uint8.onnx","onnx/vision_encoder.onnx","onnx/vision_encoder_bnb4.onnx"]}}
 
 ## Catalogue dtype vs worker dtype (8)
@@ -391,3 +392,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `codegen-350m-multi` (transformers.js, q8): `Xenova/codegen-350M-multi`
 - `mms-tts-bengali` (transformers.js, fp32): `naklitechie/mms-tts-bn-ONNX`
 - `functiongemma-270m` (transformers.js, fp16): no explicit model id in source
+- `supertonic-tts-2` (transformers.js, fp32): `onnx-community/Supertonic-TTS-2-ONNX`
