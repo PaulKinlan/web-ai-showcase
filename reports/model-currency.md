@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-11-27T12:00:55.107Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-27T14:02:13.600Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **333** · scanned: **333** · unique HF repos health-checked: **352**
-  (330 cited · 315 weight-serving · 40 config/tokenizer-only)
-- transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 4 route(s), `4.3.1` on 1 route(s)
+- Built routes: **334** · scanned: **334** · unique HF repos health-checked: **354**
+  (331 cited · 316 weight-serving · 40 config/tokenizer-only)
+- transformers.js shared pin: **3.7.5** · latest published: **null**
+- Local version overrides: `4.2.0` on 7 route(s), `4.3.0` on 5 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **8**
 
 ### Recorded vocabulary equivalences (34 routes)
@@ -393,3 +393,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mms-tts-bengali` (transformers.js, fp32): `naklitechie/mms-tts-bn-ONNX`
 - `functiongemma-270m` (transformers.js, fp16): no explicit model id in source
 - `supertonic-tts-2` (transformers.js, fp32): `onnx-community/Supertonic-TTS-2-ONNX`
+- `moonshine-streaming-small` (transformers.js, q8): no explicit model id in source

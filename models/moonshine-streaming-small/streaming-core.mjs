@@ -13,23 +13,16 @@ export const SAMPLE_CLIPS = [
   {
     id: "jfk",
     label: "JFK inaugural (11s)",
-    url: "/web-ai-showcase/models/moonshine-asr/jfk.wav",
+    url: "/web-ai-showcase/models/whisper-speech-to-text/jfk.wav",
     durationHint: 11.0,
     isJfk: true,
   },
   {
-    id: "ted",
-    label: "Talk excerpt (12s)",
-    url: "/web-ai-showcase/models/moonshine-asr/ted.wav",
-    durationHint: 12.0,
+    id: "librispeech",
+    label: "LibriSpeech Robin Hood (5s · CC BY 4.0)",
+    url: "/web-ai-showcase/models/whisper-speech-to-text/libri-61-70968-0000-16k-mono.wav",
+    durationHint: 4.9,
     isJfk: false,
-  },
-  {
-    id: "speech",
-    label: "Speech with pauses (11s)",
-    url: "/web-ai-showcase/models/silero-vad/speech.wav",
-    durationHint: 11.0,
-    isJfk: true,
   },
 ];
 

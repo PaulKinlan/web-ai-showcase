@@ -148,7 +148,11 @@ test("all 5 Moonshine Streaming Small routes enforce design tokens, zero raw hex
       `Zero bundled audio files allowed in models/moonshine-streaming-small/: found ${file}`,
     );
   }
-  assert.equal(SAMPLE_CLIPS.length, 3);
+  assert.equal(SAMPLE_CLIPS.length, 2);
+  assert.equal(new Set(SAMPLE_CLIPS.map((c) => c.url)).size, SAMPLE_CLIPS.length);
+  for (const c of SAMPLE_CLIPS) {
+    assert.doesNotMatch(c.url, /ted\.wav/, "Do not reference legacy rights-unclear ted.wav");
+  }
 
   const worker = fs.readFileSync(path.join(modelDir, "worker.js"), "utf8");
   assert.match(worker, /@huggingface\/transformers@4\.3\.0/);
