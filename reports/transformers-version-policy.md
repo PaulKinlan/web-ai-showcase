@@ -29,7 +29,7 @@ The shadow compatibility matrix (bead `web-ai-showcase-865`) evaluated 9 represe
 | `zero-shot-classification-q8-wasm` | 3 | Yes | RUNS (11936ms load / 37ms infer) | RUNS (1553ms load / 57ms infer) | **same** | Classification labels and probabilities identical. |
 | `asr-ctc-q4-wasm` | 4 | Yes | RUNS (26467ms load / 2269ms infer) | RUNS (2535ms load / 1500ms infer) | **same** | CTC transcript identical despite `@huggingface/tokenizers` split. |
 | `image-classification-q8-wasm` | 1 | No | RUNS (13835ms load / 1904ms infer) | RUNS (704ms load / 1553ms infer) | **differs (minor)** | Label identical (`sfw`), score Δ = 4.57e-3 due to underlying onnxruntime-web 1.22 -> 1.31 float math. |
-| `fill-mask-q8-wasm` | 1 | Yes | RUNS (14046ms load / 306ms infer) | RUNS (2394ms load / 281ms infer) | **differs (minor)** | Re-verified 2026-11-27: identical `[1, seq, vocab]` logits & `pipeline("fill-mask")` schema; probability delta is ORT 1.22→1.31 int8 GEMM precision only (no structural break). Separately fixed latent 3-arg `tokenizer.encode(word, null, opts)` bugs in 4 fill-mask workers (`bert`, `bio-clinicalbert`, `xlm-roberta`, `modernbert`). |
+| `fill-mask-q8-wasm` | 1 | Yes | RUNS (14046ms load / 306ms infer) | RUNS (2394ms load / 281ms infer) | **differs (minor)** | Re-verified 2026-11-27: identical `[1, seq, vocab]` logit tensor shapes & `pipeline("fill-mask")` schema; probability delta is ORT 1.22→1.31 int8 GEMM precision only (no structural break). Separately fixed latent 3-arg `tokenizer.encode(word, null, opts)` bugs in 4 fill-mask workers (`bert`, `bio-clinicalbert`, `xlm-roberta`, `modernbert`). |
 | `text-to-speech-fp32-wasm` | 10 | Yes | FAILS (missing `tokenizer.json`) | FAILS (missing `tokenizer.json`) | **both-fail** | Upstream model packaging issue; route uses custom AutoModel directly, not `pipeline()`. |
 
 ### Key Insights from the Matrix
@@ -38,7 +38,7 @@ The shadow compatibility matrix (bead `web-ai-showcase-865`) evaluated 9 represe
 2. **Speed & Load Improvements**:
    WASM execution and model initialization under 4.3.0 show substantial speedups (up to 10x faster load on cached weights).
 3. **Identified Risk Areas**:
-   - ~~`fill-mask` requires output schema normalization before routes on that task can adopt 4.3.0.~~ *(Resolved 2026-11-27 — see §5.1: no structural schema break exists; the 865 probe delta was benign ORT `1.22 → 1.31` int8 accumulation drift, and 15/16 built `fill-mask` workers load `AutoModelForMaskedLM` directly.)*
+   - ~~`fill-mask` requires output schema normalization before routes on that task can adopt 4.3.0.~~ *(Resolved 2026-11-27 — see §5.1: no structural schema break exists; the 865 probe delta was benign ORT `1.22 → 1.31` int8 accumulation drift, and all 16 built `fill-mask` workers run on Transformers.js directly without `pipeline("fill-mask")`: 15 via `AutoTokenizer` + `AutoModelForMaskedLM` and 1 (`chinese-spell-check`) via `BertTokenizer` + `BertForMaskedLM`.)*
    - Heavy generation models (`text-generation` like Qwen 0.5B / Baguettotron and `image-text-to-text` WebGPU like SmolVLM / Moondream2) were not covered by the initial 9-tuple probe and must be validated before the shared pin moves.
 
 ---
@@ -96,9 +96,9 @@ The blocked families in `AGENTS.md` (e.g. `pegasus`, `gliner`, `got-ocr2`, `layo
 ## 5. Phase 2 Execution Log (2026-11-27)
 
 ### 5.1 Correction of the `fill-mask` 4.3.0 Diagnosis
-- **No structural schema break exists under 4.3.0.** Re-inspecting `reports/transformers-v4-compat-matrix.json` and side-by-side headless Chrome probes (`Xenova/bert-base-uncased` and `Xenova/roberta-base`) proved that `3.7.5` and `4.3.0` load the identical `onnx/model_quantized.onnx` file, pass identical tensors, and return identical `[1, seq, vocab]` logits and identical `pipeline("fill-mask")` object schemas (`{ score, token, token_str, sequence }`) with identical top-1 predictions (`paris` / `Paris`).
+- **No structural schema break exists under 4.3.0.** Re-inspecting `reports/transformers-v4-compat-matrix.json` and side-by-side headless Chrome probes (`Xenova/bert-base-uncased` and `Xenova/roberta-base`) proved that `3.7.5` and `4.3.0` load the identical `onnx/model_quantized.onnx` file, pass identical tensors, and return identical `[1, seq, vocab]` logit tensor shapes and identical `pipeline("fill-mask")` object schemas (`{ score, token, token_str, sequence }`) with identical top-1 predictions (`paris` / `Paris`).
 - The numeric probability difference reported by bead `865` is solely a benign `onnxruntime-web` `1.22 → 1.31` WASM int8 `QLinearMatMul` accumulation precision shift (BERT top-1 logit `11.2585 → 11.7721`; RoBERTa `17.3086 → 16.5511`).
-- Furthermore, **15 of 16** built `fill-mask` routes load `AutoTokenizer` + `AutoModelForMaskedLM` directly rather than calling `pipeline("fill-mask")` (the 16th, `chinese-spell-check`, uses raw ORT).
+- Furthermore, **all 16** built `fill-mask` routes run on Transformers.js without calling `pipeline("fill-mask")`: 15 load `AutoTokenizer` + `AutoModelForMaskedLM` directly, and the 16th (`chinese-spell-check`) imports `TRANSFORMERS_URL` from `lib/webai.js` and loads `BertTokenizer` (manually constructed from `onnx/tokenizer.json` + `onnx/tokenizer_config.json`) + `BertForMaskedLM` — keeping `chinese-spell-check` explicitly in scope for Phase 4 shared-pin verification.
 
 ### 5.2 Latent `tokenizer.encode(word, null, ...)` Fixes & Regression Guard
 - Four `fill-mask` workers previously passed `null` as the 2nd argument to `tokenizer.encode(word, null, { add_special_tokens: false })`, which threw `TypeError: Cannot read properties of null (reading 'text_pair')` under both `3.7.5` and `4.3.0` whenever `scoreCandidates()` was invoked:
@@ -106,8 +106,8 @@ The blocked families in `AGENTS.md` (e.g. `pegasus`, `gliner`, `got-ocr2`, `layo
   - `models/bio-clinicalbert/worker.js`
   - `models/xlm-roberta-fill-mask/worker.js`
   - `models/modernbert-fill-mask/worker.js`
-- All four were fixed on `main` in commit `ea3eb29` to pass `{ add_special_tokens: false }` as argument 2; static sweep confirms **0 remaining `.encode(..., null, ...)` calls** across all `models/**/worker*.js` files.
-- Added `test/fill-mask-encode-regression.test.mjs` (6/6 passing): scans every worker under `models/` for `.encode(..., null` and executes `scoreCandidates()` in the real worker source of `bert-fill-mask`, `bio-clinicalbert`, `xlm-roberta-fill-mask`, `modernbert-fill-mask`, and `roberta-fill-mask` against a strict mock tokenizer that throws on `options === null` and verifies `add_special_tokens: false`.
+- All four were fixed on `main` in commit `ea3eb29` to pass `{ add_special_tokens: false }` as argument 2; AST sweep across all `models/**/worker*.m?js` files confirms **0 remaining `.encode(..., null, ...)` calls**.
+- Added `test/fill-mask-encode-regression.test.mjs` (7/7 passing): uses `acorn` + `acorn-walk` AST inspection (with a positive/negative self-test for nested parentheses and comments) to sweep every `models/**/worker*.m?js` file for `.encode(..., null` and executes `scoreCandidates()` in the real worker source of `bert-fill-mask`, `bio-clinicalbert`, `xlm-roberta-fill-mask`, `modernbert-fill-mask`, and `roberta-fill-mask` against a strict mock tokenizer that throws on `options === null` and verifies `add_special_tokens: false` plus BPE leading-space conventions.
 - **Live headless Chrome proof (`models/bert-fill-mask/`):** loaded `Xenova/bert-base-uncased` (WASM `q8`), rendered UI `fill()` (`"The capital of France is paris."`, `#1 paris 32.5% logit 11.26`), and invoked `FillMaskEngine.scoreCandidates("The capital of France is [MASK].", ["paris", "lyon", "london", "berlin"])` → returned 4 real scored candidates in `46 ms` (`paris`: `tokenId 3000, logit 11.2585, prob 0.3254`; `lyon`: `logit 9.3931, prob 0.0504`; `london`: `logit 2.5106`; `berlin`: `logit 1.9750`) with `0` console/page/network errors.
 
 ### 5.3 Per-Route Evaluation of the 7 Existing `4.2.0` Local-Override Routes

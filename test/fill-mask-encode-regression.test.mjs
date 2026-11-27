@@ -15,6 +15,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "acorn";
+import * as walk from "acorn-walk";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MODELS_DIR = join(ROOT, "models");
@@ -24,23 +26,102 @@ function findWorkerFiles(dir, out = []) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       findWorkerFiles(full, out);
-    } else if (entry.isFile() && /worker.*\.js$/i.test(entry.name)) {
+    } else if (entry.isFile() && /worker.*\.m?js$/i.test(entry.name)) {
       out.push(full);
     }
   }
   return out;
 }
 
-test("no worker under models/ calls .encode() with null as 2nd argument", () => {
+function parseWorkerAst(source, label) {
+  const opts = { ecmaVersion: "latest", locations: true };
+  try {
+    return parse(source, { ...opts, sourceType: "module" });
+  } catch (moduleErr) {
+    try {
+      return parse(source, { ...opts, sourceType: "script" });
+    } catch {
+      throw new Error(`Failed to parse ${label}: ${moduleErr.message}`);
+    }
+  }
+}
+
+function isEncodeMemberCall(node) {
+  if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression") return false;
+  const prop = node.callee.property;
+  if (!node.callee.computed) {
+    return prop.type === "Identifier" && prop.name === "encode";
+  }
+  return prop.type === "Literal" && prop.value === "encode";
+}
+
+function findEncodeCalls(source, label = "<snippet>") {
+  const ast = parseWorkerAst(source, label);
+  const calls = [];
+  walk.simple(ast, {
+    CallExpression(node) {
+      if (isEncodeMemberCall(node)) {
+        calls.push({
+          node,
+          line: node.loc?.start?.line ?? 0,
+          snippet: source.slice(node.start, node.end),
+        });
+      }
+    },
+  });
+  return calls;
+}
+
+function findNullSecondArgEncodeCalls(source, label = "<snippet>") {
+  return findEncodeCalls(source, label).filter(({ node }) => {
+    const second = node.arguments[1];
+    return node.arguments.length >= 2 && second.type === "Literal" && second.value === null;
+  });
+}
+
+test("AST detector flags nested-paren .encode(..., null, ...) calls and ignores comments", () => {
+  const buggySrc = `
+    // tokenizer.encode(" " + String(word).trim(), null, { add_special_tokens: false });
+    /* tokenizer.encode(word, null, { add_special_tokens: false }); */
+    const sample = 'tokenizer.encode(word, null, { add_special_tokens: false })';
+    function badNested(word) {
+      return tokenizer.encode(" " + String(word).trim(), null, { add_special_tokens: false });
+    }
+    function badSimple(word) {
+      return tokenizer.encode(word, null, { add_special_tokens: false });
+    }
+    function badComputed(word) {
+      return tokenizer["encode"](word, null);
+    }
+    function goodNested(word) {
+      return tokenizer.encode(" " + String(word).trim(), { add_special_tokens: false });
+    }
+  `;
+
+  const hits = findNullSecondArgEncodeCalls(buggySrc, "self-test");
+  assert.equal(hits.length, 3, `expected 3 offending calls (ignoring comments/strings), got ${hits.length}`);
+  assert.match(hits[0].snippet, /String\(word\)\.trim\(\),\s*null/);
+  assert.match(hits[1].snippet, /encode\(word,\s*null/);
+  assert.match(hits[2].snippet, /\["encode"\]\(word,\s*null/);
+
+  const cleanSrc = `
+    // Historical bug: tokenizer.encode(" " + String(word).trim(), null, { add_special_tokens: false })
+    /* tokenizer.encode(word, null) */
+    const enc = tokenizer.encode(" " + String(word).trim(), { add_special_tokens: false });
+  `;
+  assert.deepEqual(findNullSecondArgEncodeCalls(cleanSrc, "clean-self-test"), []);
+});
+
+test("no worker under models/ calls .encode() with null as 2nd argument (AST sweep)", () => {
   const workers = findWorkerFiles(MODELS_DIR);
   assert.ok(workers.length >= 200, `expected >= 200 worker files under models/, found ${workers.length}`);
 
   const offenders = [];
   for (const file of workers) {
+    const rel = relative(ROOT, file);
     const src = readFileSync(file, "utf8");
-    const m = src.match(/\.encode\s*\([^)]*,\s*null\b/s);
-    if (m) {
-      offenders.push(`${relative(ROOT, file)}: ${m[0].replace(/\s+/g, " ")}`);
+    for (const hit of findNullSecondArgEncodeCalls(src, rel)) {
+      offenders.push(`${rel}:${hit.line}: ${hit.snippet.replace(/\s+/g, " ")}`);
     }
   }
   assert.deepEqual(
@@ -51,28 +132,43 @@ test("no worker under models/ calls .encode() with null as 2nd argument", () => 
 });
 
 const SCORE_CANDIDATE_WORKERS = [
-  { slug: "bert-fill-mask", mask: "[MASK]", stripSpace: false },
-  { slug: "bio-clinicalbert", mask: "[MASK]", stripSpace: false },
-  { slug: "xlm-roberta-fill-mask", mask: "<mask>", stripSpace: false },
-  { slug: "modernbert-fill-mask", mask: "[MASK]", stripSpace: true },
-  { slug: "roberta-fill-mask", mask: "<mask>", stripSpace: true },
+  { slug: "bert-fill-mask", mask: "[MASK]", expectsLeadingSpace: false },
+  { slug: "bio-clinicalbert", mask: "[MASK]", expectsLeadingSpace: false },
+  { slug: "xlm-roberta-fill-mask", mask: "<mask>", expectsLeadingSpace: false },
+  { slug: "modernbert-fill-mask", mask: "[MASK]", expectsLeadingSpace: true },
+  { slug: "roberta-fill-mask", mask: "<mask>", expectsLeadingSpace: true },
 ];
 
-for (const { slug, mask } of SCORE_CANDIDATE_WORKERS) {
+for (const { slug, mask, expectsLeadingSpace } of SCORE_CANDIDATE_WORKERS) {
   test(`${slug}/worker.js executes scoreCandidates() with real 2-arg tokenizer.encode(word, opts)`, async () => {
     const workerPath = join(MODELS_DIR, slug, "worker.js");
     const rawSrc = readFileSync(workerPath, "utf8");
 
-    // Static check: firstTokenId must pass { add_special_tokens: false } as argument 2.
-    assert.doesNotMatch(
-      rawSrc,
-      /\.encode\s*\([^)]*,\s*null\b/s,
+    // AST static check: zero null 2nd-arg encode calls, and at least one 2-arg
+    // encode(..., { add_special_tokens: false }) call.
+    assert.deepEqual(
+      findNullSecondArgEncodeCalls(rawSrc, `${slug}/worker.js`),
+      [],
       `${slug}/worker.js must not pass null as the 2nd argument to encode()`,
     );
-    assert.match(
-      rawSrc,
-      /tokenizer\.encode\([^,]+,\s*\{\s*add_special_tokens:\s*false\s*\}\s*\)/,
-      `${slug}/worker.js must pass { add_special_tokens: false } as the 2nd argument`,
+    const encodeCallsAst = findEncodeCalls(rawSrc, `${slug}/worker.js`);
+    const hasTwoArgNoSpecial = encodeCallsAst.some(({ node }) => {
+      if (node.arguments.length !== 2) return false;
+      const optsArg = node.arguments[1];
+      if (optsArg.type !== "ObjectExpression") return false;
+      return optsArg.properties.some(
+        (p) =>
+          p.type === "Property" &&
+          !p.computed &&
+          p.key.type === "Identifier" &&
+          p.key.name === "add_special_tokens" &&
+          p.value.type === "Literal" &&
+          p.value.value === false,
+      );
+    });
+    assert.ok(
+      hasTwoArgNoSpecial,
+      `${slug}/worker.js must call tokenizer.encode(text, { add_special_tokens: false }) with 2 args`,
     );
 
     // Runtime execution of the exact worker source against a strict mock @huggingface/transformers
@@ -190,13 +286,19 @@ export const AutoModelForMaskedLM = m.AutoModelForMaskedLM;`;
       assert.ok(byWord.paris.prob > byWord.lyon.prob && byWord.lyon.prob > byWord.london.prob);
       assert.ok(byWord.paris.prob > 0.5 && byWord.paris.prob < 1.0);
 
-      // Confirm every tokenizer.encode call used the 2-arg signature with add_special_tokens: false.
+      // Confirm every tokenizer.encode call used the 2-arg signature with add_special_tokens: false
+      // and matched each tokenizer family's expected leading-space convention (byte-level BPE vs WordPiece/SPM).
       assert.equal(encodeCalls.length, 3);
       for (const call of encodeCalls) {
         assert.equal(call.argCount, 2, "tokenizer.encode must receive 2 arguments (text, options)");
         assert.equal(typeof call.options, "object");
         assert.notEqual(call.options, null);
         assert.equal(call.options.add_special_tokens, false);
+        assert.equal(
+          call.text.startsWith(" "),
+          expectsLeadingSpace,
+          `${slug} expected leading space=${expectsLeadingSpace} for candidate "${call.text}"`,
+        );
       }
 
       // Mask-less input returns an empty scores array cleanly without throwing.
