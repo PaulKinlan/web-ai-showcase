@@ -294,9 +294,14 @@
 
     <script type="module">
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      import { MoonshineEngine } from "/web-ai-showcase/models/moonshine-asr/moonshine.js";
       import { computeWer, normalizeTextForTts, resamplePcm, VOICES } from "../kitten-core.mjs";
-      import { drawWaveform, escapeHTML, KittenEngine, wavObjectUrl } from "../kitten.js";
+      import {
+        drawWaveform,
+        escapeHTML,
+        KittenEngine,
+        MoonshineWorkerClient,
+        wavObjectUrl,
+      } from "../kitten.js";
 
       const PROMPTS = {
         pangram:
@@ -309,11 +314,12 @@
 
       const $ = (id) => document.getElementById(id);
       const ttsEngine = new KittenEngine();
-      let asrEngine = null;
+      const asrEngine = new MoonshineWorkerClient();
 
       let ttsReady = false;
       let asrReady = false;
       let busy = false;
+      let runSeq = 0;
       let lastUrl = null;
       let hasRows = false;
 
@@ -362,18 +368,13 @@
         }
       });
 
-      async function runLoopback(voiceOverride = null) {
-        if (!ttsReady || !asrReady || !asrEngine) return;
-        const text = $("refText").value.trim();
-        if (!text) {
-          setStatus("Enter an English sentence to verify.", true);
-          return;
-        }
-        const voice = voiceOverride || $("voiceSelect").value;
-        const speed = Number($("speedSelect").value) || 1.0;
+      async function runLoopback(seq, { text, voice, speed }) {
+        if (seq !== runSeq || !ttsReady || !asrReady) return false;
 
         setStatus(`Stage 1 · KittenTTS Nano 0.8 synthesizing (${voice}, ${speed.toFixed(2)}×)…`);
         const ttsRes = await ttsEngine.synthesize(text, { voice, speed, normalize: true });
+        if (seq !== runSeq || !ttsReady || !asrReady) return false;
+
         if (lastUrl) URL.revokeObjectURL(lastUrl);
         lastUrl = wavObjectUrl(ttsRes.wav);
         $("player").src = lastUrl;
@@ -382,6 +383,7 @@
         setStatus("Stage 2 · Resampling 24 kHz → 16 kHz & transcribing via Moonshine Base ASR…");
         const pcm16k = resamplePcm(ttsRes.pcm, ttsRes.rate, 16000);
         const asrRes = await asrEngine.transcribe(pcm16k, ttsRes.durSec);
+        if (seq !== runSeq || !ttsReady || !asrReady) return false;
 
         // Compare against normalized spoken form so "$12.50" matches "twelve dollars and fifty cents"
         const spokenRef = normalizeTextForTts(text);
@@ -414,36 +416,65 @@
           `Verified · ${voice} (${speed.toFixed(2)}×): ${score.matchPct}% word match ` +
             `(WER ${(score.wer * 100).toFixed(1)}%) · TTS ${ttsRes.ms} ms + ASR ${asrRes.ms} ms.`,
         );
+        return true;
       }
 
       $("runBtn").addEventListener("click", async () => {
-        if (busy) return;
+        if (busy || !ttsReady || !asrReady) return;
+        const text = $("refText").value.trim();
+        if (!text) {
+          setStatus("Enter an English sentence to verify.", true);
+          return;
+        }
+        const voice = $("voiceSelect").value;
+        const speed = Number($("speedSelect").value) || 1.0;
+        const seq = ++runSeq;
         busy = true;
         syncButtons();
         try {
-          await runLoopback();
+          await runLoopback(seq, { text, voice, speed });
         } catch (err) {
+          if (seq !== runSeq) return;
           setStatus(`Loopback error: ${err.message}`, true);
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
         }
       });
 
       $("benchBtn").addEventListener("click", async () => {
-        if (busy) return;
+        if (busy || !ttsReady || !asrReady) return;
+        const text = $("refText").value.trim();
+        if (!text) {
+          setStatus("Enter an English sentence before running the 3-voice benchmark.", true);
+          return;
+        }
+        const speed = Number($("speedSelect").value) || 1.0;
+        const voices = ["Bella", "Jasper", "Hugo"];
+        const seq = ++runSeq;
         busy = true;
         syncButtons();
+        let completed = 0;
         try {
-          for (const v of ["Bella", "Jasper", "Hugo"]) {
-            await runLoopback(v);
+          for (const voice of voices) {
+            if (seq !== runSeq || !ttsReady || !asrReady) break;
+            const ok = await runLoopback(seq, { text, voice, speed });
+            if (!ok) break;
+            completed++;
           }
-          setStatus("Completed 3-voice (Bella / Jasper / Hugo) TTS → ASR intelligibility benchmark.");
+          if (seq === runSeq && completed === voices.length) {
+            setStatus("Completed 3-voice (Bella / Jasper / Hugo) TTS → ASR intelligibility benchmark.");
+          }
         } catch (err) {
+          if (seq !== runSeq) return;
           setStatus(`Benchmark error: ${err.message}`, true);
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
         }
       });
 
@@ -472,6 +503,7 @@
         },
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
+          runSeq++;
           ttsReady = false;
           busy = false;
           syncButtons();
@@ -488,19 +520,14 @@
           sizeMB: 68,
           requiresWebGPU: false,
         },
-        load: (onProgress) => {
-          asrEngine = new MoonshineEngine();
-          return asrEngine.load(onProgress).then(() => asrEngine);
-        },
+        load: (onProgress) => asrEngine.load(onProgress),
         onReady: () => {
           asrReady = true;
           checkReady();
         },
-        dispose: (inst) => {
-          try { inst?.worker?.terminate?.(); } catch {}
-          if (asrEngine === inst) asrEngine = null;
-        },
+        dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
+          runSeq++;
           asrReady = false;
           busy = false;
           syncButtons();
@@ -509,9 +536,10 @@
       });
 
       window.addEventListener("pagehide", () => {
+        runSeq++;
         if (lastUrl) URL.revokeObjectURL(lastUrl);
         ttsEngine.dispose("Page hidden");
-        try { asrEngine?.worker?.terminate?.(); } catch {}
+        asrEngine.dispose("Page hidden");
       });
     </script>
   </body>

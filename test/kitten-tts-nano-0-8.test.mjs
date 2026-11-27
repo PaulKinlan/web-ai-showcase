@@ -367,47 +367,175 @@ test("All 5 KittenTTS Nano 0.8 routes satisfy design tokens, <main>, literal mod
   const coreMatch = basicsHtml.match(/data-src="\/web-ai-showcase\/models\/kitten-tts-nano-0-8\/kitten-core\.mjs"[\s\S]*?data-lines="(\d+)-(\d+)"/);
   assert.ok(coreMatch, "basics/index.html must include Show the code for kitten-core.mjs");
   const coreSlice = coreLines.slice(Number(coreMatch[1]) - 1, Number(coreMatch[2])).join("\n");
-  assert.match(coreSlice, /export class TextCleaner/);
+  assert.match(coreSlice, /^export class TextCleaner \{/);
   assert.match(coreSlice, /export function buildTokenIds/);
+  assert.equal(coreSlice.trimEnd().endsWith("}"), true, "kitten-core.mjs slice must end on a complete block");
 
   const workerMatch = basicsHtml.match(/data-src="\/web-ai-showcase\/models\/kitten-tts-nano-0-8\/worker\.js"[\s\S]*?data-lines="(\d+)-(\d+)"/);
   assert.ok(workerMatch, "basics/index.html must include Show the code for worker.js");
   const workerSlice = workerLines.slice(Number(workerMatch[1]) - 1, Number(workerMatch[2])).join("\n");
-  assert.match(workerSlice, /async function phonemizeChunk/);
+  assert.match(workerSlice, /^async function phonemizeChunk/);
   assert.match(workerSlice, /async function runOnnxChunk/);
+  assert.equal(workerSlice.trimEnd().endsWith("}"), true, "worker.js slice must end on a complete function boundary");
 });
 
-test("KittenEngine.dispose() terminates worker and rejects all in-flight promises cleanly without deadlock", async () => {
+test("kitten-core edge-case guards reject malformed headers/rates and sanitize NaN alpha & non-finite PCM", async () => {
+  // NaN alpha falls back to 0.5 midpoint instead of propagating NaN
+  const blended = interpolateStyleVectors(new Float32Array([2, 4]), new Float32Array([6, 8]), Number.NaN);
+  assert.deepEqual(Array.from(blended), [4, 6]);
+
+  // NPY v2 short buffer (< 12 bytes) throws cleanly
+  const shortV2 = new Uint8Array([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 2, 0, 0, 0]);
+  assert.throws(() => parseNpy(shortV2), /v2\/v3 buffer too short/i);
+
+  // Truncated CD entry in NPZ throws cleanly
+  const badCd = new Uint8Array(68);
+  const dv = new DataView(badCd.buffer);
+  dv.setUint32(0, 0x02014b50, true); // CD header at offset 0
+  dv.setUint16(28, 999, true); // bogus nameLen exceeding buffer
+  dv.setUint32(46, 0x06054b50, true); // EOCD at offset 46
+  dv.setUint16(46 + 10, 1, true);
+  dv.setUint32(46 + 16, 0, true);
+  await assert.rejects(() => parseNpz(badCd), /exceeds archive bounds/i);
+
+  // Empty voice matrix throws cleanly
+  assert.throws(() => selectStyleVector({ rows: 0, cols: 4, data: new Float32Array(0) }, 5), /no valid style rows/i);
+
+  // Non-finite samples sanitize to 0 in WAV encoding
+  const wav = encodeWav24k(new Float32Array([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.5]), 24000);
+  const wdv = new DataView(wav);
+  assert.equal(wdv.getInt16(44, true), 0);
+  assert.equal(wdv.getInt16(46, true), 0);
+  assert.equal(wdv.getInt16(48, true), 0);
+  assert.ok(wdv.getInt16(50, true) > 16000);
+
+  // Non-positive sample rates throw cleanly
+  assert.throws(() => resamplePcm(new Float32Array([0.1, 0.2]), 0, 16000), /positive/i);
+  assert.throws(() => resamplePcm(new Float32Array([0.1, 0.2]), 24000, -1), /positive/i);
+});
+
+test("KittenEngine coalesces concurrent load(), recovers via fresh worker on error/messageerror, and rejects in-flight work on dispose()", async () => {
   const { KittenEngine } = await import("../models/kitten-tts-nano-0-8/kitten.js");
-  let terminated = false;
-  const posted = [];
-  const listeners = new Map();
+  const instances = [];
   const prevWorker = globalThis.Worker;
   globalThis.Worker = class FakeWorker {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      this.posted = [];
+      this.terminated = false;
+      instances.push(this);
+    }
     addEventListener(ev, fn) {
-      listeners.set(ev, fn);
+      this.listeners.set(ev, fn);
+    }
+    emit(ev, payload) {
+      this.listeners.get(ev)?.(payload);
     }
     postMessage(msg) {
-      posted.push(msg);
-      if (msg.type === "load") {
-        queueMicrotask(() => listeners.get("message")?.({ data: { type: "ready", device: "wasm" } }));
-      }
+      this.posted.push(msg);
     }
     terminate() {
-      terminated = true;
+      this.terminated = true;
     }
   };
   try {
     const engine = new KittenEngine();
-    await engine.load();
+
+    // 1. Concurrent load() coalesces into a single { type: "load" } message
+    const p1 = engine.load();
+    const p2 = engine.load();
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].posted.filter((m) => m.type === "load").length, 1);
+
+    // 2. Worker "error" event terminates & clears dead worker, rejecting waiters, so Retry spawns a fresh worker
+    instances[0].emit("error", { message: "WASM script crash" });
+    await assert.rejects(p1, /WASM script crash/);
+    await assert.rejects(p2, /WASM script crash/);
+    assert.equal(instances[0].terminated, true);
+    assert.equal(engine.worker, null);
+
+    // 3. Retry spawns worker #2; "messageerror" also terminates & clears so Retry spawns worker #3
+    const pRetry1 = engine.load();
+    assert.equal(instances.length, 2);
+    instances[1].emit("messageerror", {});
+    await assert.rejects(pRetry1, /deserialization failed/i);
+    assert.equal(instances[1].terminated, true);
+    assert.equal(engine.worker, null);
+
+    // 4. Retry #2 spawns worker #3 and resolves cleanly when ready arrives
+    const pRetry2 = engine.load();
+    assert.equal(instances.length, 3);
+    instances[2].emit("message", { data: { type: "ready", device: "wasm" } });
+    await pRetry2;
     assert.equal(engine.ready, true);
+
+    // 5. dispose() terminates active worker and rejects in-flight synthesize() cleanly
     const inFlight = engine.synthesize("Pending utterance");
     engine.dispose("Released mid-run");
     await assert.rejects(inFlight, /Released mid-run/);
-    assert.equal(terminated, true);
+    assert.equal(instances[2].terminated, true);
     assert.equal(engine.ready, false);
     assert.equal(engine.worker, null);
-    assert.ok(posted.some((m) => m.type === "dispose"));
+    assert.ok(instances[2].posted.some((m) => m.type === "dispose"));
+  } finally {
+    globalThis.Worker = prevWorker;
+  }
+});
+
+test("MoonshineWorkerClient enforces single-flight load(), cleans up on error/messageerror, and rejects pending work on dispose()", async () => {
+  const { MoonshineWorkerClient } = await import("../models/kitten-tts-nano-0-8/kitten.js");
+  const instances = [];
+  const prevWorker = globalThis.Worker;
+  globalThis.Worker = class FakeWorker {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      this.posted = [];
+      this.terminated = false;
+      instances.push(this);
+    }
+    addEventListener(ev, fn) {
+      this.listeners.set(ev, fn);
+    }
+    emit(ev, payload) {
+      this.listeners.get(ev)?.(payload);
+    }
+    postMessage(msg) {
+      this.posted.push(msg);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  };
+  try {
+    const client = new MoonshineWorkerClient();
+    const l1 = client.load();
+    const l2 = client.load();
+    assert.equal(instances.length, 1);
+    assert.match(instances[0].url, /\/models\/moonshine-asr\/worker\.js$/);
+    assert.equal(instances[0].posted.filter((m) => m.type === "load").length, 1);
+
+    // Load-phase worker error message cleans up and terminates worker so Retry creates a fresh one
+    instances[0].emit("message", { data: { type: "error", message: "Network offline" } });
+    await assert.rejects(l1, /Network offline/);
+    await assert.rejects(l2, /Network offline/);
+    assert.equal(instances[0].terminated, true);
+    assert.equal(client.worker, null);
+
+    // Retry spawns worker #2 and succeeds
+    const l3 = client.load();
+    assert.equal(instances.length, 2);
+    instances[1].emit("message", { data: { type: "ready", device: "wasm" } });
+    await l3;
+    assert.equal(client.ready, true);
+
+    // dispose() mid-transcribe rejects cleanly and terminates worker
+    const tx = client.transcribe(new Float32Array(1600), 0.1);
+    client.dispose("Stage 2 released");
+    await assert.rejects(tx, /Stage 2 released/);
+    assert.equal(instances[1].terminated, true);
+    assert.equal(client.worker, null);
   } finally {
     globalThis.Worker = prevWorker;
   }

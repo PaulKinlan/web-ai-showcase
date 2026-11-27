@@ -295,6 +295,7 @@
       const engine = new KittenEngine();
       let ready = false;
       let busy = false;
+      let runSeq = 0;
       let turns = PRESETS.podcast.map((t) => ({ ...t }));
       let mixUrl = null;
       const turnUrls = [];
@@ -316,10 +317,17 @@
           VOICES.map((v) =>
             `<option value="${escapeHTML(v.alias)}"${v.alias === sel ? " selected" : ""}>${escapeHTML(v.alias)} (${escapeHTML(v.gender[0])})</option>`
           ).join("");
-        const speedOptions = (sel) =>
-          [0.85, 0.95, 1.0, 1.05, 1.15, 1.25].map((s) =>
-            `<option value="${s}"${Math.abs(s - sel) < 0.01 ? " selected" : ""}>${s.toFixed(2)}×</option>`
+        const speedOptions = (sel) => {
+          const presets = [0.85, 0.95, 1.0, 1.05, 1.15, 1.25];
+          const val = Number(sel);
+          if (Number.isFinite(val) && !presets.some((s) => Math.abs(s - val) < 0.005)) {
+            presets.push(val);
+            presets.sort((a, b) => a - b);
+          }
+          return presets.map((s) =>
+            `<option value="${s}"${Math.abs(s - val) < 0.005 ? " selected" : ""}>${s.toFixed(2)}×</option>`
           ).join("");
+        };
 
         $("lineBuilder").innerHTML = turns.map((t, i) =>
           `<div class="kt-line-row" data-idx="${i}">` +
@@ -397,11 +405,14 @@
 
       async function renderStory() {
         if (!ready || busy) return;
-        const activeTurns = turns.filter((t) => t.text.trim().length > 0);
+        const activeTurns = turns
+          .map((t) => ({ voice: t.voice, speed: t.speed, text: t.text.trim() }))
+          .filter((t) => t.text.length > 0);
         if (!activeTurns.length) {
           setStatus("Add at least one line of dialogue before synthesizing.", true);
           return;
         }
+        const seq = ++runSeq;
         busy = true;
         $("renderBtn").disabled = true;
         $("dlMixBtn").disabled = true;
@@ -421,9 +432,11 @@
 
         try {
           for (let i = 0; i < activeTurns.length; i++) {
+            if (seq !== runSeq) return;
             const t = activeTurns[i];
             setStatus(`Synthesizing turn ${i + 1}/${activeTurns.length} (${t.voice} · ${t.speed.toFixed(2)}×)…`);
             const res = await engine.synthesize(t.text, { voice: t.voice, speed: t.speed, normalize: true });
+            if (seq !== runSeq) return;
             totalMs += res.ms;
             clips.push(res.pcm);
             if (i > 0) boundaries.push(cursorSamples);
@@ -445,6 +458,7 @@
             $("turnList").appendChild(el);
           }
 
+          if (seq !== runSeq) return;
           const stitched = concatAudioClips(clips, SAMPLE_RATE, gapSec);
           const mixWav = encodeWav24k(stitched, SAMPLE_RATE);
           if (mixUrl) URL.revokeObjectURL(mixUrl);
@@ -461,11 +475,14 @@
             `Mixed ${activeTurns.length} turns (${totalDur.toFixed(2)} s @ 24 kHz) in ${totalMs} ms total (${aggRtf}× RTF).`,
           );
         } catch (err) {
+          if (seq !== runSeq) return;
           setStatus(`Mixdown error: ${err.message}`, true);
         } finally {
-          busy = false;
-          prog.hidden = true;
-          $("renderBtn").disabled = !ready;
+          if (seq === runSeq) {
+            busy = false;
+            prog.hidden = true;
+            $("renderBtn").disabled = !ready;
+          }
         }
       }
 
@@ -497,8 +514,10 @@
         },
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
+          runSeq++;
           ready = false;
           busy = false;
+          $("synthProgress").hidden = true;
           $("renderBtn").disabled = true;
           setStatus("Model released from memory. Reload from cache above to render again.");
         },

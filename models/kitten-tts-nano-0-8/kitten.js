@@ -19,13 +19,31 @@ export class KittenEngine {
   _ensureWorker() {
     if (this.worker) return this.worker;
     const worker = new Worker(WORKER_URL, { type: "module" });
-    worker.addEventListener("message", (e) => this._onMessage(e.data));
+    worker.addEventListener("message", (e) => {
+      if (this.worker !== worker) return;
+      this._onMessage(e.data);
+    });
     worker.addEventListener("error", (e) => {
-      const err = new Error(e.message || "KittenTTS worker failed to start");
-      this._rejectAll(err);
+      const err = new Error(e?.message || "KittenTTS worker failed to start");
+      this._failWorker(worker, err);
+    });
+    worker.addEventListener("messageerror", () => {
+      this._failWorker(worker, new Error("KittenTTS worker message deserialization failed"));
     });
     this.worker = worker;
     return worker;
+  }
+
+  _failWorker(worker, err) {
+    if (this.worker !== worker) return;
+    this.worker = null;
+    this.ready = false;
+    try {
+      worker.terminate();
+    } catch {
+      // Worker already terminated.
+    }
+    this._rejectAll(err);
   }
 
   _rejectAll(err) {
@@ -75,9 +93,10 @@ export class KittenEngine {
     if (onProgress) this.onProgress = onProgress;
     if (this.ready && this.worker) return Promise.resolve(this);
     const worker = this._ensureWorker();
+    const shouldPost = this._loadWaiters.length === 0;
     return new Promise((resolve, reject) => {
       this._loadWaiters.push({ resolve, reject });
-      worker.postMessage({ type: "load" });
+      if (shouldPost) worker.postMessage({ type: "load" });
     });
   }
 
@@ -120,6 +139,126 @@ export class KittenEngine {
         // Worker already closed.
       }
       worker.terminate();
+    }
+    this._rejectAll(new Error(reason));
+  }
+}
+
+const MOONSHINE_WORKER_URL = "/web-ai-showcase/models/moonshine-asr/worker.js";
+
+/**
+ * Lifecycle-safe client for the shared Moonshine Base ASR worker (zero weight duplication,
+ * zero edits to models/moonshine-asr/). Supports single-flight load(), error/messageerror
+ * termination + fresh-worker Retry, cleanup on load failure, and dispose() promise rejection.
+ */
+export class MoonshineWorkerClient {
+  constructor() {
+    this.worker = null;
+    this.ready = false;
+    this.device = "wasm";
+    this.onProgress = null;
+    this._loadWaiters = [];
+    this._pending = new Map();
+    this._id = 0;
+  }
+
+  _ensureWorker() {
+    if (this.worker) return this.worker;
+    const worker = new Worker(MOONSHINE_WORKER_URL, { type: "module" });
+    worker.addEventListener("message", (e) => {
+      if (this.worker !== worker) return;
+      this._onMessage(worker, e.data);
+    });
+    worker.addEventListener("error", (e) => {
+      this._failWorker(worker, new Error(e?.message || "Moonshine ASR worker failed to start"));
+    });
+    worker.addEventListener("messageerror", () => {
+      this._failWorker(worker, new Error("Moonshine ASR worker message deserialization failed"));
+    });
+    this.worker = worker;
+    return worker;
+  }
+
+  _failWorker(worker, err) {
+    if (this.worker !== worker) return;
+    this.worker = null;
+    this.ready = false;
+    try {
+      worker.terminate();
+    } catch {
+      // Worker already terminated.
+    }
+    this._rejectAll(err);
+  }
+
+  _rejectAll(err) {
+    this.ready = false;
+    for (const w of this._loadWaiters) w.reject(err);
+    this._loadWaiters = [];
+    for (const [, p] of this._pending) p.reject(err);
+    this._pending.clear();
+  }
+
+  _onMessage(worker, msg) {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "progress") {
+      this.onProgress?.(msg.p);
+    } else if (msg.type === "ready") {
+      this.ready = true;
+      this.device = msg.device || "wasm";
+      for (const w of this._loadWaiters) w.resolve(this);
+      this._loadWaiters = [];
+    } else if (msg.type === "result") {
+      const p = this._pending.get(msg.id);
+      if (p) {
+        this._pending.delete(msg.id);
+        p.resolve(msg);
+      }
+    } else if (msg.type === "error") {
+      const err = new Error(msg.message || "Moonshine ASR worker error");
+      if (msg.id != null && this._pending.has(msg.id)) {
+        this._pending.get(msg.id).reject(err);
+        this._pending.delete(msg.id);
+      } else {
+        // Load-phase failure: terminate & clear worker so Retry starts from a clean worker.
+        this._failWorker(worker, err);
+      }
+    }
+  }
+
+  load(onProgress, device) {
+    if (onProgress) this.onProgress = onProgress;
+    if (this.ready && this.worker) return Promise.resolve(this);
+    const worker = this._ensureWorker();
+    const shouldPost = this._loadWaiters.length === 0;
+    return new Promise((resolve, reject) => {
+      this._loadWaiters.push({ resolve, reject });
+      if (shouldPost) worker.postMessage({ type: "load", device });
+    });
+  }
+
+  transcribe(audio, audioDur) {
+    if (!this.worker || !this.ready) {
+      return Promise.reject(new Error("Moonshine ASR worker is not loaded"));
+    }
+    const id = ++this._id;
+    const copy = audio.slice();
+    return new Promise((resolve, reject) => {
+      this._pending.set(id, { resolve, reject });
+      this.worker.postMessage({ type: "run", id, audio: copy, audioDur }, [copy.buffer]);
+    });
+  }
+
+  dispose(reason = "Moonshine ASR worker disposed") {
+    this.ready = false;
+    const worker = this.worker;
+    this.worker = null;
+    if (worker) {
+      try {
+        worker.terminate();
+      } catch {
+        // Worker already terminated.
+      }
     }
     this._rejectAll(new Error(reason));
   }

@@ -135,6 +135,19 @@ async function fetchCachedAsset(fileName, cache, contentType) {
   throw lastErr;
 }
 
+function postReady() {
+  if (!session || !voices || !config) return;
+  post({
+    type: "ready",
+    device: "wasm",
+    inputNames: [...session.inputNames],
+    outputNames: [...session.outputNames],
+    voiceKeys: Object.keys(voices),
+    speedPriors: config.speed_priors || DEFAULT_SPEED_PRIORS,
+    voiceAliases: config.voice_aliases || DEFAULT_VOICE_ALIASES,
+  });
+}
+
 async function ensureLoaded() {
   if (session && voices && config && phonemizeFn) return;
   if (loadingPromise) return loadingPromise;
@@ -171,16 +184,6 @@ async function ensureLoaded() {
     outputName = session.outputNames.includes("waveform")
       ? "waveform"
       : session.outputNames[0];
-
-    post({
-      type: "ready",
-      device: "wasm",
-      inputNames: [...session.inputNames],
-      outputNames: [...session.outputNames],
-      voiceKeys: Object.keys(voices),
-      speedPriors: config.speed_priors || DEFAULT_SPEED_PRIORS,
-      voiceAliases: config.voice_aliases || DEFAULT_VOICE_ALIASES,
-    });
   })().finally(() => {
     loadingPromise = null;
   });
@@ -431,8 +434,10 @@ async function disposeModel() {
 self.addEventListener("message", async (e) => {
   const { type, id } = e.data || {};
   try {
-    if (type === "load") await ensureLoaded();
-    else if (type === "synthesize") await synthesize(id, e.data.text, e.data.opts);
+    if (type === "load") {
+      await ensureLoaded();
+      postReady();
+    } else if (type === "synthesize") await synthesize(id, e.data.text, e.data.opts);
     else if (type === "synthesizeBlend") await synthesizeBlend(id, e.data.text, e.data.opts);
     else if (type === "dispose") await disposeModel();
   } catch (err) {

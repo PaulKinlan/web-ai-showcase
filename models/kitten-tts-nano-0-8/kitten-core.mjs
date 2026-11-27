@@ -331,8 +331,8 @@ export function splitForPhonemizer(chunk) {
 
 /**
  * Parse a single NumPy `.npy` binary buffer (v1.0 / v2.0 / v3.0) into `{ shape, descr, fortranOrder, data }`.
- * Handles little-endian float32 `<f4` (KittenTTS voices.npz) plus `<f8`, `<i4`, `>f4` safely even
- * when the slice sits at an arbitrary unaligned byte offset inside an archive.
+ * Handles little-endian float32 `<f4` (KittenTTS voices.npz) plus `|f4`, `>f4`, and `<f8` safely
+ * even when the slice sits at an arbitrary unaligned byte offset inside an archive.
  */
 export function parseNpy(input) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -352,6 +352,7 @@ export function parseNpy(input) {
     headerLen = dv.getUint16(8, true);
     headerOffset = 10;
   } else if (major === 2 || major === 3) {
+    if (bytes.byteLength < 12) throw new Error("NPY v2/v3 buffer too short");
     headerLen = dv.getUint32(8, true);
     headerOffset = 12;
   } else {
@@ -453,6 +454,9 @@ export async function parseNpz(input) {
     const locOff = eocdOff - 20;
     if (dv.getUint32(locOff, true) === 0x07064b50) {
       const zip64EocdOff = Number(dv.getBigUint64(locOff + 8, true));
+      if (zip64EocdOff < 0 || zip64EocdOff + 56 > bytes.byteLength) {
+        throw new Error("NPZ ZIP64 EOCD offset out of bounds");
+      }
       if (dv.getUint32(zip64EocdOff, true) === 0x06064b50) {
         entryCount = Number(dv.getBigUint64(zip64EocdOff + 32, true));
         cdOffset = Number(dv.getBigUint64(zip64EocdOff + 48, true));
@@ -475,6 +479,10 @@ export async function parseNpz(input) {
     const extraLen = dv.getUint16(off + 30, true);
     const commentLen = dv.getUint16(off + 32, true);
     let localOff = dv.getUint32(off + 42, true);
+
+    if (off + 46 + nameLen + extraLen + commentLen > bytes.byteLength) {
+      throw new Error(`NPZ Central Directory entry ${i} exceeds archive bounds`);
+    }
 
     const fileName = td.decode(bytes.subarray(off + 46, off + 46 + nameLen));
 
@@ -570,6 +578,9 @@ export function selectStyleVector(voiceMatrix, textLength) {
   }
   const rows = voiceMatrix.rows || Math.floor(voiceMatrix.data.length / voiceMatrix.cols);
   const cols = voiceMatrix.cols;
+  if (rows <= 0 || voiceMatrix.data.length < cols) {
+    throw new Error("Voice matrix has no valid style rows");
+  }
   const refId = Math.max(0, Math.min(Math.trunc(Number(textLength) || 0), rows - 1));
   const start = refId * cols;
   const style = new Float32Array(cols);
@@ -582,7 +593,8 @@ export function interpolateStyleVectors(vecA, vecB, alpha = 0.5) {
   if (!vecA || !vecB || vecA.length !== vecB.length) {
     throw new Error("Style vectors must have identical dimensions");
   }
-  const t = Math.max(0, Math.min(1, Number(alpha)));
+  const raw = Number(alpha);
+  const t = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 0.5;
   const inv = 1 - t;
   const out = new Float32Array(vecA.length);
   for (let i = 0; i < vecA.length; i++) {
@@ -688,7 +700,8 @@ export function encodeWav24k(samples, sampleRate = SAMPLE_RATE) {
   dv.setUint32(40, n * 2, true);
   let off = 44;
   for (let i = 0; i < n; i++) {
-    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    const sample = Number.isFinite(samples[i]) ? samples[i] : 0;
+    const clamped = Math.max(-1, Math.min(1, sample));
     dv.setInt16(off, clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff), true);
     off += 2;
   }
@@ -714,6 +727,9 @@ export function concatAudioClips(clips, sampleRate = SAMPLE_RATE, gapSec = 0.35)
 
 /** Resample mono PCM (e.g. 24 kHz KittenTTS -> 16 kHz Moonshine ASR) with linear interpolation. */
 export function resamplePcm(samples, srcRate = SAMPLE_RATE, dstRate = 16000) {
+  if (!(srcRate > 0) || !(dstRate > 0)) {
+    throw new Error("Sample rates must be positive numbers");
+  }
   if (!samples || !samples.length) return new Float32Array(0);
   if (srcRate === dstRate) return Float32Array.from(samples);
   const ratio = srcRate / dstRate;
@@ -722,7 +738,7 @@ export function resamplePcm(samples, srcRate = SAMPLE_RATE, dstRate = 16000) {
   const last = samples.length - 1;
   for (let i = 0; i < outLen; i++) {
     const pos = i * ratio;
-    const i0 = Math.floor(pos);
+    const i0 = Math.min(last, Math.floor(pos));
     const i1 = Math.min(last, i0 + 1);
     const frac = pos - i0;
     out[i] = samples[i0] * (1 - frac) + samples[i1] * frac;

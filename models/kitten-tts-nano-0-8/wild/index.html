@@ -357,6 +357,7 @@
       const engine = new KittenEngine();
       let ready = false;
       let busy = false;
+      let runSeq = 0;
       let mode = "pair";
       let activeFx = "dry";
       let lastClip = null; // { pcm, rate, durSec }
@@ -364,6 +365,7 @@
       const sweepUrls = [];
       let audioCtx = null;
       let activeSource = null;
+      let activeNodes = [];
 
       // Barycentric triangle state (point inside equilateral triangle)
       const TRI = {
@@ -565,12 +567,21 @@
         return buf;
       }
 
-      function playWithFx() {
-        if (!lastClip) return;
+      function stopFxPlayback() {
         if (activeSource) {
+          activeSource.onended = null;
           try { activeSource.stop(); } catch {}
           activeSource = null;
         }
+        for (const node of activeNodes) {
+          try { node.disconnect(); } catch {}
+        }
+        activeNodes = [];
+      }
+
+      function playWithFx() {
+        if (!lastClip?.pcm?.length) return;
+        stopFxPlayback();
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!audioCtx) audioCtx = new AC();
         if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
@@ -579,6 +590,7 @@
         buf.getChannelData(0).set(lastClip.pcm);
         const src = audioCtx.createBufferSource();
         src.buffer = buf;
+        const created = [src];
 
         if (activeFx === "radio") {
           const hp = audioCtx.createBiquadFilter();
@@ -592,6 +604,7 @@
           comp.threshold.value = -22;
           comp.ratio.value = 6;
           src.connect(hp).connect(low).connect(comp).connect(audioCtx.destination);
+          created.push(hp, low, comp);
         } else if (activeFx === "telephone") {
           const bp = audioCtx.createBiquadFilter();
           bp.type = "bandpass";
@@ -600,6 +613,7 @@
           const g = audioCtx.createGain();
           g.gain.value = 1.6;
           src.connect(bp).connect(g).connect(audioCtx.destination);
+          created.push(bp, g);
         } else if (activeFx === "reverb") {
           const conv = audioCtx.createConvolver();
           conv.buffer = buildImpulse(audioCtx, 1.7, 2.5);
@@ -609,11 +623,16 @@
           wet.gain.value = 0.42;
           src.connect(dry).connect(audioCtx.destination);
           src.connect(conv).connect(wet).connect(audioCtx.destination);
+          created.push(conv, dry, wet);
         } else {
           src.connect(audioCtx.destination);
         }
 
         activeSource = src;
+        activeNodes = created;
+        src.onended = () => {
+          if (activeSource === src) stopFxPlayback();
+        };
         src.start();
         setStatus(`Playing morphed hybrid voice (${lastClip.durSec.toFixed(2)} s) through "${activeFx}" Web Audio FX.`);
       }
@@ -625,6 +644,7 @@
           setStatus("Enter a phrase to synthesize.", true);
           return;
         }
+        const seq = ++runSeq;
         const weights = currentWeights();
         busy = true;
         syncButtons();
@@ -633,6 +653,7 @@
 
         try {
           const res = await engine.synthesizeBlend(text, { weights, speed: 1.0, normalize: true });
+          if (seq !== runSeq) return;
           if (lastUrl) URL.revokeObjectURL(lastUrl);
           lastUrl = wavObjectUrl(res.wav);
           lastClip = { pcm: res.pcm, rate: res.rate, durSec: res.durSec };
@@ -650,17 +671,24 @@
 
           setStatus(`Ready · Blended ${desc} -> ${res.durSec.toFixed(2)} s @ 24 kHz in ${res.ms} ms (${res.rtf.toFixed(2)}× RTF).`);
         } catch (err) {
+          if (seq !== runSeq) return;
           setStatus(`Morph synthesis error: ${err.message}`, true);
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
         }
       }
 
       async function runMorphSweep() {
         if (!ready || busy) return;
         const text = $("phrase").value.trim();
-        if (!text) return;
+        if (!text) {
+          setStatus("Enter a phrase before running the morph sweep.", true);
+          return;
+        }
+        const seq = ++runSeq;
         const a = $("voiceA").value;
         const b = $("voiceB").value;
         busy = true;
@@ -671,6 +699,7 @@
         const ratios = [0, 0.25, 0.5, 0.75, 1.0];
         try {
           for (const alpha of ratios) {
+            if (seq !== runSeq) return;
             const pctB = Math.round(alpha * 100);
             const pctA = 100 - pctB;
             setStatus(`Morph sweep: ${a} ${pctA}% / ${b} ${pctB}%…`);
@@ -679,6 +708,7 @@
               speed: 1.0,
               normalize: true,
             });
+            if (seq !== runSeq) return;
             const url = wavObjectUrl(res.wav);
             sweepUrls.push(url);
             const card = document.createElement("article");
@@ -693,12 +723,17 @@
             $("sweepGrid").appendChild(card);
             drawWaveform(card.querySelector("canvas"), res.pcm);
           }
-          setStatus(`Completed 5-step latent voice morph sweep (${a} -> ${b}).`);
+          if (seq === runSeq) {
+            setStatus(`Completed 5-step latent voice morph sweep (${a} -> ${b}).`);
+          }
         } catch (err) {
+          if (seq !== runSeq) return;
           setStatus(`Morph sweep error: ${err.message}`, true);
         } finally {
-          busy = false;
-          syncButtons();
+          if (seq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
         }
       }
 
@@ -792,6 +827,8 @@
         },
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
+          runSeq++;
+          stopFxPlayback();
           ready = false;
           busy = false;
           syncButtons();
@@ -800,7 +837,12 @@
       });
 
       window.addEventListener("pagehide", () => {
-        try { activeSource?.stop?.(); } catch {}
+        runSeq++;
+        stopFxPlayback();
+        if (audioCtx) {
+          try { audioCtx.close().catch(() => {}); } catch {}
+          audioCtx = null;
+        }
         if (lastUrl) URL.revokeObjectURL(lastUrl);
         while (sweepUrls.length) URL.revokeObjectURL(sweepUrls.pop());
         engine.dispose("Page hidden");
