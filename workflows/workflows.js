@@ -59,7 +59,40 @@ export function formatSizeMB(sizeMB) {
   return n < 10 ? `${n} MB` : `${Math.round(n)} MB`;
 }
 
+const ALLOWED_BACKENDS = new Set(["all", "webgpu", "wasm"]);
+const ALLOWED_SORTS = new Set(["featured", "size-asc", "title-asc"]);
+const SAFE_MODEL_HREF_RE = /^\.\.\/models\/[a-z0-9._-]+\/(?:multi-model\/)?$/i;
+
+export function isSafeWorkflowHref(href) {
+  return typeof href === "string" && SAFE_MODEL_HREF_RE.test(href);
+}
+
+export function sanitizeUrlState(search = "") {
+  const params = new URLSearchParams(search);
+  const rawMax = params.get("maxMB");
+  const parsedMax = rawMax != null && rawMax !== "" ? Number(rawMax) : null;
+  const maxSizeMB =
+    parsedMax != null && Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : null;
+
+  const rawBackend = String(params.get("backend") || "all").toLowerCase();
+  const backend = ALLOWED_BACKENDS.has(rawBackend) ? rawBackend : "all";
+
+  const rawSort = String(params.get("sort") || "featured");
+  const sort = ALLOWED_SORTS.has(rawSort) ? rawSort : "featured";
+
+  return {
+    q: String(params.get("q") || "").slice(0, 200),
+    category: String(params.get("cat") || "all"),
+    maxSizeMB,
+    backend,
+    sort,
+  };
+}
+
 function createWorkflowCard(wf, { isFeatured = false } = {}) {
+  const safeHref = isSafeWorkflowHref(wf.href) ? wf.href : "../";
+  const safeModelHref = isSafeWorkflowHref(wf.modelHref) ? wf.modelHref : "../";
+
   const article = document.createElement("article");
   article.className = isFeatured ? "wf-card wf-card-featured" : "wf-card wf-card-deferred";
 
@@ -69,7 +102,7 @@ function createWorkflowCard(wf, { isFeatured = false } = {}) {
 
   const h3 = document.createElement("h3");
   const link = document.createElement("a");
-  link.href = wf.href;
+  link.href = safeHref;
   link.className = "wf-title-link";
   link.textContent = wf.title;
   h3.append(link);
@@ -101,11 +134,11 @@ function createWorkflowCard(wf, { isFeatured = false } = {}) {
   footer.className = "wf-card-links";
 
   const openWorkflow = document.createElement("a");
-  openWorkflow.href = wf.href;
+  openWorkflow.href = safeHref;
   openWorkflow.textContent = "Run workflow →";
 
   const openModel = document.createElement("a");
-  openModel.href = wf.modelHref;
+  openModel.href = safeModelHref;
   openModel.className = "muted";
   openModel.textContent = "Model page";
 
@@ -115,14 +148,7 @@ function createWorkflowCard(wf, { isFeatured = false } = {}) {
 }
 
 function readStateFromUrl() {
-  const params = new URLSearchParams(location.search);
-  return {
-    q: params.get("q") || "",
-    category: params.get("cat") || "all",
-    maxSizeMB: params.get("maxMB") ? Number(params.get("maxMB")) : null,
-    backend: params.get("backend") || "all",
-    sort: params.get("sort") || "featured",
-  };
+  return sanitizeUrlState(location.search);
 }
 
 function writeStateToUrl(state) {
@@ -298,6 +324,9 @@ async function initWorkflowsHub() {
     const data = await res.json();
     allWorkflows = Array.isArray(data.workflows) ? data.workflows : [];
     categories = Array.isArray(data.categories) ? data.categories : [];
+    if (state.category !== "all" && !categories.some((c) => c.name === state.category)) {
+      state.category = "all";
+    }
     const featuredSlugs = Array.isArray(data.featuredSlugs) ? data.featuredSlugs : [];
 
     if (totalStat) {

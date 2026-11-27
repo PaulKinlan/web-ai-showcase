@@ -234,6 +234,11 @@ export function formatSpeedSummary(nameA, msA, nameB, msB) {
   return `${nameB} was ${ratio}× faster (${b} ms vs ${a} ms)`;
 }
 
+export function resolveCurrentDiffPair(resA, resB) {
+  if (!resA || !resB) return null;
+  return { resA, resB };
+}
+
 export function summarizeComparison(matchup, resultA, resultB) {
   const [modelA, modelB] = matchup.models;
   const speedSummary = formatSpeedSummary(modelA.name, resultA.ms, modelB.name, resultB.ms);
@@ -568,6 +573,7 @@ async function initArena() {
 
   let activeMatchup = ARENA_MATCHUPS[0];
   let handles = { A: null, B: null };
+  let inFlightHandles = { A: null, B: null };
   let lastResults = { A: null, B: null };
   let isRunning = false;
   let mountGeneration = 0;
@@ -729,6 +735,7 @@ async function initArena() {
       },
       load: async (onProgress) => {
         const handle = createWorkerHandle();
+        inFlightHandles[sideKey] = handle;
         try {
           await handle.load(
             {
@@ -743,8 +750,10 @@ async function initArena() {
             handle.terminate();
             throw new Error("Arena matchup changed during load.");
           }
+          if (inFlightHandles[sideKey] === handle) inFlightHandles[sideKey] = null;
           return handle;
         } catch (err) {
+          if (inFlightHandles[sideKey] === handle) inFlightHandles[sideKey] = null;
           handle.terminate();
           throw err;
         }
@@ -783,19 +792,22 @@ async function initArena() {
     const next = ARENA_MATCHUPS.find((m) => m.id === matchupId) || ARENA_MATCHUPS[0];
     const generation = ++mountGeneration;
 
-    // Cleanly tear down previous matchup's workers so RAM stays low
+    // Cleanly tear down previous matchup's ready AND in-flight workers so RAM/network stay clean
     for (const key of ["A", "B"]) {
-      if (handles[key]) {
-        try {
-          handles[key].terminate();
-        } catch { /* ignore */ }
-        handles[key] = null;
+      for (const pool of [inFlightHandles, handles]) {
+        if (pool[key]) {
+          try {
+            pool[key].terminate();
+          } catch { /* ignore */ }
+          pool[key] = null;
+        }
       }
     }
     lastResults = { A: null, B: null };
     activeMatchup = next;
     clearErrors();
     diffSection.hidden = true;
+    diffSection.textContent = "";
 
     for (const btn of matchupBar.querySelectorAll("button[data-matchup]")) {
       btn.setAttribute("aria-pressed", String(btn.dataset.matchup === next.id));
@@ -840,6 +852,10 @@ async function initArena() {
       return;
     }
 
+    // Clear prior results and diff panel so a partial failure never compares stale cross-input outputs.
+    lastResults = { A: null, B: null };
+    diffSection.hidden = true;
+    diffSection.textContent = "";
     isRunning = true;
     updateRunButton();
     runStatus.textContent = "Running inference in dedicated Web Workers…";
@@ -847,7 +863,10 @@ async function initArena() {
 
     const runSide = async (sideKey, model) => {
       const handle = handles[sideKey];
-      if (!handle) return null;
+      if (!handle) {
+        renderSideResult(sideEls[sideKey].result, model, null);
+        return null;
+      }
       const sidePayload =
         activeMatchup.mode === "embeddings"
           ? { ...payload, pooling: model.pooling || "mean" }
@@ -858,6 +877,8 @@ async function initArena() {
         renderSideResult(sideEls[sideKey].result, model, res);
         return res;
       } catch (err) {
+        lastResults[sideKey] = null;
+        sideEls[sideKey].result.textContent = "";
         sideEls[sideKey].error.hidden = false;
         sideEls[sideKey].error.textContent = `Inference error on ${model.name}: ${err?.message || err}`;
         return null;
@@ -869,9 +890,10 @@ async function initArena() {
         runSide("A", activeMatchup.models[0]),
         runSide("B", activeMatchup.models[1]),
       ]);
-      renderDiffPanel(diffSection, activeMatchup, resA || lastResults.A, resB || lastResults.B);
-      if (resA && resB) {
-        runStatus.textContent = `Done — ${activeMatchup.models[0].name} (${resA.ms} ms) vs ${activeMatchup.models[1].name} (${resB.ms} ms).`;
+      const pair = resolveCurrentDiffPair(resA, resB);
+      renderDiffPanel(diffSection, activeMatchup, pair?.resA || null, pair?.resB || null);
+      if (pair) {
+        runStatus.textContent = `Done — ${activeMatchup.models[0].name} (${pair.resA.ms} ms) vs ${activeMatchup.models[1].name} (${pair.resB.ms} ms).`;
         runStatus.className = "status ok";
       } else if (resA || resB) {
         runStatus.textContent = "Completed on the ready model. Download the second model above to view the diff.";

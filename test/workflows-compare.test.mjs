@@ -15,7 +15,9 @@ import {
 import {
   filterWorkflows,
   formatSizeMB,
+  isSafeWorkflowHref,
   normalizeBackend,
+  sanitizeUrlState,
   sortWorkflows,
 } from "../workflows/workflows.js";
 import {
@@ -24,6 +26,7 @@ import {
   formatSpeedSummary,
   normalizeSentimentVerdict,
   parseLabels,
+  resolveCurrentDiffPair,
   summarizeComparison,
 } from "../compare/compare.js";
 
@@ -285,7 +288,42 @@ test("compare.js: pure math, label parsing, and comparison summaries", () => {
   assert.equal(zsSummary.rows.length, 2);
 });
 
-test("static invariants: design system, shared loader, and no raw hex colors", () => {
+test("workflows.js: URL query param sanitization and href validation", () => {
+  assert.deepEqual(sanitizeUrlState("?q=whisper&cat=Voice&maxMB=100&backend=WASM&sort=size-asc"), {
+    q: "whisper",
+    category: "Voice",
+    maxSizeMB: 100,
+    backend: "wasm",
+    sort: "size-asc",
+  });
+  // Invalid values must degrade safely to defaults
+  assert.deepEqual(sanitizeUrlState("?maxMB=NaN&backend=cuda&sort=evil"), {
+    q: "",
+    category: "all",
+    maxSizeMB: null,
+    backend: "all",
+    sort: "featured",
+  });
+  assert.equal(sanitizeUrlState("?maxMB=-50").maxSizeMB, null);
+  assert.equal(sanitizeUrlState("?maxMB=0").maxSizeMB, null);
+
+  assert.equal(isSafeWorkflowHref("../models/arctic-embed/multi-model/"), true);
+  assert.equal(isSafeWorkflowHref("../models/arctic-embed/"), true);
+  assert.equal(isSafeWorkflowHref("javascript:alert(1)"), false);
+  assert.equal(isSafeWorkflowHref("https://evil.example/models/x/"), false);
+  assert.equal(isSafeWorkflowHref("../models/../secrets/"), false);
+});
+
+test("compare.js: stale-diff guard requires both current-run results", () => {
+  const a = { ms: 20, scores: [] };
+  const b = { ms: 30, scores: [] };
+  assert.deepEqual(resolveCurrentDiffPair(a, b), { resA: a, resB: b });
+  assert.equal(resolveCurrentDiffPair(a, null), null);
+  assert.equal(resolveCurrentDiffPair(null, b), null);
+  assert.equal(resolveCurrentDiffPair(null, null), null);
+});
+
+test("static invariants: design system, shared loader, contrast, reduced-motion, and 44px touch targets", () => {
   const wfHtml = readFileSync(join(ROOT, "workflows", "index.html"), "utf8");
   const cmpHtml = readFileSync(join(ROOT, "compare", "index.html"), "utf8");
   const cmpJs = readFileSync(join(ROOT, "compare", "compare.js"), "utf8");
@@ -297,12 +335,25 @@ test("static invariants: design system, shared loader, and no raw hex colors", (
   assert.match(cmpJs, /createModelLoader\(/);
   assert.match(cmpWorker, /from "\.\.\/lib\/webai\.js"/);
 
-  // Extract <style> blocks and ensure zero raw hex color codes
+  // Stale-diff guard in runComparison(): must never fall back to lastResults.A / lastResults.B
+  assert.doesNotMatch(cmpJs, /resA\s*\|\|\s*lastResults\.A/);
+  assert.doesNotMatch(cmpJs, /resB\s*\|\|\s*lastResults\.B/);
+
+  // Extract <style> blocks and verify design-system invariants
   for (const [name, html] of [
     ["workflows/index.html", wfHtml],
     ["compare/index.html", cmpHtml],
   ]) {
     const style = html.match(/<style>([\s\S]*?)<\/style>/i)?.[1] || "";
     assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b/, `${name} must use design-system CSS vars, no raw hex`);
+    assert.match(style, /prefers-reduced-motion:\s*reduce/, `${name} must honor prefers-reduced-motion`);
+    assert.doesNotMatch(style, /min-block-size:\s*(?:2\.[0-6]\d*|1\.\d+)rem/, `${name} interactive targets must be >= 2.75rem (44px)`);
   }
+
+  // .diff-agree and .diff-split must not override text color away from var(--color)
+  const cmpStyle = cmpHtml.match(/<style>([\s\S]*?)<\/style>/i)?.[1] || "";
+  const agreeBlock = cmpStyle.match(/\.diff-agree\s*\{([^}]*)\}/)?.[1] || "";
+  const splitBlock = cmpStyle.match(/\.diff-split\s*\{([^}]*)\}/)?.[1] || "";
+  assert.doesNotMatch(agreeBlock, /(^|[;\s])color\s*:/);
+  assert.doesNotMatch(splitBlock, /(^|[;\s])color\s*:/);
 });
