@@ -33,37 +33,89 @@ function jsResponse(body, status = 200) {
   return new Response(body, { status, headers: { "content-type": "text/javascript" } });
 }
 
-// Load sw.js with a stubbed worker environment. Returns the captured fetch listener plus the store.
-// `foreign` simulates a matching entry living in a cache this worker does NOT own (for example the
-// runtime library's own cache, or a shell cache from an older version). Reading is scoped to the shell
-// cache, so a foreign entry must not shadow a clean shell copy; the global caches.match sees it, which
-// is what makes this discriminating.
-async function loadWorker({ stored = new Map(), foreign = new Map(), network }) {
-  const store = new Map(stored);
+// Load sw.js with a stubbed worker environment. Returns the captured fetch/activate listeners plus
+// per-cache stores. `stored` seeds the runtime cache (`webai-runtime-v1`), `shellStored` seeds the
+// active `webai-shell-*` cache, and `foreign` simulates a matching entry living in a cache this
+// worker does NOT own.
+async function loadWorker({
+  stored = new Map(),
+  shellStored = new Map(),
+  extraCaches = {},
+  foreign = new Map(),
+  network = () => Promise.reject(new Error("unexpected network")),
+} = {}) {
+  const versionMatch = SW_SOURCE.match(/const SW_VERSION = "([^"]+)"/);
+  assert.ok(versionMatch, "sw.js must define SW_VERSION");
+  const shellCacheName = `webai-shell-${versionMatch[1]}`;
+  const runtimeCacheName = "webai-runtime-v1";
+
+  const stores = new Map([
+    [runtimeCacheName, new Map(stored)],
+    [shellCacheName, new Map(shellStored)],
+    ...Object.entries(extraCaches).map(([k, v]) => [k, new Map(v)]),
+  ]);
+  const store = stores.get(runtimeCacheName);
+  const shellStore = stores.get(shellCacheName);
   const listeners = new Map();
-  const calls = { fetch: 0, deletes: [] };
-  // `match` is exposed on the opened cache as well as globally, because the worker scopes its runtime
-  // lookup to the cache it owns; a stub without it fails rather than exercising that.
-  const shellCache = {
-    put: async (req, res) => { store.set(typeof req === "string" ? req : req.url, res.clone()); },
-    delete: async (req) => { const key = typeof req === "string" ? req : req.url; calls.deletes.push(key); return store.delete(key); },
-    match: async (req) => { const hit = store.get(typeof req === "string" ? req : req.url); return hit ? hit.clone() : undefined; },
+  const calls = {
+    fetch: 0,
+    deletes: [],
+    deletedCaches: [],
+    openedCaches: [],
+    navigationPreloadEnabled: false,
+    waitUntilCount: 0,
   };
+
+  function makeCacheObj(name) {
+    if (!stores.has(name)) stores.set(name, new Map());
+    const map = stores.get(name);
+    return {
+      put: async (req, res) => {
+        map.set(typeof req === "string" ? req : req.url, res.clone());
+      },
+      delete: async (req) => {
+        const key = typeof req === "string" ? req : req.url;
+        calls.deletes.push(key);
+        return map.delete(key);
+      },
+      match: async (req) => {
+        const hit = map.get(typeof req === "string" ? req : req.url);
+        if (!hit) return undefined;
+        return typeof hit.clone === "function" ? hit.clone() : hit;
+      },
+    };
+  }
+
   const cachesStub = {
-    open: async () => shellCache,
-    keys: async () => [...store.keys(), ...foreign.keys()],
-    // Order matters: the foreign cache is consulted first, so a naive caches.match implementation in
-    // sw.js would pick up the poisoned foreign copy instead of the clean shell one.
+    open: async (name) => {
+      calls.openedCaches.push(name);
+      return makeCacheObj(name);
+    },
+    keys: async () => [...stores.keys()],
+    delete: async (name) => {
+      calls.deletedCaches.push(name);
+      return stores.delete(name);
+    },
+    // Order matters: the foreign cache is consulted first, so a naive global caches.match in sw.js
+    // would pick up the poisoned foreign copy instead of the clean runtime/shell copy.
     match: async (req) => {
       const key = typeof req === "string" ? req : req.url;
-      const hit = foreign.get(key) ?? store.get(key);
-      return hit ? hit.clone() : undefined;
+      const hit = foreign.get(key) ?? store.get(key) ?? shellStore.get(key);
+      if (!hit) return undefined;
+      return typeof hit.clone === "function" ? hit.clone() : hit;
     },
   };
   const selfStub = {
     addEventListener: (type, fn) => listeners.set(type, fn),
     skipWaiting: () => {},
     clients: { claim: () => Promise.resolve() },
+    registration: {
+      navigationPreload: {
+        enable: async () => {
+          calls.navigationPreloadEnabled = true;
+        },
+      },
+    },
     location: { origin: "https://webai.show" },
   };
   const fetchStub = async (input) => {
@@ -94,12 +146,35 @@ async function loadWorker({ stored = new Map(), foreign = new Map(), network }) 
 
   const onFetch = listeners.get("fetch");
   assert.ok(onFetch, "sw.js registered no fetch listener");
-  const request = async (url) => {
+  const dispatch = async (url, { preloadResponse } = {}) => {
+    let responded = false;
     let captured;
-    onFetch({ request: new Request(url), respondWith: (p) => { captured = p; } });
-    return await captured;
+    const pending = [];
+    onFetch({
+      request: new Request(url),
+      preloadResponse,
+      respondWith: (p) => {
+        responded = true;
+        captured = p;
+      },
+      waitUntil: (p) => {
+        calls.waitUntilCount++;
+        pending.push(Promise.resolve(p));
+      },
+    });
+    const response = responded ? await captured : undefined;
+    await Promise.all(pending);
+    return { responded, response };
   };
-  return { request, store, calls };
+  const request = async (url, opts) => (await dispatch(url, opts)).response;
+  const activate = async () => {
+    const onActivate = listeners.get("activate");
+    assert.ok(onActivate, "sw.js registered no activate listener");
+    const pending = [];
+    onActivate({ waitUntil: (p) => pending.push(Promise.resolve(p)) });
+    await Promise.all(pending);
+  };
+  return { request, dispatch, activate, store, shellStore, stores, shellCacheName, runtimeCacheName, calls };
 }
 
 test("clean cached hit is served and the network is not touched", async () => {
@@ -171,15 +246,118 @@ test("offline with a poisoned cached copy fails closed instead of serving it", a
   assert.equal(store.has(ALLOWED), false, "the poisoned entry must be evicted even when offline");
 });
 
-test("model host behaviour is unchanged: cache-first, never stored by the worker", async () => {
-  const { request, store, calls } = await loadWorker({
-    stored: new Map([[MODEL, new Response("model-bytes")]]),
+test("model host requests are not intercepted by the service worker and never stored", async () => {
+  const { dispatch, store, shellStore, calls } = await loadWorker({
+    stored: new Map(),
+    shellStored: new Map(),
     network: () => Promise.resolve(new Response("network-model")),
   });
-  const res = await request(MODEL);
-  assert.equal(await res.text(), "model-bytes", "model blobs stay cache-first across all caches");
-  assert.equal(calls.fetch, 0);
-  assert.equal(await store.get(MODEL).text(), "model-bytes", "the worker must not re-store model blobs");
+  for (const url of [
+    MODEL,
+    "https://cdn-lfs.huggingface.co/repos/a/b",
+    "https://cas-bridge.xethub.hf.co/xet-bridge/abc",
+    "https://us.aws.cdn.hf.co/xet-bridge-us/abc",
+  ]) {
+    const result = await dispatch(url);
+    assert.equal(result.responded, false, `sw.js must not intercept model host ${url}`);
+    assert.equal(result.response, undefined);
+  }
+  assert.equal(calls.fetch, 0, "unintercepted model hosts must bypass SW fetch()");
+  assert.equal(store.size, 0, "model blobs must never be stored in RUNTIME_CACHE");
+  assert.equal(shellStore.size, 0, "model blobs must never be stored in SHELL_CACHE");
+});
+
+test("activate enables navigation preload and purges only outdated shell caches", async () => {
+  const { activate, stores, shellCacheName, runtimeCacheName, calls } = await loadWorker({
+    stored: new Map([[ALLOWED, jsResponse(CLEAN)]]),
+    shellStored: new Map([["https://webai.show/", new Response("<html>fresh</html>")]]),
+    extraCaches: {
+      "webai-shell-2025-01-01-old": new Map([["https://webai.show/", new Response("<html>old</html>")]]),
+      "transformers-cache": new Map([[MODEL, new Response("weights")]]),
+    },
+  });
+  await activate();
+  assert.equal(calls.navigationPreloadEnabled, true, "activate must enable navigationPreload");
+  assert.deepEqual(calls.deletedCaches, ["webai-shell-2025-01-01-old"]);
+  assert.equal(stores.has(shellCacheName), true, "current SHELL_CACHE must survive activate");
+  assert.equal(stores.has(runtimeCacheName), true, "webai-runtime-v1 must survive deploys");
+  assert.equal(stores.has("transformers-cache"), true, "transformers-cache must never be deleted");
+});
+
+test("same-origin app shell is network-first online with shell-scoped offline fallback", async () => {
+  const pageUrl = "https://webai.show/models/demo/";
+  const { request, shellStore, calls } = await loadWorker({
+    shellStored: new Map([[pageUrl, new Response("<html>stale</html>", { status: 200 })]]),
+    foreign: new Map([[pageUrl, new Response("<html>foreign-poison</html>", { status: 200 })]]),
+    network: () => Promise.resolve(new Response("<html>fresh</html>", { status: 200 })),
+  });
+  const onlineRes = await request(pageUrl);
+  assert.equal(await onlineRes.text(), "<html>fresh</html>", "online shell must prefer network");
+  assert.equal(calls.fetch, 1);
+  assert.equal(calls.waitUntilCount, 1, "shell cache write must be guarded with e.waitUntil");
+  assert.equal(await shellStore.get(pageUrl).text(), "<html>fresh</html>");
+
+  // Navigation preload response is used when present instead of issuing a second fetch.
+  const preloadedRes = await request(pageUrl, {
+    preloadResponse: Promise.resolve(new Response("<html>preloaded</html>", { status: 200 })),
+  });
+  assert.equal(await preloadedRes.text(), "<html>preloaded</html>");
+  assert.equal(calls.fetch, 1, "preloadResponse must avoid a duplicate fetch()");
+
+  // Offline falls back to SHELL_CACHE (and never to foreign caches).
+  const offline = await loadWorker({
+    shellStored: new Map([[pageUrl, new Response("<html>cached-shell</html>", { status: 200 })]]),
+    foreign: new Map([[pageUrl, new Response("<html>foreign</html>", { status: 200 })]]),
+    network: () => Promise.reject(new Error("offline")),
+  });
+  const offlineRes = await offline.request(pageUrl);
+  assert.equal(await offlineRes.text(), "<html>cached-shell</html>");
+});
+
+test("verifiedLibraryResponse avoids .clone() on both cache hits and network hits", async () => {
+  const cleanBytes = encoder.encode(CLEAN);
+  let clones = 0;
+  const noCloneResponse = () => ({
+    type: "cors",
+    status: 200,
+    statusText: "OK",
+    ok: true,
+    headers: new Headers({ "content-type": "text/javascript" }),
+    clone() {
+      clones++;
+      throw new Error("verifiedLibraryResponse must not call .clone()");
+    },
+    async arrayBuffer() {
+      return cleanBytes.buffer.slice(cleanBytes.byteOffset, cleanBytes.byteOffset + cleanBytes.byteLength);
+    },
+  });
+
+  // Network hit: verify single arrayBuffer() read without .clone().
+  const net = await loadWorker({
+    stored: new Map(),
+    network: () => Promise.resolve(noCloneResponse()),
+  });
+  const r1 = await net.request(ALLOWED);
+  assert.equal(await r1.text(), CLEAN);
+  assert.equal(clones, 0, "network path must not call .clone()");
+  assert.equal(net.calls.waitUntilCount, 1, "runtime cache write must use e.waitUntil");
+  assert.ok(net.calls.openedCaches.includes("webai-runtime-v1"), "must use RUNTIME_CACHE");
+
+  // Cache hit: verify single arrayBuffer() read without .clone().
+  const hit = await loadWorker({
+    stored: new Map([[ALLOWED, {
+      ...noCloneResponse(),
+      // Only the test harness's mock cache.match calls clone() when handing out a response;
+      // simulate a fresh Response returned by CacheStorage whose .clone() throws if sw.js calls it.
+      clone() {
+        return noCloneResponse();
+      },
+    }]]),
+    network: () => Promise.reject(new Error("should not hit network")),
+  });
+  const r2 = await hit.request(ALLOWED);
+  assert.equal(await r2.text(), CLEAN);
+  assert.equal(clones, 0, "cache hit path must not call .clone()");
 });
 
 // The cache-scoping fix, made discriminating: a poisoned copy in a cache this worker does not own must

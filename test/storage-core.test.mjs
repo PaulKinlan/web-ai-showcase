@@ -4,6 +4,7 @@ import {
   buildStorageInventory,
   formatBytes,
   inferHuggingFaceModelId,
+  inferModelId,
   matchesModelId,
 } from "../storage/storage-core.mjs";
 
@@ -57,4 +58,44 @@ test("groups validated, unverified, and resumable storage without double countin
   assert.equal(inventory.partials.length, 1);
   assert.equal(inventory.totalKnownBytes, 165);
   assert.deepEqual(inventory.claimedUrls.sort(), [known, unknown].sort());
+});
+
+test("filters webai-runtime-* and webai-shell-* out of model inventory and recognizes MediaPipe + Xet CDN URLs", () => {
+  const mpUrl =
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+  const xetUrl = "https://cas-bridge.xethub-eu.hf.co/xet-bridge-eu/abc123";
+  const runtimeUrl =
+    "https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm";
+
+  assert.equal(inferModelId(mpUrl), "mediapipe-models/face_landmarker/face_landmarker");
+  assert.equal(inferModelId(xetUrl), "huggingface-xet");
+  assert.equal(inferModelId(runtimeUrl), null);
+
+  const inventory = buildStorageInventory({
+    records: [],
+    cacheEntries: [
+      { cacheName: "webai-shell-2026-11-27-netfirst", url: "https://webai.show/index.html", bytes: 5000 },
+      { cacheName: "webai-runtime-v1", url: runtimeUrl, bytes: 21_000_000 },
+      { cacheName: "mediapipe-cache", url: mpUrl, bytes: 3_750_000 },
+      { cacheName: "transformers-cache", url: xetUrl, bytes: 1_200_000 },
+    ],
+    partials: [],
+    models: [{
+      modelUrl: mpUrl,
+      title: "MediaPipe Face Landmarker",
+      slug: "face-landmarker",
+      sizeMB: 4,
+    }],
+  });
+
+  assert.equal(inventory.downloaded.length, 2);
+  assert.equal(inventory.downloaded[0].title, "MediaPipe Face Landmarker");
+  assert.equal(inventory.downloaded[0].slug, "face-landmarker");
+  assert.equal(inventory.downloaded[0].knownBytes, 3_750_000);
+  assert.equal(inventory.downloaded[1].modelId, "huggingface-xet");
+  assert.equal(inventory.downloaded[1].knownBytes, 1_200_000);
+  assert.equal(inventory.runtimeEntries.length, 1);
+  assert.equal(inventory.runtimeKnownBytes, 21_000_000);
+  assert.equal(inventory.totalKnownBytes, 4_950_000);
+  assert.equal(inventory.claimedUrls.includes(runtimeUrl), false);
 });
