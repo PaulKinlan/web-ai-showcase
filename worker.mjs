@@ -16,6 +16,8 @@ export const PUBLIC_ROOT_FILES = new Set([
 
 export const PUBLIC_DIRECTORIES = new Set([
   "architecture",
+  "builtin-ai",
+  "compare",
   "explore",
   "image-credits",
   "image-provenance",
@@ -26,6 +28,7 @@ export const PUBLIC_DIRECTORIES = new Set([
   "reports",
   "search",
   "storage",
+  "workflows",
 ]);
 
 export const ISOLATION_HEADERS = Object.freeze({

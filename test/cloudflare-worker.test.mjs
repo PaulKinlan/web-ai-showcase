@@ -406,7 +406,7 @@ test("buildCloudflareSite stages public allowlisted files, excludes QA screensho
     assert.equal(stats.htmlCanonicalized, 4);
     assert.equal(stats.skippedDotfiles, 1);
     assert.equal(stats.skippedExcludedDirs, EXCLUDED_STAGE_DIRECTORIES.size);
-    assert.equal(stats.sitemapUrls, 4);
+    assert.equal(stats.sitemapUrls, 3);
 
     // Public files staged & rewritten
     const rootHtml = readFileSync(join(outDir, "index.html"), "utf8");
@@ -443,12 +443,12 @@ test("buildCloudflareSite stages public allowlisted files, excludes QA screensho
       blocked: 0,
     });
 
-    // sitemap.xml lists all staged HTML routes on canonical origin
+    // sitemap.xml lists public staged HTML routes (excluding reports/responsive/ & internal selftests)
     const sitemap = readFileSync(join(outDir, "sitemap.xml"), "utf8");
     assert.match(sitemap, /<loc>https:\/\/webai\.show\/<\/loc>/);
     assert.match(sitemap, /<loc>https:\/\/webai\.show\/models\/demo\/<\/loc>/);
     assert.match(sitemap, /<loc>https:\/\/webai\.show\/reports\/conformance\/<\/loc>/);
-    assert.match(sitemap, /<loc>https:\/\/webai\.show\/reports\/responsive\/<\/loc>/);
+    assert.doesNotMatch(sitemap, /<loc>https:\/\/webai\.show\/reports\/responsive\/<\/loc>/);
 
     // llms.txt summarizes site, endpoints, categories, and built models
     const llms = readFileSync(join(outDir, "llms.txt"), "utf8");

@@ -169,6 +169,9 @@ export function formatLlmsTxt(payload) {
     "## Key Endpoints",
     "",
     `- [Catalogue Home](${CANONICAL_ORIGIN}/): Grouped model browser, instant lexical search, and device-aware quick filters.`,
+    `- [Multi-Model Workflows Hub](${CANONICAL_ORIGIN}/workflows/): 258 chained multi-model demos grouped by developer and business workflow.`,
+    `- [Side-by-Side Model Arena](${CANONICAL_ORIGIN}/compare/): Live dual-worker in-browser model comparison on identical inputs.`,
+    `- [Chrome Built-in AI (0 MB)](${CANONICAL_ORIGIN}/builtin-ai/): Browser-native Prompt, Summarizer, Translator, LanguageDetector, Writer, and Rewriter APIs with cross-browser fallbacks.`,
     `- [Explore by Intent](${CANONICAL_ORIGIN}/explore/): Semantic and lexical search across the full catalogue.`,
     `- [Storage & Cache Manager](${CANONICAL_ORIGIN}/storage/): Inspect and manage locally cached models and browser storage quota.`,
     `- [Architecture](${CANONICAL_ORIGIN}/architecture/): How client-side inference, Web Workers, Cache Storage, and cross-origin isolation work.`,
@@ -239,7 +242,13 @@ function stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats, html
       if (canonical) {
         content = htmlWithCanonical(content, canonical);
         stats.htmlCanonicalized++;
-        htmlUrls.push(canonical.href);
+        // Exclude internal selftest/poc pages and raw responsive report index from public sitemap.xml
+        if (
+          !relPosixPath.includes("/__") &&
+          !relPosixPath.startsWith("reports/responsive/")
+        ) {
+          htmlUrls.push(canonical.href);
+        }
       }
     }
     const buf = Buffer.from(content, "utf8");

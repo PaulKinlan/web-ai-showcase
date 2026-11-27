@@ -237,7 +237,7 @@ function updateFilterButtons() {
 function updateFilterStatus(shownCount) {
   const status = $("filter-status");
   if (!status) return;
-  if (activeFilter === "all") {
+  if (activeFilter === "all" || (els.results && !els.results.hidden)) {
     status.textContent = "";
     return;
   }
