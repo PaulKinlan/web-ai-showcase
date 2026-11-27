@@ -1,0 +1,806 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chrome Built-in AI Hub — Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Probe and run Chrome's built-in on-device AI APIs (LanguageModel, Summarizer, Translator, LanguageDetector, Writer, Rewriter) with live diagnostics, streaming telemetry, and direct cross-browser WASM/WebGPU fallbacks."
+    />
+    <link rel="stylesheet" href="../public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⚡</text></svg>"
+    />
+    <style>
+      /* Page-local layout only — colors and typography strictly inherit public/styles.css tokens. */
+      .visually-hidden:where(:not(:focus-within, :active)) {
+        position: absolute !important;
+        clip-path: inset(50%) !important;
+        overflow: hidden !important;
+        width: 1px !important;
+        height: 1px !important;
+        margin: -1px !important;
+        padding: 0 !important;
+        border: 0 !important;
+        white-space: nowrap !important;
+      }
+      .skip-link:where(:focus, :active) {
+        position: fixed;
+        top: 0.5rem;
+        left: 0.5rem;
+        z-index: 20;
+        background: var(--bg-raised);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius);
+        padding: 0.5rem 0.85rem;
+      }
+
+      .crumbs {
+        margin: 0 0 0.6rem;
+      }
+      .hero-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 0.8rem 0 0;
+      }
+
+      /* Capability matrix */
+      .summary-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.85rem 1rem;
+        margin: 0.9rem 0;
+      }
+      .summary-bar p {
+        margin: 0;
+      }
+      .summary-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+      }
+      .summary-actions button {
+        min-block-size: 2.75rem;
+      }
+      .cap-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+        gap: 0.85rem;
+        list-style: none;
+        padding: 0;
+        margin: 1rem 0 0;
+      }
+      .cap-card {
+        width: 100%;
+        text-align: left;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        color: var(--color);
+        padding: 0.9rem 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+        min-block-size: 2.75rem;
+        transition: border-color 0.15s, transform 0.15s;
+      }
+      .cap-card:hover {
+        border-color: var(--accent);
+        transform: translateY(-1px);
+      }
+      .cap-card[aria-current="true"] {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      .cap-card-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+      .cap-card-title {
+        font-family: var(--font-display);
+        font-size: 1.02rem;
+      }
+      .cap-card-ctor {
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+      }
+      .cap-card-desc {
+        font-size: 0.85rem;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      /* Honest state pills — text stays var(--color) for WCAG AA (>=4.5:1) in light & dark;
+         semantic state is carried by border-color, status dot, and explicit text label. */
+      .state-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        font-family: var(--font-mono);
+        font-size: 0.72rem;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        color: var(--color);
+        white-space: nowrap;
+      }
+      .state-pill::before {
+        content: "";
+        width: 0.45rem;
+        height: 0.45rem;
+        border-radius: 999px;
+        background: var(--muted);
+        flex: 0 0 auto;
+      }
+      .state-pill[data-state="available"] {
+        border-color: var(--good);
+      }
+      .state-pill[data-state="available"]::before {
+        background: var(--good);
+      }
+      .state-pill[data-state="downloadable"],
+      .state-pill[data-state="downloading"] {
+        border-color: var(--warn);
+      }
+      .state-pill[data-state="downloadable"]::before,
+      .state-pill[data-state="downloading"]::before {
+        background: var(--warn);
+      }
+      .state-pill[data-state="unavailable"],
+      .state-pill[data-state="missing"],
+      .state-pill[data-state="error"] {
+        border-color: var(--bad);
+      }
+      .state-pill[data-state="unavailable"]::before,
+      .state-pill[data-state="missing"]::before,
+      .state-pill[data-state="error"]::before {
+        background: var(--bad);
+      }
+
+      /* Accessible tab bar */
+      .tablist {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 1rem 0 0.85rem;
+      }
+      .tab-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        min-block-size: 2.75rem;
+        padding: 0.45rem 0.85rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-size: 0.88rem;
+      }
+      .tab-btn:hover {
+        border-color: var(--accent);
+      }
+      .tab-btn[aria-selected="true"] {
+        background: var(--accent);
+        color: var(--accent-ink);
+        border-color: var(--border-strong);
+      }
+      .tab-dot {
+        width: 0.45rem;
+        height: 0.45rem;
+        border-radius: 999px;
+        background: var(--muted);
+      }
+      .tab-btn[data-state="available"] .tab-dot {
+        background: var(--good);
+      }
+      .tab-btn[data-state="downloadable"] .tab-dot,
+      .tab-btn[data-state="downloading"] .tab-dot {
+        background: var(--warn);
+      }
+      .tab-btn[data-state="unavailable"] .tab-dot,
+      .tab-btn[data-state="missing"] .tab-dot,
+      .tab-btn[data-state="error"] .tab-dot {
+        background: var(--bad);
+      }
+      .tab-btn[aria-selected="true"] .tab-dot {
+        background: var(--accent-ink);
+      }
+
+      /* Playground surface */
+      .playground-shell {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 1.15rem;
+      }
+      .api-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.75rem;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 0.85rem;
+        margin-bottom: 1rem;
+      }
+      .api-head h3 {
+        margin: 0 0 0.25rem;
+        font-size: 1.25rem;
+      }
+      .api-head p {
+        margin: 0;
+        font-size: 0.92rem;
+        color: var(--muted);
+      }
+
+      /* Callouts */
+      .callout {
+        border: 1px solid var(--border);
+        border-inline-start: 4px solid var(--accent);
+        border-radius: 8px;
+        background: var(--bg-secondary);
+        padding: 0.9rem 1rem;
+        margin: 0.9rem 0;
+      }
+      .callout.warn {
+        border-inline-start-color: var(--warn);
+      }
+      .callout.bad {
+        border-inline-start-color: var(--bad);
+      }
+      .callout.good {
+        border-inline-start-color: var(--good);
+      }
+      .callout-title {
+        margin: 0 0 0.35rem;
+        font-weight: 600;
+        font-size: 0.95rem;
+      }
+      .callout p,
+      .callout ul {
+        margin: 0.35rem 0;
+        font-size: 0.88rem;
+      }
+      .callout ul {
+        padding-inline-start: 1.2rem;
+      }
+
+      /* Form controls */
+      .control-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+        gap: 0.75rem;
+        margin: 0.85rem 0;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+        min-inline-size: 0;
+      }
+      .field label {
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .field input,
+      .field select,
+      .field textarea {
+        width: 100%;
+        min-block-size: 2.75rem;
+      }
+      .field textarea {
+        min-block-size: 6.5rem;
+        resize: vertical;
+        line-height: 1.5;
+      }
+      .sample-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+        margin: 0.6rem 0;
+      }
+      .sample-label {
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        color: var(--muted);
+      }
+      .chip-btn {
+        min-block-size: 2.75rem;
+        padding: 0.35rem 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--bg-secondary);
+        color: var(--color);
+        font-size: 0.82rem;
+      }
+      .chip-btn:hover {
+        border-color: var(--accent);
+      }
+      .action-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+        align-items: center;
+        margin: 0.9rem 0;
+      }
+      .action-row button {
+        min-block-size: 2.75rem;
+      }
+      .progress-box {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg-secondary);
+        padding: 0.7rem 0.85rem;
+        margin: 0.75rem 0;
+      }
+      .progress-box p {
+        margin: 0 0 0.35rem;
+      }
+
+      /* Live output box */
+      .output-panel {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-secondary);
+        padding: 0.95rem 1rem;
+        margin: 0.9rem 0;
+      }
+      .output-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.5rem;
+      }
+      .output-title {
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .telemetry-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 0.8rem;
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+      }
+      .output-body {
+        margin: 0;
+        min-block-size: 3.5rem;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font-family: var(--font-body);
+        font-size: 0.96rem;
+        line-height: 1.65;
+        background: var(--bg-raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 0.8rem 0.9rem;
+      }
+      .output-body[data-empty="true"] {
+        color: var(--muted);
+        font-style: italic;
+      }
+
+      /* Language detection probability bars */
+      .detect-list {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.55rem;
+      }
+      .detect-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.25rem 0.75rem;
+        align-items: center;
+      }
+      .detect-bar-track {
+        grid-column: 1 / -1;
+        height: 0.5rem;
+        border-radius: 999px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border);
+        overflow: hidden;
+      }
+      .detect-bar-fill {
+        height: 100%;
+        background: var(--accent);
+        border-radius: 999px;
+      }
+
+      /* Fallback model grid */
+      .fallback-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+        gap: 0.75rem;
+        list-style: none;
+        padding: 0;
+        margin: 0.75rem 0 0;
+      }
+      .fallback-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.8rem 0.9rem;
+        text-decoration: none;
+        color: var(--color);
+        min-block-size: 2.75rem;
+        transition: border-color 0.15s, transform 0.15s;
+      }
+      .fallback-card:hover {
+        border-color: var(--accent);
+        transform: translateY(-1px);
+      }
+      .fallback-name {
+        font-family: var(--font-display);
+        font-size: 0.96rem;
+        color: var(--accent);
+      }
+      .fallback-why {
+        font-size: 0.82rem;
+        color: var(--muted);
+        line-height: 1.45;
+      }
+
+      /* Diagnostics ("See inside") */
+      .diag-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+        gap: 0.9rem;
+        margin: 0.9rem 0;
+      }
+      .diag-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.9rem 1rem;
+      }
+      .diag-card h3 {
+        margin: 0 0 0.5rem;
+        font-size: 1rem;
+      }
+      .kv-list {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 0.3rem 0.9rem;
+        margin: 0;
+        font-size: 0.85rem;
+      }
+      .kv-list dt {
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+      }
+      .kv-list dd {
+        margin: 0;
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+      }
+      .sparkline {
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 3.5rem;
+        padding: 0.35rem;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg-secondary);
+        margin-top: 0.5rem;
+        overflow: hidden;
+      }
+      .spark-bar {
+        flex: 1 1 4px;
+        min-width: 2px;
+        max-width: 14px;
+        background: var(--accent);
+        border-radius: 2px 2px 0 0;
+      }
+      .event-log {
+        list-style: none;
+        padding: 0;
+        margin: 0.5rem 0 0;
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        max-block-size: 10rem;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+      }
+
+      /* Responsive tables */
+      .table-wrap {
+        max-inline-size: 100%;
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        margin: 0.9rem 0;
+      }
+      .data-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.86rem;
+      }
+      .data-table caption {
+        text-align: left;
+        padding: 0.7rem 0.9rem 0.35rem;
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .data-table th,
+      .data-table td {
+        padding: 0.65rem 0.85rem;
+        border-top: 1px solid var(--border);
+        text-align: left;
+        vertical-align: top;
+      }
+      .data-table thead th {
+        background: var(--bg-secondary);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .data-table tbody th {
+        font-weight: 600;
+        width: 24%;
+      }
+
+      /* Code snippets */
+      .snippet-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.85rem 1rem;
+        margin: 0.85rem 0;
+      }
+      .snippet-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-bottom: 0.55rem;
+      }
+      .snippet-head h3 {
+        margin: 0;
+        font-size: 0.98rem;
+      }
+      .copy-btn {
+        min-block-size: 2.75rem;
+        padding: 0.35rem 0.8rem;
+        font-size: 0.82rem;
+      }
+      .snippet-card pre {
+        margin: 0;
+      }
+
+      .swap-wrap {
+        display: flex;
+        align-items: flex-end;
+      }
+      .swap-wrap button {
+        width: 100%;
+        min-block-size: 2.75rem;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .cap-card,
+        .fallback-card {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a href="#content" class="skip-link visually-hidden">Skip to content</a>
+
+    <header>
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="../">← Web AI Showcase</a> / <span>Chrome Built-in AI</span>
+      </nav>
+      <p class="eyebrow">browser-native on-device ai · 0 mb app download</p>
+      <h1>Chrome Built-in AI Hub</h1>
+      <p class="lede">
+        Test Chrome's browser-managed on-device AI APIs — <code>LanguageModel</code>,
+        <code>Summarizer</code>, <code>Translator</code>, <code>LanguageDetector</code>,
+        <code>Writer</code>, and <code>Rewriter</code> — with live capability probing, real
+        streaming telemetry, and honest links to cross-browser WASM/WebGPU models whenever an API
+        isn't available on your device.
+      </p>
+      <div class="hero-meta">
+        <span class="tag tag-run">0 MB site weight download</span>
+        <span class="tag">Standard global constructors</span>
+        <span class="tag">100% honest probing · zero fake outputs</span>
+      </div>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section>
+        <h2 id="cap-heading">Live capability probe</h2>
+        <p class="muted">
+          This page calls each API's real <code>availability()</code> method on load. Probing never
+          downloads model weights; downloads only start when you explicitly click a run button.
+        </p>
+
+        <div class="summary-bar">
+          <p id="probe-summary" class="status" role="status" aria-live="polite">
+            Probing Chrome Built-in AI globals…
+          </p>
+          <div class="summary-actions">
+            <button id="reprobe-btn" type="button" class="secondary">Re-probe capabilities</button>
+          </div>
+        </div>
+
+        <ul id="cap-matrix" class="cap-grid" role="list"></ul>
+      </section>
+
+      <section>
+        <h2 id="playground-heading">Interactive API playground</h2>
+        <p class="muted">
+          Choose any of the six Chrome Built-in AI APIs. When available or downloadable, you can
+          create a real session, stream chunks, monitor downloads, abort mid-generation, or destroy
+          the session. When unavailable, you get exact Chrome setup steps and cross-browser
+          equivalents already running on this site.
+        </p>
+
+        <div id="api-tablist" class="tablist" role="tablist" aria-label="Chrome Built-in AI APIs"></div>
+
+        <div
+          id="api-tabpanel"
+          class="playground-shell"
+          role="tabpanel"
+          tabindex="0"
+          aria-labelledby="tab-prompt"
+        >
+          <p class="status">Initialising playground…</p>
+        </div>
+      </section>
+
+      <section>
+        <h2 id="diag-heading">See inside — live diagnostics</h2>
+        <p class="muted">
+          Raw browser probe values, model parameter limits, active session quota, download monitor
+          events, and per-chunk streaming timings from your current device.
+        </p>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <caption>Raw availability() results per API</caption>
+            <thead>
+              <tr>
+                <th scope="col">API</th>
+                <th scope="col">Global</th>
+                <th scope="col">Raw availability()</th>
+                <th scope="col">Normalized</th>
+                <th scope="col">Legacy window.ai</th>
+                <th scope="col">Probe ms</th>
+              </tr>
+            </thead>
+            <tbody id="diag-availability-body">
+              <tr>
+                <td colspan="6" class="muted">Probing…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="diag-grid">
+          <div class="diag-card">
+            <h3>LanguageModel.params() &amp; session quota</h3>
+            <dl id="diag-params" class="kv-list">
+              <dt>Status</dt>
+              <dd>Waiting for probe…</dd>
+            </dl>
+          </div>
+
+          <div class="diag-card">
+            <h3>Streaming chunk timing</h3>
+            <dl id="diag-timing" class="kv-list">
+              <dt>Status</dt>
+              <dd>No live run yet.</dd>
+            </dl>
+            <div
+              id="diag-sparkline"
+              class="sparkline"
+              role="img"
+              aria-label="Streaming chunk timing chart — no chunks recorded yet"
+            ></div>
+          </div>
+
+          <div class="diag-card">
+            <h3>Download monitor events</h3>
+            <p id="diag-download-summary" class="status muted">
+              No monitor downloadprogress events recorded in this session.
+            </p>
+            <ul id="diag-download-log" class="event-log" aria-label="Download progress events"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 id="compare-heading">
+          Chrome Built-in AI (0 MB app download) vs ONNX / Transformers.js / WebLLM
+        </h2>
+        <p class="muted">
+          Both run 100% locally on the visitor's machine — the architectural difference is who
+          delivers, caches, and controls the weights.
+        </p>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <caption>Architectural trade-offs between browser-built-in and app-cached Web AI</caption>
+            <thead>
+              <tr>
+                <th scope="col">Dimension</th>
+                <th scope="col">Chrome Built-in AI (0 MB app download)</th>
+                <th scope="col">ONNX / Transformers.js / WebLLM (bundled or cached weights)</th>
+              </tr>
+            </thead>
+            <tbody id="comparison-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
+        <h2 id="snippets-heading">Minimal copyable code snippets</h2>
+        <p class="muted">
+          Every snippet uses the current standard global constructors (<code>LanguageModel</code>,
+          <code>Summarizer</code>, <code>Translator</code>, <code>LanguageDetector</code>,
+          <code>Writer</code>, <code>Rewriter</code>) with honest <code>availability()</code> checks
+          and cleanup via <code>destroy()</code>.
+        </p>
+        <p id="copy-announce" class="visually-hidden" role="status" aria-live="polite"></p>
+        <div id="snippets-mount"></div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      <a href="../">Back to all models</a>.
+      <a href="../explore/">Explore by intent</a>.
+      <a href="../architecture/">Behind the scenes: the architecture</a>.
+      <a href="../storage/">Manage downloaded models</a>.
+      <a href="../image-credits/">Image credits &amp; provenance</a>.
+      Source on
+      <a href="https://github.com/PaulKinlan/web-ai-showcase" target="_blank" rel="noopener"
+        >GitHub</a
+      >.
+    </footer>
+
+    <script type="module" src="builtin-ai.js"></script>
+  </body>
+</html>
