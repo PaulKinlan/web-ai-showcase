@@ -16,12 +16,19 @@ import worker, {
   htmlWithCanonical,
   ISOLATION_HEADERS,
   LEGACY_DEPLOY_HOSTS,
+  PUBLIC_ROOT_FILES,
+  publicPath,
   rewriteApplicationUrls,
   SITE_PREFIX,
+  STATIC_ASSET_CACHE_CONTROL,
+  STATIC_CACHE_PATHS,
 } from "../worker.mjs";
 import {
   buildCloudflareSite,
+  buildModelsBuiltPayload,
   canonicalPathnameForFile,
+  EXCLUDED_STAGE_DIRECTORIES,
+  SLIM_BUILT_FIELDS,
 } from "../scripts/build-cloudflare.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -286,7 +293,33 @@ test("canonicalPathnameForFile maps index.html and named files cleanly", () => {
   assert.equal(canonicalPathnameForFile("search/__poc__/bench.html"), "/search/__poc__/bench.html");
 });
 
-test("buildCloudflareSite stages only public allowlisted files, rewrites URLs, adds canonicals and _headers", () => {
+test("PUBLIC_ROOT_FILES and formatHeadersFile support discovery artifacts and tiered caching without weakening isolation", () => {
+  for (const file of ["models-built.json", "sitemap.xml", "llms.txt"]) {
+    assert.equal(PUBLIC_ROOT_FILES.has(file), true, `${file} must be in PUBLIC_ROOT_FILES`);
+    assert.equal(publicPath(`/${file}`), true, `/${file} must be public`);
+  }
+
+  const headers = formatHeadersFile();
+  const blocks = headers.trim().split(/\n\n+/);
+  assert.equal(blocks[0].split("\n")[0], "/*");
+  for (const [name, value] of Object.entries(ISOLATION_HEADERS)) {
+    assert.match(blocks[0], new RegExp(`^  ${name}: ${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+  }
+  assert.match(blocks[0], new RegExp(`^  Cache-Control: ${CACHE_CONTROL}$`, "m"));
+
+  for (const pattern of ["/media/*", "/search/index/vectors.i8.bin", "/*.png", "/*.wav"]) {
+    assert.ok(STATIC_CACHE_PATHS.includes(pattern), `expected ${pattern} in STATIC_CACHE_PATHS`);
+    const block = blocks.find((b) => b.startsWith(`${pattern}\n`));
+    assert.ok(block, `missing _headers block for ${pattern}`);
+    assert.match(block, /^  ! Cache-Control$/m);
+    assert.match(block, new RegExp(`^  Cache-Control: ${STATIC_ASSET_CACHE_CONTROL}$`, "m"));
+    for (const name of Object.keys(ISOLATION_HEADERS)) {
+      assert.doesNotMatch(block, new RegExp(`!\\s*${name}`), `${pattern} must never detach ${name}`);
+    }
+  }
+});
+
+test("buildCloudflareSite stages public allowlisted files, excludes QA screenshot dirs, emits models-built.json, sitemap.xml, llms.txt, and _headers", () => {
   const fixture = mkdtempSync(join(tmpdir(), "cf-build-fixture-"));
   const outDir = join(fixture, "dist");
   try {
@@ -296,6 +329,49 @@ test("buildCloudflareSite stages only public allowlisted files, rewrites URLs, a
       '<!doctype html><html><head><title>Home</title></head><body><a href="/web-ai-showcase/models/demo/">Demo</a></body></html>',
     );
     writeFileSync(join(fixture, "favicon.ico"), Buffer.from([0, 1, 2, 3]));
+    writeFileSync(
+      join(fixture, "models.json"),
+      JSON.stringify({
+        models: [
+          {
+            slug: "demo",
+            name: "Demo Model",
+            task: "text-generation",
+            modality: "text",
+            backend: "webgpu",
+            runtime: "transformers.js",
+            sizeMB: 32,
+            hfId: "org/demo",
+            blurb: "Fast local demo.",
+            unlocks: "Local chat",
+            status: "built",
+            cachedHint: "org/demo-hint",
+            extraInternalField: "should-be-stripped",
+            support: { note: "also stripped" },
+          },
+          {
+            slug: "pending-one",
+            name: "Pending Model",
+            task: "translation",
+            modality: "text",
+            backend: "wasm",
+            sizeMB: 80,
+            hfId: "org/pending",
+            status: "pending",
+          },
+          {
+            slug: "blocked-one",
+            name: "Blocked Model",
+            task: "translation",
+            modality: "text",
+            backend: "wasm",
+            hfId: "org/blocked",
+            status: "blocked",
+            blockedReason: "No ONNX",
+          },
+        ],
+      }),
+    );
     // Public directories + nested assets + dotfile
     mkdirSync(join(fixture, "models/demo"), { recursive: true });
     writeFileSync(
@@ -307,6 +383,18 @@ test("buildCloudflareSite stages only public allowlisted files, rewrites URLs, a
     writeFileSync(join(fixture, "lib/a.js"), 'import "/web-ai-showcase/lib/b.js";\n');
     mkdirSync(join(fixture, "media"), { recursive: true });
     writeFileSync(join(fixture, "media/sample.bin"), Buffer.from([9, 8, 7, 6]));
+    // Public reports vs excluded internal QA screenshot dirs
+    mkdirSync(join(fixture, "reports/conformance"), { recursive: true });
+    writeFileSync(join(fixture, "reports/conformance/index.html"), "<!doctype html><html><head><title>Conf</title></head><body></body></html>");
+    writeFileSync(join(fixture, "reports/conformance/results.json"), '{"ok":true}');
+    writeFileSync(join(fixture, "reports/summary.json"), '{"ok":true}');
+    writeFileSync(join(fixture, "reports/notes.md"), "# Notes\n");
+    mkdirSync(join(fixture, "reports/responsive"), { recursive: true });
+    writeFileSync(join(fixture, "reports/responsive/index.html"), "<!doctype html><html><head><title>Resp</title></head><body></body></html>");
+    for (const excludedDir of EXCLUDED_STAGE_DIRECTORIES) {
+      mkdirSync(join(fixture, excludedDir), { recursive: true });
+      writeFileSync(join(fixture, excludedDir, "qa.png"), Buffer.from([137, 80, 78, 71]));
+    }
     // Private repo internals (must NEVER be staged)
     writeFileSync(join(fixture, "CLAUDE.md"), "secret instructions");
     writeFileSync(join(fixture, "worker.mjs"), "export default {};");
@@ -315,9 +403,10 @@ test("buildCloudflareSite stages only public allowlisted files, rewrites URLs, a
     writeFileSync(join(fixture, "scripts/internal.mjs"), "console.log(1);");
 
     const stats = buildCloudflareSite({ rootDir: fixture, outDir });
-    assert.equal(stats.files, 5);
-    assert.equal(stats.htmlCanonicalized, 2);
+    assert.equal(stats.htmlCanonicalized, 4);
     assert.equal(stats.skippedDotfiles, 1);
+    assert.equal(stats.skippedExcludedDirs, EXCLUDED_STAGE_DIRECTORIES.size);
+    assert.equal(stats.sitemapUrls, 4);
 
     // Public files staged & rewritten
     const rootHtml = readFileSync(join(outDir, "index.html"), "utf8");
@@ -336,7 +425,58 @@ test("buildCloudflareSite stages only public allowlisted files, rewrites URLs, a
     assert.deepEqual(readFileSync(join(outDir, "media/sample.bin")), Buffer.from([9, 8, 7, 6]));
     assert.deepEqual(readFileSync(join(outDir, "favicon.ico")), Buffer.from([0, 1, 2, 3]));
 
-    // _headers generated from ISOLATION_HEADERS
+    // Slim models-built.json generated with exact counts and slim fields only
+    const builtJson = JSON.parse(readFileSync(join(outDir, "models-built.json"), "utf8"));
+    assert.deepEqual(builtJson.counts, { total: 3, built: 1, pending: 1, blocked: 1 });
+    assert.equal(builtJson.built.length, 1);
+    assert.equal(builtJson.built[0].slug, "demo");
+    assert.equal(builtJson.built[0].cachedHint, "org/demo-hint");
+    for (const key of Object.keys(builtJson.built[0])) {
+      assert.ok(SLIM_BUILT_FIELDS.includes(key), `unexpected non-slim field: ${key}`);
+    }
+    assert.equal("extraInternalField" in builtJson.built[0], false);
+    assert.equal("support" in builtJson.built[0], false);
+    assert.deepEqual(buildModelsBuiltPayload({ models: [] }).counts, {
+      total: 0,
+      built: 0,
+      pending: 0,
+      blocked: 0,
+    });
+
+    // sitemap.xml lists all staged HTML routes on canonical origin
+    const sitemap = readFileSync(join(outDir, "sitemap.xml"), "utf8");
+    assert.match(sitemap, /<loc>https:\/\/webai\.show\/<\/loc>/);
+    assert.match(sitemap, /<loc>https:\/\/webai\.show\/models\/demo\/<\/loc>/);
+    assert.match(sitemap, /<loc>https:\/\/webai\.show\/reports\/conformance\/<\/loc>/);
+    assert.match(sitemap, /<loc>https:\/\/webai\.show\/reports\/responsive\/<\/loc>/);
+
+    // llms.txt summarizes site, endpoints, categories, and built models
+    const llms = readFileSync(join(outDir, "llms.txt"), "utf8");
+    assert.match(llms, /^# Web AI Showcase/m);
+    assert.match(llms, /https:\/\/webai\.show\/models-built\.json/);
+    assert.match(llms, /\[Demo Model\]\(https:\/\/webai\.show\/models\/demo\/\)/);
+
+    // Public reports staged, raw QA screenshot dirs excluded
+    for (
+      const kept of [
+        "reports/conformance/index.html",
+        "reports/conformance/results.json",
+        "reports/responsive/index.html",
+        "reports/summary.json",
+        "reports/notes.md",
+      ]
+    ) {
+      assert.equal(existsSync(join(outDir, kept)), true, `${kept} must be staged`);
+    }
+    for (const excludedDir of EXCLUDED_STAGE_DIRECTORIES) {
+      assert.equal(
+        existsSync(join(outDir, excludedDir)),
+        false,
+        `${excludedDir} must be excluded from dist/`,
+      );
+    }
+
+    // _headers generated from ISOLATION_HEADERS + tiered caching
     assert.equal(readFileSync(join(outDir, "_headers"), "utf8"), formatHeadersFile());
 
     // Private files + dotfiles excluded

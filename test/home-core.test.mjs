@@ -15,10 +15,16 @@ import {
   CURATED,
   curatedFor,
   esc,
+  filterBuiltModels,
   homepageSearchPayload,
+  INSTANT_MAX_MB,
   INTENT_CHIPS,
+  matchCachedSlugs,
   MODALITY_ORDER,
+  normalizeFilter,
   orderedSections,
+  QUICK_FILTERS,
+  quickFilterLabel,
   readQuery,
   sectionId,
   writeQuery,
@@ -186,4 +192,63 @@ test("index corpus supports representative intent queries (built demos present +
       `no built demo supports intent ${JSON.stringify(c.terms)} (task ${c.task || c.taskLike})`,
     );
   }
+});
+
+test("quick filters normalize, label, round-trip in query URLs, and filter built models accurately", () => {
+  assert.deepEqual(
+    QUICK_FILTERS.map((f) => f.id),
+    ["all", "instant", "webgpu", "wasm", "cached"],
+  );
+  assert.equal(normalizeFilter("WebGPU"), "webgpu");
+  assert.equal(normalizeFilter("unknown-filter"), "all");
+  assert.equal(normalizeFilter(""), "all");
+
+  assert.equal(quickFilterLabel("cached", { cachedCount: 0 }), "Cached on device");
+  assert.equal(quickFilterLabel("cached", { cachedCount: 4 }), "Cached on device (4)");
+  assert.equal(quickFilterLabel("instant"), "Instant (≤ 50 MB)");
+
+  // URL round-trip for filter + q
+  assert.equal(writeQuery({ q: "", filter: "all" }), "");
+  assert.equal(writeQuery({ q: "", filter: "instant" }), "?filter=instant");
+  assert.equal(writeQuery({ q: "speech", filter: "webgpu" }), "?q=speech&filter=webgpu");
+  assert.deepEqual(readQuery("?filter=wasm"), { q: "", filter: "wasm" });
+  assert.deepEqual(readQuery("?q=depth&filter=cached"), { q: "depth", filter: "cached" });
+  assert.deepEqual(readQuery("?filter=bogus"), { q: "", filter: "all" });
+
+  // Filtering real built catalogue
+  const all = filterBuiltModels(built, "all");
+  assert.equal(all.length, built.length);
+
+  const instant = filterBuiltModels(built, "instant");
+  assert.ok(instant.length > 0 && instant.length < built.length);
+  for (const m of instant) {
+    assert.ok(typeof m.sizeMB === "number" && m.sizeMB <= INSTANT_MAX_MB);
+  }
+
+  const webgpu = filterBuiltModels(built, "webgpu");
+  const wasm = filterBuiltModels(built, "wasm");
+  assert.ok(webgpu.length > 0 && wasm.length > 0);
+  assert.equal(webgpu.length + wasm.length, built.length);
+  for (const m of webgpu) assert.equal(m.backend, "webgpu");
+  for (const m of wasm) assert.notEqual(m.backend, "webgpu");
+
+  // Cached model matching (IndexedDB records + Cache Storage URLs + cachedHint)
+  const sample = [
+    { slug: "a", hfId: "Xenova/model-a" },
+    { slug: "b", hfId: "onnx-community/model-b" },
+    { slug: "c", hfId: "org/model-c", cachedHint: "org/model-c-webgpu" },
+    { slug: "d", hfId: "org/model-d" },
+  ];
+  const cachedSlugs = matchCachedSlugs(sample, {
+    recordModelIds: ["Xenova/model-a"],
+    cacheUrls: [
+      "https://huggingface.co/onnx-community/model-b/resolve/main/onnx/model.onnx",
+      "https://huggingface.co/models/org%2Fmodel-c-webgpu/resolve/main/config.json",
+    ],
+  });
+  assert.deepEqual([...cachedSlugs].sort(), ["a", "b", "c"]);
+  assert.deepEqual(
+    filterBuiltModels(sample, "cached", { cachedSlugs }).map((m) => m.slug),
+    ["a", "b", "c"],
+  );
 });

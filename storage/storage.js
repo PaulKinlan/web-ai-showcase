@@ -153,22 +153,40 @@ function render(estimate) {
   els.clearAll.disabled = inventory.downloaded.length === 0 && inventory.partials.length === 0;
 }
 
+async function fetchCatalogueModels() {
+  try {
+    const response = await fetch("../models-built.json");
+    if (response.ok) {
+      const data = await response.json();
+      if (Array.isArray(data?.built)) return data.built;
+    }
+  } catch { /* fall back to models.json on unbuilt local dev servers */ }
+  try {
+    const response = await fetch("../models.json");
+    if (response.ok) {
+      const data = await response.json();
+      if (Array.isArray(data?.models)) return data.models;
+    }
+  } catch { /* degrade to inferred HF ids */ }
+  return [];
+}
+
 async function refresh(message = "") {
   els.refresh.disabled = true;
   els.status.textContent = "Checking local model storage…";
   try {
-    const [records, cacheEntries, partials, modelsResponse, estimate] = await Promise.all([
+    const [records, cacheEntries, partials, models, estimate] = await Promise.all([
       listValidationRecords(),
       scanCacheInventory(),
       listResumeStates(),
-      fetch("../models.json").then((response) => response.ok ? response.json() : { models: [] }),
+      fetchCatalogueModels(),
       storageEstimate(),
     ]);
     inventory = buildStorageInventory({
       records,
       cacheEntries,
       partials,
-      models: modelsResponse.models || [],
+      models,
     });
     render(estimate);
     els.status.textContent = message ||

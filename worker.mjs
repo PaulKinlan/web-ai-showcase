@@ -7,7 +7,10 @@ export const PUBLIC_ROOT_FILES = new Set([
   "home-core.mjs",
   "home.js",
   "index.html",
+  "llms.txt",
+  "models-built.json",
   "models.json",
+  "sitemap.xml",
   "sw.js",
 ]);
 
@@ -35,6 +38,24 @@ export const ISOLATION_HEADERS = Object.freeze({
 });
 
 export const CACHE_CONTROL = "public, max-age=0, must-revalidate";
+export const STATIC_ASSET_CACHE_CONTROL =
+  "public, max-age=86400, stale-while-revalidate=604800";
+
+export const STATIC_CACHE_PATHS = Object.freeze([
+  "/media/*",
+  "/search/index/vectors.i8.bin",
+  "/*.png",
+  "/*.jpg",
+  "/*.jpeg",
+  "/*.webp",
+  "/*.avif",
+  "/*.svg",
+  "/*.wav",
+  "/*.mp3",
+  "/*.ogg",
+  "/*.flac",
+  "/*.webm",
+]);
 
 export const LEGACY_DEPLOY_HOSTS = new Set([
   "web-ai-showcase.paulkinlan-ea.deno.net",
@@ -56,12 +77,27 @@ export function isolated(response) {
 }
 
 export function formatHeadersFile() {
-  const lines = ["/*"];
+  const blocks = [];
+  const rootLines = ["/*"];
   for (const [name, value] of Object.entries(ISOLATION_HEADERS)) {
-    lines.push(`  ${name}: ${value}`);
+    rootLines.push(`  ${name}: ${value}`);
   }
-  lines.push(`  Cache-Control: ${CACHE_CONTROL}`);
-  return `${lines.join("\n")}\n`;
+  rootLines.push(`  Cache-Control: ${CACHE_CONTROL}`);
+  blocks.push(rootLines.join("\n"));
+
+  // Longer edge/browser caching for media, search vector binary, and static image/audio assets.
+  // Detach only Cache-Control so all 6 ISOLATION_HEADERS from /* remain intact on every response.
+  for (const pattern of STATIC_CACHE_PATHS) {
+    blocks.push(
+      [
+        pattern,
+        "  ! Cache-Control",
+        `  Cache-Control: ${STATIC_ASSET_CACHE_CONTROL}`,
+      ].join("\n"),
+    );
+  }
+
+  return `${blocks.join("\n\n")}\n`;
 }
 
 export function publicPath(pathname) {

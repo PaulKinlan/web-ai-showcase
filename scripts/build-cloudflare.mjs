@@ -27,6 +27,7 @@ import {
 import { dirname, extname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  CANONICAL_ORIGIN,
   canonicalTarget,
   formatHeadersFile,
   htmlWithCanonical,
@@ -34,9 +35,37 @@ import {
   PUBLIC_ROOT_FILES,
   rewriteApplicationUrls,
 } from "../worker.mjs";
+import { orderedSections } from "../home-core.mjs";
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const MAX_ASSET_BYTES = 25 * 1024 * 1024; // Cloudflare Workers Static Assets 25 MiB limit
+
+// Raw internal QA screenshot directories under reports/ (~60 MB of PNGs) that do not belong on
+// Cloudflare's static asset edge. Public reports (*.json, *.md, reports/conformance/*,
+// reports/responsive/index.html + results.json) remain staged.
+export const EXCLUDED_STAGE_DIRECTORIES = new Set([
+  "reports/acceptance",
+  "reports/webai-g7-glm-text2-screens",
+  "reports/webai-g8-gibberish-screens",
+  "reports/responsive/screens",
+]);
+
+export const SLIM_BUILT_FIELDS = Object.freeze([
+  "slug",
+  "name",
+  "task",
+  "modality",
+  "backend",
+  "runtime",
+  "sizeMB",
+  "hfId",
+  "blurb",
+  "unlocks",
+  "status",
+  "cachedHint",
+]);
+
+const GENERATED_ROOT_FILES = new Set(["models-built.json", "sitemap.xml", "llms.txt"]);
 
 const REWRITABLE_EXTENSIONS = new Set([
   ".html",
@@ -60,7 +89,145 @@ export function canonicalPathnameForFile(relPosixPath) {
   return `/${normalized}`;
 }
 
-function stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats }) {
+export function buildModelsBuiltPayload(catalogue) {
+  const models = Array.isArray(catalogue?.models)
+    ? catalogue.models
+    : Array.isArray(catalogue)
+    ? catalogue
+    : [];
+  const built = [];
+  let pending = 0;
+  let blocked = 0;
+  const tasks = new Set();
+  for (const m of models) {
+    if (m?.task) tasks.add(m.task);
+    if (m?.status === "built") {
+      const slim = {};
+      for (const field of SLIM_BUILT_FIELDS) {
+        if (m[field] !== undefined) slim[field] = m[field];
+      }
+      built.push(slim);
+    } else if (m?.status === "pending") {
+      pending++;
+    } else if (m?.status === "blocked") {
+      blocked++;
+    }
+  }
+  return {
+    built,
+    counts: {
+      total: models.length,
+      built: built.length,
+      pending,
+      blocked,
+    },
+    taskCount: tasks.size,
+  };
+}
+
+function escapeXml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+export function formatSitemapXml(urls) {
+  const rootUrl = `${CANONICAL_ORIGIN}/`;
+  const unique = [...new Set(urls)].sort((a, b) => {
+    if (a === rootUrl) return -1;
+    if (b === rootUrl) return 1;
+    return a.localeCompare(b);
+  });
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  ];
+  for (const loc of unique) {
+    lines.push(`  <url><loc>${escapeXml(loc)}</loc></url>`);
+  }
+  lines.push("</urlset>");
+  return `${lines.join("\n")}\n`;
+}
+
+export function formatLlmsTxt(payload) {
+  const built = payload?.built || [];
+  const counts = payload?.counts || { total: built.length, built: built.length, pending: 0, blocked: 0 };
+  const taskCount = payload?.taskCount ?? new Set(built.map((m) => m.task).filter(Boolean)).size;
+  const sections = orderedSections(built);
+  const lines = [
+    "# Web AI Showcase",
+    "",
+    "> Interactive showcase of AI/ML models that run locally in a web browser via WebGPU, WebAssembly (WASM), Transformers.js, ONNX Runtime Web, WebLLM, and MediaPipe — no servers, no API keys, no uploads.",
+    "",
+    `- Built interactive demos: ${counts.built}`,
+    `- Catalogued browser-runnable model families: ${counts.total} (${counts.pending} pending, ${counts.blocked} blocked) across ${taskCount} tasks`,
+    `- Canonical origin: ${CANONICAL_ORIGIN}/`,
+    "",
+    "## Key Endpoints",
+    "",
+    `- [Catalogue Home](${CANONICAL_ORIGIN}/): Grouped model browser, instant lexical search, and device-aware quick filters.`,
+    `- [Explore by Intent](${CANONICAL_ORIGIN}/explore/): Semantic and lexical search across the full catalogue.`,
+    `- [Storage & Cache Manager](${CANONICAL_ORIGIN}/storage/): Inspect and manage locally cached models and browser storage quota.`,
+    `- [Architecture](${CANONICAL_ORIGIN}/architecture/): How client-side inference, Web Workers, Cache Storage, and cross-origin isolation work.`,
+    `- [Conformance Report](${CANONICAL_ORIGIN}/reports/conformance/): Headless-browser verification results across model demos.`,
+    `- [Image Credits & Provenance](${CANONICAL_ORIGIN}/image-credits/): Source attribution and licensing for bundled media assets.`,
+    `- [Built Models JSON](${CANONICAL_ORIGIN}/models-built.json): Slim JSON catalogue of all built demos and counts.`,
+    `- [Full Catalogue JSON](${CANONICAL_ORIGIN}/models.json): Complete catalogued universe (built, pending, and blocked).`,
+    `- [Sitemap](${CANONICAL_ORIGIN}/sitemap.xml): XML sitemap of all staged HTML routes.`,
+    "",
+    "## Top Categories",
+    "",
+  ];
+
+  for (const s of sections) {
+    lines.push(
+      `- [${s.label}](${CANONICAL_ORIGIN}/#${s.id}) (${s.count} built)${s.blurb ? `: ${s.blurb}` : ""}`,
+    );
+  }
+
+  if (built.length) {
+    lines.push("", "## Runnable Built Models", "");
+    for (const s of sections) {
+      lines.push(`### ${s.label} (${s.count})`, "");
+      const group = built
+        .filter((m) => (m.modality || "other") === s.key)
+        .sort((a, b) => String(a.name || a.slug).localeCompare(String(b.name || b.slug)));
+      for (const m of group) {
+        const meta = [
+          m.task,
+          m.backend === "webgpu" ? "WebGPU" : "WASM",
+          typeof m.sizeMB === "number" ? `~${m.sizeMB} MB` : null,
+        ].filter(Boolean).join(" · ");
+        const blurb = m.blurb ? ` — ${String(m.blurb).replace(/\s+/g, " ").trim()}` : "";
+        lines.push(
+          `- [${m.name || m.slug}](${CANONICAL_ORIGIN}/models/${encodeURIComponent(m.slug)}/): ${meta}${blurb}`,
+        );
+      }
+      lines.push("");
+    }
+  }
+
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function writeGeneratedAsset({ destPath, relPosixPath, content, maxAssetBytes, stats }) {
+  mkdirSync(dirname(destPath), { recursive: true });
+  const buf = Buffer.from(content, "utf8");
+  if (buf.byteLength > maxAssetBytes) {
+    throw new Error(
+      `Staged asset exceeds Cloudflare 25 MiB limit: ${relPosixPath} (${buf.byteLength} bytes > ${maxAssetBytes})`,
+    );
+  }
+  writeFileSync(destPath, buf);
+  stats.files++;
+  stats.bytes += buf.byteLength;
+  return buf.byteLength;
+}
+
+function stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats, htmlUrls }) {
   mkdirSync(dirname(destPath), { recursive: true });
   const ext = extname(relPosixPath).toLowerCase();
 
@@ -72,6 +239,7 @@ function stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats }) {
       if (canonical) {
         content = htmlWithCanonical(content, canonical);
         stats.htmlCanonicalized++;
+        htmlUrls.push(canonical.href);
       }
     }
     const buf = Buffer.from(content, "utf8");
@@ -98,7 +266,7 @@ function stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats }) {
   stats.bytes += size;
 }
 
-function walkDirectory({ srcDir, destDir, relPrefix, maxAssetBytes, stats }) {
+function walkDirectory({ srcDir, destDir, relPrefix, maxAssetBytes, stats, htmlUrls }) {
   const entries = readdirSync(srcDir, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
@@ -117,15 +285,20 @@ function walkDirectory({ srcDir, destDir, relPrefix, maxAssetBytes, stats }) {
       continue;
     }
     if (lstat.isDirectory()) {
+      if (EXCLUDED_STAGE_DIRECTORIES.has(relPosixPath)) {
+        stats.skippedExcludedDirs++;
+        continue;
+      }
       walkDirectory({
         srcDir: srcPath,
         destDir: destPath,
         relPrefix: relPosixPath,
         maxAssetBytes,
         stats,
+        htmlUrls,
       });
     } else if (lstat.isFile()) {
-      stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats });
+      stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats, htmlUrls });
     }
   }
 }
@@ -145,17 +318,23 @@ export function buildCloudflareSite({
   rmSync(resolvedOut, { recursive: true, force: true });
   mkdirSync(resolvedOut, { recursive: true });
 
+  const htmlUrls = [];
   const stats = {
     files: 0,
     rewritten: 0,
     htmlCanonicalized: 0,
     skippedDotfiles: 0,
     skippedSymlinks: 0,
+    skippedExcludedDirs: 0,
     bytes: 0,
+    modelsBuiltBytes: 0,
+    sitemapUrls: 0,
+    llmsBytes: 0,
     elapsedMs: 0,
   };
 
   for (const name of [...PUBLIC_ROOT_FILES].sort()) {
+    if (GENERATED_ROOT_FILES.has(name)) continue;
     const srcPath = join(resolvedRoot, name);
     if (!existsSync(srcPath)) continue;
     const lstat = lstatSync(srcPath);
@@ -166,6 +345,7 @@ export function buildCloudflareSite({
       relPosixPath: name,
       maxAssetBytes,
       stats,
+      htmlUrls,
     });
   }
 
@@ -180,8 +360,45 @@ export function buildCloudflareSite({
       relPrefix: dir,
       maxAssetBytes,
       stats,
+      htmlUrls,
     });
   }
+
+  // Generate slim homepage/storage payload from models.json when present.
+  let builtPayload = null;
+  const modelsJsonPath = join(resolvedRoot, "models.json");
+  if (existsSync(modelsJsonPath) && lstatSync(modelsJsonPath).isFile()) {
+    const catalogue = JSON.parse(readFileSync(modelsJsonPath, "utf8"));
+    builtPayload = buildModelsBuiltPayload(catalogue);
+    const json = rewriteApplicationUrls(JSON.stringify(builtPayload));
+    stats.modelsBuiltBytes = writeGeneratedAsset({
+      destPath: join(resolvedOut, "models-built.json"),
+      relPosixPath: "models-built.json",
+      content: json,
+      maxAssetBytes,
+      stats,
+    });
+  }
+
+  // Generate discovery artifacts: sitemap.xml and llms.txt.
+  const sitemapXml = formatSitemapXml(htmlUrls);
+  stats.sitemapUrls = new Set(htmlUrls).size;
+  writeGeneratedAsset({
+    destPath: join(resolvedOut, "sitemap.xml"),
+    relPosixPath: "sitemap.xml",
+    content: sitemapXml,
+    maxAssetBytes,
+    stats,
+  });
+
+  const llmsTxt = formatLlmsTxt(builtPayload);
+  stats.llmsBytes = writeGeneratedAsset({
+    destPath: join(resolvedOut, "llms.txt"),
+    relPosixPath: "llms.txt",
+    content: llmsTxt,
+    maxAssetBytes,
+    stats,
+  });
 
   const headersContent = formatHeadersFile();
   writeFileSync(join(resolvedOut, "_headers"), headersContent, "utf8");
@@ -209,9 +426,12 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.a
   const target = outDir ? resolve(outDir) : join(DEFAULT_ROOT, "dist");
   const stats = buildCloudflareSite({ rootDir: DEFAULT_ROOT, outDir: target });
   const mb = (stats.bytes / 1_000_000).toFixed(1);
+  const slimKb = (stats.modelsBuiltBytes / 1024).toFixed(1);
+  const llmsKb = (stats.llmsBytes / 1024).toFixed(1);
   console.log(
     `[build-cloudflare] staged ${stats.files} files (${mb} MB, ${stats.rewritten} rewritten, ` +
-      `${stats.htmlCanonicalized} HTML canonicalized, ${stats.skippedDotfiles} dotfiles skipped) ` +
-      `into ${target} in ${stats.elapsedMs}ms`,
+      `${stats.htmlCanonicalized} HTML canonicalized, ${stats.skippedDotfiles} dotfiles skipped, ` +
+      `${stats.skippedExcludedDirs} excluded dirs skipped, models-built.json ${slimKb} KB, ` +
+      `sitemap.xml ${stats.sitemapUrls} URLs, llms.txt ${llmsKb} KB) into ${target} in ${stats.elapsedMs}ms`,
   );
 }

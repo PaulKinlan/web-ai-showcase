@@ -201,10 +201,20 @@ const hasGit = spawnSync("git", ["--version"], { encoding: "utf8" }).status === 
 const AMBIENT_DEFAULT_BRANCH = "not-main";
 
 function sh(args, cwd) {
-  const r = spawnSync("git", ["-c", `init.defaultBranch=${AMBIENT_DEFAULT_BRANCH}`, ...args], {
-    cwd,
-    encoding: "utf8",
-  });
+  const r = spawnSync(
+    "git",
+    [
+      "-c",
+      `init.defaultBranch=${AMBIENT_DEFAULT_BRANCH}`,
+      "-c",
+      "safe.bareRepository=all",
+      ...args,
+    ],
+    {
+      cwd,
+      encoding: "utf8",
+    },
+  );
   assert.equal(
     r.status,
     0,

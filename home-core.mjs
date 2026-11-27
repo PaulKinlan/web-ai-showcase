@@ -86,18 +86,101 @@ export function esc(s) {
   );
 }
 
-// ── Query URL state (bookmarkable, history-safe) ──────────────────────────────────────────────────────
-/** Parse the homepage search query from a location.search string (`?q=...`). */
-export function readQuery(searchString) {
-  const p = new URLSearchParams(searchString || "");
-  return { q: (p.get("q") || "").trim() };
+// ── Device-aware quick filters (pure, DOM-free) ───────────────────────────────────────────────────────
+export const INSTANT_MAX_MB = 50;
+
+export const QUICK_FILTERS = [
+  { id: "all", label: "All built" },
+  { id: "instant", label: "Instant (≤ 50 MB)" },
+  { id: "webgpu", label: "WebGPU" },
+  { id: "wasm", label: "WASM" },
+  { id: "cached", label: "Cached on device" },
+];
+
+const QUICK_FILTER_IDS = new Set(QUICK_FILTERS.map((f) => f.id));
+
+/** Normalize any candidate filter id to a known quick-filter id (defaulting to "all"). */
+export function normalizeFilter(filterId) {
+  const key = String(filterId || "").trim().toLowerCase();
+  return QUICK_FILTER_IDS.has(key) ? key : "all";
 }
 
-/** Serialize `{q}` back to a canonical `?q=...` (empty when no query) for pushState/replaceState. */
-export function writeQuery({ q } = {}) {
+/** Label for a quick-filter pill (appends live cached count when cachedCount > 0). */
+export function quickFilterLabel(filterId, { cachedCount = 0 } = {}) {
+  const entry = QUICK_FILTERS.find((f) => f.id === normalizeFilter(filterId)) || QUICK_FILTERS[0];
+  if (entry.id === "cached" && cachedCount > 0) {
+    return `${entry.label} (${cachedCount})`;
+  }
+  return entry.label;
+}
+
+/**
+ * Filter built models according to the active quick filter.
+ * `cachedSlugs` is an optional Set (or iterable) of built model slugs present in local storage.
+ */
+export function filterBuiltModels(builtModels, filterId = "all", { cachedSlugs } = {}) {
+  const active = normalizeFilter(filterId);
+  if (active === "all") return builtModels;
+  if (active === "instant") {
+    return builtModels.filter(
+      (m) => typeof m.sizeMB === "number" && Number.isFinite(m.sizeMB) && m.sizeMB <= INSTANT_MAX_MB,
+    );
+  }
+  if (active === "webgpu") {
+    return builtModels.filter((m) => String(m.backend || "").toLowerCase() === "webgpu");
+  }
+  if (active === "wasm") {
+    return builtModels.filter((m) => String(m.backend || "").toLowerCase() !== "webgpu");
+  }
+  if (active === "cached") {
+    const cached = cachedSlugs instanceof Set ? cachedSlugs : new Set(cachedSlugs || []);
+    return builtModels.filter((m) => cached.has(m.slug));
+  }
+  return builtModels;
+}
+
+/**
+ * Match locally cached model identifiers (IndexedDB validation record modelIds + Cache Storage URLs)
+ * against the built model catalogue, returning the Set of matching built model slugs.
+ */
+export function matchCachedSlugs(builtModels, { recordModelIds = [], cacheUrls = [] } = {}) {
+  const idSet = new Set(recordModelIds.filter(Boolean));
+  const urls = cacheUrls.filter((u) => typeof u === "string" && u.length > 0);
+  const matched = new Set();
+  for (const m of builtModels) {
+    const ids = [m.hfId, m.cachedHint].filter(Boolean);
+    if (!ids.length) continue;
+    if (ids.some((id) => idSet.has(id))) {
+      matched.add(m.slug);
+      continue;
+    }
+    const urlHit = ids.some((id) => {
+      const needle = `/${id}/`;
+      const encoded = encodeURIComponent(id);
+      return urls.some((u) => u.includes(needle) || u.includes(encoded));
+    });
+    if (urlHit) matched.add(m.slug);
+  }
+  return matched;
+}
+
+// ── Query URL state (bookmarkable, history-safe) ──────────────────────────────────────────────────────
+/** Parse the homepage search query + quick filter from a location.search string (`?q=...&filter=...`). */
+export function readQuery(searchString) {
+  const p = new URLSearchParams(searchString || "");
+  return {
+    q: (p.get("q") || "").trim(),
+    filter: normalizeFilter(p.get("filter")),
+  };
+}
+
+/** Serialize `{q, filter}` back to canonical query string (empty when default) for pushState/replaceState. */
+export function writeQuery({ q, filter } = {}) {
   const p = new URLSearchParams();
   const query = (q || "").trim();
   if (query) p.set("q", query);
+  const activeFilter = normalizeFilter(filter);
+  if (activeFilter !== "all") p.set("filter", activeFilter);
   const s = p.toString();
   return s ? `?${s}` : "";
 }

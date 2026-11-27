@@ -18,11 +18,16 @@
 // downloaded from the homepage (that lives on /explore/).
 
 import { WorkerClient } from "./lib/worker-protocol.js";
+import { listValidationRecords, settleWithin } from "./lib/model-cache.js";
 import {
   curatedFor,
+  filterBuiltModels,
   homepageSearchPayload,
   INTENT_CHIPS,
+  matchCachedSlugs,
+  normalizeFilter,
   orderedSections,
+  quickFilterLabel,
   readQuery,
   writeQuery,
 } from "./home-core.mjs";
@@ -115,68 +120,73 @@ function card(m) {
 
 let BUILT = [];
 let SECTIONS = [];
+let CACHED_SLUGS = new Set();
+let activeFilter = "all";
+let lastSearchState = null;
 
-// ── render the grouped, linkable catalogue ────────────────────────────────────────────────────────
-function renderCatalogue(models) {
-  const built = models.filter((m) => m.status === "built");
-  const pending = models.filter((m) => m.status !== "built");
-  BUILT = built;
-  SECTIONS = orderedSections(built);
-
-  // Coverage header — honest denominator.
-  const tasks = [...new Set(models.map((m) => m.task))];
-  const pct = ((built.length / models.length) * 100).toFixed(1);
-  const cov = $("coverage");
-  cov.textContent = "";
-  const line = document.createElement("p");
-  line.style.margin = "0 0 .3rem";
-  line.append(
-    strongText(String(built.length)),
-    document.createTextNode(" interactive demos built · "),
-  );
-  line.append(
-    strongText(String(models.length)),
-    document.createTextNode(" browser-runnable model families catalogued across "),
-  );
-  line.append(strongText(String(tasks.length)), document.createTextNode(" capability tasks."));
-  cov.append(line);
-  const bar = document.createElement("div");
-  bar.className = "bar";
-  const barSpan = document.createElement("span");
-  barSpan.style.width = `${Math.max(pct, 1.5)}%`;
-  bar.append(barSpan);
-  cov.append(bar);
-  const note = document.createElement("p");
-  note.className = "muted";
-  note.style.cssText = "font-size:.8rem;margin:0";
-  note.textContent =
-    `Built ${built.length}/${models.length} (${pct}%). New model pages ship regularly — the routine keeps closing the gap.`;
-  cov.append(note);
+function renderJumpAndGroups(modelsToShow) {
+  SECTIONS = orderedSections(modelsToShow);
 
   // "Jump to" nav — generated from exactly the sections we will render.
   const jump = $("jump");
   jump.innerHTML = "";
-  const jh = document.createElement("h2");
-  jh.className = "jump-title";
-  jh.id = "jump-heading";
-  jh.textContent = "Jump to";
-  jump.append(jh);
-  const jul = document.createElement("ul");
-  jul.className = "jump-list";
-  for (const s of SECTIONS) {
-    const li = document.createElement("li");
-    const a = document.createElement("a");
-    a.href = `#${s.id}`;
-    a.textContent = `${s.label} (${s.count})`;
-    li.append(a);
-    jul.append(li);
+  if (SECTIONS.length) {
+    const jh = document.createElement("h2");
+    jh.className = "jump-title";
+    jh.id = "jump-heading";
+    jh.textContent = "Jump to";
+    jump.append(jh);
+    const jul = document.createElement("ul");
+    jul.className = "jump-list";
+    for (const s of SECTIONS) {
+      const li = document.createElement("li");
+      const a = document.createElement("a");
+      a.href = `#${s.id}`;
+      a.textContent = `${s.label} (${s.count})`;
+      li.append(a);
+      jul.append(li);
+    }
+    jump.append(jul);
+    jump.hidden = false;
+  } else {
+    jump.hidden = true;
   }
-  jump.append(jul);
-  jump.hidden = false;
 
   // Grouped sections with stable ids + permalink headings.
   const groups = $("catalogue-groups");
   groups.innerHTML = "";
+  if (!modelsToShow.length) {
+    const empty = document.createElement("div");
+    empty.className = "no-results";
+    const p = document.createElement("p");
+    const msg = activeFilter === "cached"
+      ? "No models are cached on this device yet."
+      : `No built demos match ${quickFilterLabel(activeFilter, { cachedCount: CACHED_SLUGS.size })}.`;
+    p.append(strongText(msg));
+    empty.append(p);
+    if (activeFilter === "cached") {
+      const p2 = document.createElement("p");
+      p2.className = "muted";
+      p2.textContent =
+        "Open any demo and download its model once — cached models stay on your device for instant offline reuse.";
+      empty.append(p2);
+      const storageLink = document.createElement("p");
+      const a = document.createElement("a");
+      a.href = "storage/";
+      a.textContent = "Open storage & cache manager →";
+      storageLink.append(a);
+      empty.append(storageLink);
+    }
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "secondary";
+    reset.textContent = "Show all built demos";
+    reset.addEventListener("click", () => applyFilter("all"));
+    empty.append(reset);
+    groups.append(empty);
+    return;
+  }
+
   for (const s of SECTIONS) {
     const section = document.createElement("section");
     section.className = "cat-section";
@@ -206,10 +216,116 @@ function renderCatalogue(models) {
 
     const grid = document.createElement("div");
     grid.className = "model-grid";
-    for (const m of built.filter((x) => (x.modality || "other") === s.key)) grid.append(card(m));
+    for (const m of modelsToShow.filter((x) => (x.modality || "other") === s.key)) {
+      grid.append(card(m));
+    }
     section.append(grid);
     groups.append(section);
   }
+}
+
+function updateFilterButtons() {
+  const wrap = $("quick-filters");
+  if (!wrap) return;
+  for (const btn of wrap.querySelectorAll("button[data-filter]")) {
+    const id = btn.dataset.filter;
+    btn.setAttribute("aria-pressed", String(id === activeFilter));
+    btn.textContent = quickFilterLabel(id, { cachedCount: CACHED_SLUGS.size });
+  }
+}
+
+function updateFilterStatus(shownCount) {
+  const status = $("filter-status");
+  if (!status) return;
+  if (activeFilter === "all") {
+    status.textContent = "";
+    return;
+  }
+  const label = quickFilterLabel(activeFilter, { cachedCount: CACHED_SLUGS.size });
+  status.textContent =
+    `Showing ${shownCount} of ${BUILT.length} built demo${BUILT.length === 1 ? "" : "s"} (${label}).`;
+}
+
+function applyFilter(nextFilter, { updateHistory = true, replaceHistory = false } = {}) {
+  activeFilter = normalizeFilter(nextFilter);
+  updateFilterButtons();
+  if (updateHistory) {
+    writeState(els.q.value.trim(), activeFilter, replaceHistory);
+  }
+  const filtered = filterBuiltModels(BUILT, activeFilter, { cachedSlugs: CACHED_SLUGS });
+  renderJumpAndGroups(filtered);
+  updateFilterStatus(filtered.length);
+  if (!els.results.hidden && lastSearchState) {
+    renderResults(lastSearchState.res, lastSearchState.q);
+  }
+}
+
+function populatePipelineRows(container, allModels) {
+  const byTask = new Map();
+  for (const m of allModels) {
+    const t = byTask.get(m.task) || { built: 0, total: 0, ex: [] };
+    t.total++;
+    if (m.status === "built") t.built++;
+    else if (t.ex.length < 3) t.ex.push(m.hfId);
+    byTask.set(m.task, t);
+  }
+  container.replaceChildren();
+  for (const [task, t] of [...byTask.entries()].sort((a, b) => b[1].total - a[1].total)) {
+    const row = document.createElement("div");
+    row.className = "task-row";
+    const left = document.createElement("span");
+    left.append(
+      strongText(task),
+      document.createTextNode(` — ${t.built} built / ${t.total} eligible`),
+    );
+    const right = document.createElement("span");
+    right.className = "ex";
+    right.textContent = t.ex.join(", ") + (t.total > t.built + t.ex.length ? " …" : "");
+    row.append(left, right);
+    container.append(row);
+  }
+}
+
+// ── render the grouped, linkable catalogue ────────────────────────────────────────────────────────
+function renderCatalogue({ built, counts, taskCount, allModels }) {
+  BUILT = built;
+  const totalCount = counts?.total ?? built.length;
+  const remainingCount = Math.max(0, totalCount - built.length);
+  const tasksTotal = taskCount || new Set(built.map((m) => m.task).filter(Boolean)).size;
+
+  // Coverage header — honest denominator.
+  const pct = totalCount ? ((built.length / totalCount) * 100).toFixed(1) : "0.0";
+  const cov = $("coverage");
+  cov.textContent = "";
+  const line = document.createElement("p");
+  line.style.margin = "0 0 .3rem";
+  line.append(
+    strongText(String(built.length)),
+    document.createTextNode(" interactive demos built · "),
+  );
+  line.append(
+    strongText(String(totalCount)),
+    document.createTextNode(" browser-runnable model families catalogued across "),
+  );
+  line.append(strongText(String(tasksTotal)), document.createTextNode(" capability tasks."));
+  cov.append(line);
+  const bar = document.createElement("div");
+  bar.className = "bar";
+  const barSpan = document.createElement("span");
+  barSpan.style.width = `${Math.max(Number(pct), 1.5)}%`;
+  bar.append(barSpan);
+  cov.append(bar);
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.style.cssText = "font-size:.8rem;margin:0";
+  note.textContent =
+    `Built ${built.length}/${totalCount} (${pct}%). New model pages ship regularly — the routine keeps closing the gap.`;
+  cov.append(note);
+
+  // Reveal progressive-enhancement quick filters and render active subset.
+  const quickFilters = $("quick-filters");
+  if (quickFilters) quickFilters.hidden = false;
+  applyFilter(activeFilter, { updateHistory: false });
 
   // Curated "start here".
   const curated = curatedFor(built);
@@ -245,36 +361,127 @@ function renderCatalogue(models) {
   }
 
   // Pending universe — a native <details> (searchable + deep-linkable).
-  const byTask = new Map();
-  for (const m of models) {
-    const t = byTask.get(m.task) || { built: 0, total: 0, ex: [] };
-    t.total++;
-    if (m.status === "built") t.built++;
-    else if (t.ex.length < 3) t.ex.push(m.hfId);
-    byTask.set(m.task, t);
-  }
+  // When booted from slim models-built.json, full models.json is fetched LAZILY only on open.
   const det = document.createElement("details");
   det.className = "pipeline";
   const sum = document.createElement("summary");
   sum.textContent =
-    `In the pipeline — ${pending.length} more model families across ${tasks.length} tasks`;
+    `In the pipeline — ${remainingCount} more model families across ${tasksTotal} tasks`;
   det.append(sum);
-  for (const [task, t] of [...byTask.entries()].sort((a, b) => b[1].total - a[1].total)) {
-    const row = document.createElement("div");
-    row.className = "task-row";
-    const left = document.createElement("span");
-    left.append(
-      strongText(task),
-      document.createTextNode(` — ${t.built} built / ${t.total} eligible`),
-    );
-    const right = document.createElement("span");
-    right.className = "ex";
-    right.textContent = t.ex.join(", ") + (t.total > t.built + t.ex.length ? " …" : "");
-    row.append(left, right);
-    det.append(row);
+  const body = document.createElement("div");
+  body.className = "pipeline-body";
+  det.append(body);
+
+  let pipelineLoaded = false;
+  let pipelineLoading = false;
+  if (Array.isArray(allModels)) {
+    populatePipelineRows(body, allModels);
+    pipelineLoaded = true;
+  } else {
+    const hint = document.createElement("p");
+    hint.className = "muted";
+    hint.style.cssText = "font-size:.85rem;margin:.4rem 0 0";
+    hint.textContent = "Open to load the full pipeline breakdown by task.";
+    body.append(hint);
+    det.addEventListener("toggle", async () => {
+      if (!det.open || pipelineLoaded || pipelineLoading) return;
+      pipelineLoading = true;
+      const loading = document.createElement("p");
+      loading.className = "status";
+      loading.textContent = "Loading full pipeline breakdown…";
+      body.replaceChildren(loading);
+      try {
+        const res = await fetch("models.json");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        populatePipelineRows(body, data.models || []);
+        pipelineLoaded = true;
+      } catch (err) {
+        const errP = document.createElement("p");
+        errP.className = "status err";
+        errP.textContent = `Couldn't load the full pipeline: ${err?.message || err}`;
+        body.replaceChildren(errP);
+      } finally {
+        pipelineLoading = false;
+      }
+    });
   }
   $("pipeline-mount").innerHTML = "";
   $("pipeline-mount").append(det);
+}
+
+async function loadCatalogueData() {
+  try {
+    const res = await fetch("models-built.json");
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.built) && data?.counts) {
+        return {
+          built: data.built,
+          counts: data.counts,
+          taskCount: data.taskCount ?? new Set(data.built.map((m) => m.task).filter(Boolean)).size,
+          allModels: null,
+        };
+      }
+    }
+  } catch { /* fall back to models.json on unbuilt local dev servers */ }
+
+  const res = await fetch("models.json");
+  if (!res.ok) throw new Error(`HTTP ${res.status} loading models.json`);
+  const { models = [] } = await res.json();
+  const built = models.filter((m) => m.status === "built");
+  return {
+    built,
+    counts: {
+      total: models.length,
+      built: built.length,
+      pending: models.filter((m) => m.status === "pending").length,
+      blocked: models.filter((m) => m.status === "blocked").length,
+    },
+    taskCount: new Set(models.map((m) => m.task).filter(Boolean)).size,
+    allModels: models,
+  };
+}
+
+async function detectCachedModels(builtModels) {
+  try {
+    const [records, cacheUrls] = await settleWithin(
+      Promise.all([
+        listValidationRecords().catch(() => []),
+        (async () => {
+          if (typeof caches === "undefined" || typeof caches.keys !== "function") return [];
+          const urls = [];
+          try {
+            const names = await caches.keys();
+            const targetNames = names.filter((n) => !n.startsWith("webai-shell-"));
+            for (const name of targetNames) {
+              try {
+                const cache = await caches.open(name);
+                const reqs = await cache.keys();
+                for (let i = 0; i < reqs.length; i++) urls.push(reqs[i].url);
+              } catch { /* skip unreadable cache */ }
+            }
+          } catch {
+            // Fallback: try opening transformers-cache directly if caches.keys() is restricted.
+            try {
+              const cache = await caches.open("transformers-cache");
+              const reqs = await cache.keys();
+              for (let i = 0; i < reqs.length; i++) urls.push(reqs[i].url);
+            } catch { /* unavailable on restricted origins */ }
+          }
+          return urls;
+        })(),
+      ]),
+      1500,
+      "Local model cache inspection",
+    );
+    const recordModelIds = Array.isArray(records)
+      ? records.map((r) => r?.modelId).filter(Boolean)
+      : [];
+    return matchCachedSlugs(builtModels, { recordModelIds, cacheUrls });
+  } catch {
+    return new Set();
+  }
 }
 
 function strongText(text) {
@@ -345,10 +552,11 @@ function setMode(searching) {
 
 async function runSearch(replaceHistory) {
   const q = els.q.value.trim();
-  writeState(q, replaceHistory);
+  writeState(q, activeFilter, replaceHistory);
   els.clear.hidden = !els.q.value;
 
   if (!q) {
+    lastSearchState = null;
     setMode(false);
     els.count.textContent = "";
     els.resultList.innerHTML = "";
@@ -373,6 +581,7 @@ async function runSearch(replaceHistory) {
       homepageSearchPayload(q),
       { channel: CHANNEL.SEARCH, signal: ac.signal },
     );
+    lastSearchState = { res: result, q };
     renderResults(result, q);
   } catch (err) {
     if (err?.name === "AbortError" || err?.name === "SupersededError") return;
@@ -383,11 +592,25 @@ async function runSearch(replaceHistory) {
 
 function renderResults(res, q) {
   // Built-only is enforced in the payload; defend in depth here too.
-  const hits = (res.hits || []).filter((h) => h.meta?.status === "built");
+  const rawHits = (res.hits || []).filter((h) => h.meta?.status === "built");
+  const hits = activeFilter === "all"
+    ? rawHits
+    : rawHits.filter((h) => {
+      const m = h.meta || {};
+      const model = {
+        slug: h.slug,
+        backend: m.backend,
+        sizeMB: h.sizeMB ?? m.sizeMB,
+      };
+      return filterBuiltModels([model], activeFilter, { cachedSlugs: CACHED_SLUGS }).length === 1;
+    });
   // res.total is the TRUE built-only match count (exact); k=300 ≥ built count so hits === total.
-  const total = typeof res.total === "number" ? res.total : hits.length;
+  const total = activeFilter === "all" && typeof res.total === "number" ? res.total : hits.length;
   const shownNote = hits.length < total ? ` (showing first ${hits.length})` : "";
-  els.count.textContent = `${total} demo${total === 1 ? "" : "s"} for “${q}”${shownNote}`;
+  const filterNote = activeFilter === "all"
+    ? ""
+    : ` · ${quickFilterLabel(activeFilter, { cachedCount: CACHED_SLUGS.size })}`;
+  els.count.textContent = `${total} demo${total === 1 ? "" : "s"} for “${q}”${shownNote}${filterNote}`;
 
   els.resultList.innerHTML = "";
   if (!hits.length) {
@@ -456,9 +679,9 @@ function chipButton(chip) {
   return b;
 }
 
-// ── URL <-> state (?q=) ───────────────────────────────────────────────────────────────────────────
-function writeState(q, replace) {
-  const url = location.pathname + writeQuery({ q }) + location.hash;
+// ── URL <-> state (?q=&filter=) ───────────────────────────────────────────────────────────────────
+function writeState(q, filter, replace) {
+  const url = location.pathname + writeQuery({ q, filter }) + location.hash;
   const cur = location.pathname + location.search + location.hash;
   if (url === cur) return;
   history[replace ? "replaceState" : "pushState"]({}, "", url);
@@ -497,8 +720,15 @@ els.clear.addEventListener("click", () => {
   runSearch(false);
   els.q.focus();
 });
+$("quick-filters")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-filter]");
+  if (!btn) return;
+  applyFilter(btn.dataset.filter);
+});
 window.addEventListener("popstate", () => {
-  const { q } = readQuery(location.search);
+  const { q, filter } = readQuery(location.search);
+  activeFilter = filter;
+  applyFilter(filter, { updateHistory: false });
   els.q.value = q;
   runSearch(true);
   if (!q && location.hash) scrollToSection(location.hash.slice(1));
@@ -521,9 +751,20 @@ document.addEventListener("click", (e) => {
 // ── boot ──────────────────────────────────────────────────────────────────────────────────────────
 (async () => {
   renderChips();
+  const initialState = readQuery(location.search);
+  activeFilter = initialState.filter;
+
   try {
-    const { models } = await (await fetch("models.json")).json();
-    renderCatalogue(models);
+    const catalogue = await loadCatalogueData();
+    renderCatalogue(catalogue);
+    // Inspect local caches in the background without blocking first render.
+    detectCachedModels(BUILT).then((cached) => {
+      CACHED_SLUGS = cached;
+      updateFilterButtons();
+      if (activeFilter === "cached") {
+        applyFilter("cached", { updateHistory: false });
+      }
+    });
   } catch (e) {
     $("catalogue-groups").innerHTML = "";
     const p = document.createElement("p");
@@ -533,9 +774,8 @@ document.addEventListener("click", (e) => {
   }
 
   // Restore search from ?q= (bookmark/back-forward). A #fragment with no query = catalogue deep link.
-  const { q } = readQuery(location.search);
-  if (q) {
-    els.q.value = q;
+  if (initialState.q) {
+    els.q.value = initialState.q;
     runSearch(true);
   } else if (location.hash) {
     // Sections exist now; scroll (converging past content-visibility estimation).
