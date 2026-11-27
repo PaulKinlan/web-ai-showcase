@@ -10,34 +10,29 @@
 // The preprocessing + span decoding below faithfully reimplement the MIT-licensed `gliner` JS library
 // (github: urchade/GLiNER, npm `gliner`) — prompt is "<<ENT>> type1 <<ENT>> type2 ... <<SEP>> words",
 // words_mask marks the first sub-token of each real word, span_idx enumerates all spans up to max_width,
-// and logits[startWord, width, entityType] -> sigmoid -> greedy non-overlapping selection. It was proven
-// correct FIRST in headless Chrome against known sentences: "Barack Obama was born in Honolulu Hawaii"
-// [person, location] -> person: Barack Obama (0.98), location: Honolulu (0.87), location: Hawaii (0.76);
-// "Apple was founded by Steve Jobs in California in 1976" -> company/person/location/date all correct.
+// and logits[startWord, width, entityType] -> sigmoid -> greedy flat or nested span resolution.
 // Nothing leaves the tab.
 
 import { TRANSFORMERS_URL } from "/web-ai-showcase/lib/webai.js";
+import { MAX_SPAN_WIDTH, resolveSpans, WORD_RE } from "./gliner-core.mjs";
 
 const REPO = "onnx-community/gliner_small-v2.1";
 const MODEL_URL = `https://huggingface.co/${REPO}/resolve/main/onnx/model_quantized.onnx`;
+const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs";
+const ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/";
 const CACHE_NAME = "gliner-onnx-cache";
-const MAX_WIDTH = 12; // from gliner_config.json
-// Split into word tokens with char offsets (GLiNER WhitespaceTokenSplitter).
-const WORD_RE = /\w+(?:[-_]\w+)*|\S/g;
+const MAX_WIDTH = MAX_SPAN_WIDTH; // 12 from gliner_config.json
 
 let ort = null;
 let session = null;
 let tokenizer = null;
+let loadPromise = null;
 
 function post(msg) {
   self.postMessage(msg);
 }
+
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
-const hasOverlap = (a, b) => {
-  if (a[0] === b[0] && a[1] === b[1]) return true;
-  if (a[0] > b[1] || b[0] > a[1]) return false;
-  return true;
-};
 
 // Fetch the model THROUGH Cache Storage under a key carrying the model-id path so lib/model-cache.js
 // auto-inits on a returning visit (the tokenizer files are cached by transformers.js under the same repo).
@@ -51,12 +46,17 @@ async function fetchCached(url, cache, onChunk) {
   const reader = net.body.getReader();
   const chunks = [];
   let received = 0;
+  let lastEmit = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
     received += value.length;
-    onChunk?.(received, total);
+    const now = performance.now();
+    if (now - lastEmit >= 150 || (total && received >= total)) {
+      lastEmit = now;
+      onChunk?.(received, total);
+    }
   }
   const buf = new Uint8Array(received);
   let off = 0;
@@ -69,53 +69,90 @@ async function fetchCached(url, cache, onChunk) {
 }
 
 async function ensureLoaded() {
-  if (session) return;
-  const mod = await import(TRANSFORMERS_URL);
-  ort = await import("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs");
-  ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/";
-  ort.env.wasm.numThreads = 1;
-  tokenizer = await mod.AutoTokenizer.from_pretrained(REPO, {
-    progress_callback: (p) => post({ type: "progress", p }),
-  });
-  const cache = await caches.open(CACHE_NAME);
-  const bytes = await fetchCached(MODEL_URL, cache, (r, t) => {
-    if (t) post({ type: "progress", p: { status: "progress", progress: (r / t) * 98 } });
-  });
-  session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
-  post({ type: "ready", device: "wasm" });
+  if (session && tokenizer) return;
+  if (!loadPromise) {
+    loadPromise = (async () => {
+      const mod = await import(TRANSFORMERS_URL);
+      ort = await import(ORT_URL);
+      ort.env.wasm.wasmPaths = ORT_WASM;
+      ort.env.wasm.numThreads = 1;
+      tokenizer = await mod.AutoTokenizer.from_pretrained(REPO, {
+        progress_callback: (p) => post({ type: "progress", p }),
+      });
+      const cache = await caches.open(CACHE_NAME);
+      const onnxFile = "onnx/model_quantized.onnx";
+      post({ type: "progress", p: { status: "initiate", name: REPO, file: onnxFile } });
+      const bytes = await fetchCached(MODEL_URL, cache, (r, t) => {
+        if (t) {
+          post({
+            type: "progress",
+            p: { status: "progress", name: REPO, file: onnxFile, loaded: r, total: t, progress: (r / t) * 100 },
+          });
+        }
+      });
+      post({
+        type: "progress",
+        p: { status: "done", name: REPO, file: onnxFile, loaded: bytes.byteLength, total: bytes.byteLength },
+      });
+      session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
+    })().catch((err) => {
+      loadPromise = null;
+      session = null;
+      throw err;
+    });
+  }
+  await loadPromise;
 }
 
 const bi = (a) => BigInt64Array.from(a, BigInt);
 
-// The verified GLiNER span pipeline: text + entity types -> [{ text, start, end, type, score }].
-async function extract(text, entities, threshold) {
+// Verified GLiNER span pipeline: text + entity types -> { spans, rawSpans, ms, wordCount, tokenCount, numSpans }.
+async function extract({ id, text, entities, threshold = 0.5, flatNer = true, rawThreshold = null }) {
   await ensureLoaded();
   const t0 = performance.now();
-  // 1) whitespace tokenize with char offsets
-  const words = [], ws = [], we = [];
+  const source = String(text ?? "");
+  const labels = Array.isArray(entities) ? entities.filter(Boolean) : [];
+  // 1) whitespace tokenize with exact character offsets
+  const words = [];
+  const ws = [];
+  const we = [];
   let m;
   WORD_RE.lastIndex = 0;
-  while ((m = WORD_RE.exec(text)) !== null) {
+  while ((m = WORD_RE.exec(source)) !== null) {
     words.push(m[0]);
     ws.push(m.index);
     we.push(WORD_RE.lastIndex);
   }
   const textLength = words.length;
-  if (!textLength || !entities.length) {
-    post({ type: "result", spans: [], ms: 0 });
+  if (!textLength || !labels.length) {
+    post({
+      type: "result",
+      id,
+      spans: [],
+      rawSpans: [],
+      ms: 0,
+      wordCount: textLength,
+      tokenCount: 0,
+      numSpans: 0,
+      device: "wasm",
+    });
     return;
   }
-  // 2) prompt: <<ENT>> type .. <<SEP>> words
+  // 2) prompt: <<ENT>> type1 <<ENT>> type2 ... <<SEP>> words
   const prompt = [];
-  for (const e of entities) prompt.push("<<ENT>>", e);
+  for (const e of labels) prompt.push("<<ENT>>", e);
   prompt.push("<<SEP>>");
   const promptLength = prompt.length;
   const seq = prompt.concat(words);
-  // 3) encode: hardcoded CLS(1) start, sep_token_id end; words_mask marks first sub-token of each real word
-  const wordsMask = [0], inputIds = [1], attn = [1];
+  // 3) encode: CLS(1) start, sep_token_id end; words_mask marks first sub-token of each real word
+  const wordsMask = [0];
+  const inputIds = [1];
+  const attn = [1];
+  const unkId = tokenizer.unk_token_id ?? 3;
   let c = 1;
   seq.forEach((word, wordId) => {
-    const sub = tokenizer.encode(word).slice(1, -1);
+    const encoded = tokenizer.encode(word).slice(1, -1);
+    const sub = encoded.length ? encoded : [unkId];
     sub.forEach((t, ti) => {
       attn.push(1);
       if (wordId < promptLength) wordsMask.push(0);
@@ -128,8 +165,9 @@ async function extract(text, entities, threshold) {
   inputIds.push(tokenizer.sep_token_id);
   attn.push(1);
   const L = inputIds.length;
-  // 4) spans up to MAX_WIDTH
-  const spanIdx = [], spanMask = [];
+  // 4) enumerate candidate word spans up to MAX_WIDTH
+  const spanIdx = [];
+  const spanMask = [];
   for (let i = 0; i < textLength; i++) {
     for (let j = 0; j < MAX_WIDTH; j++) {
       const e = Math.min(i + j, textLength - 1);
@@ -148,44 +186,69 @@ async function extract(text, entities, threshold) {
   };
   const out = await session.run(feeds);
   const logits = out.logits.data;
-  // 5) decode: logits index = [startWord, width, entityType]; sigmoid -> candidates
-  const numEntities = entities.length;
-  const startPad = MAX_WIDTH * numEntities, entPad = numEntities;
-  const cand = [];
-  for (let id = 0; id < logits.length; id++) {
-    const st = Math.floor(id / startPad) % textLength;
-    const et = st + (Math.floor(id / entPad) % MAX_WIDTH);
-    const en = id % numEntities;
-    const p = sigmoid(logits[id]);
-    if (p >= threshold && st < textLength && et < textLength) {
-      cand.push({
-        text: text.slice(ws[st], we[et]),
+  // 5) decode: logits index = [startWord, width, entityType] -> sigmoid -> candidate spans
+  const numEntities = labels.length;
+  const startPad = MAX_WIDTH * numEntities;
+  const entPad = numEntities;
+  const minKeep = rawThreshold != null && Number.isFinite(Number(rawThreshold))
+    ? Math.min(Number(threshold), Number(rawThreshold))
+    : Number(threshold);
+  const rawSpans = [];
+  for (let idx = 0; idx < logits.length; idx++) {
+    const st = Math.floor(idx / startPad) % textLength;
+    const et = st + (Math.floor(idx / entPad) % MAX_WIDTH);
+    const en = idx % numEntities;
+    const p = sigmoid(logits[idx]);
+    if (p >= minKeep && st < textLength && et < textLength) {
+      rawSpans.push({
+        text: source.slice(ws[st], we[et]),
         start: ws[st],
         end: we[et],
-        type: entities[en],
+        type: labels[en],
         score: p,
       });
     }
   }
-  // 6) greedy flat NER: highest score first, drop overlaps
-  cand.sort((a, b) => b.score - a.score);
-  const keep = [];
-  for (const s of cand) {
-    if (!keep.some((k) => hasOverlap([s.start, s.end], [k.start, k.end]))) keep.push(s);
-  }
-  keep.sort((a, b) => a.start - b.start);
-  post({ type: "result", spans: keep, ms: Math.round(performance.now() - t0) });
+  // 6) resolve overlaps under flat or nested NER policy
+  const spans = resolveSpans(rawSpans, { threshold: Number(threshold), flatNer: Boolean(flatNer) });
+  post({
+    type: "result",
+    id,
+    spans,
+    rawSpans: rawThreshold != null ? rawSpans : undefined,
+    ms: Math.round(performance.now() - t0),
+    wordCount: textLength,
+    tokenCount: L,
+    numSpans,
+    device: "wasm",
+  });
 }
 
 self.addEventListener("message", async (e) => {
-  const { type } = e.data;
+  const { type, id } = e.data || {};
   try {
-    if (type === "load") await ensureLoaded();
-    else if (type === "extract") {
-      await extract(e.data.text, e.data.entities, e.data.threshold ?? 0.5);
+    if (type === "load") {
+      await ensureLoaded();
+      // Always emit ready even when already loaded so coalesced or retried callers never stall.
+      post({ type: "ready", device: "wasm" });
+    } else if (type === "extract") {
+      await extract({
+        id,
+        text: e.data.text,
+        entities: e.data.entities,
+        threshold: e.data.threshold ?? 0.5,
+        flatNer: e.data.flatNer ?? true,
+        rawThreshold: e.data.rawThreshold ?? null,
+      });
+    } else if (type === "dispose") {
+      const old = session;
+      session = null;
+      tokenizer = null;
+      loadPromise = null;
+      await old?.release?.();
     }
   } catch (err) {
     console.error("[gliner worker] error", err);
-    post({ type: "error", message: String(err?.message ?? err) });
+    post({ type: "error", id, message: String(err?.message ?? err) });
   }
 });
