@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { scanCacheInventory, scanCachedFiles, inspectModel } from "../lib/model-cache.js";
+import {
+  getRecord,
+  inspectModel,
+  recordValidated,
+  scanCachedFiles,
+  scanCacheInventory,
+} from "../lib/model-cache.js";
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -177,4 +183,162 @@ test("cache-file scan remains cache-major and local inspect timeout stays optimi
   // No IndexedDB: a missing validation record remains absent without a network or CacheStorage probe.
   const result = await withCacheMock(mock, () => inspectModel({ key: "never-seen", timeoutMs: 25 }));
   assert.deepEqual(result, { state: "absent", cachedFiles: 0 });
+});
+
+test("idb closes database handles on completion, error, and abort", async () => {
+  const oldIndexedDB = globalThis.indexedDB;
+  let closes = 0;
+  let mode = "complete";
+  globalThis.indexedDB = {
+    open: () => {
+      const request = {};
+      queueMicrotask(() => {
+        request.result = {
+          close: () => { closes++; },
+          transaction: () => {
+            const tx = {
+              objectStore: () => ({
+                get: () => {
+                  const getRequest = {};
+                  queueMicrotask(() => {
+                    if (mode === "complete") {
+                      getRequest.result = { key: "k" };
+                      getRequest.onsuccess?.();
+                      queueMicrotask(() => tx.oncomplete?.());
+                    } else if (mode === "error") {
+                      tx.error = new Error("tx failed");
+                      tx.onerror?.();
+                    } else {
+                      tx.onabort?.();
+                    }
+                  });
+                  return getRequest;
+                },
+              }),
+            };
+            return tx;
+          },
+        };
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+  try {
+    mode = "complete";
+    assert.deepEqual(await getRecord("k"), { key: "k" });
+    mode = "error";
+    assert.equal(await getRecord("k"), null);
+    mode = "abort";
+    assert.equal(await getRecord("k"), null);
+    assert.equal(closes, 3, "every IDB call must close its database handle");
+  } finally {
+    if (oldIndexedDB === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = oldIndexedDB;
+  }
+});
+
+test("cache-scoped inspectModel opens only recorded cacheNames without calling caches.keys()", async () => {
+  const urlA = "https://huggingface.co/owner/model/resolve/main/config.json";
+  const urlB = "https://huggingface.co/owner/model/resolve/main/model.onnx";
+  const urlMissing = "https://huggingface.co/owner/model/resolve/main/evicted.onnx";
+  const opened = [];
+  let keysCalled = 0;
+  const mock = {
+    caches: {
+      keys: async () => {
+        keysCalled++;
+        throw new Error("caches.keys() must not be called when cacheNames are recorded");
+      },
+      has: async (name) => name === "transformers-cache",
+      open: async (name) => {
+        opened.push(name);
+        const present = new Set([urlA, urlB]);
+        return {
+          match: async (u) => present.has(u) ? { ok: true } : undefined,
+        };
+      },
+    },
+  };
+  const record = {
+    files: [urlA, urlB, urlMissing],
+    cacheNames: ["transformers-cache", "deleted-cache"],
+  };
+  const result = await withCacheMock(mock, () =>
+    withValidationRecord(record, () => inspectModel({ key: "scoped-model", timeoutMs: 100 }))
+  );
+  assert.equal(keysCalled, 0, "scoped check must not enumerate all origin caches");
+  assert.deepEqual(opened, ["transformers-cache"], "only existing recorded caches should be opened");
+  assert.equal(result.state, "partial");
+  assert.equal(result.cachedFiles, 2);
+  assert.deepEqual(result.missing, [urlMissing]);
+});
+
+test("recordValidated persists cacheNames, totalBytes, and lastUsedAt while skipping shell/runtime caches", async () => {
+  const urlA = "https://huggingface.co/owner/demo/resolve/main/config.json";
+  const urlB = "https://huggingface.co/owner/demo/resolve/main/model.onnx";
+  const cacheMap = new Map([
+    ["webai-shell-v1", [{ url: urlA, bytes: "999" }]],
+    ["webai-runtime-v1", [{ url: urlB, bytes: "888" }]],
+    ["transformers-cache", [{ url: urlA, bytes: "120" }, { url: urlB, bytes: "4000" }]],
+  ]);
+  const mock = {
+    caches: {
+      keys: async () => [...cacheMap.keys()],
+      open: async (name) => ({
+        keys: async () => cacheMap.get(name).map((e) => ({ url: e.url })),
+        match: async (req) => {
+          const hit = cacheMap.get(name).find((e) => e.url === req.url);
+          return hit ? { headers: { get: (k) => k === "content-length" ? hit.bytes : null } } : undefined;
+        },
+      }),
+    },
+  };
+  const saved = [];
+  const oldIndexedDB = globalThis.indexedDB;
+  let closed = 0;
+  globalThis.indexedDB = {
+    open: () => {
+      const request = {};
+      queueMicrotask(() => {
+        request.result = {
+          close: () => { closed++; },
+          transaction: () => {
+            const tx = {
+              objectStore: () => ({
+                put: (rec) => {
+                  saved.push(rec);
+                  queueMicrotask(() => tx.oncomplete?.());
+                },
+              }),
+            };
+            return tx;
+          },
+        };
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+  try {
+    await withCacheMock(mock, () =>
+      recordValidated({
+        key: "transformers.js::owner/demo::q8",
+        modelId: "owner/demo",
+        runtime: "transformers.js",
+        dtype: "q8",
+        revision: "rev123",
+      })
+    );
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].files, [urlA, urlB]);
+    assert.deepEqual(saved[0].cacheNames, ["transformers-cache"]);
+    assert.equal(saved[0].totalBytes, 4120);
+    assert.equal(typeof saved[0].lastUsedAt, "string");
+    assert.equal(saved[0].validatedAt, saved[0].lastUsedAt);
+    assert.equal(closed, 1);
+  } finally {
+    if (oldIndexedDB === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = oldIndexedDB;
+  }
 });

@@ -246,3 +246,84 @@ test("abort before work throws AbortError and downloads nothing", async () => {
   );
   assert.equal(cache.store.size, 0);
 });
+
+test("deferred cleanup runs ONLY AFTER cache.put() succeeds", async () => {
+  const order = [];
+  let sawDeferCleanup = false;
+  const cache = {
+    async match() {
+      return undefined;
+    },
+    async put() {
+      order.push("cache.put");
+    },
+  };
+  await prefetchModel({
+    modelId: PALI,
+    files: ["onnx/decoder.onnx"],
+    deps: {
+      resolveInfo: async () => [{
+        file: "onnx/decoder.onnx",
+        url: assetUrl(PALI, "main", "onnx/decoder.onnx"),
+        size: 5_000_000,
+        oid: "b".repeat(64),
+      }],
+      cacheOpen: async () => cache,
+      download: async (opts) => {
+        sawDeferCleanup = opts.deferCleanup === true;
+        order.push("download");
+        return {
+          blob: new Blob(["weights"]),
+          total: 5_000_000,
+          cleanup: async () => {
+            order.push("cleanup");
+          },
+        };
+      },
+    },
+  });
+  assert.equal(sawDeferCleanup, true, "prefetchModel must opt into deferCleanup: true");
+  assert.deepEqual(order, ["download", "cache.put", "cleanup"]);
+});
+
+test("when cache.put() throws QuotaExceededError, cleanup() is NOT called so resume state survives", async () => {
+  let cleanupCalls = 0;
+  let sawDeferCleanup = false;
+  const cache = {
+    async match() {
+      return undefined;
+    },
+    async put() {
+      const err = new DOMException("Storage quota exceeded", "QuotaExceededError");
+      throw err;
+    },
+  };
+  await assert.rejects(
+    prefetchModel({
+      modelId: PALI,
+      files: ["onnx/decoder.onnx"],
+      deps: {
+        resolveInfo: async () => [{
+          file: "onnx/decoder.onnx",
+          url: assetUrl(PALI, "main", "onnx/decoder.onnx"),
+          size: 5_000_000,
+          oid: "c".repeat(64),
+        }],
+        cacheOpen: async () => cache,
+        download: async (opts) => {
+          sawDeferCleanup = opts.deferCleanup === true;
+          return {
+            blob: new Blob(["weights"]),
+            total: 5_000_000,
+            cleanup: async () => {
+              cleanupCalls++;
+            },
+          };
+        },
+      },
+    }),
+    (err) => err.name === "QuotaExceededError",
+  );
+  assert.equal(sawDeferCleanup, true, "prefetchModel must pass deferCleanup: true");
+  assert.equal(cleanupCalls, 0, "cleanup() must NOT run when cache.put() fails");
+});

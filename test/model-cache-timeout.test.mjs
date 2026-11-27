@@ -87,6 +87,9 @@ assert.match(
 );
 assert.match(loader, /Clear model cache/);
 assert.match(loader, /Clear older model version/);
+assert.match(loader, /navigator\.storage\?\.persist\?\./);
+assert.match(loader, /Low storage headroom/);
+assert.match(loader, /\/storage\//);
 assert.doesNotMatch(
   loader,
   /catch\s*\{\s*info\s*=\s*\{\s*state:\s*["']absent["']/,
@@ -103,6 +106,15 @@ assert.match(resumableLoader, /checkModelUpdate/);
 assert.match(resumableLoader, /void ui\.showStorage\(\)/);
 assert.match(resumableLoader, /may download/);
 assert.match(resumableLoader, /WebGPU availability check/);
+assert.match(resumableLoader, /model\.revision\s*\?\s*`\$\{baseKey\}::\$\{model\.revision\}`\s*:\s*baseKey/);
+assert.match(resumableLoader, /Re-download missing assets/);
+assert.match(resumableLoader, /Release from memory/);
+assert.match(resumableLoader, /serviceWorker\.register\(/);
+assert.doesNotMatch(
+  resumableLoader,
+  /case "partial":\s*(?:\/\/[^\n]*\n\s*)*beginLoad\("download"\)/,
+  "resumable loader must prompt on partial eviction instead of silently auto-downloading",
+);
 assert.doesNotMatch(
   resumableLoader,
   /catch\s*\{\s*info\s*=\s*\{\s*state:\s*["']absent["']/,

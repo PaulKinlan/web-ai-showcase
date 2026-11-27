@@ -3,7 +3,23 @@ const MODEL_HOSTS = new Set([
   "cdn-lfs.huggingface.co",
   "cdn-lfs-us-1.huggingface.co",
   "cas-bridge.xethub.hf.co",
+  "cas-bridge.xethub-eu.hf.co",
 ]);
+
+const XET_CDN_HOST_RE =
+  /^(?:cas-bridge\.xethub(?:-[a-z0-9-]+)?\.hf\.co|[a-z0-9-]+\.aws\.cdn\.hf\.co)$/i;
+
+export function isAppShellCache(cacheName) {
+  return cacheName === "webai-shell" || String(cacheName || "").startsWith("webai-shell-");
+}
+
+export function isRuntimeCache(cacheName) {
+  return String(cacheName || "").startsWith("webai-runtime-");
+}
+
+export function isAppOrRuntimeCache(cacheName) {
+  return isAppShellCache(cacheName) || isRuntimeCache(cacheName);
+}
 
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return "Size unavailable";
@@ -20,13 +36,14 @@ export function formatBytes(bytes) {
 }
 
 export function matchesModelId(url, modelId) {
-  return url.includes(`/${modelId}/`) || url.includes(encodeURIComponent(modelId));
+  return url === modelId || url.includes(`/${modelId}/`) ||
+    url.includes(encodeURIComponent(modelId));
 }
 
 export function inferHuggingFaceModelId(url) {
   try {
     const parsed = new URL(url);
-    if (!MODEL_HOSTS.has(parsed.hostname)) return null;
+    if (!MODEL_HOSTS.has(parsed.hostname) && !XET_CDN_HOST_RE.test(parsed.hostname)) return null;
     if (parsed.hostname !== "huggingface.co") return null;
     const match = parsed.pathname.match(/^\/(?:models\/)?([^/]+\/[^/]+)\/(?:resolve|blob)\//);
     return match ? decodeURIComponent(match[1]) : null;
@@ -35,8 +52,32 @@ export function inferHuggingFaceModelId(url) {
   }
 }
 
-function modelMeta(models, modelId) {
-  const model = models.find((item) => item.hfId === modelId || item.modelId === modelId);
+export function inferModelId(url) {
+  const hf = inferHuggingFaceModelId(url);
+  if (hf) return hf;
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname === "storage.googleapis.com") {
+      const mp = parsed.pathname.match(/^\/mediapipe-models\/([^/]+)\/([^/]+)\//);
+      if (mp) return `mediapipe-models/${decodeURIComponent(mp[1])}/${decodeURIComponent(mp[2])}`;
+    }
+    if (XET_CDN_HOST_RE.test(parsed.hostname)) {
+      return "huggingface-xet";
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function modelMeta(models, modelId, entryUrl = null) {
+  const model = models.find((item) =>
+    item.hfId === modelId ||
+    item.modelId === modelId ||
+    item.modelUrl === modelId ||
+    item.artifact?.url === modelId ||
+    (entryUrl && (item.modelUrl === entryUrl || item.artifact?.url === entryUrl))
+  );
   return model
     ? { title: model.title || model.name || model.slug, slug: model.slug, expectedMB: model.sizeMB }
     : { title: modelId, slug: null, expectedMB: null };
@@ -45,6 +86,22 @@ function modelMeta(models, modelId) {
 export function buildStorageInventory(
   { records = [], cacheEntries = [], partials = [], models = [] },
 ) {
+  const runtimeEntries = [];
+  const modelCacheEntries = [];
+  for (const entry of cacheEntries) {
+    if (isRuntimeCache(entry.cacheName)) {
+      runtimeEntries.push(entry);
+    } else if (!isAppShellCache(entry.cacheName)) {
+      modelCacheEntries.push(entry);
+    }
+  }
+  const uniqueRuntime = [
+    ...new Map(runtimeEntries.map((entry) => [entry.url, entry])).values(),
+  ];
+  const runtimeKnownBytes = uniqueRuntime
+    .filter((entry) => Number.isFinite(entry.bytes))
+    .reduce((sum, entry) => sum + entry.bytes, 0);
+
   const groups = new Map();
   const claimedUrls = new Set();
   for (const record of records) {
@@ -62,14 +119,14 @@ export function buildStorageInventory(
   }
   for (const group of groups.values()) {
     const recordUrls = new Set(group.records.flatMap((record) => record.files || []));
-    group.entries = cacheEntries.filter((entry) =>
+    group.entries = modelCacheEntries.filter((entry) =>
       recordUrls.has(entry.url) || matchesModelId(entry.url, group.modelId)
     );
     for (const entry of group.entries) claimedUrls.add(entry.url);
   }
-  for (const entry of cacheEntries) {
+  for (const entry of modelCacheEntries) {
     if (claimedUrls.has(entry.url)) continue;
-    const modelId = inferHuggingFaceModelId(entry.url);
+    const modelId = inferModelId(entry.url);
     if (!modelId) continue;
     if (!groups.has(modelId)) {
       groups.set(modelId, {
@@ -77,7 +134,7 @@ export function buildStorageInventory(
         records: [],
         entries: [],
         verified: false,
-        ...modelMeta(models, modelId),
+        ...modelMeta(models, modelId, entry.url),
       });
     }
     groups.get(modelId).entries.push(entry);
@@ -101,12 +158,17 @@ export function buildStorageInventory(
       validatedAt: group.records.map((record) =>
         record.validatedAt
       ).filter(Boolean).sort().at(-1) || null,
+      lastUsedAt: group.records.map((record) =>
+        record.lastUsedAt || record.validatedAt
+      ).filter(Boolean).sort().at(-1) || null,
     };
   }).filter((group) => group.fileCount > 0 || group.records.length > 0)
     .sort((a, b) => b.knownBytes - a.knownBytes || a.title.localeCompare(b.title));
   return {
     downloaded,
     partials: partials.slice().sort((a, b) => (b.receivedBytes || 0) - (a.receivedBytes || 0)),
+    runtimeEntries: uniqueRuntime,
+    runtimeKnownBytes,
     claimedUrls: [...claimedUrls],
     totalKnownBytes: downloaded.reduce((sum, group) => sum + group.knownBytes, 0) +
       partials.reduce((sum, partial) => sum + (partial.receivedBytes || 0), 0),
