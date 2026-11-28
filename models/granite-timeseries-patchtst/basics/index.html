@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inside PatchTST — Patch-12 Tokenization &amp; Channel Independence Lab · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect how IBM Granite PatchTST slices 512 timesteps into 42 Patch-12 tokens (+1 CLS), test channel independence live by perturbing Channel 0, and benchmark all 7 channels against seasonal persistence."
+    />
+    <link rel="canonical" href="https://webai.show/models/granite-timeseries-patchtst/basics/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🔬</text></svg>"
+    />
+    <style>
+      .model-loader button,
+      .model-loader summary,
+      main button,
+      main .button,
+      main select,
+      main summary,
+      .crumbs a,
+      .ladder-nav a,
+      details.show-code .sc-meta a {
+        min-block-size: 44px;
+      }
+      .model-loader summary,
+      .crumbs a,
+      .ladder-nav a,
+      details.show-code .sc-meta a {
+        display: inline-flex;
+        align-items: center;
+      }
+      .pt-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem 0.85rem;
+        align-items: center;
+        margin: 0.7rem 0;
+      }
+      .pt-bar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        color: var(--muted);
+        max-inline-size: 100%;
+      }
+      .pt-bar select {
+        max-inline-size: 100%;
+        min-inline-size: 0;
+      }
+      .pt-bar input[type="range"] {
+        min-block-size: 44px;
+        inline-size: min(100%, 9.5rem);
+      }
+      .pt-bar output {
+        font-weight: 600;
+        color: var(--color);
+        min-inline-size: 3.4rem;
+      }
+      .pt-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+        gap: 0.85rem;
+        margin: 0.8rem 0;
+      }
+      .pt-card {
+        padding: 0.85rem 0.95rem;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .pt-card h3 {
+        margin: 0 0 0.4rem;
+        font-size: 0.96rem;
+      }
+      .pt-canvas {
+        display: block;
+        inline-size: 100%;
+        block-size: 240px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+      }
+      .pt-patch-canvas {
+        display: block;
+        inline-size: 100%;
+        block-size: 175px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+      }
+      .pt-impact-canvas {
+        display: block;
+        inline-size: 100%;
+        block-size: 220px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+      }
+      .pt-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.4rem), 1fr));
+        gap: 0.55rem;
+        margin-top: 0.75rem;
+      }
+      .pt-metric {
+        padding: 0.55rem 0.7rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .pt-metric span {
+        display: block;
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .pt-metric strong {
+        font-family: var(--font-mono);
+        font-size: 0.88rem;
+      }
+      .pt-table-wrap {
+        overflow-x: auto;
+        max-inline-size: 100%;
+        margin-top: 0.65rem;
+      }
+      .pt-table {
+        inline-size: 100%;
+      }
+      .pt-table td.mono,
+      .pt-table th.mono {
+        font-family: var(--font-mono);
+      }
+      .pt-pill-good {
+        display: inline-flex;
+        padding: 0.12rem 0.45rem;
+        border-radius: 999px;
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: var(--good);
+        border: 1px solid color-mix(in srgb, var(--good) 45%, var(--border));
+        background: color-mix(in srgb, var(--good) 12%, var(--bg-raised));
+      }
+      .pt-pill-warn {
+        display: inline-flex;
+        padding: 0.12rem 0.45rem;
+        border-radius: 999px;
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: var(--warn);
+        border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+        background: color-mix(in srgb, var(--warn) 12%, var(--bg-raised));
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">IBM Granite PatchTST</a>
+      <span aria-hidden="true">·</span>
+      <span>Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Granite PatchTST use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <main>
+      <header>
+        <p class="eyebrow">
+          use case · basics · Patch-12 tokenization &amp; channel independence lab · q8 WASM · 0.77 MB
+        </p>
+        <h1>Inside PatchTST: Patch-12 Tokenization &amp; Channel Independence Lab</h1>
+        <p class="lede">
+          See the two core architectural choices declared in IBM's <code>config.json</code>:
+          <strong>1) Patch-12 tokenization</strong> (<code>patch_length: 12, patch_stride: 12</code> slices 512 steps
+          into <strong>42 patches + 1 <code>[CLS]</code> token = 43 tokens</strong>, cutting attention cost by ~140× vs
+          pointwise attention) and <strong>2) Channel Independence</strong> (<code>channel_attention: false,
+          share_embedding: true</code> — every channel passes through the exact same Transformer weights independently!).
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h">1 · Granite PatchTST worker (0.77 MB q8 WASM)</h2>
+        <div id="loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h">2 · Live Channel-Independence Perturbation &amp; Patch-12 Inspector</h2>
+        <p class="muted" style="margin-top:0">
+          Spike a single channel's final 48 steps and run two back-to-back live inferences (baseline vs perturbed).
+          Because <code>channel_attention: false</code>, the target channel shifts dramatically while channels 1–6 stay
+          near-invariant (any tiny residual &lt;1% comes purely from shared per-tensor <code>q8</code> dynamic activation scaling).
+        </p>
+
+        <div class="pt-bar">
+          <label for="scenarioSelect">
+            Scenario
+            <select id="scenarioSelect">
+              <option value="ett-grid" selected>Grid &amp; Transformer Load (ETTh1)</option>
+              <option value="server-fleet">Server Fleet Telemetry</option>
+              <option value="weather-array">Solar &amp; Wind Weather Array</option>
+              <option value="building-hvac">Smart Building HVAC</option>
+            </select>
+          </label>
+          <label for="targetChSelect">
+            Perturb channel
+            <select id="targetChSelect"></select>
+          </label>
+          <label for="shockKindSelect">
+            Shock type
+            <select id="shockKindSelect">
+              <option value="spike" selected>Sudden pulse spike</option>
+              <option value="step">Step regime jump</option>
+              <option value="outage">Sensor drop / outage</option>
+              <option value="oscillation">High-freq oscillation</option>
+            </select>
+          </label>
+          <label for="sigmaSlider">
+            Magnitude
+            <input id="sigmaSlider" type="range" min="1" max="6" step="0.5" value="3.5" />
+            <output id="sigmaOut" for="sigmaSlider">+3.5σ</output>
+          </label>
+          <button id="runLabBtn" type="button" disabled>Run independence experiment</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Prepare Granite PatchTST above to inspect Patch-12 tokens and test channel independence live.
+        </p>
+
+        <div class="pt-grid">
+          <article class="pt-card" aria-labelledby="tok-h">
+            <h3 id="tok-h">Patch-12 token strip (<code>[CLS]</code> + 42 patches = 43 tokens)</h3>
+            <p class="muted" style="margin:0 0 0.5rem;font-size:0.82rem">
+              512 steps ÷ stride 12 yields 42 non-overlapping patches (steps 0..503; 8 remainder steps) fed to 3 shared Transformer layers (<code>d_model=128</code>, 16 heads).
+            </p>
+            <canvas
+              id="patchCanvas"
+              class="pt-patch-canvas"
+              width="520"
+              height="175"
+              role="img"
+              aria-label="42 Patch-12 standardized tokens plus CLS token bar chart"
+            ></canvas>
+          </article>
+
+          <article class="pt-card" aria-labelledby="ind-h">
+            <h3 id="ind-h">Measured cross-channel coupling (<code>|Δpred| / σ</code>)</h3>
+            <p class="muted" style="margin:0 0 0.5rem;font-size:0.82rem">
+              Target channel reacts strongly to the shock; the 6 unperturbed channels exhibit near-zero drift, verifying channel independence in live WASM inference.
+            </p>
+            <canvas
+              id="impactCanvas"
+              class="pt-impact-canvas"
+              width="520"
+              height="220"
+              role="img"
+              aria-label="Measured forecast delta across all 7 channels after perturbing one target channel"
+            ></canvas>
+          </article>
+        </div>
+
+        <div class="pt-card" style="margin-top:0.8rem">
+          <h3 id="diffChartH">Perturbed target channel: baseline vs post-shock 96-step forecast</h3>
+          <canvas
+            id="diffCanvas"
+            class="pt-canvas"
+            width="860"
+            height="240"
+            role="img"
+            aria-label="Target channel baseline versus post-shock Granite PatchTST 96-step forecast comparison"
+          ></canvas>
+        </div>
+
+        <div class="pt-metrics" aria-label="Channel independence and tokenization telemetry">
+          <div class="pt-metric"><span>Tokens / channel</span><strong id="mTokens">43 (CLS + 42×12)</strong></div>
+          <div class="pt-metric"><span>Target max |Δpred|</span><strong id="mTargetDelta">—</strong></div>
+          <div class="pt-metric"><span>Max other-ch drift</span><strong id="mOtherDrift">—</strong></div>
+          <div class="pt-metric"><span>Isolation ratio</span><strong id="mIsolation">—</strong></div>
+          <div class="pt-metric"><span>Wins vs naive</span><strong id="mWins">—</strong></div>
+          <div class="pt-metric"><span>2× WASM pass</span><strong id="mLatency">—</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="bench-h">
+        <h2 id="bench-h">3 · All-7 Channels Benchmark: PatchTST vs Seasonal Persistence Baseline</h2>
+        <p class="muted" style="margin-top:0">
+          Live MAE, RMSE, and sMAPE across all 7 channels on the 96-step held-out horizon compared against a 24-step seasonal persistence baseline.
+        </p>
+
+        <div class="pt-table-wrap">
+          <table class="pt-table">
+            <thead>
+              <tr>
+                <th class="mono">Channel</th>
+                <th class="mono">PatchTST MAE</th>
+                <th class="mono">Naive MAE</th>
+                <th class="mono">RMSE</th>
+                <th class="mono">sMAPE</th>
+                <th class="mono">Skill vs naive</th>
+              </tr>
+            </thead>
+            <tbody id="benchBody">
+              <tr><td colspan="6" class="muted">Run the experiment above to compute live 7-channel holdout metrics.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">4 · Show the code — Patch-12 inspection &amp; worker forward pass</h2>
+        <details
+          class="show-code"
+          data-src="/web-ai-showcase/models/granite-timeseries-patchtst/patchtst-core.mjs"
+          data-lines="502-542"
+          data-title="Patch-12 tokenization inspector (computePatchTokens)"
+        >
+          <summary>
+            <span class="sc-badge">&lt;/&gt;</span>
+            <span>Show the code · <code>computePatchTokens()</code> — 512 steps → 42 Patch-12 tokens + <code>[CLS]</code></span>
+            <span class="sc-hint">patchtst-core.mjs · L502–542</span>
+          </summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="/web-ai-showcase/models/granite-timeseries-patchtst/worker.js"
+          data-lines="117-160"
+          data-title="Granite PatchTST WASM forward pass (runForecast)"
+        >
+          <summary>
+            <span class="sc-badge">&lt;/&gt;</span>
+            <span>Show the code · <code>runForecast()</code> — <code>past_values [1, 512, 7]</code> → <code>prediction_outputs [1, 96, 7]</code></span>
+            <span class="sc-hint">worker.js · L117–160</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import { hydrateShowCode } from "/web-ai-showcase/lib/show-code.js";
+      import {
+        applyChannelShock,
+        computePatchTokens,
+        evaluateMultivariateMetrics,
+        getScenarioById,
+        measureChannelIndependence,
+        packPastValues,
+        PREDICTION_LENGTH,
+        seasonalNaiveForecast,
+        splitScenarioWindow,
+      } from "../patchtst-core.mjs";
+      import {
+        clearEl,
+        drawChannelImpactChart,
+        drawForecastChart,
+        drawPatchTokensChart,
+        el,
+        PatchTSTEngine,
+      } from "../patchtst.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new PatchTSTEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let queuedRun = false;
+      let runSeq = 0;
+      let lastData = null;
+
+      function setStatus(text, cls = "") {
+        const s = $("status");
+        s.textContent = text;
+        s.className = cls ? `status ${cls}` : "status";
+      }
+
+      function syncControls() {
+        $("runLabBtn").disabled = !modelReady || busy;
+      }
+
+      function populateChannelSelect() {
+        const sc = getScenarioById($("scenarioSelect").value);
+        const sel = $("targetChSelect");
+        const prev = Number(sel.value);
+        clearEl(sel);
+        sc.channels.forEach((ch, idx) => {
+          const opt = el("option", { value: String(idx), text: `Ch ${idx} · ${ch.name} (${ch.label})` });
+          if (idx === (Number.isFinite(prev) && prev >= 0 && prev < 7 ? prev : 0)) opt.selected = true;
+          sel.appendChild(opt);
+        });
+      }
+
+      function renderTable(scenario, metrics) {
+        const body = $("benchBody");
+        clearEl(body);
+        if (!metrics?.perChannel?.length) {
+          body.appendChild(el("tr", {}, el("td", { colspan: 6, className: "muted", text: "Awaiting live run." })));
+          return;
+        }
+        metrics.perChannel.forEach((m, idx) => {
+          const ch = scenario.channels[idx];
+          const u = ch.unit ? ` ${ch.unit}` : "";
+          const pill = m?.skillGain != null
+            ? el("span", {
+                className: m.skillGain >= 1 ? "pt-pill-good" : "pt-pill-warn",
+                text: `${m.skillGain.toFixed(2)}×`,
+              })
+            : el("span", { className: "muted", text: "—" });
+          body.appendChild(
+            el("tr", {}, [
+              el("td", { className: "mono", text: `${ch.name} (${ch.label})` }),
+              el("td", { className: "mono", text: m ? `${m.mae.toFixed(2)}${u}` : "—" }),
+              el("td", { className: "mono", text: m?.naiveMae != null ? `${m.naiveMae.toFixed(2)}${u}` : "—" }),
+              el("td", { className: "mono", text: m ? `${m.rmse.toFixed(2)}${u}` : "—" }),
+              el("td", { className: "mono", text: m ? `${m.smape.toFixed(1)}%` : "—" }),
+              el("td", {}, pill),
+            ]),
+          );
+        });
+      }
+
+      function renderVisuals() {
+        if (!lastData) return;
+        const { scenario, targetCh, tokenInfo, impact, perturbedCtx, basePred, pertPred, holdout } = lastData;
+        const ch = scenario.channels[targetCh];
+        drawPatchTokensChart($("patchCanvas"), tokenInfo);
+        drawChannelImpactChart($("impactCanvas"), impact, scenario.channels.map((c) => c.name));
+        drawForecastChart($("diffCanvas"), {
+          context: perturbedCtx,
+          forecast: pertPred,
+          baselineForecast: basePred,
+          actual: holdout,
+          horizon: PREDICTION_LENGTH,
+          historyTail: 160,
+          unit: ch.unit,
+          channelLabel: `${ch.label} (shocked vs baseline)`,
+        });
+      }
+
+      async function runLab() {
+        if (!modelReady) return;
+        if (busy) {
+          queuedRun = true;
+          return;
+        }
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        const scenario = getScenarioById($("scenarioSelect").value);
+        const targetCh = Number($("targetChSelect").value) || 0;
+        const shockKind = $("shockKindSelect").value;
+        const sigma = Number($("sigmaSlider").value) || 3.5;
+        $("sigmaOut").textContent = `+${sigma.toFixed(1)}σ`;
+
+        const split = splitScenarioWindow(scenario);
+        const packed = packPastValues(split.contextByChannel);
+        const shockedPast = applyChannelShock(packed.pastValues, targetCh, {
+          kind: shockKind,
+          sigma,
+          channelStd: packed.channelStats[targetCh].std,
+          startStep: 464,
+          endStep: 511,
+        });
+
+        setStatus(`Running 2× Granite PatchTST passes (baseline + ${shockKind} on ${scenario.channels[targetCh].name})…`);
+
+        try {
+          const baseRes = await engine.forecast(packed.pastValues);
+          if (seq !== runSeq || !modelReady) return;
+          const pertRes = await engine.forecast(shockedPast);
+          if (seq !== runSeq || !modelReady) return;
+
+          const naiveByCh = seasonalNaiveForecast(packed.context7, PREDICTION_LENGTH, scenario.seasonPeriod || 24);
+          const metrics = evaluateMultivariateMetrics(split.holdoutByChannel, baseRes.byChannel, naiveByCh, 7);
+          const impact = measureChannelIndependence(baseRes.byChannel, pertRes.byChannel, targetCh, packed.channelStats);
+          const tokenInfo = computePatchTokens(packed.context7[targetCh]);
+
+          // Extract perturbed context for target channel
+          const perturbedCtx = new Float64Array(512);
+          for (let t = 0; t < 512; t++) perturbedCtx[t] = shockedPast[t * 7 + targetCh];
+
+          lastData = {
+            scenario,
+            targetCh,
+            tokenInfo,
+            impact,
+            perturbedCtx,
+            basePred: baseRes.byChannel[targetCh],
+            pertPred: pertRes.byChannel[targetCh],
+            holdout: split.holdoutByChannel[targetCh],
+          };
+
+          const chUnit = scenario.channels[targetCh].unit ? ` ${scenario.channels[targetCh].unit}` : "";
+          $("mTargetDelta").textContent = `${impact.targetMaxDelta.toFixed(2)}${chUnit} (${impact.targetNormDelta.toFixed(1)}%σ)`;
+          $("mOtherDrift").textContent = `${impact.maxOtherNormPct.toFixed(2)}%σ`;
+          $("mIsolation").textContent = Number.isFinite(impact.isolationRatio)
+            ? `${impact.isolationRatio.toFixed(0)}× isolated`
+            : "∞ isolated";
+          $("mWins").textContent = `${metrics.winsOverNaive} / 7 channels`;
+          $("mLatency").textContent = `${(baseRes.inferMs + pertRes.inferMs).toFixed(1)} ms`;
+
+          renderTable(scenario, metrics);
+          renderVisuals();
+
+          setStatus(
+            `Done in ${(baseRes.inferMs + pertRes.inferMs).toFixed(1)} ms (2 passes): ` +
+              `${scenario.channels[targetCh].name} shifted ${impact.targetNormDelta.toFixed(1)}%σ vs max ` +
+              `${impact.maxOtherNormPct.toFixed(2)}%σ on channels 1–6 (q8 shared activation scale), ` +
+              `beating naive on ${metrics.winsOverNaive}/7 channels.`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq === runSeq && !err?.isDisposed) {
+            setStatus(`Lab error: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+            if (queuedRun && modelReady) {
+              queuedRun = false;
+              void runLab();
+            }
+          }
+        }
+      }
+
+      $("scenarioSelect").addEventListener("change", () => {
+        populateChannelSelect();
+        if (modelReady) void runLab();
+      });
+      $("targetChSelect").addEventListener("change", () => { if (modelReady) void runLab(); });
+      $("shockKindSelect").addEventListener("change", () => { if (modelReady) void runLab(); });
+      $("sigmaSlider").addEventListener("input", () => {
+        $("sigmaOut").textContent = `+${Number($("sigmaSlider").value).toFixed(1)}σ`;
+      });
+      $("sigmaSlider").addEventListener("change", () => { if (modelReady) void runLab(); });
+      $("runLabBtn").addEventListener("click", () => void runLab());
+      window.addEventListener("resize", () => renderVisuals());
+
+      populateChannelSelect();
+
+      createModelLoader({
+        mount: $("loader"),
+        model: {
+          modelId: "onnx-community/granite-timeseries-patchtst",
+          runtime: "transformers",
+          dtype: "q8",
+          sizeMB: 0.77,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          void runLab();
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}`, "err");
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq++;
+          queuedRun = false;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Granite PatchTST released from memory. Click Load model into memory to re-initialise from cache.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        queuedRun = false;
+        engine.dispose("Page hidden");
+      });
+    </script>
+  </body>
+</html>
