@@ -185,6 +185,14 @@ test("qa-core abstention logic, calibration curve, sentence coverage heat-map, a
   assert.equal(abst.abstained, true);
   assert.ok(abst.verdict.includes("ABSTAINED"));
 
+  // Exact [0, 1] boundary thresholds (regression for tau=0.00 falsy snap bug)
+  const zeroTau = decideAbstention(0.0001, 0.99, 0);
+  assert.equal(zeroTau.threshold, 0);
+  assert.equal(zeroTau.abstained, false);
+  const oneTau = decideAbstention(0.99, 0.001, 1);
+  assert.equal(oneTau.threshold, 1);
+  assert.equal(oneTau.abstained, true);
+
   // Calibration sweep cleanly achieves 100% accuracy & 0% hallucination rate
   const samples = [
     { answerable: true, topScore: 0.99 },
@@ -389,8 +397,27 @@ test("presets, static invariants, NON_LITERAL_STAGE_PATTERNS, zero .innerHTML, z
     path.join(MODEL_DIR, "qa.js"),
   ];
 
+  const jsonFiles = [
+    path.join(MODEL_DIR, "conformance.json"),
+    path.join(MODEL_DIR, "_questions.json"),
+  ];
+
   // Confirm no acceptance.json exists (parent handles manifests)
   assert.equal(fs.existsSync(path.join(MODEL_DIR, "acceptance.json")), false);
+
+  // Exact audit-model-currency.mjs Stage 9 version token hygiene across EVERY text file (incl. JSON!)
+  const auditTransformersRe = /@huggingface\/transformers@([^/ \t"'<>`]+)/g;
+  const auditOrtRe = /onnxruntime-web@([^/ \t"'<>`]+)/g;
+  for (const file of [...htmlRoutes, ...jsFiles, ...jsonFiles]) {
+    const src = fs.readFileSync(file, "utf8");
+    const rel = path.relative(ROOT, file);
+    for (const m of src.matchAll(auditTransformersRe)) {
+      assert.match(m[1], /^\d+\.\d+\.\d+$/, `Invalid non-semver transformers pin token in ${rel}: ${m[0]}`);
+    }
+    for (const m of src.matchAll(auditOrtRe)) {
+      assert.match(m[1], /^\d+\.\d+\.\d+$/, `Invalid non-semver ORT pin token in ${rel}: ${m[0]}`);
+    }
+  }
 
   for (const file of [...htmlRoutes, ...jsFiles]) {
     const src = fs.readFileSync(file, "utf8");
@@ -411,14 +438,6 @@ test("presets, static invariants, NON_LITERAL_STAGE_PATTERNS, zero .innerHTML, z
       assert.doesNotMatch(src, /["'`]#[0-9a-fA-F]{3,8}["'`]/, `Found raw hex color in ${rel}`);
     }
 
-    // Zero non-semver @huggingface/transformers@ or onnxruntime-web@ markers
-    for (const m of src.matchAll(/@huggingface\/transformers@([^\s"'`<>),]+)/g)) {
-      assert.match(m[1], /^\d+\.\d+\.\d+$/, `Invalid non-semver transformers pin in ${rel}: ${m[0]}`);
-    }
-    for (const m of src.matchAll(/onnxruntime-web@([^\s"'`<>),]+)/g)) {
-      assert.match(m[1], /^\d+\.\d+\.\d+$/, `Invalid non-semver ORT pin in ${rel}: ${m[0]}`);
-    }
-
     // NON_LITERAL_STAGE_PATTERNS compliance
     const scanSrc = file.endsWith(".html") ? stripHtmlNonScript(src) : src;
     const blanked = stripCommentsAndStrings(scanSrc);
@@ -429,13 +448,23 @@ test("presets, static invariants, NON_LITERAL_STAGE_PATTERNS, zero .innerHTML, z
     }
   }
 
-  // Worker lifecycle & shared Transformers.js pin check
+  // Worker lifecycle, shared Transformers.js pin, and no Python-only pipeline option
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
   assert.match(workerSrc, /import\s*\{\s*TRANSFORMERS_URL\s*\}\s*from\s*"\.\.\/\.\.\/lib\/webai\.js"/);
   assert.doesNotMatch(workerSrc, /cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers@/, "worker.js must use shared TRANSFORMERS_URL, not a local override");
+  assert.doesNotMatch(workerSrc, /handle_impossible_answer/, "worker.js must not pass unsupported Python-only handle_impossible_answer to Transformers.js pipeline");
   for (const token of ["disposeEpoch", "loadEpoch", "cancelledByEpoch", "enqueueOp", "reqDisposeEpoch", "dispose?.()"]) {
     assert.ok(workerSrc.includes(token), `worker.js missing lifecycle guard: ${token}`);
   }
+
+  // Basics tau=0.00 slider boundary regression guard (must not use falsy || fallback)
+  const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics", "index.html"), "utf8");
+  assert.doesNotMatch(basicsHtml, /Number\(\$\("calThreshold"\)\.value\)\s*\|\|/, "basics/index.html must not use || fallback on calThreshold (breaks tau=0.00)");
+
+  // Knock-out replacement produces clean English without duplicate words
+  const contractTrap = PERTURBATION_PRESETS.find((p) => p.id === "contract-trap");
+  const koDays = contractTrap.knockouts.find((k) => k.id === "ko-days");
+  assert.doesNotMatch(contractTrap.passage.replace(koDays.target, koDays.replacement), /\bprior\s+prior\b/i);
 
   // Required landmarks & literal model IDs on all 5 HTML routes
   for (const file of htmlRoutes) {

@@ -271,8 +271,8 @@ async function runAnswer({
   const k = Math.round(clampNumber(topk, 1, 10, DEFAULT_TOPK));
   const t0 = performance.now();
 
-  // Official Transformers.js question-answering pipeline call.
-  const pipeOut = await pipe(cleanQ, cleanCtx, { top_k: k, handle_impossible_answer: true });
+  // Official Transformers.js question-answering pipeline call (real <s> null probability is computed below).
+  const pipeOut = await pipe(cleanQ, cleanCtx, { top_k: k });
   assertEpoch(myLoadEpoch, reqDisposeEpoch);
   const pipeMs = Math.round((performance.now() - t0) * 10) / 10;
 

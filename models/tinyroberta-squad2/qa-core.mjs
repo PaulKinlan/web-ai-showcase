@@ -179,7 +179,7 @@ export function locateSpanInContext(context, rawAnswer, preferredFrom = 0) {
 export function decideAbstention(topSpanScore, nullProb, threshold = DEFAULT_ABSTENTION_THRESHOLD) {
   const score = Number.isFinite(topSpanScore) ? Math.max(0, topSpanScore) : 0;
   const pNull = Number.isFinite(nullProb) ? clampNumber(nullProb, 0, 1, 0) : 0;
-  const t = clampNumber(threshold, 0.01, 0.99, DEFAULT_ABSTENTION_THRESHOLD);
+  const t = clampNumber(threshold, 0, 1, DEFAULT_ABSTENTION_THRESHOLD);
   const abstained = score < t;
   const confidenceMargin = score - pNull;
   const verdict = abstained ? "ABSTAINED (not stated in passage)" : "ANSWERED (grounded span)";
@@ -840,7 +840,7 @@ export const PERTURBATION_PRESETS = Object.freeze([
     passage:
       "This Services Agreement commences on April 1, 2026 for a twenty-four month initial term. Either party may terminate for convenience by giving sixty (60) days prior written notice. Aggregate liability is capped at twelve months of paid subscription fees. Production data is encrypted at rest with AES-256 in Frankfurt, Germany.",
     knockouts: [
-      { id: "ko-days", label: "Delete “sixty (60) days”", target: "sixty (60) days", replacement: "prior" },
+      { id: "ko-days", label: "Delete “sixty (60) days”", target: "sixty (60) days ", replacement: "" },
       { id: "ko-term-sent", label: "Delete entire termination sentence", target: "Either party may terminate for convenience by giving sixty (60) days prior written notice. ", replacement: "" },
       { id: "ko-hosting", label: "Delete Frankfurt sentence (control)", target: " Production data is encrypted at rest with AES-256 in Frankfurt, Germany.", replacement: "" },
     ],

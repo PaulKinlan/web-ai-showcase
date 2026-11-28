@@ -805,23 +805,38 @@ export function drawCalibrationCanvas(canvas, curvePoints, activeThreshold = DEF
   ctx.stroke();
   ctx.restore();
 
-  // Legend
-  ctx.font = `11px ${t.fontMono}`;
+  // Legend (compact labels + wrap on narrow <= 380px canvases so nothing clips right edge)
+  const narrow = cssW <= 380;
+  ctx.font = `${narrow ? 10 : 11}px ${t.fontMono}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  const legendItems = [
-    { color: t.good, label: "Accuracy" },
-    { color: t.bad, label: "Hallucination (FP)" },
-    { color: t.warn, label: "False abstain (FN)" },
-    { color: t.accent, label: `τ=${activeThreshold.toFixed(2)}` },
-  ];
+  const legendItems = narrow
+    ? [
+        { color: t.good, label: "Acc" },
+        { color: t.bad, label: "FP" },
+        { color: t.warn, label: "FN" },
+        { color: t.accent, label: `τ=${activeThreshold.toFixed(2)}` },
+      ]
+    : [
+        { color: t.good, label: "Accuracy" },
+        { color: t.bad, label: "Hallucination (FP)" },
+        { color: t.warn, label: "False abstain (FN)" },
+        { color: t.accent, label: `τ=${activeThreshold.toFixed(2)}` },
+      ];
+  const gap = narrow ? 16 : 24;
   let lx = padL;
+  let ly = 11;
   for (const item of legendItems) {
+    const w = 14 + ctx.measureText(item.label).width;
+    if (lx > padL && lx + w > cssW - padR) {
+      lx = padL;
+      ly += 12;
+    }
     ctx.fillStyle = item.color;
-    ctx.fillRect(lx, 9, 10, 6);
+    ctx.fillRect(lx, ly - 3, 9, 6);
     ctx.fillStyle = t.color;
-    ctx.fillText(item.label, lx + 14, 12);
-    lx += ctx.measureText(item.label).width + 26;
+    ctx.fillText(item.label, lx + 13, ly);
+    lx += w + gap;
   }
 }
 
