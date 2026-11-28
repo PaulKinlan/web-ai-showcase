@@ -96,14 +96,14 @@ async function disposeLoaded() {
   await releaseCurrentModelOnly();
 }
 
-async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}) {
+async function ensureLoaded(preferredBackend = "auto", { emitReady = true, loadId = null } = {}) {
   const reqBackend = String(preferredBackend || "auto").toLowerCase();
 
   // Synchronous coalescing before any await.
   if (loadingPromise && loadingBackend === reqBackend) {
     const res = await loadingPromise;
     if (emitReady && model && processor && activeConfig) {
-      post({ type: "ready", ...activeConfig, gpu: res.gpu });
+      post({ type: "ready", ...activeConfig, gpu: res.gpu, loadId });
     }
     return activeConfig;
   }
@@ -117,7 +117,7 @@ async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}
       (reqBackend === "wasm" && activeConfig.device === "wasm") ||
       (reqBackend === "webgpu" && activeConfig.device === "webgpu"))
   ) {
-    if (emitReady) post({ type: "ready", ...activeConfig, gpu: lastGpu });
+    if (emitReady) post({ type: "ready", ...activeConfig, gpu: lastGpu, loadId });
     return activeConfig;
   }
 
@@ -229,7 +229,7 @@ async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}
   try {
     const res = await task;
     if (emitReady && myEpoch === loadEpoch) {
-      post({ type: "ready", ...res.config, gpu: res.gpu });
+      post({ type: "ready", ...res.config, gpu: res.gpu, loadId });
     }
     return res.config;
   } finally {
@@ -338,7 +338,14 @@ self.addEventListener("message", async (e) => {
       });
       post({ type: "probe-result", gpu, recommended });
     } else if (type === "load") {
-      await enqueueOp(() => ensureLoaded(data.backend || "auto", { emitReady: true }));
+      const reqBackend = String(data.backend || "auto").toLowerCase();
+      // Synchronously invalidate any in-flight load targeting a DIFFERENT backend before enqueuing.
+      if (loadingPromise && loadingBackend !== reqBackend) {
+        loadEpoch += 1;
+      }
+      await enqueueOp(() =>
+        ensureLoaded(reqBackend, { emitReady: true, loadId: data.loadId ?? null }),
+      );
     } else if (type === "extract") {
       await enqueueOp(() => extractFeatures(data));
     } else if (type === "dispose") {

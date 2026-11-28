@@ -1248,6 +1248,38 @@ export function formatExportCsv(rows, columns) {
   return lines.join("\r\n") + "\r\n";
 }
 
+/**
+ * Build a collision-proof, formula-safe RFC 4180 CSV for a pairwise similarity matrix.
+ * Uses positional column construction (never object keys), so uploaded filenames like "photo",
+ * "category", "__proto__", or duplicate filenames can never overwrite metadata or sibling columns.
+ */
+export function buildSimilarityMatrixCsv(items, matrix) {
+  const list = Array.isArray(items) ? items : [];
+  const seen = new Map();
+  const reserved = new Set(["photo", "category"]);
+  const colHeaders = list.map((item, idx) => {
+    const base = String(item?.label || `photo-${idx + 1}`);
+    const count = (seen.get(base) || 0) + 1;
+    seen.set(base, count);
+    if (count > 1) return `${base} (#${count})`;
+    if (reserved.has(base.toLowerCase())) return `${base} (sim)`;
+    return base;
+  });
+
+  const headers = ["photo", "category", ...colHeaders];
+  const lines = [headers.map(escapeCsvCell).join(",")];
+  for (let r = 0; r < list.length; r++) {
+    const it = list[r];
+    const rowValues = [
+      it?.label ?? "",
+      it?.category ?? "",
+      ...list.map((_, c) => Number((matrix?.[r]?.[c] ?? 0).toFixed(4))),
+    ];
+    lines.push(rowValues.map(escapeCsvCell).join(","));
+  }
+  return lines.join("\r\n") + "\r\n";
+}
+
 export function formatExportJson(payload) {
   return (
     JSON.stringify(

@@ -32,6 +32,8 @@ export class DinoV3Engine {
     this.gpu = null;
     this.requestedBackend = null;
     this._loadingBackend = null;
+    this._loadId = 0;
+    this._activeLoadId = null;
     this.onProgress = null;
     this._loadWaiters = [];
     this._probeWaiters = [];
@@ -71,6 +73,7 @@ export class DinoV3Engine {
     this.ready = false;
     this.requestedBackend = null;
     this._loadingBackend = null;
+    this._activeLoadId = null;
     const w = this.worker;
     this.worker = null;
     if (w) {
@@ -131,6 +134,10 @@ export class DinoV3Engine {
         break;
       }
       case "ready": {
+        // Ignore stale ready replies from a superseded earlier backend load.
+        if (msg.loadId != null && this._activeLoadId != null && msg.loadId !== this._activeLoadId) {
+          break;
+        }
         this.ready = true;
         this.device = msg.device || "wasm";
         this.dtype = msg.dtype || this.dtype;
@@ -140,6 +147,7 @@ export class DinoV3Engine {
         this.gpu = msg.gpu || this.gpu;
         this.requestedBackend = this._loadingBackend || this.requestedBackend || "auto";
         this._loadingBackend = null;
+        this._activeLoadId = null;
         const info = {
           device: this.device,
           dtype: this.dtype,
@@ -242,15 +250,30 @@ export class DinoV3Engine {
       });
     }
     const worker = this._ensureWorker();
-    const shouldPost = this._loadWaiters.length === 0 || this._loadingBackend !== reqBackend;
+    const isSameInFlight = this._loadWaiters.length > 0 && this._loadingBackend === reqBackend;
     // Mark not-ready immediately so no extract job slips into an outgoing backend.
     this.ready = false;
+
+    if (isSameInFlight) {
+      return new Promise((resolve, reject) => {
+        this._loadWaiters.push({ resolve, reject, loadId: this._activeLoadId });
+      });
+    }
+
+    // Supersede any in-flight waiters targeting a different backend cleanly so they never receive the wrong backend.
+    if (this._loadWaiters.length > 0) {
+      const staleWaiters = this._loadWaiters;
+      this._loadWaiters = [];
+      const supErr = new Error(`Load for "${this._loadingBackend}" superseded by "${reqBackend}"`);
+      for (const w of staleWaiters) w.reject(supErr);
+    }
+
+    const loadId = ++this._loadId;
+    this._activeLoadId = loadId;
     this._loadingBackend = reqBackend;
     return new Promise((resolve, reject) => {
-      this._loadWaiters.push({ resolve, reject });
-      if (shouldPost) {
-        worker.postMessage({ type: "load", backend: reqBackend });
-      }
+      this._loadWaiters.push({ resolve, reject, loadId });
+      worker.postMessage({ type: "load", backend: reqBackend, loadId });
     });
   }
 

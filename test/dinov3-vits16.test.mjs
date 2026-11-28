@@ -9,6 +9,7 @@ import path from "node:path";
 import {
   ARCHITECTURE,
   buildForegroundMask,
+  buildSimilarityMatrixCsv,
   clusterNearDuplicates,
   computeBoundedDimensions,
   computeNormDiagnostics,
@@ -305,6 +306,27 @@ test("0x0 guard, white-flatten alpha compositing, formula-safe CSV neutralizatio
   const csv = formatExportCsv([{ a: "=1+1", b: "ok, fine" }], ["a", "b"]);
   assert.match(csv, /^a,b\r\n'=1\+1,"ok, fine"\r\n$/);
 
+  // Collision-proof pairwise similarity matrix CSV: "photo", "category", formula name, duplicate names
+  const advItems = [
+    { label: "photo", category: "Uploaded" },
+    { label: "category", category: "Uploaded" },
+    { label: "=SUM(A1)", category: "Uploaded" },
+    { label: "dup.png", category: "Uploaded" },
+    { label: "dup.png", category: "Uploaded" },
+  ];
+  const advMat = advItems.map((_, r) => advItems.map((__, c) => (r === c ? 1 : 0.25)));
+  const matCsv = buildSimilarityMatrixCsv(advItems, advMat);
+  const matLines = matCsv.trim().split("\r\n");
+  assert.equal(matLines.length, 6, "Header + 5 photo rows");
+  assert.equal(
+    matLines[0],
+    "photo,category,photo (sim),category (sim),'=SUM(A1),dup.png,dup.png (#2)",
+    "Reserved & duplicate column headers must be disambiguated and formula-neutralized",
+  );
+  assert.equal(matLines[1], "photo,Uploaded,1,0.25,0.25,0.25,0.25");
+  assert.equal(matLines[2], "category,Uploaded,0.25,1,0.25,0.25,0.25");
+  assert.equal(matLines[3], "'=SUM(A1),Uploaded,0.25,0.25,1,0.25,0.25");
+
   const json = JSON.parse(formatExportJson({ sample: true }));
   assert.equal(json.upstreamModel, UPSTREAM_MODEL);
   assert.equal(json.onnxRepo, ONNX_REPO);
@@ -456,6 +478,57 @@ test("DinoV3Engine enforces FIFO serialization, buffer cloning, coalesced load()
   spawned[2].emit("messageerror", {});
   await assert.rejects(l3, /unreadable message/);
   assert.equal(spawned[2].terminated, true);
+
+  // Concurrent DIFFERENT-backend load() supersedes earlier waiter & ignores stale ready with old loadId
+  const slowWasm = engine.load(null, { backend: "wasm" });
+  assert.equal(spawned.length, 4);
+  const firstLoadMsg = spawned[3].posted.find((x) => x.msg.type === "load");
+  const fastGpu = engine.load(null, { backend: "webgpu" });
+  await assert.rejects(slowWasm, /superseded/i);
+  const secondLoadMsg = spawned[3].posted.filter((x) => x.msg.type === "load")[1];
+  assert.notEqual(firstLoadMsg.msg.loadId, secondLoadMsg.msg.loadId);
+
+  // Stale ready for old loadId must be IGNORED (must not resolve fastGpu with wasm!)
+  spawned[3].emit("message", {
+    data: { type: "ready", device: "wasm", dtype: "q8", loadId: firstLoadMsg.msg.loadId },
+  });
+  assert.equal(engine.ready, false, "Stale ready from superseded loadId must be ignored");
+
+  // Matching ready for new loadId resolves fastGpu with webgpu
+  spawned[3].emit("message", {
+    data: { type: "ready", device: "webgpu", dtype: "q4", loadId: secondLoadMsg.msg.loadId },
+  });
+  const gpuRes = await fastGpu;
+  assert.equal(gpuRes.device, "webgpu");
+  assert.equal(engine.ready, true);
+
+  // Failed backend switch (e.g. WebGPU unavailable on CPU) followed by switch back to WASM recovers cleanly
+  const failGpu = engine.load(null, { backend: "webgpu" }); // already webgpu -> immediate; test wasm -> failed webgpu -> wasm
+  await failGpu;
+  const toWasm = engine.load(null, { backend: "wasm" });
+  const wasmLoadMsg = spawned[3].posted.filter((x) => x.msg.type === "load").at(-1);
+  spawned[3].emit("message", {
+    data: { type: "ready", device: "wasm", dtype: "q8", loadId: wasmLoadMsg.msg.loadId },
+  });
+  await toWasm;
+  const badGpu = engine.load(null, { backend: "webgpu" });
+  spawned[3].emit("message", {
+    data: { type: "error", id: null, message: "WebGPU q4 requested, but No WebGPU adapter returned." },
+  });
+  await assert.rejects(badGpu, /No WebGPU adapter/);
+  assert.equal(engine.ready, false);
+  assert.equal(engine.worker, null);
+
+  // Recovery switch back to WASM spawns a fresh worker (#5) and succeeds cleanly
+  const recoverWasm = engine.load(null, { backend: "wasm" });
+  assert.equal(spawned.length, 5);
+  const recLoadMsg = spawned[4].posted.find((x) => x.msg.type === "load");
+  spawned[4].emit("message", {
+    data: { type: "ready", device: "wasm", dtype: "q8", sizeMB: 21.94, loadId: recLoadMsg.msg.loadId },
+  });
+  const recInfo = await recoverWasm;
+  assert.equal(recInfo.device, "wasm");
+  assert.equal(engine.ready, true);
 });
 
 test("DinoV2Engine enforces FIFO serialization, coalesced load(), error recovery, and immediate-reject dispose()", async () => {
@@ -597,14 +670,25 @@ test("all 5 routes and workers satisfy pin hygiene, literal repo IDs, custom lic
     }
   }
 
-  // Overview prominent custom license disclosure
+  // Overview prominent custom license disclosure & backend-switch recovery / busy upload / focus guards
   const overviewHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
   assert.ok(overviewHtml.includes("https://ai.meta.com/resources/models-and-libraries/dinov3-license"));
   assert.ok(overviewHtml.includes("facebook/dinov3-vits16-pretrain-lvd1689m"));
+  assert.match(overviewHtml, /let loaderLoaded = false/);
+  assert.match(overviewHtml, /if \(\(!modelReady && !loaderLoaded\) \|\| busy\) return;/);
+  assert.match(overviewHtml, /backendSelect\.addEventListener\("change"[\s\S]*?const mySeq = \+\+runSeq;/);
+  assert.match(overviewHtml, /fileInput\.disabled = busy/);
+  assert.match(overviewHtml, /\.dv-upload-btn:has\(:focus-visible\)/);
+  assert.match(overviewHtml, /\.dv-upload-btn:has\(:disabled\)/);
 
-  // Basics Show the code exact complete-function data-lines check
+  // Worker synchronous epoch bump on different-backend load
+  assert.match(workerSrc, /if \(loadingPromise && loadingBackend !== reqBackend\)\s*\{\s*loadEpoch \+= 1;\s*\}/);
+
+  // Basics Show the code exact complete-function data-lines check + upload gating & focus CSS
   const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
   assert.match(basicsHtml, /lib\/show-code\.js/);
+  assert.match(basicsHtml, /fileInput\.disabled = busy/);
+  assert.match(basicsHtml, /\.b-upload-btn:has\(:focus-visible\)/);
   const dataLineMatches = [...basicsHtml.matchAll(/data-lines="(\d+)-(\d+)"/g)];
   assert.ok(dataLineMatches.length >= 2, "basics/index.html must expose Show the code panels with data-lines");
   const workerLines = workerSrc.split("\n");
@@ -615,7 +699,20 @@ test("all 5 routes and workers satisfy pin hygiene, literal repo IDs, custom lic
     assert.equal(workerLines[end - 1].trim(), "}", `Line ${end} must end function with '}'`);
   }
 
-  // Multi-model dual loader & per-stage isolation checks
+  // Practical collision-proof CSV export & upload focus CSS
+  const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /buildSimilarityMatrixCsv\(items, matrix\)/);
+  assert.match(practicalHtml, /\.p-upload-btn:has\(:focus-visible\)/);
+
+  // Wild upload gating, preset ObjectURL revocation, & upload focus CSS
+  const wildHtml = fs.readFileSync(path.join(MODEL_DIR, "wild/index.html"), "utf8");
+  assert.match(wildHtml, /uploadA\.disabled = busy/);
+  assert.match(wildHtml, /uploadB\.disabled = busy/);
+  assert.match(wildHtml, /async function handleUpload\(input, side\)\s*\{\s*if \(busy\)/);
+  assert.match(wildHtml, /URL\.revokeObjectURL\(uploadUrlA\)/);
+  assert.match(wildHtml, /\.w-upload-btn:has\(:focus-visible\)/);
+
+  // Multi-model dual loader, per-stage isolation, onReady !anyBusy guard, & release status else branches
   const multiHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /modelId:\s*"Xenova\/dinov2-small"/);
@@ -623,6 +720,10 @@ test("all 5 routes and workers satisfy pin hygiene, literal repo IDs, custom lic
   assert.match(multiHtml, /v2Busy/);
   assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /revokePendingDownloads/);
+  assert.equal([...multiHtml.matchAll(/if \(v3Ready && v2Ready && !anyBusy\(\)\)/g)].length, 2);
+  assert.match(multiHtml, /Head-to-head cancelled — both stages released from memory\./);
+  assert.match(multiHtml, /Stage 1 \(DINOv3\) released from memory\./);
+  assert.match(multiHtml, /Stage 2 \(DINOv2\) released from memory\./);
 
   // Validate conformance.json and _questions.json (when present)
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));

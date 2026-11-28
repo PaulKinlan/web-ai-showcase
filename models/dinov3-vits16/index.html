@@ -123,6 +123,15 @@
         border-color: var(--accent);
         color: var(--accent);
       }
+      .dv-upload-btn:has(:focus-visible) {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .dv-upload-btn:has(:disabled) {
+        opacity: 0.48;
+        cursor: not-allowed;
+        pointer-events: none;
+      }
       .dv-sr-only {
         position: absolute;
         inline-size: 1px;
@@ -748,6 +757,7 @@
       const mPcaVar = document.getElementById("mPcaVar");
 
       let modelReady = false;
+      let loaderLoaded = false;
       let busy = false;
       let runSeq = 0;
       let currentPresetId = OVERVIEW_PRESETS[0].id;
@@ -772,6 +782,7 @@
         const canRun = modelReady && !busy && Boolean(currentImg);
         extractBtn.disabled = !canRun;
         backendSelect.disabled = busy;
+        fileInput.disabled = busy;
         const hasFeatures = Boolean(lastFeatures);
         patchUpBtn.disabled = !hasFeatures;
         patchDownBtn.disabled = !hasFeatures;
@@ -1093,6 +1104,10 @@
 
       // Custom image upload (0x0 & white-flatten guarded)
       fileInput.addEventListener("change", async () => {
+        if (busy) {
+          fileInput.value = "";
+          return;
+        }
         const file = fileInput.files?.[0];
         fileInput.value = "";
         if (!file) return;
@@ -1150,6 +1165,7 @@
         load: async (onProgress) => engine.load(onProgress, { backend: backendSelect.value }),
         onReady: async (info) => {
           modelReady = true;
+          loaderLoaded = true;
           mBackend.textContent = `${info.device.toUpperCase()} ${info.dtype}`;
           syncControls();
           setStatus(`Meta DINOv3 ViT-S/16 ready on ${info.device.toUpperCase()} (${info.dtypeLabel}, ${info.sizeMB} MB).`);
@@ -1159,6 +1175,7 @@
         },
         onError: (err) => {
           modelReady = false;
+          loaderLoaded = false;
           syncControls();
           setStatus(`Load failed: ${err?.message || err}`, true);
         },
@@ -1169,33 +1186,42 @@
         },
         onDispose: () => {
           modelReady = false;
+          loaderLoaded = false;
           busy = false;
           syncControls();
           setStatus("Model released from memory (cached files remain on your device for instant re-initialisation).");
         },
       });
 
-      // Switching execution backend cleanly reloads the resident worker
+      // Switching execution backend cleanly reloads the resident worker (recovers even after a failed switch)
       backendSelect.addEventListener("change", async () => {
-        if (!modelReady || busy) return;
+        if ((!modelReady && !loaderLoaded) || busy) return;
+        const mySeq = ++runSeq;
         const target = backendSelect.value;
         busy = true;
         modelReady = false;
         syncControls();
         setStatus(`Switching DINOv3 backend to "${target}"…`);
+        let switchedOk = false;
         try {
           const info = await engine.load(null, { backend: target });
+          if (mySeq !== runSeq) return;
           modelReady = true;
-          busy = false;
+          switchedOk = true;
           mBackend.textContent = `${info.device.toUpperCase()} ${info.dtype}`;
-          syncControls();
           setStatus(`Switched cleanly to ${info.device.toUpperCase()} (${info.dtypeLabel}, ${info.sizeMB} MB).`);
-          if (currentImg) await runInference();
         } catch (err) {
-          busy = false;
+          if (mySeq !== runSeq) return;
           modelReady = engine.ready;
-          syncControls();
           setStatus(`Backend switch failed: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+        if (switchedOk && mySeq === runSeq && currentImg) {
+          await runInference();
         }
       });
 
