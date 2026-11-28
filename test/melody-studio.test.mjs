@@ -47,6 +47,7 @@ import {
 import {
   BasicPitchStageClient,
   captureMelodyExportSnapshot,
+  createMicSessionGuard,
   CrepeStageClient,
   GenreStageClient,
   isDisposedError,
@@ -326,10 +327,29 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
   const midNoBends = encodeStandardMidiFile(notes, { bpm: 120, includePitchBends: false });
   assert.equal(midNoBends.pitchBendCount, 0);
 
-  // Offline PCM synth WAV bounce honors tempo slow-down (0.5x is longer than 1.0x) and RIFF/WAVE header
+  // Offline PCM synth WAV bounce honors tempo slow-down (0.5x is longer than 1.0x), clips straddling loop notes, and writes valid RIFF/WAVE header
   const pcm1x = renderNotesToPcm(notes, { voiceId: "rhodes", rate: 1.0, sampleRate: BASIC_PITCH_SR });
   const pcmHalf = renderNotesToPcm(notes, { voiceId: "rhodes", rate: 0.5, sampleRate: BASIC_PITCH_SR });
   assert.ok(pcmHalf.length > pcm1x.length * 1.5, "0.5x practice slow-down must stretch rendered WAV length");
+
+  // Straddling loop note clipping: a 4s note clipped to loop [0.5s, 1.0s] yields ~0.85s buffer (0.5s + 0.35s tail), not 4.35s
+  const straddling = [{ id: "long-1", midi: 60, startSec: 0.0, durSec: 4.0, endSec: 4.0, velocity: 100 }];
+  const pcmClipped = renderNotesToPcm(straddling, {
+    voiceId: "electric-piano",
+    rate: 1.0,
+    sampleRate: BASIC_PITCH_SR,
+    loopEnabled: true,
+    loopStartSec: 0.5,
+    loopEndSec: 1.0,
+  });
+  assert.equal(pcmClipped.length, Math.round((0.5 + 0.35) * BASIC_PITCH_SR));
+  // Verify audio energy decays near end of clipped window rather than sustaining full 4s
+  let tailPeak = 0;
+  for (let i = Math.round(0.75 * BASIC_PITCH_SR); i < pcmClipped.length; i++) {
+    tailPeak = Math.max(tailPeak, Math.abs(pcmClipped[i]));
+  }
+  assert.ok(tailPeak < 0.05, `clipped loop note should end by 0.5s (+tail), got tailPeak=${tailPeak}`);
+
   const wavBytes = encodeWavPcm16(pcm1x, BASIC_PITCH_SR);
   assert.equal(Buffer.from(wavBytes.subarray(0, 4)).toString("ascii"), "RIFF");
   assert.equal(Buffer.from(wavBytes.subarray(8, 12)).toString("ascii"), "WAVE");
@@ -341,6 +361,17 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
     assert.ok(safe.startsWith('"\''), `expected single-quote formula guard for ${JSON.stringify(dangerous)}, got ${safe}`);
   }
   assert.equal(sanitizeCsvCell("Jazz Piano"), "Jazz Piano");
+
+  // gmProgram: 0 (Acoustic Grand Piano) MUST be preserved, while undefined/null defaults to 4 (Warm Rhodes)
+  const pianoSnap = captureMelodyExportSnapshot({
+    sourceId: "piano-zero",
+    voiceId: "electric-piano",
+    gmProgram: 0,
+    notes,
+  });
+  assert.equal(pianoSnap.gmProgram, 0, "gmProgram 0 (Acoustic Grand Piano) must not fall back to 4");
+  assert.equal(captureMelodyExportSnapshot({ sourceId: "default-prog", notes }).gmProgram, 4);
+  assert.equal(captureMelodyExportSnapshot({ sourceId: "null-prog", gmProgram: null, notes }).gmProgram, 4);
 
   const snap = captureMelodyExportSnapshot({
     sourceId: "blues-guitar",
@@ -514,6 +545,66 @@ test("WebMidiBridge degrades honestly when unavailable and sends valid MIDI fram
   assert.equal(sentFrames[1][0], 0xe0);
   assert.deepEqual(sentFrames[2], [0x80, 69, 0]);
   assert.deepEqual(sentFrames[3], [0xb0, 123, 0]);
+});
+
+test("createMicSessionGuard prevents double-start races and stops hot-mic tracks if aborted while getUserMedia is pending", async () => {
+  let resolvePrompt;
+  let calls = 0;
+  let tracksStopped = 0;
+  const fakeStream = {
+    getTracks: () => [
+      { stop() { tracksStopped++; } },
+      { stop() { tracksStopped++; } },
+    ],
+  };
+
+  const guard = createMicSessionGuard({
+    getUserMedia: () => {
+      calls++;
+      return new Promise((resolve) => {
+        resolvePrompt = resolve;
+      });
+    },
+  });
+
+  // 1. Start acquisition; second concurrent call must be rejected cleanly without calling getUserMedia twice
+  const firstPromise = guard.acquire({ audio: true });
+  assert.equal(guard.starting, true);
+  assert.equal(calls, 1);
+
+  const dup = await guard.acquire({ audio: true });
+  assert.equal(dup.ok, false);
+  assert.equal(dup.reason, "already-starting");
+  assert.equal(calls, 1, "concurrent double-start must never invoke getUserMedia a second time");
+
+  // 2. Abort (e.g. pagehide / preset switch / stop) BEFORE getUserMedia resolves -> returned stream tracks stopped immediately!
+  guard.abort();
+  assert.equal(guard.starting, false);
+  resolvePrompt(fakeStream);
+
+  const firstRes = await firstPromise;
+  assert.equal(firstRes.ok, false);
+  assert.equal(firstRes.reason, "aborted");
+  assert.equal(firstRes.stream, null);
+  assert.equal(tracksStopped, 2, "every MediaStreamTrack must be stopped immediately to prevent hot-mic leak");
+
+  // 3. Subsequent acquire after rejection resets starting cleanly
+  const errGuard = createMicSessionGuard({
+    getUserMedia: async () => {
+      throw new Error("Permission dismissed");
+    },
+  });
+  await assert.rejects(errGuard.acquire({ audio: true }), /Permission dismissed/);
+  assert.equal(errGuard.starting, false);
+
+  // 4. Clean normal acquisition succeeds
+  const okGuard = createMicSessionGuard({
+    getUserMedia: async () => fakeStream,
+  });
+  const okRes = await okGuard.acquire({ audio: true });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.stream, fakeStream);
+  assert.equal(okGuard.starting, false);
 });
 
 test("showcases/melody-studio/ enforces design tokens, exact data-lines, reused workers, pin hygiene, a11y & 1080x720 WebP thumbnail", () => {

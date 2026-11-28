@@ -1296,7 +1296,8 @@ export function renderNotesToPcm(
   const safeRate = clampNumber(rate, 0.5, 1.5, 1.0);
   const list = Array.isArray(notes) ? notes : [];
 
-  const filtered = loopEnabled && loopEndSec != null && loopEndSec > loopStartSec
+  const loopActive = Boolean(loopEnabled && loopEndSec != null && loopEndSec > loopStartSec);
+  const filtered = loopActive
     ? list.filter((n) => n.startSec < loopEndSec && n.endSec > loopStartSec)
     : list;
 
@@ -1304,10 +1305,10 @@ export function renderNotesToPcm(
     return new Float32Array(Math.round(sampleRate * 0.25));
   }
 
-  const originSec = loopEnabled && loopEndSec != null && loopEndSec > loopStartSec
+  const originSec = loopActive
     ? loopStartSec
     : Math.min(...filtered.map((n) => n.startSec));
-  const rawSpan = loopEnabled && loopEndSec != null && loopEndSec > loopStartSec
+  const rawSpan = loopActive
     ? loopEndSec - loopStartSec
     : Math.max(...filtered.map((n) => n.endSec)) - originSec;
 
@@ -1315,8 +1316,11 @@ export function renderNotesToPcm(
   const buf = new Float32Array(Math.round(totalSec * sampleRate));
 
   for (const n of filtered) {
-    const startSec = Math.max(0, (n.startSec - originSec) / safeRate);
-    const durSec = Math.max(0.06, n.durSec / safeRate);
+    const nEnd = Number.isFinite(n.endSec) ? n.endSec : n.startSec + n.durSec;
+    const clippedStart = loopActive ? Math.max(n.startSec, loopStartSec) : n.startSec;
+    const clippedEnd = loopActive ? Math.min(nEnd, loopEndSec) : nEnd;
+    const startSec = Math.max(0, (clippedStart - originSec) / safeRate);
+    const durSec = Math.max(0.06, Math.max(0, clippedEnd - clippedStart) / safeRate);
     const vel = clampNumber((n.velocity ?? 96) / 127, 0.25, 1.0, 0.78);
     const meanBend = Number.isFinite(n.meanCents) ? clampNumber(n.meanCents, -100, 100, 0) : 0;
     addSynthVoice(buf, sampleRate, {

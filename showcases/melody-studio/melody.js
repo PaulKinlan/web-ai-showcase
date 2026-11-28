@@ -769,10 +769,68 @@ export class WebMidiBridge {
   }
 }
 
+// ── 2b. Generation-Guarded Microphone Acquisition Helper (Zero Hot-Mic Leak) ────────────────────
+
+export function createMicSessionGuard({ getUserMedia = null } = {}) {
+  let gen = 0;
+  let starting = false;
+
+  const stopTracks = (stream) => {
+    for (const track of stream?.getTracks?.() || []) {
+      try { track.stop(); } catch { /* ignore */ }
+    }
+  };
+
+  return {
+    get gen() {
+      return gen;
+    },
+    get starting() {
+      return starting;
+    },
+    abort() {
+      gen += 1;
+      starting = false;
+      return gen;
+    },
+    async acquire(constraints) {
+      if (starting) {
+        return { ok: false, reason: "already-starting", stream: null, gen };
+      }
+      const fn = getUserMedia ||
+        (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia
+          ? (c) => navigator.mediaDevices.getUserMedia(c)
+          : null);
+      if (typeof fn !== "function") {
+        throw new Error("Microphone capture is unavailable in this browser or context (requires HTTPS/localhost).");
+      }
+      starting = true;
+      const myGen = ++gen;
+      let stream = null;
+      try {
+        stream = await fn(constraints);
+      } catch (err) {
+        if (myGen === gen) starting = false;
+        throw err;
+      }
+      if (myGen !== gen) {
+        stopTracks(stream);
+        return { ok: false, reason: "aborted", stream: null, gen: myGen };
+      }
+      starting = false;
+      return { ok: true, reason: null, stream, gen: myGen };
+    },
+  };
+}
+
 // ── 3. Snapshot-Safe Export & Download Utilities ────────────────────────────────────────────────
 
 export function captureMelodyExportSnapshot(state) {
   const safeId = String(state.sourceId || "melody").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") || "melody";
+  const rawProg = state.gmProgram === null || state.gmProgram === undefined || state.gmProgram === ""
+    ? NaN
+    : Number(state.gmProgram);
+  const gmProgram = Number.isFinite(rawProg) ? clampNumber(Math.round(rawProg), 0, 127, 4) : 4;
   return Object.freeze({
     exportedAt: state.exportedAt || new Date().toISOString(),
     sourceId: safeId,
@@ -790,7 +848,7 @@ export function captureMelodyExportSnapshot(state) {
     loopEndSec: Number(state.loopEndSec) || 0,
     voiceId: String(state.voiceId || "rhodes"),
     voiceLabel: String(state.voiceLabel || "Warm Rhodes"),
-    gmProgram: Number(state.gmProgram) || 4,
+    gmProgram,
     stagesAvailable: Object.freeze({
       basicPitch: Boolean(state.stagesAvailable?.basicPitch),
       crepe: Boolean(state.stagesAvailable?.crepe),
@@ -969,6 +1027,8 @@ class MelodyTransport {
     }
 
     if (usePitchBend && Array.isArray(pitchBendPoints) && pitchBendPoints.length > 0) {
+      osc1.detune.setValueAtTime(0, startAt);
+      osc2.detune.setValueAtTime(voice.detuneCents || 0, startAt);
       for (const pt of pitchBendPoints) {
         const ptTime = startAt + clampNumber(pt.tNorm, 0, 1, 0) * Math.max(0.05, durSec);
         const cents = clampNumber(pt.cents, -200, 200, 0);
@@ -1356,13 +1416,14 @@ export async function initMelodyStudio({ createModelLoader }) {
   const genreClient = new GenreStageClient();
   const midiBridge = new WebMidiBridge();
   const transport = new MelodyTransport(midiBridge);
+  const micGuard = createMicSessionGuard();
 
   let bpReady = false;
   let crepeReady = false;
   let genreReady = false;
-  let bpBusy = false;
-  let crepeBusy = false;
-  let genreBusy = false;
+  let bpActiveRunId = 0;
+  let crepeActiveRunId = 0;
+  let genreActiveRunId = 0;
   let runSeq = 0;
   let sampleSeq = 0;
   let pendingReadyRerun = false;
@@ -1424,20 +1485,24 @@ export async function initMelodyStudio({ createModelLoader }) {
   let micStopTimer = null;
   let liveTunerTrail = [];
 
-  const anyBusy = () => bpBusy || crepeBusy || genreBusy;
+  const isBpBusy = () => bpActiveRunId !== 0;
+  const isCrepeBusy = () => crepeActiveRunId !== 0;
+  const isGenreBusy = () => genreActiveRunId !== 0;
+  const anyBusy = () => isBpBusy() || isCrepeBusy() || isGenreBusy();
+  const micLocked = () => micActive || micGuard.starting;
 
   function setStatus(text, cls = "") {
     stageStatus.textContent = text;
     stageStatus.className = cls ? `status ${cls}` : "status";
   }
 
-  function updateTunerDisplay(pitchInfo, conf = 0, badgeLabel = "CREPE") {
+  function updateTunerDisplay(pitchInfo, conf = 0, badgeLabel = "CREPE", { detailText = null } = {}) {
     if (!pitchInfo || pitchInfo.midi == null || conf < 0.35) {
       tunerNote.textContent = "—";
       tunerHz.textContent = "— Hz";
       tunerCents.textContent = "0¢";
       tunerCents.dataset.zone = "idle";
-      tunerConf.textContent = conf > 0 ? `conf ${Math.round(conf * 100)}%` : "unvoiced";
+      tunerConf.textContent = detailText ?? (conf > 0 ? `${Math.round(conf * 100)}% confidence` : "unvoiced");
       tunerBadge.textContent = badgeLabel;
       tunerNeedle.style.setProperty("--needle-deg", "0deg");
       return;
@@ -1450,7 +1515,7 @@ export async function initMelodyStudio({ createModelLoader }) {
     tunerHz.textContent = `${pitchInfo.hz.toFixed(1)} Hz`;
     tunerCents.textContent = formatCents(cents);
     tunerCents.dataset.zone = zone;
-    tunerConf.textContent = `${Math.round(conf * 100)}% voiced`;
+    tunerConf.textContent = detailText ?? `${Math.round(conf * 100)}% confidence`;
     tunerBadge.textContent = badgeLabel;
     tunerNeedle.style.setProperty("--needle-deg", `${deg.toFixed(1)}deg`);
   }
@@ -1754,7 +1819,13 @@ export async function initMelodyStudio({ createModelLoader }) {
     // Seed Chromatic Tuner with CREPE median if idle & not actively hovered
     if (!micActive && playheadSec < 0 && hoverPlayheadSec < 0 && !selectedNoteId) {
       if (crepeSummary.medianHz) {
-        updateTunerDisplay(freqToPitchInfo(crepeSummary.medianHz), crepeSummary.peakConfidence || 0.8, "CREPE Median");
+        const peakPct = Math.round((crepeSummary.peakConfidence || 0) * 100);
+        updateTunerDisplay(
+          freqToPitchInfo(crepeSummary.medianHz),
+          crepeSummary.peakConfidence || 0.8,
+          "CREPE Median",
+          { detailText: `${crepeSummary.voicedPct}% voiced · peak ${peakPct}%` },
+        );
       } else {
         updateTunerDisplay(null, 0, "CREPE");
       }
@@ -1763,21 +1834,25 @@ export async function initMelodyStudio({ createModelLoader }) {
 
   function syncControls() {
     const busy = anyBusy();
+    const micLock = micLocked();
     const hasSrc = Boolean(currentSource);
     const bpUp = bpReady && bpClient.ready;
     const crepeUp = crepeReady && crepeClient.ready;
     const genreUp = genreReady && genreClient.ready;
     const anyReady = bpUp || crepeUp || genreUp;
 
-    runAllBtn.disabled = !anyReady || busy || !hasSrc || micActive;
-    runBpBtn.disabled = !bpUp || busy || !hasSrc || micActive;
-    runCrepeBtn.disabled = !crepeUp || busy || !hasSrc || micActive;
-    runGenreBtn.disabled = !genreUp || busy || !hasSrc || micActive;
+    runAllBtn.disabled = !anyReady || busy || !hasSrc || micLock;
+    runBpBtn.disabled = !bpUp || busy || !hasSrc || micLock;
+    runCrepeBtn.disabled = !crepeUp || busy || !hasSrc || micLock;
+    runGenreBtn.disabled = !genreUp || busy || !hasSrc || micLock;
 
-    // Lock file upload while inference or mic capture is running to avoid races
-    fileInput.disabled = busy || micActive;
-    uploadBtn.disabled = busy || micActive;
-    micBtn.disabled = busy;
+    // Lock file upload, presets, and double-start mic while inference or mic capture/start is active
+    fileInput.disabled = busy || micLock;
+    uploadBtn.disabled = busy || micLock;
+    micBtn.disabled = busy || micGuard.starting;
+    for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
+      btn.disabled = busy || micLock;
+    }
 
     const hasNotes = activeNotes.length > 0;
     const hasSel = Boolean(selectedNoteId && activeNotes.some((n) => n.id === selectedNoteId));
@@ -2390,8 +2465,26 @@ export async function initMelodyStudio({ createModelLoader }) {
 
   // ── 8. Coordinated 3-Stage Inference Pipeline (Promise.allSettled + Decoupled disposeSeq) ─────
 
+  function drainPendingReadyRerun() {
+    if (!pendingReadyRerun || anyBusy() || micLocked() || !currentSource) return;
+    pendingReadyRerun = false;
+    const needBp = bpReady && bpClient.ready && !bpResult;
+    const needCrepe = crepeReady && crepeClient.ready && !crepeResult;
+    const needGenre = genreReady && genreClient.ready && !genreResult;
+    const neededCount = Number(needBp) + Number(needCrepe) + Number(needGenre);
+    if (neededCount > 1) {
+      void runPipeline({ mode: "auto" });
+    } else if (needBp) {
+      void runPipeline({ mode: "bp-only" });
+    } else if (needCrepe) {
+      void runPipeline({ mode: "crepe-only" });
+    } else if (needGenre) {
+      void runPipeline({ mode: "genre-only" });
+    }
+  }
+
   async function runPipeline({ mode = "auto" } = {}) {
-    if (!currentSource || micActive) return;
+    if (!currentSource || micLocked()) return;
 
     const wantBp = (mode === "auto" || mode === "bp-only") && bpReady && bpClient.ready;
     const wantCrepe = (mode === "auto" || mode === "crepe-only") && crepeReady && crepeClient.ready;
@@ -2404,9 +2497,9 @@ export async function initMelodyStudio({ createModelLoader }) {
     const crepeSeq0 = crepeClient.disposeSeq;
     const genreSeq0 = genreClient.disposeSeq;
 
-    if (wantBp) bpBusy = true;
-    if (wantCrepe) crepeBusy = true;
-    if (wantGenre) genreBusy = true;
+    if (wantBp) bpActiveRunId = myRun;
+    if (wantCrepe) crepeActiveRunId = myRun;
+    if (wantGenre) genreActiveRunId = myRun;
     syncControls();
 
     const activeNames = [
@@ -2432,9 +2525,10 @@ export async function initMelodyStudio({ createModelLoader }) {
       genreTask,
     ]);
 
-    if (wantBp) bpBusy = false;
-    if (wantCrepe) crepeBusy = false;
-    if (wantGenre) genreBusy = false;
+    // Only clear a stage's busy lock if this run is still that stage's active owner
+    if (wantBp && bpActiveRunId === myRun) bpActiveRunId = 0;
+    if (wantCrepe && crepeActiveRunId === myRun) crepeActiveRunId = 0;
+    if (wantGenre && genreActiveRunId === myRun) genreActiveRunId = 0;
 
     if (myRun !== runSeq || currentSource !== snapSource) {
       syncControls();
@@ -2483,6 +2577,7 @@ export async function initMelodyStudio({ createModelLoader }) {
         genreErr ? `DistilHuBERT Genre: ${genreErr.message || genreErr}` : null,
       ].filter(Boolean);
       setStatus(`${errs.join(" · ")}. Reload the affected stage above to retry.`, "err");
+      drainPendingReadyRerun();
       return;
     }
 
@@ -2499,37 +2594,27 @@ export async function initMelodyStudio({ createModelLoader }) {
     if (releasedBits.length > 0) {
       const kept = doneBits.length ? `Preserved ${doneBits.join(" · ")}; ` : "";
       setStatus(`${kept}${releasedBits.join(" and ")}.`, "");
+      drainPendingReadyRerun();
       return;
     }
 
     setStatus(`Studio ready (${doneBits.join(" + ")} · 0 bytes uploaded).`, "ok");
 
     // Pick up any companion stage that finished downloading/auto-init while this run was in-flight
-    if (pendingReadyRerun) {
-      pendingReadyRerun = false;
-      const needBp = bpReady && bpClient.ready && !bpResult;
-      const needCrepe = crepeReady && crepeClient.ready && !crepeResult;
-      const needGenre = genreReady && genreClient.ready && !genreResult;
-      const neededCount = Number(needBp) + Number(needCrepe) + Number(needGenre);
-      if (neededCount > 1) {
-        void runPipeline({ mode: "auto" });
-      } else if (needBp) {
-        void runPipeline({ mode: "bp-only" });
-      } else if (needCrepe) {
-        void runPipeline({ mode: "crepe-only" });
-      } else if (needGenre) {
-        void runPipeline({ mode: "genre-only" });
-      }
-    }
+    drainPendingReadyRerun();
   }
 
   // ── 9. Clip Loading (Presets, Tracked WAVs, Upload, Live Mic) ─────────────────────────────────
 
   function setLoadedSource(src, { autoRun = true } = {}) {
+    micGuard.abort();
     transport.stop();
     playheadSec = -1;
     hoverPlayheadSec = -1;
     runSeq++;
+    bpActiveRunId = 0;
+    crepeActiveRunId = 0;
+    genreActiveRunId = 0;
     bpResult = null;
     crepeResult = null;
     genreResult = null;
@@ -2616,7 +2701,7 @@ export async function initMelodyStudio({ createModelLoader }) {
   }
 
   async function handleUploadFile(file) {
-    if (!file || anyBusy() || micActive) return;
+    if (!file || anyBusy() || micLocked()) return;
     const mySample = ++sampleSeq;
     for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
       btn.classList.remove("active");
@@ -2651,12 +2736,14 @@ export async function initMelodyStudio({ createModelLoader }) {
 
   // Live microphone hum/play capture with real-time CREPE chromatic tuner
   async function stopLiveMic({ transcribe = true } = {}) {
-    if (!micActive) return;
-    micActive = false;
+    micGuard.abort();
     clearInterval(micStreamTimer);
     clearTimeout(micStopTimer);
     micStreamTimer = null;
     micStopTimer = null;
+
+    const wasActive = micActive;
+    micActive = false;
 
     try { micNode?.disconnect(); } catch { /* ignore */ }
     micNode = null;
@@ -2664,7 +2751,9 @@ export async function initMelodyStudio({ createModelLoader }) {
     try { await micCtx?.close(); } catch { /* ignore */ }
     micCtx = null;
     if (micStream) {
-      for (const track of micStream.getTracks()) track.stop();
+      for (const track of micStream.getTracks()) {
+        try { track.stop(); } catch { /* ignore */ }
+      }
       micStream = null;
     }
 
@@ -2672,7 +2761,11 @@ export async function initMelodyStudio({ createModelLoader }) {
     micBtn.classList.remove("active");
     syncControls();
 
-    const totalSamples = micChunks.reduce((sum, c) => sum + c.length, 0);
+    const capturedChunks = micChunks;
+    micChunks = [];
+    if (!wasActive) return;
+
+    const totalSamples = capturedChunks.reduce((sum, c) => sum + c.length, 0);
     if (!transcribe || totalSamples < nativeSr * 0.25) {
       if (transcribe) setStatus("Recording was too short (<0.25 s) — try humming for 2–6 seconds.", "");
       drawPitchRibbonCanvas();
@@ -2681,11 +2774,10 @@ export async function initMelodyStudio({ createModelLoader }) {
 
     const rawMono = new Float32Array(totalSamples);
     let off = 0;
-    for (const c of micChunks) {
+    for (const c of capturedChunks) {
       rawMono.set(c, off);
       off += c.length;
     }
-    micChunks = [];
 
     const maxNative = Math.round(MAX_CLIP_SECONDS * nativeSr);
     const trimmedRaw = rawMono.length > maxNative ? rawMono.subarray(0, maxNative) : rawMono;
@@ -2713,21 +2805,45 @@ export async function initMelodyStudio({ createModelLoader }) {
   }
 
   async function startLiveMic() {
-    if (anyBusy()) return;
+    if (anyBusy() || micLocked()) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       setStatus("Microphone capture is unavailable in this browser or context (requires HTTPS/localhost).", "err");
       return;
     }
     transport.stop();
+    let acquiredStream = null;
+    let acquiredCtx = null;
+    micBtn.textContent = "Requesting mic…";
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({
+      const acquirePromise = micGuard.acquire({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
+      syncControls();
+      const res = await acquirePromise;
+      if (!res.ok || !res.stream) {
+        micBtn.textContent = "Hum / Play Mic (Live Tuner)";
+        syncControls();
+        return;
+      }
+      acquiredStream = res.stream;
       const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-      micCtx = new AC();
-      const source = micCtx.createMediaStreamSource(micStream);
-      const nativeSr = micCtx.sampleRate || 48000;
-      const proc = micCtx.createScriptProcessor(2048, 1, 1);
+      acquiredCtx = new AC();
+      const source = acquiredCtx.createMediaStreamSource(acquiredStream);
+      const nativeSr = acquiredCtx.sampleRate || 48000;
+      const proc = acquiredCtx.createScriptProcessor(2048, 1, 1);
+
+      if (res.gen !== micGuard.gen) {
+        for (const track of acquiredStream.getTracks()) {
+          try { track.stop(); } catch { /* ignore */ }
+        }
+        try { await acquiredCtx.close(); } catch { /* ignore */ }
+        micBtn.textContent = "Hum / Play Mic (Live Tuner)";
+        syncControls();
+        return;
+      }
+
+      micStream = acquiredStream;
+      micCtx = acquiredCtx;
       micChunks = [];
       micRing = new Float32Array(2048);
       micRingFilled = 0;
@@ -2772,12 +2888,12 @@ export async function initMelodyStudio({ createModelLoader }) {
       micStreamTimer = setInterval(async () => {
         if (!micActive || !crepeReady || !crepeClient.ready || crepeClient.isBusy() || micRingFilled < 1024) return;
         try {
-          const res = await crepeClient.streamWindow(micRing.subarray(micRing.length - 1024));
+          const resStream = await crepeClient.streamWindow(micRing.subarray(micRing.length - 1024));
           if (!micActive) return;
-          const info = freqToPitchInfo(res.f0);
-          updateTunerDisplay(info, res.conf, "Live Mic");
+          const info = freqToPitchInfo(resStream.f0);
+          updateTunerDisplay(info, resStream.conf, "Live Mic");
           liveTunerTrail.push({
-            voiced: res.conf >= 0.45 && info.midiFloat != null,
+            voiced: resStream.conf >= 0.45 && info.midiFloat != null,
             midiFloat: info.midiFloat || 60,
             cents: info.cents || 0,
           });
@@ -2790,6 +2906,20 @@ export async function initMelodyStudio({ createModelLoader }) {
         if (micActive) void stopLiveMic({ transcribe: true });
       }, 10000);
     } catch (err) {
+      micActive = false;
+      micChunks = [];
+      for (const track of acquiredStream?.getTracks?.() || []) {
+        try { track.stop(); } catch { /* ignore */ }
+      }
+      if (acquiredCtx) {
+        try { await acquiredCtx.close(); } catch { /* ignore */ }
+      }
+      micStream = null;
+      micCtx = null;
+      micNode = null;
+      micBtn.textContent = "Hum / Play Mic (Live Tuner)";
+      micBtn.classList.remove("active");
+      syncControls();
       setStatus(`Microphone unavailable or permission denied: ${err?.message || err}`, "err");
     }
   }
@@ -2811,7 +2941,7 @@ export async function initMelodyStudio({ createModelLoader }) {
     btn.append(strong, sub);
 
     btn.addEventListener("click", () => {
-      if (anyBusy() || micActive) return;
+      if (anyBusy() || micLocked()) return;
       void selectPreset(preset.id, { autoRun: bpReady || crepeReady || genreReady });
     });
     presetStrip.append(btn);
@@ -2868,7 +2998,7 @@ export async function initMelodyStudio({ createModelLoader }) {
   runGenreBtn.addEventListener("click", () => void runPipeline({ mode: "genre-only" }));
 
   uploadBtn.addEventListener("click", () => {
-    if (!anyBusy() && !micActive) fileInput.click();
+    if (!anyBusy() && !micLocked()) fileInput.click();
   });
   fileInput.addEventListener("change", async () => {
     const f = fileInput.files?.[0];
@@ -2877,7 +3007,7 @@ export async function initMelodyStudio({ createModelLoader }) {
   });
   micBtn.addEventListener("click", () => {
     if (micActive) void stopLiveMic({ transcribe: true });
-    else void startLiveMic();
+    else if (!micGuard.starting) void startLiveMic();
   });
 
   // Musical controls (0 ms instant client-side updates)
@@ -3203,7 +3333,8 @@ export async function initMelodyStudio({ createModelLoader }) {
     if (micActive) return;
     const rect = pitchCanvas.getBoundingClientRect();
     const padL = rect.width < 460 ? 36 : 46;
-    const plotW = Math.max(80, rect.width - padL - 12);
+    const padR = rect.width < 460 ? 18 : 16;
+    const plotW = Math.max(80, rect.width - padL - padR);
     const totalSec = getCurrentDurationSec();
     const sec = clampNumber(((e.clientX - rect.left - padL) / plotW) * totalSec, 0, totalSec, 0);
     hoverPlayheadSec = sec;
@@ -3416,18 +3547,18 @@ export async function initMelodyStudio({ createModelLoader }) {
       syncControls();
       if (anyBusy()) {
         pendingReadyRerun = true;
-      } else if (currentSource && !bpResult && !micActive) {
+      } else if (currentSource && !bpResult && !micLocked()) {
         const mode = (crepeReady && !crepeResult) || (genreReady && !genreResult) ? "auto" : "bp-only";
         void runPipeline({ mode });
       }
     },
     onDispose: () => {
       bpReady = false;
-      const wasBusy = bpBusy;
-      bpBusy = false;
+      const wasBusy = isBpBusy();
+      bpActiveRunId = 0;
       syncControls();
       // Preserve CREPE & Genre outputs gracefully and NEVER flash .status.err!
-      if (!wasBusy && !crepeBusy && !genreBusy) {
+      if (!wasBusy && !isCrepeBusy() && !isGenreBusy()) {
         setStatus(
           crepeResult || genreResult
             ? "Stage 1 Basic Pitch released from memory. CREPE pitch contour & DistilHuBERT genre outputs remain active."
@@ -3458,17 +3589,17 @@ export async function initMelodyStudio({ createModelLoader }) {
       syncControls();
       if (anyBusy()) {
         pendingReadyRerun = true;
-      } else if (currentSource && !crepeResult && !micActive) {
+      } else if (currentSource && !crepeResult && !micLocked()) {
         const mode = (bpReady && !bpResult) || (genreReady && !genreResult) ? "auto" : "crepe-only";
         void runPipeline({ mode });
       }
     },
     onDispose: () => {
       crepeReady = false;
-      const wasBusy = crepeBusy;
-      crepeBusy = false;
+      const wasBusy = isCrepeBusy();
+      crepeActiveRunId = 0;
       syncControls();
-      if (!wasBusy && !bpBusy && !genreBusy) {
+      if (!wasBusy && !isBpBusy() && !isGenreBusy()) {
         setStatus(
           bpResult || genreResult
             ? "Stage 2 CREPE released from memory. Basic Pitch MIDI notes, Guitar TAB & Synth stay active."
@@ -3499,17 +3630,17 @@ export async function initMelodyStudio({ createModelLoader }) {
       syncControls();
       if (anyBusy()) {
         pendingReadyRerun = true;
-      } else if (currentSource && !genreResult && !micActive) {
+      } else if (currentSource && !genreResult && !micLocked()) {
         const mode = (bpReady && !bpResult) || (crepeReady && !crepeResult) ? "auto" : "genre-only";
         void runPipeline({ mode });
       }
     },
     onDispose: () => {
       genreReady = false;
-      const wasBusy = genreBusy;
-      genreBusy = false;
+      const wasBusy = isGenreBusy();
+      genreActiveRunId = 0;
       syncControls();
-      if (!wasBusy && !bpBusy && !crepeBusy) {
+      if (!wasBusy && !isBpBusy() && !isCrepeBusy()) {
         setStatus(
           bpResult || crepeResult
             ? "Stage 3 DistilHuBERT released from memory. Basic Pitch notes, CREPE pitch ribbon & manual synth voices stay active."
@@ -3522,12 +3653,13 @@ export async function initMelodyStudio({ createModelLoader }) {
   // Clean teardown on pagehide
   window.addEventListener("pagehide", () => {
     runSeq++;
-    bpBusy = false;
-    crepeBusy = false;
-    genreBusy = false;
+    bpActiveRunId = 0;
+    crepeActiveRunId = 0;
+    genreActiveRunId = 0;
+    micGuard.abort();
     transport.stop();
     ro.disconnect();
-    if (micActive) void stopLiveMic({ transcribe: false });
+    void stopLiveMic({ transcribe: false });
     if (sourceAudioUrl) {
       URL.revokeObjectURL(sourceAudioUrl);
       sourceAudioUrl = null;
