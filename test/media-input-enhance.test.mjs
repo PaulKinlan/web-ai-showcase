@@ -455,12 +455,14 @@ test("classifyMediaInput classifies image, video, and audio inputs strictly from
   assert.equal(classifyMediaInput({ type: "file", accept: ".wav,.mp3,.ogg,.m4a,.flac" }), "audio");
   assert.equal(classifyMediaInput({ type: "file", accept: "audio/mpeg, audio/wav" }), "audio");
 
-  // .webm disambiguation by explicit audio hint
+  // .webm disambiguation by explicit audio hint (single and mixed accept tie-breaker)
   assert.equal(classifyMediaInput({ type: "file", accept: ".webm", id: "audioUpload" }), "audio");
   assert.equal(classifyMediaInput({ type: "file", accept: ".webm", id: "clipUpload" }), "video");
+  assert.equal(classifyMediaInput({ type: "file", accept: ".webm,.mp4", id: "audioClip" }), "audio");
+  assert.equal(classifyMediaInput({ type: "file", accept: ".webm,.wav", id: "videoClip" }), "video");
 });
 
-test("classifyMediaInput rejects CSV, JSON, text, PDF, generic accept, and non-file inputs", () => {
+test("classifyMediaInput rejects CSV, JSON, text, PDF, generic accept, non-file, opt-out, .cap, and enhanced inputs", () => {
   assert.equal(classifyMediaInput({ type: "file", accept: ".csv" }), null);
   assert.equal(classifyMediaInput({ type: "file", accept: ".json,application/json" }), null);
   assert.equal(classifyMediaInput({ type: "file", accept: ".txt,.md,text/plain,text/markdown" }), null);
@@ -471,8 +473,40 @@ test("classifyMediaInput rejects CSV, JSON, text, PDF, generic accept, and non-f
   );
   assert.equal(classifyMediaInput({ type: "file", accept: "*/*" }), null);
   assert.equal(classifyMediaInput({ type: "text", accept: "image/*" }), null);
+  // Missing type attribute defaults to text in HTML — must NOT classify as a file input
+  assert.equal(classifyMediaInput({ accept: "image/*" }), null);
   assert.equal(classifyMediaInput({ tagName: "DIV", type: "file", accept: "image/*" }), null);
   assert.equal(classifyMediaInput(null), null);
+
+  // Direct exclusions enforced inside classifyMediaInput itself
+  const doc = createStubDocument();
+  const optedOut = doc.createElement("input");
+  optedOut.type = "file";
+  optedOut.accept = "image/*";
+  optedOut.setAttribute("data-no-media-enhance", "");
+  assert.equal(classifyMediaInput(optedOut), null);
+
+  const alreadyEnhanced = doc.createElement("input");
+  alreadyEnhanced.type = "file";
+  alreadyEnhanced.accept = "image/*";
+  alreadyEnhanced.setAttribute("data-media-enhanced", "1");
+  assert.equal(classifyMediaInput(alreadyEnhanced), null);
+
+  const capBox = doc.createElement("div");
+  capBox.className = "cap";
+  const inCap = doc.createElement("input");
+  inCap.type = "file";
+  inCap.accept = "audio/*";
+  capBox.append(inCap);
+  assert.equal(classifyMediaInput(inCap), null);
+
+  const noEnhanceWrap = doc.createElement("div");
+  noEnhanceWrap.setAttribute("data-no-media-enhance", "");
+  const inNoEnhance = doc.createElement("input");
+  inNoEnhance.type = "file";
+  inNoEnhance.accept = "video/*";
+  noEnhanceWrap.append(inNoEnhance);
+  assert.equal(classifyMediaInput(inNoEnhance), null);
 });
 
 test("classifyMediaInput uses empty-accept fallback ONLY on explicit media labels, never CSV/text", () => {
@@ -731,6 +765,93 @@ test("createMediaSessionGuard prevents double-start leaks and cleans up audio/re
   assert.equal(guard.urlCount, 0);
 });
 
+test("createMediaSessionGuard acquireStreamWithFallback never fires fallback getUserMedia after abort or close", async () => {
+  const guard = createMediaSessionGuard();
+
+  // Case 1: Aborted while primary getUserMedia is pending and rejects with OverconstrainedError
+  let rejectPrimary;
+  let gumCalls = 0;
+  const gumAborted = () => {
+    gumCalls += 1;
+    return new Promise((_, rej) => {
+      rejectPrimary = rej;
+    });
+  };
+  const tok1 = guard.nextGeneration();
+  const pAborted = guard.acquireStreamWithFallback(
+    gumAborted,
+    { video: { facingMode: "environment" } },
+    { video: true },
+    { token: tok1, isOpen: () => true },
+  );
+  guard.abort();
+  rejectPrimary(Object.assign(new Error("constraints"), { name: "OverconstrainedError" }));
+  const resAborted = await pAborted;
+  assert.equal(resAborted.aborted, true);
+  assert.equal(resAborted.stream, null);
+  assert.equal(gumCalls, 1, "fallback getUserMedia MUST NOT be invoked after abort");
+
+  // Case 2: Dialog closed while primary getUserMedia rejects with NotFoundError
+  let dialogOpen = true;
+  let rejectClosed;
+  let closedCalls = 0;
+  const tok2 = guard.nextGeneration();
+  const pClosed = guard.acquireStreamWithFallback(
+    () => {
+      closedCalls += 1;
+      return new Promise((_, rej) => {
+        rejectClosed = rej;
+      });
+    },
+    { video: true, audio: true },
+    { video: true, audio: false },
+    {
+      token: tok2,
+      isOpen: () => dialogOpen,
+      shouldFallback: (err) => err?.name === "NotFoundError",
+    },
+  );
+  dialogOpen = false;
+  rejectClosed(Object.assign(new Error("no mic"), { name: "NotFoundError" }));
+  const resClosed = await pClosed;
+  assert.equal(resClosed.aborted, true);
+  assert.equal(closedCalls, 1, "fallback getUserMedia MUST NOT be invoked when dialog is closed");
+
+  // Case 3: Active + open -> fallback succeeds cleanly on OverconstrainedError
+  let okCalls = 0;
+  const fakeFallbackStream = { getTracks: () => [{ stop() {} }] };
+  const tok3 = guard.nextGeneration();
+  const resOk = await guard.acquireStreamWithFallback(
+    () => {
+      okCalls += 1;
+      if (okCalls === 1) {
+        return Promise.reject(Object.assign(new Error("overconstrained"), { name: "OverconstrainedError" }));
+      }
+      return Promise.resolve(fakeFallbackStream);
+    },
+    { video: { width: { exact: 9999 } } },
+    { video: true },
+    { token: tok3, isOpen: () => true },
+  );
+  assert.equal(resOk.aborted, false);
+  assert.equal(resOk.stream, fakeFallbackStream);
+  assert.equal(okCalls, 2);
+
+  // Case 4: Stale token passed to acquireStream never calls getUserMedia at all
+  let staleCalls = 0;
+  const staleRes = await guard.acquireStream(
+    () => {
+      staleCalls += 1;
+      return Promise.resolve(fakeFallbackStream);
+    },
+    { video: true },
+    { token: tok1 },
+  );
+  assert.equal(staleRes.aborted, true);
+  assert.equal(staleCalls, 0);
+  guard.abort();
+});
+
 // ── 6. injectFileIntoInput ─────────────────────────────────────────────────────────────────────────
 
 test("injectFileIntoInput populates input.files via DataTransfer and fires input + change events", () => {
@@ -794,7 +915,7 @@ test("resolveAnchorElement escapes labels, role=button dropzones, and hidden anc
   doc.body.append(dropDiv);
   assert.equal(resolveAnchorElement(imgInput, doc), dropDiv);
 
-  // Case 3: input inside hidden ancestor with external <label for="...">
+  // Case 3: input inside hidden ancestor with external visible <label for="...">
   const hiddenWrap = doc.createElement("div");
   hiddenWrap.setAttribute("hidden", "");
   const hiddenInput = doc.createElement("input");
@@ -806,6 +927,51 @@ test("resolveAnchorElement escapes labels, role=button dropzones, and hidden anc
   extLabel.setAttribute("for", "extAudio");
   doc.body.append(extLabel, hiddenWrap);
   assert.equal(resolveAnchorElement(hiddenInput, doc), extLabel);
+
+  // Case 4: nested <label> inside outer .dropzone -> escapes to OUTERMOST .dropzone!
+  const outerDrop = doc.createElement("div");
+  outerDrop.className = "dropzone";
+  const innerLabel = doc.createElement("label");
+  const nestedInput = doc.createElement("input");
+  nestedInput.type = "file";
+  nestedInput.accept = "image/*";
+  nestedInput.setAttribute("hidden", "");
+  innerLabel.append(nestedInput);
+  outerDrop.append(innerLabel);
+  doc.body.append(outerDrop);
+  assert.equal(resolveAnchorElement(nestedInput, doc), outerDrop);
+
+  // Case 5: input inside [hidden] ancestor inside outer .dropzone (no external label) -> escapes to outer .dropzone
+  const outerDrop2 = doc.createElement("div");
+  outerDrop2.className = "om-dropzone";
+  const innerHidden = doc.createElement("div");
+  innerHidden.setAttribute("hidden", "");
+  const hiddenNestedInput = doc.createElement("input");
+  hiddenNestedInput.type = "file";
+  hiddenNestedInput.accept = "image/*";
+  innerHidden.append(hiddenNestedInput);
+  outerDrop2.append(innerHidden);
+  doc.body.append(outerDrop2);
+  assert.equal(resolveAnchorElement(hiddenNestedInput, doc), outerDrop2);
+
+  // Case 6: hidden external <label for="..."> is ignored; escapes outermost [hidden] ancestor instead
+  const hiddenLabelWrap = doc.createElement("div");
+  hiddenLabelWrap.setAttribute("hidden", "");
+  const hiddenLabel = doc.createElement("label");
+  hiddenLabel.setAttribute("for", "onlyHiddenLbl");
+  hiddenLabelWrap.append(hiddenLabel);
+  const outerHidden = doc.createElement("div");
+  outerHidden.setAttribute("hidden", "");
+  const deepHidden = doc.createElement("div");
+  deepHidden.setAttribute("hidden", "");
+  const deepInput = doc.createElement("input");
+  deepInput.id = "onlyHiddenLbl";
+  deepInput.type = "file";
+  deepInput.accept = "audio/*";
+  deepHidden.append(deepInput);
+  outerHidden.append(deepHidden);
+  doc.body.append(hiddenLabelWrap, outerHidden);
+  assert.equal(resolveAnchorElement(deepInput, doc), outerHidden);
 });
 
 test("autoEnhanceMediaInputs enhances media inputs, skips opt-outs/non-media, syncs disabled, and tears down cleanly", () => {
@@ -996,6 +1162,20 @@ test("global paste and full-page drop respect editable focus, defaultPrevented, 
     const feedback = doc.querySelector(".mie-feedback.is-error");
     assert.ok(feedback && feedback.textContent.includes("Unsupported file"));
 
+    // 6. Matching file dropped onto window while input is disabled reports "busy", not "Unsupported file"
+    imgInput.disabled = true;
+    const busyDrop = new StubEvent("drop", {
+      dataTransfer: { files: [pngFile] },
+    });
+    doc.defaultView.dispatchEvent(busyDrop);
+    assert.equal(imgChanges, 1);
+    assert.equal(busyDrop.defaultPrevented, true);
+    const imgBarFeedback = enhanced.controllers[0].bar.querySelector(".mie-feedback.is-error");
+    assert.ok(
+      imgBarFeedback && imgBarFeedback.textContent.includes("Input is currently busy"),
+      `expected busy message, got: ${imgBarFeedback?.textContent}`,
+    );
+
     enhanced.destroy();
   } finally {
     globalThis.MutationObserver = prevMO;
@@ -1052,9 +1232,13 @@ test("MEDIA_INPUT_CSS contains ZERO raw hex color literals and enforces >=44px t
   assert.match(MEDIA_INPUT_CSS, /@starting-style/);
   assert.match(MEDIA_INPUT_CSS, /transition-behavior:\s*allow-discrete/);
   assert.match(MEDIA_INPUT_CSS, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(MEDIA_INPUT_CSS, /\.mie-dialog\s+\[hidden\]/);
+  assert.match(MEDIA_INPUT_CSS, /\.mie-preview-canvas\[hidden\]/);
+  assert.match(MEDIA_INPUT_CSS, /\.mie-review-video\[hidden\]/);
 
-  // Verify native closedby="any" + Safari backdrop fallback exist in source
+  // Verify native closedby="any" + Safari backdrop fallback + reduced-motion meter throttle exist in source
   const code = stripComments(SRC);
   assert.match(code, /closedby:\s*"any"/);
   assert.match(code, /"closedBy"\s+in\s+HTMLDialogElement\.prototype/);
+  assert.match(code, /prefers-reduced-motion:\s*reduce/);
 });
