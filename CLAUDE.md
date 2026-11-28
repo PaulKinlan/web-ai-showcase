@@ -52,7 +52,60 @@ be excited_: what it enables, what it unlocks, what it replaces.
   [chrome-platform-showcase](https://github.com/PaulKinlan/chrome-platform-showcase) (web-platform
   demos), [gendn](https://github.com/PaulKinlan/gendn) (MDN-style docs),
   [image-embedding-lab](https://github.com/PaulKinlan/image-embedding-lab) (the direct predecessor —
-  its `sw.js`, measurement discipline, and design system are the north star).
+  its `sw.js`, measurement discipline, and design system are the north star), and
+  [html-in-canvas-demos](https://github.com/PaulKinlan/html-in-canvas-demos) (`https://html-in-canvas.page` —
+  the north star for tactile, leading-edge web app craft).
+
+## Signature Showcases & Pinnacle End-to-End Experiences (`/showcases/`)
+
+Catalogue coverage proves breadth; **Signature Showcases** (`/showcases/<slug>/`) prove *what the
+modern web can actually replace*. Inspired by [`html-in-canvas.page`](https://html-in-canvas.page),
+Squoosh, and Spotify Basic Pitch, every Signature Showcase is an end-to-end, zero-server web app
+someone can genuinely bookmark and use.
+
+### Mandatory Wave Showcase Check
+Before closing any build wave, the parent/integrator must explicitly decide and record:
+1. **Gallery Promotions:** Which newly built model rungs (Practical / Wild / Multi-model) earned a
+   card on `/showcases/` with a real 3:2 live-captured WebP thumbnail (`showcases/thumbs/<slug>.webp`,
+   added to `image-provenance/ledger.json`)?
+2. **Next Pinnacle App Selection:** Which 2–4 already-built models in `models.json` combine into an
+   unfilled, high-utility end-to-end app? Maintain a steady cadence (~1 Signature Showcase per 1–2
+   waves) so visual showcases advance in lockstep with catalogue growth.
+
+### Pinnacle App Engineering Bar
+- **Complete workflow, never a toy:** Real input (`lib/capture-ux.js`, drag-drop, Clipboard API, or
+  File System Access) → chained off-main-thread inference (`lib/worker-protocol.js`) → direct
+  manipulation / human-in-the-loop editing → real export (`.png`/`.webp`/`.wav`/`.mid`/`.srt`/
+  `.vtt`/`.csv`/`.md`/`.json`), plus OPFS persistence for stateful workspaces.
+- **Safe, fast model shipping:** Always use `lib/model-loader.js` (`createModelLoader`) +
+  `<model-download-status>` + `lib/model-store.mjs` OPFS streaming SHA-256 cache (and
+  `lib/resumable-loader.mjs` for >150 MB weights). Never bypass the download adoption gate, never
+  double-store weights in `sw.js`, and never block the main thread.
+- **`modern-web-guidance` first:** Query and apply modern web platform primitives — Popover API,
+  `<dialog closedby="any">`, CSS Anchor Positioning, Container Queries, View Transitions, Custom
+  Highlight API, `AudioWorklet`, `OffscreenCanvas`, WebCodecs, Web MIDI, Document PiP, Sanitizer
+  API, Chrome Built-in AI (`0 MB` progressive accelerator), and WebMCP (`navigator.modelContext`) —
+  with clean progressive fallbacks and WCAG AA light/dark tokens (`public/styles.css`). Prefer
+  **Gemini 4 Neon** for dedicated UI engineering shards when available.
+- **Open architecture:** Include `</> Show the code` (`lib/show-code.js`) panels and extract
+  generally useful mechanics back into `/lib/`.
+- **Cloudflare subdomains (`<app>.webai.show`):** Keep `/showcases/<slug>/` permanent, canonical,
+  and the default shared-cache link from the catalogue. Optionally bind `<app>.webai.show` in
+  `worker.mjs` + Cloudflare DNS for flagship apps that benefit from standalone PWA installation
+  (`file_handlers`, `share_target`), dedicated OPFS workspace quotas, or custom
+  `Permissions-Policy`/`COOP`/`COEP` headers — always noting that separate origins isolate Cache
+  Storage from `webai.show`.
+
+### Ecosystem Inspiration Watchlist (Check During Wave Planning)
+- **Tactile Web Craft:** `https://html-in-canvas.page` (`PaulKinlan/html-in-canvas-demos`),
+  `GoogleChromeLabs/squoosh`, `https://basicpitch.spotify.com/`, `https://webgpu.github.io/webgpu-samples/`
+- **Browser AI Frontier:** `https://huggingface.co/spaces/webml-community` (Transformers.js v4 WebGPU),
+  `https://github.com/huggingface/transformers.js-examples`, `https://huggingface.co/onnx-community`
+- **Browser-Native & Edge Standards:** `https://chrome.dev/docs/ai`, `https://chrome.dev/web-ai-demos`,
+  Chrome Built-in AI Challenge winners (Devpost), `webmachinelearning/webnn-samples` (WebNN & WebMCP),
+  `https://web.dev/explore/ai`
+- **Multi-Runtime & Local-First:** MediaPipe Web Tasks, `https://webllm.mlc.ai/`,
+  `k2-fsa/sherpa-onnx` (WASM), `ngxson/wllama`, `https://localfirstweb.dev` (`pglite`, `duckdb-wasm`)
 
 ## Repo layout
 

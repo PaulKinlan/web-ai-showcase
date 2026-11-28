@@ -188,6 +188,36 @@ short version for tools that look for `AGENTS.md`.
   a11y, inspectable tokens/tensors/timings/memory/backend/quant, capability+fallback diagnostics,
   and an expanding use-case matrix (multiple basics/practical/wild + credible multi-model) — all
   runnable.
+- **Featured Visual Showcases & Pinnacle Apps (mandatory every wave).** `webai.show` is not only a
+  model catalogue — it is a showcase of leading-edge, end-to-end Web AI applications (the
+  `html-in-canvas.page` standard: tactile direct manipulation, real accessible DOM,
+  `modern-web-guidance` platform APIs, and safe, fast local model shipping). At the close of
+  **every** build wave (and whenever a notable new model family lands), the parent/integrator MUST
+  run a **Showcase Check**:
+  1. **Promote standout model rungs:** Evaluate whether any newly built Wild / Practical /
+     Multi-model demo deserves a Featured Visual Showcase card on `/showcases/` (with a live-captured
+     3:2 WebP thumbnail in `showcases/thumbs/` recorded in `image-provenance/ledger.json`).
+  2. **Plan & ship Pinnacle End-to-End Apps:** Target at least **one Signature Showcase App**
+     (`/showcases/<slug>/`) every 1–2 waves. Every Signature Showcase MUST deliver a complete,
+     bookmarkable workflow (real input → off-main-thread multi-model chain → interactive refinement
+     → real file/clipboard/media export), use `lib/model-loader.js` + `<model-download-status>` +
+     `lib/model-store.mjs` OPFS caching, consult `modern-web-guidance` first (recording
+     `guidanceConsulted`), expose vanilla ES modules via `lib/show-code.js`, and pass full desktop +
+     mobile browser acceptance. Prefer Tier 1 snappy budgets (`< 150 MB` total) alongside honestly
+     gated Tier 2 WebGPU flagships. For dedicated UI engineering shards, prefer **Gemini 4 Neon**
+     when available.
+  3. **Cloudflare subdomain option (`<app>.webai.show`):** `/showcases/<slug>/` ALWAYS remains the
+     durable canonical route (never break it) and shares the `webai.show` model cache by default.
+     Flagship standalone apps that genuinely benefit from independent PWA installability
+     (`manifest.webmanifest` + `file_handlers`), isolated OPFS workspace storage, tailored
+     `Permissions-Policy` / `COOP` / `COEP` headers, or a memorable product URL MAY additionally be
+     exposed as opt-in standalone apps at `<app>.webai.show` via `worker.mjs` routing (with an
+     honest cache-isolation note).
+  4. **Scout external inspiration regularly:** Before selecting the next Pinnacle App, check the
+     ecosystem watchlist in `CLAUDE.md` (`html-in-canvas.page`, HF `webml-community` /
+     `onnx-community`, `transformers.js-examples`, Chrome Built-in AI demos & Challenge winners,
+     MediaPipe, WebLLM, W3C WebML/WebNN/WebMCP, Sherpa-ONNX, Squoosh/Basic Pitch, `localfirstweb.dev`)
+     so showcases track the true frontier of browser AI and web platform craft.
 - **Auto-initialise on-device models — no unnecessary "Load" button.** Every page uses
   `lib/model-loader.js` `createModelLoader(...)` (backed by `lib/model-cache.js`). A valid current
   local model (browser-native or validated in cache) initialises AUTOMATICALLY with an accessible
