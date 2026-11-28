@@ -295,8 +295,16 @@ function copyFloat32(tensor) {
  *   2) Run onnxruntime-web@1.21.0 WASM session -> predicted_depth, confidence, intrinsics, extrinsics.
  *   3) Copy owned buffers, dispose ORT tensors, compute stats, poses, and colormap RGBA off-thread.
  */
-async function runInference({ id, views, width = DEFAULT_RES, height = DEFAULT_RES, palette = "turbo" }) {
-  const myDisposeEpoch = disposeEpoch;
+async function runInference({
+  id,
+  views,
+  width = DEFAULT_RES,
+  height = DEFAULT_RES,
+  palette = "turbo",
+  reqDisposeEpoch = disposeEpoch,
+}) {
+  const myDisposeEpoch = reqDisposeEpoch;
+  if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
   await ensureLoaded();
   if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
   const myLoadEpoch = loadEpoch;
@@ -472,10 +480,11 @@ self.addEventListener("message", async (e) => {
       return;
     }
     if (type === "load") {
+      const reqDisposeEpoch = disposeEpoch;
       await enqueueOp(async () => {
-        const myDisposeEpoch = disposeEpoch;
+        if (reqDisposeEpoch !== disposeEpoch) throw makeCancelledError();
         await ensureLoaded();
-        if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
+        if (reqDisposeEpoch !== disposeEpoch) throw makeCancelledError();
         post({
           type: "ready",
           device: "wasm",
@@ -487,6 +496,7 @@ self.addEventListener("message", async (e) => {
         });
       });
     } else if (type === "infer") {
+      const reqDisposeEpoch = disposeEpoch;
       await enqueueOp(() =>
         runInference({
           id,
@@ -494,6 +504,7 @@ self.addEventListener("message", async (e) => {
           width: data.width,
           height: data.height,
           palette: data.palette || "turbo",
+          reqDisposeEpoch,
         }),
       );
     }

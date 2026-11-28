@@ -40,7 +40,7 @@ import {
   UPSTREAM_REPO,
   validateImageDimensions,
 } from "../models/depth-anything-v3-small/da3-core.mjs";
-import { Da3Engine, OrmbgStageClient } from "../models/depth-anything-v3-small/da3.js";
+import { Da3Engine, mapPointerToCanvasPixel, OrmbgStageClient } from "../models/depth-anything-v3-small/da3.js";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -131,6 +131,69 @@ test("da3-core extracts intrinsics FoV, live-verified 8.31 deg camera yaw, 3D un
   assert.ok(Math.abs(rel.yawDeg - 8.31) < 0.1, `Expected ~8.31 deg yaw, got ${rel.yawDeg}`);
   assert.ok(Math.abs(rel.rotationAngleDeg - 8.31) < 0.15);
   assert.ok(rel.baseline > 0.11 && rel.baseline < 0.13);
+
+  // Combined non-zero (yaw, pitch, roll) round-trip test under R = R_z(roll) * R_y(-yaw) * R_x(-pitch)
+  const mul3 = (A, B) => {
+    const C = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        for (let k = 0; k < 3; k++) C[i][j] += A[i][k] * B[k][j];
+      }
+    }
+    return C;
+  };
+  const deg = Math.PI / 180;
+  for (const [yDeg, pDeg, rDeg] of [
+    [35, 22, -15],
+    [-40, -18, 25],
+    [18.5, -27.25, 11.75],
+  ]) {
+    const cy = Math.cos(yDeg * deg), sy = Math.sin(yDeg * deg);
+    const cp = Math.cos(pDeg * deg), sp = Math.sin(pDeg * deg);
+    const cr = Math.cos(rDeg * deg), sr = Math.sin(rDeg * deg);
+    const Rx = [
+      [1, 0, 0],
+      [0, cp, sp],
+      [0, -sp, cp],
+    ];
+    const Ry = [
+      [cy, 0, -sy],
+      [0, 1, 0],
+      [sy, 0, cy],
+    ];
+    const Rz = [
+      [cr, -sr, 0],
+      [sr, cr, 0],
+      [0, 0, 1],
+    ];
+    const R = mul3(mul3(Rz, Ry), Rx);
+    const mat12 = new Float32Array([
+      R[0][0], R[0][1], R[0][2], 0.1,
+      R[1][0], R[1][1], R[1][2], -0.2,
+      R[2][0], R[2][1], R[2][2], 0.3,
+    ]);
+    const pose = extractExtrinsicsPose(mat12);
+    assert.ok(Math.abs(pose.yawDeg - yDeg) < 1e-4, `yaw mismatch: ${pose.yawDeg} vs ${yDeg}`);
+    assert.ok(Math.abs(pose.pitchDeg - pDeg) < 1e-4, `pitch mismatch: ${pose.pitchDeg} vs ${pDeg}`);
+    assert.ok(Math.abs(pose.rollDeg - rDeg) < 1e-4, `roll mismatch: ${pose.rollDeg} vs ${rDeg}`);
+  }
+
+  // Border-compensated mapPointerToCanvasPixel
+  const fakeCanvas = {
+    width: 280,
+    height: 280,
+    clientLeft: 2,
+    clientTop: 2,
+    clientWidth: 280,
+    clientHeight: 280,
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 284, height: 284 }),
+  };
+  assert.deepEqual(mapPointerToCanvasPixel({ clientX: 12, clientY: 22 }, fakeCanvas), { x: 0, y: 0 });
+  assert.deepEqual(mapPointerToCanvasPixel({ clientX: 152, clientY: 162 }, fakeCanvas), { x: 140, y: 140 });
 
   // Depth stats + colormaps
   const w = 14;
@@ -432,6 +495,7 @@ test("All 5 Depth Anything V3 Small routes pass pin hygiene, literal modelIds, z
   assert.match(worker, /externalData:\s*\[\{\s*path:\s*"model\.onnx_data"/);
   assert.match(worker, /loadEpoch/);
   assert.match(worker, /disposeEpoch/);
+  assert.match(worker, /const reqDisposeEpoch = disposeEpoch;/);
   assert.match(worker, /cancelledByEpoch/);
   assert.match(worker, /opQueue/);
   assert.match(worker, /release\?\.\(\)/);

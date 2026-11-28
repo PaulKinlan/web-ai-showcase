@@ -535,6 +535,7 @@
       let view0Prepared = null;
       let view1Prepared = null;
       let lastOut = null;
+      let lastSnap = null;
       let lastFusedCloud = null;
       let sortedConf0 = null;
       let sortedConf1 = null;
@@ -547,7 +548,7 @@
 
       function syncControls() {
         $("runBtn").disabled = !modelReady || busy || !view0Prepared || !view1Prepared;
-        const hasCloud = Boolean(lastFusedCloud && lastFusedCloud.count > 0 && lastOut);
+        const hasCloud = Boolean(lastFusedCloud && lastFusedCloud.count > 0 && lastOut && lastSnap);
         $("dlPlyBtn").disabled = !hasCloud;
         $("dlJsonBtn").disabled = !hasCloud;
       }
@@ -569,7 +570,7 @@
       }
 
       function rebuildFusedCloud() {
-        if (!lastOut || !view0Prepared || !view1Prepared) return;
+        if (!lastOut || !lastSnap) return;
         const v0 = lastOut.views[0];
         const v1 = lastOut.views[1];
         const pct = Number($("confRange").value) || 0;
@@ -578,7 +579,7 @@
         const c0 = unprojectDepthToPointCloud({
           depth: v0.depth,
           confidence: v0.confidence,
-          rgba: view0Prepared.rgba,
+          rgba: lastSnap.view0.rgba,
           width: v0.width,
           height: v0.height,
           intrinsics: v0.intrinsics,
@@ -590,7 +591,7 @@
         const c1 = unprojectDepthToPointCloud({
           depth: v1.depth,
           confidence: v1.confidence,
-          rgba: view1Prepared.rgba,
+          rgba: lastSnap.view1.rgba,
           width: v1.width,
           height: v1.height,
           intrinsics: v1.intrinsics,
@@ -666,17 +667,25 @@
       async function runStereo() {
         if (!modelReady || busy || !view0Prepared || !view1Prepared) return;
         const seq = ++runSeq;
+        // Capture immutable run snapshot before awaiting worker inference so later uploads/preset clicks
+        // can never corrupt rebuildFusedCloud() RGB pixels or stamp stale labels onto exports.
+        const snap = {
+          label: pairLabel,
+          view0: view0Prepared,
+          view1: view1Prepared,
+        };
         busy = true;
         syncControls();
-        setStatus(`Running single 5D [1, 2, 3, ${DEFAULT_RES}, ${DEFAULT_RES}] multi-view pass on “${pairLabel}”…`);
+        setStatus(`Running single 5D [1, 2, 3, ${DEFAULT_RES}, ${DEFAULT_RES}] multi-view pass on “${snap.label}”…`);
         try {
-          const out = await engine.inferViews([view0Prepared, view1Prepared], {
+          const out = await engine.inferViews([snap.view0, snap.view1], {
             width: DEFAULT_RES,
             height: DEFAULT_RES,
             palette: "turbo",
           });
           if (seq !== runSeq || !modelReady) return;
           lastOut = out;
+          lastSnap = snap;
           const v0 = out.views[0];
           const v1 = out.views[1];
           const rel = out.relativePose;
@@ -751,19 +760,19 @@
       $("resetCamBtn").addEventListener("click", () => viewport.resetCamera({ yaw: 0.42, pitch: -0.22, zoom: 2.35 }));
 
       $("dlPlyBtn").addEventListener("click", () => {
-        if (!lastFusedCloud || !lastOut) return;
+        if (!lastFusedCloud || !lastOut || !lastSnap) return;
         const ply = formatPointCloudPly(lastFusedCloud, {
-          comment: `Fused 2-view stereo cloud (${pairLabel}, yaw=${lastOut.relativePose.yawDeg.toFixed(2)} deg)`,
+          comment: `Fused 2-view stereo cloud (${lastSnap.label}, yaw=${lastOut.relativePose.yawDeg.toFixed(2)} deg)`,
         });
         triggerTrackedDownload(ply, `da3-fused-2view-${lastFusedCloud.count}pts.ply`, "application/octet-stream");
         setStatus(`Exported fused 2-view ASCII .PLY (${lastFusedCloud.count.toLocaleString()} vertices).`, "ok");
       });
 
       $("dlJsonBtn").addEventListener("click", () => {
-        if (!lastOut) return;
+        if (!lastOut || !lastSnap) return;
         const json = formatGeometryJson({
           mode: "multi-view-2-photo",
-          pairLabel,
+          pairLabel: lastSnap.label,
           inputDims: lastOut.inputDims,
           inferMs: lastOut.inferMs,
           nanCount: lastOut.nanCount,

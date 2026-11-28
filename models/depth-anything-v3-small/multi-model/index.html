@@ -479,8 +479,10 @@
       let activeLabel = "Domestic Cat";
       let lastOrmbg = null;
       let lastDa3 = null;
+      let lastDa3Label = "Domestic Cat";
       let lastView = null;
       let lastCloud = null;
+      let lastCloudSnap = null;
       let sortedConf = null;
 
       function setStatus(text, cls = "") {
@@ -549,6 +551,12 @@
           stride: 2,
         });
         lastCloud = cloud;
+        lastCloudSnap = {
+          label: lastDa3Label,
+          alphaThreshold: alphaCut,
+          confPct,
+          maskApplied: applyMask,
+        };
 
         const frustum = buildCameraFrustumSegments(
           v0.intrinsics,
@@ -608,6 +616,7 @@
           const out = await da3Engine.inferViews([view], { width: DEFAULT_RES, height: DEFAULT_RES, palette: "turbo" });
           if (seq !== runSeq || s2Seq !== da3Seq || !da3Ready) return null;
           lastDa3 = out;
+          lastDa3Label = snapshot.label;
           lastView = view;
           const v0 = out.views[0];
           const step = Math.max(1, Math.floor(v0.confidence.length / 2048));
@@ -676,9 +685,13 @@
           lastOrmbg = null;
           lastDa3 = null;
           lastCloud = null;
+          lastCloudSnap = null;
           syncButtons();
           if (ormbgReady && da3Ready && !ormbgBusy && !da3Busy) {
             void runFullPipeline();
+          } else if (ormbgReady && da3Ready && (ormbgBusy || da3Busy)) {
+            queuedFullRun = true;
+            setStatus(`Queued “${preset.label}” — will run automatically once the active stage finishes.`);
           } else {
             setStatus(`Selected “${preset.label}”. Initialise both workers above to carve its isolated 3D point cloud.`);
           }
@@ -697,9 +710,13 @@
           lastOrmbg = null;
           lastDa3 = null;
           lastCloud = null;
+          lastCloudSnap = null;
           syncButtons();
           if (ormbgReady && da3Ready && !ormbgBusy && !da3Busy) {
             void runFullPipeline();
+          } else if (ormbgReady && da3Ready && (ormbgBusy || da3Busy)) {
+            queuedFullRun = true;
+            setStatus(`Queued “${activeLabel}” — will run automatically once the active stage finishes.`);
           } else {
             setStatus(`Loaded “${activeLabel}”. Initialise both workers above to run.`);
           }
@@ -770,27 +787,28 @@
       $("resetCamBtn").addEventListener("click", () => viewport.resetCamera());
 
       $("dlPlyBtn").addEventListener("click", () => {
-        if (!lastCloud || lastCloud.count === 0) return;
-        const slug = activeLabel.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "object";
+        if (!lastCloud || lastCloud.count === 0 || !lastCloudSnap) return;
+        const slug = lastCloudSnap.label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "object";
         const ply = formatPointCloudPly(lastCloud, {
-          comment: `Isolated 3D foreground object (${activeLabel}) via ORMBG + Depth Anything V3 Small`,
+          comment: `Isolated 3D foreground object (${lastCloudSnap.label}, maskApplied=${lastCloudSnap.maskApplied}) via ORMBG + Depth Anything V3 Small`,
         });
         triggerTrackedDownload(ply, `ormbg-da3-${slug}-${lastCloud.count}pts.ply`, "application/octet-stream");
         setStatus(`Exported isolated foreground ASCII .PLY (${lastCloud.count.toLocaleString()} vertices).`, "ok");
       });
 
       $("dlJsonBtn").addEventListener("click", () => {
-        if (!lastCloud || !lastDa3) return;
+        if (!lastCloud || !lastDa3 || !lastCloudSnap) return;
         const v0 = lastDa3.views[0];
         const json = formatGeometryJson({
           mode: "multi-model-isolated-3d",
-          subject: activeLabel,
+          subject: lastCloudSnap.label,
+          maskApplied: lastCloudSnap.maskApplied,
           stage1: lastOrmbg
             ? {
                 modelName: "onnx-community/ormbg-ONNX",
                 license: "Apache-2.0",
                 ms: lastOrmbg.ms,
-                alphaThreshold: Number($("alphaRange").value),
+                alphaThreshold: lastCloudSnap.alphaThreshold,
               }
             : null,
           stage2: {

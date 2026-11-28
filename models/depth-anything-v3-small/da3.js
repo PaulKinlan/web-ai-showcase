@@ -519,9 +519,13 @@ export function renderRgbaToCanvas(canvas, rgba, width, height, marker = null) {
  */
 export function mapPointerToCanvasPixel(event, canvas) {
   const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
-  const relX = clampNumber((event.clientX - rect.left) / rect.width, 0, 1);
-  const relY = clampNumber((event.clientY - rect.top) / rect.height, 0, 1);
+  const contentW = canvas.clientWidth || rect.width;
+  const contentH = canvas.clientHeight || rect.height;
+  if (contentW <= 0 || contentH <= 0) return { x: 0, y: 0 };
+  const borderL = canvas.clientLeft || 0;
+  const borderT = canvas.clientTop || 0;
+  const relX = clampNumber((event.clientX - rect.left - borderL) / contentW, 0, 1);
+  const relY = clampNumber((event.clientY - rect.top - borderT) / contentH, 0, 1);
   return {
     x: Math.min(canvas.width - 1, Math.floor(relX * canvas.width)),
     y: Math.min(canvas.height - 1, Math.floor(relY * canvas.height)),

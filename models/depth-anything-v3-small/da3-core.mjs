@@ -496,9 +496,10 @@ export function extractExtrinsicsPose(ext12) {
   const cosAngle = clampNumber((trace - 1) * 0.5, -1, 1);
   const rotationAngleDeg = Math.acos(cosAngle) * radToDeg;
 
-  // OpenCV camera convention (X right, Y down, Z forward): yaw around Y, pitch around X, roll around Z.
+  // OpenCV camera convention (X right, Y down, Z forward) under R = R_z(roll) * R_y(-yaw) * R_x(-pitch):
+  // r20 = sin(yaw), r21 = -cos(yaw)*sin(pitch), r22 = cos(yaw)*cos(pitch), r10 = sin(roll)*cos(yaw).
   const yawDeg = Math.atan2(r20, Math.hypot(r00, r10)) * radToDeg;
-  const pitchDeg = Math.atan2(-r21, Math.hypot(r20, r22)) * radToDeg;
+  const pitchDeg = Math.atan2(-r21, r22) * radToDeg;
   const rollDeg = Math.atan2(r10, r00) * radToDeg;
 
   // World-space optical center C = -R^T * t
