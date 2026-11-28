@@ -468,15 +468,32 @@ test("All 5 Opus-MT ZH→EN routes pass pin hygiene, literal modelId, CC-BY-4.0 
     assert.match(html, /\.zh-file-label:focus-within/);
   }
 
-  // Multi-model decoupled stage invariants
+  // Multi-model decoupled stage invariants + image-credit.js + 0x0 guard + white alpha-flattening + stale guards
   const multiHtml = fs.readFileSync(path.join(dir, "multi-model/index.html"), "utf8");
   assert.match(multiHtml, /let ocrSeq = 0;/);
   assert.match(multiHtml, /let mtSeq = 0;/);
+  assert.match(multiHtml, /let imgSeq = 0;/);
   assert.match(multiHtml, /function drainQueuedRun\(/);
   assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /err\?\.isDisposed/);
   assert.match(multiHtml, /modelId:\s*"PaddlePaddle\/PP-OCRv5_mobile_det_onnx"/);
   assert.match(multiHtml, /modelId:\s*"Xenova\/opus-mt-zh-en"/);
+  assert.match(multiHtml, /\/web-ai-showcase\/public\/image-credit\.js/);
+  assert.match(multiHtml, /class="zh-presets sample-strip"/);
+  assert.match(multiHtml, /document\.createElement\("img"\)/);
+  assert.match(multiHtml, /Ken &amp; Nyetta/);
+  assert.match(multiHtml, /!img\.naturalWidth \|\| !img\.naturalHeight/);
+  assert.match(multiHtml, /rgb\(255, 255, 255\)/);
+  assert.match(multiHtml, /bitmap\.close\?\.\(\)/);
+
+  // Wild textarea explicit accessible names
+  const wildHtml = fs.readFileSync(path.join(dir, "wild/index.html"), "utf8");
+  assert.match(wildHtml, /<textarea[^>]*id="isoInput"[^>]*aria-labelledby="iso-h"/);
+  assert.match(wildHtml, /<textarea[^>]*id="ctxInput"[^>]*aria-labelledby="ctx-h"/);
+
+  // Practical mid-run abort guard
+  const practicalHtml = fs.readFileSync(path.join(dir, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /function abortActiveRun\(/);
 
   // Verify Show the code data-lines match exact complete function boundaries on Overview & Basics
   const coreLines = fs.readFileSync(path.join(dir, "opus-zh-core.mjs"), "utf8").split("\n");

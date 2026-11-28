@@ -431,7 +431,19 @@
         tbody.append(frag);
       }
 
+      function abortActiveRun() {
+        if (activeJobId) {
+          engine.cancelBatch(activeJobId);
+          activeJobId = 0;
+        }
+        if (busy) {
+          runSeq++;
+          busy = false;
+        }
+      }
+
       function parseCurrentInput({ preserveCol = false } = {}) {
+        abortActiveRun();
         completedSnapshot = null;
         const raw = $("rawInput").value;
         try {
@@ -489,7 +501,7 @@
       }
 
       function switchMode(nextMode, { loadSample = true } = {}) {
-        if (busy && activeJobId) engine.cancelBatch(activeJobId);
+        abortActiveRun();
         mode = nextMode;
         $("modeSrtBtn").setAttribute("aria-pressed", String(mode === "srt"));
         $("modeCsvBtn").setAttribute("aria-pressed", String(mode === "csv"));
@@ -624,28 +636,33 @@
           $("mNan").textContent = String(res.nanCount);
           $("batchProgress").value = res.completed;
 
-          completedSnapshot = {
-            mode: snapMode,
-            headers: snapHeaders,
-            items: snapItems.slice(0, res.completed),
-            numBeams,
-            stats: {
-              completed: res.completed,
-              total: res.total,
-              totalMs: res.totalMs,
-              avgMs,
-              totalInTokens: res.totalInTokens,
-              totalOutTokens: res.totalOutTokens,
-              nanCount: res.nanCount,
-              cancelled: res.cancelled,
-            },
-          };
+          completedSnapshot =
+            res.completed > 0
+              ? {
+                  mode: snapMode,
+                  headers: snapHeaders,
+                  items: snapItems.slice(0, res.completed),
+                  numBeams,
+                  stats: {
+                    completed: res.completed,
+                    total: res.total,
+                    totalMs: res.totalMs,
+                    avgMs,
+                    totalInTokens: res.totalInTokens,
+                    totalOutTokens: res.totalOutTokens,
+                    nanCount: res.nanCount,
+                    cancelled: res.cancelled,
+                  },
+                }
+              : null;
 
           setStatus(
             res.cancelled
-              ? `Cancelled after ${res.completed} of ${res.total} items (${Math.round(res.totalMs)} ms). Partial results ready to export.`
+              ? res.completed > 0
+                ? `Cancelled after ${res.completed} of ${res.total} items (${Math.round(res.totalMs)} ms). Partial results ready to export.`
+                : `Cancelled before any item completed (${Math.round(res.totalMs)} ms).`
               : `Completed ${res.completed}/${res.total} items in ${Math.round(res.totalMs)} ms (${avgMs} ms/item, ${res.nanCount} NaNs). Ready to export.`,
-            "ok",
+            res.cancelled && res.completed === 0 ? "" : "ok",
           );
         } catch (err) {
           if (mySeq !== runSeq || err?.isDisposed) return;

@@ -371,10 +371,22 @@ export class PpOcrStageClient {
     const job = this._queue.shift();
     this._inFlight = job.id;
     this._pending.set(job.id, job);
-    const transfer = job.bitmap ? [job.bitmap] : [];
     const bitmap = job.bitmap;
+    const transfer = bitmap ? [bitmap] : [];
     job.bitmap = null;
-    this.worker.postMessage({ type: "run", id: job.id, bitmap, opts: job.opts }, transfer);
+    try {
+      this.worker.postMessage({ type: "run", id: job.id, bitmap, opts: job.opts }, transfer);
+    } catch (err) {
+      this._pending.delete(job.id);
+      if (this._inFlight === job.id) this._inFlight = null;
+      try {
+        bitmap?.close?.();
+      } catch {
+        // Ignore already-closed bitmap.
+      }
+      job.reject(err instanceof Error ? err : new Error(String(err)));
+      this._pumpQueue();
+    }
   }
 
   _onMessage(msg) {
@@ -749,10 +761,11 @@ export function renderChineseSignCanvas(presetId) {
  */
 export function drawOcrTranslationOverlay(canvas, sourceDrawable, items = [], { mode = "overlay" } = {}) {
   if (!canvas || !sourceDrawable) return;
-  const srcW = sourceDrawable.width || sourceDrawable.naturalWidth || 720;
-  const srcH = sourceDrawable.height || sourceDrawable.naturalHeight || 460;
+  const srcW = Number(sourceDrawable.naturalWidth || sourceDrawable.width || 0);
+  const srcH = Number(sourceDrawable.naturalHeight || sourceDrawable.height || 0);
+  if (!Number.isFinite(srcW) || !Number.isFinite(srcH) || srcW <= 0 || srcH <= 0) return;
   const maxW = 760;
-  const scale = Math.min(1, maxW / Math.max(1, srcW));
+  const scale = Math.min(1, maxW / srcW);
   const outW = Math.max(1, Math.round(srcW * scale));
   const outH = Math.max(1, Math.round(srcH * scale));
   canvas.width = outW;

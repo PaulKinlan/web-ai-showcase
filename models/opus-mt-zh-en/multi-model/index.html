@@ -102,6 +102,15 @@
         font-size: 0.72rem;
         opacity: 0.86;
       }
+      .zh-preset-thumb {
+        display: block;
+        inline-size: 100%;
+        block-size: 46px;
+        object-fit: cover;
+        border-radius: calc(var(--radius-sm) - 3px);
+        border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+        margin-bottom: 0.25rem;
+      }
       .zh-dropzone {
         border: 2px dashed var(--border-strong);
         border-radius: var(--radius);
@@ -305,7 +314,7 @@
 
         <fieldset class="zh-fieldset">
           <legend class="zh-legend">Curated Chinese OCR cards &amp; verified street photograph</legend>
-          <div class="zh-presets" id="presetGrid" role="group" aria-label="OCR image presets"></div>
+          <div class="zh-presets sample-strip" id="presetGrid" role="group" aria-label="OCR image presets"></div>
         </fieldset>
 
         <div id="dropzone" class="zh-dropzone">
@@ -398,7 +407,8 @@
           Stage 1: <code>PaddlePaddle/PP-OCRv5_mobile_det_onnx</code> + <code>PaddlePaddle/PP-OCRv5_mobile_rec_onnx</code> (Apache-2.0, 21.5 MB fp32 ONNX).
           Stage 2: <code>Helsinki-NLP/opus-mt-zh-en</code> → <code>Xenova/opus-mt-zh-en</code> (113.11 MB q8 ONNX,
           <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener"><strong>CC-BY-4.0</strong></a>).
-          Verified street photo: <code>media/assets/city-street.webp</code> (<code>image-provenance/ledger.json</code>).
+          Verified street photo: <code>media/assets/city-street.webp</code> by <strong>Ken &amp; Nyetta</strong> (CC-BY-2.0,
+          <code>image-provenance/ledger.json</code>).
         </p>
       </section>
     </main>
@@ -408,6 +418,7 @@
       <a href="../">← Back to overview</a>
     </footer>
 
+    <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>
     <script type="module">
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       import {
@@ -436,6 +447,8 @@
       let mtBusy = false;
       let ocrSeq = 0;
       let mtSeq = 0;
+      let imgSeq = 0;
+      let activeMtJobId = 0;
       let queuedRun = null;
 
       let activePresetId = OCR_TRANSLATE_PRESETS[0].id;
@@ -533,11 +546,29 @@
         syncControls();
       }
 
+      function abortActivePipelineRuns() {
+        ocrSeq++;
+        mtSeq++;
+        queuedRun = null;
+        ocrBusy = false;
+        mtBusy = false;
+        if (activeMtJobId) {
+          mtEngine.cancelBatch(activeMtJobId);
+          activeMtJobId = 0;
+        }
+      }
+
       function loadImageFromUrl(url) {
         return new Promise((resolve, reject) => {
           const img = new Image();
           img.decoding = "async";
-          img.onload = () => resolve(img);
+          img.onload = () => {
+            if (!img.naturalWidth || !img.naturalHeight) {
+              reject(new Error("Image decoded with zero width or height (0×0)."));
+              return;
+            }
+            resolve(img);
+          };
           img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
           img.src = url;
         });
@@ -545,17 +576,21 @@
 
       async function selectPreset(id, { autoRun = false } = {}) {
         const preset = OCR_TRANSLATE_PRESETS.find((p) => p.id === id) || OCR_TRANSLATE_PRESETS[0];
-        activePresetId = preset.id;
-        activeLabel = preset.title;
-        for (const btn of $("presetGrid").children) {
-          btn.setAttribute("aria-pressed", String(btn.dataset.preset === preset.id));
-        }
+        const myImgSeq = ++imgSeq;
 
         try {
-          if (preset.kind === "canvas") {
-            currentSource = renderChineseSignCanvas(preset.id);
-          } else {
-            currentSource = await loadImageFromUrl(preset.src);
+          const nextSource =
+            preset.kind === "canvas"
+              ? renderChineseSignCanvas(preset.id)
+              : await loadImageFromUrl(preset.src);
+          if (myImgSeq !== imgSeq) return;
+
+          abortActivePipelineRuns();
+          activePresetId = preset.id;
+          activeLabel = preset.title;
+          currentSource = nextSource;
+          for (const btn of $("presetGrid").children) {
+            btn.setAttribute("aria-pressed", String(btn.dataset.preset === preset.id));
           }
           $("overlayCanvas").setAttribute("aria-label", preset.alt);
           resetSnapshotsForNewImage();
@@ -563,6 +598,7 @@
             queueOrRun("both");
           }
         } catch (err) {
+          if (myImgSeq !== imgSeq) return;
           setStatus(`Could not load preset image: ${err?.message || err}`, "err");
         }
       }
@@ -573,6 +609,15 @@
         btn.className = "zh-preset-btn";
         btn.dataset.preset = p.id;
         btn.setAttribute("aria-pressed", String(p.id === activePresetId));
+
+        if (p.kind === "image" && p.src) {
+          const thumb = document.createElement("img");
+          thumb.className = "zh-preset-thumb";
+          thumb.src = p.src;
+          thumb.alt = p.alt;
+          thumb.loading = "lazy";
+          btn.append(thumb);
+        }
 
         const t = document.createElement("span");
         t.className = "zh-preset-title";
@@ -587,17 +632,26 @@
 
       async function loadUploadedFile(file) {
         if (!file) return;
+        const myImgSeq = ++imgSeq;
         let url = null;
         try {
           url = URL.createObjectURL(file);
           const img = await loadImageFromUrl(url);
-          // Copy onto a bounded canvas so we can safely revoke the ObjectURL immediately.
+          if (myImgSeq !== imgSeq) return;
+
+          // Copy onto a bounded, opaque white canvas so transparent PNGs with dark CJK glyphs
+          // stay crisp dark-on-light for PP-OCRv5 and the ObjectURL can be revoked immediately.
           const maxSide = 1280;
-          const scale = Math.min(1, maxSide / Math.max(1, img.naturalWidth, img.naturalHeight));
+          const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
           const c = document.createElement("canvas");
           c.width = Math.max(1, Math.round(img.naturalWidth * scale));
           c.height = Math.max(1, Math.round(img.naturalHeight * scale));
-          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "rgb(255, 255, 255)";
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+
+          abortActivePipelineRuns();
           currentSource = c;
           activeLabel = file.name;
           activePresetId = "upload";
@@ -606,6 +660,7 @@
           resetSnapshotsForNewImage();
           setStatus(`Loaded ${file.name} (${c.width}×${c.height}). Run Stage 1 or the full pipeline.`, "ok");
         } catch (err) {
+          if (myImgSeq !== imgSeq) return;
           setStatus(`Could not decode uploaded image: ${err?.message || err}`, "err");
         } finally {
           if (url) URL.revokeObjectURL(url);
@@ -640,19 +695,31 @@
 
       async function runStage1Ocr() {
         if (!ocrReady || !currentSource) return null;
+        const srcW = Number(currentSource.naturalWidth || currentSource.width || 0);
+        const srcH = Number(currentSource.naturalHeight || currentSource.height || 0);
+        if (!Number.isFinite(srcW) || !Number.isFinite(srcH) || srcW <= 0 || srcH <= 0) {
+          setStatus("Stage 1 OCR error: Source image has invalid 0×0 dimensions.", "err");
+          return null;
+        }
         const myOcrSeq = ++ocrSeq;
+        const snapSourceLabel = activeLabel;
+        const snapSource = currentSource;
         ocrBusy = true;
         combinedSnapshot = null;
         syncControls();
         setStatus("Stage 1 · Running PP-OCRv5 Mobile (DBNet detection + CTC recognition) off-thread…");
 
         try {
-          const bitmap = await createImageBitmap(currentSource);
+          const bitmap = await createImageBitmap(snapSource);
+          if (myOcrSeq !== ocrSeq || !ocrReady) {
+            bitmap.close?.();
+            return null;
+          }
           const res = await ocrClient.recognize(bitmap, { limit: 960, maxLines: 40, minRecScore: 0.35 });
           if (myOcrSeq !== ocrSeq) return null;
 
           ocrSnapshot = {
-            sourceLabel: activeLabel,
+            sourceLabel: snapSourceLabel,
             lines: res.lines || [],
             detMs: res.detMs,
             recMs: res.recMs,
@@ -709,7 +776,7 @@
         setStatus(`Stage 2 · Translating ${snapLines.length} Chinese OCR lines with Opus-MT ZH→EN (beam=${numBeams})…`);
 
         try {
-          const { promise } = mtEngine.translateBatch(
+          const { jobId, promise } = mtEngine.translateBatch(
             {
               items: snapLines.map((l) => l.text),
               numBeams,
@@ -723,8 +790,10 @@
               },
             },
           );
+          activeMtJobId = jobId;
           const res = await promise;
           if (myMtSeq !== mtSeq) return null;
+          activeMtJobId = 0;
 
           const items = snapLines.map((line, idx) => {
             const tr = res.results?.[idx] || {};
@@ -774,6 +843,7 @@
         } finally {
           if (myMtSeq === mtSeq) {
             mtBusy = false;
+            activeMtJobId = 0;
             syncControls();
           }
         }
@@ -881,6 +951,7 @@
         dispose: async () => {
           mtSeq++;
           mtBusy = false;
+          activeMtJobId = 0;
           queuedRun = null;
           mtEngine.dispose("Opus-MT ZH→EN released from memory");
         },
