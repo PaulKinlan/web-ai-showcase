@@ -121,7 +121,7 @@
       const $ = (id) => document.getElementById(id);
       const engine = new RtDetrV2Engine();
       let currentURL = null, currentImg = null, lastTally = [], imgSeq = 0;
-      let stream = null, running = false, busy = false, lastT = 0;
+      let stream = null, running = false, busy = false, camBusy = false, camInFlight = null, lastT = 0;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       const thresh = $("thresh");
       thresh.addEventListener("input", () => { $("threshOut").textContent = (+thresh.value).toFixed(2); });
@@ -212,11 +212,19 @@
       }
 
       $("scanStill").addEventListener("click", async () => {
-        if (!engine.ready || !currentURL) return;
-        $("scanStill").disabled = true; uploadFile.disabled = true; $("status").textContent = "Scanning…"; $("status").classList.remove("err");
-        try { const r = await engine.detect(currentURL); renderTally(r.detections, currentImg); $("readout").hidden = false; $("rMs").textContent = r.ms + " ms"; $("status").textContent = "Done."; $("status").classList.add("ok"); }
-        catch (e) { $("status").textContent = "Scan failed: " + e.message; $("status").classList.add("err"); }
-        finally { $("scanStill").disabled = false; uploadFile.disabled = false; }
+        if (!engine.ready || !currentURL || busy) return;
+        const seq = imgSeq, snapUrl = currentURL, snapImg = currentImg;
+        busy = true; $("scanStill").disabled = true; $("startCam").disabled = true; uploadFile.disabled = true;
+        $("status").textContent = "Scanning…"; $("status").classList.remove("err", "ok");
+        try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq) return;
+          const r = await engine.detect(snapUrl);
+          if (seq !== imgSeq) return;
+          renderTally(r.detections, snapImg); $("readout").hidden = false; $("rMs").textContent = r.ms + " ms"; $("status").textContent = "Done."; $("status").classList.add("ok");
+        }
+        catch (e) { if (seq === imgSeq) { $("status").textContent = "Scan failed: " + e.message; $("status").classList.add("err"); } }
+        finally { busy = false; $("scanStill").disabled = !engine.ready; $("startCam").disabled = !engine.ready || !navigator.mediaDevices?.getUserMedia; uploadFile.disabled = false; }
       });
 
       thresh.addEventListener("change", () => { /* re-tally cached is handled per-scan; live loop re-tallies each frame */ });
@@ -233,25 +241,37 @@
       // live webcam tally
       const frameCanvas = document.createElement("canvas");
       $("startCam").addEventListener("click", async () => {
-        if (!engine.ready) return;
+        if (!engine.ready || busy) return;
         try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); }
         catch (err) { $("fallback").hidden = false; $("status").textContent = "Camera unavailable — scan a sample instead."; $("status").classList.add("err"); return; }
+        if (busy) { stream.getTracks().forEach((t) => t.stop()); stream = null; return; }
         const cam = $("cam"); cam.srcObject = stream; await cam.play();
+        if (busy) { stopCam(); return; }
         for (const t of $("samples").children) t.classList.remove("active");
         $("startCam").hidden = true; $("stopCam").hidden = false; running = true; lastT = 0; loop();
       });
       $("stopCam").addEventListener("click", stopCam);
       function stopCam() { running = false; stream?.getTracks().forEach((t) => t.stop()); stream = null; $("stopCam").hidden = true; $("startCam").hidden = false; }
       async function loop() {
-        if (!running || busy) return; busy = true;
+        if (!running || camBusy || busy) return; camBusy = true;
         const cam = $("cam");
-        if (cam.videoWidth) {
-          frameCanvas.width = cam.videoWidth; frameCanvas.height = cam.videoHeight; frameCanvas.getContext("2d").drawImage(cam, 0, 0);
-          currentImg = frameCanvas; const url = frameCanvas.toDataURL("image/jpeg", 0.85); const now = performance.now();
-          try { const r = await engine.detect(url); if (running) { renderTally(r.detections, frameCanvas); $("readout").hidden = false; $("rMs").textContent = r.ms + " ms"; $("rFps").textContent = lastT ? (1000 / (now - lastT)).toFixed(1) : "–"; } } catch (e) { if (running) $("status").textContent = "Frame failed: " + e.message; }
-          lastT = now;
+        let p = null;
+        try {
+          if (cam.videoWidth) {
+            frameCanvas.width = cam.videoWidth; frameCanvas.height = cam.videoHeight; frameCanvas.getContext("2d").drawImage(cam, 0, 0);
+            currentImg = frameCanvas; const url = frameCanvas.toDataURL("image/jpeg", 0.85); const now = performance.now();
+            p = engine.detect(url);
+            camInFlight = p;
+            const r = await p;
+            if (running) { renderTally(r.detections, frameCanvas); $("readout").hidden = false; $("rMs").textContent = r.ms + " ms"; $("rFps").textContent = lastT ? (1000 / (now - lastT)).toFixed(1) : "–"; }
+            lastT = now;
+          }
+        } catch (e) { if (running) $("status").textContent = "Frame failed: " + e.message; }
+        finally {
+          if (p && camInFlight === p) camInFlight = null;
+          camBusy = false;
+          if (running) setTimeout(loop, 0);
         }
-        busy = false; if (running) setTimeout(loop, 0);
       }
       addEventListener("pagehide", stopCam);
     </script>

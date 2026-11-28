@@ -164,27 +164,69 @@ describe("Media Input UX Shard (vision-inputs-batch2)", () => {
     });
   }
 
-  describe("webcam overwrite guards", () => {
-    it("models/rtdetr-v2-r18vd/practical/index.html declares running before pickSample and guards post-await webcam frame draws without leaking busy", () => {
+  describe("concurrency and webcam overwrite regressions", () => {
+    it("models/rtdetr-v2-r18vd/practical/index.html declares running before pickSample, serializes scanStill vs webcam via camInFlight/busy, and checks imgSeq", () => {
       const html = readFileSync("models/rtdetr-v2-r18vd/practical/index.html", "utf8");
       const declIdx = html.indexOf("let stream = null, running = false");
-      const callIdx = html.indexOf("pickSample($(\"samples\").firstElementChild)");
+      const callIdx = html.indexOf('pickSample($("samples").firstElementChild)');
       assert.ok(declIdx > 0 && declIdx < callIdx, "running must be declared before initial pickSample()");
-      assert.match(html, /const r = await engine\.detect\(url\);\s*if \(running\)/);
+      assert.match(html, /if \(!engine\.ready \|\| !currentURL \|\| busy\) return;/);
+      assert.match(html, /if \(camInFlight\) await camInFlight\.catch\(\(\) => \{\}\);/);
+      assert.match(html, /const r = await engine\.detect\(snapUrl\);\s*if \(seq !== imgSeq\) return;/);
+      assert.match(html, /\$\("startCam"\)\.disabled = true;/);
+      assert.match(html, /\$\("startCam"\)\.disabled = !engine\.ready \|\| !navigator\.mediaDevices\?\.getUserMedia;/);
+      assert.match(html, /p = engine\.detect\(url\);\s*camInFlight = p;\s*const r = await p;\s*if \(running\)/);
     });
 
-    it("models/rtdetr-v2-r18vd/wild/index.html guards post-await webcam frame draws when stopped by upload", () => {
+    it("models/rtdetr-v2-r18vd/wild/index.html serializes scanStill vs webcam via camInFlight/busy and checks imgSeq", () => {
       const html = readFileSync("models/rtdetr-v2-r18vd/wild/index.html", "utf8");
-      assert.match(html, /if \(fromWebcam && !running\) return/);
+      assert.match(html, /if \(fromWebcam && !running\) return r;/);
+      assert.match(html, /if \(!fromWebcam && seq !== imgSeq\) return r;/);
+      assert.match(html, /if \(!engine\.ready \|\| !currentURL \|\| busy\) return;/);
+      assert.match(html, /if \(camInFlight\) await camInFlight\.catch\(\(\) => \{\}\);/);
+      assert.match(html, /\$\("startCam"\)\.disabled = true;/);
+      assert.match(html, /\$\("startCam"\)\.disabled = !engine\.ready \|\| !navigator\.mediaDevices\?\.getUserMedia;/);
     });
 
     for (const p of [
       "models/yolo11-detection/wild/index.html",
       "models/yolov10-detection/wild/index.html",
     ]) {
-      it(`${p} guards post-await webcam frame draws when stopped by upload`, () => {
+      it(`${p} tracks camInFlight around webcam detect, awaits it in detectStill, and guards start() against busy`, () => {
         const html = readFileSync(p, "utf8");
-        assert.match(html, /const r = await engine\.detect\(bmp\);\s*if \(!running\) return;/);
+        assert.match(html, /if \(!ready \|\| busy\) return;/);
+        assert.match(html, /p = engine\.detect\(bmp\);\s*camInFlight = p;\s*const r = await p;\s*if \(!running\) return;/);
+        assert.match(html, /if \(camInFlight\) await camInFlight\.catch\(\(\) => \{\}\);\s*if \(seq !== imgSeq\) return;/);
+        assert.match(html, /\$\("start"\)\.disabled = true;/);
+        assert.match(html, /\$\("start"\)\.disabled = !ready;/);
+      });
+    }
+
+    it("models/interactive-segmenter/multi-model/index.html keeps uploadFile locked across Stage 2 MobileViT classification", () => {
+      const html = readFileSync("models/interactive-segmenter/multi-model/index.html", "utf8");
+      assert.match(html, /const classifyEl = mount\.querySelector\("#classification"\);/);
+      assert.match(html, /\/is classifying\/i\.test\(classifyEl\?\.textContent \|\| ""\)/);
+      assert.match(html, /if \(classifyEl\) busyObserver\.observe\(classifyEl/);
+    });
+
+    it("models/lfm2-5-vl-450m/basics/index.html decodes into a detached Image and checks imgSeq/busy BEFORE mutating #labCanvas", () => {
+      const html = readFileSync("models/lfm2-5-vl-450m/basics/index.html", "utf8");
+      assert.doesNotMatch(html, /drawImageSourceToCanvas\(canvas,\s*objUrl\)/);
+      assert.match(
+        html,
+        /const img = await decodeImageUrl\(objUrl\);\s*if \(seq !== imgSeq \|\| busy \|\| uploadFile\.disabled\) return;\s*paintDecodedToCanvas\(img\);/,
+      );
+      assert.match(html, /im\.onerror = \(\) => rej\(new Error\("decode failed"\)\);/);
+    });
+
+    for (const p of [
+      "models/gfpgan-face-restoration/basics/index.html",
+      "models/gfpgan-face-restoration/wild/index.html",
+    ]) {
+      it(`${p} checks imgSeq/busy right after await cropFace(...) before mutating state.face`, () => {
+        const html = readFileSync(p, "utf8");
+        assert.match(html, /const cropped = await cropFace\(bmp\);\s*if \(seq !== imgSeq \|\| busy \|\| uploadFile\.disabled\) return;/);
+        assert.match(html, /const cropped = await cropFace\(bmp, FACE_BOX\[a\.id\]\);\s*if \(seq !== imgSeq \|\| busy \|\| uploadFile\.disabled\) return;/);
       });
     }
   });

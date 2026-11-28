@@ -93,7 +93,7 @@
       const $ = (id) => document.getElementById(id);
       const engine = new YoloEngine();
       let ready = false, running = false, busy = false, stream = null, frames = 0, fpsT0 = 0, imgSeq = 0;
-      let stillImg = null, stillLabel = "";
+      let camInFlight = null, stillImg = null, stillLabel = "";
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
 
       createModelLoader({
@@ -115,7 +115,7 @@
       $("useSample").addEventListener("click", runSample);
 
       async function start() {
-        if (!ready) return;
+        if (!ready || busy) return;
         $("fallback").hidden = true;
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 640 } }, audio: false });
@@ -124,9 +124,15 @@
           $("fallbackMsg").textContent = "No camera available (" + (err.name || err.message) + "). You can still try YOLOv10 on a sample image.";
           return;
         }
+        if (busy) {
+          for (const t of stream.getTracks()) t.stop();
+          stream = null;
+          return;
+        }
         const video = $("video");
         video.srcObject = stream;
         await video.play();
+        if (busy) { stop(); return; }
         $("start").hidden = true; $("stop").hidden = false;
         $("status").textContent = "Webcam running — detecting live.";
         running = true; frames = 0; fpsT0 = performance.now();
@@ -142,13 +148,17 @@
       }
 
       async function loop() {
-        if (!running) return;
+        if (!running || busy) return;
         const video = $("video");
         // rAF is throttled/paused when the tab is hidden, so background processing stops for free.
         if (document.hidden || video.readyState < 2) { requestAnimationFrame(loop); return; }
+        let p = null;
         try {
           const bmp = await createImageBitmap(video);
-          const r = await engine.detect(bmp);
+          if (!running || busy) { bmp.close?.(); return; }
+          p = engine.detect(bmp);
+          camInFlight = p;
+          const r = await p;
           if (!running) return;
           const shown = r.detections.filter((d) => d.score >= +thresh.value);
           drawDetections($("stage"), video, shown);
@@ -159,6 +169,8 @@
           if (dt >= 1000) { $("rFps").textContent = (frames / (dt / 1000)).toFixed(1); frames = 0; fpsT0 = performance.now(); }
         } catch (err) {
           if (running) { $("status").textContent = "Frame failed: " + err.message; $("status").classList.add("err"); }
+        } finally {
+          if (p && camInFlight === p) camInFlight = null;
         }
         if (running) requestAnimationFrame(loop);
       }
@@ -172,15 +184,18 @@
         });
       }
 
-      async function detectStill(im, label) {
+      async function detectStill(im, label, seq = imgSeq) {
         if (!ready || busy) return;
-        const seq = imgSeq;
         busy = true;
         uploadFile.disabled = true;
+        $("start").disabled = true;
         $("status").classList.remove("err", "ok");
         $("status").textContent = `Detecting on ${label}…`;
         try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq) return;
           const bmp = await createImageBitmap(im);
+          if (seq !== imgSeq) { bmp.close?.(); return; }
           const r = await engine.detect(bmp);
           if (seq !== imgSeq) return;
           const shown = r.detections.filter((d) => d.score >= +thresh.value);
@@ -195,6 +210,7 @@
         } finally {
           busy = false;
           uploadFile.disabled = false;
+          $("start").disabled = !ready;
         }
       }
 
@@ -216,7 +232,7 @@
           const c = $("stage"); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext("2d").drawImage(im, 0, 0);
           $("status").classList.remove("err", "ok");
           if (ready) {
-            await detectStill(im, stillLabel);
+            await detectStill(im, stillLabel, seq);
           } else {
             $("status").textContent = `Loaded ${stillLabel} — load the model to detect.`;
           }
@@ -248,7 +264,7 @@
           const im = await decodeImageUrl("../sample-cats.jpg");
           if (seq !== imgSeq) return;
           stillImg = im; stillLabel = "sample image";
-          await detectStill(im, stillLabel);
+          await detectStill(im, stillLabel, seq);
         } catch (err) {
           if (seq !== imgSeq) return;
           $("status").textContent = "Detection failed: " + err.message; $("status").classList.add("err");
