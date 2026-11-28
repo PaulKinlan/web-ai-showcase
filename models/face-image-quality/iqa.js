@@ -329,10 +329,18 @@ export class FaceDetectorClient {
       this.ready = true;
       this._loading = false;
       this.onProgress?.({ status: "ready" });
-      const waiters = this._loadWaiters;
-      this._loadWaiters = [];
-      for (const w of waiters) w.resolve({ delegate: this.delegate });
-      this._pumpQueue();
+      const resolveWaiters = () => {
+        const waiters = this._loadWaiters;
+        this._loadWaiters = [];
+        for (const w of waiters) w.resolve({ delegate: this.delegate });
+        this._pumpQueue();
+      };
+      // Query worker "info" so delegate ("GPU"/"CPU") is populated before onReady fires.
+      if (this.worker && this._loadWaiters.length > 0) {
+        this._queryInfo().finally(resolveWaiters);
+      } else {
+        resolveWaiters();
+      }
     } else if (msg.kind === "response") {
       if (msg.id != null) {
         const p = this._pending.get(msg.id);
@@ -369,6 +377,16 @@ export class FaceDetectorClient {
         }
       }
     }
+  }
+
+  _queryInfo() {
+    if (!this.worker || !this.ready) return Promise.resolve({ delegate: this.delegate });
+    const id = `fd-info-${++this._id}`;
+    const envelope = { p: PROTOCOL_VERSION, kind: "request", id, method: "info", payload: {} };
+    return new Promise((resolve, reject) => {
+      this._queue.unshift({ id, envelope, transfer: [], bitmap: null, resolve, reject });
+      this._pumpQueue();
+    }).catch(() => ({ delegate: this.delegate }));
   }
 
   /** Coalesced worker startup (models/face-detector/worker.js auto-initialises on spawn). */

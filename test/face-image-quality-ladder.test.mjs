@@ -358,6 +358,12 @@ test("formula-safe escapeCsvCell and CSV/JSON audit exporters neutralize spreads
   assert.equal(pipeJson.schema, "biometric-two-stage-gatekeeper-v1");
   assert.equal(pipeJson.stage1Model.id, DETECTOR_DISPLAY_ID);
   assert.equal(pipeJson.stage2Model.id, MODEL_ID);
+  assert.equal(pipeJson.detectedFaces[0].gateDecision, "PASS");
+
+  // Raising gateThreshold dynamically recomputes JSON gateDecision & tier even if f.passesGate was stale true
+  const tightPipeJson = JSON.parse(formatPipelineJson({ ...pipeSnap, gateThreshold: 0.45 }));
+  assert.equal(tightPipeJson.detectedFaces[0].gateDecision, "REJECT");
+  assert.equal(tightPipeJson.detectedFaces[0].tier, "studio-ready");
 });
 
 test("IqaEngine and FaceDetectorClient enforce coalesced load, FIFO serialization, worker-identity guards, error/messageerror + load-error teardown, postMessage throw recovery, and immediate-reject dispose", async () => {
@@ -493,7 +499,15 @@ test("IqaEngine and FaceDetectorClient enforce coalesced load, FIFO serializatio
 
   const dlRetry = det.load();
   detWorkers[1].emit("message", { data: { p: 1, kind: "ready" } });
-  await dlRetry;
+  // Client immediately queries worker "info" to learn GPU/CPU delegate before resolving load()
+  const infoReq = detWorkers[1].posted.find((p) => p.msg.kind === "request" && p.msg.method === "info");
+  assert.ok(infoReq, "FaceDetectorClient queries worker info on ready");
+  detWorkers[1].emit("message", {
+    data: { p: 1, kind: "response", id: infoReq.msg.id, result: { delegate: "GPU" } },
+  });
+  const loadInfo = await dlRetry;
+  assert.equal(loadInfo.delegate, "GPU");
+  assert.equal(det.delegate, "GPU");
   assert.equal(det.ready, true);
 
   // Sync postMessage throw closes bitmap & advances queue cleanly
@@ -504,7 +518,7 @@ test("IqaEngine and FaceDetectorClient enforce coalesced load, FIFO serializatio
   await assert.rejects(dBad, /DataCloneError/);
   assert.equal(createdBitmaps[0].closed, true, "failed transfer closes bitmap");
 
-  const dPosts = detWorkers[1].posted.filter((p) => p.msg.kind === "request");
+  const dPosts = detWorkers[1].posted.filter((p) => p.msg.kind === "request" && p.msg.method === "detect");
   assert.equal(dPosts.length, 1, "strictly 1 detect request in flight");
 
   detWorkers[1].emit("message", {
@@ -514,14 +528,14 @@ test("IqaEngine and FaceDetectorClient enforce coalesced load, FIFO serializatio
       id: dPosts[0].msg.id,
       result: {
         detections: [{ boundingBox: { originX: 50, originY: 40, width: 120, height: 120 }, categories: [{ score: 0.95 }] }],
-        delegate: "CPU",
+        delegate: "GPU",
         ms: 21,
       },
     },
   });
   const dRes1 = await d1;
   assert.equal(dRes1.detections.length, 1);
-  assert.equal(detWorkers[1].posted.filter((p) => p.msg.kind === "request").length, 2);
+  assert.equal(detWorkers[1].posted.filter((p) => p.msg.kind === "request" && p.msg.method === "detect").length, 2);
 
   det.dispose("Stage 1 released");
   await assert.rejects(d2, /Stage 1 released/);
@@ -633,7 +647,7 @@ test("all 5 Face Image Quality routes enforce pin hygiene, literal model ID, des
   const iqaCore = fs.readFileSync(path.join(dir, "iqa-core.mjs"), "utf8");
   assert.doesNotMatch(iqaCore, /#[0-9a-fA-F]{3,8}\b/, "iqa-core.mjs must contain zero raw hex");
 
-  // Worker checks: exact onnxruntime-web@1.21.0, literal model ID, FIFO opQueue, separate loadEpoch/disposeEpoch, session.release?.(), cancelledByEpoch
+  // Worker checks: exact onnxruntime-web@1.21.0, literal model ID, FIFO opQueue, separate loadEpoch/disposeEpoch, single disposeEpoch increment, try/finally tensor disposal, session.release?.(), cancelledByEpoch
   const workerJs = fs.readFileSync(path.join(dir, "worker.js"), "utf8");
   assert.ok(workerJs.includes('"opencv/face_image_quality_assessment_ediffiqa"'), "worker preserves literal model ID");
   assert.ok(workerJs.includes("onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs"));
@@ -641,6 +655,12 @@ test("all 5 Face Image Quality routes enforce pin hygiene, literal model ID, des
   assert.match(workerJs, /enqueueOp\(/);
   assert.match(workerJs, /let loadEpoch = 0;/);
   assert.match(workerJs, /let disposeEpoch = 0;/);
+  assert.equal(
+    [...workerJs.matchAll(/disposeEpoch\s*\+=\s*1/g)].length,
+    1,
+    "worker.js must increment disposeEpoch exactly once (synchronously in dispose handler, not duplicated in disposeLoaded)",
+  );
+  assert.match(workerJs, /try\s*\{\s*const res = await session\.run\([\s\S]*?\}\s*finally\s*\{[\s\S]*?inputTensor\.dispose\?\.\(\)/);
   assert.match(workerJs, /reqDisposeEpoch !== disposeEpoch/);
   assert.match(workerJs, /release\?\.\(\)/);
   assert.match(workerJs, /cancelledByEpoch/);
@@ -670,6 +690,16 @@ test("all 5 Face Image Quality routes enforce pin hygiene, literal model ID, des
     );
     assert.match(html, /createModelLoader/, `${rel} uses createModelLoader`);
     assert.ok(html.includes('"opencv/face_image_quality_assessment_ediffiqa"'), `${rel} preserves literal modelId`);
+    // NON_LITERAL_STAGE_PATTERNS (exact match to scripts/check-portfolio-acceptance.mjs)
+    const NON_LITERAL_STAGE_PATTERNS = [
+      /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/,
+      /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/,
+      /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/,
+      /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/i,
+    ];
+    for (const pat of NON_LITERAL_STAGE_PATTERNS) {
+      assert.doesNotMatch(html, pat, `${rel} must use literal quoted strings for modelId/model (matched ${pat})`);
+    }
     assert.match(html, /<main[\s>][\s\S]*<\/main>/, `${rel} includes <main> landmark`);
     assert.match(html, /class="ladder-nav"/, `${rel} includes .ladder-nav`);
     assert.match(html, /role="status"/, `${rel} exposes polite status live region`);
@@ -719,6 +749,8 @@ test("all 5 Face Image Quality routes enforce pin hygiene, literal model ID, des
         assert.ok(html.includes(`href="${href}"`), `overview links ${href}`);
       }
       assert.doesNotMatch(html, /#7772/, "overview removed raw hex inline background");
+      assert.match(html, /let gallerySeq = 0;/, "overview separates gallerySeq from previewSeq");
+      assert.match(html, /let previewSeq = 0;/, "overview separates previewSeq from gallerySeq");
     }
   }
 

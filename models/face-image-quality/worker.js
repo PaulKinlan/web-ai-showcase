@@ -91,8 +91,6 @@ async function fetchCached(url, cache, onChunk, myEpoch) {
 }
 
 async function disposeLoaded() {
-  disposeEpoch += 1;
-  loadEpoch += 1;
   loadingPromise = null;
   const prevSession = session;
   session = null;
@@ -182,13 +180,18 @@ async function assess(id, rgba, reqDisposeEpoch = disposeEpoch) {
     a[2 * N + i] = rgba[i * 4 + 2] / 255;
   }
   const inputTensor = new ort.Tensor("float32", a, [1, 3, IN, IN]);
-  const res = await session.run({ [inName]: inputTensor });
-  const outTensor = res[outName];
-  const score = Number(outTensor?.data?.[0] ?? 0);
+  let outTensor = null;
+  let score = 0;
   try {
-    inputTensor.dispose?.();
-    outTensor?.dispose?.();
-  } catch { /* ignore tensor disposal errors */ }
+    const res = await session.run({ [inName]: inputTensor });
+    outTensor = res[outName];
+    score = Number(outTensor?.data?.[0] ?? 0);
+  } finally {
+    try {
+      inputTensor.dispose?.();
+      outTensor?.dispose?.();
+    } catch { /* ignore tensor disposal errors */ }
+  }
   if (reqDisposeEpoch !== disposeEpoch) {
     throw makeCancelError("Face quality assessment cancelled by dispose");
   }

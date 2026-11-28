@@ -1210,16 +1210,19 @@ export function formatPipelineJson(snap) {
         totalStage2Ms: snap?.totalStage2Ms ?? 0,
       },
       fullFrameBaseline: snap?.fullFrame || null,
-      detectedFaces: (snap?.faceCrops || []).map((f) => ({
-        id: f.id,
-        index: f.index,
-        detectorScore: f.detectorScore,
-        cropRect: f.cropRect,
-        score: f.score,
-        tier: f.grade?.tier || gradeQualityScore(f.score, { gateThreshold: snap?.gateThreshold }).tier,
-        gateDecision: f.passesGate ? "PASS" : "REJECT",
-        ms: f.ms,
-      })),
+      detectedFaces: (snap?.faceCrops || []).map((f) => {
+        const g = gradeQualityScore(f.score, { gateThreshold: snap?.gateThreshold });
+        return {
+          id: f.id,
+          index: f.index,
+          detectorScore: f.detectorScore,
+          cropRect: f.cropRect,
+          score: f.score,
+          tier: g.tier,
+          gateDecision: g.passesGate ? "PASS" : "REJECT",
+          ms: f.ms,
+        };
+      }),
     },
     null,
     2,
