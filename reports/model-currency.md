@@ -1,6 +1,6 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T20:48:56.895Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T20:50:15.909Z by `scripts/audit-model-currency.mjs`.
 
 - Built routes: **343** · scanned: **343** · unique HF repos health-checked: **372**
   (340 cited · 325 weight-serving · 43 config/tokenizer-only)
