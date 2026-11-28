@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T00:54:15.803Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T00:58:53.889Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **340** · scanned: **340** · unique HF repos health-checked: **365**
-  (337 cited · 322 weight-serving · 41 config/tokenizer-only)
+- Built routes: **341** · scanned: **341** · unique HF repos health-checked: **368**
+  (338 cited · 323 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 12 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **9**
+- Local version overrides: `4.3.0` on 13 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Checkpoint/pin findings: **10**
 
 ### Recorded vocabulary equivalences (34 routes)
 
@@ -31,6 +31,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 
 - gatedInformational: 6
 - dtypeFileAbsent: 2
+- taskDrift: 1
 - unauthorized: 1
 
 ## Findings
@@ -39,6 +40,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `google/functiongemma-270m-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/gemma-2-2b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/gemma-3-1b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
+- `jhu-clsp/ettin-decoder-150m` — {"taskDrift":{"recorded":"text-generation","upstream":"fill-mask","reading":"review — confirm the page's claim matches how it is used"}}
 - `meta-llama/Llama-3.2-1B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-3B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `onnx-community/Supertonic-TTS-2-ONNX` — {"dtypeFileAbsent":{"slug":"supertonic-tts-2","dtype":"fp32","onnxFiles":["onnx/latent_denoiser.onnx","onnx/text_encoder.onnx","onnx/voice_decoder.onnx"]}}
@@ -403,3 +405,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `snac-24khz-audio-codec` (transformers.js, fp32): `onnx-community/snac_24khz-ONNX`
 - `smart-turn-v3` (raw-ort, q8): `onnx-community/smart-turn-v3-ONNX`
 - `rf-detr-nano` (transformers.js, q8): `onnx-community/rfdetr_nano-ONNX`
+- `ettin-decoder-150m` (transformers.js, q4): `onnx-community/ettin-decoder-150m-ONNX` · config-only: `onnx-community/ettin-decoder-150m-ONNX`, `onnx-community/ettin-encoder-32m-ONNX`
