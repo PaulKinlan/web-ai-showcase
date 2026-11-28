@@ -441,6 +441,8 @@ export function buildCloudflareSite({
           "home-core.mjs",
           "lib/model-loader.js",
           "lib/model-cache.js",
+          "lib/site-shell.js",
+          "lib/command-palette.js",
         ]
       ) {
         const p = join(resolvedOut, rel);
