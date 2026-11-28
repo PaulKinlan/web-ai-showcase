@@ -492,12 +492,14 @@ test("all 5 routes, worker, client, and metadata satisfy strict static contracts
   checkShowCode("models/granite-embedding-small-english-r2/index.html", MODEL_DIR);
   checkShowCode("models/granite-embedding-small-english-r2/basics/index.html", path.join(MODEL_DIR, "basics"));
 
-  // Practical mid-batch release recovery & busy input guard
+  // Practical mid-batch release recovery, busy input guard, and accessible >=44px file upload
   const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
   assert.match(practicalHtml, /onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?renderQueue\(\)/);
   assert.match(practicalHtml, /function addCustomItem\(\)\s*\{\s*if \(busy\) return;/);
+  assert.match(practicalHtml, /\.p-upload-label:has\(input:focus-visible\)/);
+  assert.doesNotMatch(practicalHtml, /id="fileUpload"[^>]*class="p-sr-only"/);
 
-  // Multi-model dual loader, decoupled seqs, Promise.allSettled, and cleanup
+  // Multi-model dual loader, decoupled seqs, Promise.allSettled, aligned exports, and cleanup
   const multiHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /modelId:\s*"Xenova\/all-MiniLM-L6-v2"/);
@@ -507,6 +509,8 @@ test("all 5 routes, worker, client, and metadata satisfy strict static contracts
   assert.match(multiHtml, /minilmBusy/);
   assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /revokePendingDownloads/);
+  assert.match(multiHtml, /if \(!gAligned && !mAligned\) return;/);
+  assert.doesNotMatch(multiHtml, /\(margin \+\$\{gRes\.value\.metrics\.margin/);
 
   // Validate conformance.json and _questions.json (when present)
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
@@ -518,8 +522,14 @@ test("all 5 routes, worker, client, and metadata satisfy strict static contracts
     assert.deepEqual(validateCritique(q), [], "_questions.json must pass validateCritique");
     for (const fg of q.followUpGoals || []) {
       assert.equal(typeof fg.goal, "string", "followUpGoals[].goal must be string");
-      assert.equal(typeof fg.kind, "string", "followUpGoals[].kind must be string");
-      assert.equal(typeof fg.priority, "string", "followUpGoals[].priority must be string");
+      assert.ok(
+        ["additive-demo", "targeted-fix"].includes(fg.kind),
+        `followUpGoals[].kind must be additive-demo or targeted-fix, got "${fg.kind}"`,
+      );
+      assert.ok(
+        ["low", "medium", "high"].includes(fg.priority),
+        `followUpGoals[].priority must be low, medium, or high, got "${fg.priority}"`,
+      );
     }
   }
 });

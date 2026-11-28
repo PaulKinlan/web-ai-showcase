@@ -436,11 +436,29 @@
         $("presetChips").replaceChildren(frag);
       }
 
+      function getAlignedSnapshots(cur = currentInputs()) {
+        return {
+          cur,
+          gAligned: graniteSnap && graniteSnap.key === cur.key ? graniteSnap : null,
+          mAligned: minilmSnap && minilmSnap.key === cur.key ? minilmSnap : null,
+        };
+      }
+
       function applyPreset(preset, { autoRun = false } = {}) {
         activePreset = preset;
+        graniteSnap = null;
+        minilmSnap = null;
         $("queryInput").value = preset.query;
         $("targetDocInput").value = preset.documents[preset.targetIndex].text;
         $("needleBanner").textContent = `Buried needle (past token 710): ${preset.needleHighlight}`;
+        renderStageList($("graniteList"), null, true);
+        renderStageList($("minilmList"), null, false);
+        $("graniteMeta").textContent = graniteReady
+          ? "Granite R2 ready (8,192-ctx CLS · WASM q8) — run to score this preset."
+          : "Waiting for Granite R2…";
+        $("minilmMeta").textContent = minilmReady
+          ? "all-MiniLM-L6-v2 ready (256/512-ctx Mean · WASM q8) — run to score this preset."
+          : "Waiting for MiniLM…";
         renderPresetChips();
         renderComparison();
         if (autoRun && graniteReady && minilmReady && !graniteBusy && !minilmBusy) {
@@ -450,13 +468,15 @@
 
       function syncControls() {
         const anyBusy = graniteBusy || minilmBusy;
+        const { gAligned, mAligned } = getAlignedSnapshots();
+        const hasAligned = Boolean(gAligned || mAligned);
         $("duelBtn").disabled = !(graniteReady && minilmReady) || anyBusy;
         $("graniteOnlyBtn").disabled = !graniteReady || graniteBusy;
         $("minilmOnlyBtn").disabled = !minilmReady || minilmBusy;
         $("queryInput").disabled = anyBusy;
         $("targetDocInput").disabled = anyBusy;
-        $("exportCsvBtn").disabled = anyBusy || (!graniteSnap && !minilmSnap);
-        $("exportJsonBtn").disabled = anyBusy || (!graniteSnap && !minilmSnap);
+        $("exportCsvBtn").disabled = anyBusy || !hasAligned;
+        $("exportJsonBtn").disabled = anyBusy || !hasAligned;
         for (const btn of $("presetChips").querySelectorAll("button")) {
           btn.disabled = anyBusy;
         }
@@ -510,9 +530,16 @@
       }
 
       function renderComparison() {
-        const cur = currentInputs();
-        const gAligned = graniteSnap && graniteSnap.key === cur.key ? graniteSnap : null;
-        const mAligned = minilmSnap && minilmSnap.key === cur.key ? minilmSnap : null;
+        const { cur, gAligned, mAligned } = getAlignedSnapshots();
+
+        if (graniteSnap && !gAligned && !graniteBusy) {
+          renderStageList($("graniteList"), null, true);
+          $("graniteMeta").textContent = "Input changed — re-run Granite R2 to score current text.";
+        }
+        if (minilmSnap && !mAligned && !minilmBusy) {
+          renderStageList($("minilmList"), null, false);
+          $("minilmMeta").textContent = "Input changed — re-run MiniLM to score current text.";
+        }
 
         $("cGraniteRank").textContent = gAligned ? `#${gAligned.metrics.targetRank}` : "–";
         $("cMinilmRank").textContent = mAligned ? `#${mAligned.metrics.targetRank}` : "–";
@@ -537,7 +564,7 @@
           $("cCosDelta").className = "";
         }
 
-        const refSnap = gAligned || mAligned || graniteSnap || minilmSnap;
+        const refSnap = gAligned || mAligned;
         if (!refSnap) {
           const tr = document.createElement("tr");
           const td = document.createElement("td");
@@ -684,7 +711,7 @@
           setStatus(errs.join(" · "), { isError: true });
         } else if (gRes.value && mRes.value) {
           setStatus(
-            `Duel complete — Granite R2 ranked needle #${gRes.value.metrics.targetRank} (margin +${gRes.value.metrics.margin.toFixed(4)}, ${gRes.value.ms} ms) vs MiniLM #${mRes.value.metrics.targetRank} (margin ${mRes.value.metrics.margin >= 0 ? "+" : ""}${mRes.value.metrics.margin.toFixed(4)}, ${mRes.value.ms} ms).`,
+            `Duel complete — Granite R2 ranked needle #${gRes.value.metrics.targetRank} (margin ${gRes.value.metrics.margin >= 0 ? "+" : ""}${gRes.value.metrics.margin.toFixed(4)}, ${gRes.value.ms} ms) vs MiniLM #${mRes.value.metrics.targetRank} (margin ${mRes.value.metrics.margin >= 0 ? "+" : ""}${mRes.value.metrics.margin.toFixed(4)}, ${mRes.value.ms} ms).`,
             { isOk: true },
           );
         } else if (gRes.value || mRes.value) {
@@ -694,9 +721,8 @@
       }
 
       function exportCsv() {
-        const cur = currentInputs();
-        const gAligned = graniteSnap && graniteSnap.key === cur.key ? graniteSnap : null;
-        const mAligned = minilmSnap && minilmSnap.key === cur.key ? minilmSnap : null;
+        const { cur, gAligned, mAligned } = getAlignedSnapshots();
+        if (!gAligned && !mAligned) return;
         const gByIdx = new Map((gAligned?.ranked || []).map((r) => [r.index, r]));
         const mByIdx = new Map((mAligned?.ranked || []).map((r) => [r.index, r]));
         const rows = cur.docs.map((doc, idx) => ({
@@ -725,9 +751,8 @@
       }
 
       function exportJson() {
-        const cur = currentInputs();
-        const gAligned = graniteSnap && graniteSnap.key === cur.key ? graniteSnap : null;
-        const mAligned = minilmSnap && minilmSnap.key === cur.key ? minilmSnap : null;
+        const { cur, gAligned, mAligned } = getAlignedSnapshots();
+        if (!gAligned && !mAligned) return;
         const json = formatExportJson({
           presetId: cur.presetId,
           query: cur.query,
@@ -745,6 +770,10 @@
       $("duelBtn").addEventListener("click", runDuel);
       $("graniteOnlyBtn").addEventListener("click", async () => {
         const inputs = currentInputs();
+        if (!inputs.query || !inputs.docs[inputs.targetIndex]?.text) {
+          setStatus("Provide both a query and target handbook text.", { isError: true });
+          return;
+        }
         setStatus("Running Granite R2 stage…");
         try {
           const res = await runGraniteStage(inputs);
@@ -755,6 +784,10 @@
       });
       $("minilmOnlyBtn").addEventListener("click", async () => {
         const inputs = currentInputs();
+        if (!inputs.query || !inputs.docs[inputs.targetIndex]?.text) {
+          setStatus("Provide both a query and target handbook text.", { isError: true });
+          return;
+        }
         setStatus("Running MiniLM stage…");
         try {
           const res = await runMinilmStage(inputs);
