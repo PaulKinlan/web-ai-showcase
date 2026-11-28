@@ -1,136 +1,153 @@
-// PII detection & redaction worker — token-classification off the main thread so the editor stays smooth.
+// PII detection & redaction worker — token-classification off the main thread so editors stay smooth.
 //
 // Model: phatvo/deberta_finetuned_pii-ONNX (q8) — an ONNX build of lakshyakh93/deberta_finetuned_pii (MIT),
 // an mDeBERTa-v3 fine-tune that tags each token with one of 60 personal-data categories (EMAIL, PHONE_NUMBER,
 // CREDITCARDNUMBER, IBAN, BITCOINADDRESS, SSN, PASSWORD, IP, STREETADDRESS, FIRSTNAME/LASTNAME, DATE, …).
-// deberta-v3 quantises cleanly, so q8 (143 MB) matches fp16/fp32 detection — verified before building.
+// deberta-v3 quantises cleanly, so q8 (~143 MB) matches fp16/fp32 detection — verified before building.
 //
-// The pipeline returns one BIO-tagged row per sub-word token with a confidence, but NO character offsets. So,
-// exactly like the BERT-NER demo, we:
-//   1. run token-classification to get per-token {entity, score, index, word},
-//   2. map each token back to a character span in the ORIGINAL text (a monotonic cursor-walk indexOf, so the
-//      SentencePiece ▁ / leading-space markers don't matter and highlights land on the real substring),
-//   3. merge B-/I- runs of the same category into whole PII spans with a pooled confidence,
-//   4. trim stray wrapping punctuation off each span so a highlight/redaction lands on the value itself.
-// It was proven correct FIRST in headless Chrome: emails, phone numbers, a full Bitcoin address, a credit-card
-// number, an IBAN and a date were each detected and captured as WHOLE spans across varied phrasings (including
-// a sentence where a weaker model missed the email entirely) — so redaction masks the value, never half of it.
+// Lifecycle guarantees:
+//   - Literal repo ID "phatvo/deberta_finetuned_pii-ONNX" on shared lib/webai.js (transformers.js 3.7.5, WASM q8).
+//   - Strictly FIFO opQueue serialization across load, detect, and dispose.
+//   - Coalesced ensureLoaded() with synchronous loadEpoch invalidation and clean cancellation suppression.
+//   - Genuine dispose() calling pipe.dispose?.() and freeing session memory.
 // Nothing leaves the tab.
 
 import { loadPipeline } from "/web-ai-showcase/lib/webai.js";
+import { locateTokens, mergeBioTokens } from "./pii-core.mjs";
 
 const MODEL_ID = "phatvo/deberta_finetuned_pii-ONNX";
+
 let pipe = null;
 let device = "wasm";
+let loadingPromise = null;
+let loadEpoch = 0;
+
+// Strictly FIFO serialization of ONNX Runtime WASM operations (load, detect, dispose).
+let opQueue = Promise.resolve();
+function enqueueOp(fn) {
+  const next = opQueue.then(fn, fn);
+  opQueue = next.catch(() => {});
+  return next;
+}
+
+function makeCancelError(message) {
+  const err = new Error(message);
+  err.cancelledByEpoch = true;
+  return err;
+}
 
 function post(msg) {
   self.postMessage(msg);
 }
 
-async function ensureLoaded() {
-  if (pipe) return;
-  const loaded = await loadPipeline({
-    task: "token-classification",
-    model: MODEL_ID,
-    backend: "wasm",
-    dtype: "q8",
-    onProgress: (p) => post({ type: "progress", p }),
-  });
-  pipe = loaded.pipe;
-  device = loaded.device;
-  post({ type: "ready", device });
-}
-
-// Strip the SentencePiece word-start marker (▁), a GPT-style Ġ, or a literal leading space so indexOf matches
-// the raw substring in the original text.
-const surfaceOf = (word) => String(word ?? "").replace(/^[\s▁Ġ]+/, "");
-// A token continues the previous word when it carries NO word-start marker.
-const isContinuation = (word) => !/^[\s▁Ġ]/.test(String(word ?? ""));
-
-// Give each returned token a character span in the ORIGINAL text. The pipeline drops "O" tokens, so we walk a
-// monotonic cursor and indexOf the token's surface form from that cursor forward.
-function locate(tokens, text) {
-  let cursor = 0;
-  for (const t of tokens) {
-    const surface = surfaceOf(t.word);
-    if (!surface) {
-      t.start = t.end = null;
-      continue;
-    }
-    const at = text.indexOf(surface, cursor);
-    if (at >= 0) {
-      t.start = at;
-      t.end = at + surface.length;
-      cursor = t.end;
-    } else {
-      t.start = t.end = null;
-    }
+async function disposeLoaded() {
+  loadEpoch += 1;
+  loadingPromise = null;
+  const prevPipe = pipe;
+  pipe = null;
+  if (prevPipe) {
+    try {
+      await prevPipe.dispose?.();
+    } catch { /* ignore disposal errors */ }
   }
-  return tokens;
 }
 
-// Merge BIO runs of the same category into whole-entity spans.
-function merge(tokens, text) {
-  const spans = [];
-  let cur = null;
-  for (const t of tokens) {
-    const type = t.entity.replace(/^[BI]-/, "");
-    const isB = t.entity.startsWith("B-");
-    const continues = cur && type === cur.type && (!isB || isContinuation(t.word));
-    if (continues) {
-      cur.scores.push(t.score);
-      if (t.end != null) cur.end = t.end;
-    } else {
-      if (cur) spans.push(cur);
-      cur = { type, scores: [t.score], start: t.start, end: t.end };
-    }
+async function ensureLoaded({ emitReady = true } = {}) {
+  if (pipe) {
+    if (emitReady) post({ type: "ready", device });
+    return { pipe, device };
   }
-  if (cur) spans.push(cur);
-  return spans
-    .filter((s) => s.start != null && s.end != null)
-    .map((s) => trimSpan(s, text))
-    .filter((s) => s.end > s.start)
-    .map((s) => ({
-      type: s.type,
-      start: s.start,
-      end: s.end,
-      text: text.slice(s.start, s.end),
-      score: s.scores.reduce((a, b) => a + b, 0) / s.scores.length,
-    }));
-}
+  if (loadingPromise) {
+    const res = await loadingPromise;
+    if (emitReady && pipe) post({ type: "ready", device });
+    return res;
+  }
 
-// A run can bleed onto a leading "(" / quote or a trailing ")" / sentence punctuation. Trim wrapping
-// punctuation + whitespace off the ends so the highlight/redaction covers the value itself.
-function trimSpan(s, text) {
-  let { start, end } = s;
-  while (start < end && /[\s([{"'<]/.test(text[start])) start++;
-  while (end > start && /[\s)\]}"'>,;:.!?]/.test(text[end - 1])) end--;
-  return { ...s, start, end };
+  const myEpoch = ++loadEpoch;
+  const task = (async () => {
+    const loaded = await loadPipeline({
+      task: "token-classification",
+      model: MODEL_ID,
+      backend: "wasm",
+      dtype: "q8",
+      onProgress: (p) => {
+        if (myEpoch === loadEpoch) post({ type: "progress", p });
+      },
+    });
+    if (myEpoch !== loadEpoch) {
+      try {
+        await loaded.pipe?.dispose?.();
+      } catch { /* ignore */ }
+      throw makeCancelError("PII model load cancelled by dispose or newer load");
+    }
+    pipe = loaded.pipe;
+    device = loaded.device || "wasm";
+    return { pipe, device };
+  })();
+
+  loadingPromise = task;
+  try {
+    const res = await task;
+    if (emitReady && myEpoch === loadEpoch) {
+      post({ type: "ready", device: res.device });
+    }
+    return res;
+  } finally {
+    if (loadingPromise === task) loadingPromise = null;
+  }
 }
 
 async function analyse(text) {
-  const raw = await pipe(text);
-  const tokens = locate(
+  const source = String(text ?? "");
+  if (!source.trim()) {
+    return { text: source, tokens: [], spans: [] };
+  }
+  const raw = await pipe(source);
+  const tokens = locateTokens(
     raw.map((t) => ({ entity: t.entity, score: t.score, index: t.index, word: t.word })),
-    text,
+    source,
   );
-  const spans = merge(tokens, text);
-  return { text, tokens, spans };
+  const spans = mergeBioTokens(tokens, source);
+  return { text: source, tokens, spans };
 }
 
-async function detect(id, text) {
-  await ensureLoaded();
+async function detect(id, text, reqEpoch = loadEpoch) {
+  if (reqEpoch !== loadEpoch) {
+    throw makeCancelError("PII detection cancelled by dispose");
+  }
+  await ensureLoaded({ emitReady: false });
+  const postLoadEpoch = loadEpoch;
+  if (!pipe) {
+    throw makeCancelError("PII detection cancelled by dispose");
+  }
   const t0 = performance.now();
   const r = await analyse(text);
+  if (postLoadEpoch !== loadEpoch) {
+    throw makeCancelError("PII detection cancelled by dispose");
+  }
   post({ type: "detect", id, ...r, ms: Math.round(performance.now() - t0), device });
 }
 
 self.addEventListener("message", async (e) => {
-  const { type } = e.data;
+  const data = e.data || {};
+  const { type, id } = data;
   try {
-    if (type === "load") await ensureLoaded();
-    else if (type === "detect") await detect(e.data.id, e.data.text);
+    if (type === "load") {
+      await enqueueOp(() => ensureLoaded({ emitReady: true }));
+    } else if (type === "detect") {
+      const reqEpoch = loadEpoch;
+      await enqueueOp(() => detect(id, data.text, reqEpoch));
+    } else if (type === "dispose") {
+      // Synchronously invalidate any in-flight load/detect before enqueuing final pipeline disposal.
+      loadEpoch += 1;
+      await enqueueOp(async () => {
+        await disposeLoaded();
+        post({ type: "disposed" });
+      });
+    }
   } catch (err) {
-    post({ type: "error", id: e.data?.id, message: String(err?.message ?? err) });
+    // Suppress spurious error frames caused by intentional dispose/epoch cancellations.
+    if (err?.cancelledByEpoch) return;
+    post({ type: "error", id: id ?? null, message: String(err?.message ?? err) });
   }
 });

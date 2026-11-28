@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>PII detection &amp; redaction — scrub personal data in your browser · Web AI Showcase</title>
     <meta
       name="description"
@@ -13,6 +14,14 @@
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a></p>
+
+    <nav class="ladder-nav" aria-label="PII detection and redaction use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics</a>
+      <a href="./practical/">Practical</a>
+      <a href="./wild/">Wild</a>
+      <a href="./multi-model/">Multi-model</a>
+    </nav>
 
     <header>
       <p class="eyebrow">token-classification · text · WASM · ~143 MB</p>
@@ -27,6 +36,7 @@
       </p>
     </header>
 
+    <main>
     <section class="panel" aria-labelledby="glance-h">
       <h3 id="glance-h">At a glance</h3>
       <table class="inside-table">
@@ -53,7 +63,7 @@
       <div id="model-loader"></div>
       <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
 
-      <label style="display:flex;flex-direction:column;gap:.25rem;font-size:.82rem;margin-top:.6rem">
+      <label for="text" style="display:flex;flex-direction:column;gap:.25rem;font-size:.82rem;margin-top:.6rem">
         Your text
         <textarea id="text" class="pii-input" rows="5" disabled>Hi, I'm Jordan Mitchell — reach me at jordan.mitchell@gmail.com or on 415-555-0182. I live at 42 Maple Avenue, Portland. My card number is 4539 1488 0343 6467, my SSN is 078-05-1120, and my date of birth is 1988-07-14.</textarea>
       </label>
@@ -88,6 +98,28 @@
         the raw tags straight from the model.
       </p>
       <div id="tokens" class="tok-strip"></div>
+    </section>
+
+    <section aria-labelledby="uc-h">
+      <h2 id="uc-h">Use-case ladder</h2>
+      <div class="model-grid">
+        <a class="model-card" href="./basics/">
+          <h3>Basics · 60-Class BIO Token &amp; Confidence Inspector</h3>
+          <p class="muted">Inspect raw SentencePiece <code>B-*</code>/<code>I-*</code> subword tags, cursor-walk character offsets, merged span boundaries, live confidence threshold filtering, and all four redaction modes — with <code>Show the code</code> synced to <code>worker.js</code>.</p>
+        </a>
+        <a class="model-card" href="./practical/">
+          <h3>Practical · Batch Support Ticket &amp; Log Scrubber with Reversible Vault</h3>
+          <p class="muted">Scrub multi-record ticket queues or uploaded <code>.txt</code>/<code>.log</code>/<code>.csv</code>/<code>.json</code> files with per-group redaction policies, inspect the reversible pseudonym token vault, and export scrubbed records + formula-safe CSV/JSON audits.</p>
+        </a>
+        <a class="model-card" href="./wild/">
+          <h3>Wild · Live Leak-O-Meter &amp; Adversarial Obfuscation Stress Lab</h3>
+          <p class="muted">Type into a live exposure-gauge scratchpad and probe five adversarial stress tests (spaced emails, packed adjacent numbers, JSON delimiter soup, synthetic honey-tokens) to see honestly where mDeBERTa-v3 catches leaks and where it fragments.</p>
+        </a>
+        <a class="model-card" href="./multi-model/">
+          <h3>Multi-model · Privacy-Preserving Downstream AI Pipeline (PII → DistilBERT SST-2)</h3>
+          <p class="muted">Chain on-device PII redaction (~143 MB) with DistilBERT SST-2 sentiment classification (~67 MB) in isolated Web Workers, comparing raw vs scrubbed sentiment side-by-side to test whether zero-leak scrubbing preserves downstream predictions.</p>
+        </a>
+      </div>
     </section>
 
     <section aria-labelledby="why-h">
@@ -137,6 +169,7 @@ const out = await pii("email me at sam@acme.io");
         <li><a href="https://huggingface.co/docs/transformers.js/index" target="_blank" rel="noopener">Transformers.js documentation</a></li>
       </ul>
     </section>
+    </main>
 
     <footer class="byline">
       Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
@@ -158,6 +191,7 @@ const out = await pii("email me at sam@acme.io");
       const $ = (id) => document.getElementById(id);
       const engine = new PIIEngine();
       let loaded = false;
+      let runSeq = 0;
       let last = null; // last { text, spans, tokens, ms, device }
 
       for (const c of document.querySelectorAll(".pii-chip")) {
@@ -166,10 +200,19 @@ const out = await pii("email me at sam@acme.io");
       $("redactToggle").addEventListener("change", render);
       $("copyBtn").addEventListener("click", async () => {
         if (!last) return;
-        await navigator.clipboard.writeText(redactText(last.text, last.spans));
-        $("copyBtn").textContent = "Copied ✓";
-        setTimeout(() => { $("copyBtn").textContent = "Copy redacted text"; }, 1500);
+        try {
+          await navigator.clipboard.writeText(redactText(last.text, last.spans));
+          $("copyBtn").textContent = "Copied ✓";
+          setTimeout(() => { $("copyBtn").textContent = "Copy redacted text"; }, 1500);
+        } catch {
+          $("runStatus").hidden = false;
+          $("runStatus").textContent = "Clipboard unavailable — select and copy from the output box below.";
+          $("runStatus").classList.add("err");
+        }
       });
+
+      const schedule = debounce(run, 350);
+      $("text").addEventListener("input", schedule);
 
       createModelLoader({
         mount: $("model-loader"),
@@ -181,14 +224,36 @@ const out = await pii("email me at sam@acme.io");
           requiresWebGPU: false,
         },
         load: async (onProgress) => { await engine.load(onProgress); return engine; },
-        onReady: () => { $("text").disabled = false; loaded = true; run(); },
+        onReady: () => {
+          $("text").disabled = false;
+          loaded = true;
+          $("runStatus").hidden = true;
+          $("runStatus").classList.remove("err");
+          run();
+        },
+        dispose: async (_inst, reason) => {
+          schedule.cancel();
+          runSeq += 1;
+          engine.dispose(reason || "PII model released from memory");
+        },
+        onDispose: () => {
+          loaded = false;
+          $("text").disabled = true;
+          $("runStatus").hidden = false;
+          $("runStatus").classList.remove("err");
+          $("runStatus").textContent = "Model released from memory. Reload above to scan text again.";
+        },
       });
 
-      const schedule = debounce(run, 350);
-      $("text").addEventListener("input", schedule);
+      window.addEventListener("pagehide", () => {
+        schedule.cancel();
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
 
       async function run() {
         if (!loaded) return;
+        const mySeq = ++runSeq;
         const text = $("text").value.trim();
         if (!text) {
           last = null;
@@ -197,10 +262,16 @@ const out = await pii("email me at sam@acme.io");
           $("legend").hidden = true;
           $("readout").hidden = true;
           $("copyBtn").hidden = true;
+          $("runStatus").hidden = true;
+          $("runStatus").classList.remove("err");
           return;
         }
         try {
-          last = await engine.detect(text);
+          const res = await engine.detect(text);
+          if (mySeq !== runSeq || !loaded) return;
+          last = res;
+          $("runStatus").hidden = true;
+          $("runStatus").classList.remove("err");
           render();
           renderTokens($("tokens"), last.tokens);
           renderLegend(last.spans);
@@ -210,6 +281,7 @@ const out = await pii("email me at sam@acme.io");
           $("rMs").textContent = last.ms + " ms";
           $("rEnts").textContent = last.spans.length;
         } catch (err) {
+          if (mySeq !== runSeq || !loaded) return;
           $("runStatus").hidden = false;
           $("runStatus").textContent = "Detection failed: " + err.message;
           $("runStatus").classList.add("err");
