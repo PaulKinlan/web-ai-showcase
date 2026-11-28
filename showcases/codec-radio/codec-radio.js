@@ -573,7 +573,12 @@ export class RadioMicRecorder {
         this.chunks = [];
         if (this.rec === rec) this.rec = null;
         this._cleanupHardware();
-        if (myGen !== this._startGen || !captured.length) {
+        if (myGen !== this._startGen) {
+          resolveStop(null);
+          return;
+        }
+        if (!captured.length) {
+          onFinish?.(null);
           resolveStop(null);
           return;
         }
@@ -1221,13 +1226,56 @@ function drawPacketStampCanvas(canvas, packet) {
   }
 }
 
-// ── 6. Main Codec Radio Showcase Application Controller ─────────────────────
+// ── 6. Standalone Host-Mode Adaptation & Main Application Controller ──────────
+
+/**
+ * Adapt studio chrome and Cache Storage copy when served on the standalone PWA subdomain
+ * (`worker.mjs` injects `data-host-mode="standalone"` on `<html>` for `radio.webai.show`).
+ * Returns `true` when running in standalone host mode.
+ */
+export function applyStandaloneHostMode(doc = globalThis.document) {
+  const isStandalone = doc?.documentElement?.getAttribute?.("data-host-mode") === "standalone";
+
+  const standaloneBtn = doc?.getElementById?.("standaloneBtn");
+  const standalonePop = doc?.getElementById?.("standalone-popover");
+  const standaloneHome = doc?.getElementById?.("standaloneHomeLink");
+
+  if (standaloneBtn) {
+    standaloneBtn.hidden = isStandalone;
+    standaloneBtn.setAttribute?.("aria-hidden", isStandalone ? "true" : "false");
+  }
+  if (standalonePop) {
+    if (isStandalone) {
+      try {
+        standalonePop.hidePopover?.();
+      } catch { /* ignore if popover is not open */ }
+      standalonePop.classList?.remove?.(":popover-open");
+      standalonePop.setAttribute?.("hidden", "");
+    }
+    standalonePop.setAttribute?.("aria-hidden", isStandalone ? "true" : "false");
+  }
+  if (standaloneHome) {
+    standaloneHome.hidden = !isStandalone;
+  }
+
+  for (const el of doc?.querySelectorAll?.(".canonical-only") || []) {
+    if (el === standalonePop) continue;
+    el.hidden = isStandalone;
+  }
+  for (const el of doc?.querySelectorAll?.(".standalone-only") || []) {
+    el.hidden = !isStandalone;
+  }
+  return isStandalone;
+}
 
 export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   const $ = (id) => document.getElementById(id);
 
   // Wire progressive fallback for declarative Standalone App [popover] Invoker Commands
   const cleanupInvokers = typeof setupInvokerFallback === "function" ? setupInvokerFallback(document) : () => {};
+
+  // Adapt studio chrome & Cache Storage note when served on standalone radio.webai.show
+  applyStandaloneHostMode(document);
 
   const clients = {
     snac: new SnacStageClient(),
@@ -1423,7 +1471,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     const tierNames = CODEBOOK_TIERS.filter((_, i) => selected[i]).map((t) => t.key).join("+");
     ablationPreview.textContent =
       `Selected ${tierNames}: ~${proj.realizedKbps.toFixed(2)} kbps · ${proj.frameBytes} B postcard (${proj.frameCompressionRatio.toFixed(0)}× vs WAV).`;
-    redecodeBtn.disabled = !state.ready.snac || state.busy || !anySelected;
+    redecodeBtn.disabled = !state.ready.snac || state.busy || state.packing || mic.active || mic.starting || !anySelected;
   }
 
   function syncLedsAndTelemetry() {
@@ -1529,7 +1577,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     if (state.enrolledSender) {
       enrollStatus.textContent =
         `Enrolled sender: ${state.enrolledSender.label} (Seal ${voiceprintDigestToHex(state.enrolledSender.digest).slice(0, 14)}…).`;
-      clearEnrollBtn.disabled = false;
+      clearEnrollBtn.disabled = state.busy || state.packing || mic.active || mic.starting;
     } else {
       enrollStatus.textContent = "No enrolled sender yet. Enroll a voice to verify incoming #p= postcards.";
       clearEnrollBtn.disabled = true;
@@ -1554,11 +1602,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     roundtripHashBtn.disabled = locked || !state.ready.snac || !state.postcardHash;
 
     const hasLink = Boolean(state.postcardHash);
-    copyLinkBtn.disabled = !hasLink;
-    dlWavBtn.disabled = !state.reconWavBuf;
-    dlSnacBtn.disabled = !state.postcardPacket?.bytes;
-    dlJsonBtn.disabled = !state.postcardPacket;
-    dlCsvBtn.disabled = state.telemetryLog.length === 0;
+    copyLinkBtn.disabled = locked || !hasLink;
+    dlWavBtn.disabled = locked || !state.reconWavBuf;
+    dlSnacBtn.disabled = locked || !state.postcardPacket?.bytes;
+    dlJsonBtn.disabled = locked || !state.postcardPacket;
+    dlCsvBtn.disabled = locked || state.telemetryLog.length === 0;
 
     enrollSenderBtn.disabled = locked || (!state.origEmbedding && !state.reconEmbedding);
 
@@ -1605,7 +1653,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     });
 
     const fullUrl = getFullShareUrl(encoded.hash);
-    postcardUrlInput.value = encoded.hash;
+    postcardUrlInput.value = fullUrl;
     postcardUrlInput.title = fullUrl;
 
     if (updateBrowserHash && typeof history !== "undefined" && typeof history.replaceState === "function") {
@@ -1782,6 +1830,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       scheduleCanvasDraw();
 
       const orig16k = resampleLinear(origSnap, SNAC_SAMPLE_RATE, SPEECH_SAMPLE_RATE);
+      const warnings = [];
 
       // Stage 2 · Smart-Turn v3 Semantic Turn Gate (if ready)
       if (state.ready.turn && clients.turn.disposeSeq === turnDisposeSnap) {
@@ -1801,7 +1850,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
           }
         } catch (err) {
           if (!isDisposedError(err) && seq === state.runSeq) {
-            setStatus(`Smart-Turn v3 warning: ${err?.message || err}`, "err");
+            warnings.push(`Smart-Turn v3: ${err?.message || err}`);
           }
         }
       }
@@ -1824,7 +1873,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
           }
         } catch (err) {
           if (!isDisposedError(err) && seq === state.runSeq) {
-            setStatus(`WeSpeaker warning: ${err?.message || err}`, "err");
+            warnings.push(`WeSpeaker: ${err?.message || err}`);
           }
         }
       }
@@ -1848,9 +1897,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       const turnStr = state.turnResult
         ? ` · Turn ${evaluateTurnGate(state.turnResult.prob).shortLabel} (${Math.round(state.turnResult.prob * 100)}%)`
         : "";
+      const warnStr = warnings.length > 0 ? ` — Warnings: ${warnings.join("; ")}` : "";
       setStatus(
-        `Encoded "${labelSnap}" into ${b.frameBytes} B (${b.realizedKbps.toFixed(2)} kbps · ${b.frameCompressionRatio.toFixed(0)}× smaller than WAV)${turnStr}${vpStr}.`,
-        "ok",
+        `Encoded "${labelSnap}" into ${b.frameBytes} B (${b.realizedKbps.toFixed(2)} kbps · ${b.frameCompressionRatio.toFixed(0)}× smaller than WAV)${turnStr}${vpStr}${warnStr}.`,
+        warnings.length > 0 ? "err" : "ok",
       );
     } catch (err) {
       if (isDisposedError(err) || seq !== state.runSeq) return;
@@ -1880,6 +1930,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     syncControls();
     try {
       const ref16k = resampleLinear(refPcm24k, SNAC_SAMPLE_RATE, SPEECH_SAMPLE_RATE);
+      const warnings = [];
+      const updatedStages = [];
+      let disposedMidRun = false;
 
       if (state.ready.turn && clients.turn.disposeSeq === turnDisposeSnap && (!state.turnResult || state.turnResult.source === "header")) {
         setStatus("Running Smart-Turn v3 semantic turn gate…");
@@ -1895,10 +1948,15 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
               source: "live",
             };
             state.timingsMs.turn = turnRes.ms;
+            updatedStages.push("semantic turn gate");
+          } else {
+            disposedMidRun = true;
           }
         } catch (err) {
-          if (!isDisposedError(err) && seq === state.runSeq) {
-            setStatus(`Smart-Turn v3 warning: ${err?.message || err}`, "err");
+          if (isDisposedError(err)) {
+            disposedMidRun = true;
+          } else if (seq === state.runSeq) {
+            warnings.push(`Smart-Turn v3: ${err?.message || err}`);
           }
         }
       }
@@ -1920,26 +1978,37 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
                 state.origEmbedding = vpRes.embeddings[0];
                 state.voiceprintDigest = quantizeVoiceprint16(state.origEmbedding);
                 if (vpRes.embeddings.length >= 2) state.reconEmbedding = vpRes.embeddings[1];
+                updatedStages.push("16-byte voiceprint seal");
               } else if (vpRes.embeddings?.length >= 1) {
                 state.reconEmbedding = vpRes.embeddings[0];
+                updatedStages.push("16-byte voiceprint seal");
               }
               state.timingsMs.speaker = vpRes.ms;
+            } else {
+              disposedMidRun = true;
             }
           }
         } catch (err) {
-          if (!isDisposedError(err) && seq === state.runSeq) {
-            setStatus(`WeSpeaker warning: ${err?.message || err}`, "err");
+          if (isDisposedError(err)) {
+            disposedMidRun = true;
+          } else if (seq === state.runSeq) {
+            warnings.push(`WeSpeaker: ${err?.message || err}`);
           }
         }
       }
 
       if (seq !== state.runSeq) return;
-      if (state.rawCodes && state.origPcm24k) {
+      if (updatedStages.length > 0 && state.rawCodes && state.origPcm24k) {
         buildAndPublishPostcardHash({ updateBrowserHash: true });
       }
       syncControls();
       scheduleCanvasDraw();
-      setStatus("Updated semantic turn gate & 16-byte voiceprint seal locally.", "ok");
+      if (warnings.length > 0) {
+        const prefix = updatedStages.length > 0 ? `Updated ${updatedStages.join(" & ")} locally — ` : "";
+        setStatus(`${prefix}Warnings: ${warnings.join("; ")}.`, "err");
+      } else if (updatedStages.length > 0 && !disposedMidRun) {
+        setStatus(`Updated ${updatedStages.join(" & ")} locally.`, "ok");
+      }
     } finally {
       if (seq === state.runSeq) {
         state.busy = false;
@@ -1966,46 +2035,55 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     const tierLabel = CODEBOOK_TIERS.filter((_, i) => selected[i]).map((t) => t.key).join("+");
 
     state.busy = true;
-    state.activeTiers = [...selected];
     syncControls();
     setStatus(`Re-decoding with ${tierLabel} codebook tier(s) via SNAC 24kHz…`);
 
     try {
+      const warnings = [];
       const dec = await clients.snac.decode(ablated.codes, {
         targetSamples: state.targetSamples || null,
       });
       if (seq !== state.runSeq || clients.snac.disposeSeq !== snacDisposeSnap) return;
 
       const reconPcm = dec.pcm instanceof Float32Array ? dec.pcm : Float32Array.from(dec.pcm || []);
-      state.displayCodes = ablated.codes;
-      state.reconPcm24k = reconPcm;
-      state.reconWavBuf = dec.wav;
-      state.timingsMs.snacDec = dec.decodeMs;
-      state.quality = state.origPcm24k
+      const nextQuality = state.origPcm24k
         ? computeSnrAndEnvelope(state.origPcm24k, reconPcm, SNAC_SAMPLE_RATE)
         : null;
 
-      revokeAudio("recon");
-      state.reconUrl = URL.createObjectURL(new Blob([dec.wav], { type: "audio/wav" }));
-      reconAudio.src = state.reconUrl;
-
+      let nextReconEmbedding = state.reconEmbedding;
+      let nextSpeakerMs = state.timingsMs.speaker;
       if (state.ready.speaker && clients.speaker.disposeSeq === speakerDisposeSnap) {
         try {
           const recon16k = resampleLinear(reconPcm, SNAC_SAMPLE_RATE, SPEECH_SAMPLE_RATE);
           const vpRes = await clients.speaker.embedClips([{ key: "ablated", audio: recon16k }]);
           if (seq !== state.runSeq) return;
           if (clients.speaker.disposeSeq === speakerDisposeSnap && vpRes.embeddings?.length >= 1) {
-            state.reconEmbedding = vpRes.embeddings[0];
-            state.timingsMs.speaker = vpRes.ms;
+            nextReconEmbedding = vpRes.embeddings[0];
+            nextSpeakerMs = vpRes.ms;
           }
         } catch (err) {
           if (!isDisposedError(err) && seq === state.runSeq) {
-            setStatus(`WeSpeaker re-verify warning: ${err?.message || err}`, "err");
+            warnings.push(`WeSpeaker re-verify: ${err?.message || err}`);
           }
         }
       }
 
-      if (seq !== state.runSeq) return;
+      if (seq !== state.runSeq || clients.snac.disposeSeq !== snacDisposeSnap) return;
+
+      // Commit ablated WAV + CR01 postcard snapshot atomically so exports never tear
+      state.activeTiers = [...selected];
+      state.displayCodes = ablated.codes;
+      state.reconPcm24k = reconPcm;
+      state.reconWavBuf = dec.wav;
+      state.quality = nextQuality;
+      state.reconEmbedding = nextReconEmbedding;
+      state.timingsMs.snacDec = dec.decodeMs;
+      state.timingsMs.speaker = nextSpeakerMs;
+
+      revokeAudio("recon");
+      state.reconUrl = URL.createObjectURL(new Blob([dec.wav], { type: "audio/wav" }));
+      reconAudio.src = state.reconUrl;
+
       buildAndPublishPostcardHash({ updateBrowserHash: true });
       const b = state.budget;
       const qualNote = state.quality
@@ -2018,9 +2096,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       scheduleCanvasDraw();
       recordTelemetryRow(`${state.sourceLabel} [${tierLabel}]`);
       syncControls();
+      const warnStr = warnings.length > 0 ? ` — Warnings: ${warnings.join("; ")}` : "";
       setStatus(
-        `Re-decoded ${tierLabel} (${b.realizedKbps.toFixed(2)} kbps · ${b.frameBytes} B URL postcard) in ${dec.decodeMs} ms.`,
-        "ok",
+        `Re-decoded ${tierLabel} (${b.realizedKbps.toFixed(2)} kbps · ${b.frameBytes} B URL postcard) in ${dec.decodeMs} ms${warnStr}.`,
+        warnings.length > 0 ? "err" : "ok",
       );
     } catch (err) {
       if (isDisposedError(err) || seq !== state.runSeq) return;
@@ -2089,8 +2168,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       targetSamples: postcard.targetSamples,
       hasVoiceprint: postcard.hasVoiceprint,
     });
-    postcardUrlInput.value = hashStr;
-    postcardUrlInput.title = getFullShareUrl(hashStr);
+    const fullShareUrl = getFullShareUrl(hashStr);
+    postcardUrlInput.value = fullShareUrl;
+    postcardUrlInput.title = fullShareUrl;
     clipAttribution.textContent = state.sourceAttribution;
 
     revokeAudio("orig");
@@ -2146,6 +2226,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       reconAudio.src = state.reconUrl;
 
       const recon16k = resampleLinear(reconPcm, SNAC_SAMPLE_RATE, SPEECH_SAMPLE_RATE);
+      const warnings = [];
 
       if (state.ready.turn && clients.turn.disposeSeq === turnDisposeSnap) {
         try {
@@ -2163,7 +2244,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
           }
         } catch (err) {
           if (!isDisposedError(err) && seq === state.runSeq) {
-            setStatus(`Smart-Turn v3 warning: ${err?.message || err}`, "err");
+            warnings.push(`Smart-Turn v3: ${err?.message || err}`);
           }
         }
       }
@@ -2178,7 +2259,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
           }
         } catch (err) {
           if (!isDisposedError(err) && seq === state.runSeq) {
-            setStatus(`WeSpeaker verify warning: ${err?.message || err}`, "err");
+            warnings.push(`WeSpeaker verify: ${err?.message || err}`);
           }
         }
       }
@@ -2195,9 +2276,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       const sealMsg = state.voiceprintEval?.fidelityCosine != null
         ? ` · 16B Seal match ${state.voiceprintEval.fidelityCosine.toFixed(2)} cos`
         : "";
+      const warnStr = warnings.length > 0 ? ` — Warnings: ${warnings.join("; ")}` : "";
       setStatus(
-        `Reconstructed ${dec.durationSec.toFixed(2)} s voice postcard from ${state.budget.frameBytes} B in ${dec.decodeMs} ms${sealMsg}.`,
-        "ok",
+        `Reconstructed ${dec.durationSec.toFixed(2)} s voice postcard from ${state.budget.frameBytes} B in ${dec.decodeMs} ms${sealMsg}${warnStr}.`,
+        warnings.length > 0 ? "err" : "ok",
       );
     } catch (err) {
       if (isDisposedError(err) || seq !== state.runSeq) return;
@@ -2352,7 +2434,13 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     setStatus(`Preparing ${label} locally via shared model loaders…`);
     try {
       const results = await Promise.allSettled(stageIds.map((id) => triggerLoader(id)));
-      const failed = results.filter((r) => r.status === "rejected" || r.value === "error").length;
+      const failedNames = [];
+      for (let i = 0; i < stageIds.length; i++) {
+        const r = results[i];
+        if (r.status === "rejected" || r.value === "error") {
+          failedNames.push(STAGE_BY_ID[stageIds[i]]?.shortLabel || stageIds[i]);
+        }
+      }
 
       if (state.ready.snac && !state.busy) {
         if (state.mode === "postcard" && state.rawCodes) {
@@ -2360,8 +2448,14 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
         } else if (state.origPcm24k) {
           await runFullTransmitPipeline();
         }
-      } else if (failed > 0) {
-        setStatus(`One or more stages in ${label} failed to load. Check the model loaders below to retry.`, "err");
+      }
+      if (failedNames.length > 0) {
+        const prior = radioStatus.textContent?.trim();
+        const failNote = `${failedNames.join(" & ")} failed to load — check the model loader(s) below to retry.`;
+        setStatus(
+          state.ready.snac && prior ? `${prior} Partial stack warning: ${failNote}` : `${label}: ${failNote}`,
+          "err",
+        );
       }
     } finally {
       state.packing = false;
@@ -2494,7 +2588,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   });
 
   copyLinkBtn.addEventListener("click", async () => {
-    if (!state.postcardHash) return;
+    if (state.busy || state.packing || !state.postcardHash) return;
     const fullUrl = getFullShareUrl(state.postcardHash);
     try {
       await navigator.clipboard.writeText(fullUrl);
@@ -2503,9 +2597,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
         "ok",
       );
     } catch {
+      postcardUrlInput.value = fullUrl;
       postcardUrlInput.focus();
       postcardUrlInput.select();
-      setLinkStatus("Clipboard unavailable — select and copy the #p= URL above.", "err");
+      setLinkStatus("Clipboard unavailable — select and copy the full share URL above.", "err");
     }
   });
 
@@ -2763,12 +2858,12 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
   // Real File Exports (.wav, .snac, .json, .csv)
   dlWavBtn.addEventListener("click", () => {
-    if (!state.reconWavBuf) return;
+    if (state.busy || state.packing || !state.reconWavBuf) return;
     deliverBlobDownload(new Blob([state.reconWavBuf], { type: "audio/wav" }), "codec-radio-1kbps.wav");
   });
 
   dlSnacBtn.addEventListener("click", () => {
-    if (!state.postcardPacket?.bytes) return;
+    if (state.busy || state.packing || !state.postcardPacket?.bytes) return;
     deliverBlobDownload(
       new Blob([state.postcardPacket.bytes], { type: "application/octet-stream" }),
       "codec-radio-postcard.snac",
@@ -2776,7 +2871,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   });
 
   dlJsonBtn.addEventListener("click", () => {
-    if (!state.postcardPacket) return;
+    if (state.busy || state.packing || !state.postcardPacket) return;
     const json = formatPostcardTelemetryJson({
       sourceLabel: state.sourceLabel,
       sourceAttribution: state.sourceAttribution,
@@ -2796,7 +2891,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   });
 
   dlCsvBtn.addEventListener("click", () => {
-    if (!state.telemetryLog.length) return;
+    if (state.busy || state.packing || !state.telemetryLog.length) return;
     const csv = formatPostcardTelemetryCsv(state.telemetryLog);
     deliverBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "codec-radio-session.csv");
   });
@@ -2869,13 +2964,24 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
             required: ["l0", "l1", "l2"],
           },
           execute: async ({ l0, l1, l2 }) => {
-            if (!l0 && !l1 && !l2) throw new Error("At least one codebook tier must remain enabled.");
-            writeTierCheckboxes([l0, l1, l2]);
+            const next = [
+              Boolean(l0) && state.availableTiers[0],
+              Boolean(l1) && state.availableTiers[1],
+              Boolean(l2) && state.availableTiers[2],
+            ];
+            if (!next[0] && !next[1] && !next[2]) {
+              throw new Error("At least one available codebook tier must remain enabled.");
+            }
+            writeTierCheckboxes(next);
             updateAblationPreview();
             if (state.ready.snac && (state.rawCodes || state.displayCodes)) {
               await runAblationRedecode();
             }
-            return { activeTiers: [...state.activeTiers], budget: state.budget };
+            return {
+              activeTiers: [...state.activeTiers],
+              availableTiers: [...state.availableTiers],
+              budget: state.budget,
+            };
           },
         },
         regOpts,

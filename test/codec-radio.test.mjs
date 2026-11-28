@@ -53,6 +53,7 @@ import {
   voiceprintDigestToHex,
 } from "../showcases/codec-radio/codec-radio-core.mjs";
 import {
+  applyStandaloneHostMode,
   driveLoaderElement,
   isDisposedError,
   RadioMicRecorder,
@@ -602,7 +603,44 @@ test("RadioMicRecorder guards late getUserMedia via _startGen, catches MediaReco
   assert.equal(mic3.active, false);
   assert.match(receivedErr.message, /Hardware disconnected/);
 
-  // 4. Error classification
+  // 4. Auto-stop / stop with 0 chunks calls onFinish(null) when _startGen matches, never after abort()
+  let zeroChunkFinishCalls = 0;
+  let zeroChunkArg = "UNSET";
+  const mic4 = new RadioMicRecorder({
+    getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }),
+    MediaRecorderCtor: EventedRec,
+  });
+  assert.equal(
+    await mic4.start({
+      onFinish: (decoded) => {
+        zeroChunkFinishCalls += 1;
+        zeroChunkArg = decoded;
+      },
+    }),
+    true,
+  );
+  await mic4.stop();
+  assert.equal(zeroChunkFinishCalls, 1, "0-chunk stop at active generation must call onFinish(null)");
+  assert.equal(zeroChunkArg, null);
+
+  let abortedFinishCalls = 0;
+  const mic5 = new RadioMicRecorder({
+    getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }),
+    MediaRecorderCtor: EventedRec,
+  });
+  assert.equal(
+    await mic5.start({
+      onFinish: () => {
+        abortedFinishCalls += 1;
+      },
+    }),
+    true,
+  );
+  mic5.abort();
+  recInstance.emit("stop");
+  assert.equal(abortedFinishCalls, 0, "aborted recorder must not call onFinish");
+
+  // 5. Error classification
   assert.match(RadioMicRecorder.classifyError({ name: "NotAllowedError" }), /permission/i);
   assert.match(RadioMicRecorder.classifyError({ name: "NotFoundError" }), /No microphone/i);
   assert.match(RadioMicRecorder.classifyError({ name: "NotReadableError" }), /busy/i);
@@ -782,6 +820,24 @@ test("showcases/codec-radio/ satisfies app-shell, zero hex, zero --ok/--err, zer
   assert.match(js, /isDisposedError/);
   assert.match(js, /registerTool/);
 
+  // Standalone PWA subdomain adaptation (data-host-mode="standalone") + fixed fallback popover
+  assert.match(html, /html\[data-host-mode="standalone"\]/);
+  assert.match(html, /id="standaloneHomeLink"[\s\S]*?https:\/\/webai\.show\/showcases\/codec-radio\//);
+  assert.match(html, /Standalone PWA · webai\.show ↗/);
+  assert.match(html, /id="modelsStandaloneNote"/);
+  assert.match(html, /class="studio-popover standalone-popover canonical-only"/);
+  assert.match(html, /\.standalone-popover\s*\{[^}]*position:\s*fixed;/s);
+
+  // Export busy-gating, partial-failure surfacing, WebMCP tier intersection & full share URL fallback
+  assert.match(js, /copyLinkBtn\.disabled\s*=\s*locked\s*\|\|/);
+  assert.match(js, /dlWavBtn\.disabled\s*=\s*locked\s*\|\|/);
+  assert.match(js, /dlSnacBtn\.disabled\s*=\s*locked\s*\|\|/);
+  assert.match(js, /dlJsonBtn\.disabled\s*=\s*locked\s*\|\|/);
+  assert.match(js, /dlCsvBtn\.disabled\s*=\s*locked\s*\|\|/);
+  assert.match(js, /Partial stack warning:/);
+  assert.match(js, /Boolean\(l0\)\s*&&\s*state\.availableTiers\[0\]/);
+  assert.match(js, /postcardUrlInput\.value\s*=\s*fullUrl/);
+
   // Verify exact complete-function/class data-lines boundaries on every Show the code disclosure
   const fileLineMap = {
     "./codec-radio-core.mjs": core.split("\n"),
@@ -815,4 +871,75 @@ test("showcases/codec-radio/ satisfies app-shell, zero hex, zero --ok/--err, zer
     thumbBuf.byteLength > 8_000 && thumbBuf.byteLength < 300_000,
     `unexpected thumbnail size: ${thumbBuf.byteLength} bytes`,
   );
+});
+
+// ── 8. Standalone PWA Host-Mode Adaptation (`data-host-mode="standalone"`) ──
+
+test("applyStandaloneHostMode hides #standaloneBtn/#standalone-popover, shows webai.show link, and switches cache copy in standalone mode", () => {
+  function makeEl(id, classes = []) {
+    const attrs = new Map();
+    const classSet = new Set(classes);
+    return {
+      id,
+      hidden: false,
+      hidePopoverCalls: 0,
+      attrs,
+      classList: {
+        remove: (c) => classSet.delete(c),
+        contains: (c) => classSet.has(c),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      hidePopover() {
+        this.hidePopoverCalls += 1;
+      },
+    };
+  }
+
+  function makeMockDoc(hostMode) {
+    const standaloneBtn = makeEl("standaloneBtn", ["canonical-only"]);
+    const standalonePop = makeEl("standalone-popover", ["canonical-only", ":popover-open"]);
+    const standaloneHome = makeEl("standaloneHomeLink", ["standalone-only"]);
+    const canonicalNote = makeEl("modelsCacheNote", ["canonical-only"]);
+    const standaloneNote = makeEl("modelsStandaloneNote", ["standalone-only"]);
+    const all = [standaloneBtn, standalonePop, standaloneHome, canonicalNote, standaloneNote];
+    const byId = new Map(all.map((el) => [el.id, el]));
+    return {
+      els: { standaloneBtn, standalonePop, standaloneHome, canonicalNote, standaloneNote },
+      doc: {
+        documentElement: {
+          getAttribute: (name) => (name === "data-host-mode" ? hostMode : null),
+        },
+        getElementById: (id) => byId.get(id) || null,
+        querySelectorAll: (sel) => {
+          const cls = sel.replace(/^\./, "");
+          return all.filter((el) => el.classList.contains(cls));
+        },
+      },
+    };
+  }
+
+  // Canonical host (webai.show/showcases/codec-radio/)
+  const canon = makeMockDoc(null);
+  assert.equal(applyStandaloneHostMode(canon.doc), false);
+  assert.equal(canon.els.standaloneBtn.hidden, false);
+  assert.equal(canon.els.standaloneBtn.getAttribute("aria-hidden"), "false");
+  assert.equal(canon.els.standaloneHome.hidden, true);
+  assert.equal(canon.els.canonicalNote.hidden, false);
+  assert.equal(canon.els.standaloneNote.hidden, true);
+  assert.equal(canon.els.standalonePop.hidePopoverCalls, 0);
+  assert.equal(canon.els.standalonePop.getAttribute("hidden"), null);
+
+  // Standalone PWA host (radio.webai.show with worker.mjs data-host-mode="standalone")
+  const standalone = makeMockDoc("standalone");
+  assert.equal(applyStandaloneHostMode(standalone.doc), true);
+  assert.equal(standalone.els.standaloneBtn.hidden, true);
+  assert.equal(standalone.els.standaloneBtn.getAttribute("aria-hidden"), "true");
+  assert.equal(standalone.els.standalonePop.hidePopoverCalls, 1);
+  assert.equal(standalone.els.standalonePop.classList.contains(":popover-open"), false);
+  assert.equal(standalone.els.standalonePop.getAttribute("hidden"), "");
+  assert.equal(standalone.els.standalonePop.getAttribute("aria-hidden"), "true");
+  assert.equal(standalone.els.standaloneHome.hidden, false);
+  assert.equal(standalone.els.canonicalNote.hidden, true);
+  assert.equal(standalone.els.standaloneNote.hidden, false);
 });
