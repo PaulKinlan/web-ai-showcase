@@ -15,6 +15,23 @@
       .big-count small { font-size:1rem; color:var(--muted); }
       .peak { font-family:var(--font-mono); color:var(--muted); font-size:.85rem; }
       #spark { inline-size:100%; block-size:64px; background:var(--bg-raised); border:1px solid var(--border); border-radius:8px; }
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
     </style>
   </head>
   <body>
@@ -53,6 +70,12 @@
           <em>Count the image</em> on a still instead.</p>
       </div>
 
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop a photo</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" style="margin-top:.5rem">
         <img class="sample-thumb active" src="../sample-crowd.jpg" data-src="../sample-crowd.jpg" alt="A busy crowd of people" tabindex="0" role="button" />
         <img class="sample-thumb" src="../sample-players.jpg" data-src="../sample-players.jpg" alt="Athletes on a field" tabindex="0" role="button" />
@@ -99,7 +122,8 @@
 
       let stream = null, running = false, busy = false, lastT = 0;
       let peak = 0, frames = 0; const history = [];
-      let currentURL = null, currentImg = null;
+      let currentURL = null, currentImg = null, imgSeq = 0;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       const frameCanvas = document.createElement("canvas");
       const thresh = $("thresh");
       thresh.addEventListener("input", () => { $("threshOut").textContent = (+thresh.value).toFixed(2); });
@@ -108,8 +132,56 @@
       $("reset").addEventListener("click", resetStats);
 
       function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
-      async function useURL(url) { currentURL = url; currentImg = await decode(url); const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight; c.getContext("2d").drawImage(currentImg, 0, 0); }
-      async function pickSample(el) { for (const t of $("samples").children) t.classList.toggle("active", t === el); const blob = await (await fetch(el.dataset.src)).blob(); await useURL(await fileToDataURL(new File([blob], "s", { type: blob.type }))); }
+      async function useURL(url, seq = imgSeq) { const img = await decode(url); if (seq !== imgSeq) return; currentURL = url; currentImg = img; const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight; c.getContext("2d").drawImage(currentImg, 0, 0); }
+      async function pickSample(el) {
+        const seq = ++imgSeq;
+        if (running) stopCam();
+        for (const t of $("samples").children) t.classList.toggle("active", t === el);
+        $("uploadLabel").textContent = "Upload or drop a photo";
+        const blob = await (await fetch(el.dataset.src)).blob();
+        if (seq !== imgSeq) return;
+        const dataUrl = await fileToDataURL(new File([blob], "s", { type: blob.type }));
+        if (seq !== imgSeq) return;
+        await useURL(dataUrl, seq);
+      }
+      async function handleFile(file) {
+        if (!file || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decode(objUrl);
+          if (seq !== imgSeq || uploadFile.disabled) return;
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq || uploadFile.disabled) return;
+          if (running) stopCam();
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "Uploaded photo";
+          await useURL(dataUrl, seq);
+          if (seq !== imgSeq) return;
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = engine.ready ? `Loaded ${file.name || "photo"} — click Count the image.` : `Loaded ${file.name || "photo"} — load the model to count.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const thumb of $("samples").children) { thumb.addEventListener("click", () => pickSample(thumb)); thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(thumb); } }); }
       pickSample($("samples").firstElementChild);
 
@@ -120,9 +192,10 @@
         onReady: (device) => { $("scanStill").disabled = false; $("startCam").disabled = false; $("rBackend").textContent = device.toUpperCase(); if (!navigator.mediaDevices?.getUserMedia) { $("fallback").hidden = false; $("startCam").disabled = true; } },
       });
 
-      async function scoreURL(url, imgEl, frameMs) {
+      async function scoreURL(url, imgEl, frameMs, fromWebcam = false) {
         const cls = $("cls").value;
         const r = await engine.detect(url);
+        if (fromWebcam && !running) return r;
         const of = r.detections.filter((d) => d.score >= +thresh.value && d.label === cls);
         drawDetections($("stage"), imgEl, of);
         const n = of.length;
@@ -143,10 +216,10 @@
 
       async function scanStill() {
         if (!engine.ready || !currentURL) return;
-        $("scanStill").disabled = true; $("status").textContent = "Counting…"; $("status").classList.remove("err");
+        $("scanStill").disabled = true; uploadFile.disabled = true; $("status").textContent = "Counting…"; $("status").classList.remove("err");
         try { resetStats(); await scoreURL(currentURL, currentImg, 0); $("status").textContent = "Done."; $("status").classList.add("ok"); }
         catch (e) { $("status").textContent = "Failed: " + e.message; $("status").classList.add("err"); }
-        finally { $("scanStill").disabled = false; }
+        finally { $("scanStill").disabled = false; uploadFile.disabled = false; }
       }
       $("scanStill").addEventListener("click", scanStill);
 
@@ -166,7 +239,7 @@
         if (cam.videoWidth) {
           frameCanvas.width = cam.videoWidth; frameCanvas.height = cam.videoHeight; frameCanvas.getContext("2d").drawImage(cam, 0, 0);
           const url = frameCanvas.toDataURL("image/jpeg", 0.85); const now = performance.now();
-          try { await scoreURL(url, frameCanvas, lastT ? now - lastT : 0); } catch (e) { $("status").textContent = "Frame failed: " + e.message; }
+          try { await scoreURL(url, frameCanvas, lastT ? now - lastT : 0, true); } catch (e) { if (running) $("status").textContent = "Frame failed: " + e.message; }
           lastT = now;
         }
         busy = false; if (running) setTimeout(loop, 0);

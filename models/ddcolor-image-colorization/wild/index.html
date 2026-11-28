@@ -7,6 +7,25 @@
     <meta name="description" content="Colourise a photo whose real colours we know, then reveal the ground truth and score how close DDColor's guess was — an AI-versus-reality game, on-device." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎨</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">DDColor colorization</a></p>
@@ -35,6 +54,12 @@
         <input class="reveal-range" id="revealRange" type="range" min="0" max="100" value="55" aria-label="Wipe between the two images" />
       </div>
       <div class="reveal-labels" id="labels"><span>◀ grayscale</span><span>AI guess ▶</span></div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop an image</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div id="gallery" style="margin-top:.7rem"></div>
       <div class="controls-row"><button id="run" type="button" disabled>Colourise &amp; score</button></div>
 
@@ -76,13 +101,57 @@
       const engine = new ColorizeEngine();
       const reveal = new RevealCompare($("reveal"));
       const state = { bmp: null, gray: null, guess: null, hasTruth: false };
+      let imgSeq = 0, busy = false;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function decodeBitmap(url) {
+        return new Promise((res, rej) => {
+          const im = new Image();
+          im.onload = () => createImageBitmap(im).then(res, rej);
+          im.onerror = () => rej(new Error("decode failed"));
+          im.src = url;
+        });
+      }
 
       async function setImage(b, hasTruth) {
-        state.bmp = b; state.hasTruth = hasTruth; state.guess = null;
+        state.bmp = b; state.hasTruth = hasTruth; state.guess = null; state.gray = null;
         drawBitmapFit($("before"), b); drawBitmapFit($("after"), b);
         $("scoreWrap").hidden = true; setMode("guess");
       }
-      createExampleGallery({ mount: $("gallery"), manifestUrl: "/web-ai-showcase/media/manifest.json", filter: (a) => !/screenshot|chart/.test(a.id), onSelect: async (a) => { await setImage(await urlToBitmap(a.url), true); } }).then((g) => { if (g?.assets?.length) g.selectId(g.assets[0].id); });
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const bmp = await decodeBitmap(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          await setImage(bmp, false);
+          if (seq !== imgSeq) return;
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = `Loaded ${file.name || "image"} — click Colourise & score.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
+      createExampleGallery({ mount: $("gallery"), manifestUrl: "/web-ai-showcase/media/manifest.json", filter: (a) => !/screenshot|chart/.test(a.id), onSelect: async (a) => { const seq = ++imgSeq; $("uploadLabel").textContent = "Upload or drop an image"; const bmp = await urlToBitmap(a.url); if (seq !== imgSeq) return; await setImage(bmp, true); } }).then((g) => { if (g?.assets?.length && imgSeq === 0) g.selectId(g.assets[0].id); });
 
       function setMode(mode) {
         $("modeGuess").setAttribute("aria-pressed", mode === "guess");
@@ -121,8 +190,8 @@
       const autoRun = new URLSearchParams(location.search).has("auto");
       createModelLoader({ mount: $("model-loader"), model: { modelId: "edgetools/ddcolor", runtime: "onnxruntime-web", dtype: "fp16", sizeMB: 130, requiresWebGPU: false }, load: (p) => engine.load(p), onReady: () => { $("run").disabled = false; if (autoRun) $("run").click(); } });
       $("run").addEventListener("click", async () => {
-        if (!state.bmp) return;
-        $("run").disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Colourising & scoring…";
+        if (!state.bmp || busy) return;
+        busy = true; $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Colourising & scoring…";
         try {
           const res = await engine.colorize(await createImageBitmap(state.bmp));
           state.gray = res.grayBmp; state.guess = res.colorBmp;
@@ -133,9 +202,9 @@
             $("scoreWrap").hidden = false; $("scoreNum").textContent = sc + "%"; $("scoreBar").style.inlineSize = sc + "%";
             $("verdict").textContent = sc >= 85 ? "Nailed it — the guess is close to the real colours." : sc >= 70 ? "Good guess — the scene type is right, some hues differ." : "Creative — plausible colours, but not the originals.";
           } else { $("scoreWrap").hidden = true; }
-          $("status").textContent = "Done — flip to “AI guess → real colours” to reveal the truth."; $("status").classList.add("ok");
+          $("status").textContent = state.hasTruth ? "Done — flip to “AI guess → real colours” to reveal the truth." : "Done — drag the divider to compare grayscale vs AI guess."; $("status").classList.add("ok");
         } catch (err) { $("status").textContent = "Failed: " + err.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { busy = false; $("run").disabled = false; uploadFile.disabled = false; }
       });
     </script>
   </body>

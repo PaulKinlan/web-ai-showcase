@@ -7,6 +7,25 @@
     <meta name="description" content="Compose two genuine local models: MagicTouch segments the object you point at, then pinned MobileViT classifies only that transparent cut-out." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="/web-ai-showcase/favicon.ico" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <nav class="crumbs" aria-label="Breadcrumb"><a href="../">← MagicTouch</a> · <a href="/web-ai-showcase/">All models</a></nav>
@@ -17,6 +36,12 @@
     </header>
     <main>
       <div id="interactive-demo"></div>
+      <div class="upload-row" id="uploadRow">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop an image</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <section aria-labelledby="compose-heading">
         <h2 id="compose-heading">Why compose them?</h2>
         <p>Whole-image classification often names the scene or the most visually dominant thing. Promptable segmentation lets the user specify intent first. Passing the cut-out to a compact classifier turns a spatial question—“this thing here”—into a focused recognition input. Try the cat, then move the point to its background: both the mask statistics and labels should change honestly.</p>
@@ -26,7 +51,92 @@
     <footer class="byline"><a href="../">Back to MagicTouch →</a></footer>
     <script type="module">
       import { mountInteractiveDemo } from "../demo.js";
-      mountInteractiveDemo(document.getElementById("interactive-demo"), "multi");
+      const mount = document.getElementById("interactive-demo");
+      const uploadRow = document.getElementById("uploadRow");
+      const uploadDrop = document.getElementById("uploadDrop");
+      const uploadFile = document.getElementById("uploadFile");
+      const uploadLabel = document.getElementById("uploadLabel");
+      mountInteractiveDemo(mount, "multi");
+      const rawUpload = mount.querySelector("#upload");
+      const rawLabel = mount.querySelector('label[for="upload"]');
+      const statusEl = mount.querySelector("#status");
+      const samplesEl = mount.querySelector("#samples");
+      if (rawUpload) {
+        (rawLabel || rawUpload).before(uploadRow);
+        rawLabel?.remove();
+        rawUpload.setAttribute("data-no-media-enhance", "");
+        rawUpload.hidden = true;
+        rawUpload.tabIndex = -1;
+        rawUpload.setAttribute("aria-hidden", "true");
+      }
+      let imgSeq = 0, busy = false;
+      function setUploadError(msg) {
+        if (!statusEl) return;
+        statusEl.textContent = msg;
+        statusEl.classList.remove("ok");
+        statusEl.classList.add("err");
+      }
+      if (statusEl) {
+        new MutationObserver(() => {
+          busy = /^Running MagicTouch/i.test(statusEl.textContent || "");
+          uploadFile.disabled = busy;
+        }).observe(statusEl, { childList: true, characterData: true, subtree: true });
+      }
+      if (samplesEl) {
+        samplesEl.addEventListener("click", (e) => {
+          if (e.target.closest("button")) {
+            ++imgSeq;
+            uploadLabel.textContent = "Upload or drop an image";
+          }
+        });
+      }
+      function decodeCheck(url) {
+        return new Promise((res, rej) => {
+          const im = new Image();
+          im.onload = () => res(im);
+          im.onerror = () => rej(new Error("decode failed"));
+          im.src = url;
+        });
+      }
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          setUploadError("Please choose an image file.");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decodeCheck(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          uploadLabel.textContent = file.name || "Uploaded image";
+          if (rawUpload) {
+            const safeFile = file.type ? file : new File([file], file.name || "uploaded-image", { type: "image/png" });
+            const dt = new DataTransfer();
+            dt.items.add(safeFile);
+            rawUpload.files = dt.files;
+            rawUpload.dispatchEvent(new Event("change"));
+            rawUpload.value = "";
+          }
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          setUploadError("Could not read image: " + (err?.message || "unsupported file"));
+        } finally {
+          URL.revokeObjectURL(objUrl);
+        }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
     </script>
     <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>
   </body>

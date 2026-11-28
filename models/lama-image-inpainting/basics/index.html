@@ -7,6 +7,25 @@
     <meta name="description" content="The fundamental capability: brush over an object in a photo and watch LaMa fill the region with plausible background — on-device, no upload." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🩹</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">LaMa inpainting</a></p>
@@ -33,6 +52,12 @@
           </div>
           <div class="param-grid">
             <div class="param"><label for="brush">Brush size <b id="brushVal">36</b>px</label><input type="range" id="brush" min="8" max="90" step="2" value="36" /></div>
+          </div>
+          <div class="upload-row">
+            <label class="upload-btn" id="uploadDrop" for="uploadFile">
+              <span id="uploadLabel">Upload or drop an image</span>
+              <input type="file" id="uploadFile" accept="image/*" />
+            </label>
           </div>
           <div id="gallery" style="margin-top:.7rem"></div>
         </div>
@@ -68,17 +93,60 @@
       const engine = new InpaintEngine();
       const editor = new MaskEditor({ base: $("base"), overlay: $("overlay"), brushSize: 36 });
       const state = { bmp: null };
+      let imgSeq = 0, busy = false;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function decodeBitmap(url) {
+        return new Promise((res, rej) => {
+          const im = new Image();
+          im.onload = () => createImageBitmap(im).then(res, rej);
+          im.onerror = () => rej(new Error("decode failed"));
+          im.src = url;
+        });
+      }
       function setImage(b) { state.bmp = b; editor.setImage(b, 480); $("resultBox").hidden = true; $("resultWrap").hidden = true; }
-      createExampleGallery({ mount: $("gallery"), manifestUrl: "/web-ai-showcase/media/manifest.json", onSelect: async (a) => { setImage(await urlToBitmap(a.url)); } }).then((g) => { if (g?.assets?.length) g.selectId(g.assets[0].id); });
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const bmp = await decodeBitmap(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          setImage(bmp);
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = `Loaded ${file.name || "image"} — brush a mask and click Inpaint.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
+      createExampleGallery({ mount: $("gallery"), manifestUrl: "/web-ai-showcase/media/manifest.json", onSelect: async (a) => { const seq = ++imgSeq; $("uploadLabel").textContent = "Upload or drop an image"; const bmp = await urlToBitmap(a.url); if (seq !== imgSeq) return; setImage(bmp); } }).then((g) => { if (g?.assets?.length && imgSeq === 0) g.selectId(g.assets[0].id); });
       $("brush").addEventListener("input", () => { editor.brush = +$("brush").value; $("brushVal").textContent = $("brush").value; });
       $("rect").addEventListener("click", () => editor.presetRect(0.4));
       $("clearMask").addEventListener("click", () => editor.clear());
       const autoRun = new URLSearchParams(location.search).has("auto");
       createModelLoader({ mount: $("model-loader"), model: { modelId: "Carve/LaMa-ONNX", runtime: "onnxruntime-web", dtype: "fp32", sizeMB: 208, requiresWebGPU: false }, load: (p) => engine.load(p), onReady: () => { $("run").disabled = false; if (autoRun) { editor.presetRect(0.4); $("run").click(); } } });
       $("run").addEventListener("click", async () => {
-        if (!state.bmp) return;
+        if (!state.bmp || busy) return;
         if (editor.isEmpty()) { $("status").textContent = "Paint over a region first (or use the rectangle preset)."; $("status").classList.add("err"); return; }
-        $("run").disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Inpainting…";
+        busy = true; $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Inpainting…";
         try {
           const res = await engine.inpaint(await createImageBitmap(state.bmp), await editor.maskBitmap(), { maxSide: 720 });
           drawBitmapFit($("result"), res.resultBmp, 480);
@@ -86,7 +154,7 @@
           $("rHole").textContent = (res.holeFraction * 100).toFixed(1) + "%";
           $("status").textContent = "Done — the masked region is filled."; $("status").classList.add("ok");
         } catch (err) { $("status").textContent = "Failed: " + err.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { busy = false; $("run").disabled = false; uploadFile.disabled = false; }
       });
     </script>
   </body>

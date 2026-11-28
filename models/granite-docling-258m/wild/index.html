@@ -28,6 +28,23 @@
       .block-btn.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg-raised)); }
       .block-meta { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); }
       .ladder-nav { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.6rem; margin-top: 1.5rem; font-size: 0.9rem; }
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
     </style>
   </head>
   <body>
@@ -49,6 +66,13 @@
     <main>
       <section class="panel">
         <div id="model-loader"></div>
+
+        <div class="upload-row">
+          <label class="upload-btn" id="uploadDrop" for="uploadFile">
+            <span id="uploadLabel">Upload or drop a document image</span>
+            <input type="file" id="uploadFile" accept="image/*" />
+          </label>
+        </div>
 
         <div class="toolbar">
           <button type="button" class="secondary toggle-btn active" data-sample="invoice" aria-pressed="true">Invoice</button>
@@ -108,6 +132,74 @@
       let activeIndex = -1;
       let loaded = false;
       let busy = false;
+      let imgSeq = 0;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+
+      function decodeImageUrl(url) {
+        return new Promise((res, rej) => {
+          const im = new Image();
+          im.onload = () => res(im);
+          im.onerror = () => rej(new Error("decode failed"));
+          im.src = url;
+        });
+      }
+
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").className = "status err";
+          $("status").textContent = "Please choose an image file.";
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const img = await decodeImageUrl(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          const maxSide = 960;
+          const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+          const c = $("docCanvas");
+          c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+          c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+          const ctx = c.getContext("2d");
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          $("overlayCanvas").width = c.width;
+          $("overlayCanvas").height = c.height;
+          elements = [];
+          activeIndex = -1;
+          repaint();
+          renderBlocks();
+          for (const btn of document.querySelectorAll("[data-sample]")) {
+            btn.classList.remove("active");
+            btn.setAttribute("aria-pressed", "false");
+          }
+          $("uploadLabel").textContent = file.name || "Uploaded document";
+          $("status").className = "status";
+          $("status").textContent = loaded
+            ? `Loaded ${file.name || "document"} — click Run Layout X-Ray.`
+            : `Loaded ${file.name || "document"} — initialise Granite-Docling 258M above to run.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").className = "status err";
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+        } finally {
+          URL.revokeObjectURL(objUrl);
+        }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
 
       function repaint() {
         drawLayoutOverlay($("overlayCanvas"), elements, { activeIndex, enabledCategories: enabledCats });
@@ -144,6 +236,10 @@
       }
 
       function selectSample(key) {
+        ++imgSeq;
+        $("uploadLabel").textContent = "Upload or drop a document image";
+        $("docCanvas").width = 720;
+        $("docCanvas").height = 500;
         renderSampleToCanvas($("docCanvas"), key);
         $("overlayCanvas").width = $("docCanvas").width;
         $("overlayCanvas").height = $("docCanvas").height;
@@ -191,6 +287,7 @@
         if (!loaded || busy) return;
         busy = true;
         $("scanBtn").disabled = true;
+        uploadFile.disabled = true;
         $("status").className = "status";
         $("status").textContent = "Running spatial layout pass locally…";
         try {
@@ -206,6 +303,7 @@
           $("status").textContent = `X-Ray failed: ${err?.message || err}`;
         } finally {
           busy = false;
+          uploadFile.disabled = false;
           $("scanBtn").disabled = !loaded;
         }
       });

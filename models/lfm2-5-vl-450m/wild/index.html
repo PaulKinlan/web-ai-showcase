@@ -150,6 +150,23 @@
         font-family: var(--font-mono);
         font-size: 0.78rem;
       }
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
     </style>
   </head>
   <body>
@@ -184,6 +201,13 @@
       <section class="panel" aria-labelledby="wild-h">
         <h2 id="wild-h" style="margin-top:0;border:0;padding:0">1. Initialise LFM2.5-VL-450M &amp; Customize Scene</h2>
         <div id="model-loader"></div>
+
+        <div class="upload-row">
+          <label class="upload-btn" id="uploadDrop" for="uploadFile">
+            <span id="uploadLabel">Upload or drop an image</span>
+            <input type="file" id="uploadFile" accept="image/*" />
+          </label>
+        </div>
 
         <div class="w-toolbar" role="group" aria-label="Procedural scene template">
           <button type="button" class="w-chip" data-scene="road-sign" aria-pressed="true">Highway Road Sign</button>
@@ -262,11 +286,15 @@
       let loaded = false;
       let busy = false;
       let runSeq = 0;
+      let imgSeq = 0;
+      let uploadedImg = null;
+      let uploadedName = "";
       let activeSceneId = "road-sign";
       let sceneParams = { ...PROCEDURAL_SCENES["road-sign"].defaults };
       let doodleStrokes = [];
       let drawingStroke = null;
       let history = [];
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
 
       const SCENE_FIELD_LABELS = {
         "road-sign": [
@@ -303,12 +331,24 @@
       function syncButtons() {
         askBtn.disabled = !loaded || busy;
         followUpBtn.disabled = !loaded || busy || history.length === 0;
+        uploadFile.disabled = busy;
       }
 
       function paintScene() {
-        renderProceduralScene(sceneCanvas, activeSceneId, sceneParams);
+        const ctx = sceneCanvas.getContext("2d");
+        if (uploadedImg) {
+          ctx.save();
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, sceneCanvas.width, sceneCanvas.height);
+          const scale = Math.min(sceneCanvas.width / uploadedImg.naturalWidth, sceneCanvas.height / uploadedImg.naturalHeight);
+          const dw = uploadedImg.naturalWidth * scale;
+          const dh = uploadedImg.naturalHeight * scale;
+          ctx.drawImage(uploadedImg, (sceneCanvas.width - dw) / 2, (sceneCanvas.height - dh) / 2, dw, dh);
+          ctx.restore();
+        } else {
+          renderProceduralScene(sceneCanvas, activeSceneId, sceneParams);
+        }
         if (doodleStrokes.length) {
-          const ctx = sceneCanvas.getContext("2d");
           ctx.save();
           ctx.strokeStyle = "#dc2626";
           ctx.lineWidth = 5;
@@ -355,6 +395,10 @@
           engine.cancel();
           busy = false;
         }
+        ++imgSeq;
+        uploadedImg = null;
+        uploadedName = "";
+        $("uploadLabel").textContent = "Upload or drop an image";
         activeSceneId = sceneId;
         sceneParams = { ...PROCEDURAL_SCENES[sceneId].defaults };
         doodleStrokes = [];
@@ -370,6 +414,72 @@
         $("sparkMetrics").textContent = "TTFT: – · Median ITL: – · Decode: – tok/s · Turns: 0";
         syncButtons();
       }
+
+      function decodeImageUrl(url) {
+        return new Promise((res, rej) => {
+          const im = new Image();
+          im.onload = () => res(im);
+          im.onerror = () => rej(new Error("decode failed"));
+          im.src = url;
+        });
+      }
+
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          statusEl.className = "status err";
+          statusEl.textContent = "Please choose an image file.";
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const img = await decodeImageUrl(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          uploadedImg = img;
+          uploadedName = file.name || "uploaded image";
+          doodleStrokes = [];
+          history = [];
+          for (const btn of document.querySelectorAll("[data-scene]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          $("uploadLabel").textContent = uploadedName;
+          $("sceneControls").replaceChildren();
+          const note = document.createElement("p");
+          note.className = "muted";
+          note.style.margin = "0";
+          note.textContent = "Uploaded photo active — circle any detail with the red pen, or pick a procedural preset above to switch back.";
+          $("sceneControls").append(note);
+          questionInput.value = "Describe what you see in this image and read any visible text.";
+          paintScene();
+          renderThread();
+          drawTokenSparkline(sparkCanvas, []);
+          $("sparkMetrics").textContent = "TTFT: – · Median ITL: – · Decode: – tok/s · Turns: 0";
+          statusEl.className = "status";
+          statusEl.textContent = loaded
+            ? `Loaded ${uploadedName} — circle details or click Ask Model.`
+            : `Loaded ${uploadedName} — initialise LFM2.5-VL-450M above to ask questions.`;
+          syncButtons();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          statusEl.className = "status err";
+          statusEl.textContent = "Could not read image: " + (err?.message || "unsupported file");
+        } finally {
+          URL.revokeObjectURL(objUrl);
+        }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
 
       function createTurnNode(role, text, { streaming = false } = {}) {
         const div = document.createElement("div");
@@ -456,7 +566,7 @@
         chatThread.append(streamNode.div);
         chatThread.scrollTop = chatThread.scrollHeight;
 
-        const sceneLabel = PROCEDURAL_SCENES[activeSceneId].label;
+        const sceneLabel = uploadedImg ? uploadedName : PROCEDURAL_SCENES[activeSceneId].label;
         statusEl.className = "status";
         statusEl.textContent = `Interrogating live ${sceneLabel} canvas locally…`;
 
