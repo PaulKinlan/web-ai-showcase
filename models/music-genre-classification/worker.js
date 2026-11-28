@@ -45,8 +45,6 @@ function post(msg, transfer) {
 }
 
 async function disposeLoaded() {
-  disposeEpoch += 1;
-  loadEpoch += 1;
   loadingPromise = null;
   const prevPipe = pipe;
   pipe = null;

@@ -45,6 +45,7 @@ import {
   GenreEngine,
   HUE,
   hue,
+  MicRecorder,
   prettyLabel,
   SnacStageClient,
 } from "../models/music-genre-classification/genre.js";
@@ -484,6 +485,32 @@ test("GenreEngine and SnacStageClient enforce coalesced load, strict FIFO serial
   assert.equal(sWorkers[1].terminated, 1);
   assert.equal(snac.worker, null);
   assert.ok(sWorkers[1].posted.some((p) => p.msg.type === "dispose"));
+
+  // --- 3) MicRecorder _startGen guard stops late getUserMedia stream if abort() runs while pending ---
+  const origNav = globalThis.navigator;
+  let resolveGUM;
+  let trackStopped = 0;
+  const fakeStream = { getTracks: () => [{ stop: () => { trackStopped++; } }] };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia: () => new Promise((res) => { resolveGUM = res; }),
+      },
+    },
+  });
+  try {
+    const rec = new MicRecorder();
+    const startP = rec.start();
+    rec.abort();
+    resolveGUM(fakeStream);
+    await startP;
+    assert.equal(trackStopped, 1, "late stream track must be stopped when abort() ran mid-start()");
+    assert.equal(rec.stream, null);
+    assert.equal(rec.rec, null);
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: origNav });
+  }
 });
 
 test("all 5 routes satisfy design tokens, zero hex, zero innerHTML, Show-the-code bounds, pin hygiene, audio provenance, and lifecycle invariants", () => {
@@ -520,6 +547,11 @@ test("all 5 routes satisfy design tokens, zero hex, zero innerHTML, Show-the-cod
   assert.match(workerJs, /reqDisposeEpoch !== disposeEpoch/);
   assert.match(workerJs, /dispose\?\.\(\)/);
   assert.match(workerJs, /cancelledByEpoch/);
+  // Regression guard: disposeLoaded() must NOT double-increment disposeEpoch/loadEpoch
+  const disposeFnMatch = workerJs.match(/async function disposeLoaded\(\)\s*\{([\s\S]*?)\n\}/);
+  assert.ok(disposeFnMatch, "worker defines disposeLoaded()");
+  assert.doesNotMatch(disposeFnMatch[1], /disposeEpoch\s*\+=/, "disposeLoaded must not duplicate disposeEpoch increment");
+  assert.doesNotMatch(disposeFnMatch[1], /loadEpoch\s*\+=/, "disposeLoaded must not duplicate loadEpoch increment");
 
   for (const { rel, rung } of routes) {
     const html = fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -602,7 +634,7 @@ test("all 5 routes satisfy design tokens, zero hex, zero innerHTML, Show-the-cod
     assert.equal(lines[end - 1], "}", `${src}:${end} ends at exact closing brace: ${lines[end - 1]}`);
   }
 
-  // Multi-model invariants: decoupled seqs, Promise.allSettled, snapshot-aligned exports, SNAC worker reuse
+  // Multi-model invariants: decoupled seqs, Promise.allSettled, snapshot-aligned exports, muted tier display, SNAC worker reuse
   const multiHtml = fs.readFileSync(
     path.join(ROOT, "models/music-genre-classification/multi-model/index.html"),
     "utf8",
@@ -611,12 +643,48 @@ test("all 5 routes satisfy design tokens, zero hex, zero innerHTML, Show-the-cod
   assert.match(multiHtml, /let snacSeq = 0;/);
   assert.match(multiHtml, /let genreBusy = false;/);
   assert.match(multiHtml, /let snacBusy = false;/);
+  assert.match(multiHtml, /let lastExportSnap = null;/);
+  assert.match(multiHtml, /function currentExportSnapshot\(\)/);
+  assert.match(multiHtml, /0 \(muted\)/);
   assert.match(multiHtml, /Promise\.allSettled\(/);
   assert.match(multiHtml, /codecMode:\s*snap\.codecMode/);
   assert.match(multiHtml, /clipSec:\s*snap\.clipSec/);
   assert.match(multiHtml, /onnx-community\/snac_24khz-ONNX/);
   assert.match(multiHtml, /snac-24khz-audio-codec\/worker\.js/);
   assert.match(multiHtml, /revokePendingDownloads\(\)/);
+
+  // Wild rung regression guards: step="10" on #hpfRange (exact 450 Hz) + busy reset on supersede & decode catch
+  const wildHtml = fs.readFileSync(
+    path.join(ROOT, "models/music-genre-classification/wild/index.html"),
+    "utf8",
+  );
+  assert.match(wildHtml, /id="hpfRange"[^>]*step="10"/, "hpfRange must use step=10 so 450 Hz does not snap");
+  assert.match(
+    wildHtml,
+    /async function selectBaseTrack\(item\)\s*\{\s*const mySeq = \+\+runSeq;\s*busy = false;\s*syncButtons\(\);/,
+    "selectBaseTrack must clear busy when superseding a run",
+  );
+  assert.match(
+    wildHtml,
+    /async function loadUploadedFile\(file\)\s*\{\s*const mySeq = \+\+runSeq;\s*busy = false;\s*syncButtons\(\);/,
+    "loadUploadedFile must clear busy when superseding a run",
+  );
+
+  // Overview + Basics regression guard: clear stuck "Listening…" verdict on Release from memory
+  const overviewHtml = fs.readFileSync(
+    path.join(ROOT, "models/music-genre-classification/index.html"),
+    "utf8",
+  );
+  assert.match(overviewHtml, /if \(\$\("verdict"\)\.textContent === "Listening…"\) \$\("verdict"\)\.textContent = "";/);
+  assert.match(basicsHtml, /if \(\$\("verdict"\)\.textContent === "Listening…"\) \$\("verdict"\)\.textContent = "";/);
+
+  // Practical regression guard: Play/Stop aria-label stays synced on toggle
+  const practicalHtml = fs.readFileSync(
+    path.join(ROOT, "models/music-genre-classification/practical/index.html"),
+    "utf8",
+  );
+  assert.match(practicalHtml, /playBtn\.setAttribute\("aria-label", `Stop \$\{r\.track\}`\)/);
+  assert.match(practicalHtml, /btn\.setAttribute\("aria-label", `Play \$\{btn\.dataset\.trackName \|\| "track"\}`\)/);
 
   // Pin hygiene across ALL text files under models/music-genre-classification/ (including _questions.json)
   // AND audio/media provenance check: ONLY the 2 pre-existing tracked WAV files, ZERO new media files!

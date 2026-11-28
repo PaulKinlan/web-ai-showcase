@@ -443,6 +443,7 @@
       let codecAudioUrl = null;
       let lastSingleSnap = null;
       let benchSnap = null; // { codecMode, clipSec, capturedAt, totalTracks, completedTracks, rows }
+      let lastExportSnap = null;
 
       const BENCH_TRACKS = [
         {
@@ -502,7 +503,11 @@
         for (const btn of $("trackChips").querySelectorAll(".gen-chip")) {
           btn.disabled = busyNow;
         }
-        const hasExport = Boolean((benchSnap && benchSnap.rows.length > 0) || lastSingleSnap);
+        const hasExport = Boolean(
+          (lastExportSnap && lastExportSnap.rows.length > 0) ||
+            (benchSnap && benchSnap.rows.length > 0) ||
+            lastSingleSnap,
+        );
         $("exportCsvBtn").disabled = !hasExport || busyNow;
         $("exportJsonBtn").disabled = !hasExport || busyNow;
       }
@@ -607,6 +612,7 @@
                 pcm24k: rt.pcm,
                 wav: rt.wav,
                 codes: rt.codes,
+                activeTiers: [true, true, true],
                 bitrateKbps: rt.bitrate.realizedKbps,
                 compressionX: rt.bitrate.compressionRatio,
                 snrDb: rt.quality.snrDb,
@@ -637,6 +643,7 @@
               pcm24k: dec.pcm,
               wav: dec.wav,
               codes,
+              activeTiers,
               bitrateKbps,
               compressionX,
               snrDb: q.snrDb,
@@ -681,7 +688,10 @@
             recon24k: snacOut.pcm24k,
             origWav: encodeMonoWav(orig24k, SNAC_SAMPLE_RATE),
             codecWav: snacOut.wav,
-            tokens: snacOut.codes.map((c) => c.length),
+            tokens: snacOut.codes.map((c, idx) => (snacOut.activeTiers?.[idx] === false ? 0 : c.length)),
+            tokensLabel: snacOut.codes
+              .map((c, idx) => (snacOut.activeTiers?.[idx] === false ? "0 (muted)" : String(c.length)))
+              .join(" / "),
             bitrateKbps: snacOut.bitrateKbps,
             compressionX: snacOut.compressionX,
             snrDb: snacOut.snrDb,
@@ -748,7 +758,7 @@
 
         $("kBitrate").textContent = `${res.bitrateKbps} kbps`;
         $("kRatio").textContent = `${res.compressionX}×`;
-        $("kTokens").textContent = res.tokens.join(" / ");
+        $("kTokens").textContent = res.tokensLabel || res.tokens.join(" / ");
         $("kQuality").textContent = `${res.snrDb} dB · r=${res.envelopeCorr}`;
         $("kCosine").textContent = cmp.cosineSimilarity.toFixed(3);
         $("kLatency").textContent = `${res.codecMs} / ${res.genreMs} ms`;
@@ -860,6 +870,7 @@
             capturedAt: new Date().toISOString(),
             rows: [res.row],
           };
+          lastExportSnap = lastSingleSnap;
           paintSingleResult(res);
           setStatus(`Round-trip complete — SNAC ${res.codecMs} ms + Genre (orig + recon) ${res.genreMs} ms.`);
           syncControls();
@@ -920,6 +931,7 @@
             if (res.row.top1Preserved) preservedInBench++;
             benchSnap.completedTracks = completedInBench;
             benchSnap.rows.push(res.row);
+            lastExportSnap = benchSnap;
             lastSingleSnap = {
               codecMode: snapMode,
               clipSec: snapClipSec,
@@ -960,15 +972,21 @@
         $("fileInput").value = "";
       });
 
-      // Snapshot-aligned exports (always use snapshot.codecMode / snapshot.clipSec, never live controls)
+      // Snapshot-aligned exports (reflect whichever run ran most recently; always use snapshot metadata)
+      function currentExportSnapshot() {
+        if (lastExportSnap && lastExportSnap.rows.length) return lastExportSnap;
+        if (benchSnap && benchSnap.rows.length) return benchSnap;
+        return lastSingleSnap;
+      }
+
       $("exportCsvBtn").addEventListener("click", () => {
-        const snap = benchSnap && benchSnap.rows.length ? benchSnap : lastSingleSnap;
+        const snap = currentExportSnapshot();
         if (!snap || !snap.rows.length) return;
         const csv = formatMultiModelCsv(snap.rows);
         triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "snac-music-genre-resilience.csv");
       });
       $("exportJsonBtn").addEventListener("click", () => {
-        const snap = benchSnap && benchSnap.rows.length ? benchSnap : lastSingleSnap;
+        const snap = currentExportSnapshot();
         if (!snap || !snap.rows.length) return;
         const json = formatJsonReport({
           stage1And3Model: MODEL_ID,

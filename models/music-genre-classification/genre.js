@@ -532,12 +532,19 @@ export class MicRecorder {
     this.rec = null;
     this.chunks = [];
     this.stream = null;
+    this._startGen = 0;
   }
   static supported() {
     return !!(navigator.mediaDevices?.getUserMedia && globalThis.MediaRecorder);
   }
   async start() {
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const gen = ++this._startGen;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (gen !== this._startGen) {
+      stream?.getTracks?.().forEach((t) => t.stop());
+      return;
+    }
+    this.stream = stream;
     this.chunks = [];
     this.rec = new MediaRecorder(this.stream);
     this.rec.addEventListener("dataavailable", (e) => {
@@ -567,6 +574,7 @@ export class MicRecorder {
     });
   }
   abort() {
+    this._startGen++;
     try {
       if (this.rec && this.rec.state !== "inactive") this.rec.stop();
     } catch { /* ignore */ }
