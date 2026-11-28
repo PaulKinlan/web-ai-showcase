@@ -299,7 +299,7 @@
       Stage 1: <a href="https://huggingface.co/pipecat-ai/smart-turn-v3" target="_blank" rel="noopener">pipecat-ai/smart-turn-v3</a>
       via <a href="https://huggingface.co/onnx-community/smart-turn-v3-ONNX" target="_blank" rel="noopener">onnx-community/smart-turn-v3-ONNX</a> (BSD-2-Clause).
       Stage 2: <a href="https://huggingface.co/onnx-community/moonshine-base-ONNX" target="_blank" rel="noopener">onnx-community/moonshine-base-ONNX</a> (MIT, reused via <code>../../moonshine-asr/worker.js</code>).
-      Sample audio: <a href="https://www.openslr.org/12" target="_blank" rel="noopener">LibriSpeech test-clean 61-70968-0000</a> (CC BY 4.0) &amp; JFK Inaugural (Public Domain).
+      Sample audio: <a href="https://www.openslr.org/12" target="_blank" rel="noopener">LibriSpeech test-clean 61-70968-0000</a> (Paul-Gabriel Wiener; Panayotov et al., <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) &amp; JFK Inaugural Address (1961, Public Domain).
     </footer>
 
     <script type="module">
@@ -325,12 +325,15 @@
       const turnEngine = new SmartTurnEngine();
       const asrEngine = new MoonshineStageClient();
 
-      // Independent per-stage readiness & busy state (strict stage isolation).
+      // Independent per-stage readiness, busy state, and disposal tokens (strict stage isolation).
       let turnReady = false;
       let asrReady = false;
       let turnBusy = false;
       let asrBusy = false;
       let runSeq = 0;
+      let turnSeq = 0;
+      let asrSeq = 0;
+      let scenarioLoadSeq = 0;
       let activeScanJobId = 0;
       let queuedFullRun = false;
 
@@ -366,6 +369,13 @@
         $("exportJsonBtn").disabled = !lastReport;
       }
 
+      function drainQueuedRun() {
+        if (queuedFullRun && !turnBusy && !asrBusy && turnReady && asrReady) {
+          queuedFullRun = false;
+          void runFullPipeline();
+        }
+      }
+
       function countWords(text) {
         const clean = String(text || "").trim();
         return clean ? clean.split(/\s+/).length : 0;
@@ -374,6 +384,18 @@
       function resetOutputs() {
         lastStage1 = null;
         lastReport = null;
+        if (naiveUrl) {
+          revokeAudioUrl(naiveUrl);
+          naiveUrl = null;
+        }
+        if (smartUrl) {
+          revokeAudioUrl(smartUrl);
+          smartUrl = null;
+        }
+        $("naiveAudio").removeAttribute("src");
+        $("naiveAudio").load();
+        $("smartAudio").removeAttribute("src");
+        $("smartAudio").load();
         $("naiveText").textContent = "—";
         $("smartText").textContent = "—";
         $("naiveMeta").textContent = "Waiting for Stage 1 & Stage 2…";
@@ -392,29 +414,42 @@
       }
 
       async function loadScenarioAudio() {
+        const loadId = ++scenarioLoadSeq;
         const val = $("scenarioSelect").value;
-        currentPauseRange = null;
         try {
+          let nextPcm;
+          let nextPauseRange;
+          let nextLabel;
           if (val === "jfk-pause") {
             const raw = await loadSourceClip("jfk");
+            if (loadId !== scenarioLoadSeq) return false;
             const p = injectPause(raw, { splitFrac: 0.58, pauseSec: 0.8, sr: SAMPLE_RATE });
-            currentPcm = p.pcm;
-            currentPauseRange = { start: p.pauseStartSec, end: p.pauseEndSec };
-            currentLabel = "JFK Inaugural + 0.8 s pause";
+            nextPcm = p.pcm;
+            nextPauseRange = { start: p.pauseStartSec, end: p.pauseEndSec };
+            nextLabel = "JFK Inaugural + 0.8 s pause";
           } else {
             const raw = await loadSourceClip("libri");
+            if (loadId !== scenarioLoadSeq) return false;
             const p = injectPause(raw, { splitFrac: 0.4, pauseSec: 0.7, sr: SAMPLE_RATE });
-            currentPcm = p.pcm;
-            currentPauseRange = { start: p.pauseStartSec, end: p.pauseEndSec };
-            currentLabel = "LibriSpeech + 0.7 s pause";
+            nextPcm = p.pcm;
+            nextPauseRange = { start: p.pauseStartSec, end: p.pauseEndSec };
+            nextLabel = "LibriSpeech + 0.7 s pause";
           }
+          currentPcm = nextPcm;
+          currentPauseRange = nextPauseRange;
+          currentLabel = nextLabel;
           resetOutputs();
+          return true;
         } catch (err) {
-          setStageError("run", `Audio load failed: ${err.message}`);
+          if (loadId === scenarioLoadSeq) {
+            setStageError("run", `Audio load failed: ${err.message}`);
+          }
+          return false;
         }
       }
 
       async function executeStage1(seq, snapshot) {
+        const tSeq = ++turnSeq;
         turnBusy = true;
         syncButtons();
         setStageError("run", "");
@@ -425,7 +460,7 @@
           snapshot.pcm,
           { sr: SAMPLE_RATE, stepSec: 0.5, minSec: 0.5, threshold: snapshot.threshold },
           (ev) => {
-            if (seq !== runSeq || !turnReady) return;
+            if (seq !== runSeq || tSeq !== turnSeq || !turnReady) return;
             liveTimeline.push(ev.point);
             drawEndpointTimeline($("pipeCanvas"), snapshot.pcm, liveTimeline, {
               threshold: snapshot.threshold,
@@ -438,7 +473,7 @@
 
         try {
           const res = await promise;
-          if (seq !== runSeq || !turnReady) return null;
+          if (seq !== runSeq || tSeq !== turnSeq || !turnReady || res.cancelled) return null;
           const tl = res.timeline || liveTimeline;
           const sim = simulateVoiceAgent(tl, snapshot.pcm, {
             threshold: snapshot.threshold,
@@ -491,7 +526,7 @@
           $("smartMeta").textContent = `Held to ${smartCutSec.toFixed(2)} s (semantic threshold ${(snapshot.threshold * 100).toFixed(0)}%) — ready for Stage 2`;
           return lastStage1;
         } finally {
-          if (seq === runSeq) {
+          if (tSeq === turnSeq) {
             turnBusy = false;
             activeScanJobId = 0;
             syncButtons();
@@ -501,6 +536,7 @@
 
       async function executeStage2(seq, stage1) {
         if (!stage1 || !asrReady) return null;
+        const aSeq = ++asrSeq;
         asrBusy = true;
         syncButtons();
         setStageError("run", "");
@@ -511,11 +547,11 @@
 
           setStatus("Stage 2 · Moonshine Base ASR transcribing premature naive-VAD cutoff…");
           const naiveAsr = await asrEngine.transcribe(naiveSlice, stage1.naiveCutSec);
-          if (seq !== runSeq || !asrReady) return null;
+          if (seq !== runSeq || aSeq !== asrSeq || !asrReady) return null;
 
           setStatus("Stage 2 · Moonshine Base ASR transcribing complete Smart-Turn v3 utterance…");
           const smartAsr = await asrEngine.transcribe(smartSlice, stage1.smartCutSec);
-          if (seq !== runSeq || !asrReady) return null;
+          if (seq !== runSeq || aSeq !== asrSeq || !asrReady) return null;
 
           const naiveWords = countWords(naiveAsr.text);
           const smartWords = countWords(smartAsr.text);
@@ -562,7 +598,7 @@
           syncButtons();
           return lastReport;
         } finally {
-          if (seq === runSeq) {
+          if (aSeq === asrSeq) {
             asrBusy = false;
             syncButtons();
           }
@@ -591,10 +627,7 @@
         } catch (err) {
           if (seq === runSeq) setStageError("run", `Pipeline error: ${err.message}`);
         } finally {
-          if (seq === runSeq && queuedFullRun && turnReady && asrReady) {
-            queuedFullRun = false;
-            void runFullPipeline();
-          }
+          drainQueuedRun();
         }
       }
 
@@ -618,6 +651,8 @@
           }
         } catch (err) {
           if (seq === runSeq) setStageError("run", `Stage 1 error: ${err.message}`);
+        } finally {
+          drainQueuedRun();
         }
       });
 
@@ -628,13 +663,16 @@
           await executeStage2(seq, lastStage1);
         } catch (err) {
           if (seq === runSeq) setStageError("run", `Stage 2 error: ${err.message}`);
+        } finally {
+          drainQueuedRun();
         }
       });
 
       $("scenarioSelect").addEventListener("change", async () => {
+        if (activeScanJobId) turnEngine.cancelScan(activeScanJobId);
         runSeq++;
-        await loadScenarioAudio();
-        if (turnReady && asrReady) void runFullPipeline();
+        const loaded = await loadScenarioAudio();
+        if (loaded && turnReady && asrReady) void runFullPipeline();
       });
 
       $("patienceSlider").addEventListener("input", () => {
@@ -652,6 +690,8 @@
         try {
           const pcm = await decodeAudioFile(file);
           if (!pcm.length) throw new Error("Decoded audio is empty.");
+          if (activeScanJobId) turnEngine.cancelScan(activeScanJobId);
+          scenarioLoadSeq++;
           runSeq++;
           currentPcm = pcm;
           currentLabel = file.name;
@@ -709,8 +749,9 @@
         },
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
-          // Independent Stage 1 teardown: leave Stage 2 (asrReady / asrBusy) untouched!
+          // Independent Stage 1 teardown: leave Stage 2 (asrSeq / asrReady / asrBusy) untouched!
           if (turnBusy) runSeq++;
+          turnSeq++;
           queuedFullRun = false;
           activeScanJobId = 0;
           turnReady = false;
@@ -742,8 +783,9 @@
         },
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
-          // Independent Stage 2 teardown: leave Stage 1 (turnReady / turnBusy) untouched!
+          // Independent Stage 2 teardown: leave Stage 1 (turnSeq / turnReady / turnBusy) untouched!
           if (asrBusy) runSeq++;
+          asrSeq++;
           queuedFullRun = false;
           asrReady = false;
           asrBusy = false;
@@ -754,6 +796,8 @@
 
       window.addEventListener("pagehide", () => {
         runSeq++;
+        turnSeq++;
+        asrSeq++;
         queuedFullRun = false;
         revokePendingDownloads();
         turnEngine.dispose("Page hidden");

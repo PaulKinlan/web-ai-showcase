@@ -731,8 +731,11 @@ export function parseWavToMono16k(arrayBuffer) {
 
   const bytesPerSample = bitsPerSample / 8;
   const frameBytes = bytesPerSample * numChannels;
-  if (!Number.isInteger(bytesPerSample) || frameBytes <= 0) {
-    throw new Error(`Unsupported WAV bit depth: ${bitsPerSample}.`);
+  const validBitDepth = audioFormat === 3
+    ? bitsPerSample === 32
+    : bitsPerSample === 8 || bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32;
+  if (!Number.isInteger(bytesPerSample) || frameBytes <= 0 || !validBitDepth) {
+    throw new Error(`Unsupported WAV bit depth: ${bitsPerSample} (format ${audioFormat}).`);
   }
 
   const numFrames = Math.floor(dataSize / frameBytes);
@@ -745,16 +748,18 @@ export function parseWavToMono16k(arrayBuffer) {
       let s = 0;
       if (audioFormat === 3 && bitsPerSample === 32) {
         s = dv.getFloat32(off, true);
-      } else if (bitsPerSample === 16) {
+      } else if (audioFormat === 1 && bitsPerSample === 16) {
         s = dv.getInt16(off, true) / 32768;
-      } else if (bitsPerSample === 8) {
+      } else if (audioFormat === 1 && bitsPerSample === 8) {
         s = (bytes[off] - 128) / 128;
-      } else if (bitsPerSample === 24) {
+      } else if (audioFormat === 1 && bitsPerSample === 24) {
         let v = bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16);
         if (v & 0x800000) v |= ~0xffffff;
         s = v / 8388608;
-      } else if (bitsPerSample === 32) {
+      } else if (audioFormat === 1 && bitsPerSample === 32) {
         s = dv.getInt32(off, true) / 2147483648;
+      } else {
+        throw new Error(`Unsupported WAV bit depth: ${bitsPerSample} (format ${audioFormat}).`);
       }
       sum += Number.isFinite(s) ? s : 0;
     }

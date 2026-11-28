@@ -508,11 +508,23 @@ export function createMicRecorder({ maxSeconds = 8, onLevel = null, onTick = nul
   let chunks = [];
   let srcRate = SAMPLE_RATE;
   let recording = false;
+  let starting = false;
+  let startGen = 0;
   let startTime = 0;
   let timer = null;
 
+  function stopTracks(mediaStream) {
+    if (!mediaStream) return;
+    for (const track of mediaStream.getTracks()) {
+      try {
+        track.stop();
+      } catch { /* ignore */ }
+    }
+  }
+
   function cleanup() {
     recording = false;
+    starting = false;
     if (timer) {
       clearInterval(timer);
       timer = null;
@@ -524,11 +536,7 @@ export function createMicRecorder({ maxSeconds = 8, onLevel = null, onTick = nul
       sourceNode?.disconnect();
     } catch { /* ignore */ }
     if (stream) {
-      for (const track of stream.getTracks()) {
-        try {
-          track.stop();
-        } catch { /* ignore */ }
-      }
+      stopTracks(stream);
       stream = null;
     }
     if (audioCtx) {
@@ -554,78 +562,112 @@ export function createMicRecorder({ maxSeconds = 8, onLevel = null, onTick = nul
   }
 
   async function start(onAutoStop) {
-    if (recording) return;
+    if (recording || starting) return;
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
       throw new Error(
         "Microphone capture requires a secure context (HTTPS or localhost) with MediaDevices support.",
       );
     }
+    starting = true;
+    const gen = ++startGen;
+    let acquired = null;
+    let ctx = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch (err) {
+        const name = err?.name || "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          throw new Error(
+            "Microphone permission was denied. Allow mic access in your browser bar, or test with the audio presets or file upload.",
+          );
+        }
+        if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          throw new Error("No microphone device was detected. Use the sample presets or upload an audio file.");
+        }
+        throw new Error(`Microphone unavailable: ${err?.message || err}`);
+      }
+
+      if (gen !== startGen) {
+        stopTracks(acquired);
+        return;
+      }
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        stopTracks(acquired);
+        throw new Error("Web Audio API is unavailable for microphone capture.");
+      }
+      ctx = new AudioCtx();
+      if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+        await ctx.resume();
+      }
+      if (gen !== startGen) {
+        stopTracks(acquired);
+        ctx.close().catch(() => {});
+        return;
+      }
+
+      stream = acquired;
+      audioCtx = ctx;
+      srcRate = audioCtx.sampleRate || 48000;
+      sourceNode = audioCtx.createMediaStreamSource(stream);
+      processor = audioCtx.createScriptProcessor(2048, 1, 1);
+      chunks = [];
+      recording = true;
+      starting = false;
+      startTime = performance.now();
+
+      processor.onaudioprocess = (ev) => {
+        if (!recording) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(input));
+        if (onLevel) {
+          let sumSq = 0;
+          for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+          onLevel(Math.min(1, Math.sqrt(sumSq / Math.max(1, input.length)) * 4));
+        }
+      };
+
+      sourceNode.connect(processor);
+      processor.connect(audioCtx.destination);
+
+      timer = setInterval(() => {
+        const elapsed = (performance.now() - startTime) / 1000;
+        onTick?.(elapsed, maxSeconds);
+        if (elapsed >= maxSeconds) {
+          const pcm = stop();
+          onAutoStop?.(pcm);
+        }
+      }, 100);
     } catch (err) {
-      const name = err?.name || "";
-      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        throw new Error(
-          "Microphone permission was denied. Allow mic access in your browser bar, or test with the audio presets or file upload.",
-        );
-      }
-      if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-        throw new Error("No microphone device was detected. Use the sample presets or upload an audio file.");
-      }
-      throw new Error(`Microphone unavailable: ${err?.message || err}`);
+      if (acquired && acquired !== stream) stopTracks(acquired);
+      if (ctx && ctx !== audioCtx) ctx.close().catch(() => {});
+      if (gen === startGen) starting = false;
+      throw err;
+    } finally {
+      if (gen === startGen && !recording) starting = false;
     }
-
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) {
-      cleanup();
-      throw new Error("Web Audio API is unavailable for microphone capture.");
-    }
-    audioCtx = new AudioCtx();
-    srcRate = audioCtx.sampleRate || 48000;
-    sourceNode = audioCtx.createMediaStreamSource(stream);
-    processor = audioCtx.createScriptProcessor(2048, 1, 1);
-    chunks = [];
-    recording = true;
-    startTime = performance.now();
-
-    processor.onaudioprocess = (ev) => {
-      if (!recording) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      chunks.push(new Float32Array(input));
-      if (onLevel) {
-        let sumSq = 0;
-        for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
-        onLevel(Math.min(1, Math.sqrt(sumSq / Math.max(1, input.length)) * 4));
-      }
-    };
-
-    sourceNode.connect(processor);
-    processor.connect(audioCtx.destination);
-
-    timer = setInterval(() => {
-      const elapsed = (performance.now() - startTime) / 1000;
-      onTick?.(elapsed, maxSeconds);
-      if (elapsed >= maxSeconds) {
-        const pcm = stop();
-        onAutoStop?.(pcm);
-      }
-    }, 100);
   }
 
   function stop() {
+    startGen++;
+    starting = false;
     if (!recording) return new Float32Array(0);
     cleanup();
     return finalizePcm();
   }
 
   function abort() {
+    startGen++;
+    starting = false;
     chunks = [];
     cleanup();
   }

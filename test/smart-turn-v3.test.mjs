@@ -29,7 +29,7 @@ import {
   UPSTREAM_REPO,
   WINDOW_SAMPLES,
 } from "../models/smart-turn-v3/smart-turn-core.mjs";
-import { MoonshineStageClient, SmartTurnEngine } from "../models/smart-turn-v3/smart-turn.js";
+import { createMicRecorder, MoonshineStageClient, SmartTurnEngine } from "../models/smart-turn-v3/smart-turn.js";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -198,6 +198,17 @@ test("WAV round-trip encoding/decoding, waveform bins, audio stats, and formula-
   assert.equal(decoded[10], 0); // NaN sanitized cleanly
   assert.equal(decoded[11], 0); // +Inf sanitized cleanly
   assert.ok(Math.abs(decoded[100] - tone[100]) < 1e-3);
+
+  // Unsupported WAV bit depths (e.g. 64-bit float or 40-bit PCM) throw instead of decoding silent zeros
+  const bad64Float = wav.slice(0);
+  const badDv = new DataView(bad64Float);
+  badDv.setUint16(20, 3, true); // IEEE float
+  badDv.setUint16(34, 64, true); // 64-bit float unsupported
+  assert.throws(() => parseWavToMono16k(bad64Float), /Unsupported WAV bit depth/i);
+
+  const bad40Pcm = wav.slice(0);
+  new DataView(bad40Pcm).setUint16(34, 40, true); // 40-bit PCM unsupported
+  assert.throws(() => parseWavToMono16k(bad40Pcm), /Unsupported WAV bit depth/i);
 
   const bins = computeWaveformBins(decoded, 40);
   assert.equal(bins.peaks.length, 40);
@@ -454,6 +465,10 @@ test("All 5 Smart-Turn v3 routes pass pin hygiene, zero hex, zero innerHTML, exa
     assert.match(html, /onDispose:/);
     assert.match(html, /revokePendingDownloads/);
     assert.match(html, /min-block-size:\s*44px/);
+    // Full CC BY 4.0 attribution (creators + license URL) on every route
+    assert.match(html, /Paul-Gabriel Wiener/);
+    assert.match(html, /Panayotov et al\./);
+    assert.match(html, /https:\/\/creativecommons\.org\/licenses\/by\/4\.0\//);
     for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
       assert.doesNotMatch(
         m[1],
@@ -462,6 +477,15 @@ test("All 5 Smart-Turn v3 routes pass pin hygiene, zero hex, zero innerHTML, exa
       );
     }
   }
+
+  // Verify multi-model per-stage disposal token decoupling + drainQueuedRun + resetOutputs URL cleanup
+  const multiHtml = fs.readFileSync(path.join(dir, "multi-model/index.html"), "utf8");
+  assert.match(multiHtml, /let turnSeq = 0;/);
+  assert.match(multiHtml, /let asrSeq = 0;/);
+  assert.match(multiHtml, /function drainQueuedRun\(/);
+  assert.match(multiHtml, /if \(tSeq === turnSeq\)/);
+  assert.match(multiHtml, /if \(aSeq === asrSeq\)/);
+  assert.match(multiHtml, /removeAttribute\("src"\)/);
 
   // Verify basics/ Show the code data-lines point to exact complete functions
   const basicsHtml = fs.readFileSync(path.join(dir, "basics/index.html"), "utf8");
@@ -492,4 +516,89 @@ test("All 5 Smart-Turn v3 routes pass pin hygiene, zero hex, zero innerHTML, exa
 
   const critique = JSON.parse(fs.readFileSync(path.join(dir, "_questions.json"), "utf8"));
   assert.deepEqual(validateCritique(critique), []);
+});
+
+test("createMicRecorder prevents overlapping starts, stops leaked tracks on mid-start abort, and resumes suspended AudioContext", async () => {
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const prevWindow = globalThis.window;
+
+  let resolveGum;
+  let gumCalls = 0;
+  let tracksStopped = 0;
+  let ctxResumed = 0;
+  let ctxClosed = 0;
+
+  class FakeAudioContext {
+    constructor() {
+      this.sampleRate = 16000;
+      this.state = "suspended";
+      this.destination = {};
+    }
+    async resume() {
+      ctxResumed++;
+      this.state = "running";
+    }
+    createMediaStreamSource() {
+      return { connect() {}, disconnect() {} };
+    }
+    createScriptProcessor() {
+      return { connect() {}, disconnect() {}, onaudioprocess: null };
+    }
+    async close() {
+      ctxClosed++;
+    }
+  }
+
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia: () => {
+          gumCalls++;
+          return new Promise((res) => {
+            resolveGum = res;
+          });
+        },
+      },
+    },
+  });
+  globalThis.window = { AudioContext: FakeAudioContext };
+
+  try {
+    const rec = createMicRecorder({ maxSeconds: 8 });
+
+    // 1) Overlapping start() calls coalesce (only one getUserMedia invocation)
+    const p1 = rec.start();
+    const p2 = rec.start();
+    assert.equal(gumCalls, 1);
+
+    // 2) abort() while getUserMedia is pending stops acquired tracks immediately upon resolution
+    rec.abort();
+    resolveGum({
+      getTracks: () => [{ stop: () => { tracksStopped++; } }],
+    });
+    await Promise.all([p1, p2]);
+    assert.equal(tracksStopped, 1);
+    assert.equal(rec.isRecording, false);
+
+    // 3) Clean subsequent start resumes suspended AudioContext and starts recording, then stop() cleans up
+    const p3 = rec.start();
+    assert.equal(gumCalls, 2);
+    resolveGum({
+      getTracks: () => [{ stop: () => { tracksStopped++; } }],
+    });
+    await p3;
+    assert.equal(ctxResumed, 1);
+    assert.equal(rec.isRecording, true);
+
+    rec.stop();
+    assert.equal(rec.isRecording, false);
+    assert.equal(tracksStopped, 2);
+    assert.equal(ctxClosed, 1);
+  } finally {
+    if (prevNavDesc) Object.defineProperty(globalThis, "navigator", prevNavDesc);
+    else delete globalThis.navigator;
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });
