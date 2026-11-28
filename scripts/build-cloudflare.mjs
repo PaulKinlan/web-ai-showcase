@@ -35,6 +35,7 @@ import {
   PUBLIC_DIRECTORIES,
   PUBLIC_ROOT_FILES,
   rewriteApplicationUrls,
+  SUBDOMAIN_APPS,
 } from "../worker.mjs";
 import { orderedSections } from "../home-core.mjs";
 
@@ -188,6 +189,13 @@ export function formatLlmsTxt(payload) {
     `- [Built Models JSON](${CANONICAL_ORIGIN}/models-built.json): Slim JSON catalogue of all built demos and counts.`,
     `- [Full Catalogue JSON](${CANONICAL_ORIGIN}/models.json): Complete catalogued universe (built, pending, and blocked).`,
     `- [Sitemap](${CANONICAL_ORIGIN}/sitemap.xml): XML sitemap of all staged HTML routes.`,
+    "",
+    "## Standalone Subdomain Apps",
+    "",
+    ...Object.entries(SUBDOMAIN_APPS).map(
+      ([host, app]) =>
+        `- [${app.name}](https://${host}/) (canonical: ${CANONICAL_ORIGIN}${app.mount}/): ${app.description}`,
+    ),
     "",
     "## Top Categories",
     "",

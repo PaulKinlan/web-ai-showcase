@@ -9,19 +9,25 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import worker, {
+  buildAppManifest,
   CACHE_CONTROL,
   CANONICAL_ORIGIN,
   createHandler,
   formatHeadersFile,
   htmlWithCanonical,
   ISOLATION_HEADERS,
+  isUnknownSubdomainHost,
   LEGACY_DEPLOY_HOSTS,
   PUBLIC_ROOT_FILES,
   publicPath,
+  resolveSubdomainApp,
+  resolveSubdomainAssetPath,
   rewriteApplicationUrls,
+  rewriteSubdomainHtml,
   SITE_PREFIX,
   STATIC_ASSET_CACHE_CONTROL,
   STATIC_CACHE_PATHS,
+  SUBDOMAIN_APPS,
 } from "../worker.mjs";
 import {
   buildCloudflareSite,
@@ -450,11 +456,18 @@ test("buildCloudflareSite stages public allowlisted files, excludes QA screensho
     assert.match(sitemap, /<loc>https:\/\/webai\.show\/reports\/conformance\/<\/loc>/);
     assert.doesNotMatch(sitemap, /<loc>https:\/\/webai\.show\/reports\/responsive\/<\/loc>/);
 
-    // llms.txt summarizes site, endpoints, categories, and built models
+    // llms.txt summarizes site, endpoints, standalone subdomain apps, categories, and built models
     const llms = readFileSync(join(outDir, "llms.txt"), "utf8");
     assert.match(llms, /^# Web AI Showcase/m);
     assert.match(llms, /https:\/\/webai\.show\/models-built\.json/);
     assert.match(llms, /\[Demo Model\]\(https:\/\/webai\.show\/models\/demo\/\)/);
+    for (const [host, app] of Object.entries(SUBDOMAIN_APPS)) {
+      assert.ok(llms.includes(`https://${host}/`), `llms.txt must list ${host}`);
+      assert.ok(
+        llms.includes(`${CANONICAL_ORIGIN}${app.mount}/`),
+        `llms.txt must link canonical mount for ${host}`,
+      );
+    }
 
     // Public reports staged, raw QA screenshot dirs excluded
     for (
@@ -502,7 +515,7 @@ test("buildCloudflareSite stages public allowlisted files, excludes QA screensho
   }
 });
 
-test("wrangler.jsonc wires worker.mjs, ./dist assets, build command, and legacy-prefix worker routing", () => {
+test("wrangler.jsonc wires worker.mjs, ./dist assets, build command, and minimal run_worker_first routing", () => {
   const raw = readFileSync(join(ROOT, "wrangler.jsonc"), "utf8");
   // Strip single-line // comments (outside strings) to parse JSONC cleanly.
   const json = raw.replace(/^\s*\/\/.*$/gm, "");
@@ -513,6 +526,603 @@ test("wrangler.jsonc wires worker.mjs, ./dist assets, build command, and legacy-
   assert.equal(cfg.assets?.binding, "ASSETS");
   assert.equal(cfg.assets?.html_handling, "auto-trailing-slash");
   assert.equal(cfg.assets?.not_found_handling, "none");
-  assert.deepEqual(cfg.assets?.run_worker_first, ["/web-ai-showcase", "/web-ai-showcase/*"]);
+  assert.deepEqual(cfg.assets?.run_worker_first, [
+    "/",
+    "/index.html",
+    "/manifest.webmanifest",
+    "/web-ai-showcase",
+    "/web-ai-showcase/*",
+  ]);
   assert.equal(cfg.build?.command, "node scripts/build-cloudflare.mjs");
+  // Shared static asset directories remain off run_worker_first ($0 Worker CPU).
+  for (const staticPrefix of ["/lib/*", "/public/*", "/models/*", "/media/*"]) {
+    assert.equal(
+      cfg.assets.run_worker_first.includes(staticPrefix),
+      false,
+      `${staticPrefix} must stay off run_worker_first`,
+    );
+  }
+});
+
+const EXPECTED_SUBDOMAINS = Object.freeze({
+  "lens.webai.show": {
+    mount: "/showcases/ai-lens",
+    name: "AI Vision Lens",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: null,
+    sampleLocalFile: "worker.js",
+  },
+  "redact.webai.show": {
+    mount: "/showcases/privacy-redactor",
+    name: "Privacy Screenshot Redactor",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/png", "image/jpeg", "image/webp"],
+    sampleLocalFile: "redactor-core.mjs",
+  },
+  "voice.webai.show": {
+    mount: "/showcases/voice-deck",
+    name: "Voice Memo Cassette Deck",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "deck.js",
+  },
+  "docs.webai.show": {
+    mount: "/showcases/doc-scanner",
+    name: "Document & Table Scanner",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/png", "image/jpeg", "image/webp"],
+    sampleLocalFile: "scanner-core.mjs",
+  },
+  "rag.webai.show": {
+    mount: "/showcases/rag-workbench",
+    name: "Hybrid Search & Rerank Workbench",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "workbench.js",
+  },
+  "cutout.webai.show": {
+    mount: "/showcases/cutout-studio",
+    name: "3D Parallax Cutout Studio",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/png", "image/jpeg", "image/webp"],
+    sampleLocalFile: "studio.js",
+  },
+});
+
+function makeSubdomainFixtureHandler(options = {}) {
+  const seen = [];
+  const handle = createHandler((request) => {
+    seen.push(request);
+    const path = new URL(request.url).pathname;
+    const diskPath = join(ROOT, path.replace(/^\/+/, ""));
+    if (existsSync(diskPath) && path.endsWith(".html")) {
+      const html = rewriteApplicationUrls(readFileSync(diskPath, "utf8"));
+      return Promise.resolve(
+        new Response(html, {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "set-cookie": "should-be-stripped=1",
+            etag: '"orig-html-etag"',
+          },
+        }),
+      );
+    }
+    if (path.endsWith(".js") || path.endsWith(".mjs")) {
+      return Promise.resolve(
+        new Response(`// served ${path}\nexport default "${path}";\n`, {
+          headers: {
+            "content-type": "text/javascript; charset=utf-8",
+            "set-cookie": "not-forwarded=1",
+          },
+        }),
+      );
+    }
+    if (path.endsWith(".css")) {
+      return Promise.resolve(
+        new Response(":root { --bg: #f9f8f4; }", {
+          headers: { "content-type": "text/css; charset=utf-8" },
+        }),
+      );
+    }
+    if (path.endsWith(".bin")) {
+      return Promise.resolve(
+        new Response(new Uint8Array([4, 5, 6]), {
+          headers: { "content-type": "application/octet-stream" },
+        }),
+      );
+    }
+    return Promise.resolve(new Response("Not found", { status: 404 }));
+  }, options);
+  return { handle, seen };
+}
+
+test("SUBDOMAIN_APPS maps only the 6 vetted Signature Showcases and enforces least-privilege permissions", () => {
+  assert.deepEqual(Object.keys(SUBDOMAIN_APPS).sort(), Object.keys(EXPECTED_SUBDOMAINS).sort());
+
+  let cameraSelfCount = 0;
+  let micSelfCount = 0;
+  for (const [host, expected] of Object.entries(EXPECTED_SUBDOMAINS)) {
+    const app = SUBDOMAIN_APPS[host];
+    assert.ok(app, `missing SUBDOMAIN_APPS entry for ${host}`);
+    assert.equal(app.mount, expected.mount);
+    assert.equal(app.name, expected.name);
+    assert.equal(app.permissionsPolicy, expected.permissionsPolicy);
+    assert.ok(
+      existsSync(join(ROOT, app.mount.replace(/^\/+/, ""), "index.html")),
+      `mounted showcase index.html must exist on disk for ${host}: ${app.mount}`,
+    );
+    if (app.permissionsPolicy.includes("camera=(self)")) cameraSelfCount++;
+    if (app.permissionsPolicy.includes("microphone=(self)")) micSelfCount++;
+    assert.match(app.permissionsPolicy, /\bgeolocation=\(\)/, `${host} must deny geolocation`);
+  }
+  assert.equal(cameraSelfCount, 1, "camera=(self) must be granted ONLY to lens.webai.show");
+  assert.equal(micSelfCount, 1, "microphone=(self) must be granted ONLY to voice.webai.show");
+
+  // Case/trailing-dot normalization and prototype-property safety.
+  assert.equal(resolveSubdomainApp("LENS.WEBAI.SHOW"), SUBDOMAIN_APPS["lens.webai.show"]);
+  assert.equal(resolveSubdomainApp("rag.webai.show."), SUBDOMAIN_APPS["rag.webai.show"]);
+  assert.equal(resolveSubdomainApp("toString"), null);
+  assert.equal(resolveSubdomainApp("constructor"), null);
+  assert.equal(resolveSubdomainApp("__proto__"), null);
+  assert.equal(resolveSubdomainApp("webai.show"), null);
+  assert.equal(isUnknownSubdomainHost("webai.show"), false);
+  assert.equal(isUnknownSubdomainHost("lens.webai.show"), false);
+  assert.equal(isUnknownSubdomainHost("evil.webai.show"), true);
+  assert.equal(isUnknownSubdomainHost("nested.lens.webai.show"), true);
+  assert.equal(isUnknownSubdomainHost("preview.web-ai-showcase.workers.dev"), false);
+});
+
+test("every allowlisted subdomain serves its real showcase HTML at / and /index.html with rewritten links, manifest, canonical, COOP/COEP, and least-privilege Permissions-Policy", async () => {
+  const { handle, seen } = makeSubdomainFixtureHandler();
+
+  for (const [host, expected] of Object.entries(EXPECTED_SUBDOMAINS)) {
+    for (const entryPath of ["/", "/index.html"]) {
+      seen.length = 0;
+      const response = await handle(new Request(`https://${host}${entryPath}`));
+      assert.equal(response.status, 200, `${host}${entryPath}`);
+      assert.equal(seen.length, 1, `${host}${entryPath} fetches exactly one asset`);
+      assert.equal(
+        new URL(seen[0].url).pathname,
+        `${expected.mount}/index.html`,
+        `${host}${entryPath} must resolve to ${expected.mount}/index.html`,
+      );
+      assertIsolated(response);
+      assert.equal(response.headers.get("set-cookie"), null);
+      assert.equal(
+        response.headers.get("permissions-policy"),
+        expected.permissionsPolicy,
+        `${host} Permissions-Policy`,
+      );
+      assert.equal(
+        response.headers.get("link"),
+        `<${CANONICAL_ORIGIN}${expected.mount}/>; rel="canonical"`,
+        `${host} Link canonical`,
+      );
+
+      const html = await response.text();
+      assert.doesNotMatch(html, /<base\b/i, `${host} must never inject <base href>`);
+      assert.match(
+        html,
+        /<html\b[^>]*\bdata-host-mode="standalone"/,
+        `${host} marks standalone host mode`,
+      );
+      assert.match(
+        html,
+        /<link rel="manifest" href="\/manifest\.webmanifest" \/>/,
+        `${host} injects manifest link`,
+      );
+      assert.equal(
+        (html.match(/rel="manifest"/g) || []).length,
+        1,
+        `${host} injects exactly one manifest link`,
+      );
+      assert.ok(
+        html.includes(`rel="canonical" href="${CANONICAL_ORIGIN}${expected.mount}/"`),
+        `${host} preserves existing <link rel="canonical">`,
+      );
+      // Inline SVG data URI icons with ">" inside quotes must remain intact.
+      assert.match(
+        html,
+        /<link\b[^>]*rel="icon"[^>]*href="data:image\/svg\+xml,<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg'/,
+        `${host} preserves data:image/svg+xml icon intact`,
+      );
+      // Parent backlinks rewrite to https://webai.show/...
+      assert.ok(
+        html.includes('href="https://webai.show/"'),
+        `${host} rewrites ../../ home backlink to https://webai.show/`,
+      );
+      assert.ok(
+        html.includes('href="https://webai.show/showcases/"'),
+        `${host} rewrites ../ showcases backlink to https://webai.show/showcases/`,
+      );
+      // Shared stylesheet stays same-origin root-relative (COEP/CORP safe).
+      assert.ok(
+        html.includes('href="/public/styles.css"'),
+        `${host} rewrites ../../public/styles.css to same-origin /public/styles.css`,
+      );
+      // Zero leftover relative parent traversal in rewritten link/script/a/img tags.
+      assert.doesNotMatch(
+        html,
+        /<(?:a|link|script|img|source)\b[^>]*?\b(?:href|src)=["']\.\.[^"']*["']/i,
+        `${host} must leave no relative ../ in element href/src`,
+      );
+    }
+  }
+});
+
+test("rewriteSubdomainHtml preserves #fragment links, rewrites bare/./ app-local assets, keeps subresources same-origin, and ignores script/style bodies", () => {
+  const app = SUBDOMAIN_APPS["docs.webai.show"];
+  const fixtureHtml = [
+    "<!doctype html>",
+    '<html lang="en">',
+    "  <head>",
+    '    <link rel="canonical" href="https://webai.show/showcases/doc-scanner/" />',
+    '    <link rel="manifest" href="/stale.webmanifest" />',
+    '    <link rel="stylesheet" href="../../public/styles.css" />',
+    '    <link rel="stylesheet" href="./local.css" />',
+    `    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><text>⊞</text></svg>" />`,
+    "  </head>",
+    "  <body>",
+    '    <a href="#main-content">Skip</a>',
+    '    <a href="#results">Jump</a>',
+    '    <a href="../../">All models</a>',
+    '    <a href="../">Showcases</a>',
+    '    <a href="../../models/pp-ocrv5-mobile/?mode=inside#weights">OCR</a>',
+    '    <a href="/storage/">Storage</a>',
+    '    <a href="https://example.org/ext">External</a>',
+    '    <img src="../thumbs/doc-scanner.webp" alt="thumb" />',
+    '    <img src="../../media/sample.jpg" alt="sample" />',
+    '    <img src="./overlay.png" alt="local-dot" />',
+    '    <img src="badge.svg" alt="local-bare" />',
+    '    <script type="module" src="../../lib/show-code.js"></script>',
+    '    <script type="module" src="./scanner.js"></script>',
+    '    <script type="module" src="bare-worker-helper.js"></script>',
+    '    <script type="module">',
+    '      const literal = \'<a href="../">do-not-rewrite-in-js</a>\';',
+    "    </script>",
+    "  </body>",
+    "</html>",
+  ].join("\n");
+
+  const out = rewriteSubdomainHtml(fixtureHtml, app);
+  assert.doesNotMatch(out, /<base\b/i);
+  assert.doesNotMatch(out, /stale\.webmanifest/);
+  assert.match(out, /<link rel="manifest" href="\/manifest\.webmanifest" \/>/);
+  assert.equal((out.match(/rel="manifest"/g) || []).length, 1);
+  assert.match(out, /<link rel="canonical" href="https:\/\/webai\.show\/showcases\/doc-scanner\/" \/>/);
+  assert.match(out, /<link rel="stylesheet" href="\/public\/styles\.css" \/>/);
+  assert.match(out, /<link rel="stylesheet" href="\/local\.css" \/>/);
+  assert.match(out, /<a href="#main-content">Skip<\/a>/);
+  assert.match(out, /<a href="#results">Jump<\/a>/);
+  assert.match(out, /<a href="https:\/\/webai\.show\/">All models<\/a>/);
+  assert.match(out, /<a href="https:\/\/webai\.show\/showcases\/">Showcases<\/a>/);
+  assert.match(
+    out,
+    /<a href="https:\/\/webai\.show\/models\/pp-ocrv5-mobile\/\?mode=inside#weights">OCR<\/a>/,
+  );
+  assert.match(out, /<a href="https:\/\/webai\.show\/storage\/">Storage<\/a>/);
+  assert.match(out, /<a href="https:\/\/example\.org\/ext">External<\/a>/);
+  assert.match(out, /<img src="\/showcases\/thumbs\/doc-scanner\.webp" alt="thumb" \/>/);
+  assert.match(out, /<img src="\/media\/sample\.jpg" alt="sample" \/>/);
+  assert.match(out, /<img src="\/overlay\.png" alt="local-dot" \/>/);
+  assert.match(out, /<img src="\/badge\.svg" alt="local-bare" \/>/);
+  assert.match(out, /<script type="module" src="\/lib\/show-code\.js"><\/script>/);
+  assert.match(out, /<script type="module" src="\/scanner\.js"><\/script>/);
+  assert.match(out, /<script type="module" src="\/bare-worker-helper\.js"><\/script>/);
+  assert.ok(
+    out.includes(`const literal = '<a href="../">do-not-rewrite-in-js</a>';`),
+    "inline <script> string literals must never be rewritten",
+  );
+});
+
+test("createHandler uses Cloudflare HTMLRewriter when available in runtime", async () => {
+  const registeredSelectors = [];
+  const appliedOps = [];
+
+  class MockHTMLRewriter {
+    constructor() {
+      this.handlers = new Map();
+    }
+    on(selector, handler) {
+      registeredSelectors.push(selector);
+      this.handlers.set(selector, handler);
+      return this;
+    }
+    transform(response) {
+      // Simulate invoking each handler on representative elements.
+      const runEl = (selector, tagName, attrs) => {
+        const handler = this.handlers.get(selector);
+        if (!handler) return;
+        const el = {
+          tagName,
+          getAttribute: (name) => (name in attrs ? attrs[name] : null),
+          setAttribute: (name, value) => appliedOps.push({ selector, op: "set", name, value }),
+          append: (html) => appliedOps.push({ selector, op: "append", html }),
+          remove: () => appliedOps.push({ selector, op: "remove" }),
+        };
+        handler.element(el);
+      };
+      runEl("html", "html", { lang: "en" });
+      runEl("head", "head", {});
+      runEl("a[href]", "a", { href: "../" });
+      runEl("a[href]", "a", { href: "#main-content" });
+      runEl("link", "link", { rel: "stylesheet", href: "../../public/styles.css" });
+      runEl("link", "link", { rel: "manifest", href: "/old.webmanifest" });
+      runEl("script[src]", "script", { src: "./workbench.js" });
+      runEl("img[src]", "img", { src: "../thumbs/rag-workbench.webp" });
+      return new Response("<!-- htmlrewriter-streamed -->", {
+        status: response.status,
+        headers: response.headers,
+      });
+    }
+  }
+
+  const { handle } = makeSubdomainFixtureHandler({ HTMLRewriter: MockHTMLRewriter });
+  const response = await handle(new Request("https://rag.webai.show/"));
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "<!-- htmlrewriter-streamed -->");
+  assertIsolated(response);
+  assert.equal(
+    response.headers.get("link"),
+    '<https://webai.show/showcases/rag-workbench/>; rel="canonical"',
+  );
+  assert.deepEqual(registeredSelectors, [
+    "html",
+    "head",
+    "a[href]",
+    "link",
+    "script[src]",
+    "img[src]",
+    "source[src]",
+    "[data-src]",
+  ]);
+  assert.ok(
+    appliedOps.some((o) => o.selector === "html" && o.name === "data-host-mode" && o.value === "standalone"),
+  );
+  assert.ok(
+    appliedOps.some(
+      (o) => o.selector === "head" && o.op === "append" && o.html.includes('href="/manifest.webmanifest"'),
+    ),
+  );
+  assert.ok(
+    appliedOps.some(
+      (o) => o.selector === "a[href]" && o.name === "href" && o.value === "https://webai.show/showcases/",
+    ),
+  );
+  assert.equal(
+    appliedOps.some((o) => o.selector === "a[href]" && o.value === "#main-content"),
+    false,
+    "#fragment links must not be altered",
+  );
+  assert.ok(
+    appliedOps.some((o) => o.selector === "link" && o.op === "remove"),
+    "stale manifest link removed",
+  );
+  assert.ok(
+    appliedOps.some((o) => o.selector === "link" && o.name === "href" && o.value === "/public/styles.css"),
+  );
+  assert.ok(
+    appliedOps.some((o) => o.selector === "script[src]" && o.name === "src" && o.value === "/workbench.js"),
+  );
+  assert.ok(
+    appliedOps.some(
+      (o) => o.selector === "img[src]" && o.name === "src" && o.value === "/showcases/thumbs/rag-workbench.webp",
+    ),
+  );
+});
+
+test("every allowlisted subdomain synthesizes a valid /manifest.webmanifest with tailored file_handlers and security headers", async () => {
+  const { handle, seen } = makeSubdomainFixtureHandler();
+
+  for (const [host, expected] of Object.entries(EXPECTED_SUBDOMAINS)) {
+    const response = await handle(new Request(`https://${host}/manifest.webmanifest`));
+    assert.equal(response.status, 200, host);
+    assert.equal(
+      response.headers.get("content-type"),
+      "application/manifest+json; charset=utf-8",
+      host,
+    );
+    assert.equal(response.headers.get("permissions-policy"), expected.permissionsPolicy, host);
+    assertIsolated(response);
+
+    const manifest = await response.json();
+    assert.equal(manifest.name, expected.name);
+    assert.equal(typeof manifest.short_name, "string");
+    assert.ok(manifest.short_name.length > 0);
+    assert.equal(typeof manifest.description, "string");
+    assert.ok(manifest.description.length > 10);
+    assert.equal(manifest.start_url, "/");
+    assert.equal(manifest.scope, "/");
+    assert.equal(manifest.display, "standalone");
+    assert.equal(manifest.theme_color, "#3f35e8");
+    assert.equal(manifest.background_color, "#f9f8f4");
+    assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+    assert.equal(manifest.icons[0].type, "image/svg+xml");
+    assert.ok(manifest.icons[0].src.startsWith("data:image/svg+xml,"));
+    assert.equal(manifest.icons[1].src, "/favicon.ico");
+
+    if (expected.expectedMimes) {
+      assert.ok(Array.isArray(manifest.file_handlers) && manifest.file_handlers.length === 1, host);
+      assert.equal(manifest.file_handlers[0].action, "/");
+      for (const mime of expected.expectedMimes) {
+        assert.ok(
+          Array.isArray(manifest.file_handlers[0].accept[mime]) &&
+            manifest.file_handlers[0].accept[mime].length > 0,
+          `${host} manifest must accept ${mime}`,
+        );
+      }
+    } else {
+      assert.equal(manifest.file_handlers, undefined, `${host} omits file_handlers`);
+    }
+
+    // HEAD /manifest.webmanifest returns headers without body.
+    const head = await handle(new Request(`https://${host}/manifest.webmanifest`, { method: "HEAD" }));
+    assert.equal(head.status, 200, `HEAD ${host}/manifest.webmanifest`);
+    assert.equal(head.headers.get("content-type"), "application/manifest+json; charset=utf-8");
+    assert.equal(await head.text(), "");
+    assertIsolated(head);
+  }
+
+  assert.equal(seen.length, 0, "synthesized /manifest.webmanifest must not query ASSETS");
+
+  // buildAppManifest returns fresh copies without leaking frozen internals.
+  const m1 = buildAppManifest(SUBDOMAIN_APPS["redact.webai.show"]);
+  const m2 = buildAppManifest(SUBDOMAIN_APPS["redact.webai.show"]);
+  m1.file_handlers[0].accept["image/png"].push(".mutated");
+  assert.deepEqual(m2.file_handlers[0].accept["image/png"], [".png"]);
+
+  // Apex /manifest.webmanifest fails closed with isolated 404.
+  const apexManifest = await handle(new Request(`${CANONICAL_ORIGIN}/manifest.webmanifest`));
+  assert.equal(apexManifest.status, 404);
+  assertIsolated(apexManifest);
+});
+
+test("subdomain app-local JS resolves to mount while shared root assets pass through untouched", async () => {
+  const { handle, seen } = makeSubdomainFixtureHandler();
+
+  // App-local files on rag.webai.show and lens.webai.show resolve inside ${app.mount}/...
+  for (
+    const [url, expectedAssetPath] of [
+      ["https://rag.webai.show/workbench.js", "/showcases/rag-workbench/workbench.js"],
+      ["https://rag.webai.show/workbench-core.mjs", "/showcases/rag-workbench/workbench-core.mjs"],
+      ["https://lens.webai.show/worker.js", "/showcases/ai-lens/worker.js"],
+      ["https://cutout.webai.show/studio.js", "/showcases/cutout-studio/studio.js"],
+      ["https://voice.webai.show/deck-core.mjs", "/showcases/voice-deck/deck-core.mjs"],
+    ]
+  ) {
+    seen.length = 0;
+    const response = await handle(new Request(url));
+    assert.equal(response.status, 200, url);
+    assert.equal(seen.length, 1, url);
+    assert.equal(new URL(seen[0].url).pathname, expectedAssetPath, url);
+    assert.equal(
+      response.headers.get("link"),
+      `<${CANONICAL_ORIGIN}${expectedAssetPath}>; rel="canonical"`,
+      url,
+    );
+    assert.equal(response.headers.get("set-cookie"), null, url);
+    assertIsolated(response);
+  }
+
+  // Shared root assets pass straight through with exact original Request object.
+  for (
+    const sharedPath of [
+      "/lib/model-loader.js",
+      "/public/styles.css",
+      "/models/minilm-embeddings/worker.js",
+      "/media/sample.bin",
+      "/sw.js",
+      "/showcases/voice-deck/deck-core.mjs",
+    ]
+  ) {
+    seen.length = 0;
+    const req = new Request(`https://rag.webai.show${sharedPath}`);
+    const response = await handle(req);
+    assert.equal(response.status, 200, sharedPath);
+    assert.equal(seen.length, 1, sharedPath);
+    assert.equal(seen[0], req, `${sharedPath} must pass through directly without rewriting`);
+    assert.equal(new URL(seen[0].url).pathname, sharedPath, sharedPath);
+    assert.equal(
+      response.headers.get("link"),
+      `<${CANONICAL_ORIGIN}${sharedPath}>; rel="canonical"`,
+      sharedPath,
+    );
+    assert.equal(
+      response.headers.get("permissions-policy"),
+      SUBDOMAIN_APPS["rag.webai.show"].permissionsPolicy,
+    );
+    assertIsolated(response);
+  }
+});
+
+test("unknown subdomains and blocked subdomain paths fail closed with isolated 404 and zero open redirects", async () => {
+  const { handle, seen } = makeSubdomainFixtureHandler();
+
+  for (
+    const url of [
+      "https://evil.webai.show/",
+      "https://evil.webai.show/manifest.webmanifest",
+      "https://evil.webai.show/workbench.js",
+      "https://evil.webai.show/web-ai-showcase/models/demo/",
+      "https://evil.webai.show/web-ai-showcase//attacker.example/",
+      "https://www.webai.show/",
+      "https://sub.lens.webai.show/",
+      "https://toString.webai.show/",
+      "https://constructor.webai.show/",
+    ]
+  ) {
+    const response = await handle(new Request(url));
+    assert.equal(response.status, 404, url);
+    assert.equal(response.headers.get("location"), null, url);
+    assert.equal(response.headers.get("link"), null, url);
+    assertIsolated(response);
+  }
+
+  // Blocked internal / traversal / dotfile probes on an allowlisted subdomain.
+  for (
+    const path of [
+      "/.git/config",
+      "/worker.mjs",
+      "/wrangler.jsonc",
+      "/CLAUDE.md",
+      "/AGENTS.md",
+      "/package.json",
+      "/scripts/inventory.mjs",
+      "/models/.DS_Store",
+      "/%2e%2e/worker.mjs",
+      "/%2eenv",
+      "//evil.com/steal",
+      "/\\evil.com",
+    ]
+  ) {
+    const response = await handle(new Request(`https://rag.webai.show${path}`));
+    assert.equal(response.status, 404, path);
+    assert.equal(response.headers.get("location"), null, path);
+    assert.equal(response.headers.get("link"), null, path);
+    assertIsolated(response);
+  }
+
+  assert.equal(seen.length, 0, "unknown subdomains and blocked paths must never touch ASSETS");
+
+  // Direct unit checks on resolveSubdomainAssetPath traversal guards.
+  const rag = SUBDOMAIN_APPS["rag.webai.show"];
+  assert.equal(resolveSubdomainAssetPath("//evil.com/a", rag), null);
+  assert.equal(resolveSubdomainAssetPath("/%2e%2e/worker.mjs", rag), null);
+  assert.equal(resolveSubdomainAssetPath("/foo/%2fbar", rag), null);
+  assert.equal(resolveSubdomainAssetPath("/foo\\bar", rag), null);
+
+  // HEAD / on allowlisted subdomain returns headers cleanly with empty body.
+  const headRoot = await handle(new Request("https://voice.webai.show/", { method: "HEAD" }));
+  assert.equal(headRoot.status, 200);
+  assert.equal(await headRoot.text(), "");
+  assert.equal(
+    headRoot.headers.get("link"),
+    '<https://webai.show/showcases/voice-deck/>; rel="canonical"',
+  );
+  assert.equal(
+    headRoot.headers.get("permissions-policy"),
+    "camera=(), microphone=(self), geolocation=()",
+  );
+  assertIsolated(headRoot);
+
+  // POST on allowlisted subdomain returns isolated 405.
+  const postRes = await handle(new Request("https://lens.webai.show/", { method: "POST" }));
+  assert.equal(postRes.status, 405);
+  assert.equal(postRes.headers.get("allow"), "GET, HEAD");
+  assertIsolated(postRes);
+
+  // Off-origin asset redirect on subdomain is refused with isolated 502.
+  const evilRedirect = createHandler(() =>
+    Promise.resolve(
+      new Response(null, { status: 302, headers: { location: "https://evil.example/phish" } }),
+    )
+  );
+  const refused = await evilRedirect(new Request("https://lens.webai.show/lens.js"));
+  assert.equal(refused.status, 502);
+  assert.equal(refused.headers.get("location"), null);
+  assert.equal(
+    refused.headers.get("permissions-policy"),
+    "camera=(self), microphone=(), geolocation=()",
+  );
+  assertIsolated(refused);
 });

@@ -1,5 +1,158 @@
 export const SITE_PREFIX = "/web-ai-showcase";
 export const CANONICAL_ORIGIN = "https://webai.show";
+const CANONICAL_HOST = new URL(CANONICAL_ORIGIN).hostname;
+
+const IMAGE_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "image/png": Object.freeze([".png"]),
+      "image/jpeg": Object.freeze([".jpg", ".jpeg"]),
+      "image/webp": Object.freeze([".webp"]),
+    }),
+  }),
+]);
+
+const AUDIO_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "audio/wav": Object.freeze([".wav"]),
+      "audio/mpeg": Object.freeze([".mp3"]),
+      "audio/ogg": Object.freeze([".ogg"]),
+      "audio/webm": Object.freeze([".webm"]),
+    }),
+  }),
+]);
+
+const DOCUMENT_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "text/plain": Object.freeze([".txt"]),
+      "text/markdown": Object.freeze([".md", ".markdown"]),
+      "application/json": Object.freeze([".json"]),
+    }),
+  }),
+]);
+
+// Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
+// dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
+// Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
+// ONLY on voice.webai.show; geolocation=() denied everywhere.
+export const SUBDOMAIN_APPS = Object.freeze({
+  "lens.webai.show": Object.freeze({
+    host: "lens.webai.show",
+    slug: "ai-lens",
+    mount: "/showcases/ai-lens",
+    name: "AI Vision Lens",
+    shortName: "AI Lens",
+    description:
+      "Drag a local AI lens across monocular depth heatmaps, COCO object radar, and document table structure.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "◎",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+  }),
+  "redact.webai.show": Object.freeze({
+    host: "redact.webai.show",
+    slug: "privacy-redactor",
+    mount: "/showcases/privacy-redactor",
+    name: "Privacy Screenshot Redactor",
+    shortName: "Redactor",
+    description:
+      "Automatically detect and black out PII on screenshots and documents 100% locally before sharing.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🛡️",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
+  "voice.webai.show": Object.freeze({
+    host: "voice.webai.show",
+    slug: "voice-deck",
+    mount: "/showcases/voice-deck",
+    name: "Voice Memo Cassette Deck",
+    shortName: "Voice Deck",
+    description:
+      "Offline Silero VAD, Moonshine ASR, and Kokoro TTS voice cassette deck running in isolated Web Workers.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "📼",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
+  "docs.webai.show": Object.freeze({
+    host: "docs.webai.show",
+    slug: "doc-scanner",
+    mount: "/showcases/doc-scanner",
+    name: "Document & Table Scanner",
+    shortName: "Doc Scanner",
+    description:
+      "Scan documents and tables into linked interactive grids, Markdown, CSV, and JSON 100% locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "⊞",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
+  "rag.webai.show": Object.freeze({
+    host: "rag.webai.show",
+    slug: "rag-workbench",
+    mount: "/showcases/rag-workbench",
+    name: "Hybrid Search & Rerank Workbench",
+    shortName: "RAG Workbench",
+    description:
+      "Explore BM25, MiniLM dense embeddings, Reciprocal Rank Fusion, and MS MARCO cross-encoder reranking locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "✦",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: DOCUMENT_FILE_HANDLERS,
+  }),
+  "cutout.webai.show": Object.freeze({
+    host: "cutout.webai.show",
+    slug: "cutout-studio",
+    mount: "/showcases/cutout-studio",
+    name: "3D Parallax Cutout Studio",
+    shortName: "Cutout Studio",
+    description:
+      "Create 3D parallax posters, depth-guided bokeh, and die-cut PNG cutouts locally with ORMBG and Depth Anything v2.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "❖",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
+});
+
+const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
+  "scripts",
+  "test",
+  "test-browser",
+  "inventory",
+  "node_modules",
+  "worker.mjs",
+  "wrangler.jsonc",
+  "package.json",
+  "package-lock.json",
+  "deno.json",
+  "deno.lock",
+  "claude.md",
+  "agents.md",
+]);
+
+const NAVIGATION_LINK_RELS = new Set([
+  "canonical",
+  "alternate",
+  "prev",
+  "next",
+  "up",
+  "home",
+  "help",
+  "author",
+  "license",
+]);
 
 export const PUBLIC_ROOT_FILES = new Set([
   "download-routes.json",
@@ -178,13 +331,609 @@ export function htmlWithCanonical(source, canonical) {
   return withoutOld.replace(/<head(\s[^>]*)?>/i, (head) => `${head}\n    ${metadata}`);
 }
 
-export function createHandler(fetchAsset) {
+function normalizeHostname(hostname) {
+  return String(hostname || "").trim().toLowerCase().replace(/\.$/, "");
+}
+
+export function resolveSubdomainApp(hostname) {
+  const host = normalizeHostname(hostname);
+  if (!host || !Object.prototype.hasOwnProperty.call(SUBDOMAIN_APPS, host)) {
+    return null;
+  }
+  return SUBDOMAIN_APPS[host];
+}
+
+export function isUnknownSubdomainHost(hostname) {
+  const host = normalizeHostname(hostname);
+  return host.endsWith(`.${CANONICAL_HOST}`) && !resolveSubdomainApp(host);
+}
+
+function buildSvgIconDataUri(glyph) {
+  const safeGlyph = String(glyph || "◎")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">` +
+    `<rect width="128" height="128" rx="28" fill="#3f35e8"/>` +
+    `<text x="64" y="84" text-anchor="middle" font-size="64" fill="#f9f8f4">${safeGlyph}</text>` +
+    `</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+export function buildAppManifest(app) {
+  const manifest = {
+    id: "/",
+    name: app.name,
+    short_name: app.shortName,
+    description: app.description,
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    theme_color: app.themeColor,
+    background_color: app.backgroundColor,
+    icons: [
+      {
+        src: buildSvgIconDataUri(app.iconGlyph),
+        sizes: "any",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
+      {
+        src: "/favicon.ico",
+        sizes: "48x48",
+        type: "image/x-icon",
+      },
+    ],
+  };
+  if (Array.isArray(app.fileHandlers) && app.fileHandlers.length > 0) {
+    manifest.file_handlers = app.fileHandlers.map((handler) => ({
+      action: handler.action,
+      accept: Object.fromEntries(
+        Object.entries(handler.accept).map(([mime, exts]) => [mime, [...exts]]),
+      ),
+    }));
+  }
+  return manifest;
+}
+
+export function resolveSubdomainAssetPath(pathname, app) {
+  if (!pathname || !pathname.startsWith("/")) return null;
+  if (pathname.startsWith("//") || pathname.includes("\\")) return null;
+
+  if (pathname === "/" || pathname === "/index.html") {
+    return { pathname: `${app.mount}/index.html`, isEntryHtml: true, isSharedAsset: false };
+  }
+
+  const trailingSlash = pathname.endsWith("/");
+  const relative = pathname.replace(/^\/+|\/+$/g, "");
+  if (!relative) {
+    return { pathname: `${app.mount}/index.html`, isEntryHtml: true, isSharedAsset: false };
+  }
+
+  const segments = relative.split("/");
+  for (const segment of segments) {
+    if (!segment || segment.startsWith(".")) return null;
+    let decoded;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (
+      !decoded ||
+      decoded.startsWith(".") ||
+      decoded.includes("/") ||
+      decoded.includes("\\") ||
+      decoded.includes("\0")
+    ) {
+      return null;
+    }
+  }
+
+  const first = segments[0];
+  // Shared root files (/sw.js, /favicon.ico, /models.json, …) and shared public directories
+  // (/lib/*, /public/*, /models/*, /media/*, /showcases/*, …) pass straight through to ASSETS.
+  if ((segments.length === 1 && PUBLIC_ROOT_FILES.has(first)) || PUBLIC_DIRECTORIES.has(first)) {
+    return { pathname, isEntryHtml: false, isSharedAsset: true };
+  }
+
+  if (BLOCKED_SUBDOMAIN_SEGMENTS.has(first.toLowerCase())) {
+    return null;
+  }
+
+  const suffix = trailingSlash ? "/" : "";
+  return {
+    pathname: `${app.mount}/${segments.join("/")}${suffix}`,
+    isEntryHtml: false,
+    isSharedAsset: false,
+  };
+}
+
+function isNavigationLinkRel(relAttr) {
+  if (!relAttr) return false;
+  return relAttr
+    .toLowerCase()
+    .split(/\s+/)
+    .some((token) => NAVIGATION_LINK_RELS.has(token));
+}
+
+export function rewriteSubdomainUrl(tagName, _attrName, rawValue, app, relAttr = "") {
+  if (typeof rawValue !== "string") return rawValue;
+  const trimmed = rawValue.trim();
+  if (!trimmed || trimmed.startsWith("#")) return rawValue;
+  if (trimmed.startsWith("//") || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return rawValue;
+  }
+
+  let resolved;
+  try {
+    resolved = new URL(trimmed, `${CANONICAL_ORIGIN}${app.mount}/`);
+  } catch {
+    return rawValue;
+  }
+  if (resolved.origin !== CANONICAL_ORIGIN) return rawValue;
+
+  const tag = String(tagName || "").toLowerCase();
+  const mountPrefix = `${app.mount}/`;
+  const insideMount = resolved.pathname === app.mount || resolved.pathname.startsWith(mountPrefix);
+
+  // Navigation links (<a href> and document-relation <link rel="canonical|alternate|...">)
+  // pointing outside this app rewrite to absolute https://webai.show/... URLs so backlinks
+  // cleanly return to the main catalogue instead of looping inside the standalone subdomain.
+  const isNavigation = tag === "a" || (tag === "link" && isNavigationLinkRel(relAttr));
+  if (isNavigation) {
+    if (insideMount) {
+      if (trimmed.startsWith("/")) return rawValue;
+      const localPath = resolved.pathname.slice(app.mount.length) || "/";
+      return `${localPath}${resolved.search}${resolved.hash}`;
+    }
+    return resolved.href;
+  }
+
+  // Subresources (<link rel="stylesheet|preload|icon">, <script src>, <img src>, <source src>,
+  // [data-src]) stay same-origin root-relative because webai.show sends CORP: same-origin and
+  // subdomains enforce COEP: require-corp (+ CORS for ES modules). Parent-traversing paths
+  // (../../public/styles.css, ../thumbs/...) normalize to /public/styles.css, /showcases/thumbs/...
+  // (served from ASSETS at $0 CPU), while app-local ./foo or bare foo.js normalize to /foo.js.
+  if (insideMount) {
+    if (trimmed.startsWith("/")) return rawValue;
+    const localPath = resolved.pathname.slice(app.mount.length) || "/";
+    return `${localPath}${resolved.search}${resolved.hash}`;
+  }
+  return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+}
+
+function findHtmlTagEnd(html, start) {
+  let quote = "";
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function parseHtmlAttributes(attrText) {
+  const attrs = [];
+  let i = 0;
+  const len = attrText.length;
+  while (i < len) {
+    while (i < len && /\s/.test(attrText[i])) i++;
+    if (i >= len) break;
+    const nameStart = i;
+    while (i < len && !/[\s=/>]/.test(attrText[i])) i++;
+    if (i === nameStart) {
+      i++;
+      continue;
+    }
+    const rawName = attrText.slice(nameStart, i);
+    const name = rawName.toLowerCase();
+    let j = i;
+    while (j < len && /\s/.test(attrText[j])) j++;
+    if (j >= len || attrText[j] !== "=") {
+      attrs.push({
+        name,
+        rawName,
+        hasValue: false,
+        quote: "",
+        value: "",
+        valueStart: i,
+        valueEnd: i,
+      });
+      i = j;
+      continue;
+    }
+    j++;
+    while (j < len && /\s/.test(attrText[j])) j++;
+    let quote = "";
+    let valueStart = j;
+    let valueEnd = j;
+    if (j < len && (attrText[j] === '"' || attrText[j] === "'")) {
+      quote = attrText[j];
+      valueStart = j + 1;
+      j++;
+      while (j < len && attrText[j] !== quote) j++;
+      valueEnd = j;
+      if (j < len) j++;
+    } else {
+      valueStart = j;
+      while (j < len && !/[\s>]/.test(attrText[j])) j++;
+      valueEnd = j;
+    }
+    attrs.push({
+      name,
+      rawName,
+      hasValue: true,
+      quote,
+      value: attrText.slice(valueStart, valueEnd),
+      valueStart,
+      valueEnd,
+    });
+    i = j;
+  }
+  return attrs;
+}
+
+function decodeHtmlAttr(value) {
+  return value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+function encodeHtmlAttr(value, quote) {
+  const escaped = value.replaceAll("&", "&amp;");
+  if (quote === "'") return escaped.replaceAll("'", "&#39;");
+  return escaped.replaceAll('"', "&quot;");
+}
+
+function findRawTextCloseEnd(html, start, tagName) {
+  const closePattern = new RegExp(`</${tagName}\\s*>`, "gi");
+  closePattern.lastIndex = start;
+  const match = closePattern.exec(html);
+  return match ? match.index + match[0].length : html.length;
+}
+
+// Pure-JS quote-aware HTML rewriter fallback (used in Node unit tests where Cloudflare's
+// native HTMLRewriter is unavailable). Mirrors createSubdomainHtmlRewriter() semantics without
+// corrupting inline <script>/<style> bodies or quoted ">" inside data:image/svg+xml icons.
+export function rewriteSubdomainHtml(html, app) {
+  let out = "";
+  let i = 0;
+  let manifestInjected = false;
+  const len = html.length;
+
+  while (i < len) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      out += html.slice(i);
+      break;
+    }
+    if (lt > i) {
+      out += html.slice(i, lt);
+      i = lt;
+    }
+
+    if (html.startsWith("<!--", i)) {
+      const endComment = html.indexOf("-->", i + 4);
+      const next = endComment === -1 ? len : endComment + 3;
+      out += html.slice(i, next);
+      i = next;
+      continue;
+    }
+
+    if (html.startsWith("<!", i) || html.startsWith("<?", i)) {
+      const gt = html.indexOf(">", i + 2);
+      const next = gt === -1 ? len : gt + 1;
+      out += html.slice(i, next);
+      i = next;
+      continue;
+    }
+
+    const gt = findHtmlTagEnd(html, i + 1);
+    if (gt === -1) {
+      out += html.slice(i);
+      break;
+    }
+
+    const rawTag = html.slice(i, gt + 1);
+
+    if (rawTag.startsWith("</")) {
+      const closeNameMatch = /^<\/([a-zA-Z][a-zA-Z0-9-]*)/.exec(rawTag);
+      if (closeNameMatch && closeNameMatch[1].toLowerCase() === "head" && !manifestInjected) {
+        out += '\n    <link rel="manifest" href="/manifest.webmanifest" />\n  ';
+        manifestInjected = true;
+      }
+      out += rawTag;
+      i = gt + 1;
+      continue;
+    }
+
+    const openMatch = /^<([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*?)(\/?)>$/.exec(rawTag);
+    if (!openMatch) {
+      out += rawTag;
+      i = gt + 1;
+      continue;
+    }
+
+    const rawTagName = openMatch[1];
+    const tagName = rawTagName.toLowerCase();
+    const attrText = openMatch[2];
+    const selfClose = openMatch[3];
+    const needsInspection =
+      tagName === "html" ||
+      tagName === "a" ||
+      tagName === "link" ||
+      tagName === "script" ||
+      tagName === "img" ||
+      tagName === "source" ||
+      /\bdata-src\s*=/i.test(attrText);
+
+    let emittedTag = rawTag;
+    if (needsInspection) {
+      const attrs = parseHtmlAttributes(attrText);
+      const relEntry = tagName === "link" ? attrs.find((a) => a.name === "rel") : null;
+      const relValue = relEntry && relEntry.hasValue ? decodeHtmlAttr(relEntry.value) : "";
+
+      if (tagName === "link" && /\bmanifest\b/i.test(relValue)) {
+        emittedTag = "";
+      } else {
+        const edits = [];
+        for (const attr of attrs) {
+          if (!attr.hasValue) continue;
+          const shouldRewrite =
+            (tagName === "a" && attr.name === "href") ||
+            (tagName === "link" && attr.name === "href") ||
+            ((tagName === "script" || tagName === "img" || tagName === "source") &&
+              attr.name === "src") ||
+            attr.name === "data-src";
+          if (shouldRewrite) {
+            const decoded = decodeHtmlAttr(attr.value);
+            const next = rewriteSubdomainUrl(tagName, attr.name, decoded, app, relValue);
+            if (next !== decoded) {
+              edits.push({
+                start: attr.valueStart,
+                end: attr.valueEnd,
+                replacement: attr.quote
+                  ? encodeHtmlAttr(next, attr.quote)
+                  : `"${encodeHtmlAttr(next, '"')}"`,
+              });
+            }
+          } else if (tagName === "html" && attr.name === "data-host-mode") {
+            if (attr.value !== "standalone") {
+              edits.push({
+                start: attr.valueStart,
+                end: attr.valueEnd,
+                replacement: attr.quote ? "standalone" : '"standalone"',
+              });
+            }
+          }
+        }
+
+        let nextAttrText = attrText;
+        if (edits.length > 0) {
+          edits.sort((a, b) => b.start - a.start);
+          for (const edit of edits) {
+            nextAttrText =
+              nextAttrText.slice(0, edit.start) +
+              edit.replacement +
+              nextAttrText.slice(edit.end);
+          }
+        }
+        if (tagName === "html" && !attrs.some((a) => a.name === "data-host-mode")) {
+          nextAttrText = `${nextAttrText} data-host-mode="standalone"`;
+        }
+        if (nextAttrText !== attrText) {
+          emittedTag = `<${rawTagName}${nextAttrText}${selfClose}>`;
+        }
+      }
+    }
+
+    out += emittedTag;
+    i = gt + 1;
+
+    if ((tagName === "script" || tagName === "style") && !selfClose) {
+      const rawEnd = findRawTextCloseEnd(html, i, tagName);
+      out += html.slice(i, rawEnd);
+      i = rawEnd;
+    }
+  }
+
+  return out;
+}
+
+function createSubdomainHtmlRewriter(app, RewriterCtor) {
+  const rewriteAttr = (tag, attr) => ({
+    element(el) {
+      const value = el.getAttribute(attr);
+      if (value == null) return;
+      const next = rewriteSubdomainUrl(tag, attr, value, app);
+      if (next !== value) el.setAttribute(attr, next);
+    },
+  });
+
+  return new RewriterCtor()
+    .on("html", {
+      element(el) {
+        el.setAttribute("data-host-mode", "standalone");
+      },
+    })
+    .on("head", {
+      element(el) {
+        el.append('\n    <link rel="manifest" href="/manifest.webmanifest" />\n  ', {
+          html: true,
+        });
+      },
+    })
+    .on("a[href]", rewriteAttr("a", "href"))
+    .on("link", {
+      element(el) {
+        const rel = el.getAttribute("rel") || "";
+        if (/\bmanifest\b/i.test(rel)) {
+          el.remove();
+          return;
+        }
+        const value = el.getAttribute("href");
+        if (value == null) return;
+        const next = rewriteSubdomainUrl("link", "href", value, app, rel);
+        if (next !== value) el.setAttribute("href", next);
+      },
+    })
+    .on("script[src]", rewriteAttr("script", "src"))
+    .on("img[src]", rewriteAttr("img", "src"))
+    .on("source[src]", rewriteAttr("source", "src"))
+    .on("[data-src]", {
+      element(el) {
+        const value = el.getAttribute("data-src");
+        if (value == null) return;
+        const next = rewriteSubdomainUrl(el.tagName || "div", "data-src", value, app);
+        if (next !== value) el.setAttribute("data-src", next);
+      },
+    });
+}
+
+function withSubdomainHeaders(response, app) {
+  const res = isolated(response);
+  const headers = new Headers(res.headers);
+  headers.set("Permissions-Policy", app.permissionsPolicy);
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
+async function handleSubdomainRequest(request, url, app, fetchAsset, RewriterCtor) {
+  if (url.pathname === "/manifest.webmanifest") {
+    const manifestJson = JSON.stringify(buildAppManifest(app), null, 2);
+    const headers = new Headers({
+      "Content-Type": "application/manifest+json; charset=utf-8",
+      "Permissions-Policy": app.permissionsPolicy,
+      "Cache-Control": CACHE_CONTROL,
+    });
+    for (const [name, value] of Object.entries(ISOLATION_HEADERS)) headers.set(name, value);
+    return new Response(request.method === "HEAD" ? null : `${manifestJson}\n`, {
+      status: 200,
+      headers,
+    });
+  }
+
+  const resolved = resolveSubdomainAssetPath(url.pathname, app);
+  if (!resolved || typeof fetchAsset !== "function") {
+    return withSubdomainHeaders(new Response("Not found", { status: 404 }), app);
+  }
+
+  let assetRequest = request;
+  if (!resolved.isSharedAsset) {
+    const assetUrl = new URL(resolved.pathname, url.origin);
+    assetUrl.search = url.search;
+    assetRequest = new Request(assetUrl.href, {
+      method: request.method,
+      headers: request.headers,
+    });
+  }
+
+  let response;
+  try {
+    response = await fetchAsset(assetRequest);
+  } catch {
+    return withSubdomainHeaders(new Response("Asset service unavailable", { status: 502 }), app);
+  }
+
+  if (ASSET_REDIRECT_STATUSES.has(response.status)) {
+    const location = response.headers.get("location");
+    if (location) {
+      let next;
+      try {
+        next = new URL(location, url);
+      } catch {
+        return withSubdomainHeaders(new Response("Asset redirect refused", { status: 502 }), app);
+      }
+      if (next.origin !== url.origin) {
+        return withSubdomainHeaders(new Response("Asset redirect refused", { status: 502 }), app);
+      }
+    }
+    return withSubdomainHeaders(response, app);
+  }
+
+  const headers = new Headers(response.headers);
+  headers.delete("set-cookie");
+  for (const [name, value] of Object.entries(ISOLATION_HEADERS)) headers.set(name, value);
+  headers.set("Permissions-Policy", app.permissionsPolicy);
+  headers.set("Cache-Control", CACHE_CONTROL);
+
+  if (response.status >= 200 && response.status < 300) {
+    const canonicalPath = resolved.isEntryHtml ? `${app.mount}/` : resolved.pathname;
+    const canonical = canonicalTarget(canonicalPath);
+    if (canonical) headers.set("Link", `<${canonical.href}>; rel="canonical"`);
+  }
+
+  if (resolved.isEntryHtml && response.status >= 200 && response.status < 300) {
+    const contentType = headers.get("content-type") || "";
+    const isHtml = !contentType || /text\/html/i.test(contentType);
+    if (isHtml) {
+      headers.delete("content-length");
+      headers.delete("etag");
+      if (request.method === "HEAD" || !response.body) {
+        return new Response(null, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+      }
+      if (typeof RewriterCtor === "function") {
+        const base = new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+        return createSubdomainHtmlRewriter(app, RewriterCtor).transform(base);
+      }
+      const html = await response.text();
+      return new Response(rewriteSubdomainHtml(html, app), {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
+    }
+  }
+
+  if (request.method === "HEAD" || !response.body) {
+    return new Response(null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export function createHandler(
+  fetchAsset,
+  { HTMLRewriter: RewriterCtor = globalThis.HTMLRewriter } = {},
+) {
   return async (request) => {
     const url = new URL(request.url);
     if (request.method !== "GET" && request.method !== "HEAD") {
       return isolated(
         new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }),
       );
+    }
+
+    if (isUnknownSubdomainHost(url.hostname)) {
+      return isolated(new Response("Not found", { status: 404 }));
     }
 
     const legacyPath = stripLegacyPrefix(url.pathname);
@@ -198,6 +947,11 @@ export function createHandler(fetchAsset) {
       const target = canonicalRedirectTarget(url.pathname, url.search);
       if (!target) return isolated(new Response("Not found", { status: 404 }));
       return isolated(Response.redirect(target.href, 308));
+    }
+
+    const subdomainApp = resolveSubdomainApp(url.hostname);
+    if (subdomainApp) {
+      return handleSubdomainRequest(request, url, subdomainApp, fetchAsset, RewriterCtor);
     }
 
     if (!publicPath(url.pathname) || typeof fetchAsset !== "function") {
