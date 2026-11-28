@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-27T22:38:08.920Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T00:45:43.272Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **337** · scanned: **337** · unique HF repos health-checked: **359**
-  (334 cited · 319 weight-serving · 41 config/tokenizer-only)
+- Built routes: **338** · scanned: **338** · unique HF repos health-checked: **361**
+  (335 cited · 320 weight-serving · 41 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 8 route(s), `4.2.0` on 6 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **8**
+- Local version overrides: `4.3.0` on 12 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Checkpoint/pin findings: **9**
 
 ### Recorded vocabulary equivalences (34 routes)
 
@@ -31,6 +31,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 
 - gatedInformational: 6
 - dtypeFileAbsent: 2
+- unauthorized: 1
 
 ## Findings
 
@@ -42,6 +43,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `meta-llama/Llama-3.2-3B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `onnx-community/Supertonic-TTS-2-ONNX` — {"dtypeFileAbsent":{"slug":"supertonic-tts-2","dtype":"fp32","onnxFiles":["onnx/latent_denoiser.onnx","onnx/text_encoder.onnx","onnx/voice_decoder.onnx"]}}
 - `onnx-community/granite-docling-258M-ONNX` — {"dtypeFileAbsent":{"slug":"granite-docling-258m","dtype":"fp32","onnxFiles":["onnx/decoder_model_merged.onnx","onnx/decoder_model_merged_fp16.onnx","onnx/decoder_model_merged_q4.onnx","onnx/decoder_model_merged_q4f16.onnx","onnx/decoder_model_merged_quantized.onnx","onnx/embed_tokens.onnx","onnx/embed_tokens_fp16.onnx","onnx/embed_tokens_int8.onnx","onnx/embed_tokens_q4.onnx","onnx/embed_tokens_q4f16.onnx","onnx/embed_tokens_quantized.onnx","onnx/embed_tokens_uint8.onnx","onnx/vision_encoder.onnx","onnx/vision_encoder_bnb4.onnx"]}}
+- `roboflow/rf-detr` — {"unauthorized":"HTTP 401 — private or non-HF identifier"}
 
 ## Catalogue dtype vs worker dtype (9)
 
@@ -398,3 +400,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `parakeet-ctc-0-6b` (transformers.js, int8): `onnx-community/parakeet-ctc-0.6b-ONNX`
 - `lfm2-5-vl-450m` (transformers.js, q4): `onnx-community/LFM2.5-VL-450M-ONNX` · config-only: `onnx-community/LFM2.5-VL-450M-ONNX`
 - `kitten-tts-nano-0-8` (raw-ort, int8): `KittenML/kitten-tts-nano-0.8-int8`
+- `rf-detr-nano` (transformers.js, q8): `onnx-community/rfdetr_nano-ONNX`
