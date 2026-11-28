@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T20:42:40.587Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T20:48:56.895Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **342** · scanned: **342** · unique HF repos health-checked: **370**
-  (339 cited · 324 weight-serving · 43 config/tokenizer-only)
+- Built routes: **343** · scanned: **343** · unique HF repos health-checked: **372**
+  (340 cited · 325 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 13 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **10**
+- Local version overrides: `4.3.0` on 14 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Checkpoint/pin findings: **11**
 
 ### Recorded vocabulary equivalences (34 routes)
 
@@ -29,13 +29,14 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 
 ## Findings by kind
 
-- gatedInformational: 6
+- gatedInformational: 7
 - dtypeFileAbsent: 2
 - taskDrift: 1
 - unauthorized: 1
 
 ## Findings
 
+- `facebook/dinov3-vits16-pretrain-lvd1689m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/embeddinggemma-300m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/functiongemma-270m-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/gemma-2-2b-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
@@ -407,3 +408,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `rf-detr-nano` (transformers.js, q8): `onnx-community/rfdetr_nano-ONNX`
 - `ettin-decoder-150m` (transformers.js, q4): `onnx-community/ettin-decoder-150m-ONNX` · config-only: `onnx-community/ettin-decoder-150m-ONNX`, `onnx-community/ettin-encoder-32m-ONNX`
 - `ormbg-background-removal` (transformers.js, q8): `onnx-community/ormbg-ONNX`
+- `dinov3-vits16` (transformers.js, q8): `Xenova/dinov2-small`, `onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX`
