@@ -10,6 +10,7 @@
 
 import {
   chunkText,
+  computeCorpusSignature,
   CORPORA,
   cosineSimilarity,
   DEFAULT_CHUNK_OPTS,
@@ -32,7 +33,50 @@ import {
 const EMBED_WORKER_URL = new URL("../../models/minilm-embeddings/worker.js", import.meta.url);
 const RERANK_WORKER_URL = new URL("../../models/ms-marco-reranker/worker.js", import.meta.url);
 const SVG_NS = "http://www.w3.org/2000/svg";
-const MAX_PARALLEL_RERANK_CHUNKS = 32;
+export const RERANK_BATCH_SIZE = 32;
+
+/**
+ * Score EVERY chunk honestly through the FIFO cross-encoder client in bounded batches
+ * (e.g. 32 pairs/batch -> at most 2 sequential calls for a 48-chunk custom corpus).
+ * Never stamps synthetic fallback logits; fails closed if a batch omits any chunk.
+ */
+export async function rerankAllChunksInBatches(
+  client,
+  query,
+  chunks,
+  { batchSize = RERANK_BATCH_SIZE } = {},
+) {
+  const list = Array.isArray(chunks) ? chunks : [];
+  if (list.length === 0) {
+    return { byIndex: [], ms: 0, scoredCount: 0, batches: 0 };
+  }
+  const safeBatch = Math.max(1, Math.round(Number(batchSize) || RERANK_BATCH_SIZE));
+  const byIndex = new Array(list.length);
+  let totalMs = 0;
+  let batches = 0;
+
+  for (let offset = 0; offset < list.length; offset += safeBatch) {
+    const slice = list.slice(offset, offset + safeBatch);
+    const passages = slice.map((c) => `${c.title}: ${c.text}`);
+    const res = await client.rerank(query, passages);
+    totalMs += Number.isFinite(res?.ms) ? res.ms : 0;
+    batches++;
+    for (const item of res?.results || []) {
+      const globalIdx = offset + item.idx;
+      if (globalIdx >= offset && globalIdx < offset + slice.length) {
+        byIndex[globalIdx] = { idx: globalIdx, logit: item.logit, prob: item.prob };
+      }
+    }
+  }
+
+  for (let i = 0; i < list.length; i++) {
+    if (!byIndex[i] || !Number.isFinite(byIndex[i].logit)) {
+      throw new Error(`MS MARCO MiniLM returned incomplete scores (missing chunk index ${i}).`);
+    }
+  }
+
+  return { byIndex, ms: totalMs, scoredCount: list.length, batches };
+}
 
 function createDisposedError(message) {
   const err = new Error(message);
@@ -524,6 +568,35 @@ function drawStar(ctx, cx, cy, outerR, innerR, points = 5) {
   ctx.closePath();
 }
 
+function drawWrappedCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 3) {
+  const words = String(text ?? "").split(/\s+/).filter(Boolean);
+  if (words.length === 0) return y;
+  const lines = [];
+  let current = words[0];
+  for (let i = 1; i < words.length; i++) {
+    const candidate = `${current} ${words[i]}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[i];
+      if (lines.length === maxLines - 1) {
+        // Pack remaining words onto the final line (bounded by maxWidth in fillText)
+        const tail = [current, ...words.slice(i + 1)].join(" ");
+        current = tail;
+        break;
+      }
+    }
+  }
+  lines.push(current);
+  let curY = y;
+  for (const line of lines.slice(0, maxLines)) {
+    ctx.fillText(line, x, curY, maxWidth);
+    curY += lineHeight;
+  }
+  return curY;
+}
+
 function appendHighlightedText(container, text, matchedTerms) {
   container.replaceChildren();
   const terms = (matchedTerms || []).filter((t) => t && t.length >= 2);
@@ -712,10 +785,6 @@ export function initRagWorkbench({ createModelLoader }) {
     }
   }
 
-  function computeCorpusSignature(id, chunks) {
-    return `${id}::${chunks.length}::${chunks.map((c) => `${c.id}:${c.text.length}:${c.text.slice(0, 24)}`).join("|")}`;
-  }
-
   function setStatus(text, cls = "") {
     stageStatus.textContent = text;
     stageStatus.className = cls ? `status ${cls}` : "status";
@@ -830,8 +899,9 @@ export function initRagWorkbench({ createModelLoader }) {
       return;
     }
 
-    const padX = 46;
-    const padY = 44;
+    const compact = cssW < 380;
+    const padX = compact ? 24 : 46;
+    const padY = compact ? 46 : 44;
     const layout = projectConstellationLayout(lastPca, cssW, cssH, { padX, padY });
     lastLayout = layout;
     const { plotRect, nodes, queryNode } = layout;
@@ -854,20 +924,38 @@ export function initRagWorkbench({ createModelLoader }) {
       ctx.stroke();
     }
 
-    // Axis labels with real explained variance %
+    // Axis labels with real explained variance % (adaptive for narrow 360px/390px viewports)
     const [pc1, pc2] = lastPca.explained;
-    ctx.font = `600 11px ${theme.fontMono}`;
+    ctx.font = `600 ${compact ? 10 : 11}px ${theme.fontMono}`;
     ctx.fillStyle = theme.muted;
+
+    const bottomLbl = compact
+      ? `PC1 (${(pc1 * 100).toFixed(0)}%) →`
+      : `PC1 (${(pc1 * 100).toFixed(1)}% var) →`;
     ctx.textAlign = "right";
     ctx.textBaseline = "bottom";
-    ctx.fillText(`PC1 (${(pc1 * 100).toFixed(1)}% var) →`, plotRect.x + plotRect.w, cssH - 12);
+    ctx.fillText(bottomLbl, plotRect.x + plotRect.w, cssH - 10, plotRect.w);
 
-    ctx.textAlign = "left";
+    const leftLbl = compact
+      ? `↑ PC2 (${(pc2 * 100).toFixed(0)}%)`
+      : `↑ PC2 (${(pc2 * 100).toFixed(1)}% var)`;
+    const rightLbl = compact
+      ? `2D PCA · ${((pc1 + pc2) * 100).toFixed(0)}% var`
+      : `384-d → 2D PCA (${((pc1 + pc2) * 100).toFixed(1)}% total)`;
+    const leftW = ctx.measureText(leftLbl).width;
+    const rightW = ctx.measureText(rightLbl).width;
+
     ctx.textBaseline = "top";
-    ctx.fillText(`↑ PC2 (${(pc2 * 100).toFixed(1)}% var)`, plotRect.x, 12);
-
-    ctx.textAlign = "right";
-    ctx.fillText(`384-d → 2D PCA (${((pc1 + pc2) * 100).toFixed(1)}% total)`, plotRect.x + plotRect.w, 12);
+    if (leftW + rightW + 12 <= plotRect.w) {
+      ctx.textAlign = "left";
+      ctx.fillText(leftLbl, plotRect.x, 12);
+      ctx.textAlign = "right";
+      ctx.fillText(rightLbl, plotRect.x + plotRect.w, 12);
+    } else {
+      ctx.textAlign = "left";
+      ctx.fillText(leftLbl, plotRect.x, 8, plotRect.w);
+      ctx.fillText(rightLbl, plotRect.x, 22, plotRect.w);
+    }
     ctx.restore();
 
     // 2. Soft cluster halos around multi-node semantic neighborhoods
@@ -909,6 +997,7 @@ export function initRagWorkbench({ createModelLoader }) {
     if (activeIdx != null) topKBeams.add(activeIdx);
 
     // 3. Glowing cosine-similarity beams from the live Query Star to top-K / active chunks
+    const beamBadgeRects = [];
     if (queryNode) {
       for (const idx of topKBeams) {
         const node = nodes[idx];
@@ -960,12 +1049,16 @@ export function initRagWorkbench({ createModelLoader }) {
           ctx.textBaseline = "middle";
           ctx.fillText(label, mx, my + 0.5);
           ctx.restore();
+          beamBadgeRects.push({ x: mx - tw / 2 - 2, y: my - 11, w: tw + 4, h: 22 });
         }
       }
     }
 
     // 4. Chunk nodes
-    const placedLabelRects = nodes.map((n) => ({ x: n.cx - 14, y: n.cy - 14, w: 28, h: 28 }));
+    const placedLabelRects = [
+      ...beamBadgeRects,
+      ...nodes.map((n) => ({ x: n.cx - 14, y: n.cy - 14, w: 28, h: 28 })),
+    ];
     if (queryNode) {
       placedLabelRects.push({ x: queryNode.cx - 20, y: queryNode.cy - 20, w: 40, h: 40 });
     }
@@ -1026,41 +1119,69 @@ export function initRagWorkbench({ createModelLoader }) {
         ctx.fillText(String(finalRank), node.cx, node.cy + 0.5);
       }
 
-      // Compact chunk ID tag near top-3 or active node with simple collision avoidance
+      // Compact chunk ID tag near top-3 or active node with strict collision & clearance selection
       if (isTop3 || isActive) {
         const deltaStr =
           row.deltaBm25ToRerank != null && row.deltaBm25ToRerank !== 0
             ? ` (${formatDeltaLabel(row.deltaBm25ToRerank)})`
             : "";
         const tag = `${row.id}${deltaStr}`;
-        ctx.font = `600 10px ${theme.fontMono}`;
+        ctx.font = `600 ${compact ? 9.5 : 10}px ${theme.fontMono}`;
         const tw = ctx.measureText(tag).width;
         const th = 14;
         const candidates = [
           { x: node.cx + radius + 7, y: node.cy, align: "left" },
           { x: node.cx - radius - 7, y: node.cy, align: "right" },
+          { x: node.cx, y: node.cy - radius - 12, align: "center" },
+          { x: node.cx, y: node.cy + radius + 12, align: "center" },
           { x: node.cx + radius + 7, y: node.cy - 16, align: "left" },
           { x: node.cx + radius + 7, y: node.cy + 16, align: "left" },
-          { x: node.cx, y: node.cy + radius + 13, align: "center" },
+          { x: node.cx - radius - 7, y: node.cy - 16, align: "right" },
+          { x: node.cx - radius - 7, y: node.cy + 16, align: "right" },
         ];
-        let chosen = candidates[0];
+
+        const topBound = compact ? 38 : 30;
+        const botBound = cssH - 26;
+        let chosen = null;
+        let bestFallback = null;
+        let bestPenalty = Infinity;
+
         for (const cand of candidates) {
           const lx = cand.align === "right" ? cand.x - tw : cand.align === "center" ? cand.x - tw / 2 : cand.x;
           const ly = cand.y - th / 2;
-          if (lx < 8 || lx + tw > cssW - 8 || ly < 28 || ly + th > cssH - 26) continue;
-          const overlaps = placedLabelRects.some(
-            (r) => !(lx + tw + 4 < r.x || lx > r.x + r.w + 4 || ly + th + 2 < r.y || ly > r.y + r.h + 2),
-          );
-          if (!overlaps) {
-            chosen = cand;
-            placedLabelRects.push({ x: lx, y: ly, w: tw, h: th });
+          if (lx < 8 || lx + tw > cssW - 8 || ly < topBound || ly + th > botBound) continue;
+
+          let overlapArea = 0;
+          for (const r of placedLabelRects) {
+            const ox = Math.max(0, Math.min(lx + tw + 3, r.x + r.w + 3) - Math.max(lx, r.x));
+            const oy = Math.max(0, Math.min(ly + th + 2, r.y + r.h + 2) - Math.max(ly, r.y));
+            overlapArea += ox * oy;
+          }
+          if (overlapArea === 0) {
+            chosen = { cand, rect: { x: lx, y: ly, w: tw, h: th } };
             break;
           }
+          // Penalize overlapping the Query Star heavily if we must fall back
+          const qOverlap = queryNode
+            ? Math.max(0, Math.min(lx + tw, queryNode.cx + 22) - Math.max(lx, queryNode.cx - 22)) *
+              Math.max(0, Math.min(ly + th, queryNode.cy + 22) - Math.max(ly, queryNode.cy - 22))
+            : 0;
+          const penalty = overlapArea + qOverlap * 10;
+          if (penalty < bestPenalty) {
+            bestPenalty = penalty;
+            bestFallback = { cand, rect: { x: lx, y: ly, w: tw, h: th } };
+          }
         }
-        ctx.fillStyle = isWinner ? theme.good : theme.color;
-        ctx.textAlign = chosen.align;
-        ctx.textBaseline = "middle";
-        ctx.fillText(tag, chosen.x, chosen.y);
+
+        // On compact screens, suppress colliding non-active labels rather than painting over the star/nodes
+        const finalChoice = chosen || (isActive || !compact ? bestFallback : null);
+        if (finalChoice) {
+          placedLabelRects.push(finalChoice.rect);
+          ctx.fillStyle = isWinner ? theme.good : theme.color;
+          ctx.textAlign = finalChoice.cand.align;
+          ctx.textBaseline = "middle";
+          ctx.fillText(tag, finalChoice.cand.x, finalChoice.cand.y, cssW - 16);
+        }
       }
       ctx.restore();
     }
@@ -1103,10 +1224,11 @@ export function initRagWorkbench({ createModelLoader }) {
         { x: queryNode.cx - qW - 18, y: queryNode.cy - qH / 2 },
       ];
       let bestPill = pillOpts[0];
-      let bestClearance = -Infinity;
+      let bestScore = -Infinity;
+      const minPillY = compact ? 38 : 30;
       for (const opt of pillOpts) {
         const px = Math.max(8, Math.min(cssW - qW - 8, opt.x));
-        const py = Math.max(28, Math.min(cssH - qH - 26, opt.y));
+        const py = Math.max(minPillY, Math.min(cssH - qH - 26, opt.y));
         const pcx = px + qW / 2;
         const pcy = py + qH / 2;
         let minD = Infinity;
@@ -1114,8 +1236,15 @@ export function initRagWorkbench({ createModelLoader }) {
           const d = Math.hypot(n.cx - pcx, n.cy - pcy);
           if (d < minD) minD = d;
         }
-        if (minD > bestClearance) {
-          bestClearance = minD;
+        let labelOverlap = 0;
+        for (const r of placedLabelRects) {
+          const ox = Math.max(0, Math.min(px + qW + 2, r.x + r.w + 2) - Math.max(px, r.x));
+          const oy = Math.max(0, Math.min(py + qH + 2, r.y + r.h + 2) - Math.max(py, r.y));
+          labelOverlap += ox * oy;
+        }
+        const score = minD - labelOverlap * 0.5;
+        if (score > bestScore) {
+          bestScore = score;
           bestPill = { x: px, y: py };
         }
       }
@@ -1166,10 +1295,10 @@ export function initRagWorkbench({ createModelLoader }) {
       ctx.textBaseline = "top";
       ctx.fillStyle = theme.color;
       ctx.font = `600 11.5px ${theme.fontBody}`;
-      ctx.fillText(line1, boxX + 10, boxY + 7);
+      ctx.fillText(line1, boxX + 10, boxY + 7, Math.max(40, boxW - 20));
       ctx.fillStyle = theme.muted;
       ctx.font = `500 10.5px ${theme.fontMono}`;
-      ctx.fillText(line2, boxX + 10, boxY + 23);
+      ctx.fillText(line2, boxX + 10, boxY + 23, Math.max(40, boxW - 20));
       ctx.restore();
     }
   }
@@ -1177,57 +1306,75 @@ export function initRagWorkbench({ createModelLoader }) {
   function drawPreEmbeddingPreview(ctx, cssW, cssH, rows, clusterColors, theme) {
     // Honest pre-Stage-1 schematic: shows instant BM25 scores along a horizontal ruler
     // while explicitly stating 384-d PCA requires Stage 1 (all-MiniLM-L6-v2).
-    const padX = 28;
+    const compact = cssW < 380;
+    const padX = compact ? 22 : 28;
+    const innerW = Math.max(80, cssW - padX * 2);
     ctx.save();
     ctx.strokeStyle = colorWithAlpha(theme.border, 0.9);
     ctx.setLineDash([5, 5]);
-    ctx.strokeRect(16, 16, cssW - 32, cssH - 32);
+    ctx.strokeRect(12, 12, cssW - 24, cssH - 24);
     ctx.setLineDash([]);
 
     ctx.fillStyle = theme.color;
-    ctx.font = `600 13.5px ${theme.fontBody}`;
+    ctx.font = `600 ${compact ? 12.5 : 13.5}px ${theme.fontBody}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText("2D Semantic Constellation — Awaiting Stage 1 Bi-Encoder", padX, 30);
+    const titleEndY = drawWrappedCanvasText(
+      ctx,
+      "2D Semantic Constellation — Awaiting Stage 1 Bi-Encoder",
+      padX,
+      24,
+      innerW,
+      compact ? 16 : 18,
+      2,
+    );
 
     ctx.fillStyle = theme.muted;
-    ctx.font = `500 11px ${theme.fontMono}`;
-    ctx.fillText(
+    ctx.font = `500 ${compact ? 10 : 11}px ${theme.fontMono}`;
+    const subEndY = drawWrappedCanvasText(
+      ctx,
       "Initialise all-MiniLM-L6-v2 (~23 MB) above to project real 384-d embeddings via PCA.",
       padX,
-      52,
+      titleEndY + 4,
+      innerW,
+      compact ? 14 : 15,
+      3,
     );
 
     // Draw honest live BM25 lexical score distribution preview
     const sorted = [...rows].sort((a, b) => a.bm25Rank - b.bm25Rank).slice(0, 8);
     const maxScore = Math.max(0.01, ...sorted.map((r) => r.bm25Score));
-    const startY = 86;
-    const rowH = Math.min(34, (cssH - startY - 28) / Math.max(1, sorted.length));
-    const barMaxW = Math.max(60, cssW - padX * 2 - 170);
+    const startY = Math.max(84, subEndY + 10);
+    const rowH = Math.min(32, Math.max(20, (cssH - startY - 22) / Math.max(1, sorted.length)));
+    const labelColW = compact ? 70 : 86;
+    const scoreColW = compact ? 42 : 50;
+    const barMaxW = Math.max(44, innerW - labelColW - scoreColW);
 
     sorted.forEach((row, idx) => {
       const y = startY + idx * rowH;
+      if (y + rowH > cssH - 14) return;
       const col = clusterColors.get(row.cluster) || theme.accent;
       ctx.fillStyle = theme.muted;
-      ctx.font = `600 10.5px ${theme.fontMono}`;
+      ctx.font = `600 ${compact ? 10 : 10.5}px ${theme.fontMono}`;
       ctx.textBaseline = "middle";
-      ctx.fillText(`#${row.bm25Rank} ${row.id}`, padX, y + rowH / 2);
+      ctx.textAlign = "left";
+      ctx.fillText(`#${row.bm25Rank} ${row.id}`, padX, y + rowH / 2, labelColW - 6);
 
-      const barX = padX + 86;
+      const barX = padX + labelColW;
       const barW = Math.max(4, (row.bm25Score / maxScore) * barMaxW);
       ctx.fillStyle = theme.bgSecondary;
       ctx.beginPath();
-      ctx.roundRect(barX, y + rowH / 2 - 6, barMaxW, 12, 6);
+      ctx.roundRect(barX, y + rowH / 2 - 5, barMaxW, 10, 5);
       ctx.fill();
 
       ctx.fillStyle = row.bm25Score > 0 ? colorWithAlpha(col, 0.78) : theme.borderStrong;
       ctx.beginPath();
-      ctx.roundRect(barX, y + rowH / 2 - 6, barW, 12, 6);
+      ctx.roundRect(barX, y + rowH / 2 - 5, barW, 10, 5);
       ctx.fill();
 
       ctx.fillStyle = theme.color;
       ctx.textAlign = "right";
-      ctx.fillText(row.bm25Score.toFixed(2), cssW - padX, y + rowH / 2);
+      ctx.fillText(row.bm25Score.toFixed(2), cssW - padX, y + rowH / 2, scoreColW - 4);
       ctx.textAlign = "left";
     });
     ctx.restore();
@@ -1838,7 +1985,7 @@ export function initRagWorkbench({ createModelLoader }) {
       fusionMode,
       alpha: fusionAlpha,
       rrfK: fusionRrfK,
-      includeRerankInHybrid,
+      includeRerankInHybrid: Boolean(includeRerankInHybrid && fused.stagesAvailable.rerank),
       timingsMs: { ...lastTimings },
       embedCacheHit: lastEmbedCacheHit,
       pca: lastPca,
@@ -2025,9 +2172,12 @@ export function initRagWorkbench({ createModelLoader }) {
     corpusSignature = computeCorpusSignature(currentCorpusId, currentChunks);
 
     const avgLen = Math.round(chunks.reduce((s, c) => s + c.charLength, 0) / chunks.length);
-    customMeta.textContent =
-      `Chunked "${title}" into ${chunks.length} passage${chunks.length === 1 ? "" : "s"} (avg ${avgLen} chars · overlap ${overlapChars} chars)` +
-      (truncatedCount > 0 ? ` — capped at 48 chunks (${truncatedCount} omitted)` : "");
+    const isJsonImport = Boolean(preParsed && preParsed.format === "json");
+    customMeta.textContent = isJsonImport
+      ? `Imported "${title}" (${chunks.length} JSON passage${chunks.length === 1 ? "" : "s"} · avg ${avgLen} chars)` +
+        (truncatedCount > 0 ? ` — capped at 48 chunks (${truncatedCount} omitted)` : "")
+      : `Chunked "${title}" into ${chunks.length} passage${chunks.length === 1 ? "" : "s"} (avg ${avgLen} chars · overlap ${overlapChars} chars)` +
+        (truncatedCount > 0 ? ` — capped at 48 chunks (${truncatedCount} omitted)` : "");
 
     if (!queryInput.value.trim() || CORPORA.some((c) => c.defaultQuery === queryInput.value.trim())) {
       queryInput.value = "why combine BM25 lexical search with a cross-encoder?";
@@ -2057,6 +2207,10 @@ export function initRagWorkbench({ createModelLoader }) {
       setStatus("Enter a search query first.", "err");
       return;
     }
+    runSeq++;
+    embedBusy = false;
+    rerankBusy = false;
+    stopPulseAnimation();
     const t0 = performance.now();
     lastBm25 = scoreBm25(query, currentChunks);
     const ms = Math.max(0.1, Number((performance.now() - t0).toFixed(1)));
@@ -2103,6 +2257,10 @@ export function initRagWorkbench({ createModelLoader }) {
     const bm25Ms = Math.max(0.1, Number((performance.now() - tBm0).toFixed(1)));
 
     if (!wantEmbed && !wantRerank) {
+      runSeq++;
+      embedBusy = false;
+      rerankBusy = false;
+      stopPulseAnimation();
       lastBm25 = bm25Res;
       evaluatedQuery = query;
       evaluatedAt = new Date().toISOString();
@@ -2166,27 +2324,10 @@ export function initRagWorkbench({ createModelLoader }) {
       };
     };
 
-    // Build Stage 2 cross-encoder rerank task
+    // Build Stage 2 cross-encoder rerank task (scores ALL chunks in FIFO batches of 32 — zero synthetic logits)
     const runStage2 = async () => {
       if (!wantRerank) return null;
-      const passages = activeChunks.slice(0, MAX_PARALLEL_RERANK_CHUNKS).map((c) => `${c.title}: ${c.text}`);
-      const res = await rerankClient.rerank(query, passages);
-      // Map results back to original chunk index 0..N-1
-      const byIndex = activeChunks.map((_, idx) => ({
-        idx,
-        logit: -15,
-        prob: 0,
-      }));
-      for (const item of res.results) {
-        if (item.idx >= 0 && item.idx < byIndex.length) {
-          byIndex[item.idx] = { idx: item.idx, logit: item.logit, prob: item.prob };
-        }
-      }
-      return {
-        byIndex,
-        ms: res.ms,
-        scoredCount: passages.length,
-      };
+      return rerankAllChunksInBatches(rerankClient, query, activeChunks);
     };
 
     const [embedSettled, rerankSettled] = await Promise.allSettled([runStage1(), runStage2()]);

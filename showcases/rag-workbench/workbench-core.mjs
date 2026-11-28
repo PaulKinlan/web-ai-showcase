@@ -29,6 +29,130 @@ const STOP_WORDS = new Set([
 
 export const CORPORA = Object.freeze([
   {
+    id: "policy-clauses",
+    shortLabel: "Legal & Policy",
+    title: "Product & Legal Policy Clauses",
+    domain: "Compliance & Terms",
+    description:
+      "Data deletion SLAs, open-source model licensing, breach disclosure windows, and billing disputes.",
+    defaultQuery: "can we keep customer telemetry after they delete their workspace?",
+    queries: [
+      {
+        label: "Precision clause",
+        query: "can we keep customer telemetry after they delete their workspace?",
+        note: "Decoys repeat 'customer', 'telemetry', 'keep', and 'workspace'; the binding retention clause mandates 30-day purge.",
+      },
+      {
+        label: "OSS licensing",
+        query: "which open-source model weights allow commercial SaaS redistribution?",
+        note: "Separates Apache-2.0/MIT permissive weights from CC-BY-NC non-commercial clauses.",
+      },
+      {
+        label: "Breach SLA",
+        query: "how quickly must we notify affected accounts after a confirmed secret leak?",
+        note: "Pinpoints the binding 72-hour incident notification clause.",
+      },
+    ],
+    chunks: [
+      {
+        id: "LP-01",
+        title: "Section 4.2 — Post-Termination Data Erasure",
+        section: "Data Retention",
+        cluster: "Data Retention",
+        text:
+          "Retaining tenant telemetry after account closure is prohibited: upon workspace deletion, all operational diagnostic events, usage analytics, and user records are cryptographically purged from active stores and backups within 30 calendar days, excluding statutory tax invoices.",
+      },
+      {
+        id: "LP-02",
+        title: "Section 2.7 — Live Workspace Dashboard Widgets",
+        section: "Product Features",
+        cluster: "Security",
+        text:
+          "Active workspace admins can keep live telemetry chart widgets pinned to shared team boards during an active subscription, or click delete on individual UI panels to declutter their layout.",
+      },
+      {
+        id: "LP-03",
+        title: "Section 8.1 — Permissive Commercial Model Licenses",
+        section: "Third-Party AI Weights",
+        cluster: "Licensing",
+        text:
+          "Model checkpoints published under Apache-2.0 or MIT licenses (such as all-MiniLM-L6-v2 and ms-marco-MiniLM-L-6-v2) permit unrestricted commercial SaaS deployment, bundling, and derivative fine-tuning provided upstream copyright and NOTICE files are retained.",
+      },
+      {
+        id: "LP-04",
+        title: "Section 8.4 — Non-Commercial Research Restrictions",
+        section: "Third-Party AI Weights",
+        cluster: "Licensing",
+        text:
+          "Weights carrying CC-BY-NC-4.0 or research-only academic licenses are strictly prohibited in paid production tiers and customer-facing bundles unless a separate commercial redistribution addendum has been signed with the copyright holder.",
+      },
+      {
+        id: "LP-05",
+        title: "Section 6.3 — Security Incident & Credential Breach Notice",
+        section: "Security Commitments",
+        cluster: "Security",
+        text:
+          "Within 72 hours of confirming unauthorized disclosure of customer API tokens, signing keys, or private tenant data, Security Engineering must revoke exposed credentials and issue a written incident advisory to all impacted workspace administrators.",
+      },
+      {
+        id: "LP-06",
+        title: "Section 4.5 — Statutory Accounting Record Retention",
+        section: "Data Retention",
+        cluster: "Data Retention",
+        text:
+          "Regardless of account cancellation, signed VAT receipts, payment settlement ledgers, and credit memos must be archived in append-only cold storage for seven years to satisfy regional financial audit statutes.",
+      },
+      {
+        id: "LP-07",
+        title: "Section 5.1 — Subscription Proration & Refund Window",
+        section: "Billing Terms",
+        cluster: "Billing",
+        text:
+          "Annual enterprise plans downgraded mid-term receive prorated service credits applied to the next renewal cycle. Full refunds to the original payment method are honored only within 14 days of initial purchase or following documented SLA breaches.",
+      },
+      {
+        id: "LP-08",
+        title: "Section 5.4 — Disputed Invoice Hold Procedure",
+        section: "Billing Terms",
+        cluster: "Billing",
+        text:
+          "Customers contesting metered overage line items in good faith within 30 days of invoice issuance will not experience service suspension on the disputed portion while billing operations audits raw usage logs.",
+      },
+      {
+        id: "LP-09",
+        title: "Section 6.1 — Encryption in Transit and at Rest",
+        section: "Security Commitments",
+        cluster: "Security",
+        text:
+          "All customer payloads transmitted to cloud endpoints are protected with TLS 1.3 and persisted with AES-256-GCM using tenant-isolated KMS keys rotated every 90 days; local browser-only tools never transmit inputs off-device.",
+      },
+      {
+        id: "LP-10",
+        title: "Section 4.8 — Anonymized Aggregate Capacity Counters",
+        section: "Data Retention",
+        cluster: "Data Retention",
+        text:
+          "Irreversibly aggregated cluster-level CPU and memory counters containing zero tenant identifiers, IP addresses, or payload fragments are exempt from erasure requests and retained solely for hardware capacity forecasting.",
+      },
+      {
+        id: "LP-11",
+        title: "Section 7.2 — Subprocessor Advance Notification",
+        section: "Compliance",
+        cluster: "Licensing",
+        text:
+          "We publish a current registry of infrastructure subprocessors and provide enterprise customers at least 30 days advance notice before onboarding any new vendor that processes personal data.",
+      },
+      {
+        id: "LP-12",
+        title: "Section 5.8 — Automatic Overage Soft Caps",
+        section: "Billing Terms",
+        cluster: "Billing",
+        text:
+          "Workspaces approaching 80% and 100% of their monthly API quota receive automated alerts, and optional hard spending limits can throttle non-critical background sync jobs rather than incurring surprise overage charges.",
+      },
+    ],
+  },
+  {
     id: "web-perf",
     shortLabel: "Web Performance",
     title: "Web Performance & Browser Internals",
@@ -164,7 +288,7 @@ export const CORPORA = Object.freeze([
       {
         label: "Negation trap",
         query: "browser models that do NOT require WebGPU",
-        note: "BM25 & bi-encoders get lured by passages repeating 'require WebGPU'; cross-encoder understands the negation.",
+        note: "Tests a classic negation trap: both BM25 and compact 6-layer MiniLM models can still favor 'require WebGPU' passages, illustrating why inspecting live logits matters.",
       },
       {
         label: "Zero re-download",
@@ -400,134 +524,15 @@ export const CORPORA = Object.freeze([
       },
     ],
   },
-  {
-    id: "policy-clauses",
-    shortLabel: "Legal & Policy",
-    title: "Product & Legal Policy Clauses",
-    domain: "Compliance & Terms",
-    description:
-      "Data deletion SLAs, open-source model licensing, breach disclosure windows, and billing disputes.",
-    defaultQuery: "can we keep customer telemetry after they delete their workspace?",
-    queries: [
-      {
-        label: "Precision clause",
-        query: "can we keep customer telemetry after they delete their workspace?",
-        note: "Decoys repeat 'customer', 'telemetry', 'keep', and 'workspace'; the binding retention clause mandates 30-day purge.",
-      },
-      {
-        label: "OSS licensing",
-        query: "which open-source model weights allow commercial SaaS redistribution?",
-        note: "Separates Apache-2.0/MIT permissive weights from CC-BY-NC non-commercial clauses.",
-      },
-      {
-        label: "Breach SLA",
-        query: "how quickly must we notify affected accounts after a confirmed secret leak?",
-        note: "Pinpoints the binding 72-hour incident notification clause.",
-      },
-    ],
-    chunks: [
-      {
-        id: "LP-01",
-        title: "Section 4.2 — Post-Termination Data Erasure",
-        section: "Data Retention",
-        cluster: "Data Retention",
-        text:
-          "Retaining tenant telemetry after account closure is prohibited: upon workspace deletion, all operational diagnostic events, usage analytics, and user records are cryptographically purged from active stores and backups within 30 calendar days, excluding statutory tax invoices.",
-      },
-      {
-        id: "LP-02",
-        title: "Section 2.7 — Live Workspace Dashboard Widgets",
-        section: "Product Features",
-        cluster: "Security",
-        text:
-          "Active workspace admins can keep live telemetry chart widgets pinned to shared team boards during an active subscription, or click delete on individual UI panels to declutter their layout.",
-      },
-      {
-        id: "LP-03",
-        title: "Section 8.1 — Permissive Commercial Model Licenses",
-        section: "Third-Party AI Weights",
-        cluster: "Licensing",
-        text:
-          "Model checkpoints published under Apache-2.0 or MIT licenses (such as all-MiniLM-L6-v2 and ms-marco-MiniLM-L-6-v2) permit unrestricted commercial SaaS deployment, bundling, and derivative fine-tuning provided upstream copyright and NOTICE files are retained.",
-      },
-      {
-        id: "LP-04",
-        title: "Section 8.4 — Non-Commercial Research Restrictions",
-        section: "Third-Party AI Weights",
-        cluster: "Licensing",
-        text:
-          "Weights carrying CC-BY-NC-4.0 or research-only academic licenses are strictly prohibited in paid production tiers and customer-facing bundles unless a separate commercial redistribution addendum has been signed with the copyright holder.",
-      },
-      {
-        id: "LP-05",
-        title: "Section 6.3 — Security Incident & Credential Breach Notice",
-        section: "Security Commitments",
-        cluster: "Security",
-        text:
-          "Within 72 hours of confirming unauthorized disclosure of customer API tokens, signing keys, or private tenant data, Security Engineering must revoke exposed credentials and issue a written incident advisory to all impacted workspace administrators.",
-      },
-      {
-        id: "LP-06",
-        title: "Section 4.5 — Statutory Accounting Record Retention",
-        section: "Data Retention",
-        cluster: "Data Retention",
-        text:
-          "Regardless of account cancellation, signed VAT receipts, payment settlement ledgers, and credit memos must be archived in append-only cold storage for seven years to satisfy regional financial audit statutes.",
-      },
-      {
-        id: "LP-07",
-        title: "Section 5.1 — Subscription Proration & Refund Window",
-        section: "Billing Terms",
-        cluster: "Billing",
-        text:
-          "Annual enterprise plans downgraded mid-term receive prorated service credits applied to the next renewal cycle. Full refunds to the original payment method are honored only within 14 days of initial purchase or following documented SLA breaches.",
-      },
-      {
-        id: "LP-08",
-        title: "Section 5.4 — Disputed Invoice Hold Procedure",
-        section: "Billing Terms",
-        cluster: "Billing",
-        text:
-          "Customers contesting metered overage line items in good faith within 30 days of invoice issuance will not experience service suspension on the disputed portion while billing operations audits raw usage logs.",
-      },
-      {
-        id: "LP-09",
-        title: "Section 6.1 — Encryption in Transit and at Rest",
-        section: "Security Commitments",
-        cluster: "Security",
-        text:
-          "All customer payloads transmitted to cloud endpoints are protected with TLS 1.3 and persisted with AES-256-GCM using tenant-isolated KMS keys rotated every 90 days; local browser-only tools never transmit inputs off-device.",
-      },
-      {
-        id: "LP-10",
-        title: "Section 4.8 — Anonymized Aggregate Capacity Counters",
-        section: "Data Retention",
-        cluster: "Data Retention",
-        text:
-          "Irreversibly aggregated cluster-level CPU and memory counters containing zero tenant identifiers, IP addresses, or payload fragments are exempt from erasure requests and retained solely for hardware capacity forecasting.",
-      },
-      {
-        id: "LP-11",
-        title: "Section 7.2 — Subprocessor Advance Notification",
-        section: "Compliance",
-        cluster: "Licensing",
-        text:
-          "We publish a current registry of infrastructure subprocessors and provide enterprise customers at least 30 days advance notice before onboarding any new vendor that processes personal data.",
-      },
-      {
-        id: "LP-12",
-        title: "Section 5.8 — Automatic Overage Soft Caps",
-        section: "Billing Terms",
-        cluster: "Billing",
-        text:
-          "Workspaces approaching 80% and 100% of their monthly API quota receive automated alerts, and optional hard spending limits can throttle non-critical background sync jobs rather than incurring surprise overage charges.",
-      },
-    ],
-  },
 ]);
 
 export function getCorpusById(id) {
   return CORPORA.find((c) => c.id === id) || CORPORA[0];
+}
+
+export function computeCorpusSignature(id, chunks) {
+  const list = Array.isArray(chunks) ? chunks : [];
+  return `${id ?? ""}\0${list.length}\0${list.map((c) => `${c.id ?? ""}\0${c.title ?? ""}\0${c.text ?? ""}`).join("\x1f")}`;
 }
 
 // ── Deterministic Text Chunker & Uploaded Corpus Parser ─────────────────────────────────────────
@@ -815,15 +820,17 @@ export function scoreBm25(query, chunks, { k1 = DEFAULT_BM25.k1, b = DEFAULT_BM2
   }
 
   let qTokens = tokenize(query, { removeStopWords: true });
+  let usedStopWordFallback = false;
   if (qTokens.length === 0) {
     // Fallback to keeping stop-words if the entire query consisted of short/stop words
     qTokens = tokenize(query, { removeStopWords: false });
+    usedStopWordFallback = true;
   }
   const uniqueQ = [...new Set(qTokens)];
 
   const docTokenLists = list.map((c) => {
     const combined = `${c.title || ""} ${c.text || ""}`;
-    return tokenize(combined, { removeStopWords: true });
+    return tokenize(combined, { removeStopWords: !usedStopWordFallback });
   });
   const docLens = docTokenLists.map((t) => t.length);
   const avgDocLen = docLens.reduce((a, x) => a + x, 0) / N || 1;
@@ -1470,8 +1477,9 @@ export function formatBenchmarkMarkdown(snapshot) {
   lines.push(
     `- **Models:** \`${EMBED_MODEL_ID}\` (Stage 1 Bi-Encoder) + \`${RERANK_MODEL_ID}\` (Stage 2 Cross-Encoder)`,
   );
+  const rerankBlended = Boolean(snapshot.includeRerankInHybrid && snapshot.stagesAvailable?.rerank);
   lines.push(
-    `- **Fusion Settings:** ${snapshot.fusionMode === "rrf" ? `RRF (k=${snapshot.rrfK}, α=${snapshot.alpha.toFixed(2)})` : `Linear α-Blend (α=${snapshot.alpha.toFixed(2)})`}${snapshot.includeRerankInHybrid ? " + Cross-Encoder" : ""}`,
+    `- **Fusion Settings:** ${snapshot.fusionMode === "rrf" ? `RRF (k=${snapshot.rrfK}, α=${snapshot.alpha.toFixed(2)})` : `Linear α-Blend (α=${snapshot.alpha.toFixed(2)})`}${rerankBlended ? " + Cross-Encoder" : ""}`,
   );
   const t = snapshot.timingsMs || {};
   const timingBits = [
@@ -1596,7 +1604,7 @@ export function formatBenchmarkJson(snapshot) {
       mode: snapshot.fusionMode,
       alpha: snapshot.alpha,
       rrfK: snapshot.rrfK,
-      includeRerankInHybrid: Boolean(snapshot.includeRerankInHybrid),
+      includeRerankInHybrid: Boolean(snapshot.includeRerankInHybrid && snapshot.stagesAvailable?.rerank),
     },
     stagesAvailable: snapshot.stagesAvailable,
     timingsMs: snapshot.timingsMs || {},

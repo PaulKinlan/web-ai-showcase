@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   chunkText,
+  computeCorpusSignature,
   computeKendallTau,
   computeTopKOverlap,
   CORPORA,
@@ -33,6 +34,8 @@ import {
 import {
   EmbedStageClient,
   isDisposedError,
+  RERANK_BATCH_SIZE,
+  rerankAllChunksInBatches,
   RerankStageClient,
 } from "../showcases/rag-workbench/workbench.js";
 
@@ -89,8 +92,9 @@ function parseWebpDimensions(buf) {
   throw new Error(`Unsupported WebP chunk type: ${chunk}`);
 }
 
-test("all 4 curated corpora are well-structured with distinct clusters and adversarial queries", () => {
+test("all 4 curated corpora are well-structured with policy-clauses default and distinct clusters", () => {
   assert.equal(CORPORA.length, 4);
+  assert.equal(CORPORA[0].id, "policy-clauses", "default initial corpus must be policy-clauses to match thumbnail");
   const ids = new Set();
   for (const corpus of CORPORA) {
     assert.ok(!ids.has(corpus.id), `duplicate corpus id: ${corpus.id}`);
@@ -103,6 +107,29 @@ test("all 4 curated corpora are well-structured with distinct clusters and adver
     const chunkIds = new Set(corpus.chunks.map((c) => c.id));
     assert.equal(chunkIds.size, corpus.chunks.length, `${corpus.id} chunk IDs must be unique`);
   }
+
+  // Full corpus signature detects title-only edits and same-length edits past char 24
+  const baseChunk = {
+    id: "C1",
+    title: "Original Title",
+    text: "012345678901234567890123456789 alpha payload",
+  };
+  const editedTail = {
+    ...baseChunk,
+    text: "012345678901234567890123456789 omega payload",
+  };
+  const editedTitle = { ...baseChunk, title: "Modified Title" };
+  assert.equal(baseChunk.text.length, editedTail.text.length);
+  assert.notEqual(
+    computeCorpusSignature("custom", [baseChunk]),
+    computeCorpusSignature("custom", [editedTail]),
+    "same-length edits past char 24 must invalidate corpus embedding cache",
+  );
+  assert.notEqual(
+    computeCorpusSignature("custom", [baseChunk]),
+    computeCorpusSignature("custom", [editedTitle]),
+    "title-only edits must invalidate corpus embedding cache",
+  );
 });
 
 test("chunkText and parseUploadedCorpus handle Markdown sections, overlap, unbroken tokens, JSON, and 48-chunk cap", () => {
@@ -173,10 +200,20 @@ test("scoreBm25 ranks rare exact lexical hits higher, tracks matchedTerms, and b
   assert.ok(res.results[1].matchedTerms.includes("paint"));
   assert.equal(res.results[2].score, 0);
 
-  // Stopword-only query falls back to keeping tokens cleanly
-  assert.ok(tokenize("is it on", { removeStopWords: false }).length === 3);
-  const stopRes = scoreBm25("is it", chunks);
-  assert.equal(stopRes.results.length, 3);
+  // Stopword-only query (0 non-stop words) falls back to keeping stop-words on BOTH query and documents
+  assert.deepEqual(tokenize("to be or is it", { removeStopWords: true }), []);
+  assert.equal(tokenize("to be or is it", { removeStopWords: false }).length, 5);
+  const stopChunks = [
+    { id: "S1", title: "Soliloquy", text: "To be or is it that way." },
+    { id: "S2", title: "Unrelated", text: "Rust compiles cleanly." },
+  ];
+  const stopRes = scoreBm25("to be or is it", stopChunks);
+  assert.equal(stopRes.results.length, 2);
+  assert.equal(stopRes.orderedIndices[0], 0, "stopword-only query must match document containing those stop-words");
+  assert.ok(stopRes.results[0].score > 0, `expected positive BM25 score on stopword fallback, got ${stopRes.results[0].score}`);
+  assert.ok(stopRes.results[0].matchedTerms.includes("to"));
+  assert.ok(stopRes.results[0].matchedTerms.includes("be"));
+  assert.equal(stopRes.results[1].score, 0);
   assert.deepEqual(scoreBm25("test", []).results, []);
 });
 
@@ -358,6 +395,77 @@ test("benchmark exporters stamp evaluated query/corpus and neutralize CSV formul
   assert.equal(parsed.models.crossEncoder, RERANK_MODEL_ID);
   assert.equal(parsed.query, "=cmd|calc query");
   assert.equal(parsed.rankings.length, 2);
+
+  // When Stage 2 has NOT run, exporters must never claim + Cross-Encoder even if includeRerankInHybrid is true
+  const noRerankFused = fuseRankings({
+    chunks,
+    bm25Results: bm25.results,
+    denseScores: [0.8, 0.2],
+    rerankByIndex: null,
+    includeRerankInHybrid: true,
+  });
+  const noRerankSnap = { ...snapshot, ...noRerankFused, includeRerankInHybrid: true };
+  assert.doesNotMatch(formatBenchmarkMarkdown(noRerankSnap), /\+ Cross-Encoder/);
+  assert.equal(JSON.parse(formatBenchmarkJson(noRerankSnap)).fusion.includeRerankInHybrid, false);
+});
+
+test("rerankAllChunksInBatches scores all 48 chunks honestly across FIFO batches with zero synthetic logits", async () => {
+  assert.equal(RERANK_BATCH_SIZE, 32);
+  const workers = [];
+  const client = new RerankStageClient({
+    workerFactory: () => {
+      const w = createFakeWorker();
+      workers.push(w);
+      return w;
+    },
+  });
+
+  const loadP = client.load();
+  workers[0].emit("message", { data: { type: "ready", device: "wasm" } });
+  await loadP;
+
+  // Build a 48-chunk custom corpus (exceeds 32 -> requires 2 sequential batches: 32 + 16)
+  const chunks48 = Array.from({ length: 48 }, (_, i) => ({
+    id: `CH-${String(i + 1).padStart(2, "0")}`,
+    title: `Section ${i + 1}`,
+    text: `Passage body number ${i + 1}`,
+  }));
+
+  // Auto-respond asynchronously to each FIFO run message with deterministic distinct real logits
+  const origPost = workers[0].postMessage.bind(workers[0]);
+  const batchSizes = [];
+  workers[0].postMessage = (msg) => {
+    origPost(msg);
+    if (msg.type === "run") {
+      batchSizes.push(msg.passages.length);
+      queueMicrotask(() => {
+        const results = msg.passages.map((passage, idx) => {
+          const logit = Number(((batchSizes.length * 10 - idx * 0.25)).toFixed(3));
+          return { idx, passage, logit, prob: 1 / (1 + Math.exp(-logit)) };
+        });
+        workers[0].emit("message", {
+          data: { type: "result", id: msg.id, query: msg.query, results, ms: 42 },
+        });
+      });
+    }
+  };
+
+  const out = await rerankAllChunksInBatches(client, "test query", chunks48);
+  assert.deepEqual(batchSizes, [32, 16], "48 chunks must run as 2 sequential batches of 32 and 16");
+  assert.equal(out.batches, 2);
+  assert.equal(out.scoredCount, 48);
+  assert.equal(out.ms, 84);
+  assert.equal(out.byIndex.length, 48);
+  for (let i = 0; i < 48; i++) {
+    assert.equal(out.byIndex[i].idx, i);
+    assert.ok(Number.isFinite(out.byIndex[i].logit), `chunk ${i} must have a finite real logit`);
+    assert.notEqual(out.byIndex[i].logit, -15, `chunk ${i} must never receive a fabricated -15 fallback logit`);
+  }
+  // Verify tail chunks (32..47) received batch #2's real scores (~20 down to 16.25)
+  assert.equal(out.byIndex[32].logit, 20);
+  assert.equal(out.byIndex[47].logit, 16.25);
+
+  await client.dispose();
 });
 
 test("EmbedStageClient and RerankStageClient enforce strict FIFO serialization, coalesced load, error teardown, and DISPOSED lifecycle", async () => {
@@ -507,6 +615,7 @@ test("showcases/rag-workbench/ enforces design tokens, exact data-lines, reused 
   assert.match(js, /onDispose:/);
   assert.match(js, /pagehide/);
   assert.doesNotMatch(js, /\.innerHTML\s*=/, "workbench.js must never assign innerHTML");
+  assert.doesNotMatch(js, /logit:\s*-15\b/, "workbench.js must never fabricate synthetic -15 reranker logits");
 
   // Verify exact complete-function/class data-lines boundaries on every show-code disclosure
   const fileLineMap = {
