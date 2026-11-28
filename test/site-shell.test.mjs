@@ -30,6 +30,7 @@ import {
   supportsClosedBy,
 } from "../lib/command-palette.js";
 import {
+  initStudioBar,
   isNavItemActive,
   mountSiteShell,
   PRIMARY_NAV_ITEMS,
@@ -1089,5 +1090,72 @@ test("mountSiteShell uses <p> popover titles, avoids duplicate <header> banners,
     assert.equal(probeResult, null, "throwing deviceProbe must settle cleanly to null");
 
     shell.destroy();
+  });
+});
+
+test("initStudioBar wires Standalone App popover fallback and adapts for data-host-mode='standalone'", async () => {
+  await withFakeDom("https://webai.show/showcases/doc-scanner/", (doc) => {
+    doc.documentElement = doc.createElement("html");
+
+    const trigger = doc.createElement("button");
+    trigger.setAttribute("commandfor", "studio-app-popover");
+    trigger.setAttribute("command", "toggle-popover");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("data-studio-standalone-trigger", "");
+
+    const standaloneLink = doc.createElement("a");
+    standaloneLink.href = "https://webai.show/showcases/doc-scanner/";
+    standaloneLink.setAttribute("data-studio-standalone-link", "");
+    standaloneLink.setAttribute("hidden", "");
+
+    const unsafeLink = doc.createElement("a");
+    unsafeLink.href = "javascript:alert(1)";
+    unsafeLink.setAttribute("data-studio-standalone-link", "");
+    unsafeLink.setAttribute("hidden", "");
+
+    const pop = doc.createElement("div");
+    pop.id = "studio-app-popover";
+    pop.setAttribute("popover", "auto");
+
+    const closeBtn = doc.createElement("button");
+    closeBtn.setAttribute("commandfor", "studio-app-popover");
+    closeBtn.setAttribute("command", "hide-popover");
+    pop.append(closeBtn);
+
+    doc.body.append(trigger, standaloneLink, unsafeLink, pop);
+
+    // 1. Standard webai.show mode: popover toggles cleanly & standalone back-link stays hidden
+    const normal = initStudioBar({
+      doc,
+      invokerOptions: { hasNativeInvokers: false, hasNativePopover: false },
+    });
+    assert.equal(normal.isStandalone, false);
+    assert.equal(trigger.hidden, false);
+    assert.equal(standaloneLink.hidden, true);
+    assert.equal(pop.hidden, true);
+
+    doc.dispatchEvent({ type: "click", target: trigger, composedPath: () => [trigger, doc.body] });
+    assert.equal(pop.classList.contains(":popover-open"), true);
+    assert.equal(pop.hidden, false);
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+
+    doc.dispatchEvent({ type: "click", target: closeBtn, composedPath: () => [closeBtn, pop, doc.body] });
+    assert.equal(pop.classList.contains(":popover-open"), false);
+    assert.equal(pop.hidden, true);
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    normal.destroy();
+
+    // 2. Standalone subdomain mode (data-host-mode="standalone"): hides trigger, reveals ONLY safe link
+    doc.documentElement.dataset.hostMode = "standalone";
+    const standalone = initStudioBar({
+      doc,
+      invokerOptions: { hasNativeInvokers: false, hasNativePopover: false },
+    });
+    assert.equal(standalone.isStandalone, true);
+    assert.equal(trigger.hidden, true);
+    assert.equal(pop.hidden, true);
+    assert.equal(standaloneLink.hidden, false, "safe canonical standalone back-link must be shown");
+    assert.equal(unsafeLink.hidden, true, "unsafe javascript: link must remain hidden");
+    standalone.destroy();
   });
 });
