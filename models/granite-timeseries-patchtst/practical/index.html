@@ -348,6 +348,7 @@
     <script type="module">
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       import {
+        buildRollingWindows,
         detectResidualAnomalies,
         evaluateChannelMetrics,
         evaluateMultivariateMetrics,
@@ -584,17 +585,9 @@
         syncControls();
 
         const snapTable = { ...activeTable, channels: activeTable.channels.slice() };
+        const snapCh = activeChannel;
         const totalLen = snapTable.channels[0].values.length;
-        const horizon = Math.min(PREDICTION_LENGTH, Math.max(16, Math.floor(totalLen * 0.2)));
-        const maxSplit = totalLen - horizon;
-        const stepGap = Math.max(16, Math.min(48, Math.floor((maxSplit - Math.min(256, Math.floor(totalLen * 0.45))) / 2)));
-        const origins = [
-          Math.max(24, maxSplit - stepGap * 2),
-          Math.max(24, maxSplit - stepGap),
-          maxSplit,
-        ].filter((v, i, a) => i === 0 || v > a[i - 1]);
-
-        const windows = origins.map((splitIndex) => ({ splitIndex, horizon }));
+        const windows = buildRollingWindows(totalLen);
         const rawChannels = snapTable.channels.map((ch) => ch.values);
         const warnZ = Number($("zSlider").value) || 2.0;
 
@@ -614,24 +607,26 @@
           if (seq !== runSeq || !modelReady || res.cancelled) return;
 
           const summaryRows = [];
+          const ch = snapTable.channels[snapCh];
+          const u = ch?.unit ? ` ${ch.unit}` : "";
           for (const item of res.results) {
             const { byChannel } = unpackPredictions(item.predictions);
-            const holdoutByCh = snapTable.channels.map((ch) => ch.values.slice(item.splitIndex, item.splitIndex + item.horizon));
-            const ctxByCh = snapTable.channels.map((ch) => ch.values.slice(Math.max(0, item.splitIndex - 512), item.splitIndex));
+            const holdoutByCh = snapTable.channels.map((c) => c.values.slice(item.splitIndex, item.splitIndex + item.horizon));
+            const ctxByCh = snapTable.channels.map((c) => c.values.slice(Math.max(0, item.splitIndex - 512), item.splitIndex));
             const packed = packPastValues(ctxByCh);
             const mv = evaluateMultivariateMetrics(holdoutByCh, byChannel, null, snapTable.activeChannelCount);
-            const chM = evaluateChannelMetrics(holdoutByCh[activeChannel], byChannel[activeChannel]);
+            const chM = evaluateChannelMetrics(holdoutByCh[snapCh], byChannel[snapCh]);
             const det = detectResidualAnomalies(
-              holdoutByCh[activeChannel],
-              byChannel[activeChannel],
-              packed.channelStats[activeChannel].std,
+              holdoutByCh[snapCh],
+              byChannel[snapCh],
+              packed.channelStats[snapCh].std,
               { warnZ, critZ: warnZ + 1.0 },
             );
-            const ch = snapTable.channels[activeChannel];
-            const u = ch?.unit ? ` ${ch.unit}` : "";
             summaryRows.push({
               origin: item.windowIndex + 1,
               splitIndex: item.splitIndex,
+              horizon: item.horizon,
+              channel: ch.label,
               focusedMae: chM?.mae ?? null,
               meanSmape: mv.meanSmape,
               anomalies: det.anomalies.length,
@@ -649,7 +644,10 @@
             );
           }
 
-          if (lastSnapshot) lastSnapshot.rollingOrigins = summaryRows;
+          if (lastSnapshot) {
+            lastSnapshot.rollingOrigins = summaryRows;
+            lastSnapshot.rollingChannel = ch.label;
+          }
           setStatus(
             `Completed ${res.results.length}-origin rolling walk-forward backtest in ${res.totalMs} ms total on CPU WASM.`,
             "ok",
@@ -783,6 +781,7 @@
           allChannelMeanSmape: lastSnapshot.mvMetrics.meanSmape,
           alertThresholdZ: lastSnapshot.latestWarnZ,
           anomalies: lastSnapshot.latestChannelAnomalies?.anomalies || [],
+          rollingChannel: lastSnapshot.rollingChannel || null,
           rollingOrigins: lastSnapshot.rollingOrigins,
         };
         triggerBlobDownload(JSON.stringify(payload, null, 2), "granite-patchtst-scorecard.json", "application/json;charset=utf-8");

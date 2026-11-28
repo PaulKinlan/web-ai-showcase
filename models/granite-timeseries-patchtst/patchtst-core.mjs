@@ -605,6 +605,7 @@ export function evaluateMultivariateMetrics(actualByCh, predByCh, naiveByCh = nu
   const k = Math.min(activeCount, actualByCh.length, predByCh.length);
   const perChannel = [];
   let smapeSum = 0;
+  let validCount = 0;
   let skillSum = 0;
   let skillCount = 0;
   let winCount = 0;
@@ -614,6 +615,7 @@ export function evaluateMultivariateMetrics(actualByCh, predByCh, naiveByCh = nu
     perChannel.push(m);
     if (m) {
       smapeSum += m.smape;
+      validCount++;
       if (m.skillGain != null && Number.isFinite(m.skillGain)) {
         skillSum += m.skillGain;
         skillCount++;
@@ -624,7 +626,7 @@ export function evaluateMultivariateMetrics(actualByCh, predByCh, naiveByCh = nu
 
   return {
     perChannel,
-    meanSmape: perChannel.length ? smapeSum / perChannel.length : null,
+    meanSmape: validCount ? smapeSum / validCount : null,
     meanSkillGain: skillCount ? skillSum / skillCount : null,
     winsOverNaive: winCount,
     activeCount: k,
@@ -1141,4 +1143,27 @@ export function formatEnsembleCsv(comparison, {
     );
   }
   return rows.join("\r\n") + "\r\n";
+}
+
+/**
+ * Compute up to 3 walk-forward rolling origins guaranteed to stay strictly within [minOrigin, maxSplit]
+ * with a non-empty holdout horizon even on short 16-40 row CSV uploads.
+ */
+export function buildRollingWindows(totalLen) {
+  const n = Math.max(16, Math.floor(Number(totalLen) || 0));
+  const horizon = Math.min(PREDICTION_LENGTH, Math.max(4, Math.floor(n * 0.2)));
+  const maxSplit = Math.max(8, n - horizon);
+  const minOrigin = Math.min(16, Math.max(4, maxSplit - 2));
+  const targetStart = Math.max(minOrigin, Math.min(256, Math.floor(n * 0.45)));
+  const stepGap = Math.max(1, Math.min(48, Math.floor((maxSplit - targetStart) / 2)));
+  const clampOrigin = (v) => Math.max(minOrigin, Math.min(maxSplit, v));
+  const origins = [
+    clampOrigin(maxSplit - stepGap * 2),
+    clampOrigin(maxSplit - stepGap),
+    maxSplit,
+  ].filter((v, i, a) => i === 0 || v > a[i - 1]);
+  return origins.map((splitIndex) => ({
+    splitIndex,
+    horizon: Math.min(horizon, Math.max(1, n - splitIndex)),
+  }));
 }

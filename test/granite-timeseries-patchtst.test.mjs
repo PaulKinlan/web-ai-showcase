@@ -7,6 +7,7 @@ import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs"
 
 import {
   applyChannelShock,
+  buildRollingWindows,
   computeBasicStats,
   computeEnsembleComparison,
   computePatchTokens,
@@ -417,4 +418,59 @@ test("conformance.json and _questions.json are schema-valid and no acceptance.js
     assert.ok(["additive-demo", "targeted-fix"].includes(g.kind), `Invalid followUpGoal kind: ${g.kind}`);
   }
   assert.equal(existsSync(join(MODEL_DIR, "acceptance.json")), false);
+});
+
+test("evaluateMultivariateMetrics returns null meanSmape on empty holdouts and buildRollingWindows clamps short 16-40 row CSVs", () => {
+  const emptyMv = evaluateMultivariateMetrics([[], []], [new Float32Array(96), new Float32Array(96)], null, 2);
+  assert.equal(emptyMv.meanSmape, null);
+  assert.equal(emptyMv.meanSkillGain, null);
+
+  for (const totalLen of [16, 20, 40, 240, 720]) {
+    const wins = buildRollingWindows(totalLen);
+    assert.ok(wins.length >= 1 && wins.length <= 3, `expected 1..3 windows for len=${totalLen}`);
+    for (const w of wins) {
+      assert.ok(w.splitIndex > 0 && w.splitIndex < totalLen, `splitIndex=${w.splitIndex} out of bounds for len=${totalLen}`);
+      assert.ok(w.horizon >= 1 && w.splitIndex + w.horizon <= totalLen, `holdout out of bounds for len=${totalLen}`);
+    }
+  }
+});
+
+test("version-pin hygiene across all files including _questions.json and exact Show the code line boundaries", () => {
+  const files = [
+    "index.html",
+    "basics/index.html",
+    "practical/index.html",
+    "wild/index.html",
+    "multi-model/index.html",
+    "worker.js",
+    "patchtst.js",
+    "patchtst-core.mjs",
+    "conformance.json",
+    "_questions.json",
+  ];
+  // Match audit-model-currency.mjs exact token class: [^/ \t"'<>`]+
+  const pinRe = /@huggingface\/transformers@([^/\s"'<>`]+)/g;
+  for (const rel of files) {
+    const src = readFileSync(join(MODEL_DIR, rel), "utf8");
+    for (const m of src.matchAll(pinRe)) {
+      assert.equal(m[1], "3.7.5", `${rel} captured unexpected transformers pin "${m[1]}"`);
+    }
+  }
+
+  // Verify every Show the code data-lines slice starts cleanly and ends on a closing brace (no trailing /** spillover)
+  const scRoutes = ["index.html", "basics/index.html"];
+  for (const rel of scRoutes) {
+    const html = readFileSync(join(MODEL_DIR, rel), "utf8");
+    const detailsRe = /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/g;
+    for (const m of html.matchAll(detailsRe)) {
+      const targetRel = m[1].replace(/^\/web-ai-showcase\//, "");
+      const targetLines = readFileSync(join(ROOT, targetRel), "utf8").split(/\r?\n/);
+      const start = Number(m[2]);
+      const end = Number(m[3]);
+      const firstLine = (targetLines[start - 1] || "").trim();
+      const lastLine = (targetLines[end - 1] || "").trim();
+      assert.ok(firstLine.length > 0 && !firstLine.startsWith("*"), `${rel} ${targetRel}:${start}-${end} bad start: "${firstLine}"`);
+      assert.equal(lastLine, "}", `${rel} ${targetRel}:${start}-${end} should end cleanly on "}", got "${lastLine}"`);
+    }
+  }
 });

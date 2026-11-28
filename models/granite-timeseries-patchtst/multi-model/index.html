@@ -302,6 +302,8 @@
         PREDICTION_LENGTH,
         splitScenarioWindow,
         TIMESTRAL_HORIZON,
+        TIMESTRAL_NQ,
+        TIMESTRAL_Q_IDX,
       } from "../patchtst-core.mjs";
       import {
         clearEl,
@@ -320,6 +322,7 @@
       let s1Ready = false;
       let s2Ready = false;
       let busy = false;
+      let queuedMode = null;
       let runSeq = 0;
 
       let scenario = getScenarioById("ett-grid");
@@ -381,8 +384,13 @@
         });
 
         const ptM = hasS1 ? evaluateChannelMetrics(actual.slice(0, TIMESTRAL_HORIZON), ptPred.slice(0, TIMESTRAL_HORIZON)) : null;
+        let tmM = lastComparison?.timestralMetrics || null;
+        if (!tmM && hasS2 && tmQuantiles && tmQuantiles.length >= TIMESTRAL_HORIZON * TIMESTRAL_NQ) {
+          const tmP50 = Float32Array.from({ length: TIMESTRAL_HORIZON }, (_, i) => tmQuantiles[i * TIMESTRAL_NQ + TIMESTRAL_Q_IDX.p50]);
+          tmM = evaluateChannelMetrics(actual.slice(0, TIMESTRAL_HORIZON), tmP50);
+        }
         $("mPtMae").textContent = ptM ? `${ptM.mae.toFixed(2)}${u}` : "—";
-        $("mTmMae").textContent = lastComparison?.timestralMetrics ? `${lastComparison.timestralMetrics.mae.toFixed(2)}${u}` : "—";
+        $("mTmMae").textContent = tmM ? `${tmM.mae.toFixed(2)}${u}` : "—";
         $("mEnsMae").textContent = lastComparison?.ensembleMetrics ? `${lastComparison.ensembleMetrics.mae.toFixed(2)}${u}` : "—";
         $("mDiv").textContent = lastComparison ? `${lastComparison.meanAbsDivergence.toFixed(2)}${u}` : "—";
         $("mAgree").textContent = lastComparison
@@ -473,7 +481,10 @@
       }
 
       async function runPipeline(mode = "both") {
-        if (busy) return;
+        if (busy) {
+          queuedMode = (mode === "both" || queuedMode === "both") ? "both" : mode;
+          return;
+        }
         const seq = ++runSeq;
         busy = true;
         syncControls();
@@ -512,6 +523,13 @@
           if (seq === runSeq) {
             busy = false;
             syncControls();
+            if (queuedMode) {
+              const nextMode = queuedMode;
+              queuedMode = null;
+              if (nextMode === "both" && s1Ready && s2Ready) void runPipeline("both");
+              else if (nextMode === "s1" && s1Ready) void runPipeline("s1");
+              else if (nextMode === "s2" && s2Ready) void runPipeline("s2");
+            }
           }
         }
       }
@@ -519,6 +537,7 @@
       $("scenarioSelect").addEventListener("change", () => {
         runSeq++;
         busy = false;
+        queuedMode = null;
         scenario = getScenarioById($("scenarioSelect").value);
         activeChannel = scenario.defaultChannel;
         s1Snap = null;
@@ -533,6 +552,7 @@
       $("channelSelect").addEventListener("change", () => {
         runSeq++;
         busy = false;
+        queuedMode = null;
         activeChannel = Number($("channelSelect").value) || 0;
         s2Snap = null;
         lastComparison = null;
@@ -617,6 +637,7 @@
         onDispose: () => {
           runSeq++;
           busy = false;
+          queuedMode = null;
           s1Ready = false;
           s1Snap = null;
           lastComparison = null;
@@ -649,6 +670,7 @@
         onDispose: () => {
           runSeq++;
           busy = false;
+          queuedMode = null;
           s2Ready = false;
           s2Snap = null;
           lastComparison = null;
@@ -659,6 +681,7 @@
 
       window.addEventListener("pagehide", () => {
         runSeq++;
+        queuedMode = null;
         revokePendingDownloads();
         patchEngine.dispose("Page hidden");
         timestralEngine.dispose("Page hidden");
