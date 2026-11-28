@@ -7,6 +7,25 @@
     <meta name="description" content="Feed Swin2SR something it never expected: a 32-pixel pixel-art sprite or a live webcam frame, and watch it hallucinate smooth detail. In your browser." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔍</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">Swin2SR</a></p>
@@ -31,6 +50,12 @@
       </div>
       <video id="video" playsinline muted style="display:none;max-inline-size:100%;border-radius:8px"></video>
 
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop an image</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample images">
         <img class="sample-thumb active" src="../sample-pixelart.png" data-src="../sample-pixelart.png" alt="32px pixel-art mushroom" tabindex="0" role="button" style="image-rendering:pixelated" />
         <img class="sample-thumb" src="../sample-thumb.jpg" data-src="../sample-thumb.jpg" alt="Tiny thumbnail" tabindex="0" role="button" />
@@ -74,22 +99,58 @@
       const $ = (id) => document.getElementById(id);
       const engine = new SuperResEngine();
       let inputCanvas = null;
-      let stream = null;
+      let stream = null, imgSeq = 0;
 
       function resetOut() { $("cmp").hidden = true; $("cmpRow").hidden = true; $("readout").hidden = true; $("tileGrid").replaceChildren(); $("preview").hidden = false; }
       function preview(c) { const p = $("preview"); p.hidden = false; p.width = c.width; p.height = c.height; p.getContext("2d").drawImage(c, 0, 0); }
       function useCanvas(c, label) {
         inputCanvas = c; resetOut(); preview(c);
-        $("status").classList.remove("err");
+        $("status").classList.remove("err", "ok");
         $("status").textContent = `${label}: ${c.width}×${c.height} → ${c.width * 2}×${c.height * 2}.`;
       }
       async function useSample(el) {
+        const seq = ++imgSeq;
         for (const t of $("samples").children) t.classList.toggle("active", t === el);
+        $("uploadLabel").textContent = "Upload or drop an image";
         // For pixel-art we cap harder so the model has room to smooth; keep others under the global cap.
         const img = await decodeImage(el.dataset.src);
+        if (seq !== imgSeq) return;
         const maxEdge = el.dataset.src.includes("pixelart") ? 64 : 256;
         useCanvas(toInputCanvas(img, maxEdge).canvas, "Sample");
       }
+      async function handleFile(file) {
+        if (!file) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const img = await decodeImage(objUrl);
+          if (seq !== imgSeq) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          useCanvas(toInputCanvas(img, 256).canvas, file.name || "Uploaded image");
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const thumb of $("samples").children) {
         thumb.addEventListener("click", () => useSample(thumb));
         thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); useSample(thumb); } });
@@ -111,7 +172,9 @@
       $("grab").addEventListener("click", () => {
         const v = $("video");
         if (!v.videoWidth) { $("status").textContent = "Camera not ready yet."; return; }
+        ++imgSeq;
         for (const t of $("samples").children) t.classList.remove("active");
+        $("uploadLabel").textContent = "Upload or drop an image";
         // Grab a small central frame so super-res has headroom under the cap.
         const c = document.createElement("canvas");
         const scale = Math.min(1, 256 / Math.max(v.videoWidth, v.videoHeight));
@@ -131,7 +194,7 @@
       wipe.addEventListener("input", () => { $("wipeOut").textContent = wipe.value + "%"; });
       $("run").addEventListener("click", async () => {
         if (!inputCanvas) return;
-        $("run").disabled = true; $("status").classList.remove("err"); $("status").textContent = "Upscaling…";
+        $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err"); $("status").textContent = "Upscaling…";
         const total = Math.ceil(inputCanvas.width / 128) * Math.ceil(inputCanvas.height / 128);
         const dots = Array.from({ length: total }, (_, i) => { const d = document.createElement("span"); d.className = "tile-dot"; d.textContent = i + 1; return d; });
         $("tileGrid").replaceChildren(...dots);
@@ -150,7 +213,7 @@
           $("readout").hidden = false;
           $("status").textContent = `Done — ${r.width}×${r.height} in ${r.ms} ms.`; $("status").classList.add("ok");
         } catch (err) { $("status").textContent = "Upscale failed: " + err.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { $("run").disabled = false; uploadFile.disabled = false; }
       });
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>

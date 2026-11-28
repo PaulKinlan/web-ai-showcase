@@ -16,6 +16,23 @@
       .axis-dot.b { background: #c85a2b; }
       .axis-cap { position: absolute; inset-block-start: 50%; transform: translateY(-50%); font-size: .72rem; font-family: var(--font-mono); color: var(--muted); padding-inline: .3rem; }
       .poles { display: flex; justify-content: space-between; font-size: .78rem; color: var(--muted); font-family: var(--font-mono); margin-top: .2rem; }
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
     </style>
   </head>
   <body>
@@ -48,6 +65,13 @@
         <button class="chip" type="button" data-a="a living thing" data-b="an object">living ↔ object</button>
       </div>
 
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Add your own image(s) to the axis</span>
+          <input type="file" id="uploadFile" accept="image/*" multiple />
+        </label>
+      </div>
+
       <div class="poles"><span id="labelA">nature</span><span id="labelB">a city</span></div>
       <div id="axis"></div>
 
@@ -57,7 +81,7 @@
     <p class="crumbs"><a href="../practical/">← Practical</a> · <a href="../multi-model/">Multi-model →</a></p>
 
     <script type="module">
-      import { NomicEngine, cosine, urlToDataURL, escapeHTML, NOMIC_CSS } from "../nomic.js";
+      import { NomicEngine, cosine, fileToDataURL, urlToDataURL, escapeHTML, NOMIC_CSS } from "../nomic.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       const style = document.createElement("style"); style.textContent = NOMIC_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
@@ -72,7 +96,67 @@
         { key: "market", src: "../g-market.jpg", cap: "market", alt: "A market crowd" },
         { key: "glass", src: "../g-glass.jpg", cap: "glass", alt: "Abstract glass" },
       ];
-      const embByKey = new Map(); let indexed = false;
+      const embByKey = new Map(); let indexed = false, imgSeq = 0, userCount = 0;
+      function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      async function handleFiles(fileList) {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        const seq = ++imgSeq;
+        const added = [];
+        for (const file of files) {
+          if (file.type && !file.type.startsWith("image/")) {
+            $("idxStatus").textContent = `Skipped "${file.name || "file"}" — please choose an image file.`;
+            $("idxStatus").classList.remove("ok"); $("idxStatus").classList.add("err");
+            continue;
+          }
+          const objUrl = URL.createObjectURL(file);
+          try {
+            await decode(objUrl);
+            if (seq !== imgSeq) return;
+            const dataUrl = await fileToDataURL(file);
+            if (seq !== imgSeq) return;
+            const cap = (file.name || `upload-${userCount + 1}`).replace(/\.[^.]+$/, "").slice(0, 28) || "uploaded";
+            const entry = { key: `user-${++userCount}-${Date.now()}`, src: dataUrl, dataUrl, cap, alt: `Uploaded image: ${cap}` };
+            GALLERY.push(entry);
+            added.push(entry);
+          } catch (err) {
+            if (seq !== imgSeq) return;
+            $("idxStatus").textContent = "Could not read image: " + (err?.message || "unsupported file");
+            $("idxStatus").classList.remove("ok"); $("idxStatus").classList.add("err");
+          } finally { URL.revokeObjectURL(objUrl); }
+        }
+        if (!added.length) return;
+        $("uploadLabel").textContent = added.length === 1 ? `Added: ${added[0].cap}` : `Added ${added.length} images`;
+        if (indexed) {
+          uploadFile.disabled = true; $("run").disabled = true;
+          $("idxStatus").classList.remove("err", "ok"); $("idxStatus").textContent = "Embedding uploaded image(s)…";
+          try {
+            for (const g of added) {
+              const r = await engine.embedImage(g.dataUrl, g.key);
+              embByKey.set(g.key, r.embedding);
+            }
+            $("idxStatus").textContent = `Indexed ${GALLERY.length} images — axis updated.`; $("idxStatus").classList.add("ok");
+            await place();
+          } catch (e) {
+            $("idxStatus").textContent = "Indexing failed: " + e.message; $("idxStatus").classList.add("err");
+          } finally { uploadFile.disabled = false; $("run").disabled = false; }
+        } else {
+          $("idxStatus").classList.remove("err", "ok");
+          $("idxStatus").textContent = `Added ${added.length} image(s) — load the model to place on axis.`;
+        }
+      }
+      uploadFile.addEventListener("change", () => { const fs = Array.from(uploadFile.files || []); uploadFile.value = ""; if (fs.length) handleFiles(fs); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const fs = Array.from(e.dataTransfer?.files || []); if (fs.length) handleFiles(fs); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const files = Array.from(e.clipboardData?.items || []).filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile()).filter(Boolean);
+        if (files.length) { e.preventDefault(); handleFiles(files); }
+      });
       for (const chip of document.querySelector(".chip-wrap").children) chip.addEventListener("click", () => { $("poleA").value = chip.dataset.a; $("poleB").value = chip.dataset.b; if (indexed) place(); });
 
       createModelLoader({
@@ -80,10 +164,18 @@
         model: { modelId: "nomic-ai/nomic-embed-vision-v1.5", runtime: "transformers.js", dtype: "q8", sizeMB: 236, requiresWebGPU: false },
         load: async (p) => { await engine.load(p); return engine; },
         onReady: async () => {
+          uploadFile.disabled = true;
           $("idxStatus").textContent = "Indexing gallery…";
-          try { for (const g of GALLERY) { const r = await engine.embedImage(await urlToDataURL(g.src), g.key); embByKey.set(g.key, r.embedding); }
+          try {
+            for (const g of GALLERY) {
+              if (embByKey.has(g.key)) continue;
+              const u = g.dataUrl || await urlToDataURL(g.src);
+              const r = await engine.embedImage(u, g.key);
+              embByKey.set(g.key, r.embedding);
+            }
             indexed = true; $("run").disabled = false; $("idxStatus").textContent = "Gallery indexed — build an axis."; $("idxStatus").classList.add("ok"); place();
           } catch (e) { $("idxStatus").textContent = "Indexing failed: " + e.message; $("idxStatus").classList.add("err"); }
+          finally { uploadFile.disabled = false; }
         },
       });
 
@@ -93,23 +185,32 @@
       async function place() {
         const a = $("poleA").value.trim(), b = $("poleB").value.trim();
         if (!a || !b || !indexed) return;
-        $("run").disabled = true;
+        $("run").disabled = true; uploadFile.disabled = true;
         try {
           const [ea, eb] = [await engine.embedText(a, true), await engine.embedText(b, true)];
           $("labelA").textContent = a; $("labelB").textContent = b;
-          const scored = GALLERY.map((g) => { const e = embByKey.get(g.key); return { g, d: cosine(e, eb.embedding) - cosine(e, ea.embedding) }; });
+          const readyGallery = GALLERY.filter((g) => embByKey.has(g.key));
+          const scored = readyGallery.map((g) => { const e = embByKey.get(g.key); return { g, d: cosine(e, eb.embedding) - cosine(e, ea.embedding) }; });
           const max = Math.max(...scored.map((s) => Math.abs(s.d)), 0.001);
           scored.sort((x, y) => x.d - y.d);
           $("axis").replaceChildren(...scored.map(({ g, d }) => {
             const pos = 50 + (d / max) * 45; // 5%..95%
             const row = document.createElement("div"); row.className = "axis-row";
-            row.innerHTML = `<img src="${g.src}" alt="${escapeHTML(g.alt)}" />` +
-              `<div><div class="axis-track"><span class="mid"></span><span class="axis-dot ${d >= 0 ? "b" : ""}" style="inset-inline-start:${pos.toFixed(1)}%"></span><span class="axis-cap" style="inset-inline-start:${pos > 50 ? "4px" : "auto"};inset-inline-end:${pos > 50 ? "auto" : "4px"}">${escapeHTML(g.cap)}</span></div></div>`;
+            const img = document.createElement("img"); img.src = g.src; img.alt = g.alt;
+            const wrap = document.createElement("div");
+            const track = document.createElement("div"); track.className = "axis-track";
+            const mid = document.createElement("span"); mid.className = "mid";
+            const dot = document.createElement("span"); dot.className = d >= 0 ? "axis-dot b" : "axis-dot";
+            dot.style.insetInlineStart = `${pos.toFixed(1)}%`;
+            const cap = document.createElement("span"); cap.className = "axis-cap"; cap.textContent = g.cap;
+            cap.style.insetInlineStart = pos > 50 ? "4px" : "auto";
+            cap.style.insetInlineEnd = pos > 50 ? "auto" : "4px";
+            track.append(mid, dot, cap); wrap.append(track); row.append(img, wrap);
             return row;
           }));
-          $("rBackend").textContent = ea.device.toUpperCase(); $("rN").textContent = GALLERY.length; $("readout").hidden = false;
+          $("rBackend").textContent = ea.device.toUpperCase(); $("rN").textContent = readyGallery.length; $("readout").hidden = false;
         } catch (e) { $("idxStatus").textContent = "Failed: " + e.message; $("idxStatus").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { $("run").disabled = false; uploadFile.disabled = false; }
       }
 
       if (new URLSearchParams(location.search).has("auto")) {

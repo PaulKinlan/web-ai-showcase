@@ -7,6 +7,25 @@
     <meta name="description" content="Chain two local models: RMBG-1.4 removes the background, then Swin2SR super-resolves just the isolated subject — a two-stage on-device pipeline, no server." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔍</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">Swin2SR</a></p>
@@ -24,6 +43,12 @@
     <section class="panel">
       <h3>1 · Background removal (RMBG-1.4)</h3>
       <div id="rmbg-loader"></div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop an image</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample images">
         <img class="sample-thumb active" src="../sample-cats.jpg" data-src="../sample-cats.jpg" alt="Cats" tabindex="0" role="button" />
         <img class="sample-thumb" src="../sample-room.jpg" data-src="../sample-room.jpg" alt="Room" tabindex="0" role="button" />
@@ -64,7 +89,7 @@
 
     <script type="module">
       import { RmbgEngine, urlToDataURL, loadImage, cutoutToPNG } from "../../rmbg-background-removal/rmbg.js";
-      import { SuperResEngine, toInputCanvas, bitmapToCanvas, setupCompare, SUPERRES_CSS } from "../superres.js";
+      import { SuperResEngine, fileToDataURL, decodeImage, toInputCanvas, bitmapToCanvas, setupCompare, SUPERRES_CSS } from "../superres.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
 
       const style = document.createElement("style");
@@ -73,15 +98,57 @@
       const $ = (id) => document.getElementById(id);
       const rmbg = new RmbgEngine();
       const sr = new SuperResEngine();
-      let currentURL = null, cutoutCanvas = null;
+      let currentURL = null, cutoutCanvas = null, imgSeq = 0;
 
-      async function useSample(el) {
-        for (const t of $("samples").children) t.classList.toggle("active", t === el);
-        currentURL = await urlToDataURL(el.dataset.src);
+      function applySource(url, note) {
+        currentURL = url;
         $("cutout").hidden = true; $("cmp").hidden = true; $("cmpRow").hidden = true; $("readout").hidden = true;
         $("run").disabled = true; cutoutCanvas = null;
-        $("status1").textContent = "Ready — cut out the subject."; $("status1").classList.remove("err", "ok");
+        $("status1").textContent = note; $("status1").classList.remove("err", "ok");
       }
+      async function useSample(el) {
+        const seq = ++imgSeq;
+        for (const t of $("samples").children) t.classList.toggle("active", t === el);
+        $("uploadLabel").textContent = "Upload or drop an image";
+        const url = await urlToDataURL(el.dataset.src);
+        if (seq !== imgSeq) return;
+        applySource(url, "Ready — cut out the subject.");
+      }
+      async function handleFile(file) {
+        if (!file) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status1").textContent = "Please choose an image file."; $("status1").classList.remove("ok"); $("status1").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decodeImage(objUrl);
+          if (seq !== imgSeq) return;
+          const url = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          applySource(url, rmbgReady ? `Loaded ${file.name || "image"} — click Cut out subject.` : `Loaded ${file.name || "image"} — load RMBG-1.4 to cut out.`);
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status1").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status1").classList.remove("ok"); $("status1").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const thumb of $("samples").children) {
         thumb.addEventListener("click", () => useSample(thumb));
         thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); useSample(thumb); } });
@@ -105,7 +172,7 @@
       // Step 1 — RMBG cutout, composited onto white so super-res sees a clean subject.
       $("cut").addEventListener("click", async () => {
         if (!currentURL) return;
-        $("cut").disabled = true; $("status1").classList.remove("err"); $("status1").textContent = "Removing background…";
+        $("cut").disabled = true; uploadFile.disabled = true; $("status1").classList.remove("err"); $("status1").textContent = "Removing background…";
         try {
           const seg = await rmbg.segment(currentURL);
           const img = await loadImage(currentURL);
@@ -118,7 +185,7 @@
           $("status1").textContent = `Subject isolated (${c.width}×${c.height}). Now super-res it below.`; $("status1").classList.add("ok");
           $("run").disabled = !srReady;
         } catch (err) { $("status1").textContent = "Background removal failed: " + err.message; $("status1").classList.add("err"); }
-        finally { $("cut").disabled = false; }
+        finally { $("cut").disabled = false; uploadFile.disabled = false; }
       });
 
       const wipe = $("wipe");
@@ -126,7 +193,7 @@
       // Step 2 — super-res the isolated subject.
       $("run").addEventListener("click", async () => {
         if (!cutoutCanvas) { $("status2").textContent = "Cut out a subject first."; return; }
-        $("run").disabled = true; $("status2").classList.remove("err"); $("status2").textContent = "Super-resolving…";
+        $("run").disabled = true; uploadFile.disabled = true; $("status2").classList.remove("err"); $("status2").textContent = "Super-resolving…";
         const input = toInputCanvas(cutoutCanvas).canvas;
         const total = Math.ceil(input.width / 128) * Math.ceil(input.height / 128);
         const dots = Array.from({ length: total }, (_, i) => { const d = document.createElement("span"); d.className = "tile-dot"; d.textContent = i + 1; return d; });
@@ -144,7 +211,7 @@
           $("readout").hidden = false;
           $("status2").textContent = `Pipeline done — background removed, then upscaled to ${r.width}×${r.height}.`; $("status2").classList.add("ok");
         } catch (err) { $("status2").textContent = "Super-res failed: " + err.message; $("status2").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { $("run").disabled = false; uploadFile.disabled = false; }
       });
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>

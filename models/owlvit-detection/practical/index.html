@@ -7,6 +7,25 @@
     <meta name="description" content="A custom on-device inventory counter: type the things you want counted — 'a bottle', 'a helmet', 'an empty shelf' — and OWLViT boxes and tallies each, with a per-query minimum score. No dataset, no server." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🦉</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">OWLViT</a></p>
@@ -25,6 +44,12 @@
       <div id="model-loader"></div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
 
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop an image</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample images">
         <img class="sample-thumb active" src="../sample-room.jpg" data-src="../sample-room.jpg" alt="A cozy bedroom with a bookshelf" tabindex="0" role="button" />
         <img class="sample-thumb" src="../sample-cats.jpg" data-src="../sample-cats.jpg" alt="Two cats on a couch" tabindex="0" role="button" />
@@ -67,17 +92,65 @@
       document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new OwlvitEngine();
-      let currentURL = null, currentImg = null, all = [], lastQ = [], lastMs = 0;
+      let currentURL = null, currentImg = null, all = [], lastQ = [], lastMs = 0, imgSeq = 0;
 
-      async function useSample(el) {
-        for (const t of $("samples").children) t.classList.toggle("active", t === el);
-        const blob = await (await fetch(el.dataset.src)).blob();
-        currentURL = await fileToDataURL(new File([blob], "s", { type: blob.type }));
-        currentImg = await decodeImage(currentURL); all = [];
+      function applyImage(url, img) {
+        currentURL = url; currentImg = img; all = [];
         $("tally").replaceChildren(); $("tallyWrap").hidden = true; $("readout").hidden = true;
         const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight;
         c.getContext("2d").drawImage(currentImg, 0, 0);
       }
+      async function useSample(el) {
+        const seq = ++imgSeq;
+        for (const t of $("samples").children) t.classList.toggle("active", t === el);
+        $("uploadLabel").textContent = "Upload or drop an image";
+        const blob = await (await fetch(el.dataset.src)).blob();
+        if (seq !== imgSeq) return;
+        const url = await fileToDataURL(new File([blob], "s", { type: blob.type }));
+        if (seq !== imgSeq) return;
+        const img = await decodeImage(url);
+        if (seq !== imgSeq) return;
+        applyImage(url, img);
+      }
+      async function handleFile(file) {
+        if (!file) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decodeImage(objUrl);
+          if (seq !== imgSeq) return;
+          const url = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          const img = await decodeImage(url);
+          if (seq !== imgSeq) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          applyImage(url, img);
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = engine.ready ? `Loaded ${file.name || "image"} — click Count.` : `Loaded ${file.name || "image"} — load the model to count.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const thumb of $("samples").children) {
         thumb.addEventListener("click", () => useSample(thumb));
         thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); useSample(thumb); } });
@@ -95,7 +168,7 @@
       $("run").addEventListener("click", async () => {
         const q = parseQueries($("queries").value);
         if (!currentURL || !q.length) { $("status").textContent = "Pick an image and list items."; return; }
-        $("run").disabled = true; $("status").classList.remove("err"); $("status").textContent = "Counting… (first run takes a few seconds)";
+        $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err"); $("status").textContent = "Counting… (first run takes a few seconds)";
         try {
           const r = await engine.detect(currentURL, q);
           all = r.detections; lastQ = r.queries; lastMs = r.ms;
@@ -103,7 +176,7 @@
           render();
           $("status").textContent = "Counted."; $("status").classList.add("ok");
         } catch (err) { $("status").textContent = "Detection failed: " + err.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { $("run").disabled = false; uploadFile.disabled = false; }
       });
       const thresh = $("thresh");
       thresh.addEventListener("input", () => { $("threshOut").textContent = (+thresh.value).toFixed(2); if (all.length) render(); });

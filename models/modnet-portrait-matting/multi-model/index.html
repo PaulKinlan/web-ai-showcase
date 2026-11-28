@@ -7,6 +7,25 @@
     <meta name="description" content="Chain two local models: MODNet mattes the subject out of its background, then a ViT image classifier labels only what's left — cleaner recognition because the background can't distract it. All on-device." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>💇</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">MODNet</a></p>
@@ -25,6 +44,12 @@
     <section class="panel">
       <h3>1 · Matte the subject (MODNet)</h3>
       <div id="modnet-loader"></div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop an image</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample images">
         <img class="sample-thumb active" src="../sample-cat.jpg" data-src="../sample-cat.jpg" alt="Two cats with fur" tabindex="0" role="button" />
         <img class="sample-thumb" src="../sample-portrait.jpg" data-src="../sample-portrait.jpg" alt="A smiling woman with long flowing hair" tabindex="0" role="button" />
@@ -65,7 +90,7 @@
     </style>
 
     <script type="module">
-      import { MattingEngine, urlToDataURL, loadImage, composeCutout, MATTING_CSS } from "../matting.js";
+      import { MattingEngine, fileToDataURL, urlToDataURL, loadImage, composeCutout, MATTING_CSS } from "../matting.js";
       import { ViTEngine, renderBars, cleanLabel } from "../../vit-image-classification/vit.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
 
@@ -75,13 +100,57 @@
       const $ = (id) => document.getElementById(id);
       const modnet = new MattingEngine();
       const vit = new ViTEngine();
-      let currentURL = null, currentSrc = null, vitReady = false;
+      let currentURL = null, currentSrc = null, vitReady = false, imgSeq = 0;
 
       async function useSample(el) {
+        const seq = ++imgSeq;
         for (const t of $("samples").children) t.classList.toggle("active", t === el);
-        currentSrc = el.dataset.src; currentURL = await urlToDataURL(el.dataset.src);
+        $("uploadLabel").textContent = "Upload or drop an image";
+        const dataUrl = await urlToDataURL(el.dataset.src);
+        if (seq !== imgSeq) return;
+        currentSrc = el.dataset.src; currentURL = dataUrl;
         $("readout").hidden = true; $("bars").replaceChildren();
       }
+      async function handleFile(file) {
+        if (!file) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status1").textContent = "Please choose an image file."; $("status1").classList.remove("ok"); $("status1").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const img = await loadImage(objUrl);
+          if (seq !== imgSeq) return;
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          currentSrc = dataUrl; currentURL = dataUrl;
+          $("readout").hidden = true; $("bars").replaceChildren();
+          const c = $("cutout"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+          c.getContext("2d").drawImage(img, 0, 0);
+          $("status1").classList.remove("err", "ok");
+          $("status1").textContent = modnet.ready ? `Loaded ${file.name || "image"} — click Matte & classify.` : `Loaded ${file.name || "image"} — load MODNet to run.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status1").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status1").classList.remove("ok"); $("status1").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const thumb of $("samples").children) {
         thumb.addEventListener("click", () => useSample(thumb));
         thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); useSample(thumb); } });
@@ -103,14 +172,14 @@
 
       $("run").addEventListener("click", async () => {
         if (!currentURL) { $("status1").textContent = "Pick an image first."; return; }
-        $("run").disabled = true; $("status1").classList.remove("err", "ok"); $("status1").textContent = "Matting the subject…";
+        $("run").disabled = true; uploadFile.disabled = true; $("status1").classList.remove("err", "ok"); $("status1").textContent = "Matting the subject…";
         try {
           const r = await modnet.matte(currentURL);
           const img = await loadImage(currentSrc);
           // Composite onto neutral grey so the classifier sees the subject, not the checkerboard.
           composeCutout($("cutout"), img, r.width, r.height, r.alpha, { backdrop: "#8a8a8a", cutout: r.cutout });
           $("status1").textContent = `Matted (${r.ms} ms). Classifying the cut-out…`; $("status1").classList.add("ok");
-          if (!vitReady) { $("status2").textContent = "ViT is still loading — try again in a moment."; $("run").disabled = false; return; }
+          if (!vitReady) { $("status2").textContent = "ViT is still loading — try again in a moment."; return; }
           $("status2").classList.remove("err", "ok"); $("status2").textContent = "Classifying…";
           const cutURL = $("cutout").toDataURL("image/png");
           const c = await vit.classify(cutURL, 5);
@@ -121,7 +190,7 @@
           $("readout").hidden = false;
           $("status2").textContent = "Classified the isolated subject — no background to distract it."; $("status2").classList.add("ok");
         } catch (err) { $("status2").textContent = "Chain failed: " + err.message; $("status2").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { $("run").disabled = false; uploadFile.disabled = false; }
       });
 
       if (new URLSearchParams(location.search).has("auto")) {

@@ -7,6 +7,25 @@
     <meta name="description" content="Chain two local models: OWLViT finds a region from your text description, then SlimSAM returns its exact pixel mask — open-vocabulary detection meets segmentation, all on-device." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🦉</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">OWLViT</a></p>
@@ -25,6 +44,12 @@
     <section class="panel">
       <h3>1 · Detect by description (OWLViT)</h3>
       <div id="owl-loader"></div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop an image</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample images">
         <img class="sample-thumb active" src="../sample-cats.jpg" data-src="../sample-cats.jpg" alt="Cats" tabindex="0" role="button" />
         <img class="sample-thumb" src="../sample-room.jpg" data-src="../sample-room.jpg" alt="Room" tabindex="0" role="button" />
@@ -72,17 +97,65 @@
       const $ = (id) => document.getElementById(id);
       const owl = new OwlvitEngine();
       const sam = new SamEngine();
-      let currentURL = null, currentImg = null, detections = [], samReady = false, embedded = false;
+      let currentURL = null, currentImg = null, detections = [], samReady = false, embedded = false, imgSeq = 0;
 
-      async function useSample(el) {
-        for (const t of $("samples").children) t.classList.toggle("active", t === el);
-        const blob = await (await fetch(el.dataset.src)).blob();
-        currentURL = await fileToDataURL(new File([blob], "s", { type: blob.type }));
-        currentImg = await decodeImage(currentURL); detections = []; embedded = false;
+      function applyImage(url, img) {
+        currentURL = url; currentImg = img; detections = []; embedded = false;
         $("boxList").replaceChildren(); $("readout").hidden = true; $("status2").textContent = "";
         const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight;
         c.getContext("2d").drawImage(currentImg, 0, 0);
       }
+      async function useSample(el) {
+        const seq = ++imgSeq;
+        for (const t of $("samples").children) t.classList.toggle("active", t === el);
+        $("uploadLabel").textContent = "Upload or drop an image";
+        const blob = await (await fetch(el.dataset.src)).blob();
+        if (seq !== imgSeq) return;
+        const url = await fileToDataURL(new File([blob], "s", { type: blob.type }));
+        if (seq !== imgSeq) return;
+        const img = await decodeImage(url);
+        if (seq !== imgSeq) return;
+        applyImage(url, img);
+      }
+      async function handleFile(file) {
+        if (!file) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status1").textContent = "Please choose an image file."; $("status1").classList.remove("ok"); $("status1").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decodeImage(objUrl);
+          if (seq !== imgSeq) return;
+          const url = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          const img = await decodeImage(url);
+          if (seq !== imgSeq) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          applyImage(url, img);
+          $("status1").classList.remove("err", "ok");
+          $("status1").textContent = owl.ready ? `Loaded ${file.name || "image"} — click Detect.` : `Loaded ${file.name || "image"} — load OWLViT to detect.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status1").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status1").classList.remove("ok"); $("status1").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const thumb of $("samples").children) {
         thumb.addEventListener("click", () => useSample(thumb));
         thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); useSample(thumb); } });
@@ -106,7 +179,7 @@
       $("run").addEventListener("click", async () => {
         const q = parseQueries($("queries").value);
         if (!currentURL || !q.length) { $("status1").textContent = "Pick an image and a query."; return; }
-        $("run").disabled = true; $("status1").classList.remove("err"); $("status1").textContent = "Detecting… (OWLViT first run takes a few seconds)";
+        $("run").disabled = true; uploadFile.disabled = true; $("status1").classList.remove("err"); $("status1").textContent = "Detecting… (OWLViT first run takes a few seconds)";
         try {
           const r = await owl.detect(currentURL, q);
           detections = r.detections.filter((d) => d.score >= 0.1).sort((a, b) => b.score - a.score).slice(0, 8);
@@ -114,7 +187,7 @@
           renderBoxList();
           $("status1").textContent = `Found ${detections.length} region(s). Pick one below to segment.`; $("status1").classList.add("ok");
         } catch (err) { $("status1").textContent = "Detection failed: " + err.message; $("status1").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { $("run").disabled = false; uploadFile.disabled = false; }
       });
 
       function renderBoxList() {
@@ -135,6 +208,7 @@
         const d = detections[i];
         const cx = (d.box.xmin + d.box.xmax) / 2 / currentImg.naturalWidth;
         const cy = (d.box.ymin + d.box.ymax) / 2 / currentImg.naturalHeight;
+        uploadFile.disabled = true;
         $("status2").classList.remove("err"); $("status2").textContent = "Segmenting…";
         try {
           if (!embedded) { await sam.embed(currentURL); embedded = true; }
@@ -144,6 +218,7 @@
           $("readout").hidden = false;
           $("status2").textContent = `Masked "${d.label}" — OWLViT found the box, SlimSAM found the pixels.`; $("status2").classList.add("ok");
         } catch (err) { $("status2").textContent = "Segmentation failed: " + err.message; $("status2").classList.add("err"); }
+        finally { uploadFile.disabled = false; }
       }
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>
