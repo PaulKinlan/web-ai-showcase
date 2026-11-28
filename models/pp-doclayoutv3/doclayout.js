@@ -845,7 +845,7 @@ export function renderDocLayoutCanvas(
       drawRoundedRect(ctx, px, py, pillW, pillH, 4 * baseScale);
       ctx.fillStyle = i === selectedIndex ? tokens.accent : getRegionColor(reg, 0.94);
       ctx.fill();
-      ctx.fillStyle = "rgb(255, 255, 255)";
+      ctx.fillStyle = i === selectedIndex ? tokens.accentInk : "rgb(255, 255, 255)";
       ctx.fillText(tag, px + padX, py + pillH / 2 + 0.5);
     }
     ctx.restore();

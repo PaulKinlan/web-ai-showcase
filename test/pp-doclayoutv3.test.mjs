@@ -409,6 +409,7 @@ test("metadata constants, 25-class label list, verified presets, strict ORT 1.21
   const controllerSrc = fs.readFileSync(path.join(MODEL_DIR, "doclayout.js"), "utf8");
   assert.doesNotMatch(controllerSrc, /#[0-9a-fA-F]{3,8}\b/, "doclayout.js must contain zero raw hex colors");
   assert.doesNotMatch(controllerSrc, /--(?:ok|err)\b/, "doclayout.js must use --good/--bad tokens, not undefined --ok/--err");
+  assert.match(controllerSrc, /i === selectedIndex \? tokens\.accentInk : "rgb\(255, 255, 255\)"/);
 
   // Worker invariants (including synchronous disposeEpoch capture before enqueueOp!)
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
@@ -467,6 +468,15 @@ test("metadata constants, 25-class label list, verified presets, strict ORT 1.21
   assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /let layoutSeq = 0/);
   assert.match(multiHtml, /let ocrSeq = 0/);
+  assert.match(multiHtml, /\.mm-region-card canvas\s*\{[\s\S]*?inline-size:\s*auto;[\s\S]*?max-inline-size:\s*100%/);
+
+  // Dark-mode contrast, aspect-ratio crop canvas & keyboard-accessible inventory row checks
+  const overviewHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(overviewHtml, /\.dl-rank-pill\s*\{[\s\S]*?color:\s*rgb\(255 255 255\)/);
+  const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /\.dl-crop-card canvas\s*\{[\s\S]*?inline-size:\s*auto;[\s\S]*?max-inline-size:\s*100%/);
+  assert.match(practicalHtml, /rowBtn\.className = "dl-row-btn"/);
+  assert.match(practicalHtml, /rowBtn\.setAttribute\("aria-pressed"/);
 
   // Show the code exact function boundary checks across all 5 routes
   const workerLines = workerSrc.split("\n");
