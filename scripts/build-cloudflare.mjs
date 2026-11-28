@@ -176,6 +176,7 @@ export function formatLlmsTxt(payload) {
     `- [Tactile Voice Memo Cassette Deck](${CANONICAL_ORIGIN}/showcases/voice-deck/): Offline 3-model audio deck chaining Silero VAD v5, Moonshine Base ASR, and Kokoro 82M TTS with physical spinning reels and analog VU/VAD meters.`,
     `- [Document-to-Markdown & Table Scanner](${CANONICAL_ORIGIN}/showcases/doc-scanner/): Local 2-stage PP-OCRv5 Mobile + Table Transformer Structure scanner (~52 MB total) with cross-linked bounding boxes and Markdown, CSV, and JSON export.`,
     `- [Local Hybrid Search & Rerank Workbench](${CANONICAL_ORIGIN}/showcases/rag-workbench/): Local 2-stage all-MiniLM-L6-v2 + MS MARCO MiniLM workbench (~46 MB total) featuring a 2D PCA semantic constellation canvas, 3-stage BM25-to-reranker rank-shift bump chart, and live RRF/alpha fusion.`,
+    `- [3D Parallax & Depth-Sandwiched Cutout Studio](${CANONICAL_ORIGIN}/showcases/cutout-studio/): Local 2-stage Apache-2.0 ORMBG + Depth Anything v2 studio (~71 MB WASM / ~94 MB WebGPU) for depth-sandwiched typography, click-to-focus synthetic bokeh, and die-cut PNG exports.`,
     `- [Multi-Model Workflows Hub](${CANONICAL_ORIGIN}/workflows/): 260+ chained multi-model demos grouped by developer and business workflow.`,
     `- [Side-by-Side Model Arena](${CANONICAL_ORIGIN}/compare/): Live dual-worker in-browser model comparison on identical inputs.`,
     `- [Chrome Built-in AI (0 MB)](${CANONICAL_ORIGIN}/builtin-ai/): Browser-native Prompt, Summarizer, Translator, LanguageDetector, Writer, and Rewriter APIs with cross-browser fallbacks.`,
