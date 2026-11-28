@@ -10,6 +10,25 @@
     />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='12'>読</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/models/manga-ocr/">← Manga OCR</a> · <a href="/web-ai-showcase/">All models</a></p>
@@ -58,6 +77,20 @@
           <p class="text-box" id="out3" lang="ja" aria-live="polite"></p>
           <div class="token-trace" data-trace="out3"></div>
         </article>
+        <article class="panel demo-card" aria-labelledby="c4-h">
+          <h3 id="c4-h">Your own image</h3>
+          <p class="muted">Upload, drop, paste, or snap any Japanese manga panel, sign, or crop.</p>
+          <div class="upload-row">
+            <label class="upload-btn" id="uploadDrop" for="uploadFile">
+              <span id="uploadLabel">Upload or drop an image</span>
+              <input type="file" id="uploadFile" accept="image/*" />
+            </label>
+          </div>
+          <img class="demo-img" id="uploadPreview" alt="Uploaded Japanese text image" hidden />
+          <button type="button" class="read-btn" id="readUpload" data-target="outUpload" disabled>Read uploaded image</button>
+          <p class="text-box" id="outUpload" lang="ja" aria-live="polite"></p>
+          <div class="token-trace" data-trace="outUpload"></div>
+        </article>
       </div>
       <p class="muted">
         Under each result: one chip per decoded character with the model's probability at that step
@@ -88,13 +121,62 @@
       document.head.append(style);
 
       const $ = (id) => document.getElementById(id);
-      let engine = null, ready = false;
+      let engine = null, ready = false, busy = false, imgSeq = 0, uploadedDataUrl = null;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop"), readUpload = $("readUpload");
 
       function setStatus(msg, err) {
         $("runStatus").hidden = !msg;
         $("runStatus").textContent = msg || "";
         $("runStatus").classList.toggle("err", !!err);
       }
+      function syncButtons() {
+        document.querySelectorAll(".read-btn").forEach((b) => {
+          b.disabled = busy || !ready || (b === readUpload && !uploadedDataUrl);
+        });
+        uploadFile.disabled = busy;
+      }
+      function decode(url) {
+        return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; });
+      }
+      function fileToDataURL(file) {
+        return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error("Could not read file")); r.readAsDataURL(file); });
+      }
+      async function handleFile(file) {
+        if (!file || busy) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          setStatus("Please choose an image file.", true);
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decode(objUrl);
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          uploadedDataUrl = dataUrl;
+          const prev = $("uploadPreview"); prev.src = dataUrl; prev.hidden = false;
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          $("outUpload").textContent = "";
+          document.querySelector('[data-trace="outUpload"]').replaceChildren();
+          setStatus(ready ? `Loaded ${file.name || "image"} — click Read uploaded image.` : `Loaded ${file.name || "image"} — load the model to read it.`, false);
+          syncButtons();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          setStatus("Could not read image: " + (err?.message || "unsupported file"), true);
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
 
       createModelLoader({
         mount: $("model-loader"),
@@ -112,28 +194,32 @@
         },
         onReady: () => {
           ready = true;
-          document.querySelectorAll(".read-btn").forEach((b) => (b.disabled = false));
+          syncButtons();
         },
         dispose: (e) => e.dispose(),
         onDispose: () => {
           ready = false;
           engine = null;
-          document.querySelectorAll(".read-btn").forEach((b) => (b.disabled = true));
+          syncButtons();
         },
       });
 
       document.querySelectorAll(".read-btn").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          if (!ready) return;
+          if (!ready || busy) return;
+          const imageURL = btn === readUpload
+            ? uploadedDataUrl
+            : new URL(btn.dataset.src, document.baseURI).href;
+          if (!imageURL) return;
           const out = $(btn.dataset.target);
           const trace = document.querySelector(`[data-trace="${btn.dataset.target}"]`);
           out.innerHTML = '<span class="cursor"></span>';
           trace.replaceChildren();
-          btn.disabled = true;
+          busy = true;
+          syncButtons();
           setStatus("Reading…");
           let streamed = "";
           try {
-            const imageURL = new URL(btn.dataset.src, document.baseURI).href;
             const r = await engine.recognize(imageURL, 160, (tok) => {
               renderTokenChip(trace, tok);
               if (tok.token) {
@@ -147,7 +233,8 @@
             setStatus("Recognition failed: " + err.message, true);
             out.textContent = "";
           } finally {
-            btn.disabled = !ready;
+            busy = false;
+            syncButtons();
           }
         });
       });

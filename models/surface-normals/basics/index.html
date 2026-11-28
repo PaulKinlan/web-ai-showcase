@@ -7,6 +7,25 @@
     <meta name="description" content="The fundamental: one photo of a person in, a colour-encoded surface-normal map out. Red = left/right, green = up/down, blue = toward/away. Hover to read the 3D vector at any pixel." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">Sapiens normals</a></p>
@@ -24,6 +43,12 @@
       <h3 id="run-h">Estimate normals</h3>
       <div id="model-loader"></div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop a photo</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample images">
         <img class="sample-thumb active" src="../sample-portrait.jpg" data-src="../sample-portrait.jpg" alt="Public-domain studio portrait" tabindex="0" role="button" />
         <img class="sample-thumb" src="../sample-face.jpg" data-src="../sample-face.jpg" alt="Sample face portrait" tabindex="0" role="button" />
@@ -60,11 +85,63 @@
       const style = document.createElement("style"); style.textContent = NORMAL_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new NormalEngine();
-      let currentBmp = null, lastResult = null;
+      let currentBmp = null, lastResult = null, imgSeq = 0, ready = false, busy = false;
       renderNormalSphere($("sphere"));
 
-      async function useURL(src) { currentBmp = await urlToBitmap(src); $("preview").src = src; }
-      async function pickSample(el) { for (const t of $("samples").children) t.classList.toggle("active", t === el); await useURL(el.dataset.src); }
+      function fileToDataURL(file) {
+        return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error("Could not read file")); r.readAsDataURL(file); });
+      }
+      async function useURL(src, seq) {
+        const bmp = await urlToBitmap(src);
+        if (seq !== imgSeq) return;
+        currentBmp = bmp; lastResult = null; $("preview").src = src; $("readout").hidden = true;
+      }
+      async function pickSample(el) {
+        if (busy) return;
+        const seq = ++imgSeq;
+        for (const t of $("samples").children) t.classList.toggle("active", t === el);
+        $("uploadLabel").textContent = "Upload or drop a photo";
+        $("status").classList.remove("err", "ok");
+        try { await useURL(el.dataset.src, seq); } catch (err) { if (seq === imgSeq) { $("status").textContent = "Could not load sample: " + (err?.message || err); $("status").classList.add("err"); } }
+      }
+      async function handleFile(file) {
+        if (!file || busy) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const bmp = await urlToBitmap(objUrl);
+          if (seq !== imgSeq) return;
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          currentBmp = bmp; lastResult = null;
+          $("preview").src = dataUrl; $("readout").hidden = true;
+          $("uploadLabel").textContent = file.name || "Uploaded photo";
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = ready ? `Loaded ${file.name || "photo"} — click Estimate surface normals.` : `Loaded ${file.name || "photo"} — load the model to estimate normals.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const t of $("samples").children) { t.addEventListener("click", () => pickSample(t)); t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(t); } }); }
       pickSample($("samples").firstElementChild);
 
@@ -73,19 +150,19 @@
         mount: $("model-loader"),
         model: { modelId: "onnx-community/sapiens-normal-0.3b", runtime: "onnxruntime-web", dtype: "q8", sizeMB: 444, requiresWebGPU: false },
         load: (onProgress) => engine.load(onProgress),
-        onReady: () => { $("run").disabled = false; if (autoRun) $("run").click(); },
+        onReady: () => { ready = true; $("run").disabled = busy; if (autoRun) $("run").click(); },
       });
 
       $("run").addEventListener("click", async () => {
-        if (!currentBmp) return;
-        $("run").disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Estimating surface normals… (60–90 s on CPU)";
+        if (!currentBmp || busy) return;
+        busy = true; $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Estimating surface normals… (60–90 s on CPU)";
         try {
           const r = await engine.estimate(await createImageBitmap(currentBmp));
           lastResult = r; if (r.bitmap) drawNormalBitmap($("normalCanvas"), r.bitmap);
           $("readout").hidden = false; $("rBackend").textContent = r.device.toUpperCase(); $("rMs").textContent = r.ms + " ms"; $("rDims").textContent = `${r.width} × ${r.height}`;
           $("status").textContent = "Done."; $("status").classList.add("ok");
         } catch (err) { $("status").textContent = "Estimation failed: " + err.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { busy = false; $("run").disabled = !ready; uploadFile.disabled = false; }
       });
       function report(e) { if (!lastResult) return; const c = $("normalCanvas"), rect = c.getBoundingClientRect(); const n = pickNormal(lastResult.normals, lastResult.width, lastResult.height, (e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height); $("pick").textContent = `normal = [${n.map((x) => x.toFixed(3)).join(", ")}]`; }
       $("normalCanvas").addEventListener("pointermove", report); $("normalCanvas").addEventListener("click", report);

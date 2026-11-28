@@ -6,6 +6,25 @@
     <meta name="description" content="Estimate the rotation and scale between two views from ALIKED + LightGlue correspondences (RANSAC), then warp one onto the other into an aligned overlay — the core of panorama stitching, on-device." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='13'>🔗</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">ALIKED + LightGlue</a></p>
@@ -18,6 +37,19 @@
       <h3 id="run-h">Run it</h3>
       <div id="model-loader"></div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload View A</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDropB" for="uploadFileB">
+          <span id="uploadLabelB">Upload View B (optional)</span>
+          <input type="file" id="uploadFileB" accept="image/*" />
+        </label>
+        <button id="clearImgB" type="button" class="secondary" hidden>Use transformed copy</button>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample scenes"></div>
       <div class="slider-row"><label for="rot">True rotation applied to view B</label><input type="range" id="rot" min="-45" max="45" step="1" value="25" /><output id="rotOut">25°</output></div>
       <div class="slider-row"><label for="scl">True scale applied to view B</label><input type="range" id="scl" min="0.7" max="1.3" step="0.05" value="0.85" /><output id="sclOut">0.85×</output></div>
@@ -46,22 +78,88 @@
       const $=id=>document.getElementById(id); const engine=new MatchEngine();
       const MEDIA="/web-ai-showcase/media/assets/";
       const SAMPLES=[{src:MEDIA+"city-street.jpg",alt:"A city street"},{src:MEDIA+"mountain-landscape.jpg",alt:"A mountain landscape"},{src:MEDIA+"fruit-still-life.jpg",alt:"A fruit still life"}];
-      let baseImg=null,imgB=null;
+      let baseImg=null,imgB=null,customB=false,imgSeq=0,imgSeqB=0,busy=false;
+      const uploadFile=$("uploadFile"),uploadDrop=$("uploadDrop"),uploadLabel=$("uploadLabel");
+      const uploadFileB=$("uploadFileB"),uploadDropB=$("uploadDropB"),uploadLabelB=$("uploadLabelB"),clearImgB=$("clearImgB");
       const setStatus=(m,c)=>{$("status").textContent=m;$("status").classList.remove("err","ok");if(c)$("status").classList.add(c);};
+      function fileToDataURL(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(new Error("Could not read file"));r.readAsDataURL(file);});}
+      function drawPreview(){if(!baseImg)return;const cv=$("overlay");cv.width=baseImg.naturalWidth;cv.height=baseImg.naturalHeight;const ctx=cv.getContext("2d");ctx.clearRect(0,0,cv.width,cv.height);ctx.drawImage(baseImg,0,0);}
       $("samples").replaceChildren(...SAMPLES.map((s,i)=>{const b=document.createElement("img");b.className="sample-thumb"+(i===0?" active":"");b.src=s.src;b.alt=s.alt;b.tabIndex=0;b.setAttribute("role","button");b.addEventListener("click",()=>pick(s,b));b.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick(s,b);}});return b;}));
-      async function makeB(){const c=transformView(baseImg,{rotate:+$("rot").value,scale:+$("scl").value});imgB=await decodeImage(c.toDataURL("image/jpeg",0.92));}
-      async function pick(s,el){for(const t of $("samples").children)t.classList.toggle("active",t===el);baseImg=await decodeImage(s.src);await makeB();$("run").disabled=!engine.ready;$("metrics").hidden=true;$("overlayNote").hidden=true;}
-      $("rot").addEventListener("input",async()=>{$("rotOut").textContent=$("rot").value+"°";await makeB();});
-      $("scl").addEventListener("input",async()=>{$("sclOut").textContent=(+$("scl").value).toFixed(2)+"×";await makeB();});
-      createModelLoader({mount:$("model-loader"),model:{modelId:"bukuroo/ALIKED-LightGlue-ONNX",runtime:"onnxruntime-web",dtype:"fp32",sizeMB:51,requiresWebGPU:false},load:async op=>{await engine.load(op);return engine;},onReady:()=>{$("run").disabled=!baseImg;setStatus("Model ready.","ok");}});
+      async function makeB(){if(!baseImg)return;const c=transformView(baseImg,{rotate:+$("rot").value,scale:+$("scl").value});imgB=await decodeImage(c.toDataURL("image/jpeg",0.92));}
+      async function pick(s,el){
+        if(busy)return;
+        const seq=++imgSeq;
+        for(const t of $("samples").children)t.classList.toggle("active",t===el);
+        customB=false;clearImgB.hidden=true;uploadLabel.textContent="Upload View A";uploadLabelB.textContent="Upload View B (optional)";
+        const im=await decodeImage(s.src);
+        if(seq!==imgSeq)return;
+        baseImg=im;await makeB();
+        if(seq!==imgSeq)return;
+        $("run").disabled=!engine.ready||busy;$("metrics").hidden=true;$("overlayNote").hidden=true;drawPreview();
+      }
+      async function handleFile(file,slot){
+        if(!file||busy)return;
+        if(file.type&&!file.type.startsWith("image/")){setStatus("Please choose an image file.","err");return;}
+        const isB=slot==="B";
+        const seq=isB?++imgSeqB:++imgSeq;
+        const objUrl=URL.createObjectURL(file);
+        try{
+          await decodeImage(objUrl);
+          const dataUrl=await fileToDataURL(file);
+          const im=await decodeImage(dataUrl);
+          if(seq!==(isB?imgSeqB:imgSeq))return;
+          const label=file.name||(isB?"View B":"View A");
+          $("metrics").hidden=true;$("overlayNote").hidden=true;
+          if(isB){
+            imgB=im;customB=true;uploadLabelB.textContent=label;clearImgB.hidden=false;
+            setStatus(engine.ready?`Loaded View B (${label}) — click Align to warp View B onto View A.`:`Loaded View B (${label}) — load the model to align.`);
+          }else{
+            for(const t of $("samples").children)t.classList.remove("active");
+            baseImg=im;uploadLabel.textContent=label;
+            if(!customB)await makeB();
+            if(seq!==imgSeq)return;
+            drawPreview();
+            setStatus(engine.ready?`Loaded View A (${label}) — click Align.`:`Loaded View A (${label}) — load the model to align.`);
+          }
+          $("run").disabled=!(engine.ready&&baseImg&&imgB)||busy;
+        }catch(err){
+          if(seq!==(isB?imgSeqB:imgSeq))return;
+          setStatus("Could not read image: "+(err?.message||"unsupported file"),"err");
+        }finally{URL.revokeObjectURL(objUrl);}
+      }
+      function wireUpload(input,drop,slot){
+        input.addEventListener("change",()=>{const f=input.files?.[0];input.value="";if(f)handleFile(f,slot);});
+        ["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();if(!input.disabled)drop.classList.add("drag");}));
+        ["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,()=>drop.classList.remove("drag")));
+        drop.addEventListener("drop",e=>{e.preventDefault();e.stopPropagation();if(input.disabled)return;const f=e.dataTransfer?.files?.[0];if(f)handleFile(f,slot);});
+      }
+      wireUpload(uploadFile,uploadDrop,"A");
+      wireUpload(uploadFileB,uploadDropB,"B");
+      document.addEventListener("paste",e=>{
+        if(e.defaultPrevented||uploadFile.disabled)return;
+        const t=e.target;
+        if((t?.tagName==="INPUT"&&t.type!=="file")||t?.tagName==="TEXTAREA"||t?.isContentEditable)return;
+        const item=Array.from(e.clipboardData?.items||[]).find(i=>i.type.startsWith("image/"));
+        const f=item?.getAsFile();
+        if(f){e.preventDefault();handleFile(f,"A");}
+      });
+      clearImgB.addEventListener("click",async()=>{
+        if(busy||!baseImg)return;
+        customB=false;clearImgB.hidden=true;uploadLabelB.textContent="Upload View B (optional)";
+        await makeB();setStatus("Switched back to transformed copy of View A.");
+      });
+      $("rot").addEventListener("input",async()=>{$("rotOut").textContent=$("rot").value+"°";if(busy||!baseImg)return;customB=false;clearImgB.hidden=true;uploadLabelB.textContent="Upload View B (optional)";await makeB();});
+      $("scl").addEventListener("input",async()=>{$("sclOut").textContent=(+$("scl").value).toFixed(2)+"×";if(busy||!baseImg)return;customB=false;clearImgB.hidden=true;uploadLabelB.textContent="Upload View B (optional)";await makeB();});
+      createModelLoader({mount:$("model-loader"),model:{modelId:"bukuroo/ALIKED-LightGlue-ONNX",runtime:"onnxruntime-web",dtype:"fp32",sizeMB:51,requiresWebGPU:false},load:async op=>{await engine.load(op);return engine;},onReady:()=>{$("run").disabled=!(baseImg&&imgB)||busy;setStatus("Model ready.","ok");}});
       pick(SAMPLES[0],$("samples").firstElementChild);
       $("run").addEventListener("click",async()=>{
-        if(!engine.ready||!baseImg||!imgB)return;$("run").disabled=true;setStatus("Matching + fitting transform…");
+        if(!engine.ready||!baseImg||!imgB||busy)return;
+        busy=true;$("run").disabled=true;uploadFile.disabled=true;uploadFileB.disabled=true;clearImgB.disabled=true;setStatus("Matching + fitting transform…");
         try{
           const[a,b]=await Promise.all([toBitmap(baseImg),toBitmap(imgB)]);
           const r=await engine.match(a,b,{minScore:0.3});
           const sim=estimateSimilarity(r.pairs,{thresh:6,iters:400});
-          if(!sim){setStatus("Not enough consistent matches to align.","err");$("run").disabled=false;return;}
+          if(!sim){setStatus("Not enough consistent matches to align.","err");return;}
           $("rRot").textContent=(-sim.thetaDeg).toFixed(1)+"°"; // B was rotated +θ vs A; recovered A→B is θ, so B→A is −θ
           $("rScale").textContent=(1/sim.s).toFixed(2)+"×";
           $("rInliers").textContent=sim.inliers.length+" / "+r.pairs.length;
@@ -78,7 +176,8 @@
           ctx.globalAlpha=0.5; ctx.setTransform(ia,ib,ic,id,ie,iff); ctx.drawImage(imgB,0,0);
           ctx.setTransform(1,0,0,1,0,0); ctx.globalAlpha=1;
           setStatus(`Aligned: recovered ${(-sim.thetaDeg).toFixed(1)}° rotation, ${(1/sim.s).toFixed(2)}× scale (${sim.inliers.length} inliers).`,"ok");
-        }catch(e){setStatus("Failed: "+e.message,"err");}finally{$("run").disabled=false;}
+        }catch(e){setStatus("Failed: "+e.message,"err");}
+        finally{busy=false;$("run").disabled=!(engine.ready&&baseImg&&imgB);uploadFile.disabled=false;uploadFileB.disabled=false;clearImgB.disabled=false;}
       });
     </script>
   </body>

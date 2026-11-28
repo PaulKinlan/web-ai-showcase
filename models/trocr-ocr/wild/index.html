@@ -7,6 +7,26 @@
     <meta name="description" content="Point your camera at a line of text, line it up in the reticle, and read it on the fly — live webcam OCR with TrOCR, entirely on-device." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔠</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+      .upload-preview { max-inline-size: 100%; max-block-size: 220px; object-fit: contain; border-radius: var(--radius-sm); border: 1px solid var(--border); margin-top: .5rem; display: block; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">TrOCR</a></p>
@@ -30,7 +50,14 @@
             <button id="camBtn" type="button">Start camera</button>
             <button id="shotBtn" type="button" disabled>Read framed line</button>
           </div>
-          <p class="crop-hint">Fit one line of text between the guide lines, then read.</p>
+          <div class="upload-row">
+            <label class="upload-btn" id="uploadDrop" for="uploadFile">
+              <span id="uploadLabel">Upload or drop a line of text</span>
+              <input type="file" id="uploadFile" accept="image/*" />
+            </label>
+          </div>
+          <img id="uploadPreview" class="upload-preview" alt="Uploaded line of text" hidden />
+          <p class="crop-hint">Fit one line of text between the guide lines (or upload an image above), then read.</p>
           <div class="crop-wrap" style="position:relative">
             <video id="video" playsinline muted style="max-inline-size:100%;border-radius:8px;display:block;background:#000"></video>
             <div id="reticle" aria-hidden="true" style="position:absolute;left:8%;right:8%;top:44%;height:12%;border:2px solid #6366f1;border-radius:4px;box-shadow:0 0 0 999px rgba(20,20,30,.35);pointer-events:none"></div>
@@ -53,13 +80,59 @@
       const style = document.createElement("style"); style.textContent = OCR_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new OcrEngine();
-      let stream = null, ready = false;
+      let stream = null, ready = false, busy = false, imgSeq = 0, uploadedDataUrl = null, inputMode = "camera";
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+
+      function syncControls() {
+        const hasSource = inputMode === "upload" ? Boolean(uploadedDataUrl) : Boolean(stream);
+        $("shotBtn").disabled = busy || !ready || !hasSource;
+        uploadFile.disabled = busy;
+      }
+      function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
+      function fileToDataURL(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error("Could not read file")); r.readAsDataURL(file); }); }
+      async function handleFile(file) {
+        if (!file || busy) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("runStatus").textContent = "Please choose an image file."; $("runStatus").classList.remove("ok"); $("runStatus").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decode(objUrl);
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          uploadedDataUrl = dataUrl; inputMode = "upload";
+          const prev = $("uploadPreview"); prev.src = dataUrl; prev.hidden = false;
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          $("shotBtn").textContent = "Read uploaded line";
+          $("runStatus").classList.remove("err", "ok");
+          $("runStatus").textContent = ready ? `Loaded ${file.name || "image"} — click Read uploaded line.` : `Loaded ${file.name || "image"} — load the model to read it.`;
+          syncControls();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("runStatus").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("runStatus").classList.remove("ok"); $("runStatus").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
 
       createModelLoader({
         mount: $("model-loader"),
         model: { modelId: "Xenova/trocr-small-printed", runtime: "transformers.js", dtype: "q8", sizeMB: 185, requiresWebGPU: false },
         load: async (onProgress) => { await engine.load(onProgress); return engine; },
-        onReady: () => { ready = true; if (stream) $("shotBtn").disabled = false; },
+        onReady: () => { ready = true; syncControls(); },
       });
 
       $("camBtn").addEventListener("click", async () => {
@@ -67,8 +140,9 @@
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
           $("video").srcObject = stream; await $("video").play();
-          $("camBtn").textContent = "Camera on";
-          $("shotBtn").disabled = !ready;
+          inputMode = "camera"; $("uploadPreview").hidden = true;
+          $("camBtn").textContent = "Camera on"; $("shotBtn").textContent = "Read framed line";
+          syncControls();
           $("runStatus").textContent = ready ? "Line up some text and read it." : "Camera on — waiting for the model to finish loading…";
         } catch (err) {
           $("runStatus").textContent = "Camera unavailable: " + err.message; $("runStatus").classList.add("err");
@@ -76,16 +150,22 @@
       });
 
       $("shotBtn").addEventListener("click", async () => {
-        const v = $("video");
-        if (!v.videoWidth) { $("runStatus").textContent = "Camera not ready yet."; return; }
-        $("shotBtn").disabled = true; $("runStatus").classList.remove("err", "ok"); $("runStatus").textContent = "Reading…";
+        if (!ready || busy) return;
+        let url;
+        if (inputMode === "upload" && uploadedDataUrl) {
+          url = uploadedDataUrl;
+        } else {
+          const v = $("video");
+          if (!v.videoWidth) { $("runStatus").textContent = "Camera not ready yet."; return; }
+          // Crop the reticle band (left 8%..92%, top 44%..56%) from the live frame.
+          const vw = v.videoWidth, vh = v.videoHeight;
+          const sx = vw * 0.08, sw = vw * 0.84, sy = vh * 0.44, sh = vh * 0.12;
+          const c = $("canvas"); c.width = Math.round(sw); c.height = Math.round(sh);
+          c.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+          url = c.toDataURL("image/png");
+        }
+        busy = true; syncControls(); $("runStatus").classList.remove("err", "ok"); $("runStatus").textContent = "Reading…";
         $("textOut").innerHTML = '<span class="cursor">&nbsp;</span>';
-        // Crop the reticle band (left 8%..92%, top 44%..56%) from the live frame.
-        const vw = v.videoWidth, vh = v.videoHeight;
-        const sx = vw * 0.08, sw = vw * 0.84, sy = vh * 0.44, sh = vh * 0.12;
-        const c = $("canvas"); c.width = Math.round(sw); c.height = Math.round(sh);
-        c.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
-        const url = c.toDataURL("image/png");
         let text = "";
         try {
           const r = await engine.recognize(url, 48, (m) => { text += m.token; $("textOut").innerHTML = escapeHTML(text) + '<span class="cursor">&nbsp;</span>'; });
@@ -93,7 +173,7 @@
           $("readout").hidden = false; $("rBackend").textContent = r.device.toUpperCase(); $("rTok").textContent = r.tokens; $("rMs").textContent = r.ms + " ms";
           $("runStatus").textContent = "Done."; $("runStatus").classList.add("ok");
         } catch (err) { $("runStatus").textContent = "Failed: " + err.message; $("runStatus").classList.add("err"); $("textOut").textContent = ""; }
-        finally { $("shotBtn").disabled = false; }
+        finally { busy = false; syncControls(); }
       });
 
       addEventListener("pagehide", () => { stream?.getTracks().forEach((t) => t.stop()); });

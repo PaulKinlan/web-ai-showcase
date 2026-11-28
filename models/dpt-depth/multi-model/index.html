@@ -7,6 +7,25 @@
     <meta name="description" content="Chain two local models: DPT estimates per-pixel depth, SegFormer labels every pixel with a semantic class, and we average depth per class — so you learn how far the sky, the floor, and the person are. All on-device." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗻</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">DPT</a></p>
@@ -27,6 +46,12 @@
       <h3>1 · Pick a scene</h3>
       <div id="dpt-loader"></div>
       <div id="seg-loader"></div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop a scene photo</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <div class="sample-strip" id="samples" aria-label="Sample images">
         <img class="sample-thumb active" src="../sample-room.jpg" data-src="../sample-room.jpg" alt="A sunlit bedroom" tabindex="0" role="button" />
         <img class="sample-thumb" src="../sample-street.jpg" data-src="../sample-street.jpg" alt="A riverside at golden hour" tabindex="0" role="button" />
@@ -71,14 +96,64 @@
       const $ = (id) => document.getElementById(id);
       const dpt = new DepthEngine();
       const seg = new SegformerEngine();
-      let currentURL = null, currentSrc = null, dptReady = false, segReady = false;
+      let currentURL = null, currentSrc = null, dptReady = false, segReady = false, imgSeq = 0, busy = false;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
 
+      function maybeEnable() { $("run").disabled = busy || !(dptReady && segReady && currentURL); }
+      function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
+      function fileToDataURL(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error("Could not read file")); r.readAsDataURL(file); }); }
       async function useSample(el) {
+        if (busy) return;
+        const seq = ++imgSeq;
         for (const t of $("samples").children) t.classList.toggle("active", t === el);
+        $("uploadLabel").textContent = "Upload or drop a scene photo";
+        const dataUrl = await urlToDataURL(el.dataset.src);
+        if (seq !== imgSeq) return;
         currentSrc = el.dataset.src;
-        currentURL = await urlToDataURL(el.dataset.src);
+        currentURL = dataUrl;
         $("readout").hidden = true; $("rankList").replaceChildren(); $("rankEmpty").hidden = false;
+        maybeEnable();
       }
+      async function handleFile(file) {
+        if (!file || busy) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const img = await decode(objUrl);
+          if (seq !== imgSeq) return;
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "Uploaded scene";
+          currentSrc = dataUrl; currentURL = dataUrl;
+          const dc = $("depthCanvas"); dc.width = img.naturalWidth; dc.height = img.naturalHeight; dc.getContext("2d").drawImage(img, 0, 0);
+          const sc = $("segCanvas"); sc.getContext("2d").clearRect(0, 0, sc.width, sc.height);
+          $("readout").hidden = true; $("rankList").replaceChildren(); $("rankEmpty").hidden = false;
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = (dptReady && segReady) ? `Loaded ${file.name || "scene"} — click Analyse depth per class.` : `Loaded ${file.name || "scene"} — load both models to analyse.`;
+          maybeEnable();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       for (const thumb of $("samples").children) {
         thumb.addEventListener("click", () => useSample(thumb));
         thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); useSample(thumb); } });
@@ -88,24 +163,24 @@
       let dptDtype = "q8";
       try { if ("gpu" in navigator && await navigator.gpu.requestAdapter()) dptDtype = "fp16"; } catch { /* wasm */ }
       const autoRun = new URLSearchParams(location.search).has("auto");
-      function maybeAuto() { if (autoRun && dptReady && segReady) $("run").click(); }
+      function maybeAuto() { if (autoRun && dptReady && segReady && !busy) $("run").click(); }
 
       createModelLoader({
         mount: $("dpt-loader"),
         model: { modelId: "Xenova/dpt-hybrid-midas", runtime: "transformers.js", dtype: dptDtype, sizeMB: 210, requiresWebGPU: false },
         load: (onProgress) => dpt.load(onProgress),
-        onReady: () => { dptReady = true; if (segReady) $("run").disabled = false; maybeAuto(); },
+        onReady: () => { dptReady = true; maybeEnable(); maybeAuto(); },
       });
       createModelLoader({
         mount: $("seg-loader"),
         model: { modelId: "Xenova/segformer-b0-finetuned-ade-512-512", runtime: "transformers.js", dtype: "q8", sizeMB: 15, requiresWebGPU: false },
         load: (onProgress) => seg.load(onProgress),
-        onReady: () => { segReady = true; if (dptReady) $("run").disabled = false; maybeAuto(); },
+        onReady: () => { segReady = true; maybeEnable(); maybeAuto(); },
       });
 
       $("run").addEventListener("click", async () => {
-        if (!currentURL) { $("status").textContent = "Pick a scene first."; return; }
-        $("run").disabled = true; $("status").classList.remove("err"); $("status").textContent = "Running DPT depth + SegFormer segmentation…";
+        if (!currentURL || busy) { if (!currentURL) $("status").textContent = "Pick a scene first."; return; }
+        busy = true; maybeEnable(); uploadFile.disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Running DPT depth + SegFormer segmentation…";
         try {
           const [d, s] = await Promise.all([dpt.estimate(currentURL, "turbo"), seg.segment(currentURL)]);
 
@@ -139,7 +214,7 @@
           $("status").textContent = `Ranked ${ranked.length} thing(s) by distance — nearest first.`; $("status").classList.add("ok");
         } catch (err) {
           $("status").textContent = "Analysis failed: " + err.message; $("status").classList.add("err");
-        } finally { $("run").disabled = false; }
+        } finally { busy = false; uploadFile.disabled = false; maybeEnable(); }
       });
 
       function renderRanked(ranked) {

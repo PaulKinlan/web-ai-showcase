@@ -7,6 +7,26 @@
     <meta name="description" content="Point your webcam and let ViT-GPT2 describe what it sees, frame by frame — a live on-device image narrator, no video ever leaving the tab." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>💬</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+      .upload-preview { max-inline-size: 100%; max-block-size: 280px; object-fit: contain; border-radius: var(--radius-sm); border: 1px solid var(--border); margin-top: .4rem; display: block; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">ViT-GPT2</a></p>
@@ -33,6 +53,13 @@
             <button id="capture" type="button" disabled>Caption this frame</button>
             <button id="loop" type="button" class="secondary" disabled>Auto-narrate: off</button>
           </div>
+          <div class="upload-row">
+            <label class="upload-btn" id="uploadDrop" for="uploadFile">
+              <span id="uploadLabel">Upload or drop an image</span>
+              <input type="file" id="uploadFile" accept="image/*" />
+            </label>
+          </div>
+          <img id="uploadPreview" class="upload-preview" alt="Uploaded photo to caption" hidden />
           <p class="status" id="camStatus" role="status" aria-live="polite"></p>
         </div>
         <div style="flex:1 1 260px">
@@ -57,24 +84,72 @@
       const $ = (id) => document.getElementById(id);
       const engine = new CaptionEngine();
       const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
-      let stream = null, ready = false, looping = false;
+      let stream = null, ready = false, looping = false, busy = false, imgSeq = 0, uploadedDataUrl = null, inputMode = "camera";
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+
+      function syncControls() {
+        const hasSource = inputMode === "upload" ? Boolean(uploadedDataUrl) : Boolean(stream);
+        $("capture").disabled = busy || !ready || !hasSource;
+        uploadFile.disabled = busy;
+      }
+      function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
+      async function handleFile(file) {
+        if (!file || busy) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("camStatus").textContent = "Please choose an image file."; $("camStatus").classList.remove("ok"); $("camStatus").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decode(objUrl);
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          looping = false; $("loop").textContent = "Auto-narrate: off";
+          uploadedDataUrl = dataUrl; inputMode = "upload";
+          const prev = $("uploadPreview"); prev.src = dataUrl; prev.hidden = false;
+          $("uploadLabel").textContent = file.name || "Uploaded image";
+          $("capture").textContent = "Caption uploaded image";
+          $("camStatus").classList.remove("err", "ok");
+          $("camStatus").textContent = ready ? `Loaded ${file.name || "image"} — click Caption uploaded image.` : `Loaded ${file.name || "image"} — load the model to caption it.`;
+          syncControls();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("camStatus").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("camStatus").classList.remove("ok"); $("camStatus").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
 
       createModelLoader({
         mount: $("model-loader"),
         model: { modelId: "Xenova/vit-gpt2-image-captioning", runtime: "transformers.js", dtype: "q8", sizeMB: 250, requiresWebGPU: false },
         load: async (onProgress) => { await engine.load(onProgress); return engine; },
-        onReady: () => { ready = true; if (stream) $("capture").disabled = false; },
+        onReady: () => { ready = true; syncControls(); },
       });
 
       $("start").addEventListener("click", async () => {
-        $("camStatus").classList.remove("err");
+        $("camStatus").classList.remove("err", "ok");
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
           video.srcObject = stream; await video.play();
+          inputMode = "camera"; $("uploadPreview").hidden = true;
+          $("capture").textContent = "Caption this frame";
           $("camStatus").textContent = "Camera on."; $("camStatus").classList.add("ok");
-          $("loop").disabled = false; if (ready) $("capture").disabled = false;
+          $("loop").disabled = false; syncControls();
         } catch (err) {
-          $("camStatus").textContent = "Camera unavailable: " + err.message + " — you can still use the other pages.";
+          $("camStatus").textContent = "Camera unavailable: " + err.message + " — upload an image below instead.";
           $("camStatus").classList.add("err");
         }
       });
@@ -87,19 +162,25 @@
 
       async function captionFrame() {
         if (!ready) { $("runStatus").textContent = "Model still loading…"; return; }
-        $("capture").disabled = true; $("runStatus").classList.remove("err"); $("runStatus").textContent = "Generating…";
+        if (busy) return;
+        const fromCamera = inputMode === "camera";
+        if (fromCamera && !stream) return;
+        if (!fromCamera && !uploadedDataUrl) return;
+        busy = true; syncControls(); $("runStatus").classList.remove("err", "ok"); $("runStatus").textContent = "Generating…";
         $("caption").innerHTML = '<span class="cursor">&nbsp;</span>'; let text = "";
         try {
-          const url = grabFrame();
+          const url = fromCamera ? grabFrame() : uploadedDataUrl;
           const r = await engine.caption(url, 30, (m) => { text += m.token; $("caption").innerHTML = escapeHTML(text) + '<span class="cursor">&nbsp;</span>'; });
           $("caption").textContent = r.caption;
           $("readout").hidden = false; $("rBackend").textContent = r.device.toUpperCase(); $("rTok").textContent = r.tokens; $("rMs").textContent = r.ms + " ms";
           $("runStatus").textContent = "Done."; $("runStatus").classList.add("ok");
         } catch (err) { $("runStatus").textContent = "Failed: " + err.message; $("runStatus").classList.add("err"); }
-        finally { $("capture").disabled = false; if (looping) captionFrame(); }
+        finally { busy = false; syncControls(); if (looping && inputMode === "camera") captionFrame(); }
       }
       $("capture").addEventListener("click", captionFrame);
       $("loop").addEventListener("click", () => {
+        if (!stream) return;
+        inputMode = "camera"; $("uploadPreview").hidden = true;
         looping = !looping;
         $("loop").textContent = "Auto-narrate: " + (looping ? "on" : "off");
         if (looping) captionFrame();

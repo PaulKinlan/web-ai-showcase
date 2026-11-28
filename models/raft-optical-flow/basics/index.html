@@ -7,6 +7,25 @@
     <meta name="description" content="The core capability: pan a photo by a known number of pixels, then watch RAFT recover the exact motion — a per-pixel flow field, on-device." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🌊</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">RAFT optical flow</a></p>
@@ -23,13 +42,26 @@
     <section class="panel" aria-labelledby="run-h">
       <h3 id="run-h">Run it</h3>
       <div id="model-loader"></div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload Frame 1 (or source photo)</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDropB" for="uploadFileB">
+          <span id="uploadLabelB">Upload Frame 2 (optional pair)</span>
+          <input type="file" id="uploadFileB" accept="image/*" />
+        </label>
+        <button id="clearFrame2" type="button" class="secondary" hidden>Use synthetic shift</button>
+      </div>
       <div class="flow-samples" id="samples" aria-label="Sample photos"></div>
       <div class="flow-controls">
         <label>Shift right: <input type="range" id="amt" min="4" max="28" step="2" value="16" /> <span id="amtv" class="flow-readout">16 px</span></label>
         <button id="run" type="button" disabled>Compute optical flow</button>
         <span class="flow-legend"><canvas id="wheel" width="72" height="72" aria-hidden="true"></canvas> direction → colour</span>
       </div>
-      <p class="flow-readout" id="readout" role="status" aria-live="polite"></p>
+      <p class="status flow-readout" id="readout" role="status" aria-live="polite"></p>
       <div class="flow-grid">
         <figure class="flow-cell"><canvas id="c1" role="img" aria-label="Frame 1"></canvas><figcaption>Frame 1</figcaption></figure>
         <figure class="flow-cell"><canvas id="c2" role="img" aria-label="Frame 2, shifted right by a known amount"></canvas><figcaption>Frame 2 (shifted →)</figcaption></figure>
@@ -53,7 +85,15 @@
         ["../../../media/assets/mountain-landscape.jpg", "Mountains"],
       ];
       const samplesEl = $("samples");
-      let bmp = null;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop"), uploadLabel = $("uploadLabel");
+      const uploadFileB = $("uploadFileB"), uploadDropB = $("uploadDropB"), uploadLabelB = $("uploadLabelB");
+      const clearFrame2Btn = $("clearFrame2");
+      let bmp = null, customFrame2Bmp = null, imgSeq = 0, imgSeqB = 0, ready = false, busy = false;
+      function setStatus(msg, cls = "") {
+        $("readout").textContent = msg;
+        $("readout").classList.remove("err", "ok");
+        if (cls) $("readout").classList.add(cls);
+      }
       for (const [src, alt] of SAMPLES) {
         const img = new Image();
         img.src = src;
@@ -63,20 +103,80 @@
         samplesEl.append(img);
       }
       async function pick(img, src) {
+        if (busy) return;
+        const seq = ++imgSeq;
         for (const c of samplesEl.children) c.classList.toggle("active", c === img);
-        bmp = await urlToBitmap(src);
-        putImageDataFit($("c1"), buildFrames(bmp, { dx: Number($("amt").value) }).frame1);
+        customFrame2Bmp = null; clearFrame2Btn.hidden = true;
+        uploadLabel.textContent = "Upload Frame 1 (or source photo)";
+        uploadLabelB.textContent = "Upload Frame 2 (optional pair)";
+        try {
+          const b = await urlToBitmap(src);
+          if (seq !== imgSeq) return;
+          bmp = b;
+          putImageDataFit($("c1"), buildFrames(bmp, { dx: Number($("amt").value) }).frame1);
+        } catch (err) {
+          if (seq === imgSeq) setStatus("Could not load sample: " + (err?.message || err), "err");
+        }
       }
+      async function handleFile(file, slot) {
+        if (!file || busy) return;
+        if (file.type && !file.type.startsWith("image/")) { setStatus("Please choose an image file.", "err"); return; }
+        const isB = slot === "B";
+        const seq = isB ? ++imgSeqB : ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const b = await urlToBitmap(objUrl);
+          if (seq !== (isB ? imgSeqB : imgSeq)) return;
+          const label = file.name || (isB ? "Frame 2" : "Frame 1");
+          if (isB) {
+            customFrame2Bmp = b; uploadLabelB.textContent = label; clearFrame2Btn.hidden = false;
+            putImageDataFit($("c2"), buildFrames(b, { dx: 0, dy: 0, zoom: 0 }).frame1);
+            setStatus(ready ? `Loaded Frame 2 (${label}) — click Compute optical flow for pair flow.` : `Loaded Frame 2 (${label}) — load the model to compute flow.`);
+          } else {
+            for (const c of samplesEl.children) c.classList.remove("active");
+            bmp = b; uploadLabel.textContent = label;
+            putImageDataFit($("c1"), buildFrames(bmp, { dx: Number($("amt").value) }).frame1);
+            setStatus(ready ? `Loaded Frame 1 (${label}) — click Compute optical flow.` : `Loaded Frame 1 (${label}) — load the model to compute flow.`);
+          }
+        } catch (err) {
+          if (seq !== (isB ? imgSeqB : imgSeq)) return;
+          setStatus("Could not read image: " + (err?.message || "unsupported file"), "err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      function wireUpload(input, drop, slot) {
+        input.addEventListener("change", () => { const f = input.files?.[0]; input.value = ""; if (f) handleFile(f, slot); });
+        ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); if (!input.disabled) drop.classList.add("drag"); }));
+        ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove("drag")));
+        drop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); if (input.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f, slot); });
+      }
+      wireUpload(uploadFile, uploadDrop, "A");
+      wireUpload(uploadFileB, uploadDropB, "B");
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f, "A"); }
+      });
+      clearFrame2Btn.addEventListener("click", () => {
+        if (busy) return;
+        customFrame2Bmp = null; clearFrame2Btn.hidden = true;
+        uploadLabelB.textContent = "Upload Frame 2 (optional pair)";
+        setStatus("Switched back to synthetic shift for Frame 2.");
+      });
       drawColorWheel($("wheel"), 36);
       $("amt").addEventListener("input", () => ($("amtv").textContent = $("amt").value + " px"));
 
       const engine = new FlowEngine();
-      let ready = false;
       $("run").addEventListener("click", async () => {
-        if (!ready || !bmp) return;
-        $("run").disabled = true;
-        $("readout").textContent = "Computing dense flow (RAFT)…";
-        const { frame1, frame2, appliedDx } = buildFrames(bmp, { dx: Number($("amt").value), dy: 0 });
+        if (!ready || !bmp || busy) return;
+        busy = true; $("run").disabled = true; uploadFile.disabled = true; uploadFileB.disabled = true; clearFrame2Btn.disabled = true;
+        setStatus("Computing dense flow (RAFT)…");
+        const isPair = Boolean(customFrame2Bmp);
+        const { frame1, frame2, appliedDx } = isPair
+          ? { frame1: buildFrames(bmp, { dx: 0, dy: 0, zoom: 0 }).frame1, frame2: buildFrames(customFrame2Bmp, { dx: 0, dy: 0, zoom: 0 }).frame1, appliedDx: 0 }
+          : buildFrames(bmp, { dx: Number($("amt").value), dy: 0 });
         putImageDataFit($("c1"), frame1);
         putImageDataFit($("c2"), frame2);
         try {
@@ -84,11 +184,16 @@
           putImageDataFit($("cf"), flowToImageData(r.u, r.v, r.w, r.h, r.maxMag));
           let su = 0, sv = 0, n = 0;
           for (let y = (r.h * 0.3) | 0; y < r.h * 0.7; y++) for (let x = (r.w * 0.3) | 0; x < r.w * 0.7; x++) { su += r.u[y * r.w + x]; sv += r.v[y * r.w + x]; n++; }
-          $("readout").textContent = `Applied: u=${appliedDx}, v=0 px · RAFT recovered: u=${(su / n).toFixed(1)}, v=${(sv / n).toFixed(1)} px · ${r.ms} ms`;
+          setStatus(
+            isPair
+              ? `Custom frame pair · RAFT mean (centre): u=${(su / n).toFixed(1)}, v=${(sv / n).toFixed(1)} px · ${r.ms} ms`
+              : `Applied: u=${appliedDx}, v=0 px · RAFT recovered: u=${(su / n).toFixed(1)}, v=${(sv / n).toFixed(1)} px · ${r.ms} ms`,
+            "ok",
+          );
         } catch (e) {
-          $("readout").textContent = "Flow failed: " + (e?.message || e);
+          setStatus("Flow failed: " + (e?.message || e), "err");
         } finally {
-          $("run").disabled = false;
+          busy = false; $("run").disabled = !ready; uploadFile.disabled = false; uploadFileB.disabled = false; clearFrame2Btn.disabled = false;
         }
       });
 
@@ -96,7 +201,7 @@
         mount: $("model-loader"),
         model: { modelId: "opencv/optical_flow_estimation_raft", runtime: "onnxruntime-web", dtype: "fp32", sizeMB: 64, requiresWebGPU: false },
         load: (onProgress) => engine.load(onProgress).then(() => engine),
-        onReady: () => { ready = true; $("run").disabled = false; if (!bmp) pick(samplesEl.children[0], SAMPLES[0][0]); },
+        onReady: () => { ready = true; $("run").disabled = busy; if (!bmp) pick(samplesEl.children[0], SAMPLES[0][0]); },
       });
     </script>
     <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>

@@ -7,6 +7,25 @@
     <meta name="description" content="The fundamental capability: handwritten strokes become text. Write on the pad or pick a manuscript line and watch TrOCR transcribe it locally, token by token." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✍️</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">TrOCR Handwriting</a></p>
@@ -37,8 +56,15 @@
       <p class="muted">
         A genuine handwritten manuscript page (public domain). Drag a box around <strong>one</strong>
         line — including the crossed-out words if you want to see how the model handles edits — and
-        read it.
+        read it, or upload your own handwritten note.
       </p>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Upload or drop a handwritten note</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+        <button id="useSample" class="chip" type="button" hidden>Reset to manuscript sample</button>
+      </div>
       <div class="crop-wrap"><canvas id="canvas" aria-label="Manuscript image — drag to box one line of handwriting"></canvas></div>
       <p class="crop-hint">Drag to select a single line. <button id="resetCrop" class="chip" type="button">Reset selection</button></p>
       <div class="field-row">
@@ -56,29 +82,80 @@
 
     <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>
     <script type="module">
-      import { OcrEngine, CropCanvas, DrawPad, escapeHTML, OCR_CSS } from "../hw.js";
+      import { OcrEngine, CropCanvas, DrawPad, fileToDataURL, escapeHTML, OCR_CSS } from "../hw.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       const style = document.createElement("style"); style.textContent = OCR_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
-      let engine = null;
+      let engine = null, ready = false, busy = false, imgSeq = 0;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       const pad = new DrawPad($("pad"));
       const crop = new CropCanvas($("canvas"));
       crop.setSrc("../sample-manuscript.jpg");
       $("clearPad").addEventListener("click", () => pad.clear());
       $("resetCrop").addEventListener("click", () => crop.reset());
+      function syncControls() {
+        $("readPad").disabled = busy || !ready;
+        $("readLine").disabled = busy || !ready;
+        uploadFile.disabled = busy;
+      }
+      function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
+      async function handleFile(file) {
+        if (!file || busy) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("s2").textContent = "Please choose an image file."; $("s2").classList.remove("ok"); $("s2").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          await decode(objUrl);
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq) return;
+          crop.setSrc(dataUrl);
+          $("uploadLabel").textContent = file.name || "Uploaded note";
+          $("useSample").hidden = false;
+          $("s2").classList.remove("err", "ok");
+          $("s2").textContent = ready ? `Loaded ${file.name || "note"} — drag a box around one line and click Read this line.` : `Loaded ${file.name || "note"} — load the model to read it.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("s2").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("s2").classList.remove("ok"); $("s2").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
+      $("useSample").addEventListener("click", () => {
+        if (busy) return;
+        ++imgSeq;
+        crop.setSrc("../sample-manuscript.jpg");
+        $("uploadLabel").textContent = "Upload or drop a handwritten note";
+        $("useSample").hidden = true;
+        $("s2").classList.remove("err", "ok"); $("s2").textContent = "";
+      });
 
       createModelLoader({
         mount: $("model-loader"),
         model: { modelId: "Xenova/trocr-small-handwritten", runtime: "transformers.js", dtype: "q8", sizeMB: 64, requiresWebGPU: false },
         load: async (onProgress) => { engine = new OcrEngine(); await engine.load(onProgress); return engine; },
-        onReady: () => { $("readPad").disabled = false; $("readLine").disabled = false; },
+        onReady: () => { ready = true; syncControls(); },
         dispose: (e) => e.worker.terminate(),
-        onDispose: () => { $("readPad").disabled = true; $("readLine").disabled = true; engine = null; },
+        onDispose: () => { ready = false; engine = null; syncControls(); },
       });
 
-      async function run(imageURL, statusEl, outEl, btns) {
+      async function run(imageURL, statusEl, outEl) {
+        if (!ready || busy) return;
+        busy = true; syncControls();
         statusEl.classList.remove("err", "ok");
-        for (const b of btns) b.disabled = true;
         statusEl.textContent = "Reading…";
         outEl.innerHTML = '<span class="cursor">&nbsp;</span>';
         let text = "";
@@ -94,13 +171,13 @@
           statusEl.textContent = "Failed: " + err.message;
           statusEl.classList.add("err");
           outEl.textContent = "";
-        } finally { for (const b of btns) b.disabled = false; }
+        } finally { busy = false; syncControls(); }
       }
       $("readPad").addEventListener("click", () => {
         if (pad.isEmpty()) { $("s1").textContent = "Write something first."; $("s1").classList.add("err"); return; }
-        run(pad.toDataURL(), $("s1"), $("out1"), [$("readPad")]);
+        run(pad.toDataURL(), $("s1"), $("out1"));
       });
-      $("readLine").addEventListener("click", () => run(crop.crop(), $("s2"), $("out2"), [$("readLine")]));
+      $("readLine").addEventListener("click", () => run(crop.crop(), $("s2"), $("out2")));
 
       if ("serviceWorker" in navigator) navigator.serviceWorker.register("/web-ai-showcase/sw.js").catch(() => {});
     </script>
