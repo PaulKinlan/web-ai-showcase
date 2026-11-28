@@ -1129,3 +1129,410 @@ test("checking state never flashes a Download button before cache inspection set
     assert.equal(bar.querySelector(".model-pack-primary").textContent, "Download all (2 models · ~45 MB)");
   });
 });
+
+// ── 6. Reviewer Regression Tests (Blockers 1–6 + Polish) ────────────────────────────────────────
+
+test("blocker 1: Clear all and releaseAll refuse while an individual loader is busy and reset clearConfirmOpen", async () => {
+  await withEnv({}, async (doc) => {
+    const m1 = doc.createElement("div");
+    const m2 = doc.createElement("div");
+    doc.body.append(m1, m2);
+
+    let resolve2 = null;
+    let disposes1 = 0;
+
+    const l1 = createModelLoader({
+      mount: m1,
+      model: { modelId: "org/ready-one", sizeMB: 10 },
+      load: async () => ({ ok: true }),
+      dispose: async () => { disposes1++; },
+    });
+    const l2 = createModelLoader({
+      mount: m2,
+      model: { modelId: "org/slow-two", sizeMB: 20 },
+      load: async () => {
+        await new Promise((r) => { resolve2 = r; });
+        return { ok: true };
+      },
+      dispose: async () => {},
+    });
+
+    const pack = createModelPack({ loaders: [l1, l2] });
+    await waitFor(() => l1.getSnapshot().state === "download-required" && l2.getSnapshot().state === "download-required");
+
+    // Load only l1 to ready, open drawer + clear confirm
+    await l1.triggerPrimaryAction();
+    pack.setExpanded(true);
+    pack.el.querySelector(".model-pack-clear").click();
+    assert.equal(pack.el.querySelector(".model-pack-clear-confirm").hidden, false);
+
+    // Start downloading l2 individually -> pack becomes busy, confirm resets, clear/release blocked
+    const p2 = l2.triggerPrimaryAction();
+    await waitFor(() => Boolean(resolve2) && pack.el.dataset.packState === "busy");
+    assert.equal(pack.el.querySelector(".model-pack-clear-confirm").hidden, true, "clear confirmation must reset when busy");
+    assert.equal(pack.el.querySelector(".model-pack-clear").disabled, true, "Clear all button must be disabled while busy");
+
+    const relRes = await pack.releaseAll();
+    const clrRes = await pack.clearAllCaches();
+    assert.deepEqual(relRes, [], "releaseAll must refuse while pack is busy");
+    assert.deepEqual(clrRes, [], "clearAllCaches must refuse while pack is busy");
+    assert.equal(disposes1, 0, "busy guard must not dispose ready sibling while another stage loads");
+
+    resolve2();
+    await p2;
+    await waitFor(() => pack.el.dataset.packState === "ready");
+    pack.destroy();
+  });
+});
+
+test("blocker 2: Load all (0 B) skips stage cleared while queued (never silently downloads), and blocks synchronous re-entry & post-destroy work", async () => {
+  await withEnv({}, async (doc) => {
+    const m1 = doc.createElement("div");
+    const m2 = doc.createElement("div");
+    const m3 = doc.createElement("div");
+    doc.body.append(m1, m2, m3);
+
+    let loads1 = 0, loads2 = 0, loads3 = 0;
+    let resolve1Reload = null;
+
+    const l1 = createModelLoader({
+      mount: m1,
+      model: { modelId: "org/s1", sizeMB: 10 },
+      load: async () => {
+        loads1++;
+        if (loads1 === 2) await new Promise((r) => { resolve1Reload = r; });
+        return { ok: true };
+      },
+      dispose: async () => {},
+    });
+    const l2 = createModelLoader({
+      mount: m2,
+      model: { modelId: "org/s2", sizeMB: 10 },
+      load: async () => { loads2++; return { ok: true }; },
+      dispose: async () => {},
+    });
+    const l3 = createModelLoader({
+      mount: m3,
+      model: { modelId: "org/s3", sizeMB: 10 },
+      load: async () => { loads3++; return { ok: true }; },
+      dispose: async () => {},
+    });
+
+    // Use concurrency=1 so stage 2 and stage 3 sit queued behind stage 1
+    const pack = createModelPack({ loaders: [l1, l2, l3], concurrency: 1 });
+    await waitFor(() => pack.el.dataset.packState === "actionable");
+    await pack.triggerPrimaryAction();
+    await waitFor(() => pack.el.dataset.packState === "ready");
+    await pack.releaseAll();
+    await waitFor(() => pack.el.querySelector(".model-pack-primary").textContent === "Load all into memory (0 B)");
+
+    // Test synchronous re-entry from subscribe() during triggerPrimaryAction()
+    let reentrantResult = null;
+    const unsub = pack.subscribe((snap) => {
+      if (snap.state === "busy" && reentrantResult === null) {
+        reentrantResult = pack.triggerPrimaryAction();
+      }
+    });
+
+    const loadBatch = pack.triggerPrimaryAction();
+    await waitFor(() => Boolean(resolve1Reload));
+    unsub();
+
+    // While stage 1 is reloading, clear stage 2's cache (flips stage 2 to download-required!)
+    await l2.clearCache();
+    assert.equal(l2.getSnapshot().actionKind, "download");
+
+    // Release stage 1 -> stage 2 MUST be skipped (never silently download during a 0 B Load batch!), stage 3 reloads
+    resolve1Reload();
+    await loadBatch;
+
+    assert.equal(loads1, 2);
+    assert.equal(loads2, 1, "cleared stage must NEVER silently download bytes inside a 0 B Load all batch");
+    assert.equal(loads3, 2, "still-cached stage 3 must complete its 0 B load");
+    assert.deepEqual(await reentrantResult, [], "synchronous re-entry during render() must be blocked cleanly");
+
+    // Destroy mid-batch bails queued targets cleanly
+    let resolveDestroyGate = null;
+    let tailLoads = 0;
+    const d1 = doc.createElement("div");
+    const d2 = doc.createElement("div");
+    doc.body.append(d1, d2);
+    const dl1 = createModelLoader({
+      mount: d1,
+      group: false,
+      model: { modelId: "org/d1", sizeMB: 5 },
+      load: async () => { await new Promise((r) => { resolveDestroyGate = r; }); return {}; },
+    });
+    const dl2 = createModelLoader({
+      mount: d2,
+      group: false,
+      model: { modelId: "org/d2", sizeMB: 5 },
+      load: async () => { tailLoads++; return {}; },
+    });
+    const pack2 = createModelPack({ loaders: [dl1, dl2], concurrency: 1 });
+    await waitFor(() => pack2.el.dataset.packState === "actionable");
+    const pDestroy = pack2.triggerPrimaryAction();
+    await waitFor(() => Boolean(resolveDestroyGate));
+    pack2.destroy();
+    resolveDestroyGate();
+    await pDestroy;
+    assert.equal(tailLoads, 0, "destroying a pack mid-batch must bail queued loaders");
+
+    pack.destroy();
+  });
+});
+
+test("blocker 3: inFlightOp unlocks and actions populate BEFORE synchronous terminal setState/emitChange/onReady/onError", async () => {
+  await withEnv({}, async (doc) => {
+    const m1 = doc.createElement("div");
+    doc.body.append(m1);
+
+    let sawReleaseBtnOnReady = false;
+    let releaseTriggeredFromOnReady = false;
+    let disposeCalls = 0;
+
+    const l1 = createModelLoader({
+      mount: m1,
+      group: false,
+      model: { modelId: "org/sync-ready", sizeMB: 12 },
+      load: async () => ({ ok: true }),
+      dispose: async () => { disposeCalls++; },
+      onReady: () => {
+        sawReleaseBtnOnReady = [...m1.querySelectorAll(".loader-actions button")].some((b) =>
+          /Release from memory/.test(b.textContent)
+        );
+        // Synchronous release() inside onReady MUST NOT return the completed load promise as a no-op!
+        releaseTriggeredFromOnReady = true;
+        void l1.release();
+      },
+    });
+
+    await waitFor(() => l1.getSnapshot().state === "download-required");
+    await l1.triggerPrimaryAction();
+    await waitFor(() => l1.getSnapshot().state === "released");
+
+    assert.equal(sawReleaseBtnOnReady, true, "Release from memory button must exist before onReady fires");
+    assert.equal(releaseTriggeredFromOnReady, true);
+    assert.equal(disposeCalls, 1, "synchronous loader.release() inside onReady must execute immediately");
+
+    // Verify error path also unlocks inFlightOp and renders Retry before onError fires
+    const m2 = doc.createElement("div");
+    doc.body.append(m2);
+    let attempts = 0;
+    let sawRetryBtnOnError = false;
+
+    const l2 = createModelLoader({
+      mount: m2,
+      group: false,
+      model: { modelId: "org/sync-err", sizeMB: 12 },
+      load: async () => {
+        attempts++;
+        if (attempts === 1) throw new Error("first-fail");
+        return { ok: true };
+      },
+      onError: () => {
+        sawRetryBtnOnError = [...m2.querySelectorAll(".loader-actions button")].some((b) =>
+          /Retry/.test(b.textContent)
+        );
+        // Synchronous retry inside onError must start attempt #2 immediately
+        if (attempts === 1) void l2.triggerPrimaryAction();
+      },
+    });
+
+    await waitFor(() => l2.getSnapshot().state === "download-required");
+    await l2.triggerPrimaryAction();
+    await waitFor(() => l2.getSnapshot().state === "ready");
+    assert.equal(sawRetryBtnOnError, true, "Retry button must exist before onError fires");
+    assert.equal(attempts, 2, "synchronous retry inside onError must not be swallowed by stale inFlightOp");
+  });
+});
+
+test("blocker 4: start()/refresh() is guarded by inFlightOp and catches unexpected errors on retries", async () => {
+  await withEnv({}, async (doc) => {
+    const m = doc.createElement("div");
+    doc.body.append(m);
+
+    let openCalls = 0;
+    const realOpen = globalThis.indexedDB.open;
+    globalThis.indexedDB = {
+      open: () => {
+        openCalls++;
+        return realOpen();
+      },
+    };
+
+    let errorCallbackCount = 0;
+    const ldr = createModelLoader({
+      mount: m,
+      group: false,
+      model: { modelId: "org/start-guard", sizeMB: 10 },
+      load: async () => ({ ok: true }),
+      onError: () => { errorCallbackCount++; },
+    });
+
+    // Overlapping refresh() while initial start() is checking must coalesce to the same promise
+    const pA = ldr.refresh();
+    const pB = ldr.refresh();
+    assert.equal(pA, pB, "overlapping start()/refresh() must share single inFlightOp");
+    await pA;
+    assert.equal(openCalls, 1, "coalesced refresh() must not double-run inspectModel");
+
+    // Force an unexpected synchronous throw inside start() during retry (e.g. broken performance.now)
+    const origPerfNow = performance.now;
+    performance.now = () => {
+      throw new Error("unexpected clock boom");
+    };
+    try {
+      await ldr.refresh();
+    } finally {
+      performance.now = origPerfNow;
+    }
+
+    assert.equal(ldr.getSnapshot().state, "error");
+    assert.match(m.querySelector(".status.err").textContent, /unexpected clock boom/);
+    assert.ok(
+      [...m.querySelectorAll(".loader-actions button")].some((b) => /Retry local check/.test(b.textContent)),
+    );
+    assert.equal(errorCallbackCount, 1);
+  });
+});
+
+test("blocker 5: Release all / Clear all / Update all clear lastTrackerSnap and stay indeterminate (never flash 99%)", async () => {
+  await withEnv({}, async (doc) => {
+    const m1 = doc.createElement("div");
+    const m2 = doc.createElement("div");
+    doc.body.append(m1, m2);
+
+    let resolveDispose = null;
+    const l1 = createModelLoader({
+      mount: m1,
+      model: { modelId: "org/m1", sizeMB: 40 },
+      load: async (onProgress) => {
+        onProgress({ status: "initiate", file: "model.onnx", total: 1000 });
+        onProgress({ status: "progress", file: "model.onnx", loaded: 1000, total: 1000 });
+        onProgress({ status: "done", file: "model.onnx" });
+        return { ok: true };
+      },
+      dispose: async () => {
+        await new Promise((r) => { resolveDispose = r; });
+      },
+    });
+    const l2 = createModelLoader({
+      mount: m2,
+      model: { modelId: "org/m2", sizeMB: 40 },
+      load: async (onProgress) => {
+        onProgress({ status: "initiate", file: "model.onnx", total: 1000 });
+        onProgress({ status: "progress", file: "model.onnx", loaded: 1000, total: 1000 });
+        onProgress({ status: "done", file: "model.onnx" });
+        return { ok: true };
+      },
+      dispose: async () => {},
+    });
+
+    const pack = createModelPack({ loaders: [l1, l2] });
+    await waitFor(() => pack.el.dataset.packState === "actionable");
+    await pack.triggerPrimaryAction();
+    await waitFor(() => pack.el.dataset.packState === "ready");
+
+    // Capture EVERY pct readout during Release all — must NEVER see "99%" or "100%" or numeric %
+    const seenReleasePcts = [];
+    const unsub = pack.subscribe((snap) => {
+      if (snap.state === "busy") seenReleasePcts.push(snap.progress.percent);
+    });
+    const relPromise = pack.releaseAll();
+    await waitFor(() => Boolean(resolveDispose));
+    assert.equal(pack.el.querySelector(".model-pack-pct").textContent, "…", "Release all must show indeterminate …");
+    resolveDispose();
+    await relPromise;
+    unsub();
+
+    assert.ok(seenReleasePcts.length >= 1);
+    assert.ok(
+      seenReleasePcts.every((pct) => pct === null),
+      `Release all must never flash stale numeric %, saw: ${JSON.stringify(seenReleasePcts)}`,
+    );
+
+    // Pure computePackProgress check for updating/clearing maintenance ops too
+    const updatingProg = computePackProgress([
+      mockSnap({ id: "a", state: "checking", operation: "updating", isBusy: true, sizeMB: 40, progress: { ratio: 1 } }),
+      mockSnap({ id: "b", state: "checking", operation: "updating", isBusy: true, sizeMB: 40, progress: { ratio: 1 } }),
+    ]);
+    assert.equal(updatingProg.indeterminate, true);
+    assert.equal(updatingProg.percent, null);
+
+    pack.destroy();
+  });
+});
+
+test("blocker 6 & polish: dynamic recomputeLayoutTargets clears stale tuck attrs, detects direct-mount shared grids, partial-size MB honesty, and calm SR live region", async () => {
+  await withEnv({}, async (doc) => {
+    const panel = doc.createElement("section");
+    const strip = doc.createElement("div");
+    strip.className = "loaders-strip";
+    const m1 = doc.createElement("div");
+    const m2 = doc.createElement("div");
+    strip.append(m1, m2);
+    const extraMount = doc.createElement("div");
+    panel.append(strip, extraMount);
+    doc.body.append(panel);
+
+    let emit1 = null;
+    let resolve1 = null;
+    const l1 = createModelLoader({
+      mount: m1,
+      model: { modelId: "org/known-size", sizeMB: 40 },
+      load: async (onProgress) => {
+        emit1 = onProgress;
+        await new Promise((r) => { resolve1 = r; });
+        return {};
+      },
+    });
+    const l2 = createModelLoader({
+      mount: m2,
+      model: { modelId: "org/unknown-size" }, // intentionally omits sizeMB
+      load: async () => ({}),
+    });
+
+    await waitFor(() => doc.querySelector(".model-pack-bar")?.dataset.packState === "actionable");
+    const bar = doc.querySelector(".model-pack-bar");
+
+    // Direct-mount shared grid (.loaders-strip) detected: bar sits before strip, strip is tucked
+    assert.ok(bar.parentNode === panel, "bar mounts before direct-mount .loaders-strip");
+    assert.ok(bar.nextSibling === strip);
+    assert.equal(strip.getAttribute("data-pack-grid-tucked"), "true");
+
+    // Adding a 3rd loader OUTSIDE strip changes sharedGrid -> null and MUST clear stale data-pack-grid-tucked!
+    const l3 = createModelLoader({
+      mount: extraMount,
+      model: { modelId: "org/outside", sizeMB: 10 },
+      load: async () => ({}),
+    });
+    await waitFor(() => l3.getSnapshot().state === "download-required");
+    assert.equal(
+      strip.hasAttribute("data-pack-grid-tucked"),
+      false,
+      "recomputeLayoutTargets must clear stale data-pack-grid-tucked from previous sharedGrid",
+    );
+
+    // Partial-size pack omits skewed MB readout during busy, AND SR live region stays calm across % ticks
+    bar.querySelector(".model-pack-primary").click();
+    await waitFor(() => Boolean(emit1));
+    const srEl = bar.querySelector(".model-pack-sr");
+    assert.equal(srEl.getAttribute("aria-live"), "polite");
+    assert.equal(bar.querySelector(".model-pack-status").hasAttribute("aria-live"), false);
+
+    emit1({ status: "initiate", file: "model.onnx", total: 1000 });
+    emit1({ status: "progress", file: "model.onnx", loaded: 200, total: 1000 });
+    const srBefore = srEl.textContent;
+    const statusText = bar.querySelector(".model-pack-status").textContent;
+    assert.doesNotMatch(statusText, /\/\s*\d+\s*MB/, "partial-size pack must not print skewed loaded/total MB");
+
+    emit1({ status: "progress", file: "model.onnx", loaded: 500, total: 1000 });
+    emit1({ status: "progress", file: "model.onnx", loaded: 800, total: 1000 });
+    assert.equal(srEl.textContent, srBefore, "per-chunk % ticks must not flood aria-live announcer");
+
+    resolve1();
+    await waitFor(() => bar.dataset.packState === "ready");
+    assert.match(srEl.textContent, /All 3 workflow models ready/);
+  });
+});
