@@ -21,6 +21,7 @@ let pipe = null;
 let device = "wasm";
 let loadingPromise = null;
 let loadEpoch = 0;
+let disposeEpoch = 0;
 
 // Strictly FIFO serialization of ONNX Runtime WASM operations (load, detect, dispose).
 let opQueue = Promise.resolve();
@@ -41,6 +42,7 @@ function post(msg) {
 }
 
 async function disposeLoaded() {
+  disposeEpoch += 1;
   loadEpoch += 1;
   loadingPromise = null;
   const prevPipe = pipe;
@@ -111,18 +113,17 @@ async function analyse(text) {
   return { text: source, tokens, spans };
 }
 
-async function detect(id, text, reqEpoch = loadEpoch) {
-  if (reqEpoch !== loadEpoch) {
+async function detect(id, text, reqDisposeEpoch = disposeEpoch) {
+  if (reqDisposeEpoch !== disposeEpoch) {
     throw makeCancelError("PII detection cancelled by dispose");
   }
   await ensureLoaded({ emitReady: false });
-  const postLoadEpoch = loadEpoch;
-  if (!pipe) {
+  if (reqDisposeEpoch !== disposeEpoch || !pipe) {
     throw makeCancelError("PII detection cancelled by dispose");
   }
   const t0 = performance.now();
   const r = await analyse(text);
-  if (postLoadEpoch !== loadEpoch) {
+  if (reqDisposeEpoch !== disposeEpoch) {
     throw makeCancelError("PII detection cancelled by dispose");
   }
   post({ type: "detect", id, ...r, ms: Math.round(performance.now() - t0), device });
@@ -135,10 +136,11 @@ self.addEventListener("message", async (e) => {
     if (type === "load") {
       await enqueueOp(() => ensureLoaded({ emitReady: true }));
     } else if (type === "detect") {
-      const reqEpoch = loadEpoch;
-      await enqueueOp(() => detect(id, data.text, reqEpoch));
+      const reqDisposeEpoch = disposeEpoch;
+      await enqueueOp(() => detect(id, data.text, reqDisposeEpoch));
     } else if (type === "dispose") {
       // Synchronously invalidate any in-flight load/detect before enqueuing final pipeline disposal.
+      disposeEpoch += 1;
       loadEpoch += 1;
       await enqueueOp(async () => {
         await disposeLoaded();

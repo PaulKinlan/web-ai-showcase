@@ -543,6 +543,12 @@
         $("preset-strip").replaceChildren(frag);
       }
 
+      function formatWinConfidencePct(label, pos) {
+        const win = label === "POSITIVE" ? Number(pos ?? 0.5) : 1 - Number(pos ?? 0.5);
+        const pct = Math.max(0, Math.min(100, win * 100));
+        return pct >= 99.95 ? "99.9+" : pct.toFixed(1);
+      }
+
       function applySentimentCard(prefix, res, leakLabel) {
         const pill = $(`${prefix}-sent-pill`);
         const barPos = $(`${prefix}-bar-pos`);
@@ -564,7 +570,7 @@
         const posPct = (res.pos * 100).toFixed(1);
         const negPct = (res.neg * 100).toFixed(1);
         pill.className = `mm-pill ${res.label === "POSITIVE" ? "is-pos" : "is-neg"}`;
-        pill.textContent = `${res.label} (${Math.max(res.pos, res.neg) * 100 >= 99.95 ? "99.9+" : (Math.max(res.pos, res.neg) * 100).toFixed(1)}%)`;
+        pill.textContent = `${res.label} (${formatWinConfidencePct(res.label, res.pos)}%)`;
         barPos.style.inlineSize = `${posPct}%`;
         barNeg.style.inlineSize = `${negPct}%`;
         posTxt.textContent = `POS ${posPct}%`;
@@ -663,8 +669,8 @@
             row.preset,
             String(row.piiSpans),
             String(row.leakedAfterScrub),
-            `${row.rawLabel} (${row.rawPosPct}%)`,
-            `${row.scrubbedLabel} (${row.scrubbedPosPct}%)`,
+            `${row.rawLabel} (${row.rawWinPct}%)`,
+            `${row.scrubbedLabel} (${row.scrubbedWinPct}%)`,
             `${Number(row.deltaPosPp) >= 0 ? "+" : ""}${row.deltaPosPp}`,
             row.labelPreserved ? "YES" : "FLIPPED",
           ];
@@ -680,18 +686,22 @@
         syncButtons();
       }
 
-      function recordAuditRow(presetName, cmp, s1Ms, s2Ms) {
+      function recordAuditRow(presetName, cmp, stage1Snap, s2Ms) {
         const row = {
           preset: presetName,
+          strategy: stage1Snap.strategy,
+          threshold: stage1Snap.threshold,
           piiSpans: cmp.rawLeakCount,
           leakedAfterScrub: cmp.scrubbedLeakCount,
           rawLabel: cmp.rawLabel,
+          rawWinPct: formatWinConfidencePct(cmp.rawLabel, cmp.rawPos),
           rawPosPct: (cmp.rawPos * 100).toFixed(1),
           scrubbedLabel: cmp.scrubbedLabel,
+          scrubbedWinPct: formatWinConfidencePct(cmp.scrubbedLabel, cmp.scrubbedPos),
           scrubbedPosPct: (cmp.scrubbedPos * 100).toFixed(1),
           deltaPosPp: cmp.posDeltaPp.toFixed(2),
           labelPreserved: cmp.labelPreserved,
-          stage1Ms: s1Ms,
+          stage1Ms: stage1Snap.ms,
           stage2Ms: s2Ms,
         };
         const idx = auditHistory.findIndex((r) => r.preset === presetName);
@@ -783,7 +793,7 @@
           };
           $("m-s2").textContent = `${totalMs} ms`;
           $("sent-meta").textContent =
-            `Last run: Raw ${rawRes.label} (${(rawRes.pos * 100).toFixed(1)}%+) vs Scrubbed ${scrubbedRes.label} (${(scrubbedRes.pos * 100).toFixed(1)}%+) in ${totalMs} ms.`;
+            `Last run: Raw ${rawRes.label} (${formatWinConfidencePct(rawRes.label, rawRes.pos)}%) vs Scrubbed ${scrubbedRes.label} (${formatWinConfidencePct(scrubbedRes.label, scrubbedRes.pos)}%) in ${totalMs} ms.`;
           renderComparisonView();
           return lastSentSnap;
         } catch (err) {
@@ -835,7 +845,7 @@
           }
 
           const cmp = compareSentimentPreservation(s2.rawRes, s2.scrubbedRes, s1.spans, s1.scrubbedText);
-          recordAuditRow(presetLabel, cmp, s1.ms, s2.ms);
+          recordAuditRow(presetLabel, cmp, s1, s2.ms);
           setStatus(
             `Audit complete: scrubbed ${cmp.rawLeakCount} PII span(s) (${cmp.scrubbedLeakCount} leaks remaining) · sentiment ${cmp.rawLabel} → ${cmp.scrubbedLabel} (Δ POS ${cmp.posDeltaPp >= 0 ? "+" : ""}${cmp.posDeltaPp.toFixed(2)} pp) in ${s1.ms + s2.ms} ms.`,
           );
@@ -878,7 +888,7 @@
             return;
           }
           const cmp = compareSentimentPreservation(s2.rawRes, s2.scrubbedRes, snap.spans, snap.scrubbedText);
-          recordAuditRow(presetLabel, cmp, snap.ms, s2.ms);
+          recordAuditRow(presetLabel, cmp, snap, s2.ms);
           setStatus(
             `Stage 2 complete in ${s2.ms} ms: ${cmp.rawLabel} → ${cmp.scrubbedLabel} (Δ POS ${cmp.posDeltaPp >= 0 ? "+" : ""}${cmp.posDeltaPp.toFixed(2)} pp).`,
           );
@@ -896,9 +906,16 @@
         setStageError("run", "");
         syncButtons();
 
+        let completedInBench = 0;
+        let preservedInBench = 0;
+        let releasedMidBench = false;
+
         try {
           for (let i = 0; i < PRIVACY_SENTIMENT_PRESETS.length; i++) {
-            if (myBenchSeq !== benchSeq || !piiReady || !sentReady) break;
+            if (myBenchSeq !== benchSeq || !piiReady || !sentReady) {
+              releasedMidBench = true;
+              break;
+            }
             const p = PRIVACY_SENTIMENT_PRESETS[i];
             activePresetId = p.id;
             $("ticket-text").value = p.text;
@@ -907,20 +924,31 @@
 
             setStatus(`Benchmark ${i + 1}/${PRIVACY_SENTIMENT_PRESETS.length} (${p.name}): Stage 1 PII scrubbing…`);
             const s1 = await executeStage1(p.text, strategy, threshold);
-            if (myBenchSeq !== benchSeq || !s1 || !sentReady) break;
+            if (myBenchSeq !== benchSeq || !s1 || !sentReady) {
+              releasedMidBench = true;
+              break;
+            }
 
             setStatus(`Benchmark ${i + 1}/${PRIVACY_SENTIMENT_PRESETS.length} (${p.name}): Stage 2 Raw vs Scrubbed…`);
             const s2 = await executeStage2(s1);
-            if (myBenchSeq !== benchSeq || !s2) break;
+            if (myBenchSeq !== benchSeq || !s2) {
+              releasedMidBench = true;
+              break;
+            }
 
             const cmp = compareSentimentPreservation(s2.rawRes, s2.scrubbedRes, s1.spans, s1.scrubbedText);
-            recordAuditRow(p.name, cmp, s1.ms, s2.ms);
+            recordAuditRow(p.name, cmp, s1, s2.ms);
+            completedInBench += 1;
+            if (cmp.labelPreserved) preservedInBench += 1;
           }
 
-          if (myBenchSeq === benchSeq && piiReady && sentReady) {
-            const preserved = auditHistory.filter((r) => r.labelPreserved).length;
+          if (releasedMidBench || myBenchSeq !== benchSeq || !piiReady || !sentReady) {
             setStatus(
-              `All ${PRIVACY_SENTIMENT_PRESETS.length} presets audited: ${preserved}/${auditHistory.length} preserved exact downstream sentiment label after on-device PII scrubbing.`,
+              `Benchmark stopped after ${completedInBench}/${PRIVACY_SENTIMENT_PRESETS.length} preset(s) because a stage was released from memory. Reload above to continue.`,
+            );
+          } else {
+            setStatus(
+              `All ${PRIVACY_SENTIMENT_PRESETS.length} presets audited: ${preservedInBench}/${PRIVACY_SENTIMENT_PRESETS.length} preserved exact downstream sentiment label after on-device PII scrubbing.`,
             );
           }
         } catch (err) {
@@ -979,8 +1007,6 @@
         const payload = {
           stage1Model: "phatvo/deberta_finetuned_pii-ONNX",
           stage2Model: "Xenova/distilbert-base-uncased-finetuned-sst-2-english",
-          strategy: currentStrategy(),
-          threshold: currentThreshold(),
           audits: auditHistory,
         };
         triggerBlobDownload(

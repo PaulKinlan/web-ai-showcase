@@ -528,13 +528,15 @@ test("all 5 PII routes satisfy design tokens, zero hex, zero innerHTML, Show-the
   const piiCore = fs.readFileSync(path.join(ROOT, "models/pii-detection-redaction/pii-core.mjs"), "utf8");
   assert.doesNotMatch(piiCore, /#[0-9a-fA-F]{3,8}\b/, "pii-core.mjs must contain zero raw hex");
 
-  // Worker preserves literal repo ID, shared lib/webai.js, FIFO opQueue, loadEpoch, dispose, cancel suppression
+  // Worker preserves literal repo ID, shared lib/webai.js, FIFO opQueue, separated loadEpoch + disposeEpoch, dispose, cancel suppression
   const workerJs = fs.readFileSync(path.join(ROOT, "models/pii-detection-redaction/worker.js"), "utf8");
   assert.ok(workerJs.includes('"phatvo/deberta_finetuned_pii-ONNX"'), "worker preserves literal repo ID");
   assert.match(workerJs, /\/web-ai-showcase\/lib\/webai\.js/, "worker uses shared lib/webai.js");
   assert.match(workerJs, /let opQueue = Promise\.resolve\(\);/);
   assert.match(workerJs, /enqueueOp\(/);
-  assert.match(workerJs, /loadEpoch/);
+  assert.match(workerJs, /let loadEpoch = 0;/);
+  assert.match(workerJs, /let disposeEpoch = 0;/);
+  assert.match(workerJs, /reqDisposeEpoch !== disposeEpoch/);
   assert.match(workerJs, /dispose\?\.\(\)/);
   assert.match(workerJs, /cancelledByEpoch/);
 
@@ -613,7 +615,7 @@ test("all 5 PII routes satisfy design tokens, zero hex, zero innerHTML, Show-the
     assert.equal(lastLine, "}", `${src}:${end} ends at exact closing brace: ${lastLine}`);
   }
 
-  // Multi-model decoupled seqs, Promise.allSettled, Stage 2 worker reuse, and download URL cleanup
+  // Multi-model decoupled seqs, Promise.allSettled, winning-class table probs, snapshot-aligned JSON, denominator scoping, Stage 2 worker reuse
   const multiHtml = fs.readFileSync(
     path.join(ROOT, "models/pii-detection-redaction/multi-model/index.html"),
     "utf8",
@@ -623,15 +625,52 @@ test("all 5 PII routes satisfy design tokens, zero hex, zero innerHTML, Show-the
   assert.match(multiHtml, /let piiBusy = false;/);
   assert.match(multiHtml, /let sentBusy = false;/);
   assert.match(multiHtml, /Promise\.allSettled\(/);
+  assert.match(multiHtml, /function formatWinConfidencePct\(/);
+  assert.match(multiHtml, /\$\{row\.rawLabel\} \(\$\{row\.rawWinPct\}%\)/);
+  assert.match(multiHtml, /\$\{row\.scrubbedLabel\} \(\$\{row\.scrubbedWinPct\}%\)/);
+  assert.doesNotMatch(multiHtml, /\$\{row\.rawLabel\} \(\$\{row\.rawPosPct\}%\)/);
+  assert.match(multiHtml, /strategy:\s*stage1Snap\.strategy/);
+  assert.match(multiHtml, /threshold:\s*stage1Snap\.threshold/);
+  assert.doesNotMatch(multiHtml, /strategy:\s*currentStrategy\(\)/);
+  assert.match(multiHtml, /Benchmark stopped after \$\{completedInBench\}\/\$\{PRIVACY_SENTIMENT_PRESETS\.length\}/);
+  assert.match(multiHtml, /\$\{preservedInBench\}\/\$\{PRIVACY_SENTIMENT_PRESETS\.length\} preserved exact/);
   assert.match(multiHtml, /Xenova\/distilbert-base-uncased-finetuned-sst-2-english/);
   assert.match(multiHtml, /sentiment-classifier\/worker\.js/);
   assert.match(multiHtml, /revokePendingDownloads\(\)/);
 
+  // Wild rung regression guard: clearing scratchpad mid-scan must reset busy = false before returning
+  const wildHtml = fs.readFileSync(
+    path.join(ROOT, "models/pii-detection-redaction/wild/index.html"),
+    "utf8",
+  );
+  assert.match(
+    wildHtml,
+    /if \(!snapText\.trim\(\)\) \{\s*busy = false;/,
+    "wild/ must reset busy = false when clearing scratchpad mid-scan",
+  );
+
+  // Basics rung regression guard: passes isCancelled to detectChunked and clears lastResult when switching presets pre-ready
+  assert.match(basicsHtml, /engine\.detectChunked\(snapText,\s*\{\s*isCancelled:\s*\(\)\s*=>\s*mySeq !== runSeq \|\| !ready/);
+  assert.match(basicsHtml, /else\s*\{\s*lastResult = null;\s*renderFromSnapshot\(\);/);
+
+  // Practical rung regression guard: queuedScrub handling + no unused renderRedacted import
   const practicalHtml = fs.readFileSync(
     path.join(ROOT, "models/pii-detection-redaction/practical/index.html"),
     "utf8",
   );
+  assert.match(practicalHtml, /let queuedScrub = false;/);
+  assert.match(practicalHtml, /if \(queuedScrub && ready\)/);
+  assert.doesNotMatch(practicalHtml, /\brenderRedacted\b/);
   assert.match(practicalHtml, /revokePendingDownloads\(\)/);
+
+  // Critique regression guard: honest 50.5% NEG (49.5% POS) probability and accurate crumbs description
+  const critiqueJson = fs.readFileSync(
+    path.join(ROOT, "models/pii-detection-redaction/_questions.json"),
+    "utf8",
+  );
+  assert.doesNotMatch(critiqueJson, /49\.5% NEG/);
+  assert.match(critiqueJson, /50\.5% NEG \(49\.5% POS\)/);
+  assert.match(critiqueJson, /<p class='crumbs'> preserved on Overview/);
 
   // Zero bundled audio or raster files anywhere under models/pii-detection-redaction/
   const walk = (dir) => {

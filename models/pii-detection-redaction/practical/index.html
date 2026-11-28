@@ -442,7 +442,6 @@
         PII_CSS,
         PIIEngine,
         renderHighlighted,
-        renderRedacted,
         revokePendingDownloads,
         triggerBlobDownload,
       } from "../pii.js";
@@ -472,6 +471,7 @@
 
       let ready = false;
       let busy = false;
+      let queuedScrub = false;
       let batchSeq = 0;
       let activeBatchSeq = 0;
 
@@ -526,7 +526,16 @@
             setError("");
             renderPresets();
             reapplyPoliciesAndRender();
-            if (ready && !busy) void runBatchScrub();
+            if (ready) {
+              if (busy) {
+                queuedScrub = true;
+                setStatus(`Switching to preset "${p.name}" — scrubbing next…`);
+              } else {
+                void runBatchScrub();
+              }
+            } else {
+              setStatus(`Loaded preset "${p.name}". Prepare or reload the model above to scrub.`);
+            }
           });
           frag.append(btn);
         }
@@ -789,7 +798,11 @@
       }
 
       async function runBatchScrub() {
-        if (!ready || busy) return;
+        if (!ready) return;
+        if (busy) {
+          queuedScrub = true;
+          return;
+        }
         const parsed = parseBatchRecords($("batch-input").value, {
           format: sourceFilename ? "auto" : sourceFormat,
           filename: sourceFilename,
@@ -802,6 +815,7 @@
         const mySeq = ++batchSeq;
         activeBatchSeq = mySeq;
         busy = true;
+        queuedScrub = false;
         detectedRecords = [];
         renderedBundle = null;
         setError("");
@@ -840,6 +854,10 @@
           if (activeBatchSeq === mySeq) {
             busy = false;
             syncControls();
+            if (queuedScrub && ready) {
+              queuedScrub = false;
+              void runBatchScrub();
+            }
           }
         }
       }
@@ -863,7 +881,16 @@
           renderedBundle = null;
           renderPresets();
           reapplyPoliciesAndRender();
-          if (ready && !busy) void runBatchScrub();
+          if (ready) {
+            if (busy) {
+              queuedScrub = true;
+              setStatus(`Loaded ${file.name} (${parsed.records.length} records) — scrubbing next…`);
+            } else {
+              void runBatchScrub();
+            }
+          } else {
+            setStatus(`Loaded ${file.name} (${parsed.records.length} records). Prepare or reload the model above to scrub.`);
+          }
         } catch (err) {
           setError(`Could not load file: ${err?.message || err}`);
         } finally {
@@ -986,11 +1013,13 @@
         dispose: async (_inst, reason) => {
           batchSeq += 1;
           busy = false;
+          queuedScrub = false;
           engine.dispose(reason || "PII model released mid-batch");
         },
         onDispose: () => {
           ready = false;
           busy = false;
+          queuedScrub = false;
           activeBatchSeq = 0;
           syncControls();
           const done = detectedRecords.length;
@@ -1005,6 +1034,7 @@
 
       window.addEventListener("pagehide", () => {
         batchSeq += 1;
+        queuedScrub = false;
         revokePendingDownloads();
         engine.dispose("Page unloading");
       });
