@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T22:22:34.060Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T22:24:25.263Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **344** · scanned: **344** · unique HF repos health-checked: **374**
-  (341 cited · 326 weight-serving · 43 config/tokenizer-only)
+- Built routes: **346** · scanned: **346** · unique HF repos health-checked: **378**
+  (343 cited · 328 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **11**
@@ -140,6 +140,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `e5-embeddings` (transformers.js, q8): `Xenova/e5-small-v2`
 - `fashion-clip` (unknown, fp32): `Xenova/clip-vit-base-patch16`, `patrickjohncyh/fashion-clip`
 - `dinov2-image-features` (transformers.js, q8): `Xenova/dinov2-small`
+- `granite-embedding-small-english-r2` (unknown, q8): `onnx-community/granite-embedding-small-english-r2-ONNX`
 - `bio-clinicalbert` (transformers.js, q8): `onnx-community/Bio_ClinicalBERT-ONNX`
 - `tinyllama-chat` (transformers.js, q4f16): `Xenova/TinyLlama-1.1B-Chat-v1.0`
 - `nllb-200-translation` (transformers.js, q8): `Xenova/nllb-200-distilled-600M`
@@ -409,4 +410,5 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `ettin-decoder-150m` (transformers.js, q4): `onnx-community/ettin-decoder-150m-ONNX` · config-only: `onnx-community/ettin-decoder-150m-ONNX`, `onnx-community/ettin-encoder-32m-ONNX`
 - `ormbg-background-removal` (transformers.js, q8): `onnx-community/ormbg-ONNX`
 - `dinov3-vits16` (transformers.js, q8): `Xenova/dinov2-small`, `onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX`
+- `timestral-5m` (raw-ort, fp32): `onnx-community/Timestral-5M-ONNX`
 - `edgetam-segmentation` (transformers.js, fp16): `onnx-community/EdgeTAM-ONNX`
