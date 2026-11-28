@@ -188,7 +188,7 @@
       <section class="panel" aria-labelledby="code-h">
         <h2 id="code-h" style="margin-top:0">3. Inspect Batch Worker &amp; Formula-Safe CSV Code</h2>
 
-        <details class="show-code" data-src="../worker.js" data-lines="237-278">
+        <details class="show-code" data-src="../worker.js" data-lines="237-282">
           <summary>
             <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>worker.js</code> — <code>analyzeBatch()</code> (FIFO multi-row WASM pass)</span>
@@ -196,7 +196,7 @@
           </summary>
         </details>
 
-        <details class="show-code" data-src="../rampart-core.mjs" data-lines="1055-1140">
+        <details class="show-code" data-src="../rampart-core.mjs" data-lines="1049-1148">
           <summary>
             <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>rampart-core.mjs</code> — <code>csvCell()</code>, <code>formatExportCsv()</code> &amp; <code>parseCsvRows()</code></span>
@@ -221,6 +221,7 @@
         formatCsvMatrix,
         formatExportCsv,
         formatExportJson,
+        normalizeCsvRow,
         parseCsvRows,
         PRACTICAL_PRESETS,
         redactText,
@@ -273,6 +274,7 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let renderSeq = 0;
       let threshold = DEFAULT_CONFIDENCE_THRESHOLD;
       let lastBatchRaw = null; // { format, header, cellGrid, results, ms, totalNanCount }
       let exportSnapshot = null;
@@ -307,6 +309,7 @@
       }
 
       async function renderBatchFromRaw() {
+        const myRender = ++renderSeq;
         if (!lastBatchRaw) {
           exportSnapshot = null;
           syncControls();
@@ -324,21 +327,22 @@
         const snapshotRows = [];
         const scrubbedMatrix = header ? [header.slice()] : [];
 
-        batchTbody.replaceChildren();
+        const frag = document.createDocumentFragment();
         let deadline = performance.now() + 45;
 
         if (format === "csv" && header) {
           let resultIdx = 0;
           for (let r = 0; r < cellGrid.length; r++) {
-            const origCells = cellGrid[r];
+            const origCells = normalizeCsvRow(cellGrid[r], header.length);
             const scrubbedCells = [];
             let rowRedactedCount = 0;
             let rowRetainedCount = 0;
             const rowHighlights = [];
             const rowSpans = [];
 
-            for (let c = 0; c < origCells.length; c++) {
-              const cellRes = results[resultIdx++] || { text: origCells[c], allSpans: [] };
+            for (let c = 0; c < header.length; c++) {
+              const rawCell = origCells[c];
+              const cellRes = results[resultIdx++] || { text: rawCell, allSpans: [] };
               const passSpans = (cellRes.allSpans || []).filter((s) => s.score >= threshold);
               const targetSpans = passSpans.filter((s) => allowedTypes.has(s.type));
               rowRetainedCount += passSpans.length - targetSpans.length;
@@ -389,7 +393,7 @@
               scrubCellTd.append(scrubLine);
             }
 
-            batchTbody.append(
+            frag.append(
               el("tr", {}, [
                 el("td", { className: "rp-mono", textContent: `#${r + 1}` }),
                 el("td", {}, [
@@ -406,6 +410,7 @@
 
             if (performance.now() >= deadline) {
               await yieldToMain();
+              if (myRender !== renderSeq) return;
               deadline = performance.now() + 45;
             }
           }
@@ -438,7 +443,7 @@
             const scrubTd = el("td", { className: "rp-mono" });
             renderRedactedPreview(scrubTd, red);
 
-            batchTbody.append(
+            frag.append(
               el("tr", {}, [
                 el("td", { className: "rp-mono", textContent: `#${r + 1}` }),
                 el("td", {}, [
@@ -455,10 +460,14 @@
 
             if (performance.now() >= deadline) {
               await yieldToMain();
+              if (myRender !== renderSeq) return;
               deadline = performance.now() + 45;
             }
           }
         }
+
+        if (myRender !== renderSeq) return;
+        batchTbody.replaceChildren(frag);
 
         const overallRisk = summarizeComplianceRisk(allRedactedSpans);
         pRows.textContent = String(snapshotRows.length);
@@ -547,7 +556,7 @@
             totalNanCount: res.totalNanCount ?? 0,
           };
           await renderBatchFromRaw();
-          if (seq !== runSeq) return;
+          if (seq !== runSeq || !exportSnapshot) return;
           setStatus(
             `Scrubbed ${exportSnapshot.rowCount} row(s) in ${res.ms} ms — redacted ${exportSnapshot.totalRedacted} PII span(s), retained ${exportSnapshot.totalRetained} per policy (${res.totalNanCount} NaN).`,
           );
@@ -688,12 +697,14 @@
         },
         dispose: async () => {
           runSeq += 1;
+          renderSeq += 1;
           modelReady = false;
           busy = false;
           engine.dispose("Rampart released from memory");
         },
         onDispose: () => {
           runSeq += 1;
+          renderSeq += 1;
           modelReady = false;
           busy = false;
           setStatus("");

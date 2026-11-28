@@ -20,6 +20,7 @@ import {
   mergeBioSpans,
   MODEL_ID,
   MODEL_LICENSE,
+  normalizeCsvRow,
   NUM_ENTITY_TYPES,
   NUM_LABELS,
   parseBioLabel,
@@ -230,6 +231,37 @@ test("parseCsvRows and formula-safe RFC 4180 CSV neutralization", () => {
 
   const matCsv = formatCsvMatrix([["h1", "h2"], ["+123", "safe"]]);
   assert.equal(matCsv, "h1,h2\r\n'+123,safe\r\n");
+});
+
+test("normalizeCsvRow keeps ragged CSV rows 1:1 aligned with header columns and flat batch result indices", () => {
+  const raggedCsv = "id,priority,note\nR1,high\nR2,low,Clara Bennett,EXTRA_COL\nR3\n";
+  const parsed = parseCsvRows(raggedCsv);
+  const header = parsed[0];
+  const grid = parsed.slice(1);
+  assert.equal(header.length, 3);
+
+  const flatInputs = [];
+  for (const row of grid) {
+    const norm = normalizeCsvRow(row, header.length);
+    assert.equal(norm.length, header.length);
+    for (let c = 0; c < header.length; c++) flatInputs.push(norm[c]);
+  }
+  assert.deepEqual(flatInputs, ["R1", "high", "", "R2", "low", "Clara Bennett", "R3", "", ""]);
+
+  // Reconstruct via header.length iteration — resultIdx stays synchronized across every row
+  let resultIdx = 0;
+  const reconstructed = grid.map((row) => {
+    const norm = normalizeCsvRow(row, header.length);
+    const out = [];
+    for (let c = 0; c < header.length; c++) {
+      assert.equal(flatInputs[resultIdx], norm[c]);
+      out.push(flatInputs[resultIdx++]);
+    }
+    return out;
+  });
+  assert.equal(resultIdx, flatInputs.length);
+  assert.deepEqual(reconstructed[1], ["R2", "low", "Clara Bennett"]);
+  assert.deepEqual(reconstructed[2], ["R3", "", ""]);
 });
 
 // ── 6. Compliance Risk Summary & Dynamic res.classNames NLI Mapping ──────────
@@ -528,6 +560,36 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy strict static contr
   const mmHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model", "index.html"), "utf8");
   assert.match(mmHtml, /modelId:\s*"Xenova\/nli-deberta-v3-xsmall"/);
   assert.match(mmHtml, /mapNliClassProbabilities\(/);
+
+  // Practical monotonic renderSeq & ragged CSV alignment checks
+  const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical", "index.html"), "utf8");
+  assert.match(practicalHtml, /let renderSeq = 0;/);
+  assert.match(practicalHtml, /const myRender = \+\+renderSeq;/);
+  assert.match(practicalHtml, /if \(myRender !== renderSeq\) return;/);
+  assert.match(practicalHtml, /normalizeCsvRow\(cellGrid\[r\], header\.length\)/);
+  assert.match(practicalHtml, /for \(let c = 0; c < header\.length; c\+\+\)/);
+
+  // Exact Show the code data-lines boundaries across all 5 HTML routes
+  let totalShowCode = 0;
+  for (const { rel } of routes) {
+    const routePath = path.join(ROOT, rel);
+    const html = fs.readFileSync(routePath, "utf8");
+    const dir = path.dirname(routePath);
+    for (const m of html.matchAll(/<details\s+class="show-code"\s+data-src="([^"]+)"\s+data-lines="(\d+)-(\d+)"/g)) {
+      totalShowCode += 1;
+      const srcPath = path.resolve(dir, m[1]);
+      const startLine = Number(m[2]);
+      const endLine = Number(m[3]);
+      assert.ok(fs.existsSync(srcPath), `${rel}: missing show-code target ${m[1]}`);
+      const lines = fs.readFileSync(srcPath, "utf8").split("\n");
+      assert.ok(startLine >= 1 && endLine <= lines.length && startLine < endLine, `${rel}: bad range ${startLine}-${endLine} for ${m[1]}`);
+      const first = lines[startLine - 1];
+      const last = lines[endLine - 1];
+      assert.match(first, /^(?:export\s+)?(?:async\s+)?(?:function|class|const)\s+/, `${rel} ${m[1]}:${startLine} must start on a declaration, got: "${first}"`);
+      assert.equal(last, "}", `${rel} ${m[1]}:${endLine} must end cleanly on closing "}", got: "${last}"`);
+    }
+  }
+  assert.equal(totalShowCode, 11, "Expected 11 Show the code disclosures across all 5 routes");
 
   // Schema validation for conformance.json & _questions.json
   const suite = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));

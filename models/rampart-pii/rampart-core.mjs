@@ -636,12 +636,7 @@ export function alignTokensToText(rawTokens, text) {
         if (map.norm.startsWith(piece, normCursor)) {
           at = normCursor;
         } else {
-          const near = map.norm.indexOf(piece, normCursor);
-          if (near >= 0 && near - normCursor <= 12) {
-            at = near;
-          } else if (near >= 0) {
-            at = near;
-          }
+          at = map.norm.indexOf(piece, normCursor);
         }
       } else {
         at = map.norm.indexOf(piece, normCursor);
@@ -1137,6 +1132,19 @@ export function parseCsvRows(csvText) {
   }
 
   return rows.filter((r) => r.some((cell) => cell.trim().length > 0));
+}
+
+/**
+ * Normalize a ragged CSV row to exact `headerLength` columns (padding missing trailing cells
+ * with "" and slicing any overflow) so batch result indices stay 1:1 aligned across rows.
+ */
+export function normalizeCsvRow(row, headerLength) {
+  const src = Array.isArray(row) ? row : [];
+  const out = [];
+  for (let c = 0; c < headerLength; c++) {
+    out.push(src[c] ?? "");
+  }
+  return out;
 }
 
 export function formatExportJson(obj) {
