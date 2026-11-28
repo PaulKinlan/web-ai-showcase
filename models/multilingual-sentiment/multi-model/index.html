@@ -139,6 +139,34 @@
         samplesEl.append(b);
       }
 
+      function disposeEngine(eng) {
+        if (!eng) return;
+        const err = new Error("Model released from memory");
+        err.code = "DISPOSED";
+        if (Array.isArray(eng._loadWaiters)) {
+          for (const w of eng._loadWaiters.splice(0)) {
+            try { w.reject(err); } catch { /* ignore */ }
+          }
+        }
+        if (eng._pending && typeof eng._pending.values === "function") {
+          for (const p of [...eng._pending.values()]) {
+            try { p.reject(err); } catch { /* ignore */ }
+          }
+          eng._pending.clear();
+        }
+        eng.ready = false;
+        eng.worker?.terminate?.();
+      }
+
+      function resetInterruptedPipelineStatus() {
+        if (!pipelineRunning) return;
+        pipelineRunning = false;
+        pendingRerun = false;
+        $("runStatus").classList.remove("err", "ok");
+        $("runStatus").textContent = "A pipeline stage was released from memory. Reload it to run again.";
+        $("runStatus").hidden = false;
+      }
+
       function bothReady() { return Boolean(detectReady && sentiReady && detect && senti); }
       function maybeEnable() {
         const on = bothReady();
@@ -165,7 +193,7 @@
             detect = eng;
             return eng;
           } catch (err) {
-            eng.worker.terminate();
+            disposeEngine(eng);
             throw err;
           }
         },
@@ -174,11 +202,12 @@
           maybeEnable();
           if (bothReady()) schedulePipeline();
         },
-        dispose: (eng) => { eng?.worker?.terminate?.(); },
+        dispose: (eng) => { disposeEngine(eng); },
         onDispose: () => {
           runSeq += 1;
           detect = null;
           detectReady = false;
+          resetInterruptedPipelineStatus();
           maybeEnable();
         },
       });
@@ -192,7 +221,7 @@
             senti = eng;
             return eng;
           } catch (err) {
-            eng.worker.terminate();
+            disposeEngine(eng);
             throw err;
           }
         },
@@ -201,11 +230,12 @@
           maybeEnable();
           if (bothReady()) schedulePipeline();
         },
-        dispose: (eng) => { eng?.worker?.terminate?.(); },
+        dispose: (eng) => { disposeEngine(eng); },
         onDispose: () => {
           runSeq += 1;
           senti = null;
           sentiReady = false;
+          resetInterruptedPipelineStatus();
           maybeEnable();
         },
       });
@@ -219,7 +249,7 @@
             enSenti = eng;
             return eng;
           } catch (err) {
-            eng.worker.terminate();
+            disposeEngine(eng);
             throw err;
           }
         },
@@ -227,7 +257,7 @@
           enReady = true;
           if (bothReady()) schedulePipeline();
         },
-        dispose: (eng) => { eng?.worker?.terminate?.(); },
+        dispose: (eng) => { disposeEngine(eng); },
         onDispose: () => {
           enSenti = null;
           enReady = false;
@@ -310,16 +340,19 @@
 
           if (enReady && enSenti) await runContrast(text, s, mySeq);
         } catch (err) {
-          if (mySeq === runSeq) {
+          if (mySeq === runSeq && err?.code !== "DISPOSED") {
+            $("runStatus").classList.remove("ok");
             $("runStatus").textContent = "Pipeline failed: " + err.message;
             $("runStatus").classList.add("err");
           }
         } finally {
-          pipelineRunning = false;
-          maybeEnable();
-          if (pendingRerun && bothReady()) {
-            pendingRerun = false;
-            void runPipeline();
+          if (mySeq === runSeq) {
+            pipelineRunning = false;
+            maybeEnable();
+            if (pendingRerun && bothReady()) {
+              pendingRerun = false;
+              void runPipeline();
+            }
           }
         }
       }
@@ -328,7 +361,16 @@
         const activeEn = enSenti;
         if (!activeEn || !enReady) return;
         $("contrastWrap").hidden = false;
-        const en = await activeEn.classify(text);
+        let en;
+        try {
+          en = await activeEn.classify(text);
+        } catch (err) {
+          if (err?.code === "DISPOSED" || enSenti !== activeEn) {
+            $("contrastWrap").hidden = true;
+            return;
+          }
+          throw err;
+        }
         if (mySeq !== runSeq || enSenti !== activeEn) return;
         // English model → {pos, neg, label:"POSITIVE"/"NEGATIVE"}. Map to our 3-class colours (no neutral).
         const enLabel = en.label === "POSITIVE" ? "positive" : "negative";

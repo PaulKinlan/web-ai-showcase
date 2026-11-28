@@ -83,7 +83,10 @@ function setRunnable(reason = "") {
     }
     return;
   }
-  if (statusEl.textContent === "Real local inference complete.") return;
+  if (reason !== "ready") return;
+  if (statusEl.classList.contains("err") || statusEl.textContent === "Real local inference complete.") {
+    return;
+  }
   statusEl.classList.remove("err", "ok");
   if (isMulti) {
     statusEl.textContent = ready
@@ -243,6 +246,7 @@ $("run").addEventListener("click", async () => {
   } catch (error) {
     if (mySeq === runSeq) {
       $("run-status").textContent = `Inference failed: ${error.message}`;
+      $("run-status").classList.remove("ok");
       $("run-status").classList.add("err");
     }
   } finally {

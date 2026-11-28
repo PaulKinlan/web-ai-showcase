@@ -60,12 +60,16 @@ test("fashion-clip/multi-model: Stage 2 loader is visible at page load, resource
   assert.match(fashionJs, /modelId:\s*"patrickjohncyh\/fashion-clip"/);
   assert.match(fashionJs, /modelId:\s*"Xenova\/clip-vit-base-patch16"/);
 
-  // Both loaders mounted at load + race-safe readiness / dispose guards
+  // Both loaders mounted at load + race-safe readiness / dispose guards + no worker leak on failed load
   assert.match(demoJs, /kind:\s*"fashion"/);
   assert.match(demoJs, /kind:\s*"general"/);
   assert.match(demoJs, /function bothReady\(\)/);
   assert.match(demoJs, /let running = false;/);
   assert.match(demoJs, /let runSeq = 0;/);
+  assert.match(demoJs, /if \(reason !== "ready"\) return;/);
+  assert.match(demoJs, /statusEl\.classList\.contains\("err"\)/);
+  assert.match(demoJs, /\$\("run-status"\)\.classList\.remove\("ok"\);/);
+  assert.match(fashionJs, /try\s*\{\s*await engine\.load\(onProgress\);\s*return engine;\s*\}\s*catch[\s\S]*?engine\.dispose\(\);/);
 
   // Zero .innerHTML or raw hex introduced
   assert.doesNotMatch(demoJs, /\.innerHTML\b/);
@@ -73,7 +77,7 @@ test("fashion-clip/multi-model: Stage 2 loader is visible at page load, resource
   assert.doesNotMatch(fashionCss, /#[0-9a-fA-F]{3,8}\b/);
 });
 
-test("multilingual-sentiment/multi-model: #en-loader visible at load, all 3 literal modelIds wired, zero .innerHTML/raw hex", () => {
+test("multilingual-sentiment/multi-model: #en-loader visible at load, all 3 literal modelIds wired, safe disposeEngine, zero .innerHTML/raw hex", async () => {
   const html = read("models/multilingual-sentiment/multi-model/index.html");
 
   assert.match(html, /id="detect-loader"/);
@@ -92,10 +96,36 @@ test("multilingual-sentiment/multi-model: #en-loader visible at load, all 3 lite
   assert.match(html, /modelId:\s*"onnx-community\/twitter-xlm-roberta-base-sentiment-ONNX"/);
   assert.match(html, /modelId:\s*"Xenova\/distilbert-base-uncased-finetuned-sst-2-english"/);
 
-  // Clean bothReady + race guards + dispose support
+  // Clean bothReady + race guards + disposeEngine settling pending promises before terminate
   assert.match(html, /function bothReady\(\)/);
   assert.match(html, /function schedulePipeline\(\)/);
-  assert.match(html, /onDispose:/);
+  assert.match(html, /function disposeEngine\(eng\)/);
+  assert.match(html, /err\.code = "DISPOSED"/);
+  assert.match(html, /if \(mySeq === runSeq && err\?\.code !== "DISPOSED"\)/);
+  assert.match(html, /\$\("runStatus"\)\.classList\.remove\("ok"\);/);
+  assert.match(html, /finally\s*\{\s*if \(mySeq === runSeq\)/);
+  assert.doesNotMatch(html, /eng\.worker\.terminate\(\);/, "all terminations must go through disposeEngine(eng)");
+
+  // Behavioral check: execute disposeEngine extracted from the page against a mock engine with in-flight promises
+  const fnMatch = html.match(/function disposeEngine\(eng\) \{[\s\S]*?\n      \}/);
+  assert.ok(fnMatch, "expected disposeEngine(eng) definition");
+  const disposeEngine = new Function(`${fnMatch[0]}; return disposeEngine;`)();
+  const events = [];
+  let loadRejected = null;
+  let pendingRejected = null;
+  const mockEng = {
+    ready: true,
+    _loadWaiters: [{ reject: (e) => { events.push("load-reject"); loadRejected = e; } }],
+    _pending: new Map([[1, { reject: (e) => { events.push("pending-reject"); pendingRejected = e; } }]]),
+    worker: { terminate: () => { events.push("terminate"); } },
+  };
+  disposeEngine(mockEng);
+  assert.equal(mockEng.ready, false);
+  assert.equal(mockEng._loadWaiters.length, 0);
+  assert.equal(mockEng._pending.size, 0);
+  assert.equal(loadRejected?.code, "DISPOSED");
+  assert.equal(pendingRejected?.code, "DISPOSED");
+  assert.deepEqual(events, ["load-reject", "pending-reject", "terminate"]);
 
   // Zero .innerHTML and zero raw hex in inline CSS
   assert.doesNotMatch(html, /\.innerHTML\b/, "multilingual-sentiment/multi-model must not use .innerHTML");
@@ -270,4 +300,123 @@ test("showcases/ai-lens: orderLensesForBatch prioritizes active lens & runBounde
   assert.match(String(outcomes[1].reason?.message), /Simulated download failure/);
   assert.equal(outcomes[2].status, "fulfilled");
   assert.equal(outcomes[2].value, "table:ready");
+});
+
+test("showcases/ai-lens: createLensTransitionWaiter waits through retry transitions and never settles prematurely on stale error", async () => {
+  const { createLensTransitionWaiter, isSettledAfterAction } = await importLensHelpers();
+
+  const listeners = new Set();
+  let state = "error";
+  const emit = (next) => {
+    state = next;
+    for (const fn of [...listeners]) fn(next);
+  };
+
+  // Case 1: Retrying from "error" -> "downloading" -> "ready"
+  let resolved = null;
+  const w1 = createLensTransitionWaiter({
+    addWaiter: (fn) => listeners.add(fn),
+    removeWaiter: (fn) => listeners.delete(fn),
+    readState: () => state,
+    predicate: isSettledAfterAction,
+    requireTransition: true,
+    initialState: "error",
+    timeoutMs: 2000,
+    label: "Object Radar",
+  });
+  w1.promise.then((v) => { resolved = v; });
+  await Promise.resolve();
+  assert.equal(resolved, null, "must NOT resolve immediately while still in stale error state");
+
+  emit("error"); // duplicate stale error event before retry starts
+  await Promise.resolve();
+  assert.equal(resolved, null, "must ignore stale error before leaving error state");
+
+  emit("downloading");
+  await Promise.resolve();
+  assert.equal(resolved, null, "must stay pending while downloading");
+
+  emit("ready");
+  assert.equal(await w1.promise, "ready");
+  assert.equal(listeners.size, 0, "listener cleaned up after resolution");
+
+  // Case 2: Retrying from "error" -> "downloading" -> "error" (retry fails again)
+  state = "error";
+  let resolved2 = null;
+  const w2 = createLensTransitionWaiter({
+    addWaiter: (fn) => listeners.add(fn),
+    removeWaiter: (fn) => listeners.delete(fn),
+    readState: () => state,
+    predicate: isSettledAfterAction,
+    requireTransition: true,
+    initialState: "error",
+    timeoutMs: 2000,
+    label: "Object Radar",
+  });
+  w2.promise.then((v) => { resolved2 = v; });
+  emit("downloading");
+  await Promise.resolve();
+  assert.equal(resolved2, null);
+  emit("error");
+  assert.equal(await w2.promise, "error");
+  assert.equal(listeners.size, 0);
+
+  // Case 3: Retry local check ("error" -> "checking" -> "download-required") settles cleanly
+  state = "error";
+  const w3 = createLensTransitionWaiter({
+    addWaiter: (fn) => listeners.add(fn),
+    removeWaiter: (fn) => listeners.delete(fn),
+    readState: () => state,
+    predicate: isSettledAfterAction,
+    requireTransition: true,
+    initialState: "error",
+    timeoutMs: 2000,
+    label: "Object Radar",
+  });
+  emit("checking");
+  emit("download-required");
+  assert.equal(await w3.promise, "download-required");
+
+  // Case 4: cancel() detaches listener immediately (e.g. when async triggerPrimaryAction rejects)
+  state = "download-required";
+  const w4 = createLensTransitionWaiter({
+    addWaiter: (fn) => listeners.add(fn),
+    removeWaiter: (fn) => listeners.delete(fn),
+    readState: () => state,
+    predicate: isSettledAfterAction,
+    requireTransition: true,
+    initialState: "download-required",
+    timeoutMs: 2000,
+    label: "Depth X-Ray",
+  });
+  assert.equal(listeners.size, 1);
+  w4.cancel();
+  assert.equal(listeners.size, 0);
+});
+
+test("showcases/ai-lens: formatLensPackProgressText labels untouched lenses 'queued' ONLY during active batch downloads", async () => {
+  const { LENSES, formatLensPackProgressText } = await importLensHelpers();
+
+  const singleStates = {
+    depth: { state: "downloading" },
+    objects: { state: "download-required" },
+    table: { state: "released" },
+  };
+  const singleText = formatLensPackProgressText(singleStates, LENSES, { batchActive: false });
+  assert.match(singleText, /Depth: downloading/);
+  assert.match(singleText, /Objects: not downloaded/);
+  assert.match(singleText, /Table Grid: cached/);
+  assert.doesNotMatch(singleText, /queued/, "single-lens download must NOT claim untouched lenses are queued");
+
+  const batchText = formatLensPackProgressText(singleStates, LENSES, {
+    batchActive: true,
+    batchTargets: ["depth", "objects", "table"],
+  });
+  assert.match(batchText, /Depth: downloading/);
+  assert.match(batchText, /Objects: queued/);
+  assert.match(batchText, /Table Grid: queued/);
+
+  const lensJs = read("showcases/ai-lens/lens.js");
+  assert.match(lensJs, /await Promise\.resolve\(\)\.then\(\(\) => loader\.triggerPrimaryAction\(\)\)/);
+  assert.match(lensJs, /waiter\.cancel\(\)/);
 });

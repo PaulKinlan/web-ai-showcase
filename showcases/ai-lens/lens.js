@@ -160,6 +160,111 @@ export function orderLensesForBatch(actionableIds, activeLens) {
   return [activeLens, ...unique.filter((id) => id !== activeLens)];
 }
 
+export function isSettledAfterAction(st) {
+  return (
+    st === "ready" ||
+    st === "error" ||
+    st === "unsupported" ||
+    st === "download-required" ||
+    st === "partial" ||
+    st === "check-timeout" ||
+    st === "released"
+  );
+}
+
+export function createLensTransitionWaiter({
+  addWaiter,
+  removeWaiter,
+  readState,
+  predicate,
+  requireTransition = false,
+  initialState = readState(),
+  timeoutMs = 300_000,
+  label = "Lens",
+}) {
+  if (!requireTransition) {
+    const current = readState();
+    if (predicate(current)) {
+      return { promise: Promise.resolve(current), cancel: () => {} };
+    }
+  }
+
+  let done = false;
+  let leftInitial = !requireTransition;
+  let timer = null;
+  let onChange = null;
+
+  const cleanup = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (onChange) {
+      removeWaiter(onChange);
+      onChange = null;
+    }
+  };
+
+  let resolvePromise;
+  let rejectPromise;
+  const promise = new Promise((resolve, reject) => {
+    resolvePromise = resolve;
+    rejectPromise = reject;
+  });
+
+  onChange = (nextState) => {
+    if (done) return;
+    if (!leftInitial) {
+      if (nextState === initialState) return;
+      leftInitial = true;
+    }
+    if (!predicate(nextState)) return;
+    done = true;
+    cleanup();
+    resolvePromise(nextState);
+  };
+
+  addWaiter(onChange);
+  timer = setTimeout(() => {
+    if (done) return;
+    done = true;
+    cleanup();
+    rejectPromise(new Error(`${label} did not finish within ${Math.round(timeoutMs / 1000)}s`));
+  }, timeoutMs);
+
+  return {
+    promise,
+    cancel: () => {
+      if (done) return;
+      done = true;
+      cleanup();
+    },
+  };
+}
+
+export function formatLensPackProgressText(
+  statesByLens = {},
+  specs = LENSES,
+  { batchActive = false, batchTargets = null } = {},
+) {
+  const summary = summarizeLensPack(statesByLens, specs);
+  const targetSet = batchTargets ? new Set(batchTargets) : null;
+  const parts = Object.keys(specs).map((id) => {
+    const entry = statesByLens[id];
+    const st = typeof entry === "string" ? entry : (entry?.state || "checking");
+    const short = specs[id]?.shortLabel || id;
+    if (st === "ready") return `${short}: ready`;
+    if (st === "downloading") return `${short}: downloading`;
+    if (st === "initialising") return `${short}: initialising`;
+    if (st === "error") return `${short}: failed`;
+    if (batchActive && (!targetSet || targetSet.has(id))) return `${short}: queued`;
+    if (st === "released") return `${short}: cached`;
+    if (st === "unsupported") return `${short}: unsupported`;
+    return `${short}: not downloaded`;
+  });
+  return `Preparing vision lenses (${summary.readyCount} of ${summary.total} ready) — ${parts.join(" · ")}`;
+}
+
 export async function runBoundedQueue(items, worker, concurrency = 2) {
   const list = [...items];
   const results = new Array(list.length);
@@ -1208,6 +1313,7 @@ export function initAILensApp() {
       table: new Set(),
     },
     batchActive: false,
+    batchTargets: new Set(),
     results: new Map(), // key = `${sceneKey}::${lensId}`
     depthCanvases: new Map(), // key = `${sceneKey}::${colormap}` -> HTMLCanvasElement
     runningLens: null,
@@ -1328,25 +1434,17 @@ export function initAILensApp() {
     syncLensPackUI();
   }
 
-  function waitForLensState(lensId, predicate, timeoutMs = 300_000) {
-    const current = readLoaderState(lensId);
-    if (predicate(current)) return Promise.resolve(current);
-    return new Promise((resolve, reject) => {
-      let timer = null;
-      const onChange = (nextState) => {
-        if (!predicate(nextState)) return;
-        cleanup();
-        resolve(nextState);
-      };
-      const cleanup = () => {
-        if (timer) clearTimeout(timer);
-        state.stateWaiters[lensId].delete(onChange);
-      };
-      state.stateWaiters[lensId].add(onChange);
-      timer = setTimeout(() => {
-        cleanup();
-        reject(new Error(`${LENSES[lensId].label} did not finish within ${Math.round(timeoutMs / 1000)}s`));
-      }, timeoutMs);
+  function waitForLensState(lensId, predicate, options = {}) {
+    const opts = typeof options === "number" ? { timeoutMs: options } : options;
+    return createLensTransitionWaiter({
+      addWaiter: (fn) => state.stateWaiters[lensId].add(fn),
+      removeWaiter: (fn) => state.stateWaiters[lensId].delete(fn),
+      readState: () => readLoaderState(lensId),
+      predicate,
+      requireTransition: Boolean(opts.requireTransition),
+      initialState: opts.initialState ?? readLoaderState(lensId),
+      timeoutMs: opts.timeoutMs ?? 300_000,
+      label: LENSES[lensId].label,
     });
   }
 
@@ -1397,16 +1495,10 @@ export function initAILensApp() {
         els.lensPackStatus.classList.add("err");
         els.lensPackStatus.hidden = false;
       } else if (state.batchActive || summary.phase === "busy") {
-        const parts = Object.keys(LENSES).map((id) => {
-          const st = state.lensStates[id]?.state || "checking";
-          const short = LENSES[id].shortLabel;
-          if (st === "ready") return `${short}: ready`;
-          if (st === "downloading") return `${short}: downloading`;
-          if (st === "initialising") return `${short}: initialising`;
-          if (st === "error") return `${short}: failed`;
-          return `${short}: queued`;
+        els.lensPackStatus.textContent = formatLensPackProgressText(state.lensStates, LENSES, {
+          batchActive: state.batchActive,
+          batchTargets: state.batchTargets,
         });
-        els.lensPackStatus.textContent = `Preparing vision lenses (${summary.readyCount} of ${summary.total} ready) — ${parts.join(" · ")}`;
         els.lensPackStatus.hidden = false;
       } else if (summary.phase === "ready") {
         els.lensPackStatus.textContent = "All 3 vision lenses are ready — switch tabs above to inspect instantaneously.";
@@ -1436,30 +1528,39 @@ export function initAILensApp() {
     if (initial === "ready" || initial === "unsupported") return initial;
 
     if (initial === "checking") {
-      await waitForLensState(lensId, (st) => st !== "checking", 8000);
+      await waitForLensState(lensId, (st) => st !== "checking", { timeoutMs: 8000 }).promise;
     }
     const afterCheck = readLoaderState(lensId);
     if (afterCheck === "ready" || afterCheck === "unsupported") return afterCheck;
 
     if (afterCheck === "downloading" || afterCheck === "initialising") {
-      return waitForLensState(lensId, (st) => st !== "downloading" && st !== "initialising", 300_000);
+      return waitForLensState(
+        lensId,
+        (st) => st !== "downloading" && st !== "initialising",
+        { timeoutMs: 300_000 },
+      ).promise;
     }
 
-    const settledPromise = waitForLensState(
-      lensId,
-      (st) => st === "ready" || st === "error" || st === "unsupported",
-      300_000,
-    );
-    if (typeof loader?.triggerPrimaryAction === "function") {
-      loader.triggerPrimaryAction();
-    } else {
-      const btn = findPrimaryLoaderButton(mount, afterCheck);
-      if (!btn) {
-        throw new Error(`No download/load action available for ${LENSES[lensId].label}`);
+    const waiter = waitForLensState(lensId, isSettledAfterAction, {
+      requireTransition: true,
+      initialState: afterCheck,
+      timeoutMs: 300_000,
+    });
+    try {
+      if (typeof loader?.triggerPrimaryAction === "function") {
+        await Promise.resolve().then(() => loader.triggerPrimaryAction());
+      } else {
+        const btn = findPrimaryLoaderButton(mount, afterCheck);
+        if (!btn) {
+          throw new Error(`No download/load action available for ${LENSES[lensId].label}`);
+        }
+        btn.click();
       }
-      btn.click();
+    } catch (err) {
+      waiter.cancel();
+      throw err;
     }
-    return settledPromise;
+    return waiter.promise;
   }
 
   async function downloadAllRemainingLenses() {
@@ -1470,6 +1571,7 @@ export function initAILensApp() {
 
     const ordered = orderLensesForBatch(summary.actionableIds, state.activeLens);
     state.batchActive = true;
+    state.batchTargets = new Set(ordered);
     syncLensPackUI();
 
     try {
@@ -1485,6 +1587,7 @@ export function initAILensApp() {
       }
     } finally {
       state.batchActive = false;
+      state.batchTargets.clear();
       syncLensPackUI();
     }
   }

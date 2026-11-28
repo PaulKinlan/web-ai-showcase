@@ -134,8 +134,14 @@ export function mountLoader({ mount, kind, onReady, onDispose }) {
     model,
     load: async (onProgress) => {
       engine = new FashionEngine(kind);
-      await engine.load(onProgress);
-      return engine;
+      try {
+        await engine.load(onProgress);
+        return engine;
+      } catch (err) {
+        engine.dispose();
+        engine = null;
+        throw err;
+      }
     },
     onReady: (instance) => onReady(instance ?? engine),
     dispose: (instance) => instance.dispose(),
