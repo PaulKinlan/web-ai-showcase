@@ -20,6 +20,7 @@ import {
   clampNumber,
   computeSilenceTrimPlan,
   computeSpeakerStats,
+  computeTimelinePlotArea,
   computeWaveformEnvelope,
   deriveVadSegmentsFromProbs,
   encodeWav16BitMono,
@@ -40,6 +41,7 @@ import {
   MOONSHINE_MODEL_ID,
   MOONSHINE_SIZE_MB,
   parseProjectDraft,
+  preserveTranscriptsByOverlap,
   PYANNOTE_MODEL_ID,
   PYANNOTE_SIZE_MB,
   renderTrimmedPcm,
@@ -50,6 +52,7 @@ import {
   SILERO_VAD_SIZE_MB,
   SPEAKER_TOKEN_SLOTS,
   STUDIO_PRESETS,
+  validateSpeakerRename,
 } from "./studio-core.mjs";
 
 const GTCRN_WORKER_URL = new URL("../../models/gtcrn-speech-enhancement/worker.js", import.meta.url);
@@ -462,6 +465,144 @@ export class OpfsDraftStore {
   }
 }
 
+// ── Lifecycle-Safe Microphone Capture Controller (_startGen Abort & Track Teardown) ─────────────
+
+function stopStreamTracks(stream) {
+  if (!stream || typeof stream.getTracks !== "function") return;
+  for (const track of stream.getTracks()) {
+    try {
+      track.stop();
+    } catch { /* ignore */ }
+  }
+}
+
+export class MicCaptureController {
+  constructor({ getUserMedia = null, MediaRecorderCtor = null } = {}) {
+    this._getUserMedia =
+      getUserMedia ||
+      ((constraints) => {
+        if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+          return Promise.reject(new Error("Live microphone recording is unavailable in this browser or context."));
+        }
+        return navigator.mediaDevices.getUserMedia(constraints);
+      });
+    this._MediaRecorderCtor =
+      MediaRecorderCtor || (typeof MediaRecorder !== "undefined" ? MediaRecorder : null);
+    this._startGen = 0;
+    this._starting = false;
+    this._recording = false;
+    this._unloaded = false;
+    this._stream = null;
+    this._recorder = null;
+    this._chunks = [];
+  }
+
+  get recording() {
+    return this._recording;
+  }
+
+  get starting() {
+    return this._starting;
+  }
+
+  get active() {
+    return this._recording || this._starting;
+  }
+
+  async start({ onComplete, onStateChange } = {}) {
+    if (this._starting || this._recording || this._unloaded) {
+      return { started: false, aborted: false };
+    }
+    if (!this._MediaRecorderCtor) {
+      throw new Error("Live microphone recording is unavailable in this browser or context.");
+    }
+
+    const gen = ++this._startGen;
+    this._starting = true;
+    onStateChange?.();
+
+    let stream = null;
+    try {
+      stream = await this._getUserMedia({ audio: true });
+      // If aborted, unloaded, or superseded while permission dialog / getUserMedia was pending:
+      if (gen !== this._startGen || this._unloaded) {
+        stopStreamTracks(stream);
+        this._starting = false;
+        onStateChange?.();
+        return { started: false, aborted: true };
+      }
+
+      const chunks = [];
+      const recorder = new this._MediaRecorderCtor(stream);
+      recorder.addEventListener("dataavailable", (e) => {
+        if (gen !== this._startGen || this._unloaded) return;
+        if (e?.data?.size > 0) chunks.push(e.data);
+      });
+      recorder.addEventListener("stop", () => {
+        const isCurrent = gen === this._startGen && !this._unloaded;
+        if (this._recorder === recorder) this._recorder = null;
+        if (this._stream === stream) this._stream = null;
+        this._recording = false;
+        this._starting = false;
+        stopStreamTracks(stream);
+        onStateChange?.();
+        if (isCurrent) {
+          const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+          void onComplete?.(blob, gen);
+        }
+      });
+
+      this._stream = stream;
+      this._recorder = recorder;
+      this._chunks = chunks;
+      recorder.start();
+      this._starting = false;
+      this._recording = true;
+      onStateChange?.();
+      return { started: true, aborted: false, gen };
+    } catch (err) {
+      stopStreamTracks(stream);
+      if (this._stream === stream) this._stream = null;
+      this._recorder = null;
+      this._starting = false;
+      this._recording = false;
+      onStateChange?.();
+      throw err;
+    }
+  }
+
+  stop() {
+    if (this._starting && !this._recording) {
+      this.abort();
+      return;
+    }
+    if (!this._recording || !this._recorder) return;
+    try {
+      this._recorder.stop();
+    } catch {
+      this.abort();
+    }
+  }
+
+  abort({ unloaded = false } = {}) {
+    this._startGen++;
+    if (unloaded) this._unloaded = true;
+    const rec = this._recorder;
+    const stream = this._stream;
+    this._recorder = null;
+    this._stream = null;
+    this._chunks = [];
+    this._starting = false;
+    this._recording = false;
+    if (rec) {
+      try {
+        rec.stop();
+      } catch { /* ignore */ }
+    }
+    stopStreamTracks(stream);
+  }
+}
+
 // ── Snapshot-Stamped Local File Export Helpers ──────────────────────────────────────────────────
 
 export function captureAudioExportSnapshot({ id, label, ext, trimmed, denoised }) {
@@ -668,6 +809,7 @@ export async function initPodcastStudio({ createModelLoader }) {
   const diarClient = new PyannoteDiarizeStageClient();
   const asrClient = new MoonshineAsrStageClient();
   const draftStore = new OpfsDraftStore();
+  const micController = new MicCaptureController();
 
   const prefersReducedMotion = () =>
     typeof window !== "undefined" &&
@@ -679,10 +821,12 @@ export async function initPodcastStudio({ createModelLoader }) {
   const anyBusy = () => busy.gtcrn || busy.vad || busy.diar || busy.asr;
 
   let sampleSeq = 0;
+  let sourceApplySeq = 0;
   let runSeq = 0;
   let pendingReadyRerun = false;
   let activeRunBanner = "";
   let draftSaveTimer = null;
+  let pageUnloading = false;
 
   // Cached decoded repo audio clips (fetched once on demand, 0 duplicate downloads)
   const repoSourceCache = new Map();
@@ -724,10 +868,14 @@ export async function initPodcastStudio({ createModelLoader }) {
   let playRaf = null;
   let isScrubbing = false;
 
-  let recording = false;
-  let micStream = null;
-  let micRecorder = null;
-  let micChunks = [];
+  const isMicActive = () => micController.active;
+
+  function clearPendingDraftSave() {
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+  }
 
   function setStatus(text, cls = "") {
     stageStatus.textContent = text;
@@ -918,8 +1066,7 @@ export async function initPodcastStudio({ createModelLoader }) {
       vadSegments = [];
     }
 
-    const prevTextByIndex = preserveText ? turns.map((t) => t.text) : [];
-    const prevAsrByIndex = preserveText ? turns.map((t) => ({ asrMs: t.asrMs, tokens: t.tokens })) : [];
+    const prevTurnsSnapshot = preserveText ? turns.map((t) => ({ ...t })) : [];
 
     const speechForTrim = vadSegments.length
       ? vadSegments
@@ -937,19 +1084,15 @@ export async function initPodcastStudio({ createModelLoader }) {
 
     // Rebuild fused speaker turns whenever VAD or Diarization data exists (or fallback single turn if ASR ran)
     if (vadSegments.length || stage3Result?.segments?.length) {
-      const fused = fuseVadAndDiarization({
+      let fused = fuseVadAndDiarization({
         vadSegments,
         diarSegments: stage3Result?.segments || [],
         durationSec: currentSource.durationSec,
         minTurnSec: 0.22,
         mergeGapSec: 0.35,
       });
-      if (preserveText && prevTextByIndex.length === fused.length) {
-        for (let i = 0; i < fused.length; i++) {
-          if (prevTextByIndex[i]) fused[i].text = prevTextByIndex[i];
-          fused[i].asrMs = prevAsrByIndex[i]?.asrMs ?? null;
-          fused[i].tokens = prevAsrByIndex[i]?.tokens ?? null;
-        }
+      if (preserveText && prevTurnsSnapshot.length) {
+        fused = preserveTranscriptsByOverlap(prevTurnsSnapshot, fused);
       }
       turns = fused;
       applyDraftEditsToTurns();
@@ -959,25 +1102,36 @@ export async function initPodcastStudio({ createModelLoader }) {
   }
 
   function scheduleDraftSave() {
-    if (!currentSource) return;
-    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    if (!currentSource || pageUnloading) return;
+    clearPendingDraftSave();
+    // Snapshot all draft state AT SCHEDULE TIME so rapid preset switching can never overwrite a new clip
+    const snapshot = {
+      sourceId: currentSource.id,
+      speakerNames: { ...speakerNames },
+      turnEdits: Object.fromEntries(
+        Object.entries(turnEdits).map(([k, v]) => [k, v ? { ...v } : v]),
+      ),
+      silenceTrim: {
+        enabled: silenceTrimEnabled,
+        minGapSec: minSilenceGapSec,
+        keepPauseSec,
+        vadThreshold,
+      },
+    };
     draftSaveTimer = setTimeout(async () => {
       draftSaveTimer = null;
-      if (!currentSource) return;
-      const res = await draftStore.save(currentSource.id, {
-        speakerNames,
-        turnEdits,
-        silenceTrim: {
-          enabled: silenceTrimEnabled,
-          minGapSec: minSilenceGapSec,
-          keepPauseSec,
-          vadThreshold,
-        },
+      if (pageUnloading) return;
+      const res = await draftStore.save(snapshot.sourceId, {
+        speakerNames: snapshot.speakerNames,
+        turnEdits: snapshot.turnEdits,
+        silenceTrim: snapshot.silenceTrim,
       });
-      draftStatusBadge.textContent =
-        res.backend === "opfs"
-          ? `OPFS draft saved (${res.bytes} B)`
-          : `Session draft saved (${res.bytes} B · memory fallback)`;
+      if (!pageUnloading && currentSource?.id === snapshot.sourceId) {
+        draftStatusBadge.textContent =
+          res.backend === "opfs"
+            ? `OPFS draft saved (${res.bytes} B)`
+            : `Session draft saved (${res.bytes} B · memory fallback)`;
+      }
     }, 240);
   }
 
@@ -987,10 +1141,11 @@ export async function initPodcastStudio({ createModelLoader }) {
     const hasAudio = Boolean(currentSource?.rawPcm?.length);
     const hasEnhanced = Boolean(stage1Result?.enhanced?.length);
     const hasCuts = Boolean(trimPlan?.cuts?.length);
+    const micBusy = isMicActive();
 
-    playBtn.disabled = !hasAudio || recording;
-    stopBtn.disabled = !playing && !recording;
-    rewindBtn.disabled = !hasAudio || recording;
+    playBtn.disabled = !hasAudio || micBusy;
+    stopBtn.disabled = !playing && !micBusy;
+    rewindBtn.disabled = !hasAudio || micBusy;
     playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
     playBtn.setAttribute("aria-pressed", String(playing));
 
@@ -1010,15 +1165,20 @@ export async function initPodcastStudio({ createModelLoader }) {
         : "Silence Cut: ON"
       : "Silence Cut: OFF";
 
-    micBtn.textContent = recording ? "■ Stop Mic" : "● Record Mic";
-    micBtn.setAttribute("aria-pressed", String(recording));
-    micBtn.classList.toggle("is-recording", recording);
+    micBtn.textContent = micController.recording
+      ? "■ Stop Mic"
+      : micController.starting
+      ? "■ Cancel Mic"
+      : "● Record Mic";
+    micBtn.setAttribute("aria-pressed", String(micBusy));
+    micBtn.classList.toggle("is-recording", micController.recording);
 
     syncPlayheadReadout();
   }
 
   function syncControls() {
     const isBusy = anyBusy();
+    const micBusy = isMicActive();
     const hasAudio = Boolean(currentSource?.rawPcm?.length);
     const gUp = ready.gtcrn && gtcrnClient.ready;
     const vUp = ready.vad && vadClient.ready;
@@ -1026,13 +1186,13 @@ export async function initPodcastStudio({ createModelLoader }) {
     const aUp = ready.asr && asrClient.ready;
     const anyReady = gUp || vUp || dUp || aUp;
 
-    runAllBtn.disabled = !hasAudio || !anyReady || isBusy || recording;
-    runDenoiseBtn.disabled = !hasAudio || !gUp || isBusy || recording;
-    runSegmentBtn.disabled = !hasAudio || !(vUp || dUp) || isBusy || recording;
-    runAsrBtn.disabled = !hasAudio || !aUp || isBusy || recording;
+    runAllBtn.disabled = !hasAudio || !anyReady || isBusy || micBusy;
+    runDenoiseBtn.disabled = !hasAudio || !gUp || isBusy || micBusy;
+    runSegmentBtn.disabled = !hasAudio || !(vUp || dUp) || isBusy || micBusy;
+    runAsrBtn.disabled = !hasAudio || !aUp || isBusy || micBusy;
 
-    fileInput.disabled = isBusy || recording;
-    uploadBtn.disabled = isBusy || recording;
+    fileInput.disabled = isBusy || micBusy;
+    uploadBtn.disabled = isBusy || micBusy;
 
     const readyCount = [gUp, vUp, dUp, aUp].filter(Boolean).length;
     runAllBtn.textContent =
@@ -1204,23 +1364,22 @@ export async function initPodcastStudio({ createModelLoader }) {
   }
 
   function renameSpeakerGlobally(speakerKey, rawValue, { skipElement = null } = {}) {
-    const clean = String(rawValue || "").trim();
-    speakerNames[speakerKey] = clean || resolveSpeakerName(speakerKey, {});
+    const { speakerKey: safeKey, name: safeName } = validateSpeakerRename(speakerKey, rawValue);
+    speakerNames[safeKey] = safeName;
 
-    // Sync inline & popover inputs cleanly without breaking cursor position
-    for (const inp of document.querySelectorAll(`input[data-speaker-key="${speakerKey}"]`)) {
-      if (inp !== skipElement) inp.value = speakerNames[speakerKey];
+    // Safe DOM iteration (zero CSS selector interpolation — immune to selector injection!)
+    for (const inp of document.querySelectorAll("input[data-speaker-key]")) {
+      if (inp.dataset.speakerKey === safeKey && inp !== skipElement) {
+        inp.value = safeName;
+      }
     }
-    // Update every turn card speaker badge & select option without destroying focus
-    for (const opt of transcriptList.querySelectorAll(`option[value="${speakerKey}"]`)) {
-      opt.textContent = speakerNames[speakerKey];
-    }
-    for (const badge of transcriptList.querySelectorAll(`[data-turn-speaker-label="${speakerKey}"]`)) {
-      badge.textContent = speakerNames[speakerKey];
+    for (const opt of transcriptList.querySelectorAll("select.turn-speaker-select option")) {
+      if (opt.value === safeKey) opt.textContent = safeName;
     }
     renderSubtitlePreviewRibbon();
     drawTimeline();
     scheduleDraftSave();
+    return { speakerKey: safeKey, name: safeName };
   }
 
   // CSS Custom Highlight API instant transcript find across live subtitle readout (zero DOM mutation!)
@@ -1313,7 +1472,7 @@ export async function initPodcastStudio({ createModelLoader }) {
       playTurnBtn.textContent = `▶ ${formatDisplayTime(mappedStart)} – ${formatDisplayTime(mappedEnd)}`;
       playTurnBtn.setAttribute(
         "aria-label",
-        `Play turn ${turn.index} from ${formatDisplayTime(turn.start)} to ${formatDisplayTime(turn.end)}`,
+        `Play turn ${turn.index} from ${formatDisplayTime(mappedStart)} to ${formatDisplayTime(mappedEnd)}`,
       );
       playTurnBtn.addEventListener("click", () => {
         playheadRawSec = turn.start;
@@ -1409,8 +1568,8 @@ export async function initPodcastStudio({ createModelLoader }) {
 
   function drawTimeline() {
     const rect = timelineCanvas.getBoundingClientRect();
-    const cssW = Math.max(280, Math.round(rect.width || 900));
-    const compact = cssW < 520;
+    const { cssW, compact, padL, padR, gutterW, plotX, plotW } = computeTimelinePlotArea(rect.width || 900);
+    const fullRowW = cssW - padL - padR;
     const cssH = compact ? 316 : 344;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
 
@@ -1423,11 +1582,9 @@ export async function initPodcastStudio({ createModelLoader }) {
     const ctx = timelineCtx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const tokens = resolveDesignTokens();
-    const padL = compact ? 10 : 14;
-    const padR = compact ? 10 : 14;
-    const plotW = Math.max(120, cssW - padL - padR);
     const dur = currentSource?.durationSec || 1;
-    const timeToX = (t) => padL + clampNumber(t / dur, 0, 1, 0) * plotW;
+    // ONE unified horizontal coordinate axis [plotX .. plotX + plotW] for ALL tracks & playhead!
+    const timeToX = (t) => plotX + clampNumber(t / dur, 0, 1, 0) * plotW;
 
     // Background card surface (theme reactive)
     ctx.fillStyle = tokens.bgRaised;
@@ -1458,12 +1615,21 @@ export async function initPodcastStudio({ createModelLoader }) {
         : "PREVIEW · READY";
     ctx.save();
     ctx.font = `600 ${compact ? 10 : 11}px ${tokens.fontMono}`;
-    const pillMaxW = Math.round(cssW * (compact ? 0.5 : 0.45));
+    const pillMaxW = Math.round(cssW * (compact ? 0.44 : 0.4));
     const pillW = Math.min(pillMaxW, Math.ceil(ctx.measureText(stagePillText).width) + 18);
     ctx.restore();
     const pillX = cssW - padR - pillW;
 
-    // 1. Time Ruler & vertical second grid lines (collision-free against pillX, playhead, and adjacent ticks!)
+    // Left ruler header label inside gutter
+    ctx.save();
+    ctx.font = `600 ${compact ? 9.5 : 10.5}px ${tokens.fontMono}`;
+    ctx.fillStyle = tokens.muted;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(compact ? "TRACKS" : "TIMELINE", padL + 4, rulerY + rulerH / 2, gutterW - 4);
+    ctx.restore();
+
+    // 1. Time Ruler ticks & vertical grid lines across unified [plotX .. plotX + plotW]
     const stepSec = compact
       ? dur <= 8
         ? 2
@@ -1494,7 +1660,7 @@ export async function initPodcastStudio({ createModelLoader }) {
 
       const labelText = formatDisplayTime(t);
       const labelW = Math.ceil(ctx.measureText(labelText).width);
-      const labelX = t === 0 ? x + 4 : x + 3;
+      const labelX = x + 3;
       if (labelX >= lastLabelRight + 10 && labelX + labelW < pillX - 8) {
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
@@ -1511,16 +1677,38 @@ export async function initPodcastStudio({ createModelLoader }) {
       fontSize: compact ? 10 : 11,
     });
 
-    // 2. Dual-Layer A/B Waveform Track Panel
+    // 2. Dual-Layer A/B Waveform Track Panel (full row frame + aligned [plotX..plotX+plotW] plot)
     ctx.fillStyle = tokens.bgSecondary;
     ctx.strokeStyle = tokens.border;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(padL, waveY, plotW, waveH, 8);
+    ctx.roundRect(padL, waveY, fullRowW, waveH, 8);
     ctx.fill();
     ctx.stroke();
 
-    // Paint dead-air silence-cut zones vertically across Waveform + VAD tracks
+    // Left gutter track label for Waveform
+    ctx.save();
+    ctx.fillStyle = tokens.color;
+    ctx.font = `600 ${compact ? 9.5 : 10.5}px ${tokens.fontMono}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(compact ? "A/B WAVE" : "A/B WAVE", padL + 7, waveY + waveH * 0.42, gutterW - 6);
+    ctx.fillStyle = enhancedEnvelope ? tokens.accent : tokens.muted;
+    ctx.font = `500 ${compact ? 8.5 : 9.5}px ${tokens.fontMono}`;
+    ctx.fillText(
+      enhancedEnvelope ? (compact ? "GTCRN" : "RAW vs CLEAN") : "16 kHz RAW",
+      padL + 7,
+      waveY + waveH * 0.62,
+      gutterW - 6,
+    );
+    ctx.strokeStyle = tokens.border;
+    ctx.beginPath();
+    ctx.moveTo(plotX - 2.5, waveY + 4);
+    ctx.lineTo(plotX - 2.5, waveY + waveH - 4);
+    ctx.stroke();
+    ctx.restore();
+
+    // Paint dead-air silence-cut zones aligned identically across Waveform, VAD & Speaker tracks!
     if (trimPlan?.enabled && trimPlan.cuts?.length) {
       ctx.save();
       for (const cut of trimPlan.cuts) {
@@ -1531,8 +1719,9 @@ export async function initPodcastStudio({ createModelLoader }) {
         ctx.globalAlpha = 0.13;
         ctx.fillRect(x0, waveY + 1, w, waveH - 2);
         ctx.fillRect(x0, vadY + 1, w, vadH - 2);
+        ctx.fillRect(x0, spkY + 1, w, spkH - 2);
 
-        // Diagonal subtle cut hatch
+        // Diagonal subtle cut hatch inside waveform track
         ctx.globalAlpha = 0.34;
         ctx.strokeStyle = tokens.bad;
         ctx.lineWidth = 1;
@@ -1552,14 +1741,14 @@ export async function initPodcastStudio({ createModelLoader }) {
       ctx.restore();
     }
 
-    // Center zero hairline
+    // Center zero hairline inside [plotX .. plotX + plotW]
     const waveMidY = waveY + waveH * 0.54;
-    const waveAmp = waveH * 0.38;
+    const waveAmp = waveH * 0.37;
     ctx.save();
     ctx.strokeStyle = tokens.border;
     ctx.beginPath();
-    ctx.moveTo(padL + 1, waveMidY);
-    ctx.lineTo(padL + plotW - 1, waveMidY);
+    ctx.moveTo(plotX, waveMidY);
+    ctx.lineTo(plotX + plotW, waveMidY);
     ctx.stroke();
 
     // Layer A: Original Noisy Waveform (warm amber/muted ghost envelope)
@@ -1570,7 +1759,7 @@ export async function initPodcastStudio({ createModelLoader }) {
       for (let i = 0; i < rawEnvelope.bins; i++) {
         const yTop = waveMidY - rawEnvelope.max[i] * waveAmp;
         const yBot = waveMidY - rawEnvelope.min[i] * waveAmp;
-        ctx.fillRect(padL + i * bw, yTop, Math.max(1, bw - 0.3), Math.max(1.5, yBot - yTop));
+        ctx.fillRect(plotX + i * bw, yTop, Math.max(1, bw - 0.3), Math.max(1.5, yBot - yTop));
       }
     }
 
@@ -1582,96 +1771,110 @@ export async function initPodcastStudio({ createModelLoader }) {
       for (let i = 0; i < enhancedEnvelope.bins; i++) {
         const yTop = waveMidY - enhancedEnvelope.max[i] * waveAmp;
         const yBot = waveMidY - enhancedEnvelope.min[i] * waveAmp;
-        ctx.fillRect(padL + i * bw, yTop, Math.max(1, bw - 0.3), Math.max(1.5, yBot - yTop));
+        ctx.fillRect(plotX + i * bw, yTop, Math.max(1, bw - 0.3), Math.max(1.5, yBot - yTop));
       }
     }
     ctx.restore();
 
-    // Waveform track header legend (compact-aware, zero collisions)
+    // Waveform plot header legend inside [plotX .. plotX + plotW]
     ctx.save();
-    ctx.font = `600 ${compact ? 9.5 : 10.5}px ${tokens.fontMono}`;
+    ctx.font = `600 ${compact ? 9 : 10.5}px ${tokens.fontMono}`;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
     ctx.fillStyle = tokens.muted;
     const waveLabel = enhancedEnvelope
       ? compact
-        ? "A/B WAVE · RAW vs GTCRN"
+        ? "AMBER RAW vs INDIGO GTCRN"
         : "DUAL A/B WAVEFORM · AMBER RAW vs INDIGO GTCRN CLEANED"
       : "RAW AUDIO WAVEFORM (16 kHz MONO)";
-    ctx.fillText(waveLabel, padL + 8, waveY + 5, plotW - 16);
+    ctx.fillText(waveLabel, plotX + 6, waveY + 5, plotW - 12);
     ctx.restore();
 
-    // 3. Silero VAD Speech Probability Track
+    // 3. Silero VAD Speech Probability Track (aligned to [plotX .. plotX + plotW])
     ctx.fillStyle = tokens.bgSecondary;
     ctx.strokeStyle = tokens.border;
     ctx.beginPath();
-    ctx.roundRect(padL, vadY, plotW, vadH, 8);
+    ctx.roundRect(padL, vadY, fullRowW, vadH, 8);
     ctx.fill();
     ctx.stroke();
+
+    // Left gutter label for VAD
+    ctx.save();
+    ctx.fillStyle = tokens.good;
+    ctx.font = `600 ${compact ? 9.5 : 10.5}px ${tokens.fontMono}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("SILERO VAD", padL + 7, vadY + vadH * 0.42, gutterW - 6);
+    ctx.fillStyle = tokens.muted;
+    ctx.font = `500 ${compact ? 8.5 : 9.5}px ${tokens.fontMono}`;
+    ctx.fillText(`TH ${vadThreshold.toFixed(2)}`, padL + 7, vadY + vadH * 0.68, gutterW - 6);
+    ctx.strokeStyle = tokens.border;
+    ctx.beginPath();
+    ctx.moveTo(plotX - 2.5, vadY + 4);
+    ctx.lineTo(plotX - 2.5, vadY + vadH - 4);
+    ctx.stroke();
+    ctx.restore();
 
     const vadTop = vadY + 14;
     const vadPlotH = vadH - 18;
     if (stage2Result?.probs?.length) {
       const probs = stage2Result.probs;
-      // Filled speech probability area
       ctx.save();
       ctx.beginPath();
-      ctx.moveTo(padL + 1, vadTop + vadPlotH);
+      ctx.moveTo(plotX, vadTop + vadPlotH);
       for (let i = 0; i < probs.length; i++) {
-        const x = padL + (i / Math.max(1, probs.length - 1)) * plotW;
+        const x = plotX + (i / Math.max(1, probs.length - 1)) * plotW;
         const y = vadTop + vadPlotH - clampNumber(probs[i], 0, 1, 0) * vadPlotH;
         ctx.lineTo(x, y);
       }
-      ctx.lineTo(padL + plotW - 1, vadTop + vadPlotH);
+      ctx.lineTo(plotX + plotW, vadTop + vadPlotH);
       ctx.closePath();
       ctx.fillStyle = tokens.good;
       ctx.globalAlpha = 0.22;
       ctx.fill();
 
-      // Probability stroke
       ctx.globalAlpha = 0.95;
       ctx.strokeStyle = tokens.good;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       for (let i = 0; i < probs.length; i++) {
-        const x = padL + (i / Math.max(1, probs.length - 1)) * plotW;
+        const x = plotX + (i / Math.max(1, probs.length - 1)) * plotW;
         const y = vadTop + vadPlotH - clampNumber(probs[i], 0, 1, 0) * vadPlotH;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
       ctx.stroke();
 
-      // Dashed threshold line
       const thY = vadTop + vadPlotH - vadThreshold * vadPlotH;
       ctx.setLineDash([4, 4]);
       ctx.strokeStyle = tokens.muted;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(padL + 1, thY);
-      ctx.lineTo(padL + plotW - 1, thY);
+      ctx.moveTo(plotX, thY);
+      ctx.lineTo(plotX + plotW, thY);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
     }
 
     ctx.save();
-    ctx.font = `600 ${compact ? 9.5 : 10.5}px ${tokens.fontMono}`;
+    ctx.font = `600 ${compact ? 9 : 10.5}px ${tokens.fontMono}`;
     ctx.fillStyle = tokens.muted;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
     const vadHeader = stage2Result
       ? trimPlan?.savedSec > 0.05
-        ? `SILERO VAD · THRESH ${vadThreshold.toFixed(2)} · RED BANDS = −${trimPlan.savedSec.toFixed(1)}s CUT`
-        : `SILERO VAD · SPEECH PROBABILITY (THRESH ${vadThreshold.toFixed(2)})`
-      : "SILERO VAD · LOAD STAGE 2 FOR SPEECH & SILENCE CUTS";
-    ctx.fillText(vadHeader, padL + 8, vadY + 3, plotW - 16);
+        ? `SPEECH PROBABILITY · RED BANDS = −${trimPlan.savedSec.toFixed(1)}s DEAD AIR CUT`
+        : "SPEECH PROBABILITY (32 ms FRAMES)"
+      : "LOAD STAGE 2 FOR SPEECH & SILENCE CUTS";
+    ctx.fillText(vadHeader, plotX + 6, vadY + 3, plotW - 12);
     ctx.restore();
 
-    // 4. Pyannote Color-Coded Speaker Diarization Lanes
+    // 4. Pyannote Color-Coded Speaker Diarization Lanes (IDENTICAL [plotX .. plotX + plotW] axis!)
     ctx.fillStyle = tokens.bgSecondary;
     ctx.strokeStyle = tokens.border;
     ctx.beginPath();
-    ctx.roundRect(padL, spkY, plotW, spkH, 8);
+    ctx.roundRect(padL, spkY, fullRowW, spkH, 8);
     ctx.fill();
     ctx.stroke();
 
@@ -1679,22 +1882,26 @@ export async function initPodcastStudio({ createModelLoader }) {
     const laneTop = spkY + 18;
     const laneAreaH = spkH - 22;
     const laneH = Math.max(14, Math.floor(laneAreaH / Math.max(1, spkKeys.length)) - 3);
-    const labelColW = compact ? 58 : 76;
-    const lanePlotX = padL + labelColW + 6;
-    const lanePlotW = Math.max(80, plotW - labelColW - 12);
 
     ctx.save();
-    ctx.font = `600 ${compact ? 9.5 : 10.5}px ${tokens.fontMono}`;
+    ctx.strokeStyle = tokens.border;
+    ctx.beginPath();
+    ctx.moveTo(plotX - 2.5, spkY + 4);
+    ctx.lineTo(plotX - 2.5, spkY + spkH - 4);
+    ctx.stroke();
+
+    ctx.font = `600 ${compact ? 9 : 10.5}px ${tokens.fontMono}`;
     ctx.fillStyle = tokens.muted;
     ctx.textBaseline = "top";
     ctx.textAlign = "left";
+    ctx.fillText(compact ? "SPEAKERS" : "SPEAKERS", padL + 7, spkY + 4, gutterW - 6);
     ctx.fillText(
       stage3Result
         ? `PYANNOTE DIARIZATION · ${spkKeys.length} SPEAKER LANE${spkKeys.length === 1 ? "" : "S"}`
-        : "SPEAKER LANES · LOAD STAGE 3 (PYANNOTE) TO DIARIZE",
-      padL + 8,
+        : "LOAD STAGE 3 (PYANNOTE) TO DIARIZE SPEAKERS",
+      plotX + 6,
       spkY + 4,
-      plotW - 16,
+      plotW - 12,
     );
 
     for (let li = 0; li < spkKeys.length; li++) {
@@ -1702,24 +1909,24 @@ export async function initPodcastStudio({ createModelLoader }) {
       const ly = laneTop + li * (laneH + 3);
       const col = speakerColorFromTokens(spkKey, tokens);
 
-      // Speaker lane background track
+      // Speaker lane background track aligned 1:1 with waveform & VAD
       ctx.fillStyle = tokens.bgRaised;
       ctx.beginPath();
-      ctx.roundRect(lanePlotX, ly, lanePlotW, laneH, 4);
+      ctx.roundRect(plotX, ly, plotW, laneH, 4);
       ctx.fill();
 
-      // Speaker label
+      // Speaker label in left gutter
       ctx.fillStyle = col;
-      ctx.font = `600 ${compact ? 10 : 11}px ${tokens.fontMono}`;
+      ctx.font = `600 ${compact ? 9.5 : 11}px ${tokens.fontMono}`;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(resolveSpeakerName(spkKey, speakerNames), padL + 8, ly + laneH / 2, labelColW - 4);
+      ctx.fillText(resolveSpeakerName(spkKey, speakerNames), padL + 7, ly + laneH / 2, gutterW - 6);
 
-      // Speaker turn segments on this lane
+      // Speaker turn segments mapped through exact shared timeToX()!
       for (const turn of turns) {
         if (turn.speakerKey !== spkKey) continue;
-        const sx = lanePlotX + clampNumber(turn.start / dur, 0, 1, 0) * lanePlotW;
-        const ex = lanePlotX + clampNumber(turn.end / dur, 0, 1, 0) * lanePlotW;
+        const sx = timeToX(turn.start);
+        const ex = timeToX(turn.end);
         const sw = Math.max(4, ex - sx);
         ctx.fillStyle = col;
         ctx.globalAlpha = 0.45 + 0.5 * clampNumber(turn.confidence ?? 0.9, 0, 1, 0.9);
@@ -1741,7 +1948,7 @@ export async function initPodcastStudio({ createModelLoader }) {
     ctx.fillStyle = tokens.bgSecondary;
     ctx.strokeStyle = tokens.border;
     ctx.beginPath();
-    ctx.roundRect(padL, subY, plotW, subH, 8);
+    ctx.roundRect(padL, subY, fullRowW, subH, 8);
     ctx.fill();
     ctx.stroke();
 
@@ -1756,13 +1963,13 @@ export async function initPodcastStudio({ createModelLoader }) {
       const badge = drawRoundedPill(ctx, padL + 8, subMidY - 11, spkName, tokens, {
         fill: spkCol,
         fg: tokens.accentInk,
-        maxWidth: compact ? 86 : 118,
+        maxWidth: compact ? 86 : 124,
         fontSize: compact ? 10 : 11,
       });
       const caption = activeTurn.text?.trim() || `Turn #${activeTurn.index} (${formatDisplayTime(activeTurn.start)} – ${formatDisplayTime(activeTurn.end)})`;
       ctx.fillStyle = tokens.color;
       ctx.font = `500 ${compact ? 12 : 13}px ${tokens.fontBody}`;
-      ctx.fillText(caption, padL + 16 + badge.width, subMidY, Math.max(40, plotW - badge.width - 26));
+      ctx.fillText(caption, padL + 16 + badge.width, subMidY, Math.max(40, fullRowW - badge.width - 26));
     } else {
       ctx.fillStyle = tokens.muted;
       ctx.font = `500 ${compact ? 11 : 12}px ${tokens.fontMono}`;
@@ -1770,12 +1977,12 @@ export async function initPodcastStudio({ createModelLoader }) {
         "Click anywhere on the multitrack timeline to scrub playhead · A/B compare Original vs GTCRN Cleaned",
         padL + 10,
         subMidY,
-        plotW - 20,
+        fullRowW - 20,
       );
     }
     ctx.restore();
 
-    // 6. Crisp Playhead Cursor Line + Handle (spans Waveform, VAD & Speaker Lanes)
+    // 6. Crisp Playhead Cursor Line + Handle (exact timeToX across Waveform, VAD & Speaker Lanes)
     const playX = Math.round(timeToX(playheadRawSec)) + 0.5;
     ctx.save();
     ctx.strokeStyle = tokens.bad;
@@ -1810,6 +2017,9 @@ export async function initPodcastStudio({ createModelLoader }) {
   }
 
   async function applyActiveSource(srcObj, { autoRun = false } = {}) {
+    const applySeq = ++sourceApplySeq;
+    clearPendingDraftSave();
+    micController.abort();
     runSeq++;
     busy.gtcrn = false;
     busy.vad = false;
@@ -1838,8 +2048,9 @@ export async function initPodcastStudio({ createModelLoader }) {
       ...(srcObj.defaultSpeakerNames || {}),
     };
 
-    // Restore any OPFS-saved user edits for this clip!
+    // Restore any OPFS-saved user edits for this clip (guarded against rapid source switches!)
     const saved = await draftStore.load(srcObj.id);
+    if (applySeq !== sourceApplySeq || pageUnloading) return;
     if (saved) {
       speakerNames = { ...speakerNames, ...saved.speakerNames };
       turnEdits = { ...saved.turnEdits };
@@ -1856,7 +2067,10 @@ export async function initPodcastStudio({ createModelLoader }) {
         vadThreshold = saved.silenceTrim.vadThreshold;
         vadThresholdInput.value = String(vadThreshold);
       }
-      draftStatusBadge.textContent = "Restored saved OPFS draft";
+      draftStatusBadge.textContent =
+        draftStore.backend === "opfs"
+          ? "Restored saved OPFS draft"
+          : "Restored session draft (memory fallback)";
     } else {
       draftStatusBadge.textContent = "OPFS auto-save ready";
     }
@@ -1881,6 +2095,7 @@ export async function initPodcastStudio({ createModelLoader }) {
 
   async function selectPreset(presetId, { autoRun = false } = {}) {
     const seq = ++sampleSeq;
+    micController.abort();
     const preset = getPresetById(presetId);
 
     for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
@@ -1898,9 +2113,14 @@ export async function initPodcastStudio({ createModelLoader }) {
           pcms[k] = await ensureLicensedRepoPcm(k);
         }),
       );
-      if (seq !== sampleSeq) return;
+      if (seq !== sampleSeq || pageUnloading) return;
 
       const mix = buildPresetMix(preset, pcms, { sampleRate: SAMPLE_RATE });
+      const creditParts = [];
+      if (neededSources.includes("jfk")) creditParts.push("JFK Public Domain");
+      if (neededSources.includes("libri")) creditParts.push("LibriSpeech CC BY 4.0");
+      const creditPhrase = creditParts.join(" + ") || "licensed repo";
+
       await applyActiveSource(
         {
           id: preset.id,
@@ -1911,29 +2131,29 @@ export async function initPodcastStudio({ createModelLoader }) {
           isUpload: false,
           defaultSpeakerNames: preset.defaultSpeakerNames,
           caption:
-            `Active preset: ${preset.label} (${mix.durationSec.toFixed(1)} s @ 16 kHz · mixed client-side at ${mix.targetSnrDb.toFixed(1)} dB SNR from licensed JFK Public Domain + LibriSpeech CC BY 4.0 speech · 0 bytes uploaded)`,
+            `Active preset: ${preset.label} (${mix.durationSec.toFixed(1)} s @ 16 kHz · mixed client-side at ${mix.targetSnrDb.toFixed(1)} dB SNR from licensed ${creditPhrase} speech · 0 bytes uploaded)`,
         },
         { autoRun },
       );
 
-      if (!ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
+      if (seq === sampleSeq && !ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
         setStatus(
           `Preset “${preset.label}” ready (${mix.durationSec.toFixed(1)} s). Initialise any or all 4 models above to denoise, trim silences, diarize speakers, and transcribe locally.`,
         );
       }
     } catch (err) {
-      if (seq !== sampleSeq) return;
+      if (seq !== sampleSeq || pageUnloading) return;
       setStatus(`Could not load studio preset: ${err?.message || err}`, "err");
     }
   }
 
   async function handleUploadFile(file) {
-    if (!file || anyBusy() || recording) return;
+    if (!file || anyBusy() || isMicActive()) return;
     const seq = ++sampleSeq;
     setStatus(`Decoding local audio “${file.name}” to 16 kHz mono…`);
     try {
       const decoded = await decodeArrayBufferToMono16k(await file.arrayBuffer());
-      if (seq !== sampleSeq) return;
+      if (seq !== sampleSeq || pageUnloading) return;
       for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
         btn.classList.remove("active");
         btn.setAttribute("aria-pressed", "false");
@@ -1954,71 +2174,65 @@ export async function initPodcastStudio({ createModelLoader }) {
         },
         { autoRun: ready.gtcrn || ready.vad || ready.diar || ready.asr },
       );
-      if (!ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
+      if (seq === sampleSeq && !ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
         setStatus(`Loaded ${file.name} (${decoded.durationSec.toFixed(1)} s). Initialise any model stage above to process.`);
       }
     } catch (err) {
-      if (seq !== sampleSeq) return;
+      if (seq !== sampleSeq || pageUnloading) return;
       setStatus(`Could not decode audio file: ${err?.message || err}`, "err");
     }
   }
 
   async function toggleMicRecording() {
-    if (recording) {
-      try {
-        micRecorder?.stop();
-      } catch { /* ignore */ }
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setStatus("Live microphone recording is unavailable in this browser or context.", "err");
+    if (micController.active) {
+      micController.stop();
+      syncControls();
       return;
     }
     stopPlayback({ resetToStart: false });
+    const startSampleSeq = ++sampleSeq;
+    setStatus("Requesting local microphone permission…");
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      micChunks = [];
-      micRecorder = new MediaRecorder(micStream);
-      micRecorder.addEventListener("dataavailable", (e) => {
-        if (e.data?.size > 0) micChunks.push(e.data);
-      });
-      micRecorder.addEventListener("stop", async () => {
-        recording = false;
-        micStream?.getTracks().forEach((t) => t.stop());
-        micStream = null;
-        syncControls();
-        try {
-          const blob = new Blob(micChunks, { type: micRecorder?.mimeType || "audio/webm" });
-          const decoded = await decodeArrayBufferToMono16k(await blob.arrayBuffer());
-          for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
-            btn.classList.remove("active");
-            btn.setAttribute("aria-pressed", "false");
+      const res = await micController.start({
+        onStateChange: () => syncControls(),
+        onComplete: async (blob) => {
+          if (startSampleSeq !== sampleSeq || pageUnloading) return;
+          try {
+            const decoded = await decodeArrayBufferToMono16k(await blob.arrayBuffer());
+            if (startSampleSeq !== sampleSeq || pageUnloading) return;
+            for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
+              btn.classList.remove("active");
+              btn.setAttribute("aria-pressed", "false");
+            }
+            await applyActiveSource(
+              {
+                id: `mic-${Date.now()}`,
+                label: "Live Mic Recording",
+                rawPcm: decoded.pcm,
+                cleanRefPcm: null,
+                durationSec: decoded.durationSec,
+                isUpload: true,
+                defaultSpeakerNames: { "spk-0": "Speaker A", "spk-1": "Speaker B" },
+                caption: `Live microphone capture (${decoded.durationSec.toFixed(1)} s @ 16 kHz mono · strictly local)`,
+              },
+              { autoRun: ready.gtcrn || ready.vad || ready.diar || ready.asr },
+            );
+          } catch (err) {
+            if (startSampleSeq === sampleSeq && !pageUnloading) {
+              setStatus(`Could not decode microphone recording: ${err?.message || err}`, "err");
+            }
           }
-          await applyActiveSource(
-            {
-              id: `mic-${Date.now()}`,
-              label: "Live Mic Recording",
-              rawPcm: decoded.pcm,
-              cleanRefPcm: null,
-              durationSec: decoded.durationSec,
-              isUpload: true,
-              defaultSpeakerNames: { "spk-0": "Speaker A", "spk-1": "Speaker B" },
-              caption: `Live microphone capture (${decoded.durationSec.toFixed(1)} s @ 16 kHz mono · strictly local)`,
-            },
-            { autoRun: ready.gtcrn || ready.vad || ready.diar || ready.asr },
-          );
-        } catch (err) {
-          setStatus(`Could not decode microphone recording: ${err?.message || err}`, "err");
-        }
+        },
       });
-      recording = true;
-      micRecorder.start();
-      syncControls();
-      setStatus("Recording microphone locally… click “Stop Mic” when finished.");
+      if (res.started && !pageUnloading) {
+        setStatus("Recording microphone locally… click “Stop Mic” when finished.");
+      } else if (res.aborted && !pageUnloading) {
+        setStatus("Microphone capture cancelled cleanly.");
+      }
     } catch (err) {
-      recording = false;
-      syncControls();
-      setStatus(`Microphone permission denied or unavailable: ${err?.message || err}`, "err");
+      if (!pageUnloading) {
+        setStatus(`Microphone permission denied or unavailable: ${err?.message || err}`, "err");
+      }
     }
   }
 
@@ -2268,9 +2482,9 @@ export async function initPodcastStudio({ createModelLoader }) {
     ].filter(Boolean);
     const snrNote =
       denoiseMetrics?.snrGainDb != null
-        ? ` · SNR ${denoiseMetrics.snrGainDb >= 0 ? "+" : ""}${denoiseMetrics.snrGainDb.toFixed(1)} dB`
+        ? ` · SNR ${denoiseMetrics.snrGainDb >= 0 ? "+" : "−"}${Math.abs(denoiseMetrics.snrGainDb).toFixed(1)} dB`
         : denoiseMetrics?.noiseFloorDropDb != null
-        ? ` · noise floor −${denoiseMetrics.noiseFloorDropDb.toFixed(1)} dB`
+        ? ` · noise floor ${denoiseMetrics.noiseFloorDropDb >= 0 ? "−" : "+"}${Math.abs(denoiseMetrics.noiseFloorDropDb).toFixed(1)} dB`
         : "";
     const cutNote =
       trimPlan?.enabled && trimPlan.savedSec > 0.05 ? ` · −${trimPlan.savedSec.toFixed(1)} s silence trimmed` : "";
@@ -2325,7 +2539,7 @@ export async function initPodcastStudio({ createModelLoader }) {
   runAsrBtn.addEventListener("click", () => void runPipeline({ mode: "transcribe-only" }));
 
   uploadBtn.addEventListener("click", () => {
-    if (!anyBusy() && !recording) fileInput.click();
+    if (!anyBusy() && !isMicActive()) fileInput.click();
   });
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
@@ -2336,7 +2550,7 @@ export async function initPodcastStudio({ createModelLoader }) {
 
   stageFrame.addEventListener("dragover", (e) => {
     e.preventDefault();
-    if (!anyBusy() && !recording) stageFrame.dataset.dropHover = "true";
+    if (!anyBusy() && !isMicActive()) stageFrame.dataset.dropHover = "true";
   });
   stageFrame.addEventListener("dragleave", () => {
     delete stageFrame.dataset.dropHover;
@@ -2344,7 +2558,7 @@ export async function initPodcastStudio({ createModelLoader }) {
   stageFrame.addEventListener("drop", async (e) => {
     e.preventDefault();
     delete stageFrame.dataset.dropHover;
-    if (anyBusy() || recording) return;
+    if (anyBusy() || isMicActive()) return;
     const file = e.dataTransfer?.files?.[0];
     if (file) await handleUploadFile(file);
   });
@@ -2355,7 +2569,7 @@ export async function initPodcastStudio({ createModelLoader }) {
     else startPlayback(playheadRawSec);
   });
   stopBtn.addEventListener("click", () => {
-    if (recording) void toggleMicRecording();
+    if (isMicActive()) void toggleMicRecording();
     else stopPlayback({ resetToStart: true });
   });
   rewindBtn.addEventListener("click", () => {
@@ -2421,15 +2635,12 @@ export async function initPodcastStudio({ createModelLoader }) {
   silenceCutInput.addEventListener("input", onDspSliderChange);
   keepPauseInput.addEventListener("input", onDspSliderChange);
 
-  // Canvas pointer scrubbing & keyboard playhead control
+  // Canvas pointer scrubbing & keyboard playhead control (uses exact shared computeTimelinePlotArea!)
   function seekFromPointerEvent(e, { startPlayingIfPaused = false } = {}) {
     if (!currentSource) return;
     const rect = timelineCanvas.getBoundingClientRect();
-    const compact = rect.width < 520;
-    const padL = compact ? 10 : 14;
-    const padR = compact ? 10 : 14;
-    const plotW = Math.max(1, rect.width - padL - padR);
-    const ratio = clampNumber((e.clientX - rect.left - padL) / plotW, 0, 1, 0);
+    const { plotX, plotW } = computeTimelinePlotArea(rect.width || 900);
+    const ratio = clampNumber((e.clientX - rect.left - plotX) / Math.max(1, plotW), 0, 1, 0);
     playheadRawSec = ratio * currentSource.durationSec;
     syncPlayheadReadout();
     highlightActiveTurnCard();
@@ -2505,7 +2716,10 @@ export async function initPodcastStudio({ createModelLoader }) {
 
   resetDraftBtn.addEventListener("click", async () => {
     if (!currentSource) return;
-    await draftStore.clear(currentSource.id);
+    clearPendingDraftSave();
+    const targetId = currentSource.id;
+    await draftStore.clear(targetId);
+    if (currentSource?.id !== targetId || pageUnloading) return;
     turnEdits = {};
     speakerNames = {
       "spk-0": "Speaker A",
@@ -2679,18 +2893,17 @@ export async function initPodcastStudio({ createModelLoader }) {
       });
       navigator.modelContext.registerTool({
         name: "podcast_studio_rename_speaker",
-        description: "Globally rename a detected speaker (spk-0, spk-1, spk-2) across all transcript turns.",
+        description: "Globally rename a detected speaker (spk-0, spk-1, spk-2, spk-3) across all transcript turns.",
         inputSchema: {
           type: "object",
           properties: {
-            speakerKey: { type: "string" },
-            name: { type: "string" },
+            speakerKey: { type: "string", enum: ["spk-0", "spk-1", "spk-2", "spk-3"] },
+            name: { type: "string", maxLength: 24 },
           },
           required: ["speakerKey", "name"],
         },
         execute: async ({ speakerKey, name }) => {
-          renameSpeakerGlobally(speakerKey, name);
-          return { speakerKey, name: speakerNames[speakerKey] };
+          return renameSpeakerGlobally(speakerKey, name);
         },
       });
     } catch { /* progressive WebMCP enhancement */ }
@@ -2816,14 +3029,20 @@ export async function initPodcastStudio({ createModelLoader }) {
     onDispose: () => onStageDispose("asr", "Stage 4 Moonshine Base ASR"),
   });
 
-  // Clean worker, AudioContext, and ObjectURL release on pagehide
+  // Clean worker, AudioContext, mic tracks, pending drafts, and ObjectURL release on pagehide
   window.addEventListener("pagehide", () => {
+    pageUnloading = true;
     runSeq++;
+    sampleSeq++;
+    sourceApplySeq++;
+    clearPendingDraftSave();
     stopPlayback({ resetToStart: false });
-    if (recording) {
+    micController.abort({ unloaded: true });
+    if (sharedDecodeCtx) {
       try {
-        micRecorder?.stop();
+        void sharedDecodeCtx.close();
       } catch { /* ignore */ }
+      sharedDecodeCtx = null;
     }
     resizeObserver?.disconnect();
     revokeAllDownloadUrls();

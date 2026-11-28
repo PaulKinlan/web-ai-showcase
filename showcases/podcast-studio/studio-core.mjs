@@ -836,8 +836,9 @@ export function encodeWav16BitMono(samples, sampleRate = SAMPLE_RATE) {
 
 export function formatDisplayTime(seconds) {
   const s = Math.max(0, Number(seconds) || 0);
-  const mins = Math.floor(s / 60);
-  const rem = s - mins * 60;
+  const totalTenths = Math.round(s * 10);
+  const mins = Math.floor(totalTenths / 600);
+  const rem = (totalTenths % 600) / 10;
   return `${mins}:${rem.toFixed(1).padStart(4, "0")}`;
 }
 
@@ -855,6 +856,27 @@ export function formatSubtitleTimestamp(seconds, separator = ",") {
   );
 }
 
+export const VALID_SPEAKER_KEY_RE = /^spk-[0-3]$/;
+
+/**
+ * Strictly validate speaker keys and sanitize display names (blocks CSS selector injection,
+ * control/newline characters, and unbounded strings from UI or WebMCP tool calls).
+ */
+export function validateSpeakerRename(speakerKey, rawName) {
+  if (typeof speakerKey !== "string" || !VALID_SPEAKER_KEY_RE.test(speakerKey)) {
+    throw new Error(`Invalid speakerKey "${String(speakerKey)}": expected spk-0 through spk-3.`);
+  }
+  const cleaned = String(rawName ?? "")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 24);
+  return {
+    speakerKey,
+    name: cleaned || resolveSpeakerName(speakerKey, {}),
+  };
+}
+
 export function resolveSpeakerName(speakerKey, speakerNames = {}) {
   const custom = speakerNames?.[speakerKey];
   if (typeof custom === "string" && custom.trim()) return custom.trim();
@@ -862,6 +884,62 @@ export function resolveSpeakerName(speakerKey, speakerNames = {}) {
   if (slot) return slot.defaultName;
   const numMatch = String(speakerKey || "").match(/(\d+)$/);
   return numMatch ? `Speaker ${Number(numMatch[1]) + 1}` : "Speaker";
+}
+
+/**
+ * Preserve existing ASR transcript text & timing across VAD-threshold re-segmentation by
+ * assigning each previous transcribed turn to the new turn(s) with strongest temporal overlap.
+ */
+export function preserveTranscriptsByOverlap(prevTurns = [], nextTurns = []) {
+  if (!Array.isArray(prevTurns) || !prevTurns.length || !Array.isArray(nextTurns) || !nextTurns.length) {
+    return nextTurns;
+  }
+  const transcribed = prevTurns.filter((t) => typeof t?.text === "string" && t.text.trim().length > 0);
+  if (!transcribed.length) return nextTurns;
+
+  return nextTurns.map((nt) => {
+    const overlaps = [];
+    for (const pt of transcribed) {
+      const ov = Math.min(nt.end, pt.end) - Math.max(nt.start, pt.start);
+      if (ov > 0.05) overlaps.push({ pt, ov });
+    }
+    if (!overlaps.length) return nt;
+    overlaps.sort((a, b) => a.pt.start - b.pt.start);
+    const best = overlaps.reduce((a, b) => (b.ov > a.ov ? b : a), overlaps[0]).pt;
+    const mergedText = overlaps.length === 1
+      ? overlaps[0].pt.text
+      : overlaps.map((o) => o.pt.text.trim()).filter(Boolean).join(" ");
+    return {
+      ...nt,
+      text: mergedText,
+      asrMs: best.asrMs ?? nt.asrMs,
+      tokens: best.tokens ?? nt.tokens,
+    };
+  });
+}
+
+/**
+ * Compute shared horizontal plot-axis geometry so Ruler, Dual A/B Waveform, Red Silence Cuts,
+ * Silero VAD, Pyannote Speaker Lanes, Playhead, and pointer scrubbing align to the exact pixel.
+ */
+export function computeTimelinePlotArea(cssWidth) {
+  const w = Math.max(280, Math.round(Number(cssWidth) || 900));
+  const compact = w < 520;
+  const padL = compact ? 8 : 14;
+  const padR = compact ? 8 : 14;
+  const gutterW = compact ? 58 : 88;
+  const plotX = padL + gutterW + 6;
+  const plotW = Math.max(120, w - plotX - padR);
+  return { cssW: w, compact, padL, padR, gutterW, plotX, plotW };
+}
+
+function sanitizeSubtitleCueText(raw) {
+  return String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
 }
 
 function mappedTurnTiming(turn, trimPlan) {
@@ -879,7 +957,7 @@ export function formatSrt(turns = [], speakerNames = {}, { trimPlan = null } = {
   const blocks = [];
   let cue = 0;
   for (const turn of turns) {
-    const text = String(turn.text || "").trim();
+    const text = sanitizeSubtitleCueText(turn.text);
     if (!text) continue;
     cue++;
     const { start, end } = mappedTurnTiming(turn, trimPlan);
@@ -901,7 +979,7 @@ function escapeVttText(str) {
 export function formatVtt(turns = [], speakerNames = {}, { trimPlan = null } = {}) {
   const lines = ["WEBVTT", ""];
   for (const turn of turns) {
-    const text = String(turn.text || "").trim();
+    const text = sanitizeSubtitleCueText(turn.text);
     if (!text) continue;
     const { start, end } = mappedTurnTiming(turn, trimPlan);
     const spk = escapeVttText(resolveSpeakerName(turn.speakerKey, speakerNames));
@@ -994,8 +1072,12 @@ export function formatMeetingMarkdown(snapshot) {
     `- **Audio Pipeline:** GTCRN Denoiser + Silero VAD v5 + Pyannote Segmentation 3.0 + Moonshine Base ASR (100% local, 0 bytes uploaded)`,
   ];
   if (denoise?.hasEnhanced) {
-    const drop = denoise.noiseFloorDropDb != null ? `${denoise.noiseFloorDropDb >= 0 ? "-" : "+"}${Math.abs(denoise.noiseFloorDropDb).toFixed(1)} dB floor` : "";
-    const snr = denoise.snrGainDb != null ? `, +${denoise.snrGainDb.toFixed(1)} dB SNR gain` : "";
+    const drop = denoise.noiseFloorDropDb != null
+      ? `${denoise.noiseFloorDropDb >= 0 ? "-" : "+"}${Math.abs(denoise.noiseFloorDropDb).toFixed(1)} dB floor`
+      : "";
+    const snr = denoise.snrGainDb != null
+      ? `${drop ? ", " : ""}${denoise.snrGainDb >= 0 ? "+" : "-"}${Math.abs(denoise.snrGainDb).toFixed(1)} dB SNR`
+      : "";
     lines.push(`- **Neural Denoise:** ${drop}${snr}`);
   }
   if (trimPlan?.enabled && trimPlan.savedSec > 0) {

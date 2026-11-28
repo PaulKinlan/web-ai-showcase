@@ -13,10 +13,12 @@ import {
   computeRms,
   computeSilenceTrimPlan,
   computeSpeakerStats,
+  computeTimelinePlotArea,
   computeWaveformEnvelope,
   deriveVadSegmentsFromProbs,
   encodeWav16BitMono,
   escapeCsvFormulaCell,
+  formatDisplayTime,
   formatMeetingMarkdown,
   formatSrt,
   formatStudioJson,
@@ -34,6 +36,7 @@ import {
   MOONSHINE_SIZE_MB,
   normalizeSpeechSegment,
   parseProjectDraft,
+  preserveTranscriptsByOverlap,
   PYANNOTE_MODEL_ID,
   PYANNOTE_SIZE_MB,
   renderTrimmedPcm,
@@ -44,6 +47,7 @@ import {
   STUDIO_PRESETS,
   synthesizeStudioNoise,
   TOTAL_BUNDLE_SIZE_MB,
+  validateSpeakerRename,
 } from "../showcases/podcast-studio/studio-core.mjs";
 
 import {
@@ -51,6 +55,7 @@ import {
   exportBlobWithSnapshot,
   GtcrnStageClient,
   isDisposedError,
+  MicCaptureController,
   MoonshineAsrStageClient,
   OpfsDraftStore,
   PyannoteDiarizeStageClient,
@@ -329,6 +334,127 @@ test("WAV 16-bit PCM encoder, SRT, VTT, Markdown, formula-safe CSV, and JSON exp
   assert.equal(json.models.stage3Diarization.modelId, PYANNOTE_MODEL_ID);
   assert.equal(json.models.stage4Asr.modelId, MOONSHINE_MODEL_ID);
   assert.equal(json.turns[1].exportStart, 2.7);
+
+  // 5. Subtitle blank-line sanitization, formatDisplayTime rounding, & negative denoise sign hygiene
+  assert.equal(formatDisplayTime(59.96), "1:00.0", "59.96s must round cleanly to 1:00.0, never 0:60.0");
+  assert.equal(formatDisplayTime(119.99), "2:00.0");
+  const multiLineTurns = [
+    { id: "t1", index: 1, speakerKey: "spk-0", start: 0, end: 2, confidence: 1, text: "Line one\r\n\r\n\r\nLine two  " },
+  ];
+  const srtClean = formatSrt(multiLineTurns, names);
+  assert.doesNotMatch(srtClean, /\n\nLine two/, "SRT cues must never contain internal blank lines");
+  assert.match(srtClean, /\[Host <A>\] Line one\nLine two/);
+  const vttClean = formatVtt(multiLineTurns, names);
+  assert.doesNotMatch(vttClean, /\n\nLine two/, "VTT cues must never contain internal blank lines");
+  assert.match(vttClean, /<v Host &lt;A&gt;>Line one\nLine two/);
+
+  const negMd = formatMeetingMarkdown({
+    title: "Negative Gain Check",
+    exportedAt: "2026-11-28T22:00:00.000Z",
+    sourceLabel: "Clip",
+    rawDurationSec: 4,
+    turns: [],
+    denoiseMetrics: { hasEnhanced: true, noiseFloorDropDb: -1.2, snrGainDb: -0.4 },
+  });
+  assert.doesNotMatch(negMd, /\+-|--/, "Markdown denoise readout must never emit +- or -- signs");
+  assert.match(negMd, /\+1\.2 dB floor, -0\.4 dB SNR/);
+});
+
+test("MicCaptureController aborts pending getUserMedia safely, tears down tracks on failure/unload, and locks concurrent starts", async () => {
+  // 1. Pending getUserMedia aborted before resolution -> stops every track, never constructs MediaRecorder, never invokes onComplete
+  let resolveStream;
+  let recorderConstructed = false;
+  let completed = false;
+  const stoppedTracks = [];
+  const fakeStream = {
+    getTracks() {
+      return [
+        { stop: () => stoppedTracks.push("track-1") },
+        { stop: () => stoppedTracks.push("track-2") },
+      ];
+    },
+  };
+  class FakeRecorder {
+    constructor() {
+      recorderConstructed = true;
+    }
+  }
+  const ctrl = new MicCaptureController({
+    getUserMedia: () => new Promise((res) => { resolveStream = res; }),
+    MediaRecorderCtor: FakeRecorder,
+  });
+
+  const p1 = ctrl.start({ onComplete: () => { completed = true; } });
+  assert.equal(ctrl.starting, true);
+  // Concurrent start is ignored while pending
+  const p2 = await ctrl.start({ onComplete: () => { completed = true; } });
+  assert.equal(p2.started, false);
+
+  // Abort while getUserMedia is still pending (e.g., preset switch or cancel)
+  ctrl.abort();
+  resolveStream(fakeStream);
+  const res1 = await p1;
+  assert.equal(res1.started, false);
+  assert.equal(res1.aborted, true);
+  assert.deepEqual(stoppedTracks, ["track-1", "track-2"]);
+  assert.equal(recorderConstructed, false);
+  assert.equal(completed, false);
+  assert.equal(ctrl.active, false);
+
+  // 2. MediaRecorder constructor failure cleans up acquired stream tracks cleanly
+  let errTracksStopped = 0;
+  const errCtrl = new MicCaptureController({
+    getUserMedia: async () => ({ getTracks: () => [{ stop: () => { errTracksStopped++; } }] }),
+    MediaRecorderCtor: class BrokenRecorder {
+      constructor() {
+        throw new Error("Unsupported codec");
+      }
+    },
+  });
+  await assert.rejects(errCtrl.start(), /Unsupported codec/);
+  assert.equal(errTracksStopped, 1);
+  assert.equal(errCtrl.active, false);
+
+  // 3. pagehide unload permanently blocks new starts
+  ctrl.abort({ unloaded: true });
+  const afterUnload = await ctrl.start();
+  assert.equal(afterUnload.started, false);
+});
+
+test("validateSpeakerRename blocks CSS selector injection, preserveTranscriptsByOverlap survives VAD splits/merges, and computeTimelinePlotArea unifies axis", () => {
+  // Valid keys + sanitization
+  assert.deepEqual(validateSpeakerRename("spk-0", "  Host\r\n\tAlex  "), { speakerKey: "spk-0", name: "Host Alex" });
+  assert.equal(validateSpeakerRename("spk-1", "A".repeat(40)).name.length, 24);
+  assert.equal(validateSpeakerRename("spk-2", "   ").name, "Speaker C");
+
+  // Selector injection & out-of-range keys rejected strictly
+  for (const badKey of ['spk-0"]', "spk-0, *", "spk-4", "spk--1", "__proto__", "", null, 0]) {
+    assert.throws(() => validateSpeakerRename(badKey, "Host"), /Invalid speakerKey/i);
+  }
+
+  // Overlap-based transcript preservation across VAD re-segmentation (turn count changes 2 -> 3 & 2 -> 1)
+  const prev = [
+    { id: "turn-1", start: 0.5, end: 2.5, text: "First sentence.", asrMs: 120, tokens: 3 },
+    { id: "turn-2", start: 3.5, end: 6.5, text: "Second sentence.", asrMs: 150, tokens: 3 },
+  ];
+  const merged = preserveTranscriptsByOverlap(prev, [{ id: "turn-1", start: 0.4, end: 6.6, text: "" }]);
+  assert.equal(merged[0].text, "First sentence. Second sentence.");
+
+  const split = preserveTranscriptsByOverlap(prev, [
+    { id: "turn-1", start: 0.5, end: 1.4, text: "" },
+    { id: "turn-2", start: 1.5, end: 2.5, text: "" },
+    { id: "turn-3", start: 3.5, end: 6.5, text: "" },
+  ]);
+  assert.equal(split[0].text, "First sentence.");
+  assert.equal(split[1].text, "First sentence.");
+  assert.equal(split[2].text, "Second sentence.");
+
+  // Shared horizontal plot geometry stays cleanly inside canvas bounds on 360px mobile & 1080px desktop
+  for (const w of [360, 390, 900, 1080, 1280]) {
+    const area = computeTimelinePlotArea(w);
+    assert.ok(area.plotX > area.padL + area.gutterW, `plotX must clear left gutter at ${w}px`);
+    assert.ok(area.plotX + area.plotW <= area.cssW - area.padR + 1, `plot must stay inside right padding at ${w}px`);
+  }
 });
 
 test("OpfsDraftStore persists via OPFS handle and falls back cleanly when OPFS is unavailable", async () => {
