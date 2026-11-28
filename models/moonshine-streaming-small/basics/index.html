@@ -133,6 +133,62 @@
         color: var(--muted);
         margin: 0.35rem 0 0;
       }
+      .media-upload-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+        align-items: center;
+        margin: 0.5rem 0;
+      }
+      .media-dropzone {
+        position: relative;
+        overflow: hidden;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        min-block-size: 48px;
+        min-inline-size: 48px;
+        padding: 0.5rem 0.9rem;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-size: 0.88rem;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+      .media-dropzone:hover,
+      .media-dropzone.drag {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 10%, var(--bg-raised));
+      }
+      .media-dropzone:focus-within {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .media-mic-btn {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .media-rationale {
+        font-size: 0.78rem;
+        color: var(--muted);
+        margin: 0.15rem 0 0.45rem;
+      }
+      .media-sr-only {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        opacity: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .media-dropzone {
+          transition: none;
+        }
+      }
     </style>
   </head>
   <body>
@@ -189,6 +245,14 @@
           </label>
           <button id="benchBtn" type="button" disabled>Run 1.5s / 3s / 6s window benchmark</button>
         </div>
+        <div class="media-upload-bar">
+          <label class="media-dropzone" id="audioDrop">
+            <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+            <span id="audioDropText">Upload or drop speech audio</span>
+          </label>
+          <button id="micBtn" type="button" class="secondary media-mic-btn">● Record mic (15s)</button>
+        </div>
+        <p class="media-rationale">Uploaded clips and optional microphone recordings run locally in your browser — nothing is uploaded.</p>
         <p class="ms-note">
           JFK inaugural / speech clip: John F. Kennedy (20 January 1961), public domain U.S. government work ·
           <a href="https://github.com/PaulKinlan/web-ai-showcase/blob/ab33435d6c4a50ca5d02184e8445b61998eb88fc/audio-provenance/ledger.json#L98-L133" target="_blank" rel="noopener">audio provenance record</a>.
@@ -273,7 +337,7 @@
         SAMPLE_RATE,
         sliceStreamingChunks,
       } from "../streaming-core.mjs";
-      import { escapeHTML, MoonshineStreamingEngine, urlToMono16k } from "../streaming.js";
+      import { blobToMono16k, escapeHTML, MoonshineStreamingEngine, urlToMono16k } from "../streaming.js";
 
       hydrateShowCode();
 
@@ -314,9 +378,10 @@
       }
 
       async function loadSelectedClip() {
+        const val = $("clipSelect").value;
+        if (val === "custom") { renderAlignment(); syncButtons(); return; }
         try {
-          const url = $("clipSelect").value;
-          const { pcm } = await urlToMono16k(url);
+          const { pcm } = await urlToMono16k(val);
           rawClipPcm = pcm;
           renderAlignment();
           syncButtons();
@@ -324,6 +389,74 @@
           setStatus(`Failed to decode sample clip: ${err.message}`, true);
         }
       }
+
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function loadCustomBlob(blob, label) {
+        setStatus(`Decoding ${label} to 16 kHz mono…`);
+        try {
+          const { pcm, duration } = await blobToMono16k(blob);
+          rawClipPcm = pcm;
+          let opt = $("clipSelect").querySelector('option[value="custom"]');
+          if (!opt) {
+            opt = document.createElement("option");
+            opt.value = "custom";
+            $("clipSelect").append(opt);
+          }
+          opt.textContent = `Custom — ${label} (${duration.toFixed(1)}s)`;
+          $("clipSelect").value = "custom";
+          renderAlignment();
+          syncButtons();
+          setStatus(`Loaded ${label} (${duration.toFixed(1)}s) — click Run 1.5s / 3s / 6s window benchmark.`);
+        } catch (err) {
+          setStatus(`Couldn't decode audio: ${err.message}`, true);
+        }
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => {
+        const f = audioFile.files[0];
+        if (f) {
+          if (!isAudioFile(f)) setStatus("Please choose an audio file.", true);
+          else { $("audioDropText").textContent = f.name; void loadCustomBlob(f, f.name); }
+        }
+        audioFile.value = "";
+      });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        if (!isAudioFile(f)) { setStatus("Please drop an audio file.", true); return; }
+        $("audioDropText").textContent = f.name; void loadCustomBlob(f, f.name);
+      });
+
+      let _startGen = 0, _recStream = null, _rec = null, _recTimer = null;
+      function stopMicTracks() {
+        _startGen++;
+        if (_recTimer) { clearTimeout(_recTimer); _recTimer = null; }
+        if (_rec && _rec.state !== "inactive") { try { _rec.stop(); } catch {} }
+        _rec = null;
+        if (_recStream) { _recStream.getTracks().forEach((t) => t.stop()); _recStream = null; }
+        $("micBtn").textContent = "● Record mic (15s)";
+      }
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") $("micBtn").disabled = true;
+      $("micBtn").addEventListener("click", async () => {
+        if (_rec && _rec.state !== "inactive") { _rec.stop(); return; }
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setStatus("Microphone unavailable.", true); return; }
+        const gen = ++_startGen; setStatus("Requesting microphone access (local-only)…");
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (gen !== _startGen) { stream.getTracks().forEach((t) => t.stop()); return; }
+          _recStream = stream; const chunks = []; const rec = new MediaRecorder(stream); _rec = rec;
+          rec.addEventListener("dataavailable", (e) => { if (e.data && e.data.size) chunks.push(e.data); });
+          rec.addEventListener("stop", () => {
+            const mime = rec.mimeType || "audio/webm"; stopMicTracks();
+            if (chunks.length) void loadCustomBlob(new Blob(chunks, { type: mime }), "Microphone recording");
+          }, { once: true });
+          rec.start(); $("micBtn").textContent = "■ Stop mic";
+          setStatus("Recording… press Stop mic (auto-stops at 15s).");
+          _recTimer = setTimeout(() => { if (_rec && _rec.state !== "inactive") _rec.stop(); }, 15000);
+        } catch (err) { stopMicTracks(); setStatus("Microphone unavailable: " + (err?.message || err), true); }
+      });
 
       $("clipSelect").addEventListener("change", loadSelectedClip);
       $("offsetSelect").addEventListener("change", renderAlignment);
@@ -416,7 +549,7 @@
         },
       });
 
-      window.addEventListener("pagehide", () => engine.dispose());
+      window.addEventListener("pagehide", () => { stopMicTracks(); engine.dispose(); });
     </script>
   </body>
 </html>

@@ -35,6 +35,15 @@
             <span id="dropText">…or drop / choose your own image</span>
             <input type="file" id="file" accept="image/*" hidden />
           </div>
+          <div class="media-upload-bar">
+            <label class="media-dropzone" id="videoDrop">
+              <input type="file" id="videoFile" accept="video/*" class="media-sr-only" />
+              <span id="videoDropText">Upload or drop video (extract frame)</span>
+            </label>
+            <button id="camBtn" type="button" class="secondary media-cam-btn">● Capture webcam</button>
+          </div>
+          <p class="media-rationale">Optional webcam capture and uploaded videos run locally in your browser — nothing is uploaded.</p>
+          <video id="camPreview" class="media-cam-preview" playsinline muted hidden aria-label="Live webcam preview"></video>
           <img class="preview-img" id="preview" src="../sample-river.jpg" alt="Selected image" />
         </div>
         <div class="vlm-out-col">
@@ -64,9 +73,21 @@
     <p class="crumbs"><a href="../">← Back to SmolVLM2</a> · Next: <a href="../practical/">Practical →</a></p>
 
     <script type="module">
-      import { SmolVLM2Engine, fileToDataURL, urlToDataURL, escapeHTML, SMOL2_CSS } from "../smolvlm2.js";
+      import { SmolVLM2Engine, fileToDataURL, urlToDataURL, sampleVideoFrames, escapeHTML, SMOL2_CSS } from "../smolvlm2.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      const style = document.createElement("style"); style.textContent = SMOL2_CSS; document.head.append(style);
+      const MEDIA_CSS = `
+        .media-upload-bar{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;margin:.5rem 0}
+        .media-dropzone{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.45rem;min-block-size:48px;min-inline-size:48px;padding:.5rem .9rem;border:2px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--color);font-size:.88rem;cursor:pointer;transition:border-color .15s,background-color .15s}
+        .media-dropzone:hover,.media-dropzone.drag{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-raised))}
+        .media-dropzone:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+        .media-cam-btn{min-block-size:44px;min-inline-size:44px}
+        .media-rationale{font-size:.78rem;color:var(--muted);margin:.15rem 0 .45rem}
+        .media-cam-preview{inline-size:100%;max-inline-size:360px;max-block-size:240px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-secondary);display:block;margin:.45rem 0}
+        .media-cam-preview[hidden]{display:none}
+        .media-sr-only{position:absolute;inset:0;inline-size:100%;block-size:100%;opacity:0;margin:0;cursor:pointer}
+        @media (prefers-reduced-motion:reduce){.media-dropzone{transition:none}}
+      `;
+      const style = document.createElement("style"); style.textContent = SMOL2_CSS + MEDIA_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new SmolVLM2Engine();
       let currentImageURL = null;
@@ -93,6 +114,65 @@
       }
       file.addEventListener("change", () => file.files[0] && loadFile(file.files[0]));
       drop.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f?.type.startsWith("image/")) loadFile(f); });
+
+      // Video upload/drop → extract representative frame; webcam capture with _startGen + pagehide cleanup.
+      const isVideoFile = (f) => !!f && (f.type.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(f.name || ""));
+      async function loadVideoFile(f) {
+        if (!isVideoFile(f)) { $("status").textContent = "Please choose a video file (MP4, WebM, MOV)."; $("status").classList.add("err"); return; }
+        $("status").classList.remove("err", "ok"); $("status").textContent = `Sampling a frame from ${f.name}…`;
+        try {
+          const urls = await sampleVideoFrames(f, 1);
+          for (const t of $("samples").children) t.classList.remove("active");
+          currentImageURL = urls[0]; $("preview").src = urls[0]; $("videoDropText").textContent = f.name;
+          $("status").textContent = `Extracted frame from ${f.name}.`;
+        } catch (err) { $("status").textContent = "Couldn't decode video: " + err.message; $("status").classList.add("err"); }
+      }
+      const videoDrop = $("videoDrop"), videoFile = $("videoFile");
+      videoFile.addEventListener("change", () => { if (videoFile.files[0]) loadVideoFile(videoFile.files[0]); videoFile.value = ""; });
+      ["dragenter", "dragover"].forEach((ev) => videoDrop.addEventListener(ev, (e) => { e.preventDefault(); videoDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => videoDrop.addEventListener(ev, (e) => { e.preventDefault(); videoDrop.classList.remove("drag"); }));
+      videoDrop.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) loadVideoFile(f); });
+
+      let _startGen = 0, _camStream = null, _camRec = null, _camStopTimer = null;
+      function stopCamTracks() {
+        _startGen++;
+        if (_camStopTimer) { clearTimeout(_camStopTimer); _camStopTimer = null; }
+        if (_camRec && _camRec.state !== "inactive") { try { _camRec.stop(); } catch {} }
+        _camRec = null;
+        if (_camStream) { _camStream.getTracks().forEach((t) => t.stop()); _camStream = null; }
+        $("camPreview").srcObject = null; $("camPreview").hidden = true;
+        $("camBtn").textContent = "● Capture webcam";
+      }
+      function captureCamFrame() {
+        const vid = $("camPreview");
+        const iw = vid.videoWidth || 640, ih = vid.videoHeight || 480;
+        const c = document.createElement("canvas");
+        const scale = Math.min(1, 384 / Math.max(iw, ih));
+        c.width = Math.max(1, Math.round(iw * scale)); c.height = Math.max(1, Math.round(ih * scale));
+        c.getContext("2d").drawImage(vid, 0, 0, c.width, c.height);
+        const url = c.toDataURL("image/jpeg", 0.85);
+        stopCamTracks();
+        for (const t of $("samples").children) t.classList.remove("active");
+        currentImageURL = url; $("preview").src = url;
+        $("status").classList.remove("err"); $("status").textContent = "Captured webcam frame.";
+      }
+      $("camBtn").addEventListener("click", async () => {
+        if (_camStream) { captureCamFrame(); return; }
+        if (!navigator.mediaDevices?.getUserMedia) { $("status").textContent = "Webcam capture is unavailable in this browser."; $("status").classList.add("err"); return; }
+        const gen = ++_startGen;
+        $("status").classList.remove("err", "ok"); $("status").textContent = "Requesting camera access (local-only)…";
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+          if (gen !== _startGen) { stream.getTracks().forEach((t) => t.stop()); return; }
+          _camStream = stream;
+          const vid = $("camPreview"); vid.srcObject = stream; vid.hidden = false; await vid.play().catch(() => {});
+          if (typeof MediaRecorder !== "undefined") { try { _camRec = new MediaRecorder(stream); _camRec.start(); } catch {} }
+          $("camBtn").textContent = "■ Snap & stop";
+          $("status").textContent = "Camera live — press Snap & stop (auto-captures at 6 s).";
+          _camStopTimer = setTimeout(() => { if (_camStream) captureCamFrame(); }, 6000);
+        } catch (err) { stopCamTracks(); $("status").textContent = "Camera unavailable: " + (err?.message || err); $("status").classList.add("err"); }
+      });
+      window.addEventListener("pagehide", stopCamTracks);
       for (const c of $("quick").children) c.addEventListener("click", () => { $("prompt").value = c.dataset.p; });
 
       createModelLoader({

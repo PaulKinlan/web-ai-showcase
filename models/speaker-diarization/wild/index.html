@@ -26,10 +26,15 @@
       <p class="muted" id="micFallback" hidden style="font-size:.85rem">Your browser or device doesn't expose a microphone here — try the bundled sample instead.</p>
 
       <div class="diar-controls">
-        <button id="rec" type="button" class="secondary" disabled>● Record</button>
+        <button id="rec" type="button" class="secondary media-mic-btn" disabled>● Record</button>
+        <label class="media-dropzone" id="audioDrop">
+          <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+          <span id="audioDropText">Upload or drop audio</span>
+        </label>
         <button id="sample" type="button" class="secondary">Use bundled sample instead</button>
-        <span class="muted" id="clipLabel" style="font-size:.8rem">Record up to 30s, then diarize.</span>
+        <span class="muted" id="clipLabel" style="font-size:.8rem">Record up to 30s or upload an audio clip, then diarize.</span>
       </div>
+      <p class="media-rationale">Microphone access and uploaded audio run locally in your browser — nothing is uploaded.</p>
       <audio id="player" controls preload="metadata" style="inline-size:100%;margin:.4rem 0"></audio>
       <div class="diar-controls"><button id="run" type="button" disabled>Diarize</button></div>
 
@@ -48,12 +53,26 @@
       import { DiarizeEngine, renderTimeline, DIARIZE_CSS } from "../diarize.js";
       import { urlToMono16k, blobToMono16k, MicRecorder } from "/web-ai-showcase/models/wav2vec2-asr/wav2vec2.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      const style = document.createElement("style"); style.textContent = DIARIZE_CSS; document.head.append(style);
+      const MEDIA_CSS = `
+        .media-dropzone{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.45rem;min-block-size:48px;min-inline-size:48px;padding:.5rem .9rem;border:2px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--color);font-size:.88rem;cursor:pointer;transition:border-color .15s,background-color .15s}
+        .media-dropzone:hover,.media-dropzone.drag{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-raised))}
+        .media-dropzone:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+        .media-mic-btn{min-block-size:44px;min-inline-size:44px}
+        .media-rationale{font-size:.78rem;color:var(--muted);margin:.15rem 0 .45rem}
+        .media-sr-only{position:absolute;inset:0;inline-size:100%;block-size:100%;opacity:0;margin:0;cursor:pointer}
+        @media (prefers-reduced-motion:reduce){.media-dropzone{transition:none}}
+      `;
+      const style = document.createElement("style"); style.textContent = DIARIZE_CSS + MEDIA_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new DiarizeEngine();
-      let pcm = null, ready = false, recording = false, maxTimer = null;
+      let pcm = null, ready = false, recording = false, maxTimer = null, _startGen = 0, customUrl = null;
       const mic = new MicRecorder();
       function maybeEnable() { $("run").disabled = !(ready && pcm); }
+      function setPlayerSrc(url, isObjUrl = false) {
+        if (customUrl) { URL.revokeObjectURL(customUrl); customUrl = null; }
+        if (isObjUrl) customUrl = url;
+        $("player").src = url;
+      }
 
       createModelLoader({
         mount: $("model-loader"),
@@ -64,24 +83,62 @@
 
       if (!MicRecorder.supported()) { $("micFallback").hidden = false; $("rec").disabled = true; }
 
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function loadUploadedFile(f) {
+        if (!isAudioFile(f)) { $("status").hidden = false; $("status").textContent = "Please choose an audio file."; $("status").classList.add("err"); return; }
+        $("audioDropText").textContent = f.name;
+        $("status").hidden = false; $("status").classList.remove("err", "ok"); $("status").textContent = `Decoding ${f.name}…`;
+        try {
+          const d = await blobToMono16k(f);
+          pcm = d.pcm;
+          setPlayerSrc(URL.createObjectURL(f), true);
+          $("clipLabel").textContent = `${f.name} (${d.duration.toFixed(1)}s)`;
+          $("status").textContent = "Audio ready — hit Diarize.";
+        } catch (err) {
+          pcm = null;
+          $("status").textContent = "Couldn't decode audio: " + err.message;
+          $("status").classList.add("err");
+        }
+        maybeEnable();
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => { if (audioFile.files[0]) loadUploadedFile(audioFile.files[0]); audioFile.value = ""; });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) loadUploadedFile(f); });
+
       $("sample").addEventListener("click", async () => {
         const url = "../ted.wav";
-        $("player").src = url; $("clipLabel").textContent = "Bundled TED sample loaded."; $("status").hidden = true;
+        setPlayerSrc(url, false); $("clipLabel").textContent = "Bundled TED sample loaded."; $("status").hidden = true;
         try { const d = await urlToMono16k(url); pcm = d.pcm; } catch (err) { $("status").hidden = false; $("status").textContent = "Couldn't decode: " + err.message; $("status").classList.add("err"); }
         maybeEnable();
       });
 
+      function cleanupMic() {
+        _startGen++;
+        clearTimeout(maxTimer);
+        if (mic.rec && mic.rec.state !== "inactive") { try { mic.rec.stop(); } catch {} }
+        if (mic.stream) { mic.stream.getTracks().forEach((t) => t.stop()); mic.stream = null; }
+        recording = false;
+        $("rec").textContent = "● Record";
+        $("rec").classList.add("secondary");
+      }
+      window.addEventListener("pagehide", () => { cleanupMic(); if (customUrl) { URL.revokeObjectURL(customUrl); customUrl = null; } });
+
       $("rec").addEventListener("click", async () => {
         if (!recording) {
-          try { await mic.start(); } catch { $("micFallback").hidden = false; $("status").hidden = false; $("status").textContent = "Microphone unavailable — use the sample."; $("status").classList.add("err"); return; }
-          recording = true; $("rec").innerHTML = "■ Stop"; $("rec").classList.remove("secondary");
+          const gen = ++_startGen;
+          try {
+            await mic.start();
+            if (gen !== _startGen) { cleanupMic(); return; }
+          } catch { $("micFallback").hidden = false; $("status").hidden = false; $("status").textContent = "Microphone unavailable — use the sample or upload a file."; $("status").classList.add("err"); return; }
+          recording = true; $("rec").textContent = "■ Stop"; $("rec").classList.remove("secondary");
           $("status").hidden = false; $("status").classList.remove("err"); $("status").textContent = "Recording… click Stop (auto-stops at 30s).";
           maxTimer = setTimeout(() => { if (recording) $("rec").click(); }, 30000);
         } else {
           recording = false; clearTimeout(maxTimer); $("rec").textContent = "● Record"; $("rec").classList.add("secondary");
           const { blob, url } = await mic.stop();
-          $("player").src = url; $("clipLabel").textContent = "Your recording.";
-          $("player").addEventListener("emptied", () => URL.revokeObjectURL(url), { once: true });
+          setPlayerSrc(url, true); $("clipLabel").textContent = "Your recording.";
           try { const d = await blobToMono16k(blob); pcm = d.pcm; $("status").textContent = "Recorded — hit Diarize."; } catch (err) { $("status").textContent = "Couldn't decode recording: " + err.message; $("status").classList.add("err"); }
           maybeEnable();
         }

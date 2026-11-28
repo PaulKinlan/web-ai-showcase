@@ -26,12 +26,27 @@
 
       <h4 style="font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:.6rem 0 .3rem">1 · Enrol the reference voice</h4>
       <div class="sample-row" id="enrolChoices" role="group" aria-label="Reference voice to enrol"></div>
+      <div class="media-upload-bar">
+        <label class="media-dropzone" id="enrolDrop">
+          <input type="file" id="enrolFile" accept="audio/*" class="media-sr-only" />
+          <span id="enrolDropText">Upload or drop reference audio</span>
+        </label>
+        <button id="enrolMic" type="button" class="secondary media-mic-btn">● Record reference</button>
+      </div>
       <ul class="enroll-list" id="enrolList" aria-live="polite"></ul>
       <div class="controls-row"><button id="enrol" type="button" class="secondary" disabled>Enrol reference</button></div>
 
       <h4 style="font-size:.8rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:.6rem 0 .3rem">2 · Present a probe voice</h4>
       <canvas class="wave" id="waveP" width="320" height="60" role="img" aria-label="Probe waveform"></canvas>
       <div class="sample-row" id="probeChoices" role="group" aria-label="Probe voice"></div>
+      <div class="media-upload-bar">
+        <label class="media-dropzone" id="probeDrop">
+          <input type="file" id="probeFile" accept="audio/*" class="media-sr-only" />
+          <span id="probeDropText">Upload or drop probe audio</span>
+        </label>
+        <button id="probeMic" type="button" class="secondary media-mic-btn">● Record probe</button>
+      </div>
+      <p class="media-rationale">Uploaded audio and optional microphone recordings run locally in your browser — nothing is uploaded.</p>
       <div class="param-grid">
         <div class="param"><label for="thresh">Accept threshold ≥ <b id="threshVal">0.86</b></label><input type="range" id="thresh" min="0.7" max="0.95" step="0.01" value="0.86" /></div>
       </div>
@@ -58,9 +73,19 @@
     <footer class="byline">Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. <a href="../">← Back to Speaker verification</a></footer>
 
     <script type="module">
-      import { cosine, drawWaveform, renderGauge, SpeakerEngine, SPEAKER_CSS, urlToMono16k } from "../speaker.js";
+      import { blobToMono16k, cosine, drawWaveform, renderGauge, SpeakerEngine, SPEAKER_CSS, urlToMono16k } from "../speaker.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      const style = document.createElement("style"); style.textContent = SPEAKER_CSS; document.head.append(style);
+      const MEDIA_CSS = `
+        .media-upload-bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.45rem 0}
+        .media-dropzone{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.45rem;min-block-size:48px;min-inline-size:48px;padding:.45rem .85rem;border:2px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--color);font-size:.85rem;cursor:pointer;transition:border-color .15s,background-color .15s}
+        .media-dropzone:hover,.media-dropzone.drag{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-raised))}
+        .media-dropzone:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+        .media-mic-btn{min-block-size:44px;min-inline-size:44px}
+        .media-rationale{font-size:.78rem;color:var(--muted);margin:.2rem 0 .45rem}
+        .media-sr-only{position:absolute;inset:0;inline-size:100%;block-size:100%;opacity:0;margin:0;cursor:pointer}
+        @media (prefers-reduced-motion:reduce){.media-dropzone{transition:none}}
+      `;
+      const style = document.createElement("style"); style.textContent = SPEAKER_CSS + MEDIA_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new SpeakerEngine();
 
@@ -73,10 +98,10 @@
         { label: "Voice 3 (impostor)", src: "../speaker-c.wav" },
         { label: "Voice 4 (impostor)", src: "../speaker-d.wav" },
       ];
-      const state = { enrolEmb: null, enrolCount: 0, probe: null, probeEmb: null };
+      const state = { enrolEmb: null, enrolCount: 0, enrolPcm: null, enrolLabel: "reference voice", probe: null, probeEmb: null };
 
       function enrolChips() {
-        $("enrolChoices").replaceChildren(...ENROL.map((s, i) => { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = s.label; b.setAttribute("aria-pressed", String(i === 0)); b.dataset.src = s.src; b.addEventListener("click", () => { for (const c of $("enrolChoices").children) c.setAttribute("aria-pressed", String(c === b)); }); return b; }));
+        $("enrolChoices").replaceChildren(...ENROL.map((s, i) => { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = s.label; b.setAttribute("aria-pressed", String(i === 0)); b.dataset.src = s.src; b.addEventListener("click", () => { state.enrolPcm = null; state.enrolLabel = s.label; for (const c of $("enrolChoices").children) c.setAttribute("aria-pressed", String(c === b)); }); return b; }));
       }
       function probeChips() {
         $("probeChoices").replaceChildren(...PROBES.map((s, i) => { const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = s.label; b.setAttribute("aria-pressed", String(i === 0)); b.addEventListener("click", () => pickProbe(s.src, b)); return b; }));
@@ -85,6 +110,78 @@
 
       enrolChips(); probeChips();
       pickProbe("../kennedy-2.wav", $("probeChoices").children[0]);
+
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function loadCustomRole(role, blob, label) {
+        $("status").classList.remove("err", "ok"); $("status").textContent = `Decoding ${role} (${label})…`;
+        try {
+          const { pcm } = await blobToMono16k(blob);
+          if (role === "enrol") {
+            state.enrolPcm = pcm; state.enrolLabel = label;
+            for (const c of $("enrolChoices").children) c.setAttribute("aria-pressed", "false");
+            $("status").textContent = `Reference clip ready (${label}) — hit Enrol reference.`;
+          } else {
+            state.probe = pcm; state.probeEmb = null;
+            for (const c of $("probeChoices").children) c.setAttribute("aria-pressed", "false");
+            drawWaveform($("waveP"), pcm); $("resultWrap").hidden = true;
+            $("status").textContent = `Probe clip ready (${label}) — hit Check probe.`;
+          }
+        } catch (err) { $("status").textContent = `Couldn't decode ${role}: ` + err.message; $("status").classList.add("err"); }
+      }
+      let _startGen = 0, _recStream = null, _rec = null, _recTimer = null, _recRole = null;
+      function stopMicTracks() {
+        _startGen++;
+        if (_recTimer) { clearTimeout(_recTimer); _recTimer = null; }
+        if (_rec && _rec.state !== "inactive") { try { _rec.stop(); } catch {} }
+        _rec = null;
+        if (_recStream) { _recStream.getTracks().forEach((t) => t.stop()); _recStream = null; }
+        $("enrolMic").textContent = "● Record reference"; $("probeMic").textContent = "● Record probe";
+        _recRole = null;
+      }
+      window.addEventListener("pagehide", stopMicTracks);
+      for (const [role, dropId, fileId, textId, micId] of [
+        ["enrol", "enrolDrop", "enrolFile", "enrolDropText", "enrolMic"],
+        ["probe", "probeDrop", "probeFile", "probeDropText", "probeMic"],
+      ]) {
+        const drop = $(dropId), inp = $(fileId), micBtn = $(micId);
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") micBtn.disabled = true;
+        inp.addEventListener("change", () => {
+          const f = inp.files[0];
+          if (f) {
+            if (!isAudioFile(f)) { $("status").textContent = "Please choose an audio file."; $("status").classList.add("err"); }
+            else { $(textId).textContent = f.name; loadCustomRole(role, f, f.name); }
+          }
+          inp.value = "";
+        });
+        ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); }));
+        ["dragleave", "dragend", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("drag"); }));
+        drop.addEventListener("drop", (e) => {
+          const f = e.dataTransfer?.files?.[0];
+          if (!f) return;
+          if (!isAudioFile(f)) { $("status").textContent = "Please drop an audio file."; $("status").classList.add("err"); return; }
+          $(textId).textContent = f.name; loadCustomRole(role, f, f.name);
+        });
+        micBtn.addEventListener("click", async () => {
+          if (_rec && _rec.state !== "inactive" && _recRole === role) { _rec.stop(); return; }
+          stopMicTracks();
+          if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { $("status").textContent = "Microphone unavailable."; $("status").classList.add("err"); return; }
+          const gen = ++_startGen; _recRole = role;
+          $("status").classList.remove("err", "ok"); $("status").textContent = `Requesting microphone (${role}, local-only)…`;
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            if (gen !== _startGen) { stream.getTracks().forEach((t) => t.stop()); return; }
+            _recStream = stream; const chunks = []; const rec = new MediaRecorder(stream); _rec = rec;
+            rec.addEventListener("dataavailable", (e) => { if (e.data && e.data.size) chunks.push(e.data); });
+            rec.addEventListener("stop", () => {
+              const mime = rec.mimeType || "audio/webm"; stopMicTracks();
+              if (chunks.length) loadCustomRole(role, new Blob(chunks, { type: mime }), "mic recording");
+            }, { once: true });
+            rec.start(); micBtn.textContent = "■ Stop";
+            $("status").textContent = `Recording ${role}… press Stop (auto-stops at 15s).`;
+            _recTimer = setTimeout(() => { if (_rec && _rec.state !== "inactive") _rec.stop(); }, 15000);
+          } catch (err) { stopMicTracks(); $("status").textContent = "Microphone unavailable: " + (err?.message || err); $("status").classList.add("err"); }
+        });
+      }
 
       function decide() {
         if (!state.enrolEmb || !state.probeEmb) return;
@@ -107,11 +204,11 @@
       $("enrol").addEventListener("click", async () => {
         $("enrol").disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Enrolling reference…";
         try {
-          const src = [...$("enrolChoices").children].find((c) => c.getAttribute("aria-pressed") === "true").dataset.src;
-          const { pcm } = await urlToMono16k(src);
+          const activeChip = [...$("enrolChoices").children].find((c) => c.getAttribute("aria-pressed") === "true");
+          const pcm = state.enrolPcm || (await urlToMono16k(activeChip.dataset.src)).pcm;
           const r = await engine.embed(pcm);
           state.enrolEmb = r.embedding; state.enrolCount = 1;
-          $("enrolList").replaceChildren(Object.assign(document.createElement("li"), { textContent: "Enrolled: reference voice (1 clip, 512-D average)" }));
+          $("enrolList").replaceChildren(Object.assign(document.createElement("li"), { textContent: `Enrolled: ${state.enrolLabel} (1 clip, 512-D average)` }));
           $("run").disabled = false;
           $("status").textContent = "Reference enrolled. Present a probe."; $("status").classList.add("ok");
           if (autoRun) $("run").click();

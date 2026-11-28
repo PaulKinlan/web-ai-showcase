@@ -35,9 +35,14 @@
       </div>
 
       <div class="field-row">
-        <button id="recBtn" type="button" class="secondary">● Record a command</button>
+        <button id="recBtn" type="button" class="secondary media-mic-btn">● Record a command</button>
+        <label class="media-dropzone" id="audioDrop">
+          <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+          <span id="audioDropText">Upload or drop audio</span>
+        </label>
         <span id="recState" class="muted" aria-live="polite"></span>
       </div>
+      <p class="media-rationale">Audio files and optional microphone recording stay locally in your browser — nothing is uploaded.</p>
 
       <div class="wave-wrap"><canvas id="wave" class="wave" aria-label="Waveform of the selected audio"></canvas></div>
 
@@ -56,7 +61,16 @@
     <script type="module">
       import { SpeechEngine, urlToMono16k, blobToMono16k, MicRecorder, drawWaveform, renderScoreBars, SPEECH_CSS } from "../speech.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      const style = document.createElement("style"); style.textContent = SPEECH_CSS; document.head.append(style);
+      const MEDIA_CSS = `
+        .media-dropzone{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.45rem;min-block-size:48px;min-inline-size:48px;padding:.5rem .9rem;border:2px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--color);font-size:.88rem;cursor:pointer;transition:border-color .15s,background-color .15s}
+        .media-dropzone:hover,.media-dropzone.drag{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-raised))}
+        .media-dropzone:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+        .media-mic-btn{min-block-size:44px;min-inline-size:44px}
+        .media-rationale{font-size:.78rem;color:var(--muted);margin:.15rem 0 .45rem}
+        .media-sr-only{position:absolute;inset:0;inline-size:100%;block-size:100%;opacity:0;margin:0;cursor:pointer}
+        @media (prefers-reduced-motion:reduce){.media-dropzone{transition:none}}
+      `;
+      const style = document.createElement("style"); style.textContent = SPEECH_CSS + MEDIA_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new SpeechEngine();
       let pcm = null, ready = false;
@@ -71,14 +85,43 @@
       }
       for (const b of $("samples").children) b.addEventListener("click", () => pickSample(b));
 
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function loadUploadedFile(f) {
+        if (!isAudioFile(f)) { setStatus("Please choose an audio file.", "err"); return; }
+        for (const b of $("samples").children) b.setAttribute("aria-pressed", "false");
+        $("audioDropText").textContent = f.name;
+        setStatus(`Decoding ${f.name}…`);
+        try { const { pcm: p } = await blobToMono16k(f); await useAudio(p); setStatus(`${f.name} ready — hit Recognise.`); }
+        catch (e) { setStatus("Decode failed: " + e.message, "err"); }
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => { if (audioFile.files[0]) loadUploadedFile(audioFile.files[0]); audioFile.value = ""; });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) loadUploadedFile(f); });
+
       const rec = new MicRecorder();
-      let recording = false;
+      let recording = false, _startGen = 0, _recTimer = null;
+      function cleanupRec() {
+        _startGen++;
+        clearTimeout(_recTimer); _recTimer = null;
+        if (rec.rec && rec.rec.state !== "inactive") { try { rec.rec.stop(); } catch {} }
+        if (rec.stream) { rec.stream.getTracks().forEach((t) => t.stop()); rec.stream = null; }
+        recording = false; $("recBtn").textContent = "● Record a command";
+      }
+      window.addEventListener("pagehide", cleanupRec);
       if (!MicRecorder.supported()) { $("recBtn").disabled = true; $("recState").textContent = "No microphone API here."; }
       $("recBtn").addEventListener("click", async () => {
         if (!recording) {
-          try { await rec.start(); recording = true; $("recBtn").textContent = "■ Stop recording"; $("recState").innerHTML = '<span class="rec-dot"></span>Say a word…'; }
-          catch (e) { $("recState").textContent = "Mic blocked: " + e.message; }
+          const gen = ++_startGen;
+          try {
+            await rec.start();
+            if (gen !== _startGen) { cleanupRec(); return; }
+            recording = true; $("recBtn").textContent = "■ Stop recording"; $("recState").textContent = "Recording — say a word (auto-stops at 8s)…";
+            _recTimer = setTimeout(() => { if (recording) $("recBtn").click(); }, 8000);
+          } catch (e) { $("recState").textContent = "Mic blocked: " + e.message; }
         } else {
+          clearTimeout(_recTimer); _recTimer = null;
           const { blob } = await rec.stop(); recording = false; $("recBtn").textContent = "● Record a command"; $("recState").textContent = "Recorded.";
           for (const b of $("samples").children) b.setAttribute("aria-pressed", "false");
           setStatus("Decoding recording…");

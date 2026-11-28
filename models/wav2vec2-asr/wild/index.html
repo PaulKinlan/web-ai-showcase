@@ -34,6 +34,14 @@
         </span>
         <button id="run" type="button" disabled>Transcribe</button>
       </div>
+      <div class="media-upload-bar">
+        <label class="media-dropzone" id="audioDrop">
+          <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+          <span id="audioDropText">Upload or drop speech audio</span>
+        </label>
+        <button id="micBtn" type="button" class="secondary media-mic-btn">● Record mic (15s)</button>
+      </div>
+      <p class="media-rationale">Uploaded clips and optional microphone recordings run locally in your browser — nothing is uploaded.</p>
       <p class="muted" id="clipLabel" style="font-size:.82rem">JFK — inaugural (11s)</p>
       <p class="muted">The bundled JFK speech clip alone is an inaugural excerpt (20 January 1961), spoken by John F. Kennedy — public domain, U.S. government work · <a href="https://github.com/PaulKinlan/web-ai-showcase/blob/ab33435d6c4a50ca5d02184e8445b61998eb88fc/audio-provenance/ledger.json#L98-L133">JFK audio source and attribution record</a>.</p>
 
@@ -57,9 +65,19 @@
     <p class="crumbs"><a href="../practical/">← Practical</a> · <a href="../">Back to wav2vec2</a> · Next: <a href="../multi-model/">Multi-model →</a></p>
 
     <script type="module">
-      import { Wav2VecEngine, urlToMono16k, WAV2VEC_CSS } from "../wav2vec2.js";
+      import { Wav2VecEngine, urlToMono16k, blobToMono16k, WAV2VEC_CSS } from "../wav2vec2.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      const style = document.createElement("style"); style.textContent = WAV2VEC_CSS; document.head.append(style);
+      const MEDIA_CSS = `
+        .media-upload-bar{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center;margin:.5rem 0}
+        .media-dropzone{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.45rem;min-block-size:48px;min-inline-size:48px;padding:.5rem .9rem;border:2px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--color);font-size:.88rem;cursor:pointer;transition:border-color .15s,background-color .15s}
+        .media-dropzone:hover,.media-dropzone.drag{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-raised))}
+        .media-dropzone:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+        .media-mic-btn{min-block-size:44px;min-inline-size:44px}
+        .media-rationale{font-size:.78rem;color:var(--muted);margin:.15rem 0 .45rem}
+        .media-sr-only{position:absolute;inset:0;inline-size:100%;block-size:100%;opacity:0;margin:0;cursor:pointer}
+        @media (prefers-reduced-motion:reduce){.media-dropzone{transition:none}}
+      `;
+      const style = document.createElement("style"); style.textContent = WAV2VEC_CSS + MEDIA_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new Wav2VecEngine();
       let pcm = null, audioDur = 0, strip = [], frameMs = 20;
@@ -71,6 +89,66 @@
       }
       for (const chip of $("samples").children) chip.addEventListener("click", () => pick(chip.dataset.src, chip.dataset.label));
       pick("../jfk.wav", "JFK — inaugural (11s)");
+
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function loadBlobAudio(blob, label) {
+        $("status").hidden = false; $("status").classList.remove("err", "ok"); $("status").textContent = `Decoding ${label}…`;
+        try {
+          const d = await blobToMono16k(blob);
+          pcm = d.pcm; audioDur = d.duration;
+          $("clipLabel").textContent = `${label} (${d.duration.toFixed(1)}s)`;
+          $("scrubWrap").hidden = true; $("transcript").textContent = "Hit Transcribe to start scrubbing its frames.";
+          $("run").disabled = !engine.ready;
+          $("status").textContent = "Audio ready — hit Transcribe.";
+        } catch (err) { $("status").textContent = "Couldn't decode audio: " + err.message; $("status").classList.add("err"); }
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => {
+        const f = audioFile.files[0];
+        if (f) {
+          if (!isAudioFile(f)) { $("status").hidden = false; $("status").textContent = "Please choose an audio file."; $("status").classList.add("err"); }
+          else { $("audioDropText").textContent = f.name; loadBlobAudio(f, f.name); }
+        }
+        audioFile.value = "";
+      });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        if (!isAudioFile(f)) { $("status").hidden = false; $("status").textContent = "Please drop an audio file."; $("status").classList.add("err"); return; }
+        $("audioDropText").textContent = f.name; loadBlobAudio(f, f.name);
+      });
+      let _startGen = 0, _recStream = null, _rec = null, _recTimer = null;
+      function stopMicTracks() {
+        _startGen++;
+        if (_recTimer) { clearTimeout(_recTimer); _recTimer = null; }
+        if (_rec && _rec.state !== "inactive") { try { _rec.stop(); } catch {} }
+        _rec = null;
+        if (_recStream) { _recStream.getTracks().forEach((t) => t.stop()); _recStream = null; }
+        $("micBtn").textContent = "● Record mic (15s)";
+      }
+      window.addEventListener("pagehide", stopMicTracks);
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") $("micBtn").disabled = true;
+      $("micBtn").addEventListener("click", async () => {
+        if (_rec && _rec.state !== "inactive") { _rec.stop(); return; }
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { $("status").hidden = false; $("status").textContent = "Microphone unavailable."; $("status").classList.add("err"); return; }
+        const gen = ++_startGen;
+        $("status").hidden = false; $("status").classList.remove("err", "ok"); $("status").textContent = "Requesting microphone access (local-only)…";
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (gen !== _startGen) { stream.getTracks().forEach((t) => t.stop()); return; }
+          _recStream = stream; const chunks = []; const rec = new MediaRecorder(stream); _rec = rec;
+          rec.addEventListener("dataavailable", (e) => { if (e.data && e.data.size) chunks.push(e.data); });
+          rec.addEventListener("stop", () => {
+            const mime = rec.mimeType || "audio/webm"; stopMicTracks();
+            if (chunks.length) loadBlobAudio(new Blob(chunks, { type: mime }), "Microphone recording");
+          }, { once: true });
+          rec.start(); $("micBtn").textContent = "■ Stop mic";
+          $("status").textContent = "Recording… press Stop mic (auto-stops at 15s).";
+          _recTimer = setTimeout(() => { if (_rec && _rec.state !== "inactive") _rec.stop(); }, 15000);
+        } catch (err) { stopMicTracks(); $("status").hidden = false; $("status").textContent = "Microphone unavailable: " + (err?.message || err); $("status").classList.add("err"); }
+      });
 
       function showFrame(i) {
         const f = strip[i]; if (!f) return;

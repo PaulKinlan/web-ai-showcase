@@ -42,8 +42,14 @@
       <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
       <div class="ms-tools">
         <button class="ms-btn primary" id="runBtn" type="button" disabled>Separate, then transcribe the vocal</button>
+        <label class="media-dropzone" id="audioDrop">
+          <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+          <span id="audioDropText">Upload or drop song</span>
+        </label>
+        <button class="ms-btn media-mic-btn" id="micBtn" type="button">● Record mic (8s)</button>
         <button class="ms-btn" id="resetBtn" type="button" title="Dispose both engines, terminate both workers, and reload the page fresh">Reset demo</button>
       </div>
+      <p class="media-rationale">Uploaded tracks and optional microphone recordings are processed locally in your browser — nothing is uploaded.</p>
       <p class="ms-hint ms-credit">Sample: <a href="https://ccmixter.org/files/Loveshadow/29635">“The CC BY Song”</a>
         by loveshadow, additional lyrics by Victor Stone —
         <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, via
@@ -105,7 +111,7 @@
     <script type="module">
       import {
         SepEngine, SEP_CSS,
-        songSegment, toMono16k, closeAudioCtx, StemPlayer,
+        decodeToSegment, songSegment, toMono16k, closeAudioCtx, StemPlayer,
       } from "../sep.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
 
@@ -114,9 +120,16 @@
         #transcript { width: 100%; font: inherit; font-size: .95rem; padding: .5rem .6rem; border-radius: 8px;
           border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); resize: vertical; }
         #verdict { border-left: 3px solid var(--accent); margin-top: .8rem; }
-        .xv-ok { color: var(--green, #2e7d32); font-weight: 600; }
+        .xv-ok { color: var(--good); font-weight: 600; }
         .xv-weak, .xv-na { color: var(--muted); }
-        .xv-poor { color: var(--red, #b3261e); }
+        .xv-poor { color: var(--bad); }
+        .media-dropzone{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.45rem;min-block-size:48px;min-inline-size:48px;padding:.5rem .9rem;border:2px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--color);font-size:.88rem;cursor:pointer;transition:border-color .15s,background-color .15s}
+        .media-dropzone:hover,.media-dropzone.drag{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-raised))}
+        .media-dropzone:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+        .media-mic-btn{min-block-size:44px;min-inline-size:44px}
+        .media-rationale{font-size:.78rem;color:var(--muted);margin:.2rem 0 .45rem}
+        .media-sr-only{position:absolute;inset:0;inline-size:100%;block-size:100%;opacity:0;margin:0;cursor:pointer}
+        @media (prefers-reduced-motion:reduce){.media-dropzone{transition:none}}
       `;
       document.head.append(style);
 
@@ -304,13 +317,73 @@
         location.reload();
       });
 
+      let customSeg = null, customLabel = null;
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function loadCustomAudio(blob, label) {
+        setStatus(`Decoding ${label} to 44.1 kHz stereo…`);
+        try {
+          customSeg = await decodeToSegment(await blob.arrayBuffer());
+          customLabel = label;
+          setStatus(`Loaded ${label} (${(customSeg.len / 44100).toFixed(1)}s) — hit Separate, then transcribe the vocal.`);
+        } catch (err) { setStatus("Couldn't decode audio: " + err.message, true); }
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => {
+        const f = audioFile.files[0];
+        if (f) {
+          if (!isAudioFile(f)) setStatus("Please choose an audio file.", true);
+          else { $("audioDropText").textContent = f.name; loadCustomAudio(f, f.name); }
+        }
+        audioFile.value = "";
+      });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        if (!isAudioFile(f)) { setStatus("Please drop an audio file.", true); return; }
+        $("audioDropText").textContent = f.name; loadCustomAudio(f, f.name);
+      });
+
+      let _startGen = 0, _recStream = null, _rec = null, _recTimer = null;
+      function stopMicTracks() {
+        _startGen++;
+        if (_recTimer) { clearTimeout(_recTimer); _recTimer = null; }
+        if (_rec && _rec.state !== "inactive") { try { _rec.stop(); } catch {} }
+        _rec = null;
+        if (_recStream) { _recStream.getTracks().forEach((t) => t.stop()); _recStream = null; }
+        $("micBtn").textContent = "● Record mic (8s)";
+      }
+      window.addEventListener("pagehide", stopMicTracks);
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") $("micBtn").disabled = true;
+      $("micBtn").addEventListener("click", async () => {
+        if (_rec && _rec.state !== "inactive") { _rec.stop(); return; }
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setStatus("Microphone unavailable.", true); return; }
+        const gen = ++_startGen;
+        setStatus("Requesting microphone access (local-only)…");
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (gen !== _startGen) { stream.getTracks().forEach((t) => t.stop()); return; }
+          _recStream = stream; const chunks = []; const rec = new MediaRecorder(stream); _rec = rec;
+          rec.addEventListener("dataavailable", (e) => { if (e.data && e.data.size) chunks.push(e.data); });
+          rec.addEventListener("stop", () => {
+            const mime = rec.mimeType || "audio/webm"; stopMicTracks();
+            if (chunks.length) loadCustomAudio(new Blob(chunks, { type: mime }), "Microphone recording");
+          }, { once: true });
+          rec.start(); $("micBtn").textContent = "■ Stop mic";
+          setStatus("Recording… press Stop mic (auto-stops at 8s).");
+          _recTimer = setTimeout(() => { if (_rec && _rec.state !== "inactive") _rec.stop(); }, 8000);
+        } catch (err) { stopMicTracks(); setStatus("Microphone unavailable: " + (err?.message || err), true); }
+      });
+
       $("runBtn").addEventListener("click", async () => {
-        setStatus("Step 1/2 — Demucs is separating the opening window…");
+        setStatus(`Step 1/2 — Demucs is separating ${customLabel || "the opening window"}…`);
         $("result").hidden = true;
         player.stop();
         $("vocalPlay").textContent = "▶ Play the vocals stem (what Whisper heard)";
         try {
-          const r = await engine.separate(await songSegment());
+          const seg = customSeg || await songSegment();
+          const r = await engine.separate(seg);
           window.__lastStems = r.stems;
           lastStems = r.stems;
           if (instReady) $("run2Btn").disabled = false;
@@ -320,8 +393,7 @@
           const mono = toMono16k(v.l, v.r, r.len);
           const tx = await asrTranscribe(mono);
           // The control: the same worker on the original mix (proves the limitation is not only the stem).
-          const seg2 = await songSegment();
-          const mixMono = toMono16k(seg2.ch0, seg2.ch1, seg2.len);
+          const mixMono = toMono16k(seg.ch0, seg.ch1, seg.len);
           const txMix = await asrTranscribe(mixMono);
           setStatus("");
 

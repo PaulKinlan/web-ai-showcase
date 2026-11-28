@@ -44,9 +44,14 @@
       </fieldset>
 
       <div class="field-row">
-        <button id="listen" type="button" disabled>Start listening</button>
+        <button id="listen" type="button" class="media-mic-btn" disabled>Start listening</button>
+        <label class="media-dropzone" id="audioDrop">
+          <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+          <span id="audioDropText">Upload or drop audio clip</span>
+        </label>
         <span id="listenState" class="muted" aria-live="polite"></span>
       </div>
+      <p class="media-rationale">Uploaded clips and optional live microphone monitoring stay entirely on your device — nothing is uploaded.</p>
 
       <div id="alert" role="alert" hidden style="margin:.6rem 0;padding:1rem 1.2rem;border-radius:var(--radius);background:var(--accent);color:var(--accent-ink);font-weight:700;font-size:1.15rem">
         Heard it!
@@ -65,10 +70,19 @@
     <p class="crumbs"><a href="../basics/">← Basics</a> · <a href="../">AST</a> · Next: <a href="../wild/">Wild →</a></p>
 
     <script type="module">
-      import { AstEngine, LiveListener, renderScoreBars, AST_CSS } from "../ast.js";
+      import { AstEngine, blobToMono16k, LiveListener, renderScoreBars, AST_CSS } from "../ast.js";
       import { parseSoundTargets, matchingSound } from "../target-match.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      const style = document.createElement("style"); style.textContent = AST_CSS; document.head.append(style);
+      const MEDIA_CSS = `
+        .media-dropzone{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:.45rem;min-block-size:48px;min-inline-size:48px;padding:.5rem .9rem;border:2px dashed var(--border-strong);border-radius:var(--radius-sm);background:var(--bg-raised);color:var(--color);font-size:.88rem;cursor:pointer;transition:border-color .15s,background-color .15s}
+        .media-dropzone:hover,.media-dropzone.drag{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg-raised))}
+        .media-dropzone:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+        .media-mic-btn{min-block-size:44px;min-inline-size:44px}
+        .media-rationale{font-size:.78rem;color:var(--muted);margin:.15rem 0 .45rem}
+        .media-sr-only{position:absolute;inset:0;inline-size:100%;block-size:100%;opacity:0;margin:0;cursor:pointer}
+        @media (prefers-reduced-motion:reduce){.media-dropzone{transition:none}}
+      `;
+      const style = document.createElement("style"); style.textContent = AST_CSS + MEDIA_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new AstEngine();
       let ready = false, listener = null, busy = false, count = 0, alertTimer = null;
@@ -117,18 +131,42 @@
         } finally { busy = false; }
       }
 
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function handleUploadedFile(f) {
+        if (!isAudioFile(f)) { $("status").textContent = "Please choose an audio file."; $("status").classList.add("err"); return; }
+        $("audioDropText").textContent = f.name;
+        $("status").classList.remove("err"); $("status").textContent = `Decoding ${f.name}…`;
+        try {
+          const { pcm } = await blobToMono16k(f);
+          if (!ready) { $("status").textContent = `Decoded ${f.name} — prepare AST above, then drop or upload again to test.`; return; }
+          $("status").textContent = `Classifying ${f.name}…`;
+          await onWindow(pcm);
+          $("status").textContent = `Analysed ${f.name}.`;
+        } catch (e) { $("status").textContent = "Decode failed: " + e.message; $("status").classList.add("err"); }
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => { if (audioFile.files[0]) handleUploadedFile(audioFile.files[0]); audioFile.value = ""; });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) handleUploadedFile(f); });
+
+      let _startGen = 0;
+      window.addEventListener("pagehide", () => { _startGen++; listener?.stop(); listener = null; });
       $("listen").addEventListener("click", async () => {
         if (listener) {
-          listener.stop(); listener = null;
+          _startGen++; listener.stop(); listener = null;
           $("listen").textContent = "Start listening";
           $("listenState").textContent = "Stopped.";
           return;
         }
+        const gen = ++_startGen;
         try {
-          listener = new LiveListener({ windowS: 2, hopS: 1, onWindow });
-          await listener.start();
+          const next = new LiveListener({ windowS: 2, hopS: 1, onWindow });
+          await next.start();
+          if (gen !== _startGen) { next.stop(); return; }
+          listener = next;
           $("listen").textContent = "Stop listening";
-          $("listenState").innerHTML = '<span class="rec-dot"></span>Listening…';
+          $("listenState").textContent = "Listening…";
         } catch (e) {
           $("listenState").textContent = "Mic blocked: " + e.message;
           listener = null;

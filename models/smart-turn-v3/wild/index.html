@@ -158,8 +158,56 @@
         min-block-size: 44px;
         margin-top: 0.4rem;
       }
+      .media-upload-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+        align-items: center;
+        margin: 0.45rem 0;
+      }
+      .media-dropzone {
+        position: relative;
+        overflow: hidden;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        min-block-size: 48px;
+        min-inline-size: 48px;
+        padding: 0.5rem 0.9rem;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-size: 0.88rem;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+      .media-dropzone:hover,
+      .media-dropzone.drag {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 10%, var(--bg-raised));
+      }
+      .media-dropzone:focus-within {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .media-rationale {
+        font-size: 0.78rem;
+        color: var(--muted);
+        margin: 0.15rem 0 0.45rem;
+      }
+      .media-sr-only {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        opacity: 0;
+        margin: 0;
+        cursor: pointer;
+      }
       @media (prefers-reduced-motion: reduce) {
-        .st-node {
+        .st-node,
+        .media-dropzone {
           transition: none;
         }
       }
@@ -233,6 +281,13 @@
           <button id="replayBtn" type="button" class="secondary" disabled>Play &amp; animate state machine</button>
           <button id="micBtn" type="button" class="secondary">Record live mic (pause mid-sentence!)</button>
         </div>
+        <div class="media-upload-bar">
+          <label class="media-dropzone" id="audioDrop">
+            <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+            <span id="audioDropText">Upload or drop speech audio</span>
+          </label>
+        </div>
+        <p class="media-rationale">Uploaded clips and optional microphone recordings run locally in your browser — nothing is uploaded.</p>
 
         <p id="status" class="status" role="status" aria-live="polite">
           Prepare Smart-Turn v3 above to simulate Naive Acoustic VAD vs Semantic Endpointing.
@@ -303,6 +358,7 @@
       } from "../smart-turn-core.mjs";
       import {
         createMicRecorder,
+        decodeAudioFile,
         drawEndpointTimeline,
         loadSourceClip,
         pcmToWavUrl,
@@ -633,6 +689,40 @@
           setStatus(err.message, true);
         }
       });
+
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function handleUploadedFile(f) {
+        if (!isAudioFile(f)) { setStatus("Please choose an audio file (WAV, MP3, OGG, M4A, WebM).", true); return; }
+        $("audioDropText").textContent = f.name;
+        setStatus(`Decoding ${f.name} to 16 kHz mono…`);
+        try {
+          const pcm = await decodeAudioFile(f);
+          if (!pcm || pcm.length < SAMPLE_RATE * 0.4) {
+            setStatus("Audio clip too short (< 0.4 s).", true);
+            return;
+          }
+          currentPcm = pcm;
+          currentPauseRange = null;
+          currentTitle = `${f.name} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s)`;
+          timeline = [];
+          simResult = null;
+          playheadSec = null;
+          if (lastAudioUrl) revokeAudioUrl(lastAudioUrl);
+          lastAudioUrl = pcmToWavUrl(pcm, SAMPLE_RATE);
+          $("player").src = lastAudioUrl;
+          recomputeSimulation();
+          syncButtons();
+          if (modelReady) void runSimulation();
+          else setStatus(`Loaded ${f.name} — prepare Smart-Turn v3 above to simulate.`);
+        } catch (err) {
+          setStatus(`Couldn't decode audio: ${err.message}`, true);
+        }
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => { if (audioFile.files[0]) void handleUploadedFile(audioFile.files[0]); audioFile.value = ""; });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => { const f = e.dataTransfer?.files?.[0]; if (f) void handleUploadedFile(f); });
 
       void buildScenarioAudio();
 

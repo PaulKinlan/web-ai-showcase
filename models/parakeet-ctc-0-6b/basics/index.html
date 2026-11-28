@@ -92,6 +92,62 @@
       .pk-table td.mono {
         font-family: var(--font-mono);
       }
+      .media-upload-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.55rem;
+        align-items: center;
+        margin: 0.5rem 0;
+      }
+      .media-dropzone {
+        position: relative;
+        overflow: hidden;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        min-block-size: 48px;
+        min-inline-size: 48px;
+        padding: 0.5rem 0.9rem;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-size: 0.88rem;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+      .media-dropzone:hover,
+      .media-dropzone.drag {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 10%, var(--bg-raised));
+      }
+      .media-dropzone:focus-within {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .media-mic-btn {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .media-rationale {
+        font-size: 0.78rem;
+        color: var(--muted);
+        margin: 0.15rem 0 0.45rem;
+      }
+      .media-sr-only {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        opacity: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .media-dropzone {
+          transition: none;
+        }
+      }
     </style>
   </head>
   <body>
@@ -139,7 +195,16 @@
         <div class="pk-bar">
           <button id="benchAllBtn" type="button" disabled>Run 4-clip throughput benchmark</button>
           <button id="benchShortBtn" type="button" class="secondary" disabled>Run short vs full pair (3.5 s &amp; 11.0 s)</button>
+          <button id="benchCustomBtn" type="button" class="secondary" hidden disabled>Benchmark custom clip</button>
         </div>
+        <div class="media-upload-bar">
+          <label class="media-dropzone" id="audioDrop">
+            <input type="file" id="audioFile" accept="audio/*" class="media-sr-only" />
+            <span id="audioDropText">Upload or drop speech audio to benchmark</span>
+          </label>
+          <button id="micBtn" type="button" class="secondary media-mic-btn">● Record mic (15s)</button>
+        </div>
+        <p class="media-rationale">Uploaded clips and optional microphone recordings run locally in your browser — nothing is uploaded.</p>
 
         <p class="status" id="status" role="status" aria-live="polite">
           Preparing Parakeet CTC 0.6B (~612.7 MB WASM int8 / ~455.4 MB WebGPU q4f16)…
@@ -203,7 +268,7 @@
         SAMPLE_RATE,
         WASM_SIZE_MB,
       } from "../parakeet-core.mjs";
-      import { drawWaveform, ParakeetEngine, urlToMono16k, wavObjectUrl } from "../parakeet.js";
+      import { blobToMono16k, drawWaveform, ParakeetEngine, urlToMono16k, wavObjectUrl } from "../parakeet.js";
 
       hydrateShowCode();
 
@@ -219,9 +284,12 @@
         el.className = isErr ? "status err" : "status";
       }
 
+      let customClip = null;
       function syncButtons() {
         $("benchAllBtn").disabled = !ready || busy;
         $("benchShortBtn").disabled = !ready || busy;
+        $("benchCustomBtn").hidden = !customClip;
+        $("benchCustomBtn").disabled = !ready || busy || !customClip;
       }
 
       async function buildBenchClips(indices) {
@@ -253,18 +321,15 @@
         return indices.map((idx) => all[idx]);
       }
 
-      async function runBenchmark(indices) {
+      async function runBenchmarkClips(clips) {
         if (!ready || busy) return;
         busy = true;
         syncButtons();
         while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
-        $("cards").innerHTML = "";
-        $("tblBody").innerHTML = "";
+        $("cards").replaceChildren();
+        $("tblBody").replaceChildren();
 
         try {
-          setStatus("Decoding 16 kHz audio slices in memory…");
-          const clips = await buildBenchClips(indices);
-
           for (let i = 0; i < clips.length; i++) {
             const c = clips[i];
             setStatus(`Transcribing clip ${i + 1}/${clips.length}: ${c.label}…`);
@@ -274,26 +339,26 @@
 
             const card = document.createElement("article");
             card.className = "pk-card";
-            card.innerHTML =
-              `<div class="pk-card-head"><strong>${escapeHTML(c.label)}</strong>` +
-              `<span class="pk-card-meta">${res.ms} ms · ${res.rtf.toFixed(2)}× RTF</span></div>` +
-              `<canvas class="pk-mini-wave" width="280" height="52" role="img" aria-label="${escapeHTML(c.label)} waveform"></canvas>` +
-              `<audio controls src="${wavUrl}" aria-label="${escapeHTML(c.label)} playback"></audio>` +
-              `<p class="pk-quote">${escapeHTML(res.text || "(empty)")}</p>` +
-              `<div class="pk-card-meta">${res.words} words · ${res.wordsPerSec} w/s · ${res.charsPerSec} ch/s</div>`;
+            const head = document.createElement("div"); head.className = "pk-card-head";
+            const title = document.createElement("strong"); title.textContent = c.label;
+            const meta1 = document.createElement("span"); meta1.className = "pk-card-meta"; meta1.textContent = `${res.ms} ms · ${res.rtf.toFixed(2)}× RTF`;
+            head.append(title, meta1);
+            const canvas = document.createElement("canvas"); canvas.className = "pk-mini-wave"; canvas.width = 280; canvas.height = 52; canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", `${c.label} waveform`);
+            const audio = document.createElement("audio"); audio.controls = true; audio.src = wavUrl; audio.setAttribute("aria-label", `${c.label} playback`);
+            const quote = document.createElement("p"); quote.className = "pk-quote"; quote.textContent = res.text || "(empty)";
+            const meta2 = document.createElement("div"); meta2.className = "pk-card-meta"; meta2.textContent = `${res.words} words · ${res.wordsPerSec} w/s · ${res.charsPerSec} ch/s`;
+            card.append(head, canvas, audio, quote, meta2);
             $("cards").appendChild(card);
-            drawWaveform(card.querySelector("canvas"), c.pcm);
+            drawWaveform(canvas, c.pcm);
 
             const tr = document.createElement("tr");
-            tr.innerHTML =
-              `<td>${escapeHTML(c.label)}</td>` +
-              `<td class="mono">${res.durSec.toFixed(2)}</td>` +
-              `<td class="mono">${res.ms}</td>` +
-              `<td class="mono">${res.rtf.toFixed(2)}×</td>` +
-              `<td class="mono">${res.speedup.toFixed(2)}×</td>` +
-              `<td class="mono">${res.wordsPerSec}</td>` +
-              `<td class="mono">${res.charsPerSec}</td>` +
-              `<td class="mono">${escapeHTML(res.device)} ${escapeHTML(res.dtype)}</td>`;
+            for (const [val, isMono] of [
+              [c.label, false], [res.durSec.toFixed(2), true], [String(res.ms), true],
+              [`${res.rtf.toFixed(2)}×`, true], [`${res.speedup.toFixed(2)}×`, true],
+              [String(res.wordsPerSec), true], [String(res.charsPerSec), true], [`${res.device} ${res.dtype}`, true],
+            ]) {
+              const td = document.createElement("td"); if (isMono) td.className = "mono"; td.textContent = val; tr.appendChild(td);
+            }
             $("tblBody").appendChild(tr);
           }
 
@@ -308,8 +373,77 @@
         }
       }
 
+      async function runBenchmark(indices) {
+        if (!ready || busy) return;
+        setStatus("Decoding 16 kHz audio slices in memory…");
+        try {
+          const clips = await buildBenchClips(indices);
+          await runBenchmarkClips(clips);
+        } catch (err) {
+          setStatus(`Benchmark failed: ${err.message}`, true);
+        }
+      }
+
+      const isAudioFile = (f) => !!f && (f.type.startsWith("audio/") || /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i.test(f.name || ""));
+      async function loadCustomBlob(blob, label) {
+        setStatus(`Decoding ${label} to 16 kHz mono…`);
+        try {
+          const { pcm, duration } = await blobToMono16k(blob);
+          customClip = { label: `Custom: ${label} (${duration.toFixed(1)} s)`, pcm, dur: duration };
+          syncButtons();
+          if (ready && !busy) await runBenchmarkClips([customClip]);
+          else setStatus(`Loaded ${label} (${duration.toFixed(1)} s) — prepare Parakeet above to benchmark.`);
+        } catch (err) { setStatus(`Couldn't decode audio: ${err.message}`, true); }
+      }
+      const audioDrop = $("audioDrop"), audioFile = $("audioFile");
+      audioFile.addEventListener("change", () => {
+        const f = audioFile.files[0];
+        if (f) {
+          if (!isAudioFile(f)) setStatus("Please choose an audio file.", true);
+          else { $("audioDropText").textContent = f.name; void loadCustomBlob(f, f.name); }
+        }
+        audioFile.value = "";
+      });
+      ["dragenter", "dragover"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.add("drag"); }));
+      ["dragleave", "dragend", "drop"].forEach((ev) => audioDrop.addEventListener(ev, (e) => { e.preventDefault(); audioDrop.classList.remove("drag"); }));
+      audioDrop.addEventListener("drop", (e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (!f) return;
+        if (!isAudioFile(f)) { setStatus("Please drop an audio file.", true); return; }
+        $("audioDropText").textContent = f.name; void loadCustomBlob(f, f.name);
+      });
+      let _startGen = 0, _recStream = null, _rec = null, _recTimer = null;
+      function stopMicTracks() {
+        _startGen++;
+        if (_recTimer) { clearTimeout(_recTimer); _recTimer = null; }
+        if (_rec && _rec.state !== "inactive") { try { _rec.stop(); } catch {} }
+        _rec = null;
+        if (_recStream) { _recStream.getTracks().forEach((t) => t.stop()); _recStream = null; }
+        $("micBtn").textContent = "● Record mic (15s)";
+      }
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") $("micBtn").disabled = true;
+      $("micBtn").addEventListener("click", async () => {
+        if (_rec && _rec.state !== "inactive") { _rec.stop(); return; }
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setStatus("Microphone unavailable.", true); return; }
+        const gen = ++_startGen; setStatus("Requesting microphone access (local-only)…");
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (gen !== _startGen) { stream.getTracks().forEach((t) => t.stop()); return; }
+          _recStream = stream; const chunks = []; const rec = new MediaRecorder(stream); _rec = rec;
+          rec.addEventListener("dataavailable", (e) => { if (e.data && e.data.size) chunks.push(e.data); });
+          rec.addEventListener("stop", () => {
+            const mime = rec.mimeType || "audio/webm"; stopMicTracks();
+            if (chunks.length) void loadCustomBlob(new Blob(chunks, { type: mime }), "Microphone recording");
+          }, { once: true });
+          rec.start(); $("micBtn").textContent = "■ Stop mic";
+          setStatus("Recording… press Stop mic (auto-stops at 15s).");
+          _recTimer = setTimeout(() => { if (_rec && _rec.state !== "inactive") _rec.stop(); }, 15000);
+        } catch (err) { stopMicTracks(); setStatus("Microphone unavailable: " + (err?.message || err), true); }
+      });
+
       $("benchAllBtn").addEventListener("click", () => runBenchmark([0, 1, 2, 3]));
       $("benchShortBtn").addEventListener("click", () => runBenchmark([0, 3]));
+      $("benchCustomBtn").addEventListener("click", () => { if (customClip) void runBenchmarkClips([customClip]); });
 
       createModelLoader({
         mount: $("model-loader"),
@@ -339,6 +473,7 @@
       });
 
       window.addEventListener("pagehide", () => {
+        stopMicTracks();
         while (objectUrls.length) URL.revokeObjectURL(objectUrls.pop());
         engine.dispose();
       });
