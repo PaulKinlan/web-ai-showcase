@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T23:46:25.580Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T23:57:49.393Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **357** · scanned: **357** · unique HF repos health-checked: **397**
-  (354 cited · 339 weight-serving · 43 config/tokenizer-only)
+- Built routes: **358** · scanned: **358** · unique HF repos health-checked: **399**
+  (355 cited · 340 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -189,6 +189,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `phi-4-webllm` (webllm, q4f16_1): no explicit model id in source
 - `yolos-detection` (transformers.js, q8): `Xenova/detr-resnet-50`, `Xenova/yolos-tiny`
 - `marianmt-translation` (transformers.js, q8): `Xenova/opus-mt-en-de`
+- `nli-deberta-v3-small` (transformers.js, q8): `Xenova/nli-deberta-v3-small`
 - `mbert-language-detection` (transformers.js, q8): `onnx-community/language_detection-ONNX`
 - `language-identification` (transformers.js, q8): `onnx-community/xlm-roberta-base-language-detection-ONNX`
 - `multilingual-sentiment` (transformers.js, q8): `onnx-community/twitter-xlm-roberta-base-sentiment-ONNX`
