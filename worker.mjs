@@ -152,6 +152,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
     fileHandlers: AUDIO_FILE_HANDLERS,
   }),
+  "darkroom.webai.show": Object.freeze({
+    host: "darkroom.webai.show",
+    slug: "photo-darkroom",
+    mount: "/showcases/photo-darkroom",
+    name: "Photo Darkroom & Restoration Lab",
+    shortName: "Photo Darkroom",
+    description:
+      "Restore dark, hazy, curled, or low-res photos locally with IAT Low-Light, MicroDehaze, UVDoc Dewarp, and Real-ESRGAN 4x.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "◐",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([

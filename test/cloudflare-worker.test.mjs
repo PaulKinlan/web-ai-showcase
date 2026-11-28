@@ -605,6 +605,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
     sampleLocalFile: "melody.js",
   },
+  "darkroom.webai.show": {
+    mount: "/showcases/photo-darkroom",
+    name: "Photo Darkroom & Restoration Lab",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/png", "image/jpeg", "image/webp"],
+    sampleLocalFile: "darkroom.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -709,7 +716,11 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
     if (app.permissionsPolicy.includes("microphone=(self)")) micSelfHosts.push(host);
     assert.match(app.permissionsPolicy, /\bgeolocation=\(\)/, `${host} must deny geolocation`);
   }
-  assert.deepEqual(cameraSelfHosts.sort(), ["lens.webai.show"], "camera=(self) granted only to camera apps");
+  assert.deepEqual(
+    cameraSelfHosts.sort(),
+    ["darkroom.webai.show", "lens.webai.show"],
+    "camera=(self) granted only to camera apps",
+  );
   assert.deepEqual(
     micSelfHosts.sort(),
     ["melody.webai.show", "studio.webai.show", "voice.webai.show"],
