@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/rampart-pii/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/rampart-pii/multi-model/" />
+    <title>Multi-model: Rampart PII → Zero-Shot Compliance Triage — Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Privacy-first 2-stage browser pipeline (~84.7 MB combined): Stage 1 Rampart PII (nationaldesignstudio/rampart, 14.69 MB q4, CC-BY-4.0) redacts PII locally before Stage 2 DeBERTa-v3 Zero-Shot NLI (Xenova/nli-deberta-v3-xsmall, 70 MB q8, MIT) triages GDPR, PCI-DSS, HIPAA, and public-safe risk."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../rampart.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧩</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">rampart-pii</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">multi-model</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Multi-model · Rampart PII (14.69 MB q4 · CC-BY-4.0) → DeBERTa-v3 Zero-Shot NLI (70 MB q8 · MIT)
+      </p>
+      <h1>Privacy-First Compliance Triage: <em>Redact Locally, Then Classify</em></h1>
+      <p class="lede">
+        <strong>Stage 1</strong> (<code>nationaldesignstudio/rampart</code>, 14.69 MB WASM q4,
+        <strong>CC-BY-4.0</strong>) detects and replaces personal identifiers with <code>[TYPE_N]</code>
+        tokens. <strong>Stage 2</strong> (<code>Xenova/nli-deberta-v3-xsmall</code>, 70 MB WASM q8,
+        reusing shared <code>../zero-shot-text/worker.js</code>) receives <em>only the redacted payload</em>
+        and scores GDPR, PCI-DSS, HIPAA, and public-safe compliance sensitivity — so raw PII never even
+        reaches the downstream classifier.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Rampart PII use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Inside BIO</a>
+      <a href="../practical/">Practical · Bulk Scrubber</a>
+      <a href="../wild/">Wild · Live Privacy Shield</a>
+      <a href="./" aria-current="page">Multi-model · PII → Compliance NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="models-h">
+        <h2 id="models-h" style="margin-top:0">1. Two Independent On-Device Models (~84.7 MB Combined)</h2>
+
+        <div class="rp-callout good">
+          <strong>Zero-PII Stage Boundary:</strong> Both models execute in isolated Web Workers with
+          independent loaders and memory Release controls. Stage 2 never sees raw customer text — only
+          the sanitized output produced by Stage 1.
+        </div>
+
+        <div class="rp-loaders">
+          <div class="rp-loader-box">
+            <p class="rp-loader-label">Stage 1 · Rampart PII (14.69 MB WASM q4 · CC-BY-4.0)</p>
+            <div id="loader-rampart"></div>
+          </div>
+          <div class="rp-loader-box">
+            <p class="rp-loader-label">Stage 2 · DeBERTa-v3 Zero-Shot NLI (70 MB WASM q8 · MIT)</p>
+            <div id="loader-nli"></div>
+          </div>
+        </div>
+
+        <div class="rp-chips" id="mmPresets" role="group" aria-label="Compliance triage scenario presets"></div>
+
+        <div class="rp-field">
+          <label for="mmInput">Raw incoming ticket or message (redacted locally in Stage 1 before Stage 2 runs)</label>
+          <textarea id="mmInput" class="rp-textarea" rows="4" spellcheck="false"></textarea>
+        </div>
+
+        <div class="rp-toolbar">
+          <div class="rp-field" style="flex:1 1 20rem">
+            <label for="mmLabels">Stage 2 compliance labels (comma-separated, zero-shot hypotheses)</label>
+            <input id="mmLabels" type="text" class="rp-input" />
+          </div>
+          <label class="rp-check-label" for="mmMultiLabel">
+            <input id="mmMultiLabel" type="checkbox" class="rp-check-input" checked />
+            <span>Multi-label NLI scoring</span>
+          </label>
+        </div>
+
+        <div class="rp-toolbar">
+          <button id="runFullBtn" type="button" disabled>Run Full Pipeline (Stage 1 → Stage 2)</button>
+          <button id="runStage1Btn" type="button" class="secondary" disabled>Run Stage 1 Only (Rampart PII)</button>
+          <button id="runStage2Btn" type="button" class="secondary" disabled>Run Stage 2 Only (Compliance NLI)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Triage CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Audit JSON</button>
+        </div>
+
+        <p class="status" id="stage1Status" role="status" aria-live="polite" hidden></p>
+        <p class="status" id="stage2Status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="flow-h">
+        <h2 id="flow-h" style="margin-top:0">2. Redaction Firewall &amp; Zero-Shot Compliance Triage</h2>
+
+        <div class="rp-metrics">
+          <div class="rp-metric"><span>Stage 1 PII redacted</span><b id="mmPiiCount">–</b></div>
+          <div class="rp-metric"><span>Top compliance class</span><b id="mmTopLabel" class="good">–</b></div>
+          <div class="rp-metric"><span>Top NLI score</span><b id="mmTopScore">–</b></div>
+          <div class="rp-metric"><span>Stage 1 / Stage 2 ms</span><b id="mmLatency">–</b></div>
+          <div class="rp-metric"><span>Stage 2 id2label order</span><b id="mmClassOrder">–</b></div>
+        </div>
+
+        <div class="rp-grid-2">
+          <div class="rp-card">
+            <h3>Stage 1 · Local PII Detection (Stays on Device)</h3>
+            <div id="mmStage1Highlights" class="rp-output-box">
+              <span class="muted">Run Stage 1 (Rampart PII) to highlight detected personal identifiers.</span>
+            </div>
+          </div>
+
+          <div class="rp-card">
+            <h3>Firewall Handoff · Sanitized Payload Sent to Stage 2</h3>
+            <div id="mmRedactedPayload" class="rp-output-box mono">
+              <span class="muted">Only this redacted payload is passed to DeBERTa-v3 Zero-Shot NLI.</span>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1.15rem">Stage 2 · Dynamic 3-Way NLI Compliance Scores (from <code>res.classNames</code>)</h3>
+        <div class="rp-table-wrap">
+          <table class="rp-table">
+            <caption class="rp-sr-only">Zero-shot NLI compliance triage scores with dynamically mapped entailment, neutral, and contradiction probabilities</caption>
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Compliance Category</th>
+                <th scope="col">Score</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Entailment</th>
+                <th scope="col">Neutral</th>
+                <th scope="col">Contradiction</th>
+              </tr>
+            </thead>
+            <tbody id="nliTbody">
+              <tr><td colspan="7" class="muted">Run the full pipeline above to classify the redacted payload.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Multi-Model Client &amp; Dynamic NLI Mapping</h2>
+
+        <details class="show-code" data-src="../rampart.js" data-lines="251-420">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>rampart.js</code> — <code>ZeroShotComplianceClient</code> (reusing <code>../zero-shot-text/worker.js</code>)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../rampart-core.mjs" data-lines="1007-1052">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>rampart-core.mjs</code> — <code>mapNliClassProbabilities()</code> (dynamic <code>res.classNames</code> lookup)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Stage 1 <strong>CC-BY-4.0</strong> (<a href="https://huggingface.co/nationaldesignstudio/rampart" target="_blank" rel="noopener">Rampart</a>) +
+      Stage 2 <strong>MIT</strong> (<a href="https://huggingface.co/Xenova/nli-deberta-v3-xsmall" target="_blank" rel="noopener">DeBERTa-v3 NLI</a>).
+      <a href="../">← Back to Rampart Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        COMPLIANCE_LABELS,
+        DEFAULT_CONFIDENCE_THRESHOLD,
+        formatExportCsv,
+        formatExportJson,
+        mapNliClassProbabilities,
+        MULTI_MODEL_PRESETS,
+        redactText,
+        STAGE2_DTYPE,
+        STAGE2_SIZE_MB,
+        summarizeComplianceRisk,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../rampart-core.mjs";
+      import {
+        el,
+        RampartEngine,
+        renderHighlightedText,
+        renderRedactedPreview,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        ZeroShotComplianceClient,
+      } from "../rampart.js";
+
+      const rampartEngine = new RampartEngine();
+      const nliClient = new ZeroShotComplianceClient();
+
+      const mmPresetsEl = document.getElementById("mmPresets");
+      const mmInput = document.getElementById("mmInput");
+      const mmLabels = document.getElementById("mmLabels");
+      const mmMultiLabel = document.getElementById("mmMultiLabel");
+      const runFullBtn = document.getElementById("runFullBtn");
+      const runStage1Btn = document.getElementById("runStage1Btn");
+      const runStage2Btn = document.getElementById("runStage2Btn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const stage1Status = document.getElementById("stage1Status");
+      const stage2Status = document.getElementById("stage2Status");
+      const mmStage1Highlights = document.getElementById("mmStage1Highlights");
+      const mmRedactedPayload = document.getElementById("mmRedactedPayload");
+      const nliTbody = document.getElementById("nliTbody");
+
+      const mmPiiCount = document.getElementById("mmPiiCount");
+      const mmTopLabel = document.getElementById("mmTopLabel");
+      const mmTopScore = document.getElementById("mmTopScore");
+      const mmLatency = document.getElementById("mmLatency");
+      const mmClassOrder = document.getElementById("mmClassOrder");
+
+      let stage1Ready = false;
+      let stage2Ready = false;
+      let stage1Busy = false;
+      let stage2Busy = false;
+      let stage1Seq = 0;
+      let stage2Seq = 0;
+      let activePresetId = MULTI_MODEL_PRESETS[0].id;
+      let stage1Snapshot = null; // { sourceText, spans, redacted, risk, ms, nanCount }
+      let stage2Snapshot = null; // { payloadText, scored, mappedNli, classNames, ms, multiLabel }
+
+      function setStage1Status(text, isErr = false) {
+        stage1Status.textContent = text;
+        stage1Status.hidden = !text;
+        stage1Status.classList.toggle("err", Boolean(isErr));
+      }
+
+      function setStage2Status(text, isErr = false) {
+        stage2Status.textContent = text;
+        stage2Status.hidden = !text;
+        stage2Status.classList.toggle("err", Boolean(isErr));
+      }
+
+      function parseCandidateLabels() {
+        return mmLabels.value
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      function isStage1Aligned() {
+        return Boolean(stage1Snapshot && stage1Snapshot.sourceText === mmInput.value);
+      }
+
+      function isStage2Aligned() {
+        return Boolean(
+          isStage1Aligned() &&
+            stage2Snapshot &&
+            stage2Snapshot.payloadText === stage1Snapshot.redacted.redactedText,
+        );
+      }
+
+      function syncControls() {
+        const hasText = mmInput.value.trim().length > 0;
+        const hasLabels = parseCandidateLabels().length > 0;
+        runStage1Btn.disabled = !stage1Ready || stage1Busy || !hasText;
+        runStage2Btn.disabled = !stage2Ready || stage2Busy || !isStage1Aligned() || !hasLabels;
+        runFullBtn.disabled = !stage1Ready || !stage2Ready || stage1Busy || stage2Busy || !hasText || !hasLabels;
+        const alignedBoth = isStage2Aligned();
+        exportCsvBtn.disabled = !alignedBoth;
+        exportJsonBtn.disabled = !alignedBoth;
+      }
+
+      function renderPresets() {
+        mmPresetsEl.replaceChildren();
+        for (const preset of MULTI_MODEL_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "rp-chip",
+            dataset: { preset: preset.id },
+            "aria-pressed": String(preset.id === activePresetId),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => {
+            if (stage1Busy || stage2Busy) return;
+            activePresetId = preset.id;
+            mmInput.value = preset.text;
+            for (const b of mmPresetsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
+            }
+            syncControls();
+            if (stage1Ready && stage2Ready) runFullPipeline();
+            else if (stage1Ready) runStage1({ autoChain: false });
+          });
+          mmPresetsEl.append(btn);
+        }
+      }
+
+      function renderStage1View() {
+        if (!stage1Snapshot) return;
+        mmPiiCount.textContent = String(stage1Snapshot.redacted.redactedCount);
+        mmLatency.textContent = `${stage1Snapshot.ms} ms / ${stage2Snapshot ? `${stage2Snapshot.ms} ms` : "–"}`;
+        renderHighlightedText(mmStage1Highlights, stage1Snapshot.sourceText, stage1Snapshot.spans, { showTags: true });
+        renderRedactedPreview(mmRedactedPayload, stage1Snapshot.redacted);
+      }
+
+      function renderStage2View() {
+        if (!stage2Snapshot) return;
+        const top = stage2Snapshot.scored[0];
+        mmTopLabel.textContent = top ? top.label : "–";
+        mmTopScore.textContent = top ? `${(top.score * 100).toFixed(1)}%` : "–";
+        mmLatency.textContent = `${stage1Snapshot ? `${stage1Snapshot.ms} ms` : "–"} / ${stage2Snapshot.ms} ms`;
+        mmClassOrder.textContent = stage2Snapshot.mappedNli.classNames.join(" / ");
+
+        const nliByLabel = new Map(stage2Snapshot.mappedNli.rows.map((r) => [r.label, r]));
+        nliTbody.replaceChildren();
+
+        for (let i = 0; i < stage2Snapshot.scored.length; i++) {
+          const item = stage2Snapshot.scored[i];
+          const nliRow = nliByLabel.get(item.label) || { entailment: 0, neutral: 0, contradiction: 0 };
+          const pct = Math.max(0, Math.min(100, item.score * 100));
+          const barClass = i === 0 ? "good" : "";
+
+          nliTbody.append(
+            el("tr", {}, [
+              el("td", { className: "rp-mono", textContent: `#${i + 1}` }),
+              el("td", { textContent: item.label }),
+              el("td", { className: "rp-mono", textContent: `${pct.toFixed(1)}%` }),
+              el("td", {}, [
+                el("div", { className: "rp-bar-track", role: "presentation" }, [
+                  el("div", {
+                    className: `rp-bar-fill ${barClass}`,
+                    style: { width: `${pct.toFixed(1)}%` },
+                  }),
+                ]),
+              ]),
+              el("td", { className: "rp-mono", textContent: `${(nliRow.entailment * 100).toFixed(1)}%` }),
+              el("td", { className: "rp-mono", textContent: `${(nliRow.neutral * 100).toFixed(1)}%` }),
+              el("td", { className: "rp-mono", textContent: `${(nliRow.contradiction * 100).toFixed(1)}%` }),
+            ]),
+          );
+        }
+      }
+
+      async function runStage1({ autoChain = false } = {}) {
+        if (!stage1Ready || stage1Busy) return null;
+        const text = mmInput.value;
+        if (!text.trim()) return null;
+
+        const seq = ++stage1Seq;
+        stage1Busy = true;
+        setStage1Status("Stage 1 · Running Rampart 14.69 MB WASM q4 PII redaction…");
+        syncControls();
+
+        try {
+          const res = await rampartEngine.analyze(text, { minScore: DEFAULT_CONFIDENCE_THRESHOLD });
+          if (seq !== stage1Seq) return null;
+          const spans = res.spans || [];
+          const redacted = redactText(text, spans, { mode: "tag" });
+          const risk = summarizeComplianceRisk(spans);
+
+          stage1Snapshot = {
+            sourceText: text,
+            spans,
+            redacted,
+            risk,
+            ms: res.ms,
+            nanCount: res.nanCount,
+          };
+          renderStage1View();
+          setStage1Status(
+            `Stage 1 complete in ${res.ms} ms — redacted ${redacted.redactedCount} PII span(s) locally (${res.nanCount} NaN).`,
+          );
+          syncControls();
+
+          if (autoChain && stage2Ready && !stage2Busy) {
+            await runStage2(stage1Snapshot);
+          }
+          return stage1Snapshot;
+        } catch (err) {
+          if (seq !== stage1Seq || err?.isDisposed) return null;
+          setStage1Status(`Stage 1 Rampart error: ${err?.message ?? err}`, true);
+          return null;
+        } finally {
+          if (seq === stage1Seq) {
+            stage1Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStage2(snapshot = stage1Snapshot) {
+        if (!stage2Ready || stage2Busy || !snapshot) return null;
+        const labels = parseCandidateLabels();
+        if (!labels.length) {
+          setStage2Status("Enter at least one comma-separated compliance label.", true);
+          return null;
+        }
+
+        const payloadText = snapshot.redacted.redactedText;
+        const multiLabel = mmMultiLabel.checked;
+        const seq = ++stage2Seq;
+        stage2Busy = true;
+        setStage2Status("Stage 2 · Classifying redacted payload with DeBERTa-v3 Zero-Shot NLI…");
+        syncControls();
+
+        try {
+          const res = await nliClient.classify(payloadText, labels, multiLabel);
+          if (seq !== stage2Seq) return null;
+
+          const mappedNli = mapNliClassProbabilities(res.nli, res.classNames);
+          stage2Snapshot = {
+            payloadText,
+            scored: res.scored || [],
+            mappedNli,
+            classNames: res.classNames || mappedNli.classNames,
+            ms: res.ms ?? 0,
+            multiLabel,
+          };
+          renderStage2View();
+          const top = stage2Snapshot.scored[0];
+          setStage2Status(
+            `Stage 2 complete in ${stage2Snapshot.ms} ms (redacted input only) — top class: ${top?.label ?? "n/a"} (${((top?.score ?? 0) * 100).toFixed(1)}%).`,
+          );
+          syncControls();
+          return stage2Snapshot;
+        } catch (err) {
+          if (seq !== stage2Seq || err?.isDisposed) return null;
+          setStage2Status(`Stage 2 Zero-Shot NLI error: ${err?.message ?? err}`, true);
+          return null;
+        } finally {
+          if (seq === stage2Seq) {
+            stage2Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFullPipeline() {
+        const s1 = await runStage1({ autoChain: false });
+        if (s1 && stage2Ready) {
+          await runStage2(s1);
+        }
+      }
+
+      mmInput.value = MULTI_MODEL_PRESETS[0].text;
+      mmLabels.value = COMPLIANCE_LABELS.join(", ");
+      renderPresets();
+      syncControls();
+
+      mmInput.addEventListener("input", () => syncControls());
+      mmLabels.addEventListener("input", () => syncControls());
+      runFullBtn.addEventListener("click", () => runFullPipeline());
+      runStage1Btn.addEventListener("click", () => runStage1({ autoChain: false }));
+      runStage2Btn.addEventListener("click", () => runStage2(stage1Snapshot));
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!isStage2Aligned()) return;
+        const nliMap = new Map(stage2Snapshot.mappedNli.rows.map((r) => [r.label, r]));
+        const rows = stage2Snapshot.scored.map((s, idx) => {
+          const nr = nliMap.get(s.label) || { entailment: 0, neutral: 0, contradiction: 0 };
+          return {
+            rank: idx + 1,
+            complianceLabel: s.label,
+            score: s.score.toFixed(6),
+            entailment: nr.entailment.toFixed(6),
+            neutral: nr.neutral.toFixed(6),
+            contradiction: nr.contradiction.toFixed(6),
+            stage1RedactedCount: stage1Snapshot.redacted.redactedCount,
+            redactedPayload: stage2Snapshot.payloadText,
+          };
+        });
+        const csv = formatExportCsv(rows, [
+          "rank",
+          "complianceLabel",
+          "score",
+          "entailment",
+          "neutral",
+          "contradiction",
+          "stage1RedactedCount",
+          "redactedPayload",
+        ]);
+        triggerBlobDownload("rampart-compliance-triage.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!isStage2Aligned()) return;
+        const json = formatExportJson({
+          stage1Model: "nationaldesignstudio/rampart",
+          stage1License: "CC-BY-4.0",
+          stage2Model: "Xenova/nli-deberta-v3-xsmall",
+          stage2License: "MIT",
+          rawPiiSentToStage2: false,
+          stage1Ms: stage1Snapshot.ms,
+          stage2Ms: stage2Snapshot.ms,
+          stage1RedactedCount: stage1Snapshot.redacted.redactedCount,
+          redactedPayload: stage2Snapshot.payloadText,
+          stage2ClassNames: stage2Snapshot.classNames,
+          stage2Scores: stage2Snapshot.scored,
+          stage2Nli: stage2Snapshot.mappedNli.rows,
+        });
+        triggerBlobDownload("rampart-compliance-triage.json", json, "application/json;charset=utf-8");
+      });
+
+      createModelLoader({
+        mount: document.getElementById("loader-rampart"),
+        model: {
+          modelId: "nationaldesignstudio/rampart",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await rampartEngine.load(onProgress);
+          return rampartEngine;
+        },
+        onReady: () => {
+          stage1Ready = true;
+          syncControls();
+          if (stage2Ready && !stage2Busy) runFullPipeline();
+          else runStage1({ autoChain: true });
+        },
+        dispose: async () => {
+          stage1Seq += 1;
+          stage1Ready = false;
+          stage1Busy = false;
+          rampartEngine.dispose("Rampart Stage 1 released from memory");
+        },
+        onDispose: () => {
+          stage1Seq += 1;
+          stage1Ready = false;
+          stage1Busy = false;
+          setStage1Status("", false);
+          syncControls();
+        },
+      });
+
+      createModelLoader({
+        mount: document.getElementById("loader-nli"),
+        model: {
+          modelId: "Xenova/nli-deberta-v3-xsmall",
+          runtime: "transformers.js",
+          dtype: STAGE2_DTYPE,
+          sizeMB: STAGE2_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await nliClient.load(onProgress);
+          return nliClient;
+        },
+        onReady: () => {
+          stage2Ready = true;
+          syncControls();
+          if (isStage1Aligned()) runStage2(stage1Snapshot);
+          else if (stage1Ready && !stage1Busy) runFullPipeline();
+        },
+        dispose: async () => {
+          stage2Seq += 1;
+          stage2Ready = false;
+          stage2Busy = false;
+          nliClient.dispose("Zero-Shot NLI Stage 2 released from memory");
+        },
+        onDispose: () => {
+          stage2Seq += 1;
+          stage2Ready = false;
+          stage2Busy = false;
+          setStage2Status("", false);
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        rampartEngine.dispose("Page unloading");
+        nliClient.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
