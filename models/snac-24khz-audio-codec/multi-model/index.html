@@ -1,0 +1,843 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>1 kbps Codec → ASR Intelligibility Benchmark — SNAC 24kHz Multi-model · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Multi-model speech intelligibility benchmark chaining SNAC 24kHz (~80.3 MB, ~1 kbps neural audio codec) into the shared Moonshine Base ASR worker (~68 MB, q8) to compare uncompressed vs 380x compressed transcripts and live Word Error Rate."
+    />
+    <link rel="canonical" href="https://webai.show/models/snac-24khz-audio-codec/multi-model/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🔁</text></svg>"
+    />
+    <style>
+      .sn-loaders {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+        gap: 0.9rem;
+      }
+      .sn-loader-card {
+        padding: 0.9rem;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .sn-loader-card h3 {
+        margin-top: 0;
+        font-size: 1rem;
+      }
+      .sn-tx-quote {
+        margin: 0.25rem 0 0;
+        padding: 0.6rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+        font-size: 0.95rem;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+      .sn-meta-line {
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">SNAC 24kHz Neural Audio Codec</a>
+      <span aria-hidden="true">·</span>
+      <span>Multi-model</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SNAC 24kHz use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="./" aria-current="page">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        use case · multi-model · SNAC 24kHz (~80.3 MB) → Moonshine Base ASR (~68 MB) · ~148.3 MB total
+      </p>
+      <h1>1 kbps Codec → ASR Intelligibility Benchmark</h1>
+      <p class="lede">
+        Does speech compressed ~380× down to <strong>~1 kbps</strong> stay intelligible to a real speech recognizer?
+        <strong>Stage 1 (SNAC 24kHz)</strong> encodes and reconstructs 24 kHz speech locally (optionally under
+        simulated packet loss or tier ablation); <strong>Stage 2 (Moonshine Base ASR)</strong> reuses the existing
+        <code>moonshine-asr/worker.js</code> with zero weight duplication to transcribe <em>both</em> the original
+        uncompressed audio and the SNAC-reconstructed audio side-by-side and compute live <strong>WER preservation</strong>.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="models-h">
+        <h2 id="models-h">1 · Two isolated speech workers (~148.3 MB combined)</h2>
+        <div class="sn-loaders">
+          <div class="sn-loader-card">
+            <h3>Stage 1 · SNAC 24kHz Codec (~80.3 MB)</h3>
+            <p class="muted">
+              <code>onnx-community/snac_24khz-ONNX</code> · WebGPU/WASM <code>fp32</code> · 24 kHz
+            </p>
+            <div id="codec-loader"></div>
+          </div>
+          <div class="sn-loader-card">
+            <h3>Stage 2 · Moonshine Base ASR (~68 MB)</h3>
+            <p class="muted">
+              <code>onnx-community/moonshine-base-ONNX</code> · WASM <code>q8</code> via shared
+              <code>../../moonshine-asr/worker.js</code> · 16 kHz
+            </p>
+            <div id="asr-loader"></div>
+          </div>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite">
+          Prepare both workers above (or load Stage 1 alone to inspect ~1 kbps codec reconstruction first).
+        </p>
+        <p class="status err" id="errStatus" role="alert" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h">2 · Configure speech clip &amp; codec stress condition</h2>
+
+        <div class="sn-chips" id="clipChips" role="group" aria-label="Speech benchmark clips"></div>
+
+        <div class="sn-upload-box">
+          <label for="fileInput" style="font-family:var(--font-mono);font-size:0.8rem;color:var(--muted)">
+            Or upload your own speech clip (auto-resampled to 24 kHz / 16 kHz):
+          </label>
+          <input id="fileInput" type="file" accept="audio/*" />
+        </div>
+
+        <p class="sn-attr" id="clipAttr"></p>
+
+        <div class="sn-bar">
+          <label for="condSelect">
+            Codec condition
+            <select id="condSelect">
+              <option value="full" selected>All 3 Tiers (~1.01 kbps · 0% loss)</option>
+              <option value="loss15">All 3 Tiers + 15% Packet Loss</option>
+              <option value="loss30">All 3 Tiers + 30% Packet Loss</option>
+              <option value="cm">Coarse + Mid Only (~0.43 kbps · Drop Fine)</option>
+            </select>
+          </label>
+          <button id="runAllBtn" type="button" disabled>Run 2-stage benchmark (SNAC → Moonshine)</button>
+          <button id="stage1Btn" type="button" class="secondary" disabled>Stage 1 only (SNAC compress)</button>
+          <button id="stage2Btn" type="button" class="secondary" disabled>Stage 2 only (Moonshine ASR)</button>
+          <button id="stressBtn" type="button" class="secondary" disabled>Compare 0% vs 20% loss</button>
+        </div>
+
+        <div class="sn-metrics" aria-label="2-stage intelligibility telemetry">
+          <div class="sn-metric"><span>Stage 1 · SNAC</span><strong id="mS1">waiting</strong></div>
+          <div class="sn-metric"><span>Stage 2 · Moonshine</span><strong id="mS2">waiting</strong></div>
+          <div class="sn-metric"><span>Codec Bitrate</span><strong id="mKbps">—</strong></div>
+          <div class="sn-metric"><span>Preservation vs Orig</span><strong id="mPres">—</strong></div>
+          <div class="sn-metric"><span>WER (Orig → SNAC)</span><strong id="mWer">—</strong></div>
+          <div class="sn-metric"><span>SNAC Env r / SNR</span><strong id="mSnr">—</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="res-h">
+        <h2 id="res-h">3 · Side-by-side Original vs ~1 kbps Transcript &amp; Word Diff</h2>
+
+        <div class="sn-ab-grid">
+          <article class="sn-card">
+            <h3>Uncompressed Original (384 kbps PCM)</h3>
+            <span class="sn-meta-line" id="origAsrMeta">Awaiting Moonshine ASR…</span>
+            <canvas id="origWave" class="sn-canvas wave" width="360" height="72" role="img" aria-label="Original speech waveform"></canvas>
+            <audio id="origAudio" controls aria-label="Original uncompressed speech"></audio>
+            <p class="sn-tx-quote" id="origTx">—</p>
+          </article>
+
+          <article class="sn-card">
+            <h3 id="snacCardTitle">SNAC Compressed (~1 kbps)</h3>
+            <span class="sn-meta-line" id="snacAsrMeta">Awaiting Stage 1 &amp; Stage 2…</span>
+            <canvas id="snacWave" class="sn-canvas wave" width="360" height="72" role="img" aria-label="SNAC reconstructed speech waveform"></canvas>
+            <audio id="snacAudio" controls aria-label="SNAC reconstructed speech"></audio>
+            <p class="sn-tx-quote" id="snacTx">—</p>
+          </article>
+        </div>
+
+        <h3>Word-by-word intelligibility diff (Original ASR transcript vs SNAC-compressed ASR transcript)</h3>
+        <div class="sn-word-diff" id="wordDiff" aria-live="polite">
+          <span class="muted">Run the 2-stage benchmark above to inspect word-level matches and drift.</span>
+        </div>
+
+        <div class="sn-bar">
+          <button id="dlMdBtn" type="button" class="secondary" disabled>Download benchmark report (.md)</button>
+          <button id="dlJsonBtn" type="button" class="secondary" disabled>Download benchmark data (.json)</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="log-h">
+        <h2 id="log-h">4 · Verification Log</h2>
+        <div class="sn-table-wrap">
+          <table class="sn-table">
+            <caption>Recorded SNAC 24kHz → Moonshine Base ASR intelligibility benchmark runs</caption>
+            <thead>
+              <tr>
+                <th scope="col">Clip</th>
+                <th scope="col">Condition</th>
+                <th scope="col">Bitrate</th>
+                <th scope="col">SNAC ms</th>
+                <th scope="col">ASR ms</th>
+                <th scope="col">Preservation %</th>
+                <th scope="col">WER (vs Orig)</th>
+                <th scope="col">SNAC Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="logBody">
+              <tr><td colspan="8" class="muted">No 2-stage benchmark runs recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      Stage 1: <a href="https://huggingface.co/hubertsiuzdak/snac_24khz" target="_blank" rel="noopener">hubertsiuzdak/snac_24khz</a> (MIT)
+      via <a href="https://huggingface.co/onnx-community/snac_24khz-ONNX" target="_blank" rel="noopener">onnx-community/snac_24khz-ONNX</a> ·
+      Stage 2: <a href="https://huggingface.co/onnx-community/moonshine-base-ONNX" target="_blank" rel="noopener">onnx-community/moonshine-base-ONNX</a> (MIT, reused via <code>../../moonshine-asr/worker.js</code>).
+      Clips: JFK Inaugural (Public Domain) &amp; LibriSpeech <code>61-70968-0000</code> (Paul-Gabriel Wiener; Panayotov et al., CC BY 4.0).
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import {
+        ASR_SAMPLE_RATE,
+        computeBitrateStats,
+        computeSnrAndResidual,
+        computeWer,
+        mutateCodes,
+        REFERENCE_CLIPS,
+        resampleLinear,
+        SAMPLE_RATE,
+      } from "../snac-core.mjs";
+      import {
+        decodeTo24kMono,
+        drawWaveform,
+        fetchClip24kMono,
+        MoonshineStageClient,
+        pcmToWavUrl,
+        revokePendingDownloads,
+        SNAC_CSS,
+        SnacEngine,
+        triggerBlobDownload,
+        wavObjectUrl,
+      } from "../snac.js";
+
+      const styleEl = document.createElement("style");
+      styleEl.textContent = SNAC_CSS;
+      document.head.append(styleEl);
+
+      const $ = (id) => document.getElementById(id);
+
+      const SPEECH_CLIPS = REFERENCE_CLIPS.filter((c) => c.kind === "file");
+      const CONDITIONS = {
+        full: { label: "All 3 Tiers (0% loss)", tiers: [true, true, true], lossPct: 0 },
+        loss15: { label: "All 3 + 15% Loss", tiers: [true, true, true], lossPct: 15 },
+        loss20: { label: "All 3 + 20% Loss", tiers: [true, true, true], lossPct: 20 },
+        loss30: { label: "All 3 + 30% Loss", tiers: [true, true, true], lossPct: 30 },
+        cm: { label: "Coarse + Mid Only", tiers: [true, true, false], lossPct: 0 },
+      };
+
+      const codecEngine = new SnacEngine();
+      const asrEngine = new MoonshineStageClient();
+
+      // Independent per-stage readiness & busy isolation (Wave 4/5 standard).
+      let codecReady = false;
+      let asrReady = false;
+      let codecBusy = false;
+      let asrBusy = false;
+      let activeStage = null; // null | "codec" | "asr"
+      let runSeq = 0;
+      let activeRunSeq = 0;
+      let queuedFullRun = false;
+
+      let activeClipId = SPEECH_CLIPS[0].id;
+      let currentAudio = null; // { id, label, attribution, referenceText, pcm, durationSec }
+      let lastStage1 = null; // { clipLabel, referenceText, condKey, condLabel, origPcm, reconPcm, durationSec, effKbps, snrDb, siSdrDb, codecMs, ratio }
+      let lastReport = null;
+      let hasLogRows = false;
+      let origUrl = null;
+      let snacUrl = null;
+
+      const stageErrors = { codec: "", asr: "", run: "" };
+
+      function setStageError(key, msg) {
+        stageErrors[key] = msg || "";
+        const combined = Object.values(stageErrors).filter(Boolean).join(" · ");
+        $("errStatus").textContent = combined;
+        $("errStatus").hidden = !combined;
+      }
+
+      function setStatus(msg) {
+        $("status").textContent = msg;
+      }
+
+      function syncButtons() {
+        const anyBusy = codecBusy || asrBusy;
+        const hasAudio = Boolean(currentAudio);
+        $("runAllBtn").disabled = !(codecReady && asrReady) || anyBusy || !hasAudio;
+        $("stage1Btn").disabled = !codecReady || anyBusy || !hasAudio;
+        $("stage2Btn").disabled = !asrReady || anyBusy || !lastStage1;
+        $("stressBtn").disabled = !(codecReady && asrReady) || anyBusy || !hasAudio;
+        $("dlMdBtn").disabled = !lastReport;
+        $("dlJsonBtn").disabled = !lastReport;
+      }
+
+      function renderClipChips() {
+        const frag = document.createDocumentFragment();
+        for (const clip of SPEECH_CLIPS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sn-chip";
+          btn.dataset.clipId = clip.id;
+          btn.setAttribute("aria-pressed", String(clip.id === activeClipId));
+          btn.textContent = clip.name;
+          btn.addEventListener("click", () => void selectClip(clip.id));
+          frag.append(btn);
+        }
+        $("clipChips").replaceChildren(frag);
+      }
+
+      function updateChipPressed() {
+        for (const b of $("clipChips").querySelectorAll(".sn-chip")) {
+          b.setAttribute("aria-pressed", String(b.dataset.clipId === activeClipId));
+        }
+      }
+
+      function renderWordDiff(ops) {
+        const host = $("wordDiff");
+        if (!ops || !ops.length) {
+          const span = document.createElement("span");
+          span.className = "muted";
+          span.textContent = "No words to compare.";
+          host.replaceChildren(span);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const op of ops) {
+          const chip = document.createElement("span");
+          chip.className = `sn-word ${op.type}`;
+          if (op.type === "eq") {
+            chip.textContent = op.hyp;
+          } else if (op.type === "sub") {
+            chip.title = "Word substitution";
+            chip.textContent = `${op.ref} → ${op.hyp}`;
+          } else if (op.type === "del") {
+            chip.title = "Missing word";
+            chip.textContent = `−${op.ref}`;
+          } else {
+            chip.title = "Inserted word";
+            chip.textContent = `+${op.hyp}`;
+          }
+          frag.append(chip);
+        }
+        host.replaceChildren(frag);
+      }
+
+      function appendLogRow(rep) {
+        if (!hasLogRows) {
+          $("logBody").replaceChildren();
+          hasLogRows = true;
+        }
+        const tr = document.createElement("tr");
+        const cells = [
+          rep.clipLabel,
+          rep.condLabel,
+          `${rep.effKbps.toFixed(2)} kbps`,
+          `${rep.codecMs} ms`,
+          `${rep.asrMs} ms`,
+          `${rep.preservation.matchPct.toFixed(1)}%`,
+          `${(rep.preservation.wer * 100).toFixed(1)}%`,
+          rep.snacText || "(empty)",
+        ];
+        cells.forEach((val, idx) => {
+          const td = document.createElement("td");
+          if (idx >= 2 && idx <= 6) td.className = "mono";
+          td.textContent = val;
+          tr.append(td);
+        });
+        $("logBody").prepend(tr);
+      }
+
+      function formatReportMarkdown(rep) {
+        return [
+          "# SNAC 24kHz → Moonshine Base ASR Intelligibility Benchmark",
+          "",
+          `- **Clip:** ${rep.clipLabel} (${rep.durationSec.toFixed(2)} s)`,
+          `- **Codec condition:** ${rep.condLabel} (${rep.effKbps.toFixed(2)} kbps · ${rep.ratio.toFixed(0)}× vs 384 kbps PCM)`,
+          `- **Stage 1 (SNAC 24kHz):** ${rep.codecMs} ms · SNR ${rep.snrDb.toFixed(2)} dB · SI-SDR ${rep.siSdrDb.toFixed(2)} dB`,
+          `- **Stage 2 (Moonshine Base ASR):** ${rep.asrMs} ms total (orig ${rep.origAsrMs} ms + compressed ${rep.snacAsrMs} ms)`,
+          `- **Intelligibility preservation (SNAC vs Original transcript):** ${rep.preservation.matchPct.toFixed(1)}% match · WER ${(rep.preservation.wer * 100).toFixed(1)}%`,
+          ...(rep.refWerOrig != null
+            ? [
+                `- **WER vs ground-truth reference:** Original ${(rep.refWerOrig * 100).toFixed(1)}% → SNAC ${(rep.refWerSnac * 100).toFixed(1)}%`,
+              ]
+            : []),
+          "",
+          "## Uncompressed Original Transcript",
+          `> ${rep.origText || "(empty)"}`,
+          "",
+          "## SNAC Compressed Transcript",
+          `> ${rep.snacText || "(empty)"}`,
+          "",
+        ].join("\n");
+      }
+
+      async function selectClip(clipId) {
+        activeClipId = clipId;
+        updateChipPressed();
+        runSeq += 1;
+        lastStage1 = null;
+        setStageError("run", "");
+        setStatus("Preparing 24 kHz speech clip…");
+        try {
+          const clip = await fetchClip24kMono(clipId, { maxSeconds: 12 });
+          if (activeClipId !== clipId) return;
+          currentAudio = {
+            id: clip.id,
+            label: clip.shortLabel,
+            attribution: clip.attribution,
+            referenceText: clip.referenceText || "",
+            pcm: clip.pcm,
+            durationSec: clip.durationSec,
+          };
+          $("clipAttr").textContent = clip.attribution;
+          if (origUrl) URL.revokeObjectURL(origUrl);
+          origUrl = pcmToWavUrl(clip.pcm, SAMPLE_RATE);
+          $("origAudio").src = origUrl;
+          drawWaveform($("origWave"), clip.pcm, { colorVar: "--muted" });
+          $("origAsrMeta").textContent = `${clip.shortLabel} · ${clip.durationSec.toFixed(2)} s @ 24 kHz`;
+          syncButtons();
+          setStatus(
+            codecReady && asrReady
+              ? `Loaded ${clip.shortLabel} (${clip.durationSec.toFixed(2)} s). Click Run 2-stage benchmark.`
+              : `Loaded ${clip.shortLabel} (${clip.durationSec.toFixed(2)} s). Prepare both workers above to benchmark.`,
+          );
+        } catch (err) {
+          setStageError("run", `Could not load speech clip: ${err?.message || err}`);
+        }
+      }
+
+      async function executeStage1(seq, snapAudio, condKey) {
+        const cond = CONDITIONS[condKey] || CONDITIONS.full;
+        $("mS1").textContent = "encoding…";
+        const enc = await codecEngine.encode(snapAudio.pcm);
+        if (seq !== runSeq) return null;
+
+        const mutated = mutateCodes(enc.codes, {
+          activeTiers: cond.tiers,
+          packetLossPct: cond.lossPct,
+          concealMode: "repeat",
+          seed: 42,
+        });
+        $("mS1").textContent = "decoding…";
+        const dec = await codecEngine.decode(mutated.codes, { targetSamples: enc.inputSamples });
+        if (seq !== runSeq) return null;
+
+        const bitrate = computeBitrateStats(enc.codes, enc.durationSec, cond.tiers);
+        const effKbps = Math.round(bitrate.realizedKbps * (1 - mutated.actualLossPct / 100) * 100) / 100;
+        const quality = computeSnrAndResidual(snapAudio.pcm, dec.pcm, SAMPLE_RATE);
+        const codecMs = enc.encodeMs + dec.decodeMs;
+
+        if (snacUrl) URL.revokeObjectURL(snacUrl);
+        snacUrl = wavObjectUrl(dec.wav);
+        $("snacAudio").src = snacUrl;
+        drawWaveform($("snacWave"), dec.pcm, { colorVar: "--accent" });
+        $("snacCardTitle").textContent = `SNAC Compressed (${cond.label} · ${effKbps.toFixed(2)} kbps)`;
+        $("snacAsrMeta").textContent =
+          `${effKbps.toFixed(2)} kbps (${bitrate.compressionRatio.toFixed(0)}×) · SNR ${quality.snrDb.toFixed(1)} dB · ${codecMs} ms`;
+        $("mS1").textContent = `${codecMs} ms`;
+        $("mKbps").textContent = `${effKbps.toFixed(2)} kbps (${bitrate.compressionRatio.toFixed(0)}×)`;
+        $("mSnr").textContent = `r=${quality.envelopeCorr.toFixed(3)} · ${quality.snrDb.toFixed(1)} dB`;
+
+        lastStage1 = {
+          clipLabel: snapAudio.label,
+          referenceText: snapAudio.referenceText,
+          condKey,
+          condLabel: cond.label,
+          origPcm: snapAudio.pcm,
+          reconPcm: dec.pcm,
+          durationSec: enc.durationSec,
+          effKbps,
+          ratio: bitrate.compressionRatio,
+          snrDb: quality.snrDb,
+          siSdrDb: quality.siSdrDb,
+          codecMs,
+        };
+        return lastStage1;
+      }
+
+      async function executeStage2(seq, s1) {
+        const orig16k = resampleLinear(s1.origPcm, SAMPLE_RATE, ASR_SAMPLE_RATE);
+        const snac16k = resampleLinear(s1.reconPcm, SAMPLE_RATE, ASR_SAMPLE_RATE);
+
+        $("mS2").textContent = "ASR 1/2 (orig)…";
+        setStatus("Stage 2/2 · Moonshine Base ASR transcribing uncompressed original (16 kHz)…");
+        const origRes = await asrEngine.transcribe(orig16k, s1.durationSec);
+        if (seq !== runSeq) return null;
+
+        $("mS2").textContent = "ASR 2/2 (SNAC)…";
+        setStatus(`Stage 2/2 · Moonshine Base ASR transcribing SNAC ${s1.effKbps.toFixed(2)} kbps audio…`);
+        const snacRes = await asrEngine.transcribe(snac16k, s1.durationSec);
+        if (seq !== runSeq) return null;
+
+        const preservation = computeWer(origRes.text, snacRes.text);
+        const refOrig = s1.referenceText ? computeWer(s1.referenceText, origRes.text) : null;
+        const refSnac = s1.referenceText ? computeWer(s1.referenceText, snacRes.text) : null;
+        const asrMs = (origRes.ms || 0) + (snacRes.ms || 0);
+
+        $("origTx").textContent = origRes.text || "(empty transcript)";
+        $("snacTx").textContent = snacRes.text || "(empty transcript)";
+        $("origAsrMeta").textContent =
+          `Moonshine ASR ${origRes.ms} ms${refOrig ? ` · WER vs ref ${(refOrig.wer * 100).toFixed(1)}%` : ""}`;
+        $("snacAsrMeta").textContent =
+          `${s1.effKbps.toFixed(2)} kbps · ASR ${snacRes.ms} ms${refSnac ? ` · WER vs ref ${(refSnac.wer * 100).toFixed(1)}%` : ""}`;
+
+        renderWordDiff(preservation.ops);
+
+        $("mS2").textContent = `${asrMs} ms`;
+        $("mPres").textContent = `${preservation.matchPct.toFixed(1)}% match`;
+        $("mWer").textContent = `${(preservation.wer * 100).toFixed(1)}% WER`;
+
+        const report = {
+          clipLabel: s1.clipLabel,
+          condKey: s1.condKey,
+          condLabel: s1.condLabel,
+          durationSec: s1.durationSec,
+          effKbps: s1.effKbps,
+          ratio: s1.ratio,
+          snrDb: s1.snrDb,
+          siSdrDb: s1.siSdrDb,
+          codecMs: s1.codecMs,
+          origAsrMs: origRes.ms || 0,
+          snacAsrMs: snacRes.ms || 0,
+          asrMs,
+          origText: origRes.text,
+          snacText: snacRes.text,
+          preservation,
+          refWerOrig: refOrig ? refOrig.wer : null,
+          refWerSnac: refSnac ? refSnac.wer : null,
+        };
+        lastReport = report;
+        appendLogRow(report);
+        return report;
+      }
+
+      async function runFullBenchmark(condOverride = null) {
+        if (!codecReady || !asrReady || !currentAudio) return;
+        if (codecBusy || asrBusy) {
+          queuedFullRun = true;
+          return;
+        }
+        const snapAudio = { ...currentAudio, pcm: currentAudio.pcm.slice() };
+        const condKey = condOverride || $("condSelect").value;
+        const seq = ++runSeq;
+        activeRunSeq = seq;
+        codecBusy = true;
+        activeStage = "codec";
+        setStageError("run", "");
+        syncButtons();
+
+        try {
+          setStatus(`Stage 1/2 · SNAC 24kHz compressing "${snapAudio.label}" (${CONDITIONS[condKey].label})…`);
+          const s1 = await executeStage1(seq, snapAudio, condKey);
+          if (seq !== runSeq || !s1) return;
+          codecBusy = false;
+
+          if (!asrReady) {
+            activeStage = null;
+            setStatus("Stage 1 complete, but Stage 2 (Moonshine ASR) was released before transcription.");
+            syncButtons();
+            return;
+          }
+
+          asrBusy = true;
+          activeStage = "asr";
+          syncButtons();
+          const rep = await executeStage2(seq, s1);
+          if (seq !== runSeq || !rep) return;
+
+          setStatus(
+            `Verified · ${rep.clipLabel} at ${rep.effKbps.toFixed(2)} kbps (${rep.condLabel}): ` +
+              `${rep.preservation.matchPct.toFixed(1)}% word preservation vs uncompressed ASR ` +
+              `(WER ${(rep.preservation.wer * 100).toFixed(1)}%) · SNAC ${rep.codecMs} ms + Moonshine ${rep.asrMs} ms.`,
+          );
+        } catch (err) {
+          if (seq !== runSeq) return;
+          setStageError("run", `2-stage benchmark error: ${err?.message || err}`);
+          setStatus("Benchmark stopped with an error — see details above.");
+        } finally {
+          if (activeRunSeq === seq) {
+            codecBusy = false;
+            asrBusy = false;
+            activeStage = null;
+            syncButtons();
+            if (queuedFullRun && codecReady && asrReady && currentAudio) {
+              queuedFullRun = false;
+              void runFullBenchmark();
+            }
+          }
+        }
+      }
+
+      async function runStage1Only() {
+        if (!codecReady || codecBusy || asrBusy || !currentAudio) return;
+        const snapAudio = { ...currentAudio, pcm: currentAudio.pcm.slice() };
+        const condKey = $("condSelect").value;
+        const seq = ++runSeq;
+        activeRunSeq = seq;
+        codecBusy = true;
+        activeStage = "codec";
+        setStageError("run", "");
+        syncButtons();
+        try {
+          setStatus(`Running Stage 1 (SNAC 24kHz) on "${snapAudio.label}"…`);
+          const s1 = await executeStage1(seq, snapAudio, condKey);
+          if (seq !== runSeq || !s1) return;
+          setStatus(
+            `Stage 1 finished in ${s1.codecMs} ms (${s1.effKbps.toFixed(2)} kbps, SNR ${s1.snrDb.toFixed(1)} dB). Run Stage 2 to measure ASR WER.`,
+          );
+        } catch (err) {
+          if (seq !== runSeq) return;
+          setStageError("run", `Stage 1 (SNAC) error: ${err?.message || err}`);
+        } finally {
+          if (activeRunSeq === seq) {
+            codecBusy = false;
+            if (activeStage === "codec") activeStage = null;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runStage2Only() {
+        if (!asrReady || codecBusy || asrBusy || !lastStage1) return;
+        const snapS1 = lastStage1;
+        const seq = ++runSeq;
+        activeRunSeq = seq;
+        asrBusy = true;
+        activeStage = "asr";
+        setStageError("run", "");
+        syncButtons();
+        try {
+          const rep = await executeStage2(seq, snapS1);
+          if (seq !== runSeq || !rep) return;
+          setStatus(
+            `Stage 2 complete in ${rep.asrMs} ms: ${rep.preservation.matchPct.toFixed(1)}% intelligibility preservation (WER ${(rep.preservation.wer * 100).toFixed(1)}%).`,
+          );
+        } catch (err) {
+          if (seq !== runSeq) return;
+          setStageError("run", `Stage 2 (Moonshine ASR) error: ${err?.message || err}`);
+        } finally {
+          if (activeRunSeq === seq) {
+            asrBusy = false;
+            if (activeStage === "asr") activeStage = null;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runStressPair() {
+        if (!codecReady || !asrReady || codecBusy || asrBusy || !currentAudio) return;
+        const snapAudio = { ...currentAudio, pcm: currentAudio.pcm.slice() };
+        const seq = ++runSeq;
+        activeRunSeq = seq;
+        setStageError("run", "");
+
+        try {
+          for (const condKey of ["full", "loss20"]) {
+            if (seq !== runSeq || !codecReady || !asrReady) break;
+            codecBusy = true;
+            activeStage = "codec";
+            syncButtons();
+            setStatus(`Stress comparison: Stage 1 SNAC (${CONDITIONS[condKey].label})…`);
+            const s1 = await executeStage1(seq, snapAudio, condKey);
+            if (seq !== runSeq || !s1) break;
+            codecBusy = false;
+
+            if (!asrReady) break;
+            asrBusy = true;
+            activeStage = "asr";
+            syncButtons();
+            const rep = await executeStage2(seq, s1);
+            asrBusy = false;
+            if (seq !== runSeq || !rep) break;
+          }
+          if (seq === runSeq && lastReport) {
+            setStatus("Completed 0% vs 20% packet-loss SNAC → Moonshine ASR intelligibility comparison.");
+          }
+        } catch (err) {
+          if (seq !== runSeq) return;
+          setStageError("run", `Stress comparison error: ${err?.message || err}`);
+        } finally {
+          if (activeRunSeq === seq) {
+            codecBusy = false;
+            asrBusy = false;
+            activeStage = null;
+            syncButtons();
+          }
+        }
+      }
+
+      $("runAllBtn").addEventListener("click", () => void runFullBenchmark());
+      $("stage1Btn").addEventListener("click", () => void runStage1Only());
+      $("stage2Btn").addEventListener("click", () => void runStage2Only());
+      $("stressBtn").addEventListener("click", () => void runStressPair());
+
+      $("fileInput").addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        activeClipId = "__upload__";
+        updateChipPressed();
+        runSeq += 1;
+        lastStage1 = null;
+        try {
+          const dec = await decodeTo24kMono(await file.arrayBuffer(), { maxSeconds: 12 });
+          currentAudio = {
+            id: `upload:${Date.now()}`,
+            label: file.name,
+            attribution: `Visitor-supplied speech (${dec.sourceSampleRate} Hz → 24 kHz & 16 kHz locally; never uploaded).`,
+            referenceText: "",
+            pcm: dec.pcm,
+            durationSec: dec.durationSec,
+          };
+          $("clipAttr").textContent = currentAudio.attribution;
+          if (origUrl) URL.revokeObjectURL(origUrl);
+          origUrl = pcmToWavUrl(dec.pcm, SAMPLE_RATE);
+          $("origAudio").src = origUrl;
+          drawWaveform($("origWave"), dec.pcm, { colorVar: "--muted" });
+          $("origAsrMeta").textContent = `${file.name} · ${dec.durationSec.toFixed(2)} s`;
+          syncButtons();
+          setStatus(`Loaded "${file.name}". Click Run 2-stage benchmark.`);
+        } catch (err) {
+          setStageError("run", `Could not decode audio: ${err?.message || err}`);
+        } finally {
+          e.target.value = "";
+        }
+      });
+
+      $("dlMdBtn").addEventListener("click", () => {
+        if (!lastReport) return;
+        triggerBlobDownload(
+          new Blob([formatReportMarkdown(lastReport)], { type: "text/markdown;charset=utf-8" }),
+          "snac-moonshine-intelligibility.md",
+        );
+      });
+      $("dlJsonBtn").addEventListener("click", () => {
+        if (!lastReport) return;
+        triggerBlobDownload(
+          new Blob([JSON.stringify(lastReport, null, 2)], { type: "application/json;charset=utf-8" }),
+          "snac-moonshine-intelligibility.json",
+        );
+      });
+
+      renderClipChips();
+      drawWaveform($("origWave"), null, { colorVar: "--muted" });
+      drawWaveform($("snacWave"), null, { colorVar: "--accent" });
+      void selectClip(activeClipId);
+
+      function updateReadyBanner() {
+        syncButtons();
+        if (codecReady && asrReady) {
+          setStatus("Both speech workers ready — click Run 2-stage benchmark (SNAC → Moonshine).");
+        }
+      }
+
+      createModelLoader({
+        mount: $("codec-loader"),
+        model: {
+          modelId: "onnx-community/snac_24khz-ONNX",
+          runtime: "transformers.js",
+          dtype: "fp32",
+          sizeMB: 80.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => codecEngine.load(onProgress).then(() => codecEngine),
+        onReady: () => {
+          codecReady = true;
+          setStageError("codec", "");
+          $("mS1").textContent = `ready (${codecEngine.device.toUpperCase()} ${codecEngine.dtype})`;
+          updateReadyBanner();
+        },
+        dispose: async (inst, reason) => inst.dispose(reason || "Stage 1 (SNAC) released"),
+        onDispose: () => {
+          codecReady = false;
+          queuedFullRun = false;
+          if (codecBusy) {
+            codecBusy = false;
+            if (activeStage === "codec") {
+              activeStage = null;
+              activeRunSeq = 0;
+              runSeq += 1;
+            }
+          }
+          $("mS1").textContent = "released";
+          syncButtons();
+          if (!asrBusy) {
+            setStatus("Stage 1 (SNAC 24kHz) released from memory. Reload above to compress speech.");
+          }
+        },
+        onError: (err) => setStageError("codec", `Stage 1 (SNAC) load error: ${err?.message || err}`),
+      });
+
+      createModelLoader({
+        mount: $("asr-loader"),
+        model: {
+          modelId: "onnx-community/moonshine-base-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 68,
+          requiresWebGPU: false,
+        },
+        // Explicit "wasm" avoids corrupted q8 WebGPU logits on Apple Silicon Chrome while keeping
+        // zero edits to the shared models/moonshine-asr/worker.js.
+        load: (onProgress) => asrEngine.load(onProgress, "wasm").then(() => asrEngine),
+        onReady: () => {
+          asrReady = true;
+          setStageError("asr", "");
+          $("mS2").textContent = `ready (${asrEngine.device.toUpperCase()})`;
+          updateReadyBanner();
+        },
+        dispose: async (inst, reason) => inst.dispose(reason || "Stage 2 (Moonshine ASR) released"),
+        onDispose: () => {
+          asrReady = false;
+          queuedFullRun = false;
+          if (asrBusy) {
+            asrBusy = false;
+            if (activeStage === "asr") {
+              activeStage = null;
+              activeRunSeq = 0;
+              runSeq += 1;
+            }
+          }
+          $("mS2").textContent = "released";
+          syncButtons();
+          if (!codecBusy) {
+            setStatus("Stage 2 (Moonshine ASR) released from memory. Reload above to transcribe.");
+          }
+        },
+        onError: (err) => setStageError("asr", `Stage 2 (Moonshine ASR) load error: ${err?.message || err}`),
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        if (origUrl) URL.revokeObjectURL(origUrl);
+        if (snacUrl) URL.revokeObjectURL(snacUrl);
+        revokePendingDownloads();
+        codecEngine.dispose("Page hidden");
+        asrEngine.dispose("Page hidden");
+      });
+    </script>
+  </body>
+</html>

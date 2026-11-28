@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3-Tier Multi-Scale Token Inspector — SNAC 24kHz Basics · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Basics rung for SNAC 24kHz: visualize all 3 hierarchical codebook tracks (12 Hz Coarse, 24 Hz Mid, 48 Hz Fine) on Canvas 2D, inspect codebook utilization & Shannon entropy, export/import raw integer .json token packets, and read the real encoder/decoder code."
+    />
+    <link rel="canonical" href="https://webai.show/models/snac-24khz-audio-codec/basics/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🔬</text></svg>"
+    />
+    <style>
+      .sn-tree-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+        gap: 0.65rem;
+        margin-top: 0.7rem;
+      }
+      .sn-frame-card {
+        padding: 0.65rem 0.75rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        font-family: var(--font-mono);
+        font-size: 0.78rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+      }
+      .sn-frame-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.4rem;
+        color: var(--muted);
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 0.25rem;
+      }
+      .sn-tier-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.3rem;
+      }
+      .sn-tier-pill {
+        padding: 0.1rem 0.42rem;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+        font-weight: 600;
+      }
+      .sn-tier-pill.t0 {
+        border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+        color: var(--accent);
+      }
+      .sn-tier-pill.t1 {
+        border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+        color: var(--good);
+      }
+      .sn-tier-pill.t2 {
+        border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+        color: var(--warn);
+      }
+      .sn-json-area {
+        inline-size: 100%;
+        min-block-size: 10.5rem;
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        line-height: 1.45;
+        resize: vertical;
+      }
+      .sn-import-note {
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        color: var(--muted);
+        margin: 0.35rem 0;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">SNAC 24kHz Neural Audio Codec</a>
+      <span aria-hidden="true">·</span>
+      <span>Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SNAC 24kHz use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · multi-scale codebook anatomy · WebGPU fp32 / WASM fp32 · ~80.3 MB</p>
+      <h1>3-Tier Multi-Scale Token Inspector</h1>
+      <p class="lede">
+        Every <code>2,048</code> audio samples (~85.3 ms at 24 kHz), SNAC emits exactly <strong>7 integers</strong>
+        in <code>[0, 4095]</code>: <strong>1 Coarse</strong> token (12 Hz), <strong>2 Mid</strong> tokens
+        (24 Hz), and <strong>4 Fine</strong> tokens (48 Hz). Inspect all 3 tracks on Canvas 2D, check codebook
+        utilization and Shannon entropy, and prove the codec works by exporting or editing raw integer
+        <code>.json</code> token packets and decoding them back into audio.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h">1 · Model</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="enc-h">
+        <h2 id="enc-h">2 · Encode audio &amp; inspect the 1 : 2 : 4 token hierarchy</h2>
+        <div class="sn-chips" id="clipChips" role="group" aria-label="Clips to inspect"></div>
+        <div class="sn-upload-box">
+          <label for="audioUpload" style="font-family:var(--font-mono);font-size:0.8rem;color:var(--muted)">
+            Upload audio (24 kHz mono, max 12 s):
+          </label>
+          <input id="audioUpload" type="file" accept="audio/*" />
+          <button id="encodeBtn" type="button" disabled>Encode &amp; inspect tokens</button>
+        </div>
+        <p class="sn-attr" id="clipAttr"></p>
+        <p class="status" id="status" role="status" aria-live="polite">
+          Prepare SNAC 24kHz above to inspect its multi-scale codebook tokens.
+        </p>
+
+        <div class="sn-metrics" aria-label="Codebook summary metrics">
+          <div class="sn-metric"><span>Clip duration</span><strong id="mDur">—</strong></div>
+          <div class="sn-metric"><span>Total tokens</span><strong id="mTotalTok">—</strong></div>
+          <div class="sn-metric"><span>Packed payload</span><strong id="mBytes">—</strong></div>
+          <div class="sn-metric"><span>Realized bitrate</span><strong id="mKbps">—</strong></div>
+          <div class="sn-metric"><span>Encode latency</span><strong id="mEncMs">—</strong></div>
+        </div>
+
+        <canvas
+          id="tokenCanvas"
+          class="sn-canvas tokens"
+          width="760"
+          height="210"
+          role="img"
+          aria-label="Multi-scale SNAC token piano-roll across Tier 0 Coarse 12 Hz, Tier 1 Mid 24 Hz, and Tier 2 Fine 48 Hz"
+        ></canvas>
+
+        <div class="sn-table-wrap">
+          <table class="sn-table">
+            <caption>Per-tier codebook utilization, Shannon entropy (max 12.00 bits), and realized bitrate</caption>
+            <thead>
+              <tr>
+                <th scope="col">Tier</th>
+                <th scope="col">Hop (samples)</th>
+                <th scope="col">Rate (Hz)</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">Unique / 4096</th>
+                <th scope="col">Utilization</th>
+                <th scope="col">Entropy (bits)</th>
+                <th scope="col">Bitrate (bps)</th>
+              </tr>
+            </thead>
+            <tbody id="tierBody">
+              <tr><td colspan="8" class="muted">Encode a clip above to inspect per-tier codebook statistics.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Parent → Child Frame Alignment (first 6 coarse frames · 85.3 ms each)</h3>
+        <div class="sn-tree-list" id="frameTree">
+          <p class="muted">Individual 1 : 2 : 4 frame trees appear after encoding.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="pkt-h">
+        <h2 id="pkt-h">3 · Portable Integer Token Packet (.json) — Export, Edit &amp; Decode</h2>
+        <p class="muted">
+          Everything SNAC needs to reconstruct the audio is the JSON packet of integers below. Export it, tweak
+          values in <code>[0, 4095]</code>, or load a saved <code>.json</code> packet and decode it live through
+          SNAC's neural decoder.
+        </p>
+
+        <div class="sn-bar">
+          <button id="dlJsonBtn" type="button" class="secondary" disabled>Download packet (.json)</button>
+          <label for="jsonUpload">
+            Import packet (.json)
+            <input id="jsonUpload" type="file" accept="application/json,.json" />
+          </label>
+          <button id="decodeJsonBtn" type="button" disabled>Decode JSON packet → 24 kHz audio</button>
+        </div>
+
+        <label for="packetJson" class="muted" style="display:block;margin-bottom:0.3rem;font-size:0.84rem">
+          Raw SNAC 3-tier integer packet (<code>snac-24khz-tokens-v1</code>)
+        </label>
+        <textarea id="packetJson" class="sn-json-area" spellcheck="false" aria-label="SNAC integer token packet JSON"></textarea>
+        <p class="status" id="decodeStatus" role="status" aria-live="polite">
+          Encode a clip first, then decode the JSON packet directly.
+        </p>
+
+        <div class="sn-card" style="margin-top:0.65rem">
+          <h3>Decoded Audio from JSON Token Packet</h3>
+          <span class="sn-import-note" id="decodedMeta">No packet decoded yet.</span>
+          <canvas
+            id="decodedWave"
+            class="sn-canvas wave"
+            width="720"
+            height="72"
+            role="img"
+            aria-label="Waveform reconstructed purely from the JSON integer token packet"
+          ></canvas>
+          <audio id="decodedAudio" controls aria-label="Audio decoded from JSON token packet"></audio>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">4 · Show the code</h2>
+        <details
+          class="show-code"
+          data-src="/web-ai-showcase/models/snac-24khz-audio-codec/snac-core.mjs"
+          data-lines="184-246"
+          data-label="snac-core.mjs · computeBitrateStats (12-bit multi-scale accounting)"
+        >
+          <summary>Show multi-scale bitrate &amp; entropy accounting (snac-core.mjs)</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="/web-ai-showcase/models/snac-24khz-audio-codec/worker.js"
+          data-lines="159-221"
+          data-label="worker.js · encodeAudio &amp; decodeCodes (SnacModel 3-tier int64 tensors)"
+        >
+          <summary>Show SNAC Web Worker encodeAudio &amp; decodeCodes (worker.js)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      Model: <a href="https://huggingface.co/hubertsiuzdak/snac_24khz" target="_blank" rel="noopener">hubertsiuzdak/snac_24khz</a> (MIT)
+      via <a href="https://huggingface.co/onnx-community/snac_24khz-ONNX" target="_blank" rel="noopener">onnx-community/snac_24khz-ONNX</a>.
+      LibriSpeech <code>61-70968-0000</code> (Panayotov et al., CC BY 4.0) &amp; JFK Inaugural (Public Domain).
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import { hydrateShowCode } from "/web-ai-showcase/lib/show-code.js";
+      import {
+        computeBitrateStats,
+        parseTokensJson,
+        REFERENCE_CLIPS,
+        serializeTokensJson,
+      } from "../snac-core.mjs";
+      import {
+        decodeTo24kMono,
+        drawTokenMap,
+        drawWaveform,
+        fetchClip24kMono,
+        revokePendingDownloads,
+        SNAC_CSS,
+        SnacEngine,
+        triggerBlobDownload,
+        wavObjectUrl,
+      } from "../snac.js";
+
+      const styleEl = document.createElement("style");
+      styleEl.textContent = SNAC_CSS;
+      document.head.append(styleEl);
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new SnacEngine();
+
+      let ready = false;
+      let busy = false;
+      let queued = false;
+      let runSeq = 0;
+      let activeRunSeq = 0;
+      let activeClipId = REFERENCE_CLIPS[1].id; // LibriSpeech clean speech makes rich token trees!
+      let currentAudio = null;
+      let lastEncode = null;
+      let decodedUrl = null;
+
+      function setStatus(msg, isErr = false) {
+        const el = $("status");
+        el.textContent = msg;
+        el.className = isErr ? "status err" : "status";
+      }
+
+      function setDecodeStatus(msg, isErr = false) {
+        const el = $("decodeStatus");
+        el.textContent = msg;
+        el.className = isErr ? "status err" : "status";
+      }
+
+      function syncControls() {
+        $("encodeBtn").disabled = !ready || busy || !currentAudio;
+        $("dlJsonBtn").disabled = !lastEncode;
+        $("decodeJsonBtn").disabled = !ready || busy || !$("packetJson").value.trim();
+      }
+
+      function renderChips() {
+        const frag = document.createDocumentFragment();
+        for (const clip of REFERENCE_CLIPS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sn-chip";
+          btn.dataset.clipId = clip.id;
+          btn.setAttribute("aria-pressed", String(clip.id === activeClipId));
+          btn.textContent = clip.name;
+          btn.addEventListener("click", () => void selectClip(clip.id, { autoEncode: ready }));
+          frag.append(btn);
+        }
+        $("clipChips").replaceChildren(frag);
+      }
+
+      function updateChipPressed() {
+        for (const b of $("clipChips").querySelectorAll(".sn-chip")) {
+          b.setAttribute("aria-pressed", String(b.dataset.clipId === activeClipId));
+        }
+      }
+
+      function renderTierTable(bitrate) {
+        const frag = document.createDocumentFragment();
+        for (const t of bitrate.tiers) {
+          const tr = document.createElement("tr");
+          const cells = [
+            t.name,
+            String(t.hopSamples),
+            `${t.realizedHz.toFixed(1)} Hz (${t.labelHz})`,
+            String(t.tokens),
+            `${t.unique} / 4096`,
+            `${t.utilizationPct.toFixed(2)}%`,
+            `${t.entropyBits.toFixed(2)} / 12`,
+            `${t.realizedBps.toFixed(0)} bps`,
+          ];
+          cells.forEach((val, idx) => {
+            const td = document.createElement("td");
+            if (idx > 0) td.className = "mono";
+            td.textContent = val;
+            tr.append(td);
+          });
+          frag.append(tr);
+        }
+        $("tierBody").replaceChildren(frag);
+      }
+
+      function renderFrameTree(codes) {
+        const host = $("frameTree");
+        const count = Math.min(6, codes[0].length);
+        const frag = document.createDocumentFragment();
+        for (let f = 0; f < count; f++) {
+          const card = document.createElement("article");
+          card.className = "sn-frame-card";
+
+          const head = document.createElement("div");
+          head.className = "sn-frame-head";
+          const left = document.createElement("strong");
+          left.textContent = `Frame #${f}`;
+          const right = document.createElement("span");
+          right.textContent = `${(f * 85.33).toFixed(0)}–${((f + 1) * 85.33).toFixed(0)} ms`;
+          head.append(left, right);
+
+          const makeRow = (label, cls, vals) => {
+            const row = document.createElement("div");
+            row.className = "sn-tier-row";
+            const lbl = document.createElement("span");
+            lbl.className = "muted";
+            lbl.textContent = label;
+            row.append(lbl);
+            for (const v of vals) {
+              const pill = document.createElement("span");
+              pill.className = `sn-tier-pill ${cls}`;
+              pill.textContent = String(v);
+              row.append(pill);
+            }
+            return row;
+          };
+
+          card.append(
+            head,
+            makeRow("T0 Coarse:", "t0", [codes[0][f]]),
+            makeRow("T1 Mid:", "t1", [codes[1][f * 2], codes[1][f * 2 + 1]]),
+            makeRow("T2 Fine:", "t2", [
+              codes[2][f * 4],
+              codes[2][f * 4 + 1],
+              codes[2][f * 4 + 2],
+              codes[2][f * 4 + 3],
+            ]),
+          );
+          frag.append(card);
+        }
+        host.replaceChildren(frag);
+      }
+
+      async function selectClip(clipId, { autoEncode = false } = {}) {
+        activeClipId = clipId;
+        updateChipPressed();
+        runSeq += 1;
+        setStatus("Preparing 24 kHz audio clip…");
+        try {
+          const clip = await fetchClip24kMono(clipId, { maxSeconds: 12 });
+          if (activeClipId !== clipId) return;
+          currentAudio = { label: clip.name, attribution: clip.attribution, pcm: clip.pcm, durationSec: clip.durationSec };
+          $("clipAttr").textContent = clip.attribution;
+          syncControls();
+          if (autoEncode && ready) {
+            void runEncode();
+          } else {
+            setStatus(`Loaded ${clip.name} (${clip.durationSec.toFixed(2)} s).`);
+          }
+        } catch (err) {
+          setStatus(`Could not load clip: ${err?.message || err}`, true);
+        }
+      }
+
+      async function runEncode() {
+        if (!ready || !currentAudio) return;
+        if (busy) {
+          queued = true;
+          return;
+        }
+        const snap = { label: currentAudio.label, pcm: currentAudio.pcm.slice(), durationSec: currentAudio.durationSec };
+        const seq = ++runSeq;
+        activeRunSeq = seq;
+        busy = true;
+        syncControls();
+        setStatus(`Encoding "${snap.label}" (${snap.durationSec.toFixed(2)} s) into 3-tier discrete codes…`);
+
+        try {
+          const res = await engine.encode(snap.pcm);
+          if (seq !== runSeq) return;
+          lastEncode = { ...res, label: snap.label };
+
+          const b = res.bitrate;
+          $("mDur").textContent = `${res.durationSec.toFixed(2)} s`;
+          $("mTotalTok").textContent = `${b.totalTokens} (${res.codes[0].length}/${res.codes[1].length}/${res.codes[2].length})`;
+          $("mBytes").textContent = `${b.packedBytes.toLocaleString()} bytes`;
+          $("mKbps").textContent = `${b.realizedKbps.toFixed(2)} kbps (${b.compressionRatio.toFixed(0)}×)`;
+          $("mEncMs").textContent = `${res.encodeMs} ms`;
+
+          drawTokenMap($("tokenCanvas"), res.codes);
+          renderTierTable(b);
+          renderFrameTree(res.codes);
+
+          const json = serializeTokensJson(res.codes, {
+            inputSamples: res.inputSamples,
+            label: snap.label,
+          });
+          $("packetJson").value = json;
+          setStatus(
+            `Encoded "${snap.label}" into ${b.totalTokens} tokens (${b.packedBytes.toLocaleString()} packed bytes · ` +
+              `${b.realizedKbps.toFixed(2)} kbps) in ${res.encodeMs} ms on ${res.device.toUpperCase()} ${res.dtype}.`,
+          );
+          setDecodeStatus("JSON packet updated — edit any integers or click Decode JSON packet → 24 kHz audio.");
+        } catch (err) {
+          if (seq !== runSeq) return;
+          setStatus(`Encode failed: ${err?.message || err}`, true);
+        } finally {
+          if (activeRunSeq === seq) {
+            busy = false;
+            syncControls();
+            if (queued && ready && currentAudio) {
+              queued = false;
+              void runEncode();
+            }
+          }
+        }
+      }
+
+      async function runDecodeFromJson() {
+        if (!ready || busy) return;
+        const raw = $("packetJson").value.trim();
+        if (!raw) {
+          setDecodeStatus("Paste or encode a JSON token packet first.", true);
+          return;
+        }
+        let parsed;
+        try {
+          parsed = parseTokensJson(raw);
+        } catch (err) {
+          setDecodeStatus(String(err?.message || err), true);
+          return;
+        }
+
+        const seq = ++runSeq;
+        activeRunSeq = seq;
+        busy = true;
+        syncControls();
+        setDecodeStatus(
+          `Decoding ${parsed.codes[0].length + parsed.codes[1].length + parsed.codes[2].length} tokens from JSON packet…`,
+        );
+
+        try {
+          const dec = await engine.decode(parsed.codes, { targetSamples: parsed.inputSamples });
+          if (seq !== runSeq) return;
+
+          const stats = computeBitrateStats(parsed.codes, dec.durationSec);
+          drawTokenMap($("tokenCanvas"), parsed.codes);
+          renderTierTable(stats);
+          renderFrameTree(parsed.codes);
+
+          if (decodedUrl) URL.revokeObjectURL(decodedUrl);
+          decodedUrl = wavObjectUrl(dec.wav);
+          $("decodedAudio").src = decodedUrl;
+          drawWaveform($("decodedWave"), dec.pcm, { colorVar: "--accent" });
+          $("decodedMeta").textContent =
+            `${parsed.label} · ${dec.durationSec.toFixed(2)} s (${dec.outputSamples.toLocaleString()} samples) · ` +
+            `${stats.realizedKbps.toFixed(2)} kbps · decoded in ${dec.decodeMs} ms on ${dec.device.toUpperCase()} ${dec.dtype}`;
+          setDecodeStatus(
+            `Decoded JSON packet (${stats.totalTokens} tokens) into ${dec.durationSec.toFixed(2)} s of 24 kHz audio in ${dec.decodeMs} ms.`,
+          );
+        } catch (err) {
+          if (seq !== runSeq) return;
+          setDecodeStatus(`Packet decode error: ${err?.message || err}`, true);
+        } finally {
+          if (activeRunSeq === seq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("encodeBtn").addEventListener("click", () => void runEncode());
+      $("decodeJsonBtn").addEventListener("click", () => void runDecodeFromJson());
+      $("packetJson").addEventListener("input", syncControls);
+
+      $("dlJsonBtn").addEventListener("click", () => {
+        const text = $("packetJson").value.trim();
+        if (!text) return;
+        triggerBlobDownload(new Blob([text], { type: "application/json;charset=utf-8" }), "snac-24khz-tokens.json");
+      });
+
+      $("jsonUpload").addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          const txt = await file.text();
+          parseTokensJson(txt); // validate immediately
+          $("packetJson").value = txt;
+          syncControls();
+          setDecodeStatus(`Loaded "${file.name}". Decoding packet…`);
+          if (ready && !busy) void runDecodeFromJson();
+        } catch (err) {
+          setDecodeStatus(`Invalid JSON packet file: ${err?.message || err}`, true);
+        } finally {
+          e.target.value = "";
+        }
+      });
+
+      $("audioUpload").addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        activeClipId = "__upload__";
+        updateChipPressed();
+        runSeq += 1;
+        setStatus(`Decoding "${file.name}" to 24 kHz mono…`);
+        try {
+          const decoded = await decodeTo24kMono(await file.arrayBuffer(), { maxSeconds: 12 });
+          currentAudio = {
+            label: file.name,
+            attribution: `Visitor-supplied audio (${decoded.sourceSampleRate} Hz → 24 kHz mono locally; never uploaded).`,
+            pcm: decoded.pcm,
+            durationSec: decoded.durationSec,
+          };
+          $("clipAttr").textContent = currentAudio.attribution;
+          syncControls();
+          if (ready) void runEncode();
+        } catch (err) {
+          setStatus(`Could not decode uploaded audio: ${err?.message || err}`, true);
+        } finally {
+          e.target.value = "";
+        }
+      });
+
+      renderChips();
+      drawTokenMap($("tokenCanvas"), null);
+      drawWaveform($("decodedWave"), null, { colorVar: "--accent" });
+      void selectClip(activeClipId, { autoEncode: false });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/snac_24khz-ONNX",
+          runtime: "transformers.js",
+          dtype: "fp32",
+          sizeMB: 80.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress).then(() => engine),
+        onReady: () => {
+          ready = true;
+          syncControls();
+          if (currentAudio) void runEncode();
+        },
+        dispose: async (inst, reason) => inst.dispose(reason || "SNAC 24kHz released"),
+        onDispose: () => {
+          runSeq += 1;
+          ready = false;
+          busy = false;
+          queued = false;
+          syncControls();
+          setStatus("SNAC 24kHz released from memory. Reload above to inspect tokens.");
+        },
+        onError: (err) => setStatus(`Model load error: ${err?.message || err}`, true),
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        if (decodedUrl) URL.revokeObjectURL(decodedUrl);
+        revokePendingDownloads();
+        engine.dispose("Page hidden");
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Token-Space Audio Glitch &amp; Cross-Splice Synthesizer — SNAC 24kHz Wild · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Wild rung for SNAC 24kHz: encode two clips into 12-bit discrete codebook tokens, cross-splice Coarse tokens from Clip A with Mid/Fine tokens from Clip B, reverse or bit-crush codebook indices, and decode hybrid audio live on-device."
+    />
+    <link rel="canonical" href="https://webai.show/models/snac-24khz-audio-codec/wild/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🧬</text></svg>"
+    />
+    <style>
+      .sn-source-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+        gap: 0.8rem;
+        margin: 0.7rem 0;
+      }
+      .sn-route-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+        gap: 0.65rem;
+        margin: 0.75rem 0;
+      }
+      .sn-route-box {
+        padding: 0.7rem 0.8rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+        min-inline-size: 0;
+      }
+      .sn-route-box label {
+        font-family: var(--font-mono);
+        font-size: 0.78rem;
+        color: var(--muted);
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+      }
+      .sn-legend-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 1rem;
+        font-family: var(--font-mono);
+        font-size: 0.76rem;
+        color: var(--muted);
+        margin: 0.4rem 0;
+      }
+      .sn-swatch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+      }
+      .sn-swatch::before {
+        content: "";
+        inline-size: 0.75rem;
+        block-size: 0.75rem;
+        border-radius: 3px;
+        display: inline-block;
+      }
+      .sn-swatch.a::before {
+        background: var(--accent);
+      }
+      .sn-swatch.b::before {
+        background: var(--warn);
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">SNAC 24kHz Neural Audio Codec</a>
+      <span aria-hidden="true">·</span>
+      <span>Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SNAC 24kHz use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="./" aria-current="page">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · wild · discrete token-space audio synthesis · WebGPU fp32 / WASM fp32</p>
+      <h1>Token-Space Audio Glitch &amp; Cross-Splice Synthesizer</h1>
+      <p class="lede">
+        Because SNAC represents audio as 3 aligned integer sequences (<code>0..4095</code>), you can edit sound
+        like a spreadsheet before decoding. Encode <strong>Clip A</strong> and <strong>Clip B</strong>, graft
+        Coarse prosody tokens from A onto Mid &amp; Fine texture tokens from B, reverse individual codebook tiers,
+        stutter frames, or bit-crush token IDs — then synthesize the impossible hybrid audio live on-device.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h">1 · Model</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="src-h">
+        <h2 id="src-h">2 · Pick two source clips (Clip A &amp; Clip B)</h2>
+        <div class="sn-source-grid">
+          <div class="sn-card">
+            <h3>Clip A (Accent / Indigo tokens)</h3>
+            <label for="clipASelect" class="muted" style="font-family:var(--font-mono);font-size:0.78rem">
+              Preset for Clip A
+            </label>
+            <select id="clipASelect"></select>
+            <label for="uploadA" class="muted" style="font-family:var(--font-mono);font-size:0.75rem">
+              Or upload custom Clip A:
+            </label>
+            <input id="uploadA" type="file" accept="audio/*" />
+            <audio id="audioA" controls aria-label="Source Clip A preview"></audio>
+          </div>
+
+          <div class="sn-card">
+            <h3>Clip B (Amber tokens)</h3>
+            <label for="clipBSelect" class="muted" style="font-family:var(--font-mono);font-size:0.78rem">
+              Preset for Clip B
+            </label>
+            <select id="clipBSelect"></select>
+            <label for="uploadB" class="muted" style="font-family:var(--font-mono);font-size:0.75rem">
+              Or upload custom Clip B:
+            </label>
+            <input id="uploadB" type="file" accept="audio/*" />
+            <audio id="audioB" controls aria-label="Source Clip B preview"></audio>
+          </div>
+        </div>
+        <p class="sn-attr" id="srcAttr"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="mix-h">
+        <h2 id="mix-h">3 · Cross-splice &amp; mutate discrete tokens before neural decode</h2>
+
+        <div class="sn-chips" id="recipeBar" role="group" aria-label="One-click token-space recipes">
+          <button type="button" class="sn-chip" data-recipe="timbre">Timbre Swap (A Coarse + B Mid/Fine)</button>
+          <button type="button" class="sn-chip" data-recipe="half">Mid-Clip Splice (Half A → B)</button>
+          <button type="button" class="sn-chip" data-recipe="weave">85 ms Interleaved Weave</button>
+          <button type="button" class="sn-chip" data-recipe="revfine">Backwards Fine Texture</button>
+          <button type="button" class="sn-chip" data-recipe="crush">Token Bit-Crush + 2× Stutter</button>
+        </div>
+
+        <div class="sn-route-grid">
+          <div class="sn-route-box">
+            <label for="route0">
+              Tier 0 · Coarse (12 Hz)
+              <select id="route0">
+                <option value="A" selected>Clip A</option>
+                <option value="B">Clip B</option>
+                <option value="half">Half A → B</option>
+                <option value="alternate">Alternate A / B</option>
+              </select>
+            </label>
+            <button type="button" class="sn-chip" id="rev0" aria-pressed="false">Reverse Tier 0: Off</button>
+          </div>
+
+          <div class="sn-route-box">
+            <label for="route1">
+              Tier 1 · Mid (24 Hz)
+              <select id="route1">
+                <option value="A">Clip A</option>
+                <option value="B" selected>Clip B</option>
+                <option value="half">Half A → B</option>
+                <option value="alternate">Alternate A / B</option>
+              </select>
+            </label>
+            <button type="button" class="sn-chip" id="rev1" aria-pressed="false">Reverse Tier 1: Off</button>
+          </div>
+
+          <div class="sn-route-box">
+            <label for="route2">
+              Tier 2 · Fine (48 Hz)
+              <select id="route2">
+                <option value="A">Clip A</option>
+                <option value="B" selected>Clip B</option>
+                <option value="half">Half A → B</option>
+                <option value="alternate">Alternate A / B</option>
+              </select>
+            </label>
+            <button type="button" class="sn-chip" id="rev2" aria-pressed="false">Reverse Tier 2: Off</button>
+          </div>
+        </div>
+
+        <div class="sn-bar">
+          <label for="stutterSelect">
+            Stutter freeze
+            <select id="stutterSelect">
+              <option value="1" selected>1× (Off)</option>
+              <option value="2">2× (Double frames)</option>
+              <option value="4">4× (Granular freeze)</option>
+            </select>
+          </label>
+          <label for="quantSlider">
+            Codebook quantize step:
+            <input id="quantSlider" type="range" min="1" max="256" step="1" value="1" />
+            <output id="quantOut" for="quantSlider">1 (clean)</output>
+          </label>
+          <label for="shiftSlider">
+            Index shift (mod 4096):
+            <input id="shiftSlider" type="range" min="0" max="2048" step="32" value="0" />
+            <output id="shiftOut" for="shiftSlider">+0</output>
+          </label>
+        </div>
+
+        <div class="sn-bar">
+          <button id="synthBtn" type="button" disabled>Synthesize hybrid audio from tokens</button>
+          <button id="dlWavBtn" type="button" class="secondary" disabled>Download hybrid (.wav)</button>
+          <button id="dlJsonBtn" type="button" class="secondary" disabled>Download hybrid tokens (.json)</button>
+        </div>
+
+        <p class="status" id="status" role="status" aria-live="polite">
+          Prepare SNAC 24kHz above to encode both clips and decode hybrid tokens.
+        </p>
+
+        <div class="sn-metrics" aria-label="Hybrid synthesis telemetry">
+          <div class="sn-metric"><span>Aligned length</span><strong id="mLen">—</strong></div>
+          <div class="sn-metric"><span>Hybrid tokens</span><strong id="mTok">—</strong></div>
+          <div class="sn-metric"><span>Token routing</span><strong id="mRoute">—</strong></div>
+          <div class="sn-metric"><span>Decode latency</span><strong id="mDecMs">—</strong></div>
+        </div>
+
+        <div class="sn-legend-row" aria-label="Token source legend">
+          <span class="sn-swatch a">Clip A token source</span>
+          <span class="sn-swatch b">Clip B token source</span>
+        </div>
+        <canvas
+          id="tokenCanvas"
+          class="sn-canvas tokens"
+          width="760"
+          height="210"
+          role="img"
+          aria-label="Spliced and mutated 3-tier SNAC token map colored by Clip A vs Clip B origin"
+        ></canvas>
+
+        <div class="sn-card" style="margin-top:0.85rem">
+          <h3>SNAC Decoded Hybrid Output (24 kHz)</h3>
+          <span class="muted" id="hybridMeta" style="font-family:var(--font-mono);font-size:0.78rem">
+            Awaiting hybrid decode…
+          </span>
+          <canvas
+            id="hybridWave"
+            class="sn-canvas wave"
+            width="720"
+            height="72"
+            role="img"
+            aria-label="Decoded hybrid waveform synthesized from spliced SNAC tokens"
+          ></canvas>
+          <audio id="hybridAudio" controls aria-label="Decoded hybrid 24 kHz audio"></audio>
+        </div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>.
+      Model: <a href="https://huggingface.co/hubertsiuzdak/snac_24khz" target="_blank" rel="noopener">hubertsiuzdak/snac_24khz</a> (MIT)
+      via <a href="https://huggingface.co/onnx-community/snac_24khz-ONNX" target="_blank" rel="noopener">onnx-community/snac_24khz-ONNX</a>.
+      LibriSpeech <code>61-70968-0000</code> (Panayotov et al., CC BY 4.0) &amp; JFK Inaugural (Public Domain).
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import {
+        crossSpliceCodes,
+        mutateCodes,
+        REFERENCE_CLIPS,
+        SAMPLE_RATE,
+        serializeTokensJson,
+      } from "../snac-core.mjs";
+      import {
+        decodeTo24kMono,
+        drawTokenMap,
+        drawWaveform,
+        fetchClip24kMono,
+        pcmToWavUrl,
+        revokePendingDownloads,
+        SNAC_CSS,
+        SnacEngine,
+        triggerBlobDownload,
+        wavObjectUrl,
+      } from "../snac.js";
+
+      const styleEl = document.createElement("style");
+      styleEl.textContent = SNAC_CSS;
+      document.head.append(styleEl);
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new SnacEngine();
+
+      let ready = false;
+      let busy = false;
+      let queued = false;
+      let runSeq = 0;
+      let activeRunSeq = 0;
+
+      const revFlags = [false, false, false];
+      const clipState = {
+        A: { key: "jfk", label: "", attribution: "", pcm: null, url: null },
+        B: { key: "libri", label: "", attribution: "", pcm: null, url: null },
+      };
+      const encodedCache = new Map(); // key -> { codes, inputSamples, durationSec }
+      let hybridUrl = null;
+      let lastHybrid = null; // { wav, codes, outputSamples, label }
+
+      function setStatus(msg, isErr = false) {
+        const el = $("status");
+        el.textContent = msg;
+        el.className = isErr ? "status err" : "status";
+      }
+
+      function syncControls() {
+        $("synthBtn").disabled = !ready || busy || !clipState.A.pcm || !clipState.B.pcm;
+        $("dlWavBtn").disabled = !lastHybrid;
+        $("dlJsonBtn").disabled = !lastHybrid;
+      }
+
+      function syncReverseButtons() {
+        for (let t = 0; t < 3; t++) {
+          const btn = $(`rev${t}`);
+          btn.setAttribute("aria-pressed", String(revFlags[t]));
+          btn.textContent = `Reverse Tier ${t}: ${revFlags[t] ? "On" : "Off"}`;
+        }
+      }
+
+      function updateAttribution() {
+        const parts = [clipState.A.attribution, clipState.B.attribution].filter(Boolean);
+        $("srcAttr").textContent = parts.join(" · ");
+      }
+
+      function populateSelect(sel, defaultId) {
+        for (const clip of REFERENCE_CLIPS) {
+          const opt = document.createElement("option");
+          opt.value = clip.id;
+          opt.textContent = clip.name;
+          if (clip.id === defaultId) opt.selected = true;
+          sel.append(opt);
+        }
+      }
+
+      async function loadSlot(slot, clipId) {
+        const st = clipState[slot];
+        try {
+          const clip = await fetchClip24kMono(clipId, { maxSeconds: 6 });
+          st.key = `preset:${clipId}`;
+          st.label = clip.shortLabel;
+          st.attribution = `Clip ${slot}: ${clip.attribution}`;
+          st.pcm = clip.pcm;
+          if (st.url) URL.revokeObjectURL(st.url);
+          st.url = pcmToWavUrl(clip.pcm, SAMPLE_RATE);
+          $(`audio${slot}`).src = st.url;
+          updateAttribution();
+          syncControls();
+        } catch (err) {
+          setStatus(`Could not load Clip ${slot}: ${err?.message || err}`, true);
+        }
+      }
+
+      async function ensureSlotEncoded(seq, slot) {
+        const st = clipState[slot];
+        if (encodedCache.has(st.key)) return encodedCache.get(st.key);
+        setStatus(`Encoding Clip ${slot} (${st.label}) into SNAC tokens…`);
+        const enc = await engine.encode(st.pcm);
+        if (seq !== runSeq) return null;
+        const record = { codes: enc.codes, inputSamples: enc.inputSamples, durationSec: enc.durationSec };
+        encodedCache.set(st.key, record);
+        return record;
+      }
+
+      async function synthesizeHybrid() {
+        if (!ready || !clipState.A.pcm || !clipState.B.pcm) return;
+        if (busy) {
+          queued = true;
+          return;
+        }
+        const routes = [$("route0").value, $("route1").value, $("route2").value];
+        const revs = [...revFlags];
+        const stutter = Number($("stutterSelect").value) || 1;
+        const qStep = Number($("quantSlider").value) || 1;
+        const shift = Number($("shiftSlider").value) || 0;
+        const labelA = clipState.A.label;
+        const labelB = clipState.B.label;
+
+        const seq = ++runSeq;
+        activeRunSeq = seq;
+        busy = true;
+        syncControls();
+
+        try {
+          const encA = await ensureSlotEncoded(seq, "A");
+          if (!encA || seq !== runSeq) return;
+          const encB = await ensureSlotEncoded(seq, "B");
+          if (!encB || seq !== runSeq) return;
+
+          const spliced = crossSpliceCodes(encA.codes, encB.codes, routes, { splitRatio: 0.5 });
+          const mutated = mutateCodes(spliced.codes, {
+            reverseTiers: revs,
+            stutterFactor: stutter,
+            quantizeStep: qStep,
+            shiftOffsets: [shift, shift, shift],
+          });
+
+          setStatus(`Decoding hybrid tokens (${routes.join(" / ")}) through SNAC neural decoder…`);
+          const dec = await engine.decode(mutated.codes, { targetSamples: spliced.outputSamples });
+          if (seq !== runSeq) return;
+
+          lastHybrid = {
+            wav: dec.wav,
+            codes: mutated.codes,
+            outputSamples: dec.outputSamples,
+            label: `${labelA} × ${labelB} (${routes.join("/")})`,
+          };
+
+          if (hybridUrl) URL.revokeObjectURL(hybridUrl);
+          hybridUrl = wavObjectUrl(dec.wav);
+          $("hybridAudio").src = hybridUrl;
+          drawWaveform($("hybridWave"), dec.pcm, { colorVar: "--accent" });
+          drawTokenMap($("tokenCanvas"), mutated.codes, { sourceMap: spliced.sourceMap });
+
+          const totalTok = mutated.codes[0].length + mutated.codes[1].length + mutated.codes[2].length;
+          $("mLen").textContent = `${dec.durationSec.toFixed(2)} s (${spliced.coarseFrames} frames)`;
+          $("mTok").textContent = `${totalTok} (${mutated.codes[0].length}/${mutated.codes[1].length}/${mutated.codes[2].length})`;
+          $("mRoute").textContent = routes.join(" / ");
+          $("mDecMs").textContent = `${dec.decodeMs} ms`;
+          $("hybridMeta").textContent =
+            `${labelA} × ${labelB} · T0=${routes[0]}, T1=${routes[1]}, T2=${routes[2]} · ` +
+            `stutter ${stutter}× · quant step ${qStep} · shift +${shift} · decoded in ${dec.decodeMs} ms`;
+
+          setStatus(
+            `Synthesized ${dec.durationSec.toFixed(2)} s hybrid (${labelA} × ${labelB}, routes ${routes.join("/")}) in ${dec.decodeMs} ms on ${dec.device.toUpperCase()} ${dec.dtype}.`,
+          );
+        } catch (err) {
+          if (seq !== runSeq) return;
+          setStatus(`Hybrid synthesis error: ${err?.message || err}`, true);
+        } finally {
+          if (activeRunSeq === seq) {
+            busy = false;
+            syncControls();
+            if (queued && ready && clipState.A.pcm && clipState.B.pcm) {
+              queued = false;
+              void synthesizeHybrid();
+            }
+          }
+        }
+      }
+
+      for (let t = 0; t < 3; t++) {
+        $(`rev${t}`).addEventListener("click", () => {
+          revFlags[t] = !revFlags[t];
+          syncReverseButtons();
+        });
+      }
+
+      $("quantSlider").addEventListener("input", () => {
+        const v = Number($("quantSlider").value) || 1;
+        $("quantOut").textContent = v === 1 ? "1 (clean)" : String(v);
+      });
+      $("shiftSlider").addEventListener("input", () => {
+        $("shiftOut").textContent = `+${$("shiftSlider").value}`;
+      });
+
+      $("recipeBar").addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-recipe]");
+        if (!btn) return;
+        const r = btn.dataset.recipe;
+        revFlags[0] = false;
+        revFlags[1] = false;
+        revFlags[2] = false;
+        $("stutterSelect").value = "1";
+        $("quantSlider").value = "1";
+        $("shiftSlider").value = "0";
+        if (r === "timbre") {
+          $("route0").value = "A";
+          $("route1").value = "B";
+          $("route2").value = "B";
+        } else if (r === "half") {
+          $("route0").value = "half";
+          $("route1").value = "half";
+          $("route2").value = "half";
+        } else if (r === "weave") {
+          $("route0").value = "alternate";
+          $("route1").value = "alternate";
+          $("route2").value = "alternate";
+        } else if (r === "revfine") {
+          $("route0").value = "A";
+          $("route1").value = "A";
+          $("route2").value = "A";
+          revFlags[2] = true;
+        } else if (r === "crush") {
+          $("route0").value = "A";
+          $("route1").value = "A";
+          $("route2").value = "B";
+          $("stutterSelect").value = "2";
+          $("quantSlider").value = "64";
+        }
+        $("quantOut").textContent = $("quantSlider").value === "1" ? "1 (clean)" : $("quantSlider").value;
+        $("shiftOut").textContent = `+${$("shiftSlider").value}`;
+        syncReverseButtons();
+        if (ready) void synthesizeHybrid();
+      });
+
+      $("clipASelect").addEventListener("change", async () => {
+        await loadSlot("A", $("clipASelect").value);
+        if (ready) void synthesizeHybrid();
+      });
+      $("clipBSelect").addEventListener("change", async () => {
+        await loadSlot("B", $("clipBSelect").value);
+        if (ready) void synthesizeHybrid();
+      });
+
+      for (const slot of ["A", "B"]) {
+        $(`upload${slot}`).addEventListener("change", async (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          try {
+            const dec = await decodeTo24kMono(await file.arrayBuffer(), { maxSeconds: 6 });
+            const st = clipState[slot];
+            st.key = `upload:${slot}:${Date.now()}`;
+            st.label = file.name;
+            st.attribution = `Clip ${slot}: Visitor upload (${file.name}, local 24 kHz mono)`;
+            st.pcm = dec.pcm;
+            if (st.url) URL.revokeObjectURL(st.url);
+            st.url = pcmToWavUrl(dec.pcm, SAMPLE_RATE);
+            $(`audio${slot}`).src = st.url;
+            updateAttribution();
+            syncControls();
+            if (ready) void synthesizeHybrid();
+          } catch (err) {
+            setStatus(`Could not decode upload for Clip ${slot}: ${err?.message || err}`, true);
+          } finally {
+            e.target.value = "";
+          }
+        });
+      }
+
+      $("synthBtn").addEventListener("click", () => void synthesizeHybrid());
+      $("dlWavBtn").addEventListener("click", () => {
+        if (!lastHybrid) return;
+        triggerBlobDownload(new Blob([lastHybrid.wav], { type: "audio/wav" }), "snac-24khz-hybrid.wav");
+      });
+      $("dlJsonBtn").addEventListener("click", () => {
+        if (!lastHybrid) return;
+        const json = serializeTokensJson(lastHybrid.codes, {
+          inputSamples: lastHybrid.outputSamples,
+          label: lastHybrid.label,
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "snac-24khz-hybrid-tokens.json");
+      });
+
+      populateSelect($("clipASelect"), "jfk");
+      populateSelect($("clipBSelect"), "libri");
+      syncReverseButtons();
+      drawTokenMap($("tokenCanvas"), null);
+      drawWaveform($("hybridWave"), null, { colorVar: "--accent" });
+
+      Promise.all([loadSlot("A", "jfk"), loadSlot("B", "libri")]).then(() => {
+        if (ready && !busy) void synthesizeHybrid();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/snac_24khz-ONNX",
+          runtime: "transformers.js",
+          dtype: "fp32",
+          sizeMB: 80.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress).then(() => engine),
+        onReady: () => {
+          ready = true;
+          syncControls();
+          if (clipState.A.pcm && clipState.B.pcm) void synthesizeHybrid();
+        },
+        dispose: async (inst, reason) => inst.dispose(reason || "SNAC 24kHz released"),
+        onDispose: () => {
+          runSeq += 1;
+          ready = false;
+          busy = false;
+          queued = false;
+          syncControls();
+          setStatus("SNAC 24kHz released from memory. Reload above to synthesize hybrids.");
+        },
+        onError: (err) => setStatus(`Model load error: ${err?.message || err}`, true),
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        if (clipState.A.url) URL.revokeObjectURL(clipState.A.url);
+        if (clipState.B.url) URL.revokeObjectURL(clipState.B.url);
+        if (hybridUrl) URL.revokeObjectURL(hybridUrl);
+        revokePendingDownloads();
+        engine.dispose("Page hidden");
+      });
+    </script>
+  </body>
+</html>
