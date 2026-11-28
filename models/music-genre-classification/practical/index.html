@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Practical · Batch Music Library &amp; Playlist Auto-Tagger · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Auto-tag a multi-track music library on-device with DistilHuBERT (~24 MB): queue bundled WAVs, deterministic synth tracks, or multiple uploaded audio files; inspect primary/secondary genres, confidence review flags, RMS/spectral centroid stats, and export .m3u8 playlists, formula-safe .csv tables, and .json metadata."
+    />
+    <link rel="canonical" href="https://webai.show/models/music-genre-classification/practical/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎵</text></svg>"
+    />
+    <style>
+      .mg-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.55rem 0.75rem;
+        margin: 0.65rem 0;
+      }
+      .mg-toolbar button,
+      .mg-ctl select,
+      .mg-ctl input[type="range"],
+      .mg-row-play,
+      .model-loader button {
+        min-block-size: 44px;
+      }
+      .model-loader summary {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+      }
+      .mg-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 0.55rem 0;
+      }
+      .mg-ctl-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+        gap: 0.75rem;
+        margin: 0.75rem 0;
+      }
+      .mg-ctl {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        font-size: 0.84rem;
+        color: var(--muted);
+        min-inline-size: 0;
+      }
+      .mg-ctl-row {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .mg-ctl-row input[type="range"] {
+        flex: 1 1 auto;
+      }
+      .mg-ctl-row output {
+        font-family: var(--font-mono);
+        font-weight: 700;
+        color: var(--accent);
+        min-inline-size: 4ch;
+        text-align: end;
+      }
+      .mg-ctl select {
+        inline-size: 100%;
+        font-size: 0.88rem;
+      }
+      .mg-metrics {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.8rem), 1fr));
+        gap: 0.55rem;
+        margin: 0.75rem 0;
+      }
+      .mg-metric {
+        padding: 0.65rem 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .mg-metric span {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 0.7rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .mg-metric strong {
+        display: block;
+        margin-top: 0.18rem;
+        font-family: var(--font-mono);
+        font-size: 0.94rem;
+        color: var(--color);
+      }
+      .mg-genre-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin: 0.65rem 0;
+      }
+      .mg-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        font-weight: 600;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--color);
+      }
+      .mg-pill.is-tagged {
+        color: var(--good);
+        border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+        background: color-mix(in srgb, var(--good) 10%, var(--bg-raised));
+      }
+      .mg-pill.is-review {
+        color: var(--warn);
+        border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+        background: color-mix(in srgb, var(--warn) 10%, var(--bg-raised));
+      }
+      .mg-table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        margin-top: 0.75rem;
+      }
+      .mg-table-wrap table {
+        inline-size: 100%;
+      }
+      .mg-track-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .mg-row-play {
+        padding: 0.35rem 0.65rem;
+        font-size: 0.78rem;
+        flex: none;
+      }
+      .mg-track-meta {
+        min-inline-size: 0;
+      }
+      .mg-track-meta strong {
+        display: block;
+        font-size: 0.88rem;
+      }
+      .mg-track-meta span {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 0.72rem;
+        color: var(--muted);
+      }
+      .mg-progress-wrap {
+        margin: 0.65rem 0;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">Music genre classification</a>
+      <span aria-hidden="true">·</span>
+      <span>Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Music genre classification use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · audio-classification · WASM q8 · ~24 MB</p>
+      <h1>Batch Music Library &amp; Playlist Auto-Tagger</h1>
+      <p class="lede">
+        Queue a crate of tracks — bundled WAVs, deterministic 16 kHz synth loops, or your own
+        local MP3/WAV/OGG folder — and auto-tag primary and secondary genres with acoustic RMS &amp;
+        spectral-centroid stats. Low-confidence clips are flagged for manual review instead of
+        blindly filed. Export snapshot-aligned <code>.m3u8</code>, formula-safe <code>.csv</code>,
+        or <code>.json</code> library metadata without a single byte leaving the tab.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h">1. On-device model</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+        <p class="status err" id="runError" role="alert" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">2. Build track queue &amp; tagging policy</h2>
+        <p class="muted">
+          Choose a preset crate or add multiple local audio files. Selection and upload controls
+          lock while a batch is actively running so track order and snapshots stay consistent.
+        </p>
+
+        <div class="mg-chips" id="packChips" role="group" aria-label="Preset track crates">
+          <button class="gen-chip" type="button" data-pack="demo-crate" aria-pressed="true">Demo crate (6 tracks)</button>
+          <button class="gen-chip" type="button" data-pack="bundled-only" aria-pressed="false">Bundled WAVs (2 tracks)</button>
+          <button class="gen-chip" type="button" data-pack="synth-crate" aria-pressed="false">Synth pack (6 tracks)</button>
+        </div>
+
+        <div class="mg-toolbar">
+          <button class="gen-btn" id="addFilesBtn" type="button">Add local audio files…</button>
+          <input type="file" id="multiFile" accept="audio/*" multiple hidden />
+          <button class="gen-btn" id="clearCustomBtn" type="button" disabled>Clear custom files (0)</button>
+          <button id="runBatchBtn" type="button" disabled>Classify library</button>
+          <button class="secondary" id="stopBatchBtn" type="button" disabled>Stop batch</button>
+        </div>
+
+        <div class="mg-ctl-grid">
+          <label class="mg-ctl" for="thresholdRange">
+            <span>Auto-tag confidence threshold (below = Needs review)</span>
+            <span class="mg-ctl-row">
+              <input id="thresholdRange" type="range" min="20" max="80" step="5" value="45" />
+              <output id="thresholdOut" for="thresholdRange">45%</output>
+            </span>
+          </label>
+          <label class="mg-ctl" for="genreFilter">
+            <span>Filter tagged table</span>
+            <select id="genreFilter">
+              <option value="all">All tracks</option>
+              <option value="__review__">Needs review only</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="mg-progress-wrap" id="progressWrap" hidden>
+          <progress id="batchProgress" max="100" value="0"></progress>
+        </div>
+        <p class="muted" id="queueSummary"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h">3. Auto-tagged library &amp; playlist exports</h2>
+
+        <div class="mg-metrics" aria-label="Batch tagging summary">
+          <div class="mg-metric"><span>Tracks classified</span><strong id="sTracks">0 / 6</strong></div>
+          <div class="mg-metric"><span>Auto-tagged</span><strong id="sTagged">–</strong></div>
+          <div class="mg-metric"><span>Needs review</span><strong id="sReview">–</strong></div>
+          <div class="mg-metric"><span>Mean top-1 score</span><strong id="sMeanConf">–</strong></div>
+          <div class="mg-metric"><span>Total audio</span><strong id="sAudioDur">–</strong></div>
+          <div class="mg-metric"><span>Inference time</span><strong id="sTotalMs">–</strong></div>
+        </div>
+
+        <div class="mg-genre-pills" id="genreBreakdown" aria-label="Detected genre counts"></div>
+
+        <div class="mg-toolbar">
+          <button class="secondary" id="exportM3uBtn" type="button" disabled>Export .m3u8 playlist</button>
+          <button class="secondary" id="exportCsvBtn" type="button" disabled>Export .csv metadata</button>
+          <button class="secondary" id="exportJsonBtn" type="button" disabled>Export .json library</button>
+        </div>
+
+        <audio id="rowPlayer" hidden></audio>
+
+        <div class="mg-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Track</th>
+                <th>Duration</th>
+                <th>Primary tag</th>
+                <th>Secondary tag</th>
+                <th>Margin / Entropy</th>
+                <th>RMS / Centroid</th>
+                <th>Latency</th>
+              </tr>
+            </thead>
+            <tbody id="libraryBody">
+              <tr>
+                <td colspan="7" class="muted">Click Classify library once the model is ready.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to overview →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import {
+        BUNDLED_CLIPS,
+        computeAudioDescriptors,
+        computeDistributionMetrics,
+        encodeMonoWav,
+        formatJsonReport,
+        formatLibraryCsv,
+        formatLibraryM3u8,
+        GTZAN_GENRES,
+        MODEL_ID,
+        MODEL_SAMPLE_RATE,
+        SYNTH_PRESETS,
+        synthesizeTrack,
+      } from "../genre-core.mjs";
+      import {
+        blobToMono16k,
+        createManagedAudioUrl,
+        emoji,
+        GENRE_CSS,
+        GenreEngine,
+        prettyLabel,
+        revokeAllAudioUrls,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        urlToMono16k,
+        yieldToMain,
+      } from "../genre.js";
+
+      const style = document.createElement("style");
+      style.textContent = GENRE_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new GenreEngine();
+      let ready = false;
+      let busy = false;
+      let runSeq = 0;
+      let queuedPackId = null;
+      let activePackId = "demo-crate";
+      let customFiles = []; // { id, name, file }
+      let snapshot = null; // { packId, packLabel, capturedAt, totalQueued, rows }
+      let playingRowId = null;
+      let batchProgressCompleted = 0;
+      let batchProgressTotal = 0;
+      let releasedWhileBusy = false;
+
+      const PACKS = {
+        "demo-crate": {
+          label: "Demo crate (6 tracks)",
+          items: [
+            ...BUNDLED_CLIPS.map((c) => ({
+              id: c.id,
+              track: c.name,
+              fileRef: c.file,
+              source: "Bundled WAV",
+              kind: "wav",
+              url: `../${c.file}`,
+            })),
+            ...SYNTH_PRESETS.slice(0, 4).map((p) => ({
+              id: p.id,
+              track: p.name,
+              fileRef: `${p.id}.wav`,
+              source: "Synth 16 kHz",
+              kind: "synth",
+              presetId: p.id,
+            })),
+          ],
+        },
+        "bundled-only": {
+          label: "Bundled WAVs (2 tracks)",
+          items: BUNDLED_CLIPS.map((c) => ({
+            id: c.id,
+            track: c.name,
+            fileRef: c.file,
+            source: "Bundled WAV",
+            kind: "wav",
+            url: `../${c.file}`,
+          })),
+        },
+        "synth-crate": {
+          label: "Synth pack (6 tracks)",
+          items: SYNTH_PRESETS.map((p) => ({
+            id: p.id,
+            track: p.name,
+            fileRef: `${p.id}.wav`,
+            source: "Synth 16 kHz",
+            kind: "synth",
+            presetId: p.id,
+          })),
+        },
+      };
+
+      // Populate genre filter select
+      for (const g of GTZAN_GENRES) {
+        const opt = document.createElement("option");
+        opt.value = g.id;
+        opt.textContent = `${g.emoji} ${g.label}`;
+        $("genreFilter").append(opt);
+      }
+
+      function setStatus(msg) {
+        const el = $("runStatus");
+        el.hidden = !msg;
+        el.textContent = msg || "";
+      }
+
+      function setError(msg) {
+        const el = $("runError");
+        el.hidden = !msg;
+        el.textContent = msg || "";
+      }
+
+      function currentThreshold() {
+        return Number($("thresholdRange").value) / 100;
+      }
+
+      function currentQueueItems() {
+        const base = PACKS[activePackId]?.items || [];
+        const uploaded = customFiles.map((f) => ({
+          id: f.id,
+          track: f.name,
+          fileRef: f.name,
+          source: "Local upload",
+          kind: "file",
+          file: f.file,
+        }));
+        return [...base, ...uploaded];
+      }
+
+      function stopAudioPreview() {
+        const player = $("rowPlayer");
+        player.pause();
+        player.removeAttribute("src");
+        playingRowId = null;
+        for (const btn of $("libraryBody").querySelectorAll(".mg-row-play")) {
+          btn.textContent = "▶ Play";
+          btn.setAttribute("aria-pressed", "false");
+        }
+      }
+
+      function syncControls() {
+        const queueLen = currentQueueItems().length;
+        for (const btn of $("packChips").querySelectorAll(".gen-chip")) {
+          btn.setAttribute("aria-pressed", btn.dataset.pack === activePackId ? "true" : "false");
+          btn.disabled = busy;
+        }
+        $("addFilesBtn").disabled = busy;
+        $("multiFile").disabled = busy;
+        $("clearCustomBtn").disabled = busy || customFiles.length === 0;
+        $("clearCustomBtn").textContent = `Clear custom files (${customFiles.length})`;
+        $("runBatchBtn").disabled = !ready || busy || queueLen === 0;
+        $("stopBatchBtn").disabled = !busy;
+        const hasRows = Boolean(snapshot && snapshot.rows.length > 0);
+        $("exportM3uBtn").disabled = !hasRows || busy;
+        $("exportCsvBtn").disabled = !hasRows || busy;
+        $("exportJsonBtn").disabled = !hasRows || busy;
+        $("queueSummary").textContent =
+          `Queue: ${PACKS[activePackId].label}` +
+          (customFiles.length ? ` + ${customFiles.length} local upload${customFiles.length === 1 ? "" : "s"}` : "") +
+          ` (${queueLen} total track${queueLen === 1 ? "" : "s"}).`;
+      }
+
+      function evaluatedRows(snap, threshold) {
+        if (!snap) return [];
+        return snap.rows.map((r) => ({
+          ...r,
+          needsReview: r.primaryScore < threshold,
+          status: r.primaryScore < threshold ? "needs-review" : "auto-tagged",
+        }));
+      }
+
+      function renderFromSnapshot() {
+        const threshold = currentThreshold();
+        const filterVal = $("genreFilter").value;
+        const queueLen = snapshot ? snapshot.totalQueued : currentQueueItems().length;
+        const rows = evaluatedRows(snapshot, threshold);
+
+        $("sTracks").textContent = `${rows.length} / ${queueLen}`;
+        if (!rows.length) {
+          $("sTagged").textContent = "–";
+          $("sReview").textContent = "–";
+          $("sMeanConf").textContent = "–";
+          $("sAudioDur").textContent = "–";
+          $("sTotalMs").textContent = "–";
+          $("genreBreakdown").replaceChildren();
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = ready
+            ? "Click Classify library to tag the queued tracks."
+            : "Download or initialise the model above, then click Classify library.";
+          tr.append(td);
+          $("libraryBody").replaceChildren(tr);
+          syncControls();
+          return;
+        }
+
+        const taggedCount = rows.filter((r) => !r.needsReview).length;
+        const reviewCount = rows.length - taggedCount;
+        const meanConf = rows.reduce((s, r) => s + r.primaryScore, 0) / rows.length;
+        const totalAudio = rows.reduce((s, r) => s + r.durationS, 0);
+        const totalMs = rows.reduce((s, r) => s + r.ms, 0);
+
+        $("sTagged").textContent = String(taggedCount);
+        $("sReview").textContent = String(reviewCount);
+        $("sMeanConf").textContent = `${(meanConf * 100).toFixed(1)}%`;
+        $("sAudioDur").textContent = `${totalAudio.toFixed(1)} s`;
+        $("sTotalMs").textContent = `${totalMs} ms`;
+
+        // Breakdown pills
+        const counts = new Map();
+        for (const r of rows) {
+          counts.set(r.primaryGenre, (counts.get(r.primaryGenre) || 0) + 1);
+        }
+        const sortedCounts = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+        $("genreBreakdown").replaceChildren(
+          ...sortedCounts.map(([g, count]) => {
+            const pill = document.createElement("span");
+            pill.className = "mg-pill";
+            pill.textContent = `${emoji(g)} ${prettyLabel(g)} × ${count}`;
+            return pill;
+          }),
+        );
+
+        const filtered = rows.filter((r) => {
+          if (filterVal === "all") return true;
+          if (filterVal === "__review__") return r.needsReview;
+          return r.primaryGenre === filterVal;
+        });
+
+        const tbody = $("libraryBody");
+        if (!filtered.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = "No tracks match the active filter.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          syncControls();
+          return;
+        }
+
+        tbody.replaceChildren(
+          ...filtered.map((r) => {
+            const tr = document.createElement("tr");
+
+            // Track + inline play preview
+            const tdTrack = document.createElement("td");
+            const wrap = document.createElement("div");
+            wrap.className = "mg-track-cell";
+
+            const playBtn = document.createElement("button");
+            playBtn.type = "button";
+            playBtn.className = "secondary mg-row-play";
+            const isPlaying = playingRowId === r.id;
+            playBtn.textContent = isPlaying ? "■ Stop" : "▶ Play";
+            playBtn.setAttribute("aria-pressed", isPlaying ? "true" : "false");
+            playBtn.setAttribute("aria-label", `${isPlaying ? "Stop" : "Play"} ${r.track}`);
+            playBtn.addEventListener("click", () => {
+              const player = $("rowPlayer");
+              if (playingRowId === r.id) {
+                stopAudioPreview();
+                return;
+              }
+              stopAudioPreview();
+              if (!r.audioUrl) return;
+              playingRowId = r.id;
+              player.src = r.audioUrl;
+              player.play().catch(() => {});
+              playBtn.textContent = "■ Stop";
+              playBtn.setAttribute("aria-pressed", "true");
+            });
+
+            const meta = document.createElement("div");
+            meta.className = "mg-track-meta";
+            const titleEl = document.createElement("strong");
+            titleEl.textContent = r.track;
+            const srcEl = document.createElement("span");
+            srcEl.textContent = r.source;
+            meta.append(titleEl, srcEl);
+            wrap.append(playBtn, meta);
+            tdTrack.append(wrap);
+
+            const tdDur = document.createElement("td");
+            tdDur.textContent = `${r.durationS.toFixed(1)} s`;
+
+            const tdPrimary = document.createElement("td");
+            const pill = document.createElement("span");
+            pill.className = `mg-pill ${r.needsReview ? "is-review" : "is-tagged"}`;
+            pill.textContent =
+              `${emoji(r.primaryGenre)} ${prettyLabel(r.primaryGenre)} ${r.primaryPct.toFixed(1)}%` +
+              (r.needsReview ? " · review" : "");
+            tdPrimary.append(pill);
+
+            const tdSec = document.createElement("td");
+            tdSec.textContent = `${prettyLabel(r.secondaryGenre)} (${r.secondaryPct.toFixed(1)}%)`;
+
+            const tdMargin = document.createElement("td");
+            tdMargin.textContent = `${r.marginPp.toFixed(1)} pp · ${r.entropyBits.toFixed(2)} b`;
+
+            const tdAc = document.createElement("td");
+            tdAc.textContent = `${r.rmsDb.toFixed(1)} dB · ${r.centroidHz} Hz`;
+
+            const tdMs = document.createElement("td");
+            tdMs.textContent = `${r.ms} ms`;
+
+            tr.append(tdTrack, tdDur, tdPrimary, tdSec, tdMargin, tdAc, tdMs);
+            return tr;
+          }),
+        );
+        syncControls();
+      }
+
+      $("rowPlayer").addEventListener("ended", () => stopAudioPreview());
+
+      async function prepareItemPcm(item) {
+        if (item.kind === "wav") {
+          const { pcm, duration } = await urlToMono16k(item.url);
+          return { pcm, duration };
+        }
+        if (item.kind === "file") {
+          const { pcm, duration } = await blobToMono16k(item.file);
+          return { pcm, duration };
+        }
+        const pcm = synthesizeTrack(item.presetId, { durationSec: 6.0, sampleRate: MODEL_SAMPLE_RATE });
+        return { pcm, duration: pcm.length / MODEL_SAMPLE_RATE };
+      }
+
+      async function runBatch() {
+        if (!ready || busy) return;
+        const queue = currentQueueItems();
+        if (!queue.length) return;
+
+        const mySeq = ++runSeq;
+        const snapPackId = activePackId;
+        const snapPackLabel =
+          PACKS[snapPackId].label +
+          (customFiles.length ? ` + ${customFiles.length} local upload(s)` : "");
+
+        busy = true;
+        batchProgressCompleted = 0;
+        batchProgressTotal = queue.length;
+        stopAudioPreview();
+        revokeAllAudioUrls();
+        snapshot = {
+          packId: snapPackId,
+          packLabel: snapPackLabel,
+          capturedAt: new Date().toISOString(),
+          totalQueued: queue.length,
+          rows: [],
+        };
+
+        setError("");
+        $("progressWrap").hidden = false;
+        $("batchProgress").max = queue.length;
+        $("batchProgress").value = 0;
+        renderFromSnapshot();
+
+        try {
+          for (let i = 0; i < queue.length; i++) {
+            if (mySeq !== runSeq || !ready) return;
+            const item = queue[i];
+            setStatus(`Track ${i + 1}/${queue.length}: preparing ${item.track}…`);
+            await yieldToMain();
+            if (mySeq !== runSeq || !ready) return;
+
+            const { pcm, duration } = await prepareItemPcm(item);
+            if (mySeq !== runSeq || !ready) return;
+
+            const desc = computeAudioDescriptors(pcm, MODEL_SAMPLE_RATE);
+            const wav = encodeMonoWav(pcm, MODEL_SAMPLE_RATE);
+            const audioUrl = createManagedAudioUrl(wav);
+
+            setStatus(`Track ${i + 1}/${queue.length}: classifying ${item.track}…`);
+            const res = await engine.classify(pcm);
+            if (mySeq !== runSeq || !ready) return;
+
+            const m = computeDistributionMetrics(res.labels);
+            snapshot.rows.push({
+              id: `${item.id}-${i}`,
+              track: item.track,
+              fileRef: item.fileRef,
+              source: item.source,
+              durationS: Math.round(duration * 100) / 100,
+              primaryGenre: m.top1.label,
+              primaryScore: m.top1.score,
+              primaryPct: Math.round(m.top1.score * 1000) / 10,
+              secondaryGenre: m.top2.label,
+              secondaryPct: Math.round(m.top2.score * 1000) / 10,
+              marginPp: m.marginPp,
+              entropyBits: m.entropyBits,
+              rmsDb: desc.rmsDb,
+              centroidHz: desc.spectralCentroidHz,
+              zcrHz: desc.zcrHz,
+              device: (res.device || "wasm").toUpperCase(),
+              ms: res.ms,
+              audioUrl,
+            });
+            batchProgressCompleted = i + 1;
+            $("batchProgress").value = i + 1;
+            renderFromSnapshot();
+          }
+          if (mySeq !== runSeq || !ready) return;
+          setStatus(`Batch complete — ${snapshot.rows.length}/${queue.length} tracks auto-tagged locally.`);
+        } catch (err) {
+          if (mySeq !== runSeq || !ready) return;
+          setStatus("");
+          setError(`Batch classification failed: ${err?.message || err}`);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            $("progressWrap").hidden = true;
+            syncControls();
+            if (queuedPackId && ready) {
+              const nextPack = queuedPackId;
+              queuedPackId = null;
+              activePackId = nextPack;
+              syncControls();
+              runBatch();
+            }
+          }
+        }
+      }
+
+      function requestPackSwitch(packId) {
+        if (!PACKS[packId]) return;
+        if (busy) {
+          queuedPackId = packId;
+          setStatus(`Queued switch to ${PACKS[packId].label} after current batch finishes.`);
+          return;
+        }
+        activePackId = packId;
+        stopAudioPreview();
+        revokeAllAudioUrls();
+        snapshot = null;
+        setError("");
+        renderFromSnapshot();
+      }
+
+      for (const btn of $("packChips").querySelectorAll(".gen-chip")) {
+        btn.addEventListener("click", () => requestPackSwitch(btn.dataset.pack));
+      }
+
+      $("addFilesBtn").addEventListener("click", () => {
+        if (!busy) $("multiFile").click();
+      });
+      $("multiFile").addEventListener("change", () => {
+        if (busy) return;
+        const picked = Array.from($("multiFile").files || []);
+        for (const f of picked) {
+          customFiles.push({
+            id: `upload-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: f.name,
+            file: f,
+          });
+        }
+        $("multiFile").value = "";
+        syncControls();
+      });
+      $("clearCustomBtn").addEventListener("click", () => {
+        if (busy) return;
+        customFiles = [];
+        syncControls();
+      });
+
+      $("runBatchBtn").addEventListener("click", () => runBatch());
+      $("stopBatchBtn").addEventListener("click", () => {
+        if (!busy) return;
+        const done = batchProgressCompleted;
+        const total = batchProgressTotal;
+        runSeq++;
+        busy = false;
+        queuedPackId = null;
+        $("progressWrap").hidden = true;
+        setError("");
+        setStatus(`Batch stopped by user after ${done}/${total} tracks.`);
+        syncControls();
+      });
+
+      $("thresholdRange").addEventListener("input", () => {
+        $("thresholdOut").textContent = `${$("thresholdRange").value}%`;
+        renderFromSnapshot();
+      });
+      $("genreFilter").addEventListener("change", () => renderFromSnapshot());
+
+      // Snapshot-aligned exports
+      $("exportM3uBtn").addEventListener("click", () => {
+        if (!snapshot || !snapshot.rows.length) return;
+        const rows = evaluatedRows(snapshot, currentThreshold());
+        const m3u = formatLibraryM3u8(rows, { groupByGenre: true });
+        triggerBlobDownload(new Blob([m3u], { type: "audio/x-mpegurl;charset=utf-8" }), "music-genre-playlist.m3u8");
+      });
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!snapshot || !snapshot.rows.length) return;
+        const rows = evaluatedRows(snapshot, currentThreshold());
+        const csv = formatLibraryCsv(rows);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "music-genre-library.csv");
+      });
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!snapshot || !snapshot.rows.length) return;
+        const thrPct = Number($("thresholdRange").value);
+        const rows = evaluatedRows(snapshot, thrPct / 100).map(({ audioUrl: _drop, ...rest }) => rest);
+        const json = formatJsonReport({
+          modelId: MODEL_ID,
+          packId: snapshot.packId,
+          packLabel: snapshot.packLabel,
+          capturedAt: snapshot.capturedAt,
+          appliedThresholdPct: thrPct,
+          completedTracks: rows.length,
+          totalQueued: snapshot.totalQueued,
+          rows,
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "music-genre-library.json");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: MODEL_ID,
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 24,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          ready = true;
+          setError("");
+          syncControls();
+        },
+        dispose: async () => {
+          releasedWhileBusy = busy;
+          ready = false;
+          runSeq++;
+          busy = false;
+          queuedPackId = null;
+          engine.dispose("Model released from memory");
+        },
+        onDispose: () => {
+          const wasBusy = releasedWhileBusy || busy;
+          releasedWhileBusy = false;
+          const done = batchProgressCompleted;
+          const total = batchProgressTotal;
+          ready = false;
+          runSeq++;
+          busy = false;
+          queuedPackId = null;
+          stopAudioPreview();
+          $("progressWrap").hidden = true;
+          setError("");
+          setStatus(
+            wasBusy
+              ? `Batch stopped after ${done}/${total} tracks — model released from memory.`
+              : "Model released from memory — files stay cached locally.",
+          );
+          syncControls();
+        },
+      });
+
+      renderFromSnapshot();
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        busy = false;
+        stopAudioPreview();
+        revokeAllAudioUrls();
+        revokePendingDownloads();
+        engine.dispose("Page unloaded");
+      });
+    </script>
+  </body>
+</html>

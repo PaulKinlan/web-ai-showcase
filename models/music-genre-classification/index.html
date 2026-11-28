@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Music genre classification — name a song's genre in your browser · Web AI Showcase</title>
     <meta
       name="description"
@@ -13,6 +14,14 @@
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a></p>
+
+    <nav class="ladder-nav" aria-label="Music genre classification use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics</a>
+      <a href="./practical/">Practical</a>
+      <a href="./wild/">Wild</a>
+      <a href="./multi-model/">Multi-model</a>
+    </nav>
 
     <header>
       <p class="eyebrow">audio-classification · audio · WASM · ~24 MB</p>
@@ -25,6 +34,7 @@
       </p>
     </header>
 
+    <main>
     <section class="panel" aria-labelledby="glance-h">
       <h3 id="glance-h">At a glance</h3>
       <table class="inside-table">
@@ -58,8 +68,8 @@
           <input type="file" id="file" accept="audio/*" hidden />
         </div>
         <div class="gen-samples" id="samples">
-          <button class="gen-chip" type="button" data-src="sample-jazz.wav" data-name="Chord progression">🎷 Chord progression</button>
-          <button class="gen-chip" type="button" data-src="sample-hiphop.wav" data-name="Drum beat">🥁 Drum beat</button>
+          <button class="gen-chip" type="button" data-src="sample-jazz.wav" data-name="Chord progression" disabled>🎷 Chord progression</button>
+          <button class="gen-chip" type="button" data-src="sample-hiphop.wav" data-name="Drum beat" disabled>🥁 Drum beat</button>
         </div>
       </div>
 
@@ -72,6 +82,28 @@
         <span>backend <b id="rBackend">–</b></span>
         <span>latency <b id="rMs">–</b></span>
         <span>clip <b id="rDur">–</b></span>
+      </div>
+    </section>
+
+    <section aria-labelledby="uc-h">
+      <h2 id="uc-h">Use-case ladder</h2>
+      <div class="model-grid">
+        <a class="model-card" href="./basics/">
+          <h3>Basics · 10-Genre Probability, Waveform &amp; Sliding-Window Timeline Inspector</h3>
+          <p class="muted">Audition bundled WAVs, deterministic synthesized genre loops, or local files; inspect RMS/centroid descriptors, entropy, top-1/top-2 margin, and slice-by-slice temporal genre stability — with <code>Show the code</code> synced to <code>worker.js</code>.</p>
+        </a>
+        <a class="model-card" href="./practical/">
+          <h3>Practical · Batch Music Library &amp; Playlist Auto-Tagger</h3>
+          <p class="muted">Classify multi-track demo crates or uploaded audio files on-device with live confidence thresholds, review flags, inline playback preview, and snapshot-aligned <code>.m3u8</code>, formula-safe <code>.csv</code>, and <code>.json</code> library exports.</p>
+        </a>
+        <a class="model-card" href="./wild/">
+          <h3>Wild · Live Audio Perturbation &amp; Genre-Morphing Stress Lab</h3>
+          <p class="muted">Dial real-time DSP transforms — varispeed tempo/pitch shift (0.7×–1.4×), low-pass/high-pass filters, metal overdrive saturation, bitcrush, and vinyl noise — and plot exact before-vs-after probability shifts across all 10 genres.</p>
+        </a>
+        <a class="model-card" href="./multi-model/">
+          <h3>Multi-model · Neural Audio Codec Resilience Bench (SNAC 24kHz → Music Genre)</h3>
+          <p class="muted">Compress tracks ~380× to ~0.99 kbps discrete audio tokens through SNAC 24kHz (~80.3 MB) and re-classify with DistilHuBERT (~24 MB) in isolated workers to measure whether musical genre survives extreme neural compression.</p>
+        </a>
       </div>
     </section>
 
@@ -122,6 +154,7 @@ const out = await classify(audioFloat32, { top_k: 10 });
         <li><a href="https://huggingface.co/docs/transformers.js/index" target="_blank" rel="noopener">Transformers.js documentation</a></li>
       </ul>
     </section>
+    </main>
 
     <footer class="byline">
       Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
@@ -143,11 +176,52 @@ const out = await classify(audioFloat32, { top_k: 10 });
       const $ = (id) => document.getElementById(id);
       const engine = new GenreEngine();
       let ready = false;
+      let runSeq = 0;
+      let recorder = null;
 
       function setStatus(msg, err) {
         $("runStatus").hidden = !msg;
         $("runStatus").textContent = msg || "";
         $("runStatus").classList.toggle("err", !!err);
+      }
+
+      function renderVerdict(top) {
+        const el = $("verdict");
+        const em = document.createElement("span");
+        em.className = "gen-emoji";
+        em.setAttribute("aria-hidden", "true");
+        em.textContent = emoji(top.label);
+
+        const labelNode = document.createTextNode(prettyLabel(top.label));
+        const pct = document.createElement("span");
+        pct.className = "gen-verdict-score";
+        pct.textContent = `· ${(top.score * 100).toFixed(0)}%`;
+        el.replaceChildren(em, labelNode, pct);
+      }
+
+      function setControlsEnabled(enabled) {
+        $("pickBtn").disabled = !enabled;
+        for (const chip of $("samples").querySelectorAll(".gen-chip")) {
+          chip.disabled = !enabled;
+        }
+        if (enabled && MicRecorder.supported()) {
+          $("recBtn").disabled = false;
+          $("recBtn").title = "";
+        } else {
+          $("recBtn").disabled = true;
+          if (!MicRecorder.supported()) {
+            $("recBtn").title = "Recording needs microphone support";
+          }
+        }
+      }
+
+      function abortRecIfActive() {
+        if (!recorder) return;
+        clearTimeout($("recBtn")._stopAt);
+        recorder.abort();
+        recorder = null;
+        $("recBtn").textContent = "● Record 8s";
+        $("recBtn").classList.remove("recording");
       }
 
       createModelLoader({
@@ -159,25 +233,39 @@ const out = await classify(audioFloat32, { top_k: 10 });
           sizeMB: 24,
           requiresWebGPU: false,
         },
-        load: async (onProgress) => { await engine.load(onProgress); return engine; },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
         onReady: () => {
           ready = true;
-          $("pickBtn").disabled = false;
-          if (MicRecorder.supported()) $("recBtn").disabled = false;
-          else { $("recBtn").disabled = true; $("recBtn").title = "Recording needs microphone support"; }
+          setControlsEnabled(true);
+          setStatus("");
+        },
+        dispose: async () => {
+          ready = false;
+          runSeq++;
+          engine.dispose("Model released from memory");
+        },
+        onDispose: () => {
+          ready = false;
+          runSeq++;
+          abortRecIfActive();
+          setControlsEnabled(false);
+          setStatus("");
         },
       });
 
-      async function classifyPcm(pcm, duration, name) {
+      async function classifyPcm(pcm, duration, name, mySeq) {
+        if (mySeq !== runSeq || !ready) return;
         drawWaveform($("wave"), pcm);
         $("clipInfo").textContent = `${name} · ${duration.toFixed(1)}s`;
         $("verdict").textContent = "Listening…";
         try {
           const r = await engine.classify(pcm);
+          if (mySeq !== runSeq || !ready) return;
           const top = r.labels[0];
-          $("verdict").innerHTML =
-            `<span class="gen-emoji" aria-hidden="true">${emoji(top.label)}</span>` +
-            `${prettyLabel(top.label)} <span style="font-weight:400;color:var(--muted);font-size:1rem">· ${(top.score * 100).toFixed(0)}%</span>`;
+          renderVerdict(top);
           renderGenreBars($("bars"), r.labels);
           $("readout").hidden = false;
           $("rBackend").textContent = r.device.toUpperCase();
@@ -185,25 +273,38 @@ const out = await classify(audioFloat32, { top_k: 10 });
           $("rDur").textContent = r.durationS.toFixed(1) + "s";
           setStatus("");
         } catch (err) {
+          if (mySeq !== runSeq || !ready) return;
           $("verdict").textContent = "";
-          setStatus("Classification failed: " + err.message, true);
+          setStatus("Classification failed: " + (err?.message || err), true);
         }
       }
 
       async function loadUrl(url, name) {
         if (!ready) return;
+        const mySeq = ++runSeq;
         setStatus("Decoding…");
         try {
           const { pcm, duration } = await urlToMono16k(url);
-          await classifyPcm(pcm, duration, name);
-        } catch (err) { setStatus("Could not decode audio: " + err.message, true); }
+          if (mySeq !== runSeq || !ready) return;
+          await classifyPcm(pcm, duration, name, mySeq);
+        } catch (err) {
+          if (mySeq !== runSeq || !ready) return;
+          setStatus("Could not decode audio: " + (err?.message || err), true);
+        }
       }
+
       async function loadBlob(blob, name) {
+        if (!ready) return;
+        const mySeq = ++runSeq;
         setStatus("Decoding…");
         try {
           const { pcm, duration } = await blobToMono16k(blob);
-          await classifyPcm(pcm, duration, name);
-        } catch (err) { setStatus("Could not decode audio: " + err.message, true); }
+          if (mySeq !== runSeq || !ready) return;
+          await classifyPcm(pcm, duration, name, mySeq);
+        } catch (err) {
+          if (mySeq !== runSeq || !ready) return;
+          setStatus("Could not decode audio: " + (err?.message || err), true);
+        }
       }
 
       // samples
@@ -215,6 +316,7 @@ const out = await classify(audioFloat32, { top_k: 10 });
       $("file").addEventListener("change", () => {
         const f = $("file").files[0];
         if (f) loadBlob(f, f.name);
+        $("file").value = "";
       });
       // drag & drop
       const drop = $("drop");
@@ -231,9 +333,12 @@ const out = await classify(audioFloat32, { top_k: 10 });
         else setStatus("Please drop an audio file.", true);
       });
       // record
-      let recorder = null;
       $("recBtn").addEventListener("click", async () => {
-        if (recorder) return;
+        if (!ready) return;
+        if (recorder) {
+          await finishRec();
+          return;
+        }
         try {
           recorder = new MicRecorder();
           await recorder.start();
@@ -243,18 +348,27 @@ const out = await classify(audioFloat32, { top_k: 10 });
           $("recBtn")._stopAt = stopAt;
         } catch (err) {
           recorder = null;
-          setStatus("Microphone unavailable: " + err.message, true);
+          setStatus("Microphone unavailable: " + (err?.message || err), true);
         }
       });
       async function finishRec() {
         if (!recorder) return;
         clearTimeout($("recBtn")._stopAt);
-        const { blob } = await recorder.stop();
+        const rec = recorder;
         recorder = null;
+        const { blob, url } = await rec.stop();
+        if (url) {
+          try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        }
         $("recBtn").textContent = "● Record 8s";
         $("recBtn").classList.remove("recording");
-        await loadBlob(blob, "Your recording");
+        if (ready) await loadBlob(blob, "Your recording");
       }
+
+      window.addEventListener("pagehide", () => {
+        abortRecIfActive();
+        engine.dispose("Page unloaded");
+      });
     </script>
   </body>
 </html>
