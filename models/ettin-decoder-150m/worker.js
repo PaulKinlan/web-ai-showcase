@@ -8,7 +8,7 @@
 // Backend:  WebGPU q4f16 (144.31 MB) when shader-f16 is present; CPU WASM q4 (230.82 MB) fallback.
 // Note:     Pretrained base completion model — never wraps prompts in ChatML tags.
 
-import { computeTopKFromLogits, ONNX_REPO, selectBackendConfig } from "./ettin-core.mjs";
+import { computeTopKFromLogits, selectBackendConfig } from "./ettin-core.mjs";
 
 const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0";
 
@@ -17,18 +17,25 @@ let tokenizer = null;
 let model = null;
 let activeConfig = null;
 let activeRequestedBackend = null;
+let lastGpu = null;
 let loadingPromise = null;
 let loadingBackend = null;
 let loadEpoch = 0;
 let activeStopper = null;
 let activeRunId = null;
 
-// Strictly FIFO serialization of all ONNX Runtime model operations (generate, topk, dispose).
+// Strictly FIFO serialization of all ONNX Runtime model operations (load, generate, topk, dispose).
 let opQueue = Promise.resolve();
 function enqueueOp(fn) {
   const next = opQueue.then(fn, fn);
   opQueue = next.catch(() => {});
   return next;
+}
+
+function makeCancelError(message) {
+  const err = new Error(message);
+  err.cancelledByEpoch = true;
+  return err;
 }
 
 function post(msg, transfer = undefined) {
@@ -79,10 +86,7 @@ async function probeGPU() {
   }
 }
 
-async function disposeLoaded() {
-  loadEpoch += 1;
-  loadingPromise = null;
-  loadingBackend = null;
+async function releaseCurrentModelOnly() {
   if (activeStopper) {
     try {
       activeStopper.interrupt();
@@ -99,9 +103,17 @@ async function disposeLoaded() {
   } catch { /* ignore */ }
 }
 
+async function disposeLoaded() {
+  loadEpoch += 1;
+  loadingPromise = null;
+  loadingBackend = null;
+  await releaseCurrentModelOnly();
+}
+
 async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}) {
   const reqBackend = String(preferredBackend || "auto").toLowerCase();
 
+  // Synchronous coalescing before any await.
   if (loadingPromise && loadingBackend === reqBackend) {
     const res = await loadingPromise;
     if (emitReady && model && tokenizer && activeConfig) {
@@ -110,60 +122,79 @@ async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}
     return activeConfig;
   }
 
-  const gpu = await probeGPU();
-  const target = selectBackendConfig({
-    preferredBackend: reqBackend,
-    hasWebGPU: gpu.hasWebGPU,
-    hasShaderF16: gpu.hasShaderF16,
-  });
-
-  const canReuse = Boolean(
+  // Fast synchronous reuse when the requested backend is already loaded.
+  if (
     model &&
-      tokenizer &&
-      activeConfig &&
-      (activeConfig.device === target.device ||
-        (reqBackend === "auto" && activeRequestedBackend === "auto")),
-  );
-  if (canReuse) {
-    if (emitReady) post({ type: "ready", ...activeConfig, gpu });
+    tokenizer &&
+    activeConfig &&
+    (reqBackend === activeRequestedBackend || (reqBackend === "wasm" && activeConfig.device === "wasm"))
+  ) {
+    if (emitReady) post({ type: "ready", ...activeConfig, gpu: lastGpu });
     return activeConfig;
   }
 
-  if (model || tokenizer || loadingPromise) {
-    await disposeLoaded();
-  }
-
+  // Assign epoch, loadingBackend, and loadingPromise synchronously BEFORE any await (including probeGPU).
   const myEpoch = ++loadEpoch;
   loadingBackend = reqBackend;
 
   const task = (async () => {
+    const gpu = await probeGPU();
+    if (myEpoch !== loadEpoch) {
+      throw makeCancelError("Model load cancelled by dispose or newer load");
+    }
+    const target = selectBackendConfig({
+      preferredBackend: reqBackend,
+      hasWebGPU: gpu.hasWebGPU,
+      hasShaderF16: gpu.hasShaderF16,
+    });
+
+    // If the resolved target device matches the currently resident model, reuse cleanly.
+    if (model && tokenizer && activeConfig && activeConfig.device === target.device) {
+      activeRequestedBackend = reqBackend;
+      lastGpu = gpu;
+      return { config: activeConfig, gpu };
+    }
+
+    if (model || tokenizer) {
+      await releaseCurrentModelOnly();
+    }
+    if (myEpoch !== loadEpoch) {
+      throw makeCancelError("Model load cancelled by dispose or newer load");
+    }
+
     if (!mod) {
       mod = await import(TRANSFORMERS_URL);
     }
     if (myEpoch !== loadEpoch) {
-      throw new Error("Model load cancelled by dispose");
+      throw makeCancelError("Model load cancelled by dispose or newer load");
     }
     const { AutoTokenizer, AutoModelForCausalLM, env } = mod;
     env.allowLocalModels = false;
 
-    const loadedTokenizer = await AutoTokenizer.from_pretrained(ONNX_REPO, {
-      progress_callback: postProgress,
-    });
+    const loadedTokenizer = await AutoTokenizer.from_pretrained(
+      "onnx-community/ettin-decoder-150m-ONNX",
+      {
+        progress_callback: postProgress,
+      },
+    );
     if (myEpoch !== loadEpoch) {
-      throw new Error("Model load cancelled by dispose");
+      throw makeCancelError("Model load cancelled by dispose or newer load");
     }
 
     let chosen = target;
     let loadedModel;
     try {
-      loadedModel = await AutoModelForCausalLM.from_pretrained(ONNX_REPO, {
-        device: chosen.device,
-        dtype: chosen.dtype,
-        progress_callback: postProgress,
-      });
+      loadedModel = await AutoModelForCausalLM.from_pretrained(
+        "onnx-community/ettin-decoder-150m-ONNX",
+        {
+          device: chosen.device,
+          dtype: chosen.dtype,
+          progress_callback: postProgress,
+        },
+      );
     } catch (err) {
       if (myEpoch !== loadEpoch) {
-        throw new Error("Model load cancelled by dispose");
+        throw makeCancelError("Model load cancelled by dispose or newer load");
       }
       if (chosen.device === "webgpu") {
         post({
@@ -174,11 +205,14 @@ async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}
           ...selectBackendConfig({ preferredBackend: "wasm" }),
           reason: `webgpu-load-failed: ${String(err?.message || err).slice(0, 120)}`,
         };
-        loadedModel = await AutoModelForCausalLM.from_pretrained(ONNX_REPO, {
-          device: chosen.device,
-          dtype: chosen.dtype,
-          progress_callback: postProgress,
-        });
+        loadedModel = await AutoModelForCausalLM.from_pretrained(
+          "onnx-community/ettin-decoder-150m-ONNX",
+          {
+            device: chosen.device,
+            dtype: chosen.dtype,
+            progress_callback: postProgress,
+          },
+        );
       } else {
         throw err;
       }
@@ -188,13 +222,14 @@ async function ensureLoaded(preferredBackend = "auto", { emitReady = true } = {}
       try {
         await loadedModel?.dispose?.();
       } catch { /* ignore */ }
-      throw new Error("Model load cancelled by dispose");
+      throw makeCancelError("Model load cancelled by dispose or newer load");
     }
 
     tokenizer = loadedTokenizer;
     model = loadedModel;
     activeConfig = chosen;
     activeRequestedBackend = reqBackend;
+    lastGpu = gpu;
     return { config: chosen, gpu };
   })();
 
@@ -435,7 +470,7 @@ self.addEventListener("message", async (e) => {
       });
       post({ type: "probe-result", gpu, recommended });
     } else if (type === "load") {
-      await ensureLoaded(data.backend || "auto", { emitReady: true });
+      await enqueueOp(() => ensureLoaded(data.backend || "auto", { emitReady: true }));
     } else if (type === "generate") {
       await enqueueOp(() => generate(data));
     } else if (type === "nextTokenTopK") {
@@ -447,6 +482,9 @@ self.addEventListener("message", async (e) => {
         } catch { /* ignore */ }
       }
     } else if (type === "dispose") {
+      // Immediately invalidate any in-flight load and interrupt any streaming generation
+      // before enqueuing final resource cleanup.
+      loadEpoch += 1;
       if (activeStopper) {
         try {
           activeStopper.interrupt();
@@ -458,6 +496,8 @@ self.addEventListener("message", async (e) => {
       });
     }
   } catch (err) {
+    // Suppress error messages from intentional epoch cancellations (dispose or superseding load).
+    if (err?.cancelledByEpoch) return;
     post({ type: "error", id: data.id ?? null, message: String(err?.message || err) });
   }
 });

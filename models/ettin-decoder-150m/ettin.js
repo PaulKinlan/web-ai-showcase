@@ -267,6 +267,8 @@ export class EttinDecoderEngine {
     }
     const worker = this._ensureWorker();
     const shouldPost = this._loadWaiters.length === 0 || this._loadingBackend !== reqBackend;
+    // Mark not-ready before posting a backend-switching load so no inference job slips in early.
+    this.ready = false;
     this._loadingBackend = reqBackend;
     return new Promise((resolve, reject) => {
       this._loadWaiters.push({ resolve, reject });

@@ -9,7 +9,6 @@
 
 import {
   computeTopKFromLogits,
-  ENCODER_ONNX_REPO,
   ENCODER_WASM_DTYPE,
   ENCODER_WASM_SIZE_MB,
 } from "./ettin-core.mjs";
@@ -22,12 +21,18 @@ let model = null;
 let loadingPromise = null;
 let loadEpoch = 0;
 
-// Strictly FIFO serialization of ONNX Runtime WASM operations (fillMask, dispose).
+// Strictly FIFO serialization of ONNX Runtime WASM operations (load, fillMask, dispose).
 let opQueue = Promise.resolve();
 function enqueueOp(fn) {
   const next = opQueue.then(fn, fn);
   opQueue = next.catch(() => {});
   return next;
+}
+
+function makeCancelError(message) {
+  const err = new Error(message);
+  err.cancelledByEpoch = true;
+  return err;
 }
 
 function post(msg, transfer = undefined) {
@@ -99,28 +104,34 @@ async function ensureLoaded({ emitReady = true } = {}) {
       mod = await import(TRANSFORMERS_URL);
     }
     if (myEpoch !== loadEpoch) {
-      throw new Error("Encoder load cancelled by dispose");
+      throw makeCancelError("Encoder load cancelled by dispose");
     }
     const { AutoTokenizer, AutoModelForMaskedLM, env } = mod;
     env.allowLocalModels = false;
 
-    const loadedTokenizer = await AutoTokenizer.from_pretrained(ENCODER_ONNX_REPO, {
-      progress_callback: postProgress,
-    });
+    const loadedTokenizer = await AutoTokenizer.from_pretrained(
+      "onnx-community/ettin-encoder-32m-ONNX",
+      {
+        progress_callback: postProgress,
+      },
+    );
     if (myEpoch !== loadEpoch) {
-      throw new Error("Encoder load cancelled by dispose");
+      throw makeCancelError("Encoder load cancelled by dispose");
     }
 
-    const loadedModel = await AutoModelForMaskedLM.from_pretrained(ENCODER_ONNX_REPO, {
-      device: "wasm",
-      dtype: ENCODER_WASM_DTYPE,
-      progress_callback: postProgress,
-    });
+    const loadedModel = await AutoModelForMaskedLM.from_pretrained(
+      "onnx-community/ettin-encoder-32m-ONNX",
+      {
+        device: "wasm",
+        dtype: ENCODER_WASM_DTYPE,
+        progress_callback: postProgress,
+      },
+    );
     if (myEpoch !== loadEpoch) {
       try {
         await loadedModel?.dispose?.();
       } catch { /* ignore */ }
-      throw new Error("Encoder load cancelled by dispose");
+      throw makeCancelError("Encoder load cancelled by dispose");
     }
 
     tokenizer = loadedTokenizer;
@@ -251,16 +262,18 @@ self.addEventListener("message", async (e) => {
   const { type } = data;
   try {
     if (type === "load") {
-      await ensureLoaded({ emitReady: true });
+      await enqueueOp(() => ensureLoaded({ emitReady: true }));
     } else if (type === "fillMask") {
       await enqueueOp(() => fillMask(data));
     } else if (type === "dispose") {
+      loadEpoch += 1;
       await enqueueOp(async () => {
         await disposeLoaded();
         post({ type: "disposed" });
       });
     }
   } catch (err) {
+    if (err?.cancelledByEpoch) return;
     post({ type: "error", id: data.id ?? null, message: String(err?.message || err) });
   }
 });

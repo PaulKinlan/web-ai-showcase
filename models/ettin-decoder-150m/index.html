@@ -597,6 +597,9 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let loaderEpoch = 0;
+      let probedAutoSizeMB = WASM_SIZE_MB;
+      let stopRequested = false;
       let selectedPresetId = PROMPT_PRESETS[0].id;
       let queuedPresetId = null;
 
@@ -675,6 +678,7 @@
 
       let activeLoader = null;
       function mountLoader(sizeMB) {
+        const myLoaderEpoch = ++loaderEpoch;
         activeLoader = createModelLoader({
           mount: loaderMount,
           model: {
@@ -688,24 +692,29 @@
             return info;
           },
           onReady: (info) => {
+            if (myLoaderEpoch !== loaderEpoch) return;
             modelReady = true;
             mBackend.textContent = `${info.device.toUpperCase()} · ${info.dtype}`;
             setStatus(`Ready on ${info.device.toUpperCase()} (${info.dtypeLabel}). Click Complete Prefix or Inspect Next-Token Top-12.`);
             syncControls();
           },
           onError: (err) => {
+            if (myLoaderEpoch !== loaderEpoch) return;
             modelReady = false;
             setStatus(`Model load failed: ${err?.message || err}`, true);
             syncControls();
           },
           dispose: async () => {
+            if (myLoaderEpoch !== loaderEpoch) return;
             runSeq += 1;
             busy = false;
             engine.dispose("User released Ettin-Decoder-150M from memory");
           },
           onDispose: () => {
+            if (myLoaderEpoch !== loaderEpoch) return;
             modelReady = false;
             busy = false;
+            queuedPresetId = null;
             syncControls();
             setStatus("Ettin-Decoder-150M released from memory. Reload above to run inference again.");
           },
@@ -718,7 +727,7 @@
         engine.dispose("Switching backend");
         modelReady = false;
         syncControls();
-        const sizeMB = backendSelect.value === "wasm" ? WASM_SIZE_MB : WEBGPU_SIZE_MB;
+        const sizeMB = backendSelect.value === "wasm" ? WASM_SIZE_MB : probedAutoSizeMB;
         mountLoader(sizeMB);
       });
 
@@ -727,13 +736,15 @@
         try {
           const res = await engine.probe();
           const rec = res.recommended;
+          probedAutoSizeMB = rec.sizeMB;
           gpuProbe.textContent = res.gpu.hasWebGPU && res.gpu.hasShaderF16
             ? `WebGPU + shader-f16 detected — Auto will load q4f16 (${WEBGPU_SIZE_MB} MB).`
             : `${res.gpu.detail} — Auto will run CPU WASM q4 (${WASM_SIZE_MB} MB).`;
-          mountLoader(rec.sizeMB);
+          mountLoader(probedAutoSizeMB);
         } catch (err) {
+          probedAutoSizeMB = WASM_SIZE_MB;
           gpuProbe.textContent = `Capability probe unavailable (${err?.message || err}) — defaulting to CPU WASM q4 (${WASM_SIZE_MB} MB).`;
-          mountLoader(WASM_SIZE_MB);
+          mountLoader(probedAutoSizeMB);
         }
       })();
 
@@ -749,6 +760,7 @@
         const temperature = Number(tempRange.value) || 0.7;
 
         const seq = ++runSeq;
+        stopRequested = false;
         busy = true;
         syncControls();
         setStatus(doSample ? `Streaming up to ${maxNewTokens} sampled tokens (T=${temperature.toFixed(2)})…` : `Streaming up to ${maxNewTokens} greedy tokens…`);
@@ -768,6 +780,11 @@
           topkMeta.textContent = `Forward pass: ${topkRes.ms} ms · Shannon entropy ${topkRes.entropyBits.toFixed(2)} bits over ${topkRes.totalVocab.toLocaleString()} tokens (${topkRes.device.toUpperCase()} ${topkRes.dtype})`;
           renderTopKBars(topkBars, topkRes.tokens, { maxBars: 12 });
           renderTokenChips(tokenChips, topkRes.promptTokenPieces);
+
+          if (stopRequested) {
+            setStatus("Stopped before token streaming began.");
+            return;
+          }
 
           const res = await engine.generate({
             prompt: promptSnapshot,
@@ -856,6 +873,7 @@
       completeBtn.addEventListener("click", runComplete);
       inspectBtn.addEventListener("click", runInspectOnly);
       stopBtn.addEventListener("click", () => {
+        stopRequested = true;
         engine.cancel();
         setStatus("Stopping generation…");
       });

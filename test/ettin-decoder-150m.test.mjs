@@ -320,6 +320,17 @@ test("EttinDecoderEngine enforces FIFO serialization, coalesced load(), error/me
   assert.equal(opsAfterFirstDone.length, 2);
   assert.equal(opsAfterFirstDone[1].type, "generate");
 
+  // Backend-switching load() marks engine not-ready immediately so no job slips into the old backend
+  const switchP = engine.load(null, { backend: "webgpu" });
+  assert.equal(engine.ready, false);
+  await assert.rejects(engine.nextTokenTopK({ prompt: "Blocked while switching" }), /not initialised/);
+  spawned[1].emit("message", {
+    data: { type: "ready", device: "webgpu", dtype: "q4f16", dtypeLabel: "q4f16 (WebGPU)", sizeMB: 144.31 },
+  });
+  const switched = await switchP;
+  assert.equal(switched.device, "webgpu");
+  assert.equal(engine.ready, true);
+
   // Enqueue op #3 behind in-flight op #2, then dispose() -> BOTH reject immediately + worker terminates!
   const q3 = engine.nextTokenTopK({ prompt: "Third", k: 5 });
   engine.dispose("Manual release");
@@ -451,9 +462,37 @@ test("all 5 routes and workers satisfy pin hygiene, AST 2-arg .encode(), zero .i
   assert.match(workerSrc, /shader-f16/);
   assert.match(workerSrc, /activeRequestedBackend/);
   assert.match(workerSrc, /AutoModelForCausalLM/);
+  assert.match(workerSrc, /enqueueOp\(\(\) => ensureLoaded\(/);
+  assert.match(workerSrc, /cancelledByEpoch/);
+  // Literal repo IDs at every from_pretrained(...) call site for audit-model-currency.mjs
+  assert.match(
+    workerSrc,
+    /AutoTokenizer\.from_pretrained\(\s*"onnx-community\/ettin-decoder-150m-ONNX"/,
+    "worker.js must pass literal repo ID to AutoTokenizer.from_pretrained",
+  );
+  const decoderModelCalls = [
+    ...workerSrc.matchAll(/AutoModelForCausalLM\.from_pretrained\(\s*"onnx-community\/ettin-decoder-150m-ONNX"/g),
+  ];
+  assert.equal(
+    decoderModelCalls.length,
+    2,
+    "worker.js must pass literal repo ID to both AutoModelForCausalLM.from_pretrained call sites",
+  );
 
   const encWorkerSrc = fs.readFileSync(path.join(MODEL_DIR, "encoder-worker.js"), "utf8");
   assert.match(encWorkerSrc, /AutoModelForMaskedLM/);
+  assert.match(encWorkerSrc, /enqueueOp\(\(\) => ensureLoaded\(/);
+  assert.match(encWorkerSrc, /cancelledByEpoch/);
+  assert.match(
+    encWorkerSrc,
+    /AutoTokenizer\.from_pretrained\(\s*"onnx-community\/ettin-encoder-32m-ONNX"/,
+    "encoder-worker.js must pass literal repo ID to AutoTokenizer.from_pretrained",
+  );
+  assert.match(
+    encWorkerSrc,
+    /AutoModelForMaskedLM\.from_pretrained\(\s*"onnx-community\/ettin-encoder-32m-ONNX"/,
+    "encoder-worker.js must pass literal repo ID to AutoModelForMaskedLM.from_pretrained",
+  );
 
   // All 5 HTML routes structural checks
   const routes = [
@@ -501,7 +540,13 @@ test("all 5 routes and workers satisfy pin hygiene, AST 2-arg .encode(), zero .i
   assert.match(multiHtml, /modelId:\s*"onnx-community\/ettin-encoder-32m-ONNX"/);
   assert.match(multiHtml, /decBusy/);
   assert.match(multiHtml, /encBusy/);
+  assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /revokePendingDownloads/);
+
+  // Practical mid-batch release re-enables checkboxes & guards addCustomItem while busy
+  const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?renderQueue\(\)/);
+  assert.match(practicalHtml, /function addCustomItem\(\)\s*\{\s*if \(busy\) return;/);
 
   // Validate conformance.json and _questions.json (when present)
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));

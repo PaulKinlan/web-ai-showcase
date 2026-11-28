@@ -598,8 +598,14 @@
       function updateComparisonDisplays() {
         mDecEnt.textContent = lastDecRes ? `${lastDecRes.entropyBits.toFixed(2)} bits` : "–";
         mEncEnt.textContent = lastEncRes ? `${lastEncRes.entropyBits.toFixed(2)} bits` : "–";
+        const aligned = Boolean(
+          lastDecRes &&
+            lastEncRes &&
+            lastDecRes.sentence &&
+            lastDecRes.sentence === lastEncRes.sentence,
+        );
 
-        if (lastDecRes && lastEncRes) {
+        if (aligned) {
           const gain = lastDecRes.entropyBits - lastEncRes.entropyBits;
           mInfoGain.textContent = `${gain >= 0 ? "+" : ""}${gain.toFixed(2)} bits`;
           const kl = lastEncRes.probs && lastDecRes.probs
@@ -689,9 +695,28 @@
           }
           candBody.replaceChildren(cFrag);
         } else {
+          lastRankRows = [];
           mInfoGain.textContent = "–";
           mKlBits.textContent = "–";
           mLatency.textContent = `${lastDecRes ? lastDecRes.ms + " ms" : "–"} / ${lastEncRes ? lastEncRes.ms + " ms" : "–"}`;
+          const note = lastDecRes && lastEncRes
+            ? "Stages evaluated different sentences — run both stages on the same sentence to compute cross-twin ΔH, KL, and rank shifts."
+            : "Run both twins on the same sentence to compute exact 50,368-vocabulary rank shifts.";
+          const tr1 = document.createElement("tr");
+          const td1 = document.createElement("td");
+          td1.colSpan = 7;
+          td1.className = "muted";
+          td1.textContent = note;
+          tr1.append(td1);
+          rankBody.replaceChildren(tr1);
+
+          const tr2 = document.createElement("tr");
+          const td2 = document.createElement("td");
+          td2.colSpan = 5;
+          td2.className = "muted";
+          td2.textContent = note;
+          tr2.append(td2);
+          candBody.replaceChildren(tr2);
         }
         syncControls();
       }
@@ -781,15 +806,19 @@
             candidates,
           });
           if (mySeq !== decSeq) return null;
-          lastDecRes = res;
+          lastDecRes = { ...res, sentence: split.fullMasked };
           decMeta.textContent = `${res.ms} ms · ${res.device.toUpperCase()} ${res.dtype} · H = ${res.entropyBits.toFixed(2)} bits · Top-1 "${formatTokenDisplay(res.tokens[0]?.token ?? "")}" (${((res.tokens[0]?.prob ?? 0) * 100).toFixed(1)}%)`;
           renderTopKBars(decBars, res.tokens, { maxBars: 10 });
-          return res;
+          return lastDecRes;
+        } catch (err) {
+          if (mySeq !== decSeq) return null;
+          throw err;
         } finally {
           if (mySeq === decSeq) {
             decBusy = false;
             syncControls();
           }
+          flushQueuedPreset();
         }
       }
 
@@ -808,15 +837,19 @@
           if (!res.hasMask) {
             throw new Error("Sentence must contain [MASK] for Ettin-Encoder-32M.");
           }
-          lastEncRes = res;
+          lastEncRes = { ...res, sentence: split.fullMasked };
           encMeta.textContent = `${res.ms} ms · ${res.device.toUpperCase()} ${res.dtype} · H = ${res.entropyBits.toFixed(2)} bits · Top-1 "${formatTokenDisplay(res.tokens[0]?.token ?? "")}" (${((res.tokens[0]?.prob ?? 0) * 100).toFixed(1)}%)`;
           renderTopKBars(encBars, res.tokens, { maxBars: 10 });
-          return res;
+          return lastEncRes;
+        } catch (err) {
+          if (mySeq !== encSeq) return null;
+          throw err;
         } finally {
           if (mySeq === encSeq) {
             encBusy = false;
             syncControls();
           }
+          flushQueuedPreset();
         }
       }
 
@@ -837,25 +870,36 @@
         }
         const candidates = parseCandidates();
         setStatus("Running Stage 1 (Causal Decoder) + Stage 2 (Bidirectional Encoder) on-device…");
-        try {
-          const [dRes, eRes] = await Promise.all([
-            runDecoderStage(split, candidates),
-            runEncoderStage(split, candidates),
-          ]);
-          if (dRes && eRes) {
-            updateComparisonDisplays();
-            const gain = dRes.entropyBits - eRes.entropyBits;
-            const topEnc = formatTokenDisplay(eRes.tokens[0]?.token ?? "");
-            const topDec = formatTokenDisplay(dRes.tokens[0]?.token ?? "");
-            setStatus(
-              `Head-to-head complete! Left-only Decoder predicted "${topDec}" (H=${dRes.entropyBits.toFixed(2)} bits) vs Bidirectional Encoder "${topEnc}" (H=${eRes.entropyBits.toFixed(2)} bits) → ΔH = ${gain >= 0 ? "+" : ""}${gain.toFixed(2)} bits.`,
-            );
-          }
-        } catch (err) {
-          setStatus(`Head-to-head error: ${err?.message || err}`, true);
-        } finally {
-          flushQueuedPreset();
+        const [dSettled, eSettled] = await Promise.allSettled([
+          runDecoderStage(split, candidates),
+          runEncoderStage(split, candidates),
+        ]);
+        const dRes = dSettled.status === "fulfilled" ? dSettled.value : null;
+        const eRes = eSettled.status === "fulfilled" ? eSettled.value : null;
+        const dErr = dSettled.status === "rejected" ? dSettled.reason : null;
+        const eErr = eSettled.status === "rejected" ? eSettled.reason : null;
+
+        if (dRes || eRes) {
+          updateComparisonDisplays();
         }
+        if (dRes && eRes) {
+          const gain = dRes.entropyBits - eRes.entropyBits;
+          const topEnc = formatTokenDisplay(eRes.tokens[0]?.token ?? "");
+          const topDec = formatTokenDisplay(dRes.tokens[0]?.token ?? "");
+          setStatus(
+            `Head-to-head complete! Left-only Decoder predicted "${topDec}" (H=${dRes.entropyBits.toFixed(2)} bits) vs Bidirectional Encoder "${topEnc}" (H=${eRes.entropyBits.toFixed(2)} bits) → ΔH = ${gain >= 0 ? "+" : ""}${gain.toFixed(2)} bits.`,
+          );
+        } else if (dErr || eErr) {
+          const msgs = [];
+          if (dErr) msgs.push(`Stage 1: ${dErr?.message || dErr}`);
+          if (eErr) msgs.push(`Stage 2: ${eErr?.message || eErr}`);
+          setStatus(`Head-to-head error: ${msgs.join(" · ")}`, true);
+        } else if (eRes && !dRes) {
+          setStatus(`Stage 2 Bidirectional Encoder completed in ${eRes.ms} ms (Stage 1 was released mid-run).`);
+        } else if (dRes && !eRes) {
+          setStatus(`Stage 1 Causal Decoder completed in ${dRes.ms} ms (Stage 2 was released mid-run).`);
+        }
+        flushQueuedPreset();
       });
 
       runDecOnlyBtn.addEventListener("click", async () => {
@@ -874,8 +918,6 @@
           }
         } catch (err) {
           setStatus(`Stage 1 error: ${err?.message || err}`, true);
-        } finally {
-          flushQueuedPreset();
         }
       });
 
@@ -895,15 +937,14 @@
           }
         } catch (err) {
           setStatus(`Stage 2 error: ${err?.message || err}`, true);
-        } finally {
-          flushQueuedPreset();
         }
       });
 
       exportCsvBtn.addEventListener("click", () => {
         if (!lastRankRows.length) return;
+        const evalSentence = lastEncRes?.sentence || lastDecRes?.sentence || maskInput.value;
         const rows = lastRankRows.map((r) => ({
-          sentence: maskInput.value,
+          sentence: evalSentence,
           token: r.token,
           tokenId: r.tokenId,
           encoderRank: r.encoderRank,
@@ -930,17 +971,29 @@
       });
 
       exportJsonBtn.addEventListener("click", () => {
+        const aligned = Boolean(
+          lastDecRes &&
+            lastEncRes &&
+            lastDecRes.sentence &&
+            lastDecRes.sentence === lastEncRes.sentence,
+        );
+        const evalSentence = aligned
+          ? lastEncRes.sentence
+          : (lastEncRes?.sentence || lastDecRes?.sentence || maskInput.value);
         const json = formatExportJson({
           pairedEncoder: "onnx-community/ettin-encoder-32m-ONNX",
-          sentence: maskInput.value,
-          split: splitMaskContext(maskInput.value, MASK_TOKEN),
+          sentence: evalSentence,
+          decoderSentence: lastDecRes?.sentence ?? null,
+          encoderSentence: lastEncRes?.sentence ?? null,
+          stagesAlignedOnSameSentence: aligned,
+          split: splitMaskContext(evalSentence, MASK_TOKEN),
           decoderEntropyBits: lastDecRes?.entropyBits ?? null,
           encoderEntropyBits: lastEncRes?.entropyBits ?? null,
-          informationGainBits: lastDecRes && lastEncRes ? lastDecRes.entropyBits - lastEncRes.entropyBits : null,
-          klDivergenceBits: lastDecRes?.probs && lastEncRes?.probs
+          informationGainBits: aligned ? lastDecRes.entropyBits - lastEncRes.entropyBits : null,
+          klDivergenceBits: aligned && lastDecRes?.probs && lastEncRes?.probs
             ? computeKlDivergence(lastEncRes.probs, lastDecRes.probs)
             : null,
-          rankComparison: lastRankRows,
+          rankComparison: aligned ? lastRankRows : [],
           decoderTop10: lastDecRes?.tokens ?? [],
           encoderTop10: lastEncRes?.tokens ?? [],
         });

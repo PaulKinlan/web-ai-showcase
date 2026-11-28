@@ -340,10 +340,10 @@
           Inspect the exact off-main-thread <code>nextTokenTopK</code> forward-pass implementation in
           <code>worker.js</code> that computes the full-vocab logits and Shannon entropy on your device.
         </p>
-        <details class="show-code" data-src="../worker.js" data-lines="350-423" data-label="models/ettin-decoder-150m/worker.js (nextTokenTopK)">
+        <details class="show-code" data-src="../worker.js" data-lines="385-458" data-label="models/ettin-decoder-150m/worker.js (nextTokenTopK)">
           <summary>Show the code — nextTokenTopK() forward pass &amp; full-vocab entropy</summary>
         </details>
-        <details class="show-code" data-src="../worker.js" data-lines="223-348" data-label="models/ettin-decoder-150m/worker.js (generate)">
+        <details class="show-code" data-src="../worker.js" data-lines="258-383" data-label="models/ettin-decoder-150m/worker.js (generate)">
           <summary>Show the code — generate() streaming TextStreamer &amp; sampling</summary>
         </details>
       </section>
@@ -639,58 +639,73 @@
       async function inspectAndStep(chosenItem = null) {
         if (!modelReady || busy) return;
         const seq = ++runSeq;
+        const baseText = stepText;
+        const baseHistory = stepHistory.slice();
+        const prevTopK = lastTopK;
         busy = true;
         syncControls();
 
         try {
-          // If the user clicked a specific candidate from the last distribution, append it first.
-          if (chosenItem && lastTopK) {
-            stepText += chosenItem.token;
-            const logProbs = [...stepHistory.map((h) => h.logProb), chosenItem.logProb];
-            stepHistory.push({
-              step: stepHistory.length + 1,
-              token: chosenItem.token,
-              prob: chosenItem.prob,
-              logit: chosenItem.logit,
-              logProb: chosenItem.logProb,
-              entropyBits: lastTopK.entropyBits,
-              cumPpl: computePerplexity(logProbs),
-            });
-          }
-
-          setStatus(`Computing forward pass #${stepHistory.length + 1}…`);
-          const res = await engine.nextTokenTopK({
-            prompt: stepText,
-            k: 10,
-            temperature: 1.0,
-          });
-          if (seq !== runSeq) return;
-
-          // If triggered via "Step +1 Token" button without an explicit click, auto-append argmax
-          // and immediately inspect the following position so bars stay live!
-          if (!chosenItem && res.tokens.length > 0) {
-            const top1 = res.tokens[0];
-            stepText += top1.token;
-            const logProbs = [...stepHistory.map((h) => h.logProb), top1.logProb];
-            stepHistory.push({
-              step: stepHistory.length + 1,
-              token: top1.token,
-              prob: top1.prob,
-              logit: top1.logit,
-              logProb: top1.logProb,
-              entropyBits: res.entropyBits,
-              cumPpl: computePerplexity(logProbs),
-            });
-
-            const nextRes = await engine.nextTokenTopK({
-              prompt: stepText,
+          if (chosenItem && prevTopK) {
+            const candidateText = baseText + chosenItem.token;
+            setStatus(`Computing forward pass #${baseHistory.length + 1}…`);
+            const res = await engine.nextTokenTopK({
+              prompt: candidateText,
               k: 10,
               temperature: 1.0,
             });
             if (seq !== runSeq) return;
-            lastTopK = nextRes;
-          } else {
+            const logProbs = [...baseHistory.map((h) => h.logProb), chosenItem.logProb];
+            stepText = candidateText;
+            stepHistory = [
+              ...baseHistory,
+              {
+                step: baseHistory.length + 1,
+                token: chosenItem.token,
+                prob: chosenItem.prob,
+                logit: chosenItem.logit,
+                logProb: chosenItem.logProb,
+                entropyBits: prevTopK.entropyBits,
+                cumPpl: computePerplexity(logProbs),
+              },
+            ];
             lastTopK = res;
+          } else {
+            setStatus(`Computing forward pass #${baseHistory.length + 1}…`);
+            const res = await engine.nextTokenTopK({
+              prompt: baseText,
+              k: 10,
+              temperature: 1.0,
+            });
+            if (seq !== runSeq) return;
+
+            if (res.tokens.length > 0) {
+              const top1 = res.tokens[0];
+              const nextText = baseText + top1.token;
+              const nextRes = await engine.nextTokenTopK({
+                prompt: nextText,
+                k: 10,
+                temperature: 1.0,
+              });
+              if (seq !== runSeq) return;
+              const logProbs = [...baseHistory.map((h) => h.logProb), top1.logProb];
+              stepText = nextText;
+              stepHistory = [
+                ...baseHistory,
+                {
+                  step: baseHistory.length + 1,
+                  token: top1.token,
+                  prob: top1.prob,
+                  logit: top1.logit,
+                  logProb: top1.logProb,
+                  entropyBits: res.entropyBits,
+                  cumPpl: computePerplexity(logProbs),
+                },
+              ];
+              lastTopK = nextRes;
+            } else {
+              lastTopK = res;
+            }
           }
 
           renderTopKBars(stepBars, lastTopK.tokens, {
