@@ -7,15 +7,15 @@
 //
 // Model: opencv/face_image_quality_assessment_ediffiqa — eDifFIQA(T) (OpenCV Zoo, Apache-2.0). A tiny
 // (~7.3 MB) network distilled from a denoising-diffusion FIQA teacher. Input "input" [1,3,112,112] float32
-// in [0,1] (plain RGB, CHW) → "output" [1,1]: a single scalar QUALITY score (higher = a better face for
-// recognition). DISTINCT from the built face-detection/landmark/embedding demos — it doesn't find or
-// identify a face, it JUDGES the capture (is it sharp, well-lit, frontal enough to trust?). Face-quality
-// gating is what biometric pipelines use to reject bad frames before spending compute on recognition.
-// Nothing leaves the tab.
+// in [0,1] (plain RGB, CHW) -> "output" [1,1]: a single scalar QUALITY score (higher = a better face for
+// recognition).
 //
-// Runnability + correctness proven FIRST in headless Chrome (onnxruntime-web 1.21.0, WASM EP, no GPU): on
-// a licensed portrait the score fell monotonically as the image was degraded — sharp 0.431, blur-3 0.138,
-// blur-8 0.106 — i.e. the model really tracks capture quality, not a canned number. ~7 MB, sub-second.
+// Lifecycle guarantees:
+//   - Exact onnxruntime-web@1.21.0 pin and literal "opencv/face_image_quality_assessment_ediffiqa" ID.
+//   - Strictly FIFO opQueue serialization across load, assess, and dispose.
+//   - Coalesced ensureLoaded() with separate loadEpoch vs disposeEpoch invalidation.
+//   - Genuine dispose() calling session.release?.() and cancelledByEpoch error suppression.
+// Nothing leaves the tab.
 
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs";
 const ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/";
@@ -28,15 +28,32 @@ let ort = null;
 let session = null;
 let inName = null;
 let outName = null;
+let loadingPromise = null;
+let loadEpoch = 0;
+let disposeEpoch = 0;
+
+// Strictly FIFO serialization of ONNX Runtime Web WASM operations (load, assess, dispose).
+let opQueue = Promise.resolve();
+function enqueueOp(fn) {
+  const next = opQueue.then(fn, fn);
+  opQueue = next.catch(() => {});
+  return next;
+}
+
+function makeCancelError(message) {
+  const err = new Error(message);
+  err.cancelledByEpoch = true;
+  return err;
+}
 
 function post(msg, transfer) {
   self.postMessage(msg, transfer || []);
 }
 
-// Fetch THROUGH Cache Storage so lib/model-cache.js (which scans caches for "/opencv/face_image_quality…/")
-// sees it → auto-init on a returning visit, honest Download on first visit, and the per-model "clear cached
-// model" control all work. Streams download progress.
-async function fetchCached(url, cache, onChunk) {
+// Fetch THROUGH Cache Storage so lib/model-cache.js (which scans caches for
+// "/opencv/face_image_quality_assessment_ediffiqa/") sees it -> auto-init on a returning visit,
+// honest Download on first visit, and the per-model "Clear cached model" control all work.
+async function fetchCached(url, cache, onChunk, myEpoch) {
   const hit = await cache.match(url);
   if (hit) return new Uint8Array(await hit.arrayBuffer());
   const net = await fetch(url);
@@ -46,6 +63,12 @@ async function fetchCached(url, cache, onChunk) {
   const chunks = [];
   let received = 0;
   for (;;) {
+    if (myEpoch !== loadEpoch) {
+      try {
+        await reader.cancel();
+      } catch { /* ignore */ }
+      throw makeCancelError("Model download cancelled by dispose or newer load");
+    }
     const { done, value } = await reader.read();
     if (done) break;
     chunks.push(value);
@@ -67,24 +90,89 @@ async function fetchCached(url, cache, onChunk) {
   return buf;
 }
 
-async function ensureLoaded() {
-  if (session) return;
-  ort = await import(ORT_URL);
-  ort.env.wasm.wasmPaths = ORT_WASM;
-  ort.env.wasm.numThreads = 1; // no cross-origin isolation on GitHub Pages → single-threaded WASM.
-  const cache = await caches.open(CACHE_NAME);
-  const modelBytes = await fetchCached(MODEL_URL, cache, (r, t) => {
-    if (t) post({ type: "progress", p: { status: "progress", progress: (r / t) * 98 } });
-  });
-  session = await ort.InferenceSession.create(modelBytes, { executionProviders: ["wasm"] });
-  inName = session.inputNames[0];
-  outName = session.outputNames[0];
-  post({ type: "ready", device: "wasm" });
+async function disposeLoaded() {
+  disposeEpoch += 1;
+  loadEpoch += 1;
+  loadingPromise = null;
+  const prevSession = session;
+  session = null;
+  inName = null;
+  outName = null;
+  if (prevSession) {
+    try {
+      await prevSession.release?.();
+    } catch { /* ignore release errors */ }
+  }
 }
 
-// Score a face crop (RGBA Uint8ClampedArray, already IN×IN) → a scalar quality value.
-async function assess(id, rgba) {
-  await ensureLoaded();
+async function ensureLoaded({ emitReady = true } = {}) {
+  if (session) {
+    if (emitReady) post({ type: "ready", device: "wasm", inName, outName });
+    return { session, inName, outName };
+  }
+  if (loadingPromise) {
+    const res = await loadingPromise;
+    if (emitReady && session) post({ type: "ready", device: "wasm", inName, outName });
+    return res;
+  }
+
+  const myEpoch = ++loadEpoch;
+  const task = (async () => {
+    const ortMod = ort || (await import(ORT_URL));
+    if (myEpoch !== loadEpoch) {
+      throw makeCancelError("eDifFIQA load cancelled before runtime init");
+    }
+    ort = ortMod;
+    ort.env.wasm.wasmPaths = ORT_WASM;
+    ort.env.wasm.numThreads = 1; // single-threaded WASM works everywhere regardless of COOP/COEP
+    const cache = await caches.open(CACHE_NAME);
+    const modelBytes = await fetchCached(
+      MODEL_URL,
+      cache,
+      (r, t) => {
+        if (t && myEpoch === loadEpoch) {
+          post({ type: "progress", p: { status: "progress", progress: (r / t) * 98 } });
+        }
+      },
+      myEpoch,
+    );
+    if (myEpoch !== loadEpoch) {
+      throw makeCancelError("eDifFIQA load cancelled after weight fetch");
+    }
+    const created = await ort.InferenceSession.create(modelBytes, { executionProviders: ["wasm"] });
+    if (myEpoch !== loadEpoch) {
+      try {
+        await created.release?.();
+      } catch { /* ignore */ }
+      throw makeCancelError("eDifFIQA load cancelled after session creation");
+    }
+    session = created;
+    inName = session.inputNames[0];
+    outName = session.outputNames[0];
+    return { session, inName, outName };
+  })();
+
+  loadingPromise = task;
+  try {
+    const res = await task;
+    if (emitReady && myEpoch === loadEpoch) {
+      post({ type: "ready", device: "wasm", inName: res.inName, outName: res.outName });
+    }
+    return res;
+  } finally {
+    if (loadingPromise === task) loadingPromise = null;
+  }
+}
+
+// Score a face crop (RGBA Uint8ClampedArray, already INxIN) -> scalar eDifFIQA quality score.
+async function assess(id, rgba, reqDisposeEpoch = disposeEpoch) {
+  if (reqDisposeEpoch !== disposeEpoch) {
+    throw makeCancelError("Face quality assessment cancelled by dispose");
+  }
+  await ensureLoaded({ emitReady: false });
+  if (reqDisposeEpoch !== disposeEpoch || !session) {
+    throw makeCancelError("Face quality assessment cancelled by dispose");
+  }
   const t0 = performance.now();
   const N = IN * IN;
   const a = new Float32Array(3 * N);
@@ -93,18 +181,48 @@ async function assess(id, rgba) {
     a[N + i] = rgba[i * 4 + 1] / 255;
     a[2 * N + i] = rgba[i * 4 + 2] / 255;
   }
-  const res = await session.run({ [inName]: new ort.Tensor("float32", a, [1, 3, IN, IN]) });
-  const score = res[outName].data[0];
-  post({ type: "quality", id, score, ms: Math.round(performance.now() - t0) });
+  const inputTensor = new ort.Tensor("float32", a, [1, 3, IN, IN]);
+  const res = await session.run({ [inName]: inputTensor });
+  const outTensor = res[outName];
+  const score = Number(outTensor?.data?.[0] ?? 0);
+  try {
+    inputTensor.dispose?.();
+    outTensor?.dispose?.();
+  } catch { /* ignore tensor disposal errors */ }
+  if (reqDisposeEpoch !== disposeEpoch) {
+    throw makeCancelError("Face quality assessment cancelled by dispose");
+  }
+  post({
+    type: "quality",
+    id,
+    score,
+    ms: Math.round(performance.now() - t0),
+    device: "wasm",
+    inputShape: [1, 3, IN, IN],
+    outputShape: [1, 1],
+  });
 }
 
 self.addEventListener("message", async (e) => {
-  const { type } = e.data;
+  const d = e.data || {};
+  const { type, id } = d;
   try {
-    if (type === "load") await ensureLoaded();
-    else if (type === "assess") await assess(e.data.id, e.data.crop);
+    if (type === "load") {
+      await enqueueOp(() => ensureLoaded({ emitReady: true }));
+    } else if (type === "assess") {
+      const reqDisposeEpoch = disposeEpoch;
+      await enqueueOp(() => assess(id, d.crop, reqDisposeEpoch));
+    } else if (type === "dispose") {
+      // Synchronously invalidate any in-flight load/assess before enqueuing final session release.
+      disposeEpoch += 1;
+      loadEpoch += 1;
+      await enqueueOp(async () => {
+        await disposeLoaded();
+        post({ type: "disposed" });
+      });
+    }
   } catch (err) {
-    console.error("[face-iqa worker] error", err);
-    post({ type: "error", id: e.data?.id, message: String(err?.message ?? err) });
+    if (err?.cancelledByEpoch) return;
+    post({ type: "error", id: id ?? null, message: String(err?.message ?? err) });
   }
 });
