@@ -96,18 +96,20 @@
         { key: "market", src: "../g-market.jpg", cap: "market", alt: "A market crowd" },
         { key: "glass", src: "../g-glass.jpg", cap: "glass", alt: "Abstract glass" },
       ];
-      const embByKey = new Map(); let indexed = false, imgSeq = 0, userCount = 0;
-      function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
+      const embByKey = new Map(); let indexed = false, imgSeq = 0, userCount = 0, busyCount = 0;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function beginBusy() { busyCount++; uploadFile.disabled = true; }
+      function endBusy() { if (--busyCount <= 0) { busyCount = 0; uploadFile.disabled = false; } }
+      function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
       async function handleFiles(fileList) {
         const files = Array.from(fileList || []);
         if (!files.length) return;
         const seq = ++imgSeq;
-        const added = [];
+        const staged = [];
+        const skipped = [];
         for (const file of files) {
           if (file.type && !file.type.startsWith("image/")) {
-            $("idxStatus").textContent = `Skipped "${file.name || "file"}" — please choose an image file.`;
-            $("idxStatus").classList.remove("ok"); $("idxStatus").classList.add("err");
+            skipped.push(file.name || "file");
             continue;
           }
           const objUrl = URL.createObjectURL(file);
@@ -116,34 +118,49 @@
             if (seq !== imgSeq) return;
             const dataUrl = await fileToDataURL(file);
             if (seq !== imgSeq) return;
-            const cap = (file.name || `upload-${userCount + 1}`).replace(/\.[^.]+$/, "").slice(0, 28) || "uploaded";
-            const entry = { key: `user-${++userCount}-${Date.now()}`, src: dataUrl, dataUrl, cap, alt: `Uploaded image: ${cap}` };
-            GALLERY.push(entry);
-            added.push(entry);
-          } catch (err) {
+            const cap = (file.name || `upload-${userCount + staged.length + 1}`).replace(/\.[^.]+$/, "").slice(0, 28) || "uploaded";
+            staged.push({ dataUrl, cap });
+          } catch {
             if (seq !== imgSeq) return;
-            $("idxStatus").textContent = "Could not read image: " + (err?.message || "unsupported file");
-            $("idxStatus").classList.remove("ok"); $("idxStatus").classList.add("err");
+            skipped.push(file.name || "file");
           } finally { URL.revokeObjectURL(objUrl); }
         }
-        if (!added.length) return;
+        if (seq !== imgSeq) return;
+        if (!staged.length) {
+          $("idxStatus").textContent = skipped.length === 1
+            ? `Could not read image: "${skipped[0]}" is unsupported or corrupted.`
+            : `Could not read image: skipped ${skipped.length} unsupported or unreadable file(s).`;
+          $("idxStatus").classList.remove("ok"); $("idxStatus").classList.add("err");
+          return;
+        }
+        const added = staged.map(({ dataUrl, cap }) => {
+          const entry = { key: `user-${++userCount}-${Date.now()}`, src: dataUrl, dataUrl, cap, alt: `Uploaded image: ${cap}` };
+          GALLERY.push(entry);
+          return entry;
+        });
+        const skipNote = skipped.length ? ` (skipped ${skipped.length} unreadable file(s))` : "";
         $("uploadLabel").textContent = added.length === 1 ? `Added: ${added[0].cap}` : `Added ${added.length} images`;
         if (indexed) {
-          uploadFile.disabled = true; $("run").disabled = true;
+          beginBusy(); $("run").disabled = true;
           $("idxStatus").classList.remove("err", "ok"); $("idxStatus").textContent = "Embedding uploaded image(s)…";
           try {
-            for (const g of added) {
-              const r = await engine.embedImage(g.dataUrl, g.key);
+            for (const g of GALLERY) {
+              if (embByKey.has(g.key)) continue;
+              const u = g.dataUrl || await urlToDataURL(g.src);
+              const r = await engine.embedImage(u, g.key);
               embByKey.set(g.key, r.embedding);
             }
-            $("idxStatus").textContent = `Indexed ${GALLERY.length} images — axis updated.`; $("idxStatus").classList.add("ok");
+            $("idxStatus").textContent = `Indexed ${GALLERY.length} images${skipNote} — axis updated.`;
+            $("idxStatus").classList.toggle("err", skipped.length > 0);
+            $("idxStatus").classList.toggle("ok", skipped.length === 0);
             await place();
           } catch (e) {
-            $("idxStatus").textContent = "Indexing failed: " + e.message; $("idxStatus").classList.add("err");
-          } finally { uploadFile.disabled = false; $("run").disabled = false; }
+            $("idxStatus").textContent = "Indexing failed: " + e.message; $("idxStatus").classList.remove("ok"); $("idxStatus").classList.add("err");
+          } finally { endBusy(); $("run").disabled = false; }
         } else {
-          $("idxStatus").classList.remove("err", "ok");
-          $("idxStatus").textContent = `Added ${added.length} image(s) — load the model to place on axis.`;
+          $("idxStatus").textContent = `Added ${added.length} image(s)${skipNote} — load the model to place on axis.`;
+          $("idxStatus").classList.toggle("err", skipped.length > 0);
+          $("idxStatus").classList.remove("ok");
         }
       }
       uploadFile.addEventListener("change", () => { const fs = Array.from(uploadFile.files || []); uploadFile.value = ""; if (fs.length) handleFiles(fs); });
@@ -164,7 +181,7 @@
         model: { modelId: "nomic-ai/nomic-embed-vision-v1.5", runtime: "transformers.js", dtype: "q8", sizeMB: 236, requiresWebGPU: false },
         load: async (p) => { await engine.load(p); return engine; },
         onReady: async () => {
-          uploadFile.disabled = true;
+          beginBusy();
           $("idxStatus").textContent = "Indexing gallery…";
           try {
             for (const g of GALLERY) {
@@ -173,9 +190,10 @@
               const r = await engine.embedImage(u, g.key);
               embByKey.set(g.key, r.embedding);
             }
-            indexed = true; $("run").disabled = false; $("idxStatus").textContent = "Gallery indexed — build an axis."; $("idxStatus").classList.add("ok"); place();
+            indexed = true; $("run").disabled = false; $("idxStatus").textContent = "Gallery indexed — build an axis."; $("idxStatus").classList.add("ok");
+            await place();
           } catch (e) { $("idxStatus").textContent = "Indexing failed: " + e.message; $("idxStatus").classList.add("err"); }
-          finally { uploadFile.disabled = false; }
+          finally { endBusy(); }
         },
       });
 
@@ -185,7 +203,7 @@
       async function place() {
         const a = $("poleA").value.trim(), b = $("poleB").value.trim();
         if (!a || !b || !indexed) return;
-        $("run").disabled = true; uploadFile.disabled = true;
+        $("run").disabled = true; beginBusy();
         try {
           const [ea, eb] = [await engine.embedText(a, true), await engine.embedText(b, true)];
           $("labelA").textContent = a; $("labelB").textContent = b;
@@ -210,7 +228,7 @@
           }));
           $("rBackend").textContent = ea.device.toUpperCase(); $("rN").textContent = readyGallery.length; $("readout").hidden = false;
         } catch (e) { $("idxStatus").textContent = "Failed: " + e.message; $("idxStatus").classList.add("err"); }
-        finally { $("run").disabled = false; uploadFile.disabled = false; }
+        finally { $("run").disabled = false; endBusy(); }
       }
 
       if (new URLSearchParams(location.search).has("auto")) {

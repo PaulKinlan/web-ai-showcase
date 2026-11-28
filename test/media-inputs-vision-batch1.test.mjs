@@ -137,4 +137,57 @@ describe("Media Input UX Shard M3 (vision-inputs-batch1)", () => {
       });
     });
   }
+
+  describe("async busy refcount, mixed-batch staging, and webcam overwrite regressions", () => {
+    for (const p of [
+      "models/nomic-embed-vision-v1-5/basics/index.html",
+      "models/nomic-embed-vision-v1-5/wild/index.html",
+      "models/nomic-embed-vision-v1-5/multi-model/index.html",
+    ]) {
+      it(`${p} stages multi-file uploads, preserves skipped errors, and refcounts busy state`, () => {
+        const html = readFileSync(p, "utf8");
+        assert.match(html, /function beginBusy\(\)/);
+        assert.match(html, /function endBusy\(\)/);
+        assert.match(html, /const staged = \[\];/);
+        assert.match(html, /const skipped = \[\];/);
+        assert.match(html, /classList\.toggle\("err",\s*skipped\.length > 0\)/);
+        if (p.endsWith("basics/index.html")) assert.match(html, /await search\(\);[\s\S]*catch[\s\S]*finally \{ endBusy\(\); \}/);
+        if (p.endsWith("wild/index.html")) assert.match(html, /await place\(\);[\s\S]*catch[\s\S]*finally \{ endBusy\(\); \}/);
+      });
+    }
+
+    it("models/grounding-dino/multi-model/index.html refcounts busy state and defers ?auto segment click past finally", () => {
+      const html = readFileSync("models/grounding-dino/multi-model/index.html", "utf8");
+      assert.match(html, /function beginBusy\(\)/);
+      assert.match(html, /function endBusy\(\)/);
+      assert.match(html, /finally \{ \$\("run"\)\.disabled = false; endBusy\(\); \}\s*if \(shouldAutoSegment\) \$\("boxList"\)\.firstElementChild\.click\(\);/);
+    });
+
+    for (const p of [
+      "models/sam2-segmentation/basics/index.html",
+      "models/sam2-segmentation/practical/index.html",
+      "models/sam2-segmentation/wild/index.html",
+      "models/sam2-segmentation/multi-model/index.html",
+    ]) {
+      it(`${p} refcounts busy state across embedCurrent and segmentation`, () => {
+        const html = readFileSync(p, "utf8");
+        assert.match(html, /function beginBusy\(\)/);
+        assert.match(html, /function endBusy\(\)/);
+        assert.match(html, /finally \{ endBusy\(\); \}/);
+      });
+    }
+
+    for (const p of [
+      "models/rtdetr-detection/practical/index.html",
+      "models/rtdetr-detection/wild/index.html",
+      "models/detr-object-detection/wild/index.html",
+      "models/dfine-detection/wild/index.html",
+      "models/clip-zero-shot-image/wild/index.html",
+    ]) {
+      it(`${p} guards post-await webcam frame draws when stopped by upload`, () => {
+        const html = readFileSync(p, "utf8");
+        assert.match(html, /if \(fromWebcam && !running\) return/);
+      });
+    }
+  });
 });

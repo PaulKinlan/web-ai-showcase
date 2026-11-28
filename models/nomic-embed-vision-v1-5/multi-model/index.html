@@ -103,19 +103,21 @@
         { key: "glass", src: "../g-glass.jpg", cap: "glass", alt: "Abstract glass" },
       ];
       const embByKey = new Map(); const urlByKey = new Map();
-      let nomicReady = false, capReady = false, indexed = false, imgSeq = 0, userCount = 0;
+      let nomicReady = false, capReady = false, indexed = false, imgSeq = 0, userCount = 0, busyCount = 0;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function beginBusy() { busyCount++; uploadFile.disabled = true; }
+      function endBusy() { if (--busyCount <= 0) { busyCount = 0; uploadFile.disabled = false; } }
       function maybeEnable() { $("run").disabled = !(indexed && capReady); }
       function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("Could not decode image")); im.src = url; }); }
-      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       async function handleFiles(fileList) {
         const files = Array.from(fileList || []);
         if (!files.length) return;
         const seq = ++imgSeq;
-        const added = [];
+        const staged = [];
+        const skipped = [];
         for (const file of files) {
           if (file.type && !file.type.startsWith("image/")) {
-            $("status").textContent = `Skipped "${file.name || "file"}" — please choose an image file.`;
-            $("status").classList.remove("ok"); $("status").classList.add("err");
+            skipped.push(file.name || "file");
             continue;
           }
           const objUrl = URL.createObjectURL(file);
@@ -124,36 +126,52 @@
             if (seq !== imgSeq) return;
             const dataUrl = await fileToDataURL(file);
             if (seq !== imgSeq) return;
-            const label = (file.name || `upload-${userCount + 1}`).replace(/\.[^.]+$/, "").slice(0, 28) || "uploaded";
-            const entry = { key: `user-${++userCount}-${Date.now()}`, src: dataUrl, dataUrl, cap: label, alt: `Uploaded image: ${label}` };
-            GALLERY.push(entry);
-            added.push(entry);
-          } catch (err) {
+            const label = (file.name || `upload-${userCount + staged.length + 1}`).replace(/\.[^.]+$/, "").slice(0, 28) || "uploaded";
+            staged.push({ dataUrl, label });
+          } catch {
             if (seq !== imgSeq) return;
-            $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
-            $("status").classList.remove("ok"); $("status").classList.add("err");
+            skipped.push(file.name || "file");
           } finally { URL.revokeObjectURL(objUrl); }
         }
-        if (!added.length) return;
+        if (seq !== imgSeq) return;
+        if (!staged.length) {
+          $("status").textContent = skipped.length === 1
+            ? `Could not read image: "${skipped[0]}" is unsupported or corrupted.`
+            : `Could not read image: skipped ${skipped.length} unsupported or unreadable file(s).`;
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const added = staged.map(({ dataUrl, label }) => {
+          const entry = { key: `user-${++userCount}-${Date.now()}`, src: dataUrl, dataUrl, cap: label, alt: `Uploaded image: ${label}` };
+          GALLERY.push(entry);
+          return entry;
+        });
+        const skipNote = skipped.length ? ` (skipped ${skipped.length} unreadable file(s))` : "";
         $("uploadLabel").textContent = added.length === 1 ? `Added: ${added[0].cap}` : `Added ${added.length} images`;
         if (!$("retrieved").getAttribute("src")) $("retrieved").src = added[0].src;
         if (indexed) {
-          uploadFile.disabled = true; $("run").disabled = true;
+          beginBusy(); $("run").disabled = true;
           $("status").classList.remove("err", "ok"); $("status").textContent = "Embedding uploaded image(s)…";
           try {
-            for (const g of added) {
-              urlByKey.set(g.key, g.dataUrl);
-              const r = await nomic.embedImage(g.dataUrl, g.key);
+            for (const g of GALLERY) {
+              if (embByKey.has(g.key)) continue;
+              const u = g.dataUrl || await urlToDataURL(g.src);
+              urlByKey.set(g.key, u);
+              const r = await nomic.embedImage(u, g.key);
               embByKey.set(g.key, r.embedding);
             }
-            $("status").textContent = capReady ? `Indexed ${GALLERY.length} images — ready to search + caption.` : `Indexed ${GALLERY.length} images; load captioner to caption.`;
-            $("status").classList.add("ok");
+            $("status").textContent = capReady
+              ? `Indexed ${GALLERY.length} images${skipNote} — ready to search + caption.`
+              : `Indexed ${GALLERY.length} images${skipNote}; load captioner to caption.`;
+            $("status").classList.toggle("err", skipped.length > 0);
+            $("status").classList.toggle("ok", skipped.length === 0);
           } catch (e) {
-            $("status").textContent = "Indexing failed: " + e.message; $("status").classList.add("err");
-          } finally { uploadFile.disabled = false; maybeEnable(); }
+            $("status").textContent = "Indexing failed: " + e.message; $("status").classList.remove("ok"); $("status").classList.add("err");
+          } finally { endBusy(); maybeEnable(); }
         } else {
-          $("status").classList.remove("err", "ok");
-          $("status").textContent = `Added ${added.length} image(s) to gallery (${GALLERY.length} total) — load both models to search + caption.`;
+          $("status").textContent = `Added ${added.length} image(s) to gallery (${GALLERY.length} total)${skipNote} — load both models to search + caption.`;
+          $("status").classList.toggle("err", skipped.length > 0);
+          $("status").classList.remove("ok");
         }
       }
       uploadFile.addEventListener("change", () => { const fs = Array.from(uploadFile.files || []); uploadFile.value = ""; if (fs.length) handleFiles(fs); });
@@ -172,7 +190,7 @@
       $("query").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("run").disabled) go(); });
 
       createModelLoader({ mount: $("loader-nomic"), model: { modelId: "nomic-ai/nomic-embed-vision-v1.5", runtime: "transformers.js", dtype: "q8", sizeMB: 236, requiresWebGPU: false }, load: async (p) => { await nomic.load(p); return nomic; }, onReady: async () => {
-        nomicReady = true; uploadFile.disabled = true; $("status").textContent = "Indexing gallery…";
+        nomicReady = true; beginBusy(); $("status").textContent = "Indexing gallery…";
         try {
           for (const g of GALLERY) {
             if (embByKey.has(g.key)) continue;
@@ -184,14 +202,14 @@
           indexed = true; maybeEnable(); $("status").textContent = capReady ? "Ready — search + caption." : "Gallery indexed; loading captioner…";
         }
         catch (e) { $("status").textContent = "Indexing failed: " + e.message; $("status").classList.add("err"); }
-        finally { uploadFile.disabled = false; }
+        finally { endBusy(); }
       } });
       createModelLoader({ mount: $("loader-cap"), model: { modelId: "Xenova/vit-gpt2-image-captioning", runtime: "transformers.js", dtype: "q8", sizeMB: 250, requiresWebGPU: false }, load: async (p) => { await cap.load(p); return cap; }, onReady: () => { capReady = true; maybeEnable(); if (indexed) { $("status").textContent = "Ready — search + caption."; $("status").classList.add("ok"); } } });
 
       $("run").addEventListener("click", go);
       async function go() {
         const q = $("query").value.trim(); if (!q || $("run").disabled) return;
-        $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Retrieving best match…"; $("caption").textContent = "";
+        $("run").disabled = true; beginBusy(); $("status").classList.remove("err", "ok"); $("status").textContent = "Retrieving best match…"; $("caption").textContent = "";
         try {
           const r = await nomic.embedText(q, true);
           const readyGallery = GALLERY.filter((g) => embByKey.has(g.key));
@@ -204,7 +222,7 @@
           $("caption").textContent = c.caption; $("rCap").textContent = c.ms + " ms"; $("readout").hidden = false;
           $("status").textContent = "Done — retrieved + captioned."; $("status").classList.add("ok");
         } catch (e) { $("status").textContent = "Composition failed: " + e.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; uploadFile.disabled = false; }
+        finally { $("run").disabled = false; endBusy(); }
       }
 
       if (new URLSearchParams(location.search).has("auto")) {
