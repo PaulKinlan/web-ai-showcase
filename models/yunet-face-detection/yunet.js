@@ -493,12 +493,32 @@ export function createCamGuard({ getUserMedia = null, videoEl = null } = {}) {
     _pending = false;
     _stream = stream;
     if (videoEl) {
-      videoEl.srcObject = stream;
-      if (typeof videoEl.play === "function") {
-        await videoEl.play();
+      try {
+        videoEl.srcObject = stream;
+        if (typeof videoEl.play === "function") {
+          await videoEl.play();
+        }
+      } catch (err) {
+        stopTracks(stream);
+        if (_stream === stream) _stream = null;
+        if (videoEl.srcObject === stream) {
+          try {
+            videoEl.pause?.();
+            videoEl.srcObject = null;
+          } catch { /* ignore */ }
+        }
+        if (myGen !== _startGen) return null;
+        throw err;
       }
       if (myGen !== _startGen) {
         stopTracks(stream);
+        if (_stream === stream) _stream = null;
+        if (videoEl.srcObject === stream) {
+          try {
+            videoEl.pause?.();
+            videoEl.srcObject = null;
+          } catch { /* ignore */ }
+        }
         return null;
       }
     }
@@ -723,9 +743,9 @@ export function readThemePalette() {
   };
   return {
     accent: pick("--accent", fallback.accent),
-    ok: pick("--ok", fallback.ok),
+    ok: pick("--good", fallback.ok),
     warn: pick("--warn", fallback.warn),
-    err: pick("--err", fallback.err),
+    err: pick("--bad", fallback.err),
     ink: pick("--color", fallback.ink),
     paper: pick("--bg-raised", fallback.paper),
     muted: pick("--muted", fallback.muted),

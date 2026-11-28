@@ -253,8 +253,8 @@ async function ensureLoaded() {
  *   2) Run onnxruntime-web@1.21.0 WASM session -> cls/obj/bbox/kps heads at strides 8/16/32
  *   3) Decode anchor-free boxes + 5 landmarks + greedy IoU NMS, disposing all ORT tensors cleanly.
  */
-async function runDetect(payload) {
-  const myDisposeEpoch = disposeEpoch;
+async function runDetect(payload, myDisposeEpoch = disposeEpoch) {
+  if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
   await ensureLoaded();
   if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
   const myLoadEpoch = loadEpoch;
@@ -363,8 +363,9 @@ self.addEventListener("message", async (e) => {
       return;
     }
     if (type === "load") {
+      const myDisposeEpoch = disposeEpoch;
       await enqueueOp(async () => {
-        const myDisposeEpoch = disposeEpoch;
+        if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
         await ensureLoaded();
         if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
         post({
@@ -377,8 +378,9 @@ self.addEventListener("message", async (e) => {
         });
       });
     } else if (type === "detect") {
+      const myDisposeEpoch = disposeEpoch;
       await enqueueOp(async () => {
-        const res = await runDetect(e.data);
+        const res = await runDetect(e.data, myDisposeEpoch);
         post({ type: "result", id, ...res });
       });
     }

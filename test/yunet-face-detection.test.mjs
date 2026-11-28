@@ -289,6 +289,23 @@ test("createCamGuard aborts pending getUserMedia on stop/pagehide and releases e
   fakeWinListeners.get("pagehide")();
   assert.equal(guard2.active, false);
   assert.deepEqual(trackStops, ["late-stream", "active-stream"]);
+
+  // videoEl.play() rejection must immediately stop every stream track and clear srcObject!
+  const fakeVideo = {
+    srcObject: null,
+    paused: false,
+    pause() { this.paused = true; },
+    play() { return Promise.reject(new Error("Autoplay blocked")); },
+  };
+  const guard3 = createCamGuard({
+    videoEl: fakeVideo,
+    getUserMedia: () => Promise.resolve(makeStream("play-fail-stream")),
+  });
+  await assert.rejects(guard3.start(), /Autoplay blocked/);
+  assert.equal(guard3.active, false);
+  assert.equal(guard3.stream, null);
+  assert.equal(fakeVideo.srcObject, null);
+  assert.deepEqual(trackStops, ["late-stream", "active-stream", "play-fail-stream"]);
 });
 
 function createFakeWorker() {
@@ -474,17 +491,20 @@ test("metadata constants, verified media/assets presets, strict ORT 1.21.0 pin, 
     }
   }
 
-  // Zero raw hex in yunet.js
+  // Zero raw hex in yunet.js + valid design-system tokens (--good/--bad, never undefined --ok/--err)
   const controllerSrc = fs.readFileSync(path.join(MODEL_DIR, "yunet.js"), "utf8");
   assert.doesNotMatch(controllerSrc, /#[0-9a-fA-F]{3,8}\b/, "yunet.js must contain zero raw hex colors");
+  assert.doesNotMatch(controllerSrc, /--(?:ok|err)\b/, "yunet.js must use --good/--bad tokens, not undefined --ok/--err");
 
-  // Worker invariants
+  // Worker invariants (including synchronous disposeEpoch capture before enqueueOp!)
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
   assert.match(workerSrc, /onnxruntime-web@1\.21\.0\/dist\/ort\.wasm\.min\.mjs/);
   assert.match(workerSrc, /const MODEL_ID = "opencv\/face_detection_yunet"/);
   assert.match(workerSrc, /let opQueue = Promise\.resolve\(\)/);
   assert.match(workerSrc, /loadEpoch/);
   assert.match(workerSrc, /disposeEpoch/);
+  assert.match(workerSrc, /if \(type === "load"\)\s*\{\s*const myDisposeEpoch = disposeEpoch;\s*await enqueueOp/);
+  assert.match(workerSrc, /else if \(type === "detect"\)\s*\{\s*const myDisposeEpoch = disposeEpoch;\s*await enqueueOp/);
   assert.match(workerSrc, /cancelledByEpoch/);
   assert.match(workerSrc, /release\?\.\(\)/);
   assert.match(workerSrc, /inputTensor\?\.dispose\?\.\(\)/);
@@ -519,6 +539,7 @@ test("metadata constants, verified media/assets presets, strict ORT 1.21.0 pin, 
     assert.doesNotMatch(html, /canvas\s*\{[^}]*object-fit:\s*contain/i);
     for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
       assert.doesNotMatch(m[1], /#[0-9a-fA-F]{3,8}\b/, `${rel} <style> must contain zero raw hex colors`);
+      assert.doesNotMatch(m[1], /var\(--(?:ok|err)\)/, `${rel} <style> must use var(--good)/var(--bad), not undefined var(--ok)/var(--err)`);
     }
   }
 
