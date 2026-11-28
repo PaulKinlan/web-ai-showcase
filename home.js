@@ -367,10 +367,22 @@ function updateFilterButtons() {
   }
 }
 
+function setSearchStatus(text) {
+  if (els.count) els.count.textContent = text;
+  const filterStatus = $("filter-status");
+  if (filterStatus && els.results && !els.results.hidden) {
+    filterStatus.textContent = text;
+  }
+}
+
 function updateFilterStatus(shownCount) {
   const status = $("filter-status");
   if (!status) return;
-  if (activeFilter === "all" || (els.results && !els.results.hidden)) {
+  if (els.results && !els.results.hidden) {
+    status.textContent = els.count?.textContent || "";
+    return;
+  }
+  if (activeFilter === "all") {
     status.textContent = "";
     return;
   }
@@ -609,7 +621,7 @@ async function ensureSearch() {
   if (indexReady) return true;
   if (initPromise) return initPromise;
   initPromise = (async () => {
-    els.count.textContent = "Loading search…";
+    setSearchStatus("Loading search…");
     client = new WorkerClient({
       url: new URL("./search/worker.js", import.meta.url),
       name: "home-search",
@@ -626,12 +638,13 @@ async function ensureSearch() {
     await client.ready;
     await client.request(METHOD.BUILD, { expectChecksum: checksum }, { channel: CHANNEL.BUILD });
     indexReady = true;
+    if (!els.q.value.trim()) setSearchStatus("");
     return true;
   })().catch((err) => {
     initPromise = null;
-    els.count.textContent = `Search unavailable: ${
-      err?.message || err
-    }. Browse the catalogue below.`;
+    setSearchStatus(
+      `Search unavailable: ${err?.message || err}. Browse the catalogue below.`,
+    );
     throw err;
   });
   return initPromise;
@@ -691,7 +704,7 @@ async function runSearch(replaceHistory) {
   } catch (err) {
     if (err?.name === "AbortError" || err?.name === "SupersededError") return;
     if (err?.name === "QueueOverflowError") return;
-    els.count.textContent = `Search failed: ${err?.message || err}`;
+    setSearchStatus(`Search failed: ${err?.message || err}`);
   }
 }
 
@@ -713,7 +726,7 @@ function renderResults(res, q) {
   const filterNote = activeFilter === "all"
     ? ""
     : ` · ${quickFilterLabel(activeFilter, { cachedCount: CACHED_SLUGS.size })}`;
-  els.count.textContent = `${total} demo${total === 1 ? "" : "s"} for “${q}”${shownNote}${filterNote}`;
+  setSearchStatus(`${total} demo${total === 1 ? "" : "s"} for “${q}”${shownNote}${filterNote}`);
 
   if (!hits.length) {
     const empty = document.createElement("div");

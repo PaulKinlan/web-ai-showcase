@@ -335,4 +335,6 @@ test("homepage index.html and home.js uphold site-shell, token-only CSS, and zer
   assert.match(html, /content="Search 345\+/);
   assert.match(html, /id="density-toggle"/);
   assert.match(html, /data-density="compact"/);
+  assert.match(style, /\.catalogue-section\s*\{[^}]*scroll-margin-top:\s*4\.5rem;/);
+  assert.match(style, /\.no-results a,\s*\.no-results button\s*\{[^}]*min-block-size:\s*2\.75rem;/);
 });
