@@ -224,6 +224,15 @@ async function extract({ id, text, entities, threshold = 0.5, flatNer = true, ra
   });
 }
 
+// Serialize all ONNX Runtime WASM session operations (extract + dispose) strictly FIFO.
+let opQueue = Promise.resolve();
+
+function enqueueOp(fn) {
+  const next = opQueue.then(fn, fn);
+  opQueue = next.catch(() => {});
+  return next;
+}
+
 self.addEventListener("message", async (e) => {
   const { type, id } = e.data || {};
   try {
@@ -232,20 +241,24 @@ self.addEventListener("message", async (e) => {
       // Always emit ready even when already loaded so coalesced or retried callers never stall.
       post({ type: "ready", device: "wasm" });
     } else if (type === "extract") {
-      await extract({
-        id,
-        text: e.data.text,
-        entities: e.data.entities,
-        threshold: e.data.threshold ?? 0.5,
-        flatNer: e.data.flatNer ?? true,
-        rawThreshold: e.data.rawThreshold ?? null,
-      });
+      await enqueueOp(() =>
+        extract({
+          id,
+          text: e.data.text,
+          entities: e.data.entities,
+          threshold: e.data.threshold ?? 0.5,
+          flatNer: e.data.flatNer ?? true,
+          rawThreshold: e.data.rawThreshold ?? null,
+        }),
+      );
     } else if (type === "dispose") {
-      const old = session;
-      session = null;
-      tokenizer = null;
-      loadPromise = null;
-      await old?.release?.();
+      await enqueueOp(async () => {
+        const old = session;
+        session = null;
+        tokenizer = null;
+        loadPromise = null;
+        await old?.release?.();
+      });
     }
   } catch (err) {
     console.error("[gliner worker] error", err);

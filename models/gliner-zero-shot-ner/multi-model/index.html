@@ -487,6 +487,7 @@
         GLINER_CSS,
         GlinerEngine,
         renderHighlighted,
+        revokePendingDownloads,
         SentimentStageClient,
         triggerBlobDownload,
         typeColor,
@@ -518,6 +519,7 @@
       let activeStage = null; // null | "ner" | "sent"
       let runSeq = 0;
       let activeRunSeq = 0;
+      let queuedFullRun = false;
       let hasAutoRun = false;
 
       let activePresetId = SENTIMENT_PRESETS[0].id;
@@ -553,6 +555,19 @@
         $("btn-copy-md").disabled = !hasReport;
       }
 
+      function resetPipelineOutputs(previewText) {
+        lastStage1 = null;
+        lastReport = null;
+        $("m-ent").textContent = "–";
+        $("m-sent").textContent = "–";
+        $("m-split").textContent = "–";
+        $("copy-status").textContent = "";
+        $("copy-status").className = "status";
+        renderHighlighted($("annotated-text"), previewText, []);
+        renderScorecards(null);
+        syncButtons();
+      }
+
       function renderPresets() {
         const frag = document.createDocumentFragment();
         for (const p of SENTIMENT_PRESETS) {
@@ -565,16 +580,12 @@
             activePresetId = p.id;
             labels = [...p.labels];
             $("review-text").value = p.text;
-            lastStage1 = null;
-            lastReport = null;
             runSeq += 1;
             setStageError("run", "");
             renderPresets();
             renderLabelChips();
-            renderHighlighted($("annotated-text"), p.text, []);
-            renderScorecards(null);
-            syncButtons();
-            if (nerReady && sentReady && !nerBusy && !sentBusy) void runFullPipeline();
+            resetPipelineOutputs(p.text);
+            if (nerReady && sentReady) void runFullPipeline();
           });
           frag.append(btn);
         }
@@ -600,11 +611,10 @@
           btn.append(dot, txt, x);
           btn.addEventListener("click", () => {
             labels = removeEntityLabel(labels, lbl);
-            lastStage1 = null;
-            lastReport = null;
             runSeq += 1;
             renderLabelChips();
-            syncButtons();
+            resetPipelineOutputs($("review-text").value);
+            if (nerReady && sentReady && labels.length) void runFullPipeline();
           });
           frag.append(btn);
         }
@@ -763,7 +773,11 @@
       }
 
       async function runFullPipeline() {
-        if (!nerReady || !sentReady || nerBusy || sentBusy) return;
+        if (!nerReady || !sentReady) return;
+        if (nerBusy || sentBusy) {
+          queuedFullRun = true;
+          return;
+        }
         const snapText = $("review-text").value;
         const snapLabels = [...labels];
         const snapThr = Number($("thr-slider").value) || 0.45;
@@ -834,6 +848,10 @@
             sentBusy = false;
             activeStage = null;
             syncButtons();
+            if (queuedFullRun && nerReady && sentReady && labels.length) {
+              queuedFullRun = false;
+              void runFullPipeline();
+            }
           }
         }
       }
@@ -843,7 +861,14 @@
         const snapText = $("review-text").value;
         const snapLabels = [...labels];
         const snapThr = Number($("thr-slider").value) || 0.45;
-        if (!snapText.trim() || !snapLabels.length) return;
+        if (!snapText.trim()) {
+          setStageError("run", "Enter text before running Stage 1.");
+          return;
+        }
+        if (!snapLabels.length) {
+          setStageError("run", "Add at least one target entity type before running Stage 1.");
+          return;
+        }
 
         const seq = ++runSeq;
         activeRunSeq = seq;
@@ -869,6 +894,10 @@
             nerBusy = false;
             if (activeStage === "ner") activeStage = null;
             syncButtons();
+            if (queuedFullRun && nerReady && sentReady && labels.length) {
+              queuedFullRun = false;
+              void runFullPipeline();
+            }
           }
         }
       }
@@ -898,6 +927,10 @@
             sentBusy = false;
             if (activeStage === "sent") activeStage = null;
             syncButtons();
+            if (queuedFullRun && nerReady && sentReady && labels.length) {
+              queuedFullRun = false;
+              void runFullPipeline();
+            }
           }
         }
       }
@@ -916,12 +949,11 @@
         if (!raw) return;
         labels = addEntityLabels(labels, raw);
         $("new-label").value = "";
-        lastStage1 = null;
-        lastReport = null;
         runSeq += 1;
         setStageError("run", "");
         renderLabelChips();
-        syncButtons();
+        resetPipelineOutputs($("review-text").value);
+        if (nerReady && sentReady) void runFullPipeline();
       });
 
       $("review-text").addEventListener("input", () => {
@@ -988,6 +1020,7 @@
         },
         onDispose: () => {
           nerReady = false;
+          queuedFullRun = false;
           if (nerBusy) {
             nerBusy = false;
             if (activeStage === "ner") {
@@ -1026,6 +1059,7 @@
         },
         onDispose: () => {
           sentReady = false;
+          queuedFullRun = false;
           if (sentBusy) {
             sentBusy = false;
             if (activeStage === "sent") {
@@ -1044,7 +1078,9 @@
       });
 
       window.addEventListener("pagehide", () => {
+        queuedFullRun = false;
         runSeq += 1;
+        revokePendingDownloads();
         nerEngine.dispose("Page unloading");
         sentEngine.dispose("Page unloading");
       });

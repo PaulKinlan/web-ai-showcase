@@ -506,9 +506,12 @@ export function formatEntitiesJson(recordOrSpans, { labels = [], meta = {}, pret
   return JSON.stringify(payload, null, pretty ? 2 : 0);
 }
 
-/** Escape a single RFC 4180 CSV cell cleanly. */
+/** Escape a single RFC 4180 CSV cell cleanly and neutralize spreadsheet formula injection. */
 export function escapeCsvCell(value) {
-  const str = String(value ?? "");
+  let str = String(value ?? "");
+  if (/^[\t\r ]*[=+\-@]|^[\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -968,8 +971,8 @@ export function formatSentimentReport(report, format = "md") {
   lines.push("| Entity | Type | Verdict | Mean Positive | Mentions |");
   lines.push("| :--- | :--- | :--- | ---: | ---: |");
   for (const card of report.scorecards) {
-    const safeLabel = String(card.label).replace(/\|/g, "\\|");
-    const safeType = String(card.type).replace(/\|/g, "\\|");
+    const safeLabel = String(card.label).replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
+    const safeType = String(card.type).replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|");
     lines.push(
       `| ${safeLabel} | \`${safeType}\` | **${card.verdict}** | ${(card.avgPos * 100).toFixed(1)}% | ${card.mentions} |`,
     );

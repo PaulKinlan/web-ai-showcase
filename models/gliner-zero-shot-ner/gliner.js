@@ -1,6 +1,7 @@
 // Front-end helpers for the GLiNER zero-shot NER pages: lifecycle-safe worker handshakes
-// (GlinerEngine + SentimentStageClient), entity-type parsing, XSS-safe DOM highlighted-text
-// rendering (flat + nested), and download/clipboard helpers. All inference runs in Web Workers.
+// (GlinerEngine + SentimentStageClient with FIFO outbound serialization), entity-type parsing,
+// XSS-safe DOM highlighted-text rendering (flat + nested), and download helpers with ObjectURL
+// revocation on pagehide. All inference runs in Web Workers.
 
 import {
   chunkTextWithOffsets,
@@ -19,6 +20,8 @@ export class GlinerEngine {
     this._loading = false;
     this._loadWaiters = [];
     this._pending = new Map();
+    this._queue = [];
+    this._inFlight = null;
     this._id = 0;
     this.onProgress = null;
     this.device = "wasm";
@@ -32,13 +35,7 @@ export class GlinerEngine {
 
     const onFatal = (err) => {
       if (this.worker !== worker) return;
-      try {
-        worker.terminate();
-      } catch { /* ignore */ }
-      this.worker = null;
-      this.ready = false;
-      this._loading = false;
-      this._rejectAll(err);
+      this._teardownWorker(err);
     };
 
     worker.addEventListener("message", (e) => {
@@ -56,6 +53,24 @@ export class GlinerEngine {
     return worker;
   }
 
+  _teardownWorker(err, { sendDispose = false } = {}) {
+    this.ready = false;
+    this._loading = false;
+    const w = this.worker;
+    this.worker = null;
+    if (w) {
+      if (sendDispose) {
+        try {
+          w.postMessage({ type: "dispose" });
+        } catch { /* ignore */ }
+      }
+      try {
+        w.terminate();
+      } catch { /* ignore */ }
+    }
+    this._rejectAll(err);
+  }
+
   _rejectAll(err) {
     const waiters = this._loadWaiters;
     this._loadWaiters = [];
@@ -63,7 +78,20 @@ export class GlinerEngine {
 
     const pending = [...this._pending.values()];
     this._pending.clear();
+    this._inFlight = null;
     for (const p of pending) p.reject(err);
+
+    const queued = this._queue;
+    this._queue = [];
+    for (const q of queued) q.reject(err);
+  }
+
+  _pumpQueue() {
+    if (this._inFlight != null || !this._queue.length || !this.worker || !this.ready) return;
+    const job = this._queue.shift();
+    this._inFlight = job.id;
+    this._pending.set(job.id, job);
+    this.worker.postMessage(job.payload);
   }
 
   _onMessage(msg) {
@@ -77,38 +105,45 @@ export class GlinerEngine {
       const waiters = this._loadWaiters;
       this._loadWaiters = [];
       for (const w of waiters) w.resolve(this.device);
+      this._pumpQueue();
     } else if (msg.type === "result") {
-      if (msg.id != null && this._pending.has(msg.id)) {
+      if (msg.id != null) {
         const p = this._pending.get(msg.id);
+        if (!p) return; // Unmatched/stale response id — ignore cleanly
         this._pending.delete(msg.id);
+        if (this._inFlight === msg.id) this._inFlight = null;
         p.resolve(msg);
+        this._pumpQueue();
       } else {
         const firstKey = this._pending.keys().next().value;
         if (firstKey != null) {
           const p = this._pending.get(firstKey);
           this._pending.delete(firstKey);
+          if (this._inFlight === firstKey) this._inFlight = null;
           p.resolve(msg);
+          this._pumpQueue();
         }
       }
     } else if (msg.type === "error") {
       const err = new Error(msg.message || "GLiNER worker error");
-      if (msg.id != null && this._pending.has(msg.id)) {
+      if (msg.id != null) {
         const p = this._pending.get(msg.id);
+        if (!p) return; // Unmatched/stale error id — ignore cleanly
         this._pending.delete(msg.id);
+        if (this._inFlight === msg.id) this._inFlight = null;
         p.reject(err);
+        this._pumpQueue();
+      } else if (!this.ready || this._loadWaiters.length > 0) {
+        // Load-phase worker error: terminate & null worker so Retry spawns a clean fresh worker.
+        this._teardownWorker(err);
       } else {
-        this._loading = false;
-        const waiters = this._loadWaiters;
-        this._loadWaiters = [];
-        if (waiters.length) {
-          for (const w of waiters) w.reject(err);
-        } else {
-          const firstKey = this._pending.keys().next().value;
-          if (firstKey != null) {
-            const p = this._pending.get(firstKey);
-            this._pending.delete(firstKey);
-            p.reject(err);
-          }
+        const firstKey = this._pending.keys().next().value;
+        if (firstKey != null) {
+          const p = this._pending.get(firstKey);
+          this._pending.delete(firstKey);
+          if (this._inFlight === firstKey) this._inFlight = null;
+          p.reject(err);
+          this._pumpQueue();
         }
       }
     }
@@ -129,7 +164,7 @@ export class GlinerEngine {
   }
 
   /**
-   * Extract entities of the given types from text.
+   * Extract entities of the given types from text (strictly FIFO-serialized per worker).
    * Returns { spans, rawSpans?, ms, wordCount, tokenCount, numSpans, device }.
    */
   extract(text, entities, threshold = 0.5, { flatNer = true, rawThreshold = null } = {}) {
@@ -137,17 +172,18 @@ export class GlinerEngine {
       return Promise.reject(new Error("GLiNER model is not initialised yet."));
     }
     const id = ++this._id;
+    const payload = {
+      type: "extract",
+      id,
+      text,
+      entities,
+      threshold,
+      flatNer,
+      rawThreshold,
+    };
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({
-        type: "extract",
-        id,
-        text,
-        entities,
-        threshold,
-        flatNer,
-        rawThreshold,
-      });
+      this._queue.push({ id, payload, resolve, reject });
+      this._pumpQueue();
     });
   }
 
@@ -192,28 +228,17 @@ export class GlinerEngine {
     return { spans, chunks, totalMs, wordCount, tokenCount };
   }
 
-  /** Terminate the worker and immediately reject every in-flight promise cleanly without deadlock. */
+  /** Terminate the worker and immediately reject every queued and in-flight promise cleanly. */
   dispose(reason = "GLiNER engine disposed") {
-    this.ready = false;
-    this._loading = false;
-    const w = this.worker;
-    this.worker = null;
-    if (w) {
-      try {
-        w.postMessage({ type: "dispose" });
-      } catch { /* ignore */ }
-      try {
-        w.terminate();
-      } catch { /* ignore */ }
-    }
-    this._rejectAll(new Error(reason));
+    this._teardownWorker(new Error(reason), { sendDispose: true });
   }
 }
 
 /**
  * Lifecycle-safe Stage 2 client reusing models/sentiment-classifier/worker.js (DistilBERT SST-2,
- * zero weight duplication). Supports coalesced load(), worker-identity guards, error/messageerror
- * termination + retry recovery, and immediate-reject dispose().
+ * zero weight duplication). Enforces FIFO outbound serialization (<= 1 in-flight request per
+ * worker), coalesced load(), worker-identity guards, error/messageerror + load-error worker
+ * teardown for clean Retry recovery, and immediate-reject dispose().
  */
 export class SentimentStageClient {
   constructor({ workerFactory = null } = {}) {
@@ -223,6 +248,8 @@ export class SentimentStageClient {
     this._loading = false;
     this._loadWaiters = [];
     this._pending = new Map();
+    this._queue = [];
+    this._inFlight = null;
     this._id = 0;
     this.onProgress = null;
     this.device = "wasm";
@@ -236,13 +263,7 @@ export class SentimentStageClient {
 
     const onFatal = (err) => {
       if (this.worker !== worker) return;
-      try {
-        worker.terminate();
-      } catch { /* ignore */ }
-      this.worker = null;
-      this.ready = false;
-      this._loading = false;
-      this._rejectAll(err);
+      this._teardownWorker(err);
     };
 
     worker.addEventListener("message", (e) => {
@@ -260,6 +281,19 @@ export class SentimentStageClient {
     return worker;
   }
 
+  _teardownWorker(err) {
+    this.ready = false;
+    this._loading = false;
+    const w = this.worker;
+    this.worker = null;
+    if (w) {
+      try {
+        w.terminate();
+      } catch { /* ignore */ }
+    }
+    this._rejectAll(err);
+  }
+
   _rejectAll(err) {
     const waiters = this._loadWaiters;
     this._loadWaiters = [];
@@ -267,7 +301,20 @@ export class SentimentStageClient {
 
     const pending = [...this._pending.values()];
     this._pending.clear();
+    this._inFlight = null;
     for (const p of pending) p.reject(err);
+
+    const queued = this._queue;
+    this._queue = [];
+    for (const q of queued) q.reject(err);
+  }
+
+  _pumpQueue() {
+    if (this._inFlight != null || !this._queue.length || !this.worker || !this.ready) return;
+    const job = this._queue.shift();
+    this._inFlight = job.id;
+    this._pending.set(job.id, job);
+    this.worker.postMessage(job.payload);
   }
 
   _onMessage(msg) {
@@ -281,21 +328,37 @@ export class SentimentStageClient {
       const waiters = this._loadWaiters;
       this._loadWaiters = [];
       for (const w of waiters) w.resolve(this.device);
+      this._pumpQueue();
     } else if (msg.type === "result") {
-      const p = this._pending.get(msg.id);
-      if (p) {
+      if (msg.id != null) {
+        const p = this._pending.get(msg.id);
+        if (!p) return; // Unmatched/stale response id — ignore cleanly
         this._pending.delete(msg.id);
+        if (this._inFlight === msg.id) this._inFlight = null;
         p.resolve(msg);
+        this._pumpQueue();
       }
     } else if (msg.type === "error") {
       const err = new Error(msg.message || "DistilBERT sentiment worker error");
-      if (msg.id != null && this._pending.has(msg.id)) {
+      if (msg.id != null) {
         const p = this._pending.get(msg.id);
+        if (!p) return; // Unmatched/stale error id — ignore cleanly
         this._pending.delete(msg.id);
+        if (this._inFlight === msg.id) this._inFlight = null;
         p.reject(err);
+        this._pumpQueue();
+      } else if (!this.ready || this._loadWaiters.length > 0) {
+        // Load-phase worker error: terminate & null worker so Retry spawns a clean fresh worker.
+        this._teardownWorker(err);
       } else {
-        this._loading = false;
-        this._rejectAll(err);
+        const firstKey = this._pending.keys().next().value;
+        if (firstKey != null) {
+          const p = this._pending.get(firstKey);
+          this._pending.delete(firstKey);
+          if (this._inFlight === firstKey) this._inFlight = null;
+          p.reject(err);
+          this._pumpQueue();
+        }
       }
     }
   }
@@ -313,29 +376,21 @@ export class SentimentStageClient {
     });
   }
 
-  /** Classify one sentence via sentiment-classifier/worker.js -> { text, pos, neg, label, ms, device }. */
+  /** Classify one sentence via sentiment-classifier/worker.js (FIFO-serialized) -> { text, pos, neg, label, ms, device }. */
   classify(text) {
     if (!this.worker || !this.ready) {
       return Promise.reject(new Error("DistilBERT SST-2 is not initialised yet."));
     }
     const id = ++this._id;
+    const payload = { type: "run", id, text: String(text ?? "") };
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "run", id, text: String(text ?? "") });
+      this._queue.push({ id, payload, resolve, reject });
+      this._pumpQueue();
     });
   }
 
   dispose(reason = "DistilBERT sentiment worker disposed") {
-    this.ready = false;
-    this._loading = false;
-    const w = this.worker;
-    this.worker = null;
-    if (w) {
-      try {
-        w.terminate();
-      } catch { /* ignore */ }
-    }
-    this._rejectAll(new Error(reason));
+    this._teardownWorker(new Error(reason));
   }
 }
 
@@ -440,7 +495,9 @@ export function renderHighlighted(
   container.replaceChildren(frag);
 }
 
-/** Trigger a client-side file download from a Blob with clean URL revocation. */
+const pendingDownloads = new Set();
+
+/** Trigger a client-side file download from a Blob with tracked URL revocation. */
 export function triggerBlobDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -449,7 +506,26 @@ export function triggerBlobDownload(blob, filename) {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  const entry = { url, timer: null };
+  entry.timer = setTimeout(() => {
+    pendingDownloads.delete(entry);
+    try {
+      URL.revokeObjectURL(url);
+    } catch { /* ignore */ }
+  }, 4000);
+  pendingDownloads.add(entry);
+  return url;
+}
+
+/** Immediately revoke any pending Blob ObjectURLs (invoke on pagehide). */
+export function revokePendingDownloads() {
+  for (const entry of pendingDownloads) {
+    clearTimeout(entry.timer);
+    try {
+      URL.revokeObjectURL(entry.url);
+    } catch { /* ignore */ }
+  }
+  pendingDownloads.clear();
 }
 
 export const GLINER_CSS = `

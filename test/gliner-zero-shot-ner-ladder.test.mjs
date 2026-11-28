@@ -175,11 +175,25 @@ test("buildStructuredRecord, formatEntitiesJson, and formatEntitiesCsv escape CS
   assert.equal(parsed.uniqueValues.company[0], 'Acme, "Global" Corp');
 
   assert.equal(escapeCsvCell('a,"b"\nc'), '"a,""b""\nc"');
+  // Formula injection neutralization (must prefix leading =, +, -, @, tab, CR before RFC 4180 quoting)
+  assert.equal(escapeCsvCell("=SUM(A1)"), "'=SUM(A1)");
+  assert.equal(escapeCsvCell("+1-555"), "'+1-555");
+  assert.equal(escapeCsvCell("-10%"), "'-10%");
+  assert.equal(escapeCsvCell("@mchen"), "'@mchen");
+  assert.equal(escapeCsvCell("\t=1+1"), "'\t=1+1");
+  assert.equal(escapeCsvCell("  =1+1,2"), "\"'  =1+1,2\"");
+  assert.equal(escapeCsvCell("\r=CMD()"), "\"'\r=CMD()\"");
+
   const csv = formatEntitiesCsv(spans);
   const lines = csv.split("\n");
   assert.equal(lines[0], "label,text,score,start,end");
   assert.ok(csv.includes('company,"Acme, ""Global"" Corp",0.9500,0,19'));
   assert.ok(csv.includes('note,"line1\nline2",0.7700,55,66'));
+
+  const formulaCsv = formatEntitiesCsv([
+    { type: "@handle", text: "=SUM(A1)", start: 0, end: 8, score: 0.9 },
+  ]);
+  assert.ok(formulaCsv.includes("'@handle,'=SUM(A1),0.9000,0,8"));
 });
 
 test("splitSentencesWithOffsets preserves exact offsets and handles abbreviations & versions", () => {
@@ -280,6 +294,26 @@ test("extractEntityContexts, aggregateEntitySentiments, and formatSentimentRepor
   assert.match(md, /\*\*NEGATIVE\*\*/);
   const parsedJson = JSON.parse(formatSentimentReport(report, "json"));
   assert.equal(parsedJson.scorecards.length, 2);
+
+  // Markdown table cell sanitization collapses embedded newlines and escapes pipes
+  const mdNewlines = formatSentimentReport(
+    {
+      meta: { stage1Ms: 10, stage2Ms: 10, labels: ["line1\nline2"] },
+      summary: { totalEntities: 1, totalSentencesScored: 1, positiveEntities: 1, mixedEntities: 0, negativeEntities: 0 },
+      scorecards: [
+        {
+          label: "Foo\nBar|Baz",
+          type: "prod\r\nuct",
+          verdict: "POSITIVE",
+          avgPos: 0.95,
+          mentions: 1,
+          sentences: [{ label: "POSITIVE", pos: 0.95, neg: 0.05, text: "Great!" }],
+        },
+      ],
+    },
+    "md",
+  );
+  assert.ok(mdNewlines.includes("| Foo Bar\\|Baz | `prod uct` | **POSITIVE** | 95.0% | 1 |"));
 });
 
 test("GlinerEngine and SentimentStageClient enforce coalesced load, worker-identity error/messageerror recovery, and clean dispose", async () => {
@@ -402,6 +436,123 @@ test("GlinerEngine and SentimentStageClient enforce coalesced load, worker-ident
   assert.equal(sent.worker, null);
 });
 
+test("GlinerEngine and SentimentStageClient serialize concurrent calls strictly FIFO, isolate unmatched msg.id, and tear down worker on load-phase error", async () => {
+  class MockWorker {
+    constructor(url) {
+      this.url = String(url);
+      this.listeners = new Map();
+      this.posted = [];
+      this.terminated = 0;
+    }
+    addEventListener(type, fn) {
+      this.listeners.set(type, fn);
+    }
+    postMessage(msg) {
+      this.posted.push(msg);
+    }
+    terminate() {
+      this.terminated++;
+    }
+    emit(type, evt) {
+      this.listeners.get(type)?.(evt);
+    }
+  }
+
+  // --- 1) GlinerEngine: load-phase { type: "error" } tears down worker + Retry spawns fresh worker ---
+  const glWorkers = [];
+  const gliner = new GlinerEngine({
+    workerFactory: (url) => {
+      const w = new MockWorker(url);
+      glWorkers.push(w);
+      return w;
+    },
+  });
+  const pLoadFail = gliner.load();
+  glWorkers[0].emit("message", { data: { type: "error", message: "HTTP 503 fetching ONNX" } });
+  await assert.rejects(pLoadFail, /HTTP 503/);
+  assert.equal(glWorkers[0].terminated, 1, "load-phase error message must terminate worker");
+  assert.equal(gliner.worker, null, "load-phase error message must null worker");
+
+  const pLoadOk = gliner.load();
+  assert.equal(glWorkers.length, 2, "Retry after load-phase error spawns fresh worker");
+  glWorkers[1].emit("message", { data: { type: "ready", device: "wasm" } });
+  await pLoadOk;
+
+  // --- 2) GlinerEngine: FIFO outbound serialization + unmatched msg.id isolation ---
+  const p1 = gliner.extract("First", ["company"], 0.5);
+  const p2 = gliner.extract("Second", ["person"], 0.5);
+  const p3 = gliner.extract("Third", ["location"], 0.5);
+  const extractPosts1 = glWorkers[1].posted.filter((m) => m.type === "extract");
+  assert.equal(extractPosts1.length, 1, "strictly one extract request posted in flight at a time");
+  assert.equal(extractPosts1[0].text, "First");
+
+  // Unmatched result/error id MUST be ignored cleanly without resolving or rejecting p1!
+  glWorkers[1].emit("message", { data: { type: "result", id: 99999, spans: [{ text: "stale" }], ms: 1 } });
+  glWorkers[1].emit("message", { data: { type: "error", id: 88888, message: "stale error" } });
+  assert.equal(glWorkers[1].posted.filter((m) => m.type === "extract").length, 1, "unmatched ids must not advance queue");
+
+  // Resolve p1 -> dispatches p2 (and still NOT p3)
+  glWorkers[1].emit("message", { data: { type: "result", id: extractPosts1[0].id, spans: [{ text: "First" }], ms: 5 } });
+  const r1 = await p1;
+  assert.equal(r1.spans[0].text, "First");
+
+  const extractPosts2 = glWorkers[1].posted.filter((m) => m.type === "extract");
+  assert.equal(extractPosts2.length, 2, "second extract dispatched only after first settled");
+  assert.equal(extractPosts2[1].text, "Second");
+
+  // Dispose while p2 is in-flight and p3 is queued -> BOTH reject cleanly!
+  gliner.dispose("Queue flushed on dispose");
+  await assert.rejects(p2, /Queue flushed on dispose/);
+  await assert.rejects(p3, /Queue flushed on dispose/);
+  assert.equal(glWorkers[1].terminated, 1);
+  assert.equal(gliner.worker, null);
+
+  // --- 3) SentimentStageClient: load-phase { type: "error" } teardown + FIFO queue + unmatched id ---
+  const sWorkers = [];
+  const sent = new SentimentStageClient({
+    workerFactory: (url) => {
+      const w = new MockWorker(url);
+      sWorkers.push(w);
+      return w;
+    },
+  });
+  const sLoadFail = sent.load();
+  sWorkers[0].emit("message", { data: { type: "error", message: "DistilBERT fetch failed" } });
+  await assert.rejects(sLoadFail, /DistilBERT fetch failed/);
+  assert.equal(sWorkers[0].terminated, 1);
+  assert.equal(sent.worker, null);
+
+  const sLoadOk = sent.load();
+  assert.equal(sWorkers.length, 2);
+  sWorkers[1].emit("message", { data: { type: "ready", device: "wasm" } });
+  await sLoadOk;
+
+  const c1 = sent.classify("Great!");
+  const c2 = sent.classify("Awful!");
+  const c3 = sent.classify("Okay.");
+  const runPosts1 = sWorkers[1].posted.filter((m) => m.type === "run");
+  assert.equal(runPosts1.length, 1, "strictly one sentiment classify request posted at a time");
+  assert.equal(runPosts1[0].text, "Great!");
+
+  // Unmatched id must not touch c1 or queue
+  sWorkers[1].emit("message", { data: { type: "result", id: 77777, pos: 0.1, neg: 0.9, label: "NEGATIVE", ms: 2 } });
+  sWorkers[1].emit("message", { data: { type: "error", id: 66666, message: "bogus" } });
+  assert.equal(sWorkers[1].posted.filter((m) => m.type === "run").length, 1);
+
+  sWorkers[1].emit("message", { data: { type: "result", id: runPosts1[0].id, pos: 0.99, neg: 0.01, label: "POSITIVE", ms: 8 } });
+  assert.equal((await c1).label, "POSITIVE");
+
+  const runPosts2 = sWorkers[1].posted.filter((m) => m.type === "run");
+  assert.equal(runPosts2.length, 2);
+  assert.equal(runPosts2[1].text, "Awful!");
+
+  // Dispose rejects both in-flight c2 and queued c3
+  sent.dispose("Stage 2 queue disposed");
+  await assert.rejects(c2, /Stage 2 queue disposed/);
+  await assert.rejects(c3, /Stage 2 queue disposed/);
+  assert.equal(sWorkers[1].terminated, 1);
+});
+
 test("all 5 GLiNER routes satisfy design tokens, Show-the-code boundaries, safe DOM, concurrency, and provenance invariants", () => {
   const routes = [
     { rel: "models/gliner-zero-shot-ner/index.html", rung: null },
@@ -418,10 +569,12 @@ test("all 5 GLiNER routes satisfy design tokens, Show-the-code boundaries, safe 
   const glinerJs = fs.readFileSync(path.join(ROOT, "models/gliner-zero-shot-ner/gliner.js"), "utf8");
   assert.doesNotMatch(glinerJs, /\.innerHTML\s*=/, "gliner.js must never assign innerHTML");
 
-  // Worker always emits ready on type === 'load' and pins onnxruntime-web@1.21.0 cleanly
+  // Worker always emits ready on type === 'load', serializes extract/dispose via opQueue, and pins onnxruntime-web@1.21.0 cleanly
   const workerJs = fs.readFileSync(path.join(ROOT, "models/gliner-zero-shot-ner/worker.js"), "utf8");
   assert.match(workerJs, /onnxruntime-web@1\.21\.0\//);
   assert.doesNotMatch(workerJs, /onnxruntime-web@1\.21\.0[.,;:)]/);
+  assert.match(workerJs, /let opQueue = Promise\.resolve\(\);/);
+  assert.match(workerJs, /enqueueOp\(/);
   assert.match(workerJs, /if \(type === "load"\) \{\s*await ensureLoaded\(\);[\s\S]*?post\(\{ type: "ready", device: "wasm" \}\);/);
 
   for (const { rel, rung } of routes) {
@@ -487,13 +640,17 @@ test("all 5 GLiNER routes satisfy design tokens, Show-the-code boundaries, safe 
     assert.equal(lastLine, "}", `${src}:${end} ends at exact closing brace: ${lastLine}`);
   }
 
-  // Verify multi-model per-stage busy flags & Stage 2 worker reuse
+  // Verify multi-model per-stage busy flags, Stage 2 worker reuse, and download URL cleanup
   const multiHtml = fs.readFileSync(path.join(ROOT, "models/gliner-zero-shot-ner/multi-model/index.html"), "utf8");
   assert.match(multiHtml, /let nerBusy = false;/);
   assert.match(multiHtml, /let sentBusy = false;/);
   assert.match(multiHtml, /const anyBusy = nerBusy \|\| sentBusy;/);
   assert.match(multiHtml, /Xenova\/distilbert-base-uncased-finetuned-sst-2-english/);
   assert.match(multiHtml, /sentiment-classifier\/worker\.js/);
+  assert.match(multiHtml, /revokePendingDownloads\(\)/);
+
+  const practicalHtml = fs.readFileSync(path.join(ROOT, "models/gliner-zero-shot-ner/practical/index.html"), "utf8");
+  assert.match(practicalHtml, /revokePendingDownloads\(\)/);
 
   // Zero bundled audio or raster files anywhere under models/gliner-zero-shot-ner/
   const walk = (dir) => {
