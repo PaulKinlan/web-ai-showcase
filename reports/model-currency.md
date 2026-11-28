@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T00:45:43.272Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T00:54:15.803Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **338** · scanned: **338** · unique HF repos health-checked: **361**
-  (335 cited · 320 weight-serving · 41 config/tokenizer-only)
+- Built routes: **340** · scanned: **340** · unique HF repos health-checked: **365**
+  (337 cited · 322 weight-serving · 41 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 12 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **9**
@@ -400,4 +400,6 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `parakeet-ctc-0-6b` (transformers.js, int8): `onnx-community/parakeet-ctc-0.6b-ONNX`
 - `lfm2-5-vl-450m` (transformers.js, q4): `onnx-community/LFM2.5-VL-450M-ONNX` · config-only: `onnx-community/LFM2.5-VL-450M-ONNX`
 - `kitten-tts-nano-0-8` (raw-ort, int8): `KittenML/kitten-tts-nano-0.8-int8`
+- `snac-24khz-audio-codec` (transformers.js, fp32): `onnx-community/snac_24khz-ONNX`
+- `smart-turn-v3` (raw-ort, q8): `onnx-community/smart-turn-v3-ONNX`
 - `rf-detr-nano` (transformers.js, q8): `onnx-community/rfdetr_nano-ONNX`
