@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T21:46:39.255Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T22:22:34.060Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **343** · scanned: **343** · unique HF repos health-checked: **372**
-  (340 cited · 325 weight-serving · 43 config/tokenizer-only)
+- Built routes: **344** · scanned: **344** · unique HF repos health-checked: **374**
+  (341 cited · 326 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 14 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **11**
 
 ### Recorded vocabulary equivalences (34 routes)
@@ -409,3 +409,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `ettin-decoder-150m` (transformers.js, q4): `onnx-community/ettin-decoder-150m-ONNX` · config-only: `onnx-community/ettin-decoder-150m-ONNX`, `onnx-community/ettin-encoder-32m-ONNX`
 - `ormbg-background-removal` (transformers.js, q8): `onnx-community/ormbg-ONNX`
 - `dinov3-vits16` (transformers.js, q8): `Xenova/dinov2-small`, `onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX`
+- `edgetam-segmentation` (transformers.js, fp16): `onnx-community/EdgeTAM-ONNX`
