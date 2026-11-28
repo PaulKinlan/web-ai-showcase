@@ -176,7 +176,8 @@
       }
       .ws-audio-box audio {
         inline-size: 100%;
-        block-size: 38px;
+        min-block-size: 44px;
+        block-size: 44px;
         margin-top: 0.35rem;
       }
       .ws-score-banner {
@@ -470,6 +471,7 @@
 
       let modelReady = false;
       let busy = false;
+      let micPending = false;
       let runSeq = 0;
       let clipLib = new Map();
       let baseVoice = null;
@@ -488,7 +490,7 @@
       }
 
       function syncControls() {
-        const locked = busy || micRecorder.recording;
+        const locked = busy || micPending || micRecorder.recording;
         testSingleBtn.disabled = !modelReady || locked || !baseVoice;
         sweepBtn.disabled = !modelReady || locked || !baseVoice;
         baseVoiceSelect.disabled = locked;
@@ -726,10 +728,11 @@
       baseFile.addEventListener("change", async () => {
         const f = baseFile.files?.[0];
         baseFile.value = "";
-        if (!f || busy) return;
+        if (!f || busy || micPending || micRecorder.recording) return;
         try {
           setStatus(`Decoding ${f.name}…`);
           const samples = await decodeAudioFileTo16k(f);
+          if (busy || micPending || micRecorder.recording) return;
           setBaseVoice({ id: `upload-${Date.now()}`, label: f.name, shortLabel: f.name.slice(0, 10), samples });
           if (modelReady) await runFullSweep();
         } catch (err) {
@@ -741,11 +744,13 @@
         if (micRecorder.recording) {
           micBtn.textContent = "Stopping…";
           await micRecorder.stop();
+          micPending = false;
           micBtn.textContent = "Record Your Voice (Mic)";
           syncControls();
           return;
         }
         try {
+          micPending = true;
           micBtn.textContent = "Stop recording (0.0s)";
           syncControls();
           const started = await micRecorder.start({
@@ -753,6 +758,7 @@
               micBtn.textContent = `Stop recording (${sec.toFixed(1)}s)`;
             },
             onFinish: async (samples) => {
+              micPending = false;
               micBtn.textContent = "Record Your Voice (Mic)";
               syncControls();
               if (!samples || samples.length < 1600) {
@@ -763,16 +769,19 @@
               if (modelReady) await runFullSweep();
             },
             onError: (err) => {
+              micPending = false;
               micBtn.textContent = "Record Your Voice (Mic)";
               syncControls();
               setStatus(`Mic decode failed: ${err?.message ?? err}`, true);
             },
           });
+          micPending = false;
           if (!started) {
             micBtn.textContent = "Record Your Voice (Mic)";
-            syncControls();
           }
+          syncControls();
         } catch (err) {
+          micPending = false;
           micBtn.textContent = "Record Your Voice (Mic)";
           syncControls();
           setStatus(`Microphone unavailable: ${err?.message ?? err}`, true);
@@ -785,7 +794,7 @@
       window.addEventListener("resize", () => renderVisuals());
 
       applyPresetParams(DISGUISE_PRESETS[1]); // Telephone default preview
-      loadClipLibrary()
+      const initialPreloadPromise = loadClipLibrary()
         .then((lib) => {
           clipLib = lib;
           setBaseVoice(clipLib.get("libri-half-1"));
@@ -807,6 +816,7 @@
         },
         onReady: async () => {
           modelReady = true;
+          await initialPreloadPromise;
           if (!baseVoice) {
             clipLib = await loadClipLibrary();
             setBaseVoice(clipLib.get("libri-half-1"));

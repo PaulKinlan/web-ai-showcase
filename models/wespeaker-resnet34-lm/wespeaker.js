@@ -499,9 +499,13 @@ export function createMicGuard({ getUserMedia = null } = {}) {
 
 /**
  * Interactive user-initiated microphone recorder backed by createMicGuard().
- * Guarantees MediaStream track + AudioContext teardown on stop, max-duration cap, and pagehide.
+ * Guarantees MediaStream track + AudioContext teardown on start throw, error, stop, max-duration cap, and pagehide.
  */
-export function createMicRecorder({ micGuard = createMicGuard(), maxDurationSec = 6 } = {}) {
+export function createMicRecorder({
+  micGuard = createMicGuard(),
+  maxDurationSec = 6,
+  MediaRecorderCtor = null,
+} = {}) {
   let recording = false;
   let mediaRecorder = null;
   let audioCtx = null;
@@ -510,6 +514,7 @@ export function createMicRecorder({ micGuard = createMicGuard(), maxDurationSec 
   let chunks = [];
   let stopPromise = null;
   let startedAt = 0;
+  let sessionGen = 0;
 
   const cleanupHardware = () => {
     if (timer) {
@@ -537,64 +542,100 @@ export function createMicRecorder({ micGuard = createMicGuard(), maxDurationSec 
     },
     async start({ onTick, onFinish, onError } = {}) {
       if (recording || micGuard.starting) return false;
+      const mySessionGen = ++sessionGen;
       const acq = await micGuard.acquire({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
       });
-      if (!acq.ok || !acq.stream) return false;
+      if (!acq.ok || !acq.stream || mySessionGen !== sessionGen) {
+        if (acq.stream) micGuard.release(acq.stream);
+        return false;
+      }
 
-      if (typeof MediaRecorder === "undefined") {
+      const Recorder = MediaRecorderCtor || (typeof MediaRecorder !== "undefined" ? MediaRecorder : null);
+      if (typeof Recorder !== "function") {
         micGuard.release(acq.stream);
         throw new Error("MediaRecorder is unavailable in this browser.");
       }
 
       chunks = [];
-      recording = true;
       startedAt = performance.now();
 
       try {
-        mediaRecorder = new MediaRecorder(acq.stream);
-      } catch (err) {
-        cleanupHardware();
-        throw err;
-      }
+        const rec = new Recorder(acq.stream);
+        mediaRecorder = rec;
 
-      stopPromise = new Promise((resolve) => {
-        mediaRecorder.addEventListener("dataavailable", (e) => {
+        let settled = false;
+        let resolveStop = null;
+        stopPromise = new Promise((resolve) => {
+          resolveStop = (val) => {
+            if (settled) return;
+            settled = true;
+            resolve(val);
+          };
+        });
+
+        rec.addEventListener("dataavailable", (e) => {
+          if (mySessionGen !== sessionGen) return;
           if (e.data && e.data.size > 0) chunks.push(e.data);
         });
-        mediaRecorder.addEventListener("stop", async () => {
+
+        rec.addEventListener("error", (e) => {
+          chunks = [];
+          if (mediaRecorder === rec) mediaRecorder = null;
+          cleanupHardware();
+          const err = e?.error || new Error("Microphone recorder encountered a runtime error.");
+          if (mySessionGen === sessionGen) onError?.(err);
+          resolveStop(null);
+        });
+
+        rec.addEventListener("stop", async () => {
           const captured = chunks;
           chunks = [];
+          if (mediaRecorder === rec) mediaRecorder = null;
           cleanupHardware();
-          if (!captured.length) {
-            resolve(null);
+          if (mySessionGen !== sessionGen || !captured.length) {
+            resolveStop(null);
             return;
           }
           try {
             const blob = new Blob(captured, { type: captured[0].type || "audio/webm" });
             const samples = await decodeAudioFileTo16k(blob);
+            if (mySessionGen !== sessionGen) {
+              resolveStop(null);
+              return;
+            }
             onFinish?.(samples);
-            resolve(samples);
+            resolveStop(samples);
           } catch (err) {
-            onError?.(err);
-            resolve(null);
+            if (mySessionGen === sessionGen) onError?.(err);
+            resolveStop(null);
           }
         });
-      });
 
-      mediaRecorder.start(100);
+        rec.start(100);
+        recording = true;
+      } catch (err) {
+        chunks = [];
+        mediaRecorder = null;
+        stopPromise = null;
+        cleanupHardware();
+        throw err;
+      }
+
       tickTimer = setInterval(() => {
+        if (mySessionGen !== sessionGen) return;
         const sec = (performance.now() - startedAt) / 1000;
         onTick?.(Math.min(maxDurationSec, sec));
       }, 100);
       timer = setTimeout(() => {
-        if (recording) this.stop();
+        if (recording && mySessionGen === sessionGen) this.stop();
       }, maxDurationSec * 1000);
 
       return true;
     },
     async stop() {
       if (micGuard.starting && !recording) {
+        sessionGen += 1;
         micGuard.abort();
         return null;
       }
@@ -612,13 +653,18 @@ export function createMicRecorder({ micGuard = createMicGuard(), maxDurationSec 
       return p ? await p : null;
     },
     abort() {
+      sessionGen += 1;
+      chunks = [];
       micGuard.abort();
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      const rec = mediaRecorder;
+      mediaRecorder = null;
+      if (rec && rec.state !== "inactive") {
         try {
-          mediaRecorder.stop();
+          rec.stop();
         } catch { /* ignore */ }
       }
       cleanupHardware();
+      stopPromise = null;
     },
   };
 }

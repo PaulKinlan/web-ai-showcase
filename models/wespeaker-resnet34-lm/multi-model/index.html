@@ -175,7 +175,8 @@
       }
       .mm-audio-box audio {
         inline-size: 100%;
-        block-size: 38px;
+        min-block-size: 44px;
+        block-size: 44px;
         margin-top: 0.35rem;
       }
       .mm-metrics {
@@ -420,7 +421,7 @@
         <h2 id="code-h" style="margin-top:0">3. Agglomerative Voiceprint Clustering Code</h2>
         <details class="show-code" data-src="../wespeaker-core.mjs" data-lines="320-399">
           <summary>
-            <span class="sc-badge">&lt;/&gt;</span>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>wespeaker-core.mjs</code> — <code>agglomerativeCluster()</code></span>
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
@@ -497,6 +498,7 @@
       let wespeakerReady = false;
       let pyannoteBusy = false;
       let wespeakerBusy = false;
+      let micPending = false;
       let pyannoteSeq = 0;
       let wespeakerSeq = 0;
       let audioRevision = 0;
@@ -529,7 +531,7 @@
       }
 
       function syncControls() {
-        const rec = micRecorder.recording;
+        const rec = micPending || micRecorder.recording;
         const anyBusy = pyannoteBusy || wespeakerBusy;
         runPipelineBtn.disabled = !pyannoteReady || !wespeakerReady || anyBusy || rec || !activeConv;
         runStage1Btn.disabled = !pyannoteReady || pyannoteBusy || rec || !activeConv;
@@ -568,6 +570,24 @@
         convAudio.src = convAudioUrl;
         lastClustered = null;
         resetMetricReadouts();
+        turnsTbody.replaceChildren(
+          el("tr", {}, [
+            el("td", {
+              colSpan: 5,
+              className: "muted",
+              textContent: "Run the pipeline above to segment turns and assign global speaker identities.",
+            }),
+          ]),
+        );
+        speakersTbody.replaceChildren(
+          el("tr", {}, [
+            el("td", {
+              colSpan: 4,
+              className: "muted",
+              textContent: "Awaiting Stage 2 WeSpeaker clustering…",
+            }),
+          ]),
+        );
         renderDiarizationTimeline(timelineCanvas, {
           durationSec: activeConv.durationSec,
           pyannoteSegments: [],
@@ -707,13 +727,14 @@
         syncControls();
       }
 
-      async function runStage1() {
+      async function runStage1({ autoChain = true } = {}) {
         if (!pyannoteReady || pyannoteBusy || !activeConv) return null;
         const seq = ++pyannoteSeq;
         const rev = activeConv.revision;
         pyannoteBusy = true;
         syncControls();
         setStage1Status("Stage 1 · Running PyAnnote segmentation-3.0 on CPU WASM…");
+        let completedSnapshot = null;
 
         try {
           const res = await pyannoteClient.diarize(activeConv.audio, SAMPLE_RATE);
@@ -747,11 +768,11 @@
             durationSec: activeConv.durationSec,
             overlapFrames: res.overlapFrames,
           };
+          completedSnapshot = stage1Snapshot;
           setStage1Status(
             `Stage 1 ready: PyAnnote segmented ${turns.length} speech turns (${res.segments.length} raw windows) in ${res.ms} ms.`,
           );
           renderTimelineAndTables();
-          return stage1Snapshot;
         } catch (err) {
           if (seq !== pyannoteSeq) return null;
           setStage1Status(`Stage 1 PyAnnote failed: ${err?.message ?? err}`, true);
@@ -762,6 +783,18 @@
             syncControls();
           }
         }
+
+        if (
+          autoChain &&
+          completedSnapshot &&
+          completedSnapshot.revision === audioRevision &&
+          wespeakerReady &&
+          !wespeakerBusy &&
+          !isStage2Aligned()
+        ) {
+          await runStage2(completedSnapshot.turns);
+        }
+        return completedSnapshot;
       }
 
       async function runStage2(explicitTurns = null) {
@@ -820,7 +853,7 @@
 
       async function runFullPipeline() {
         if (!pyannoteReady || !wespeakerReady || pyannoteBusy || wespeakerBusy || !activeConv) return;
-        const [s1Outcome] = await Promise.allSettled([runStage1()]);
+        const [s1Outcome] = await Promise.allSettled([runStage1({ autoChain: false })]);
         const s1 = s1Outcome.status === "fulfilled" ? s1Outcome.value : null;
         if (s1 && s1.revision === audioRevision && wespeakerReady) {
           await Promise.allSettled([runStage2(s1.turns)]);
@@ -829,7 +862,7 @@
 
       convPresets.addEventListener("click", async (e) => {
         const btn = e.target.closest("button.mm-chip");
-        if (!btn || pyannoteBusy || wespeakerBusy || micRecorder.recording) return;
+        if (!btn || pyannoteBusy || wespeakerBusy || micPending || micRecorder.recording) return;
         for (const b of convPresets.querySelectorAll("button.mm-chip")) {
           b.setAttribute("aria-pressed", b === btn ? "true" : "false");
         }
@@ -838,10 +871,11 @@
       });
 
       async function handleUploadedAudio(file) {
-        if (!file || pyannoteBusy || wespeakerBusy) return;
+        if (!file || pyannoteBusy || wespeakerBusy || micPending || micRecorder.recording) return;
         try {
           setStage1Status(`Decoding ${file.name} to 16 kHz mono…`);
           const audio = await decodeAudioFileTo16k(file);
+          if (pyannoteBusy || wespeakerBusy || micPending || micRecorder.recording) return;
           setActiveConversation({
             title: `Uploaded Conversation: ${file.name}`,
             meta: "User local audio file",
@@ -877,11 +911,13 @@
         if (micRecorder.recording) {
           micBtn.textContent = "Stopping…";
           await micRecorder.stop();
+          micPending = false;
           micBtn.textContent = "Record Mic Clip";
           syncControls();
           return;
         }
         try {
+          micPending = true;
           micBtn.textContent = "Stop recording (0.0s)";
           syncControls();
           const started = await micRecorder.start({
@@ -889,6 +925,7 @@
               micBtn.textContent = `Stop recording (${sec.toFixed(1)}s)`;
             },
             onFinish: async (samples) => {
+              micPending = false;
               micBtn.textContent = "Record Mic Clip";
               syncControls();
               if (!samples || samples.length < 3200) {
@@ -904,16 +941,19 @@
               if (pyannoteReady && wespeakerReady) await runFullPipeline();
             },
             onError: (err) => {
+              micPending = false;
               micBtn.textContent = "Record Mic Clip";
               syncControls();
               setStage1Status(`Mic decode failed: ${err?.message ?? err}`, true);
             },
           });
+          micPending = false;
           if (!started) {
             micBtn.textContent = "Record Mic Clip";
-            syncControls();
           }
+          syncControls();
         } catch (err) {
+          micPending = false;
           micBtn.textContent = "Record Mic Clip";
           syncControls();
           setStage1Status(`Microphone unavailable: ${err?.message ?? err}`, true);
@@ -921,7 +961,7 @@
       });
 
       runPipelineBtn.addEventListener("click", () => runFullPipeline());
-      runStage1Btn.addEventListener("click", () => runStage1());
+      runStage1Btn.addEventListener("click", () => runStage1({ autoChain: false }));
       runStage2Btn.addEventListener("click", () => runStage2());
       clusterSlider.addEventListener("input", () => renderTimelineAndTables());
 
@@ -976,7 +1016,7 @@
 
       window.addEventListener("resize", () => renderTimelineAndTables());
 
-      loadPresetConversation("interview").catch((err) => {
+      const initialPreloadPromise = loadPresetConversation("interview").catch((err) => {
         setStage1Status(`Could not prepare preset conversation: ${err?.message ?? err}`, true);
       });
 
@@ -995,10 +1035,11 @@
         },
         onReady: async () => {
           pyannoteReady = true;
+          await initialPreloadPromise;
           if (!activeConv) await loadPresetConversation("interview");
           syncControls();
-          if (wespeakerReady) runFullPipeline();
-          else runStage1();
+          if (wespeakerReady && !wespeakerBusy) runFullPipeline();
+          else runStage1({ autoChain: true });
         },
         dispose: async () => {
           pyannoteSeq += 1;
@@ -1030,9 +1071,10 @@
         },
         onReady: async () => {
           wespeakerReady = true;
+          await initialPreloadPromise;
           if (!activeConv) await loadPresetConversation("interview");
           syncControls();
-          if (pyannoteReady && !isStage1Aligned()) runFullPipeline();
+          if (pyannoteReady && !pyannoteBusy && !isStage1Aligned()) runFullPipeline();
           else if (isStage1Aligned()) runStage2(stage1Snapshot.turns);
         },
         dispose: async () => {

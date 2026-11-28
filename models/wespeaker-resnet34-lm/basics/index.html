@@ -159,7 +159,8 @@
       }
       .ws-slot-card audio {
         inline-size: 100%;
-        block-size: 38px;
+        min-block-size: 44px;
+        block-size: 44px;
         margin-top: 0.35rem;
       }
       .ws-verdict-box {
@@ -439,21 +440,21 @@
         <h2 id="code-h" style="margin-top:0">3. Exact Implementation Code</h2>
         <details class="show-code" data-src="../worker.js" data-lines="73-165">
           <summary>
-            <span class="sc-badge">&lt;/&gt;</span>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>worker.js</code> — <code>ensureLoaded()</code> (WeSpeaker 6.69 MB q8 WASM loader)</span>
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
         </details>
         <details class="show-code" data-src="../worker.js" data-lines="178-279">
           <summary>
-            <span class="sc-badge">&lt;/&gt;</span>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>worker.js</code> — <code>embed()</code> (80-bin fbank + ResNet34-LM + L2 norm)</span>
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
         </details>
         <details class="show-code" data-src="../wespeaker-core.mjs" data-lines="180-207">
           <summary>
-            <span class="sc-badge">&lt;/&gt;</span>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>wespeaker-core.mjs</code> — <code>decideVerification()</code></span>
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
@@ -527,6 +528,7 @@
 
       let modelReady = false;
       let busy = false;
+      let micPending = false;
       let runSeq = 0;
       let activeMicSlot = null;
       let clipLib = new Map();
@@ -543,7 +545,7 @@
       }
 
       function syncControls() {
-        const rec = micRecorder.recording;
+        const rec = micPending || micRecorder.recording;
         const locked = busy || rec;
         verifyBtn.disabled = !modelReady || locked || !clipA || !clipB;
         selectA.disabled = locked;
@@ -681,10 +683,11 @@
       }
 
       async function loadUploadedFile(slot, file) {
-        if (!file) return;
+        if (!file || busy || micPending || micRecorder.recording) return;
         try {
           setStatus(`Decoding ${file.name} into Clip ${slot}…`);
           const samples = await decodeAudioFileTo16k(file);
+          if (busy || micPending || micRecorder.recording) return;
           applySlotClip(slot, {
             id: `file-${slot}-${Date.now()}`,
             label: `File: ${file.name}`,
@@ -751,12 +754,14 @@
         if (micRecorder.recording) {
           btn.textContent = "Stopping…";
           await micRecorder.stop();
+          micPending = false;
           activeMicSlot = null;
           btn.textContent = `Record Mic ${slot}`;
           syncControls();
           return;
         }
         try {
+          micPending = true;
           activeMicSlot = slot;
           btn.textContent = `Stop ${slot} (0.0s)`;
           syncControls();
@@ -765,6 +770,7 @@
               btn.textContent = `Stop ${slot} (${sec.toFixed(1)}s)`;
             },
             onFinish: async (samples) => {
+              micPending = false;
               activeMicSlot = null;
               btn.textContent = `Record Mic ${slot}`;
               syncControls();
@@ -782,18 +788,21 @@
               else setStatus(`Captured Microphone Clip ${slot}.`);
             },
             onError: (err) => {
+              micPending = false;
               activeMicSlot = null;
               btn.textContent = `Record Mic ${slot}`;
               syncControls();
               setStatus(`Mic decode failed: ${err?.message ?? err}`, true);
             },
           });
+          micPending = false;
           if (!started) {
             activeMicSlot = null;
             btn.textContent = `Record Mic ${slot}`;
-            syncControls();
           }
+          syncControls();
         } catch (err) {
+          micPending = false;
           activeMicSlot = null;
           btn.textContent = `Record Mic ${slot}`;
           syncControls();
@@ -809,7 +818,7 @@
         if (lastPair) updateDecisionUI();
       });
 
-      loadClipLibrary()
+      const initialPreloadPromise = loadClipLibrary()
         .then((lib) => {
           clipLib = lib;
           populateSelects();
@@ -831,6 +840,7 @@
         },
         onReady: async () => {
           modelReady = true;
+          await initialPreloadPromise;
           if (!clipLib.size) {
             clipLib = await loadClipLibrary();
             populateSelects();

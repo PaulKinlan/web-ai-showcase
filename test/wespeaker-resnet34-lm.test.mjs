@@ -56,6 +56,7 @@ import {
 import {
   computeLabelBoxes,
   createMicGuard,
+  createMicRecorder,
   DiarizationStageClient,
   encodeWavBuffer,
   parseWavBuffer,
@@ -338,6 +339,75 @@ test("createMicGuard stops late-resolving getUserMedia tracks on abort/pagehide 
   assert.ok(okRes.stream);
   guard2.release();
   assert.equal(stopped2, 1);
+});
+
+test("createMicRecorder cleans up stream tracks when mediaRecorder.start() throws, on error event, and suppresses onFinish on abort()", async () => {
+  // 1. mediaRecorder.start() throws -> tracks stopped & recording === false
+  let stoppedOnThrow = 0;
+  class ThrowingRecorder {
+    constructor() { this.state = "inactive"; }
+    addEventListener() {}
+    start() { throw new Error("Unsupported codec on start()"); }
+  }
+  const guard1 = createMicGuard({
+    getUserMedia: async () => ({ getTracks: () => [{ stop: () => { stoppedOnThrow += 1; } }] }),
+  });
+  const rec1 = createMicRecorder({ micGuard: guard1, MediaRecorderCtor: ThrowingRecorder });
+  await assert.rejects(rec1.start(), /Unsupported codec/);
+  assert.equal(stoppedOnThrow, 1, "Tracks must be stopped when mediaRecorder.start() throws");
+  assert.equal(rec1.recording, false, "recording flag must reset to false after start() throw");
+
+  // 2. mediaRecorder runtime "error" event -> tracks stopped & onError called
+  let stoppedOnErr = 0;
+  let errorSeen = null;
+  let errInstance = null;
+  class FakeRecorder {
+    constructor() {
+      this.state = "inactive";
+      this.listeners = new Map();
+      errInstance = this;
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    emit(type, ev) {
+      for (const fn of this.listeners.get(type) || []) fn(ev);
+    }
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      this.emit("stop", {});
+    }
+  }
+  const guard2 = createMicGuard({
+    getUserMedia: async () => ({ getTracks: () => [{ stop: () => { stoppedOnErr += 1; } }] }),
+  });
+  const rec2 = createMicRecorder({ micGuard: guard2, MediaRecorderCtor: FakeRecorder });
+  const started2 = await rec2.start({ onError: (e) => { errorSeen = e; } });
+  assert.equal(started2, true);
+  assert.equal(rec2.recording, true);
+  errInstance.emit("error", { error: new Error("Hardware disconnected") });
+  assert.equal(stoppedOnErr, 1, "Tracks must stop on recorder error event");
+  assert.equal(rec2.recording, false);
+  assert.match(String(errorSeen?.message), /Hardware disconnected/);
+
+  // 3. abort() mid-recording clears chunks and suppresses onFinish even if stop fires
+  let stoppedOnAbort = 0;
+  let finishCalled = false;
+  const guard3 = createMicGuard({
+    getUserMedia: async () => ({ getTracks: () => [{ stop: () => { stoppedOnAbort += 1; } }] }),
+  });
+  const rec3 = createMicRecorder({ micGuard: guard3, MediaRecorderCtor: FakeRecorder });
+  await rec3.start({
+    onFinish: () => { finishCalled = true; },
+  });
+  errInstance.emit("dataavailable", { data: new Blob([encodeWavBuffer(new Float32Array(3200))], { type: "audio/wav" }) });
+  rec3.abort();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(stoppedOnAbort, 1, "Tracks must stop immediately on abort()");
+  assert.equal(rec3.recording, false);
+  assert.equal(finishCalled, false, "abort() must suppress onFinish(samples)");
 });
 
 // ── 7. Fake Worker Helper & Lifecycle Tests (WeSpeaker + Diarization Stage) ──
@@ -627,6 +697,9 @@ test("all 5 routes, worker, client, and metadata satisfy strict static contracts
     assert.match(html, /min-block-size:\s*44px/, `${rel} must enforce >=44px height tap targets`);
     assert.match(html, /min-inline-size:\s*44px/, `${rel} must enforce >=44px width tap targets`);
     assert.match(html, /\.ws-upload-label:has\(input:focus-visible\)/, `${rel} must style accessible 44x44 file upload focus`);
+    assert.doesNotMatch(html, /audio\s*\{[^}]*block-size:\s*3[0-9]px/, `${rel} must not crush <audio> below 44px`);
+    assert.match(html, /initialPreloadPromise/, `${rel} must await single shared startup preload promise`);
+    assert.doesNotMatch(html, /<span class="sc-badge">/, `${rel} decorative .sc-badge must include aria-hidden="true"`);
     for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
       assert.doesNotMatch(m[1], /#[0-9a-fA-F]{3,8}\b/, `${rel} <style> must contain zero raw hex colors`);
     }

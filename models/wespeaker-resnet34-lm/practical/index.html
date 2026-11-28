@@ -168,7 +168,8 @@
       }
       .ws-probe-box audio {
         inline-size: 100%;
-        block-size: 38px;
+        min-block-size: 44px;
+        block-size: 44px;
         margin-top: 0.45rem;
       }
       .ws-metrics {
@@ -446,6 +447,7 @@
 
       let modelReady = false;
       let busy = false;
+      let micPending = false;
       let runSeq = 0;
       let snapshotVersion = 0;
       let activeMicTarget = null;
@@ -471,7 +473,7 @@
       }
 
       function syncControls() {
-        const rec = micRecorder.recording;
+        const rec = micPending || micRecorder.recording;
         const locked = busy || rec;
         identifyBtn.disabled = !modelReady || locked || vaultEntries.length === 0 || !activeProbe;
         enrollFile.disabled = locked;
@@ -498,10 +500,10 @@
             type: "button",
             className: "secondary",
             textContent: "Remove",
-            disabled: busy || micRecorder.recording || vaultEntries.length <= 2,
+            disabled: busy || micPending || micRecorder.recording || vaultEntries.length <= 2,
             "aria-label": `Remove ${entry.label} from vault`,
             onClick: () => {
-              if (busy || micRecorder.recording || vaultEntries.length <= 2) return;
+              if (busy || micPending || micRecorder.recording || vaultEntries.length <= 2) return;
               vaultEntries.splice(i, 1);
               markDirty();
               renderVaultList();
@@ -712,10 +714,11 @@
       enrollFile.addEventListener("change", async () => {
         const f = enrollFile.files?.[0];
         enrollFile.value = "";
-        if (!f || busy) return;
+        if (!f || busy || micPending || micRecorder.recording) return;
         try {
           setStatus(`Decoding ${f.name} for vault enrollment…`);
           const samples = await decodeAudioFileTo16k(f);
+          if (busy || micPending || micRecorder.recording) return;
           addEnrolledVoice(newSpeakerName.value || f.name.replace(/\.[^.]+$/, ""), samples, `Uploaded ${f.name}`);
           if (modelReady) await runIndexAndIdentify();
         } catch (err) {
@@ -724,10 +727,11 @@
       });
 
       async function handleProbeFile(file) {
-        if (!file || busy) return;
+        if (!file || busy || micPending || micRecorder.recording) return;
         try {
           setStatus(`Decoding probe file ${file.name}…`);
           const samples = await decodeAudioFileTo16k(file);
+          if (busy || micPending || micRecorder.recording) return;
           setProbeClip({
             id: `probe-file-${Date.now()}`,
             label: `Uploaded Probe: ${file.name}`,
@@ -767,12 +771,14 @@
         if (micRecorder.recording) {
           btn.textContent = "Stopping…";
           await micRecorder.stop();
+          micPending = false;
           activeMicTarget = null;
           btn.textContent = idleLabel;
           renderVaultList();
           return;
         }
         try {
+          micPending = true;
           activeMicTarget = target;
           btn.textContent = "Stop (0.0s)";
           renderVaultList();
@@ -781,6 +787,7 @@
               btn.textContent = `Stop (${sec.toFixed(1)}s)`;
             },
             onFinish: async (samples) => {
+              micPending = false;
               activeMicTarget = null;
               btn.textContent = idleLabel;
               renderVaultList();
@@ -801,18 +808,21 @@
               if (modelReady) await runIndexAndIdentify();
             },
             onError: (err) => {
+              micPending = false;
               activeMicTarget = null;
               btn.textContent = idleLabel;
               renderVaultList();
               setStatus(`Mic decode failed: ${err?.message ?? err}`, true);
             },
           });
+          micPending = false;
           if (!started) {
             activeMicTarget = null;
             btn.textContent = idleLabel;
-            renderVaultList();
           }
+          renderVaultList();
         } catch (err) {
+          micPending = false;
           activeMicTarget = null;
           btn.textContent = idleLabel;
           renderVaultList();
@@ -867,7 +877,7 @@
         if (lastSnapshot) renderResults();
       });
 
-      resetDefaultVault().catch((err) => setStatus(`Could not load audio library: ${err?.message ?? err}`, true));
+      const initialPreloadPromise = resetDefaultVault().catch((err) => setStatus(`Could not load audio library: ${err?.message ?? err}`, true));
 
       createModelLoader({
         mount: document.getElementById("model-loader"),
@@ -884,6 +894,7 @@
         },
         onReady: async () => {
           modelReady = true;
+          await initialPreloadPromise;
           if (!vaultEntries.length) await resetDefaultVault();
           renderVaultList();
           runIndexAndIdentify();

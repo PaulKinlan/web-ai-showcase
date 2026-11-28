@@ -155,7 +155,8 @@
       }
       .ws-clip-card audio {
         inline-size: 100%;
-        block-size: 36px;
+        min-block-size: 44px;
+        block-size: 44px;
         margin-top: 0.25rem;
       }
       .ws-readout {
@@ -473,7 +474,7 @@
 
         <details class="show-code" data-src="./worker.js" data-lines="178-279">
           <summary>
-            <span class="sc-badge">&lt;/&gt;</span>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>worker.js</code> — <code>embed()</code> (WeSpeakerFeatureExtractor + ResNet34-LM + L2 norm)</span>
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
@@ -481,7 +482,7 @@
 
         <details class="show-code" data-src="./wespeaker-core.mjs" data-lines="180-207">
           <summary>
-            <span class="sc-badge">&lt;/&gt;</span>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>wespeaker-core.mjs</code> — <code>decideVerification()</code></span>
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
@@ -553,6 +554,7 @@
 
       let modelReady = false;
       let busy = false;
+      let micPending = false;
       let runSeq = 0;
       let clipLib = null;
       let activeSlots = [];
@@ -567,7 +569,7 @@
       }
 
       function syncControls() {
-        const locked = busy || micRecorder.recording;
+        const locked = busy || micPending || micRecorder.recording;
         runBtn.disabled = !modelReady || locked || activeSlots.length === 0;
         customAudioInput.disabled = locked;
         uploadLabel.classList.toggle("is-disabled", locked);
@@ -743,10 +745,11 @@
       customAudioInput.addEventListener("change", async () => {
         const file = customAudioInput.files?.[0];
         customAudioInput.value = "";
-        if (!file) return;
+        if (!file || busy || micPending || micRecorder.recording) return;
         try {
           setStatus(`Decoding ${file.name} to 16 kHz mono…`);
           const samples = await decodeAudioFileTo16k(file);
+          if (busy || micPending || micRecorder.recording) return;
           activeSlots[3] = {
             id: `upload-${Date.now()}`,
             label: `Uploaded: ${file.name}`,
@@ -767,11 +770,13 @@
         if (micRecorder.recording) {
           micBtn.textContent = "Stopping…";
           await micRecorder.stop();
+          micPending = false;
           micBtn.textContent = "Record Slot 4 (Mic)";
           syncControls();
           return;
         }
         try {
+          micPending = true;
           micBtn.textContent = "Stop recording (0.0s)";
           syncControls();
           const started = await micRecorder.start({
@@ -779,6 +784,7 @@
               micBtn.textContent = `Stop recording (${sec.toFixed(1)}s)`;
             },
             onFinish: async (samples) => {
+              micPending = false;
               micBtn.textContent = "Record Slot 4 (Mic)";
               syncControls();
               if (!samples || samples.length < 1600) {
@@ -798,16 +804,19 @@
               else setStatus("Recorded local microphone clip into Slot 4.");
             },
             onError: (err) => {
+              micPending = false;
               micBtn.textContent = "Record Slot 4 (Mic)";
               syncControls();
               setStatus(`Microphone decode failed: ${err?.message ?? err}`, true);
             },
           });
+          micPending = false;
           if (!started) {
             micBtn.textContent = "Record Slot 4 (Mic)";
-            syncControls();
           }
+          syncControls();
         } catch (err) {
+          micPending = false;
           micBtn.textContent = "Record Slot 4 (Mic)";
           syncControls();
           setStatus(`Microphone unavailable: ${err?.message ?? err}`, true);
@@ -815,6 +824,7 @@
       });
 
       resetBtn.addEventListener("click", async () => {
+        if (busy || micPending || micRecorder.recording) return;
         await initDefaultSlots();
         if (modelReady) await runComparison();
         else setStatus("");
@@ -826,8 +836,8 @@
         if (lastResult) renderComparison(selectedPair[0], selectedPair[1]);
       });
 
-      // Preload tracked audio clips immediately so playback works even before model load.
-      initDefaultSlots().catch((err) => {
+      // Preload tracked audio clips once so auto-init awaits the same promise (zero duplicate preload race).
+      const initialPreloadPromise = initDefaultSlots().catch((err) => {
         setStatus(`Could not load default audio clips: ${err?.message ?? err}`, true);
       });
 
@@ -846,6 +856,7 @@
         },
         onReady: async () => {
           modelReady = true;
+          await initialPreloadPromise;
           if (!activeSlots.length) await initDefaultSlots();
           syncControls();
           runComparison();
