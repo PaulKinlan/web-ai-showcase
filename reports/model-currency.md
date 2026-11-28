@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T23:13:46.568Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T23:38:37.605Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **351** · scanned: **351** · unique HF repos health-checked: **387**
-  (348 cited · 333 weight-serving · 43 config/tokenizer-only)
+- Built routes: **354** · scanned: **354** · unique HF repos health-checked: **392**
+  (351 cited · 336 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **12**
+- Checkpoint/pin findings: **13**
 
 ### Recorded vocabulary equivalences (34 routes)
 
@@ -30,12 +30,13 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 ## Findings by kind
 
 - gatedInformational: 7
-- taskDrift: 2
+- taskDrift: 3
 - dtypeFileAbsent: 2
 - unauthorized: 1
 
 ## Findings
 
+- `PaddlePaddle/PP-DocLayoutV3` — {"taskDrift":{"recorded":"object-detection","upstream":"image-segmentation","reading":"review — confirm the page's claim matches how it is used"}}
 - `Wespeaker/wespeaker-voxceleb-resnet34-LM` — {"taskDrift":{"recorded":"audio-feature-extraction","upstream":"summarization","reading":"review — confirm the page's claim matches how it is used"}}
 - `facebook/dinov3-vits16-pretrain-lvd1689m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/embeddinggemma-300m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
@@ -237,6 +238,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `code-embeddings` (transformers.js, q8): `jinaai/jina-embeddings-v2-base-code`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
+- `tinyroberta-squad2` (transformers.js, q8): `onnx-community/tinyroberta-squad2-ONNX`
 - `segformer-b2-clothes` (transformers.js, q8): `Xenova/segformer_b2_clothes`
 - `multilingual-embeddings` (transformers.js, q8): `Xenova/m2m100_418M`, `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
 - `bge-m3-embeddings` (transformers.js, q8): `Xenova/bge-m3`, `Xenova/m2m100_418M`
@@ -271,6 +273,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mobilevit-small` (transformers.js, fp32): `Xenova/mobilevit-small`
 - `mobilenetv4-conv-small-e2400-r224-in1k` (transformers.js, fp32): `onnx-community/mobilenetv4_conv_small.e2400_r224_in1k`
 - `depth-anything-v2-large` (transformers.js, fp16): `onnx-community/depth-anything-v2-large`
+- `pp-doclayoutv3` (raw-ort, fp32): `alex-dinh/PP-DocLayoutV3-ONNX`
 - `gliner-zero-shot-ner` (raw-ort, q8): `onnx-community/gliner_small-v2.1`
 - `neobert` (transformers.js, q8): `onnx-community/NeoBERT-ONNX`
 - `detr-panoptic` (transformers.js, q8): `Xenova/detr-resnet-50-panoptic`
@@ -418,3 +421,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `wespeaker-resnet34-lm` (unknown, q8): `onnx-community/wespeaker-voxceleb-resnet34-LM`
 - `yunet-face-detection` (raw-ort, fp32): `opencv/face_detection_yunet`
 - `yolo26n-detection` (transformers.js, q8): `onnx-community/yolo26n-ONNX`
+- `rampart-pii` (unknown, q4): `nationaldesignstudio/rampart`
