@@ -906,6 +906,7 @@ function drawClassMarker(ctx, x, y, classIdx, fill, stroke, radius = 6.5) {
 export function drawDecisionBoundaryCanvas(canvas, {
   points = [],
   classes = ["Class A", "Class B"],
+  classIndices = null,
   gridSize = 0,
   probsFlat = null,
   predIndices = null,
@@ -940,6 +941,7 @@ export function drawDecisionBoundaryCanvas(canvas, {
 
   // 1) Smooth bilinear-upscaled probability / entropy heatmap
   const k = classes.length;
+  const resolvedIdx = (idx) => (Array.isArray(classIndices) && classIndices[idx] != null ? classIndices[idx] : idx);
   if (gridSize >= 4 && probsFlat && probsFlat.length >= gridSize * gridSize * k) {
     const off = document.createElement("canvas");
     off.width = gridSize;
@@ -947,7 +949,7 @@ export function drawDecisionBoundaryCanvas(canvas, {
     const octx = off.getContext("2d");
     const img = octx.createImageData(gridSize, gridSize);
     const data = img.data;
-    const classRgbs = classes.map((_, idx) => cssColorToRgb(t.palette[idx % t.palette.length]));
+    const classRgbs = classes.map((_, idx) => cssColorToRgb(t.palette[resolvedIdx(idx) % t.palette.length]));
     const bgRgb = cssColorToRgb(t.bg);
     const warnRgb = cssColorToRgb(t.warn);
     const maxH = Math.log2(Math.max(2, k));
@@ -1063,7 +1065,7 @@ export function drawDecisionBoundaryCanvas(canvas, {
   ctx.fillText("-1", padL - 6, padT + plotH - 4);
 
   // 4) Painted labeled context points
-  const classToIdx = new Map(classes.map((c, idx) => [c, idx]));
+  const classToIdx = new Map(classes.map((c, idx) => [c, resolvedIdx(idx)]));
   for (const pt of points) {
     const cIdx = classToIdx.get(pt.label) ?? 0;
     const pos = toCanvas(pt.x1, pt.x2);

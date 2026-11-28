@@ -24,6 +24,7 @@ import {
   MODEL_TOTAL_BYTES,
   parseTabularText,
   prepareKumoTensors,
+  resolveNliProbs,
   stratifiedSplit,
   subsetContextStratified,
   TABULAR_PRESETS,
@@ -160,6 +161,22 @@ test("decodeLogits slices ONLY logits[:, :K], ignores unused K..9 slots, rejects
     [0, 0, 0],
   ]);
   assert.ok(ev.macroF1 > 0.7 && ev.macroF1 < 0.9);
+
+  // Dynamic classNames-driven NLI 3-way column mapping (DeBERTa-v3 id2label is 0:contradiction, 1:entailment, 2:neutral!)
+  const debertaMapped = resolveNliProbs([0.02, 0.91, 0.07], ["contradiction", "entailment", "neutral"]);
+  assert.equal(debertaMapped.contradiction, 0.02);
+  assert.equal(debertaMapped.entailment, 0.91);
+  assert.equal(debertaMapped.neutral, 0.07);
+
+  const standardMapped = resolveNliProbs([0.10, 0.25, 0.65], ["contradiction", "neutral", "entailment"]);
+  assert.equal(standardMapped.contradiction, 0.10);
+  assert.equal(standardMapped.neutral, 0.25);
+  assert.equal(standardMapped.entailment, 0.65);
+
+  const fallbackMapped = resolveNliProbs([0.05, 0.85, 0.10], []);
+  assert.equal(fallbackMapped.contradiction, 0.05);
+  assert.equal(fallbackMapped.entailment, 0.85);
+  assert.equal(fallbackMapped.neutral, 0.10);
 
   // Feature ablation ranking
   const rank = computeFeatureAblationRank(decoded.predictions[0], [
@@ -513,12 +530,14 @@ test("All 5 Kumo Tabular Small routes pass pin hygiene, literal modelId, OpenMDW
     }
   }
 
-  // Practical file input nested full-hitbox inside label
+  // Practical file input nested full-hitbox inside label + visible keyboard focus ring
   const practicalHtml = fs.readFileSync(path.join(dir, "practical/index.html"), "utf8");
   assert.match(practicalHtml, /<label class="km-file-label">[\s\S]*?<input[\s\S]*?type="file"[\s\S]*?<\/label>/);
   assert.match(practicalHtml, /\.km-file-label input\[type="file"\][\s\S]*?inset:\s*0/);
+  assert.match(practicalHtml, /\.km-file-label:has\(input:focus-visible\)/);
+  assert.match(practicalHtml, /\.km-file-label:focus-within/);
 
-  // Multi-model per-stage decoupling + Promise.allSettled + drainQueuedRun + isDisposed suppression
+  // Multi-model per-stage decoupling + Promise.allSettled + drainQueuedRun + isDisposed suppression + dynamic classNames NLI mapping
   const multiHtml = fs.readFileSync(path.join(dir, "multi-model/index.html"), "utf8");
   assert.match(multiHtml, /let kumoSeq = 0;/);
   assert.match(multiHtml, /let nliSeq = 0;/);
@@ -526,6 +545,8 @@ test("All 5 Kumo Tabular Small routes pass pin hygiene, literal modelId, OpenMDW
   assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /!err\?\.isDisposed/);
   assert.match(multiHtml, /modelId:\s*"Xenova\/nli-deberta-v3-xsmall"/);
+  assert.match(multiHtml, /resolveNliProbs\(/);
+  assert.match(multiHtml, /res\.classNames/);
 
   // Verify basics/ Show the code data-lines match exact complete function boundaries
   const basicsHtml = fs.readFileSync(path.join(dir, "basics/index.html"), "utf8");

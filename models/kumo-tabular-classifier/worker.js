@@ -420,12 +420,8 @@ async function handleAblate(id, payload, myDisposeEpoch) {
 
   if (cols.length >= 2) {
     for (let i = 0; i < cols.length; i++) {
-      if (
-        cancelledBatchIds.has(id) ||
-        activeBatchJobId !== id ||
-        myLoadEpoch !== loadEpoch ||
-        myDisposeEpoch !== disposeEpoch
-      ) {
+      assertEpoch(myLoadEpoch, myDisposeEpoch);
+      if (cancelledBatchIds.has(id) || activeBatchJobId !== id) {
         cancelled = true;
         break;
       }
@@ -438,12 +434,8 @@ async function handleAblate(id, payload, myDisposeEpoch) {
         },
         myDisposeEpoch,
       );
-      if (
-        cancelledBatchIds.has(id) ||
-        activeBatchJobId !== id ||
-        myLoadEpoch !== loadEpoch ||
-        myDisposeEpoch !== disposeEpoch
-      ) {
+      assertEpoch(myLoadEpoch, myDisposeEpoch);
+      if (cancelledBatchIds.has(id) || activeBatchJobId !== id) {
         cancelled = true;
         break;
       }

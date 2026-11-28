@@ -1275,3 +1275,24 @@ export function formatEvaluationJson({
     2,
   );
 }
+
+/**
+ * Resolve 3-way NLI softmax probabilities (contradiction / neutral / entailment) dynamically
+ * from the model's `classNames` (`config.id2label`), falling back to DeBERTa-v3's actual
+ * id2label order `{ 0: "contradiction", 1: "entailment", 2: "neutral" }`.
+ */
+export function resolveNliProbs(probs = [], classNames = []) {
+  const names = Array.isArray(classNames) ? classNames.map((n) => String(n || "")) : [];
+  const findIdx = (re, fallback) => {
+    const idx = names.findIndex((n) => re.test(n));
+    return idx >= 0 ? idx : fallback;
+  };
+  const cIdx = findIdx(/contradict/i, 0);
+  const nIdx = findIdx(/neutral/i, 2);
+  const eIdx = findIdx(/entail/i, 1);
+  return {
+    contradiction: Number(probs?.[cIdx] ?? 0),
+    neutral: Number(probs?.[nIdx] ?? 0),
+    entailment: Number(probs?.[eIdx] ?? 0),
+  };
+}

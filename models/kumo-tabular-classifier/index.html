@@ -212,6 +212,7 @@
       }
       .km-ctx-select {
         min-block-size: 44px;
+        max-inline-size: 9.2rem;
         padding: 0.25rem 0.45rem;
         font-family: var(--font-mono);
         font-size: 0.78rem;
@@ -381,7 +382,7 @@
         <div class="km-card" style="margin-top:0.85rem">
           <h3>Editable In-Context Rows (first 8 of <span id="ctxCountSpan">60</span> labeled context rows)</h3>
           <p class="muted" style="margin:0 0 0.45rem;font-size:0.82rem">
-            Change any context row's target label in the right column and watch Kumo adapt its decision boundary on the next forward pass — zero weights updated.
+            Change any context row's target label in column 2 and watch Kumo adapt its decision boundary on the next forward pass — zero weights updated.
           </p>
           <div class="km-table-wrap">
             <table class="km-table">
@@ -541,6 +542,9 @@
       }
 
       function loadPreset(presetId) {
+        runSeq++;
+        queuedRun = false;
+        busy = false;
         activePreset = getPresetById(presetId);
         baseSplit = stratifiedSplit(activePreset.rows, activePreset.targetCol, 0.67, 42);
         workingContext = baseSplit.contextRows.map((r) => ({ ...r }));
@@ -554,6 +558,7 @@
           btn.setAttribute("aria-pressed", btn.dataset.presetId === activePreset.id ? "true" : "false");
         }
         $("ctxCountSpan").textContent = String(workingContext.length);
+        syncControls();
         renderQueryEditor();
         renderContextTable();
         drawProbabilityBarsChart($("probCanvas"), []);
@@ -635,8 +640,8 @@
 
         const hRow = el("tr", {}, [
           el("th", { className: "mono", text: "#" }),
+          el("th", { className: "mono", text: `${activePreset.targetCol} (edit)` }),
           ...showCols.map((c) => el("th", { className: "mono", text: c })),
-          el("th", { className: "mono", text: `${activePreset.targetCol} (editable)` }),
         ]);
         head.appendChild(hRow);
 
@@ -661,8 +666,8 @@
           body.appendChild(
             el("tr", {}, [
               el("td", { className: "mono", text: String(i + 1) }),
-              ...showCols.map((c) => el("td", { className: "mono", text: String(row[c]) })),
               el("td", {}, sel),
+              ...showCols.map((c) => el("td", { className: "mono", text: String(row[c]) })),
             ]),
           );
         }
@@ -723,25 +728,30 @@
         const seq = ++runSeq;
         busy = true;
         syncControls();
-        setStatus(`Running Kumo Tabular Small in-context on ${workingContext.length} context + ${baseSplit.queryRows.length} query rows…`);
+        const snapPreset = activePreset;
+        const snapSplit = baseSplit;
+        const snapContext = workingContext.map((r) => ({ ...r }));
+        const snapY = workingY.slice();
+        const snapQuery = { ...editedQueryRow };
+        setStatus(`Running Kumo Tabular Small in-context on ${snapContext.length} context + ${snapSplit.queryRows.length} query rows…`);
 
         try {
           // Put the edited active query row at index 0 alongside the remaining holdout rows
-          const allQueries = [editedQueryRow, ...baseSplit.queryRows];
+          const allQueries = [snapQuery, ...snapSplit.queryRows];
           const res = await engine.classify({
-            contextRows: workingContext,
-            yContextLabels: workingY,
+            contextRows: snapContext,
+            yContextLabels: snapY,
             queryRows: allQueries,
-            featureColumns: activePreset.featureColumns,
-            columnTypes: activePreset.columnTypes,
-            classNames: activePreset.classes,
+            featureColumns: snapPreset.featureColumns,
+            columnTypes: snapPreset.columnTypes,
+            classNames: snapPreset.classes,
           });
           if (seq !== runSeq || !modelReady) return;
 
           lastResult = res;
           const activePred = res.predictions[0];
           const holdoutPreds = res.predictions.slice(1);
-          const holdoutActual = baseSplit.queryRows.map((r) => String(r[activePreset.targetCol]));
+          const holdoutActual = snapSplit.queryRows.map((r) => String(r[snapPreset.targetCol]));
           const evalRes = evaluateClassification(holdoutActual, holdoutPreds, res.classes);
           lastHoldoutAcc = evalRes.accuracy;
 
