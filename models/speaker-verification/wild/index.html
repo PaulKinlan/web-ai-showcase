@@ -85,7 +85,7 @@
 
       $("ref").replaceChildren(...LINEUP.map((s, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = s.label; return o; }));
       $("ref").value = "6"; // Look-alike A — its top false match (Look-alike B) is a different speaker
-      $("thresh").addEventListener("input", () => { $("threshVal").textContent = (+$("thresh").value).toFixed(2); if (embs.size) render(); });
+      $("thresh").addEventListener("input", () => { $("threshVal").textContent = (+$("thresh").value).toFixed(2); if (embs.size === LINEUP.length) render(); });
 
       async function ensureEmb(i) {
         if (embs.has(i)) return embs.get(i);
@@ -129,8 +129,12 @@
       function stopMicTracks() {
         _startGen++;
         if (_recTimer) { clearTimeout(_recTimer); _recTimer = null; }
-        if (_rec && _rec.state !== "inactive") { try { _rec.stop(); } catch {} }
+        const cur = _rec;
         _rec = null;
+        if (cur) {
+          cur._cancelled = true;
+          if (cur.state !== "inactive") { try { cur.stop(); } catch {} }
+        }
         if (_recStream) { _recStream.getTracks().forEach((t) => t.stop()); _recStream = null; }
         $("micBtn").textContent = "● Record voice for line-up";
       }
@@ -144,22 +148,26 @@
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           if (gen !== _startGen) { stream.getTracks().forEach((t) => t.stop()); return; }
-          _recStream = stream; const chunks = []; const rec = new MediaRecorder(stream); _rec = rec;
+          _recStream = stream; const chunks = []; const rec = new MediaRecorder(stream); rec._cancelled = false; _rec = rec;
           rec.addEventListener("dataavailable", (e) => { if (e.data && e.data.size) chunks.push(e.data); });
           rec.addEventListener("stop", () => {
+            if (rec._cancelled || rec !== _rec) return;
             const mime = rec.mimeType || "audio/webm"; stopMicTracks();
             if (chunks.length) addCustomToLineup(new Blob(chunks, { type: mime }), "Your mic");
           }, { once: true });
           rec.start(); $("micBtn").textContent = "■ Stop recording";
           $("status").textContent = "Recording… press Stop (auto-stops at 15s).";
-          _recTimer = setTimeout(() => { if (_rec && _rec.state !== "inactive") _rec.stop(); }, 15000);
+          _recTimer = setTimeout(() => { if (_rec === rec && rec.state !== "inactive") rec.stop(); }, 15000);
         } catch (err) { stopMicTracks(); $("status").textContent = "Microphone unavailable: " + (err?.message || err); $("status").classList.add("err"); }
       });
 
       function render() {
         const refI = +$("ref").value; const refEmb = embs.get(refI); if (!refEmb) return;
         const th = +$("thresh").value;
-        const rows = LINEUP.map((s, i) => ({ i, s, cos: i === refI ? 1 : cosine(refEmb, embs.get(i)) })).filter((r) => r.i !== refI).sort((a, b) => b.cos - a.cos);
+        const rows = LINEUP.map((s, i) => ({ i, s, emb: embs.get(i) }))
+          .filter((r) => r.i !== refI && r.emb)
+          .map((r) => ({ i: r.i, s: r.s, cos: cosine(refEmb, r.emb) }))
+          .sort((a, b) => b.cos - a.cos);
         let falses = 0;
         $("rankList").replaceChildren(...rows.map((r) => {
           const li = document.createElement("li");
@@ -169,9 +177,20 @@
           const isMiss = !modelSame && truthSame;
           if (isFalse) falses++;
           const tone = truthSame ? "good" : (isFalse ? "bad" : "");
-          li.innerHTML = `<span class="sim-num tone-${tone}" style="font-size:1rem;min-inline-size:3.5rem">${r.cos.toFixed(3)}</span>` +
-            `<span>${r.s.label} ${truthSame ? "· same speaker" : "· different speaker"}</span>` +
-            `<span class="r-meta" style="margin-inline-start:auto;font-family:var(--font-mono);font-size:.75rem">${isFalse ? "⚠ FALSE MATCH" : isMiss ? "missed" : modelSame ? "match" : ""}</span>`;
+          const scoreSpan = document.createElement("span");
+          scoreSpan.className = tone ? `sim-num tone-${tone}` : "sim-num";
+          scoreSpan.style.fontSize = "1rem";
+          scoreSpan.style.minInlineSize = "3.5rem";
+          scoreSpan.textContent = r.cos.toFixed(3);
+          const labelSpan = document.createElement("span");
+          labelSpan.textContent = `${r.s.label} ${truthSame ? "· same speaker" : "· different speaker"}`;
+          const metaSpan = document.createElement("span");
+          metaSpan.className = "r-meta";
+          metaSpan.style.marginInlineStart = "auto";
+          metaSpan.style.fontFamily = "var(--font-mono)";
+          metaSpan.style.fontSize = ".75rem";
+          metaSpan.textContent = isFalse ? "⚠ FALSE MATCH" : isMiss ? "missed" : modelSame ? "match" : "";
+          li.append(scoreSpan, labelSpan, metaSpan);
           return li;
         }));
         $("resultWrap").hidden = false; $("rBackend").textContent = engine.device.toUpperCase(); $("rFalse").textContent = falses;

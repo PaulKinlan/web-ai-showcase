@@ -104,14 +104,18 @@ test("video routes have real video file picker, drag-drop, webcam capture, _star
     assert.match(html, /addEventListener\(["']drop["']/, `${rel}: missing drag-and-drop drop handler`);
     assert.match(html, /getUserMedia\s*\(/, `${rel}: missing user-initiated webcam getUserMedia`);
     assert.match(html, /_startGen/, `${rel}: missing _startGen pending-getUserMedia abort guard`);
+    assert.match(html, /vid\.play\(\)[\s\S]{0,120}gen\s*!==\s*_startGen/, `${rel}: missing post-play() _startGen re-check`);
     assert.match(html, /pagehide/, `${rel}: missing pagehide track cleanup`);
     assert.match(html, /media-rationale/, `${rel}: missing local-only privacy rationale`);
+    assert.match(html, /prefers-reduced-motion/, `${rel}: missing prefers-reduced-motion rule`);
     assert.match(html, /min-block-size:\s*(?:4[4-9]|[5-9]\d)px/, `${rel}: missing >=44px tap target styling`);
     assert.doesNotMatch(html, /\.media-sr-only\{[^}]*inline-size:\s*1px/, `${rel}: must not use 1px focusable file input`);
   }
+  const mainVideo = readRoute("models/smolvlm2-video/index.html");
+  assert.match(mainVideo, /#videoZone:focus-within/, "models/smolvlm2-video/index.html: missing #videoZone:focus-within focus ring");
 });
 
-test("audio routes have real audio file picker, drag-drop, mic capture/listener, and pagehide cleanup", () => {
+test("audio routes have real audio file picker, drag-drop, mic capture/listener, _startGen/createMicRecorder, and pagehide cleanup", () => {
   for (const rel of AUDIO_ROUTES) {
     const html = readRoute(rel);
     assert.match(
@@ -125,11 +129,38 @@ test("audio routes have real audio file picker, drag-drop, mic capture/listener,
       /getUserMedia|MicRecorder|LiveListener|LiveMic|createMicRecorder/,
       `${rel}: missing mic capture or live listener affordance`,
     );
+    assert.match(
+      html,
+      /_startGen|createMicRecorder/,
+      `${rel}: missing _startGen or createMicRecorder pending-getUserMedia abort guard`,
+    );
     assert.match(html, /pagehide/, `${rel}: missing pagehide track cleanup`);
     assert.match(html, /media-rationale/, `${rel}: missing local-only privacy rationale`);
     assert.match(html, /min-block-size:\s*(?:4[4-9]|[5-9]\d)px/, `${rel}: missing >=44px tap target styling`);
     assert.doesNotMatch(html, /\.media-sr-only\{[^}]*inline-size:\s*1px/, `${rel}: must not use 1px focusable file input`);
   }
+});
+
+test("regression guards for XSS, MediaRecorder cancel race, moonshine cleanup, and gtcrn custom audio", () => {
+  const svWild = readRoute("models/speaker-verification/wild/index.html");
+  assert.doesNotMatch(svWild, /li\.innerHTML\s*=/, "speaker-verification/wild must not use li.innerHTML for user labels");
+  assert.match(svWild, /embs\.size\s*===\s*LINEUP\.length/, "speaker-verification/wild must guard threshold slider against partial embs");
+
+  for (const rel of [
+    "models/speaker-verification/basics/index.html",
+    "models/speaker-verification/practical/index.html",
+    "models/speaker-verification/multi-model/index.html",
+  ]) {
+    const html = readRoute(rel);
+    assert.match(html, /rec\._cancelled/, `${rel}: missing per-recorder _cancelled guard`);
+    assert.match(html, /if\s*\(rec\._cancelled\s*\|\|\s*rec\s*!==\s*_rec\)\s*return;/, `${rel}: missing async stop race guard`);
+  }
+
+  const moonWild = readRoute("models/moonshine-asr/wild/index.html");
+  assert.doesNotMatch(moonWild, /if\s*\(!micOn\s*\|\|\s*gen\s*!==\s*_startGen\)\s*\{\s*await\s+mic\.stop/, "moonshine-asr/wild must not call mic.stop() after cleanupMic()");
+
+  const gtcrnMm = readRoute("models/gtcrn-speech-enhancement/multi-model/index.html");
+  assert.match(gtcrnMm, /if\s*\(\s*!usingCustom\s*\)/, "gtcrn/multi-model must not overwrite custom uploaded audio on model ready");
 });
 
 test("zero .innerHTML and zero raw hex introduced in added lines", () => {
@@ -145,21 +176,27 @@ test("zero .innerHTML and zero raw hex introduced in added lines", () => {
   }
 });
 
-test("literal modelId strings remain intact and unchanged vs HEAD", () => {
+const NON_LITERAL_STAGE_PATTERNS = [
+  /modelId:\s*`[^`]*\$\{/,
+  /modelId:\s*(?!["']|MODEL_REPO\b)[a-zA-Z_$][\w$.]*\s*(?:\?|\+|\[|\()/,
+  /model:\s*(?!\{)[a-zA-Z_$][\w$.]*\s*(?:\?|\+)/,
+];
+
+test("createModelLoader keeps literal modelId definitions with zero non-literal stage patterns", () => {
   for (const rel of ALL_ROUTES) {
     const current = readRoute(rel);
-    let headHtml = "";
-    try {
-      headHtml = execFileSync("git", ["show", `HEAD:${rel}`], {
-        cwd: ROOT,
-        encoding: "utf8",
-      });
-    } catch {
-      continue;
+    const scriptCode = [...current.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+      .map((m) => m[1])
+      .join("\n");
+    assert.match(scriptCode, /createModelLoader\s*\(/, `${rel}: missing createModelLoader`);
+    for (const pat of NON_LITERAL_STAGE_PATTERNS) {
+      assert.doesNotMatch(scriptCode, pat, `${rel}: non-literal stage pattern matched: ${pat}`);
     }
-    const beforeIds = extractModelIds(headHtml);
-    const afterIds = extractModelIds(current);
-    assert.deepEqual(afterIds, beforeIds, `${rel}: modelId mismatch (${beforeIds} -> ${afterIds})`);
+    const ids = extractModelIds(scriptCode);
+    assert.ok(
+      ids.length >= 1 || /modelId:\s*MODEL_REPO\b/.test(scriptCode),
+      `${rel}: expected at least one literal modelId (or MODEL_REPO constant)`,
+    );
   }
 });
 

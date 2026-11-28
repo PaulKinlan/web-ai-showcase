@@ -117,16 +117,35 @@
       function send(win) { if (!ready || inFlight) return; inFlight = true; engine.streamWindow(win); }
 
       // ── Live mic path ──
-      function stopMic() { if (mic) { mic.stop(); mic = null; } $("micBtn").textContent = "● Start tuner (mic)"; $("micState").textContent = ""; }
-      function stopSample() { if (samplePlaying) { clearInterval(samplePlaying.timer); samplePlaying.audio.pause(); samplePlaying = null; } }
+      let _startGen = 0;
+      function stopMic() {
+        _startGen++;
+        if (mic) { mic.stop(); mic = null; }
+        $("micBtn").textContent = "● Start tuner (mic)"; $("micState").textContent = "";
+      }
+      function stopSample() {
+        if (samplePlaying) {
+          clearInterval(samplePlaying.timer);
+          samplePlaying.audio.pause();
+          if (samplePlaying.url) URL.revokeObjectURL(samplePlaying.url);
+          samplePlaying = null;
+        }
+      }
       $("micBtn").addEventListener("click", async () => {
         if (mic) { stopMic(); $("live").textContent = ""; return; }
         stopSample();
+        const gen = ++_startGen;
+        const next = new LiveMic({ onWindow: (w) => send(w.subarray(w.length - WIN)), windowSize: 2048 });
         try {
-          mic = new LiveMic({ onWindow: (w) => send(w.subarray(w.length - WIN)), windowSize: 2048 });
-          await mic.start();
-          $("micBtn").textContent = "■ Stop"; $("micState").innerHTML = '<span class="rec-dot"></span>Tuning from mic — play or sing a note.';
-        } catch (e) { mic = null; $("micState").textContent = "Mic blocked: " + e.message; }
+          await next.start();
+          if (gen !== _startGen) { next.stop(); return; }
+          mic = next;
+          $("micBtn").textContent = "■ Stop"; $("micState").textContent = "Tuning from mic — play or sing a note.";
+        } catch (e) {
+          next.stop();
+          mic = null; $("micState").textContent = "Mic blocked: " + e.message;
+          setStatus("Microphone unavailable: " + e.message, "err");
+        }
       });
 
       // ── Sample fallback: stream a clip through the same worker path ──
@@ -160,19 +179,22 @@
         setStatus(`Decoding ${f.name}…`);
         try {
           const { pcm } = await blobToMono16k(f);
+          if (!ready) {
+            setStatus(`Decoded ${f.name} — prepare CREPE above, then upload or drop again to tune.`);
+            return;
+          }
           const url = URL.createObjectURL(f);
           const audio = new Audio(url);
-          audio.addEventListener("ended", () => URL.revokeObjectURL(url), { once: true });
           audio.play().catch(() => {});
           setStatus(`Streaming ${f.name} through the tuner…`, "ok");
           let pos = WIN;
           const step = Math.round(SR * 0.06);
           const timer = setInterval(() => {
-            if (pos >= pcm.length) { stopSample(); URL.revokeObjectURL(url); $("live").textContent = `${f.name} finished.`; return; }
+            if (pos >= pcm.length) { stopSample(); $("live").textContent = `${f.name} finished.`; return; }
             send(pcm.subarray(Math.max(0, pos - WIN), pos));
             pos += step;
           }, 60);
-          samplePlaying = { timer, audio };
+          samplePlaying = { timer, audio, url };
         } catch (e) { setStatus("Decode failed: " + e.message, "err"); }
       }
       const audioDrop = $("audioDrop"), audioFile = $("audioFile");
