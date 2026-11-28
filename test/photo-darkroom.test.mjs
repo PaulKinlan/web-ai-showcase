@@ -45,6 +45,7 @@ import {
 } from "../showcases/photo-darkroom/darkroom-core.mjs";
 import {
   CameraCaptureController,
+  driveLoaderElement,
   encodeCanvasBlob,
   exportCanvasWithSnapshot,
   FifoStageClient,
@@ -376,11 +377,16 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
   assert.equal(workers[0].terminated, true);
   assert.equal(client.worker, null);
 
-  // 3. Retry spawns worker #2; stale events from worker #1 are completely ignored
+  // 3. Retry spawns worker #2; stale events from worker #1 are completely ignored (and leaked bitmaps closed)
   const l3 = client.load((p) => progressEvents.push(p));
   assert.equal(workers.length, 2);
   workers[0].emit("error", { message: "stale worker crash" });
   workers[0].emit("messageerror", {});
+  let staleWorkerBmpClosed = false;
+  workers[0].emit("message", {
+    data: { type: "result", id: 1, enhancedBmp: { close: () => { staleWorkerBmpClosed = true; } } },
+  });
+  assert.equal(staleWorkerBmpClosed, true, "stale worker message must close leaked ImageBitmaps");
   assert.equal(client.worker, workers[1]);
 
   workers[1].emit("message", { data: { type: "ready", device: "wasm" } });
@@ -499,11 +505,199 @@ test("CameraCaptureController enforces user-initiated start, _startGen late-stre
   assert.equal(stoppedLive, 1);
   assert.equal(cam2.active, false);
 
+  // OverconstrainedError fallback MUST check _startGen before invoking a second getUserMedia
+  let gumCalls = 0;
+  let rejectFirst;
+  const cam3 = new CameraCaptureController({
+    getUserMedia: () => {
+      gumCalls += 1;
+      if (gumCalls === 1) {
+        return new Promise((_, rej) => { rejectFirst = rej; });
+      }
+      return Promise.resolve({ getTracks: () => [] });
+    },
+  });
+  const startOver = cam3.start({ facingMode: "environment" });
+  cam3.abort();
+  const overErr = new Error("overconstrained");
+  overErr.name = "OverconstrainedError";
+  rejectFirst(overErr);
+  const overRes = await startOver;
+  assert.equal(overRes, null, "aborted start() must not invoke fallback getUserMedia after OverconstrainedError");
+  assert.equal(gumCalls, 1, "fallback getUserMedia must not be called when aborted mid-first-request");
+
   // Error classification covers denied, unavailable, busy, unsupported
   assert.equal(CameraCaptureController.classifyError({ name: "NotAllowedError" }).state, "denied");
   assert.equal(CameraCaptureController.classifyError({ name: "NotFoundError" }).state, "unavailable");
   assert.equal(CameraCaptureController.classifyError({ name: "NotReadableError" }).state, "busy");
   assert.equal(CameraCaptureController.classifyError({ code: "UNSUPPORTED" }).state, "unsupported");
+});
+
+test("driveLoaderElement handles error -> Retry -> ready, checking -> error, check-timeout, and mid-wait released without hanging", async () => {
+  function createMockLoaderRoot(initialState, handlers = {}) {
+    const observers = new Set();
+    const clicks = [];
+    const root = {
+      dataset: { state: initialState },
+      setState(next) {
+        root.dataset.state = next;
+        for (const fn of [...observers]) fn();
+      },
+      querySelector(sel) {
+        const cur = root.dataset.state;
+        const primary = handlers[cur]?.primary;
+        const fallback = handlers[cur]?.any;
+        if (sel.includes(":not(.secondary)")) {
+          return primary ? { click: () => { clicks.push(`${cur}:primary`); primary(root); } } : null;
+        }
+        const fn = primary || fallback;
+        return fn ? { click: () => { clicks.push(`${cur}:any`); fn(root); } } : null;
+      },
+      clicks,
+      get observerCount() {
+        return observers.size;
+      },
+    };
+    class FakeObserver {
+      constructor(cb) {
+        this._cb = cb;
+      }
+      observe() {
+        observers.add(this._cb);
+      }
+      disconnect() {
+        observers.delete(this._cb);
+      }
+    }
+    return { root, FakeObserver };
+  }
+
+  // 1. Entry on "error" -> Retry -> checking -> download-required -> downloading -> ready
+  {
+    const { root, FakeObserver } = createMockLoaderRoot("error", {
+      error: {
+        any: (r) => {
+          r.setState("checking");
+          queueMicrotask(() => r.setState("download-required"));
+        },
+      },
+      "download-required": {
+        primary: (r) => {
+          r.setState("downloading");
+          queueMicrotask(() => r.setState("ready"));
+        },
+      },
+    });
+    const outcome = await driveLoaderElement(root, { ObserverImpl: FakeObserver });
+    assert.equal(outcome, "ready");
+    assert.deepEqual(root.clicks, ["error:any", "download-required:primary"]);
+    assert.equal(root.observerCount, 0);
+  }
+
+  // 2. Entry on "error" with async Retry click (does not flip data-state synchronously!) -> downloading -> ready
+  {
+    const { root, FakeObserver } = createMockLoaderRoot("error", {
+      error: {
+        any: (r) => {
+          queueMicrotask(() => {
+            r.setState("downloading");
+            queueMicrotask(() => r.setState("ready"));
+          });
+        },
+      },
+    });
+    const outcome = await driveLoaderElement(root, { ObserverImpl: FakeObserver });
+    assert.equal(outcome, "ready");
+    assert.deepEqual(root.clicks, ["error:any"]);
+    assert.equal(root.observerCount, 0);
+  }
+
+  // 3. checking -> error -> Retry -> ready (Retry clicked BEFORE resolving error!)
+  {
+    const { root, FakeObserver } = createMockLoaderRoot("checking", {
+      error: {
+        any: (r) => {
+          r.setState("downloading");
+          queueMicrotask(() => r.setState("ready"));
+        },
+      },
+    });
+    const p = driveLoaderElement(root, { ObserverImpl: FakeObserver });
+    root.setState("error");
+    assert.equal(await p, "ready");
+    assert.deepEqual(root.clicks, ["error:any"]);
+    assert.equal(root.observerCount, 0);
+  }
+
+  // 4. checking -> error -> Retry -> error (second error resolves cleanly, never loops!)
+  {
+    const { root, FakeObserver } = createMockLoaderRoot("checking", {
+      error: {
+        any: (r) => {
+          r.setState("downloading");
+          queueMicrotask(() => r.setState("error"));
+        },
+      },
+    });
+    const p = driveLoaderElement(root, { ObserverImpl: FakeObserver });
+    root.setState("error");
+    assert.equal(await p, "error");
+    assert.equal(root.clicks.length, 1);
+    assert.equal(root.observerCount, 0);
+  }
+
+  // 5. check-timeout -> primary Continue button -> downloading -> ready
+  {
+    const { root, FakeObserver } = createMockLoaderRoot("check-timeout", {
+      "check-timeout": {
+        primary: (r) => {
+          r.setState("downloading");
+          queueMicrotask(() => r.setState("ready"));
+        },
+      },
+    });
+    const outcome = await driveLoaderElement(root, { ObserverImpl: FakeObserver });
+    assert.equal(outcome, "ready");
+    assert.deepEqual(root.clicks, ["check-timeout:primary"]);
+    assert.equal(root.observerCount, 0);
+  }
+
+  // 6. check-timeout (Retry-only fallback) -> checking -> download-required -> downloading -> ready
+  {
+    const { root, FakeObserver } = createMockLoaderRoot("check-timeout", {
+      "check-timeout": {
+        any: (r) => {
+          r.setState("checking");
+          queueMicrotask(() => r.setState("download-required"));
+        },
+      },
+      "download-required": {
+        primary: (r) => {
+          r.setState("downloading");
+          queueMicrotask(() => r.setState("ready"));
+        },
+      },
+    });
+    const outcome = await driveLoaderElement(root, { ObserverImpl: FakeObserver });
+    assert.equal(outcome, "ready");
+    assert.deepEqual(root.clicks, ["check-timeout:any", "download-required:primary"]);
+    assert.equal(root.observerCount, 0);
+  }
+
+  // 7. Mid-wait "released" during active download settles cleanly instead of hanging state.packing = true
+  {
+    const { root, FakeObserver } = createMockLoaderRoot("download-required", {
+      "download-required": {
+        primary: (r) => {
+          r.setState("downloading");
+          queueMicrotask(() => r.setState("released"));
+        },
+      },
+    });
+    const outcome = await driveLoaderElement(root, { ObserverImpl: FakeObserver });
+    assert.equal(outcome, "released");
+    assert.equal(root.observerCount, 0);
+  }
 });
 
 test("snapshot-stamped multi-format export, byte-size formatter, and JSON recipe exporter stay immutable", async () => {
@@ -654,6 +848,14 @@ test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero i
   assert.match(js, /pagehide/);
   assert.match(js, /fileInput\.disabled\s*=/);
   assert.match(js, /onDispose:/);
+  assert.match(js, /!state\.packing/, "onStageReady must suppress auto-run while downloadPack is active");
+  assert.match(js, /prefixRecipe/, "runRestorationPipeline must composite only stages <= current stage");
+  assert.match(js, /upstreamDisposed/, "runRestorationPipeline must guard against earlier-stage mid-run release");
+  assert.match(html, /dialog\.camera-dialog\s*\{[^}]*overflow-y:\s*auto/s, "camera dialog must scroll cleanly on short mobile viewports");
+
+  // All 4 createModelLoader calls must set group: false so custom two-tier pack starters stay unique
+  const groupFalseMatches = js.match(/group:\s*false/g) || [];
+  assert.equal(groupFalseMatches.length, 4, "all 4 createModelLoader calls must pass group: false");
 
   // Verify exact complete-function/class data-lines boundaries on every Show the code disclosure
   const fileLineMap = {

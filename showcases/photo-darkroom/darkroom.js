@@ -123,7 +123,10 @@ export class FifoStageClient {
     };
 
     worker.addEventListener("message", (e) => {
-      if (this.worker !== worker) return;
+      if (this.worker !== worker) {
+        closeResultBitmaps(e.data);
+        return;
+      }
       this._onMessage(e.data, worker);
     });
     worker.addEventListener("error", (e) => {
@@ -335,6 +338,7 @@ export class CameraCaptureController {
       });
     } catch (err) {
       if (err?.name === "OverconstrainedError" || err?.name === "ConstraintNotSatisfiedError") {
+        if (gen !== this._startGen) return null;
         stream = await gum({ video: true, audio: false });
       } else {
         throw err;
@@ -559,6 +563,142 @@ export async function exportCanvasWithSnapshot(
     supported: encoded.supported,
     bytes: encoded.bytes,
   };
+}
+
+/**
+ * Drive a mounted lib/model-loader.js `.model-loader` root element cleanly to settlement
+ * across all lifecycle states (`checking`, `download-required`, `partial`, `check-timeout`,
+ * `released`, `error` -> single Retry, `downloading`/`initialising` -> `ready`/`unsupported`).
+ * Guarantees bounded settlement with zero hangs on mid-wait Release or error retries.
+ */
+export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObserver } = {}) {
+  if (!root) return Promise.resolve("missing");
+  const initialState = root.dataset?.state || "";
+  if (initialState === "ready" || initialState === "unsupported") {
+    return Promise.resolve(initialState);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let obs = null;
+    let retriedError = false;
+    let retriedTimeout = false;
+    let triggeredPrimary = false;
+    let sawActiveLoad = initialState === "downloading" || initialState === "initialising";
+
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      try {
+        obs?.disconnect?.();
+      } catch { /* ignore */ }
+      resolve(outcome);
+    };
+
+    const clickPrimary = () => {
+      const btn = root.querySelector(".loader-actions button:not(.secondary)") ||
+        root.querySelector(".loader-actions button");
+      if (!btn) return false;
+      btn.click();
+      return true;
+    };
+
+    const handleState = (isInitial = false) => {
+      if (settled) return;
+      const cur = root.dataset?.state || "";
+
+      if (cur === "ready" || cur === "unsupported") {
+        finish(cur);
+        return;
+      }
+
+      if (cur === "downloading" || cur === "initialising") {
+        sawActiveLoad = true;
+        return;
+      }
+
+      if (cur === "checking") {
+        return;
+      }
+
+      if (cur === "error") {
+        // Allow one Retry click when entering on "error" or transitioning checking -> error before load
+        if (!retriedError && !sawActiveLoad) {
+          retriedError = true;
+          const btn = root.querySelector(".loader-actions button");
+          if (!btn) {
+            finish("error");
+            return;
+          }
+          btn.click();
+          const afterClick = root.dataset?.state || "";
+          if (afterClick !== "error") {
+            handleState(false);
+          }
+          return;
+        }
+        finish("error");
+        return;
+      }
+
+      if (cur === "released") {
+        // Mid-wait Release resolves cleanly instead of hanging state.packing = true
+        if (sawActiveLoad || (triggeredPrimary && !isInitial)) {
+          finish("released");
+          return;
+        }
+        triggeredPrimary = true;
+        if (!clickPrimary()) {
+          finish("released");
+          return;
+        }
+        if ((root.dataset?.state || "") !== "released") {
+          handleState(false);
+        }
+        return;
+      }
+
+      if (cur === "check-timeout") {
+        if (sawActiveLoad || retriedTimeout) {
+          finish(cur);
+          return;
+        }
+        retriedTimeout = true;
+        if (!clickPrimary()) {
+          finish(cur);
+          return;
+        }
+        if ((root.dataset?.state || "") !== cur) {
+          handleState(false);
+        }
+        return;
+      }
+
+      if (cur === "download-required" || cur === "partial") {
+        if (sawActiveLoad || triggeredPrimary) {
+          finish(cur);
+          return;
+        }
+        triggeredPrimary = true;
+        if (!clickPrimary()) {
+          finish(cur);
+          return;
+        }
+        if ((root.dataset?.state || "") !== cur) {
+          handleState(false);
+        }
+        return;
+      }
+
+      finish(cur || "unknown");
+    };
+
+    if (typeof ObserverImpl === "function") {
+      obs = new ObserverImpl(() => handleState(false));
+      obs.observe(root, { attributes: true, attributeFilter: ["data-state"] });
+    }
+    handleState(true);
+  });
 }
 
 // ── Canvas & Bitmap Helpers ─────────────────────────────────────────────────────────────────────
@@ -1447,8 +1587,15 @@ export function initPhotoDarkroom({ createModelLoader }) {
           throw err;
         }
 
-        if (myRunSeq !== state.runSeq || clients[id].disposeSeq !== disposeSnapshot[id]) {
+        const stageIdx = STAGE_IDS.indexOf(id);
+        const upstreamDisposed = STAGE_IDS.slice(0, stageIdx + 1).some(
+          (sid) => state.recipe[sid]?.enabled && clients[sid].disposeSeq !== disposeSnapshot[sid],
+        );
+        if (myRunSeq !== state.runSeq || upstreamDisposed) {
           closeResultBitmaps(res);
+          if (upstreamDisposed && myRunSeq === state.runSeq) {
+            setStatus("An active stage was released from memory mid-run. Remaining loaded stages stay ready.", "neutral");
+          }
           return;
         }
 
@@ -1496,12 +1643,19 @@ export function initPhotoDarkroom({ createModelLoader }) {
         state.timingsMs[id] = stageMs;
         executedLabels.push(`${stageMeta.shortLabel} ${stageMs} ms`);
 
-        // Immediately paint incremental stage progress so the user sees each stage refine live!
+        // Immediately paint incremental stage progress using ONLY stages <= id so cached
+        // downstream stage outputs can never feed back into an earlier worker!
+        const prefixRecipe = Object.fromEntries(
+          STAGE_IDS.map((sid, sIdx) => [
+            sid,
+            sIdx <= stageIdx ? state.recipe[sid] : { enabled: false, blend: 0 },
+          ]),
+        );
         const partial = compositeCachedRecipe({
           sourceRgba: state.degradedRgba,
           sourceWidth: state.cleanWidth,
           sourceHeight: state.cleanHeight,
-          recipe: state.recipe,
+          recipe: prefixRecipe,
           stageCache: state.stageCache,
           inputKey: state.inputKey,
         });
@@ -1518,7 +1672,10 @@ export function initPhotoDarkroom({ createModelLoader }) {
         if (blend > 0) upstreamSig = `${upstreamSig}|${id}@${blend}`;
       }
 
-      if (myRunSeq !== state.runSeq) return;
+      const anyDisposedMidRun = STAGE_IDS.some(
+        (sid) => state.recipe[sid]?.enabled && clients[sid].disposeSeq !== disposeSnapshot[sid],
+      );
+      if (myRunSeq !== state.runSeq || anyDisposedMidRun) return;
       recompositeFromCache();
 
       const parts = [];
@@ -1650,44 +1807,7 @@ export function initPhotoDarkroom({ createModelLoader }) {
     if (state.readyStages[stageId]) return Promise.resolve("ready");
     const mount = $(`loader-${stageId}`);
     const root = mount?.querySelector(".model-loader");
-    if (!root) return Promise.resolve("missing");
-
-    const ds = root.dataset.state;
-    if (ds === "ready") return Promise.resolve("ready");
-
-    return new Promise((resolve) => {
-      const checkDone = () => {
-        const cur = root.dataset.state;
-        if (cur === "ready" || cur === "error" || cur === "unsupported") {
-          obs.disconnect();
-          resolve(cur);
-        }
-      };
-      const obs = new MutationObserver(checkDone);
-      obs.observe(root, { attributes: true, attributeFilter: ["data-state"] });
-
-      if (ds === "checking") {
-        // Wait for initial cache check to settle, then click primary action if download needed
-        const waitStart = new MutationObserver(() => {
-          const nextState = root.dataset.state;
-          if (nextState !== "checking") {
-            waitStart.disconnect();
-            if (nextState === "download-required" || nextState === "partial" || nextState === "released") {
-              root.querySelector(".loader-actions button:not(.secondary)")?.click();
-            } else if (nextState === "error") {
-              root.querySelector(".loader-actions button")?.click();
-            }
-            checkDone();
-          }
-        });
-        waitStart.observe(root, { attributes: true, attributeFilter: ["data-state"] });
-      } else if (ds === "download-required" || ds === "partial" || ds === "released") {
-        root.querySelector(".loader-actions button:not(.secondary)")?.click();
-      } else if (ds === "error") {
-        root.querySelector(".loader-actions button")?.click();
-      }
-      checkDone();
-    });
+    return driveLoaderElement(root);
   }
 
   async function downloadPack(stageIds, label) {
@@ -1888,8 +2008,11 @@ export function initPhotoDarkroom({ createModelLoader }) {
     const stageMeta = STAGE_BY_ID[id];
     setStatus(`${stageMeta.title} (${stageMeta.modelName}) ready on ${info.device.toUpperCase()}.`, "ok");
 
-    // Auto-run once on returning cached visit (or when an enabled stage finishes loading)
+    // Auto-run once on returning cached visit (or when an enabled stage finishes loading),
+    // suppressed while downloadPack() is orchestrating a multi-stage pack so Stage 1 doesn't
+    // steal state.busy while Stage 2 is still finishing!
     if (
+      !state.packing &&
       state.degradedRgba &&
       !state.busy &&
       state.recipe[id]?.enabled &&
@@ -1899,7 +2022,7 @@ export function initPhotoDarkroom({ createModelLoader }) {
       if (!state.autoRanInitialFastPack && (id === "iat" || id === "dehaze")) {
         state.autoRanInitialFastPack = true;
         setTimeout(() => {
-          if (!state.busy && state.degradedRgba) void runRestorationPipeline();
+          if (!state.packing && !state.busy && state.degradedRgba) void runRestorationPipeline();
         }, 60);
       } else {
         void runRestorationPipeline();
@@ -1919,6 +2042,7 @@ export function initPhotoDarkroom({ createModelLoader }) {
 
   createModelLoader({
     mount: $("loader-iat"),
+    group: false,
     model: {
       modelId: "Pezhgorski/IAT-ONNX",
       runtime: "onnxruntime-web",
@@ -1934,6 +2058,7 @@ export function initPhotoDarkroom({ createModelLoader }) {
 
   createModelLoader({
     mount: $("loader-dehaze"),
+    group: false,
     model: {
       modelId: "Vive-k-kumar/micro-dehaze-net",
       runtime: "onnxruntime-web",
@@ -1949,6 +2074,7 @@ export function initPhotoDarkroom({ createModelLoader }) {
 
   createModelLoader({
     mount: $("loader-uvdoc"),
+    group: false,
     model: {
       modelId: "PaddlePaddle/UVDoc_onnx",
       runtime: "onnxruntime-web",
@@ -1964,6 +2090,7 @@ export function initPhotoDarkroom({ createModelLoader }) {
 
   createModelLoader({
     mount: $("loader-esrgan"),
+    group: false,
     model: {
       modelId: "SceneWorks/real-esrgan-onnx",
       runtime: "onnxruntime-web",
@@ -2176,7 +2303,10 @@ export function initPhotoDarkroom({ createModelLoader }) {
     cameraStartBtn.textContent = camera.active ? "Restart Camera" : "Enable Camera";
   }
 
+  let cameraPreviewSeq = 0;
+
   function stopCameraPreview() {
+    cameraPreviewSeq += 1;
     camera.stop();
     if (cameraVideo.srcObject) {
       cameraVideo.srcObject = null;
@@ -2185,17 +2315,42 @@ export function initPhotoDarkroom({ createModelLoader }) {
   }
 
   async function startCameraPreview() {
+    const reqSeq = ++cameraPreviewSeq;
+    let stream = null;
     setCameraError("");
     cameraStatus.textContent = "Requesting camera access (stays 100% local in your browser)…";
     try {
-      const stream = await camera.start();
+      stream = await camera.start();
       if (!stream) return; // Aborted mid-request by modal close / stop / pagehide
+      if (reqSeq !== cameraPreviewSeq || !cameraDialog.open) {
+        stopStreamTracks(stream);
+        if (camera.stream === stream) camera.stop();
+        if (cameraVideo.srcObject === stream) cameraVideo.srcObject = null;
+        syncCameraButtons();
+        return;
+      }
       cameraVideo.srcObject = stream;
       await cameraVideo.play().catch(() => {});
-      if (!camera.active || camera.stream !== stream) return;
+      if (reqSeq !== cameraPreviewSeq || !camera.active || camera.stream !== stream || !cameraDialog.open) {
+        stopStreamTracks(stream);
+        if (camera.stream === stream) camera.stop();
+        if (cameraVideo.srcObject === stream) cameraVideo.srcObject = null;
+        syncCameraButtons();
+        return;
+      }
       cameraStatus.textContent = `Camera live (${camera.facingMode === "environment" ? "rear" : "front"}). Frame your photo and click Capture Photo.`;
       syncCameraButtons();
     } catch (err) {
+      if (stream) {
+        stopStreamTracks(stream);
+        if (camera.stream === stream) camera.stop();
+        if (cameraVideo.srcObject === stream) cameraVideo.srcObject = null;
+      }
+      if (reqSeq !== cameraPreviewSeq || !cameraDialog.open) {
+        syncCameraButtons();
+        return;
+      }
+      stopCameraPreview();
       const classified = CameraCaptureController.classifyError(err);
       setCameraError(classified.message);
       cameraStatus.textContent = "Camera inactive.";
