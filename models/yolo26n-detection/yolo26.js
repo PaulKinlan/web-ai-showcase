@@ -658,13 +658,36 @@ export function createCamGuard({
     activeStream = stream;
     activeVideo = videoEl || null;
     if (videoEl) {
-      videoEl.srcObject = stream;
-      if (typeof videoEl.play === "function") {
-        await videoEl.play();
+      try {
+        videoEl.srcObject = stream;
+        if (typeof videoEl.play === "function") {
+          await videoEl.play();
+        }
+      } catch (err) {
+        stopTracks(stream);
+        if (activeStream === stream) activeStream = null;
+        if (activeVideo === videoEl) activeVideo = null;
+        if (videoEl.srcObject === stream) {
+          try {
+            videoEl.pause?.();
+            videoEl.srcObject = null;
+          } catch { /* ignore */ }
+        }
+        if (myGen !== _startGen) {
+          return { aborted: true, stream: null };
+        }
+        throw err;
       }
       if (myGen !== _startGen) {
         stopTracks(stream);
-        if (videoEl.srcObject === stream) videoEl.srcObject = null;
+        if (activeStream === stream) activeStream = null;
+        if (activeVideo === videoEl) activeVideo = null;
+        if (videoEl.srcObject === stream) {
+          try {
+            videoEl.pause?.();
+            videoEl.srcObject = null;
+          } catch { /* ignore */ }
+        }
         return { aborted: true, stream: null };
       }
     }

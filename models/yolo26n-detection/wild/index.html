@@ -506,6 +506,7 @@
 
       let modelReady = false;
       let busy = false;
+      let camStarting = false;
       let camRunning = false;
       let camLoopSeq = 0;
       let imgSeq = 0;
@@ -528,10 +529,11 @@
       }
 
       function syncControls() {
-        scanBtn.disabled = !modelReady || busy || camRunning || !currentImg;
-        camStartBtn.disabled = !modelReady || busy || camRunning;
-        camStopBtn.disabled = !camRunning;
-        fileInput.disabled = busy || camRunning;
+        const camBusy = camRunning || camStarting;
+        scanBtn.disabled = !modelReady || busy || camBusy || !currentImg;
+        camStartBtn.disabled = !modelReady || busy || camBusy;
+        camStopBtn.disabled = !camBusy;
+        fileInput.disabled = busy || camBusy;
         const hasEvents = eventLog.length > 0;
         exportCsvBtn.disabled = !hasEvents;
         exportJsonBtn.disabled = !hasEvents;
@@ -562,7 +564,7 @@
 
           btn.append(img, span);
           btn.addEventListener("click", () => {
-            if (camRunning) stopCamera();
+            if (camRunning || camStarting) stopCamera();
             void selectPreset(preset);
           });
           return btn;
@@ -704,7 +706,7 @@
       }
 
       async function scanStillScene() {
-        if (!modelReady || !currentImg || busy || camRunning) return;
+        if (!modelReady || !currentImg || busy || camRunning || camStarting) return;
         const mySeq = ++runSeq;
         busy = true;
         syncControls();
@@ -740,6 +742,7 @@
 
       function stopCamera() {
         camLoopSeq += 1;
+        camStarting = false;
         camRunning = false;
         camGuard.stop();
         syncControls();
@@ -748,12 +751,20 @@
       }
 
       async function startCamera() {
-        if (!modelReady || busy || camRunning) return;
+        if (!modelReady || busy || camRunning || camStarting) return;
         const myLoop = ++camLoopSeq;
+        camStarting = true;
+        syncControls();
         setStatus("Requesting camera permission…");
         try {
           const { aborted } = await camGuard.start(camVideo);
-          if (aborted || myLoop !== camLoopSeq) return;
+          if (aborted || myLoop !== camLoopSeq || !modelReady) {
+            camStarting = false;
+            if (camGuard.isActive) camGuard.stop();
+            syncControls();
+            return;
+          }
+          camStarting = false;
           camRunning = true;
           syncControls();
           setStatus("Live CPU WASM YOLO26 Nano scanner active. Drag on canvas to adjust the tripwire zone.", { ok: true });
@@ -780,10 +791,16 @@
           }
         } catch (err) {
           if (myLoop !== camLoopSeq) return;
+          camStarting = false;
           camRunning = false;
           camGuard.stop();
           syncControls();
           setStatus(`Camera unavailable: ${err?.message || err}. Bundled scenes & photo uploads stay ready.`, { err: true });
+        } finally {
+          if (myLoop === camLoopSeq) {
+            camStarting = false;
+            syncControls();
+          }
         }
       }
 
@@ -818,7 +835,7 @@
       }
 
       async function handleFile(file) {
-        if (!file || busy || camRunning) return;
+        if (!file || busy || camRunning || camStarting) return;
         const myImgSeq = ++imgSeq;
         runSeq += 1;
         lastRaw = null;
@@ -947,25 +964,25 @@
         onReady: () => {
           modelReady = true;
           syncControls();
-          if (currentImg && !camRunning) void scanStillScene();
+          if (currentImg && !camRunning && !camStarting) void scanStillScene();
         },
         onError: (err) => {
           modelReady = false;
           busy = false;
-          if (camRunning) stopCamera();
+          if (camRunning || camStarting) stopCamera();
           syncControls();
           setStatus(`Model load failed: ${err?.message || err}`, { err: true });
         },
         dispose: async () => {
           runSeq += 1;
-          if (camRunning) stopCamera();
+          if (camRunning || camStarting) stopCamera();
           modelReady = false;
           busy = false;
           engine.dispose("Model released from memory");
         },
         onDispose: () => {
           runSeq += 1;
-          if (camRunning) stopCamera();
+          if (camRunning || camStarting) stopCamera();
           modelReady = false;
           busy = false;
           syncControls();

@@ -300,27 +300,34 @@ test("createCamGuard aborts stale getUserMedia via _startGen and stops tracks on
   let resolveFirst;
   let callCount = 0;
   const stoppedTracks = [];
-  const makeStream = (id) => ({
-    id,
-    getTracks: () => [
-      {
-        stop() {
-          stoppedTracks.push(id);
+  const makeStream = (id) => {
+    let stopped = false;
+    return {
+      id,
+      getTracks: () => [
+        {
+          stop() {
+            if (!stopped) {
+              stopped = true;
+              stoppedTracks.push(id);
+            }
+          },
         },
-      },
-    ],
-  });
+      ],
+    };
+  };
 
   const guard = createCamGuard({
     win: fakeWin,
     getUserMedia: () => {
       callCount += 1;
+      const sid = `stream-${callCount}`;
       if (callCount === 1) {
         return new Promise((r) => {
-          resolveFirst = () => r(makeStream("stream-1"));
+          resolveFirst = () => r(makeStream(sid));
         });
       }
-      return Promise.resolve(makeStream("stream-2"));
+      return Promise.resolve(makeStream(sid));
     },
   });
 
@@ -345,6 +352,41 @@ test("createCamGuard aborts stale getUserMedia via _startGen and stops tracks on
   assert.equal(guard.isActive, false);
   assert.deepEqual(stoppedTracks, ["stream-1", "stream-2"]);
   assert.equal(fakeVideo.srcObject, null);
+
+  // Start #3: videoEl.play() rejects -> tracks stopped, activeStream/srcObject cleared, error rethrown
+  const failingVideo = {
+    srcObject: null,
+    pause() {},
+    async play() {
+      throw new Error("NotAllowedError: play blocked");
+    },
+  };
+  await assert.rejects(guard.start(failingVideo), /NotAllowedError/);
+  assert.equal(guard.isActive, false);
+  assert.equal(failingVideo.srcObject, null);
+  assert.equal(stoppedTracks.length, 3);
+
+  // Start #4: stop() called while videoEl.play() is pending and then rejects -> aborted cleanly & tracks stopped
+  let rejectPlay;
+  const abortPlayVideo = {
+    srcObject: null,
+    pause() {},
+    play() {
+      return new Promise((_, rej) => {
+        rejectPlay = () => rej(new Error("AbortError"));
+      });
+    },
+  };
+  const p4 = guard.start(abortPlayVideo);
+  await Promise.resolve();
+  guard.stop();
+  rejectPlay();
+  const r4 = await p4;
+  assert.equal(r4.aborted, true);
+  assert.equal(guard.isActive, false);
+  assert.equal(abortPlayVideo.srcObject, null);
+  assert.equal(stoppedTracks.length, 4);
+
   guard.destroy();
 });
 
@@ -628,13 +670,26 @@ test("all 5 routes, worker, controller, and manifests satisfy static invariants 
     }
   }
 
-  // Multi-model dual loader + Promise.allSettled + literal EdgeTAM modelId
+  // Multi-model dual loader + Promise.allSettled + literal EdgeTAM modelId + shared IDB dtype key + hoisted built cleanup
   const multiHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /modelId:\s*"onnx-community\/EdgeTAM-ONNX"/);
+  assert.match(multiHtml, /dtype:\s*"fp16-or-fp16-fp32"/);
+  assert.match(multiHtml, /const built = \[\];\s*try\s*\{[\s\S]*?catch\s*\(err\)\s*\{\s*closeOverlayBitmaps\(built\.map/);
   assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /detSeq/);
   assert.match(multiHtml, /segSeq/);
+
+  // Basics precision switch recovery + Wild camStarting guards
+  const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
+  assert.match(basicsHtml, /let loaderLoaded = false;/);
+  assert.match(basicsHtml, /dtypeSelect\.disabled = \(!modelReady && !loaderLoaded\) \|\| busy;/);
+  assert.match(basicsHtml, /modelReady = engine\.ready;/);
+
+  const wildHtml = fs.readFileSync(path.join(MODEL_DIR, "wild/index.html"), "utf8");
+  assert.match(wildHtml, /let camStarting = false;/);
+  assert.match(wildHtml, /const camBusy = camRunning \|\| camStarting;/);
+  assert.match(wildHtml, /if \(aborted \|\| myLoop !== camLoopSeq \|\| !modelReady\)/);
 
   // Conformance & critique schema validation
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
