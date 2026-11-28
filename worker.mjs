@@ -124,6 +124,34 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: IMAGE_FILE_HANDLERS,
   }),
+  "studio.webai.show": Object.freeze({
+    host: "studio.webai.show",
+    slug: "podcast-studio",
+    mount: "/showcases/podcast-studio",
+    name: "Podcast & Meeting Cleaner Studio",
+    shortName: "Podcast Studio",
+    description:
+      "Clean speech with GTCRN, trim silence with Silero VAD, diarize speakers with Pyannote, and export SRT/VTT/WAV locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎙",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
+  "melody.webai.show": Object.freeze({
+    host: "melody.webai.show",
+    slug: "melody-studio",
+    mount: "/showcases/melody-studio",
+    name: "Hum-to-MIDI & Practice Loop Studio",
+    shortName: "Melody Studio",
+    description:
+      "Hum or play into an editable Piano Roll, Guitar TAB, Chromatic Tuner, and binary .mid export locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "♫",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([

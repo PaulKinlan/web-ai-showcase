@@ -591,6 +591,20 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/png", "image/jpeg", "image/webp"],
     sampleLocalFile: "studio.js",
   },
+  "studio.webai.show": {
+    mount: "/showcases/podcast-studio",
+    name: "Podcast & Meeting Cleaner Studio",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "studio.js",
+  },
+  "melody.webai.show": {
+    mount: "/showcases/melody-studio",
+    name: "Hum-to-MIDI & Practice Loop Studio",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "melody.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -676,11 +690,11 @@ function makeSubdomainFixtureHandler(options = {}) {
   return { handle, seen };
 }
 
-test("SUBDOMAIN_APPS maps only the 6 vetted Signature Showcases and enforces least-privilege permissions", () => {
+test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least-privilege permissions", () => {
   assert.deepEqual(Object.keys(SUBDOMAIN_APPS).sort(), Object.keys(EXPECTED_SUBDOMAINS).sort());
 
-  let cameraSelfCount = 0;
-  let micSelfCount = 0;
+  const cameraSelfHosts = [];
+  const micSelfHosts = [];
   for (const [host, expected] of Object.entries(EXPECTED_SUBDOMAINS)) {
     const app = SUBDOMAIN_APPS[host];
     assert.ok(app, `missing SUBDOMAIN_APPS entry for ${host}`);
@@ -691,12 +705,16 @@ test("SUBDOMAIN_APPS maps only the 6 vetted Signature Showcases and enforces lea
       existsSync(join(ROOT, app.mount.replace(/^\/+/, ""), "index.html")),
       `mounted showcase index.html must exist on disk for ${host}: ${app.mount}`,
     );
-    if (app.permissionsPolicy.includes("camera=(self)")) cameraSelfCount++;
-    if (app.permissionsPolicy.includes("microphone=(self)")) micSelfCount++;
+    if (app.permissionsPolicy.includes("camera=(self)")) cameraSelfHosts.push(host);
+    if (app.permissionsPolicy.includes("microphone=(self)")) micSelfHosts.push(host);
     assert.match(app.permissionsPolicy, /\bgeolocation=\(\)/, `${host} must deny geolocation`);
   }
-  assert.equal(cameraSelfCount, 1, "camera=(self) must be granted ONLY to lens.webai.show");
-  assert.equal(micSelfCount, 1, "microphone=(self) must be granted ONLY to voice.webai.show");
+  assert.deepEqual(cameraSelfHosts.sort(), ["lens.webai.show"], "camera=(self) granted only to camera apps");
+  assert.deepEqual(
+    micSelfHosts.sort(),
+    ["melody.webai.show", "studio.webai.show", "voice.webai.show"],
+    "microphone=(self) granted only to audio apps",
+  );
 
   // Case/trailing-dot normalization and prototype-property safety.
   assert.equal(resolveSubdomainApp("LENS.WEBAI.SHOW"), SUBDOMAIN_APPS["lens.webai.show"]);
