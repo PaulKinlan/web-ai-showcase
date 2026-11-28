@@ -626,6 +626,7 @@ test("all 5 routes, worker, client, and schemas satisfy strict static invariants
   assert.match(multiHtml, /modelId:\s*"Xenova\/ms-marco-MiniLM-L-6-v2"/);
   assert.match(multiHtml, /stage1Seq/);
   assert.match(multiHtml, /stage2Seq\s*\+=\s*1/);
+  assert.match(multiHtml, /if \(!stage1Ready \|\| stage1Busy \|\| stage2Busy\) return null;/);
   assert.match(multiHtml, /snap\.seq !== lastStage1Snap\?\.seq/);
   assert.match(multiHtml, /clearBumpCanvas\(\)/);
   assert.match(multiHtml, /if \(!s1Aligned && !s2Aligned\) return;/);
