@@ -37,6 +37,8 @@ import {
 
 import {
   DetrStageClient,
+  loadImageElement,
+  loadUploadedImage,
   RFDETR_CSS,
   RfDetrEngine,
 } from "../models/rf-detr-nano/rfdetr.js";
@@ -100,6 +102,14 @@ test("normalizeDetections, filterDetections, summarizeClassCounts, computeAreaCo
   assert.equal(norm[1].box.xmin, 0);
   assert.equal(norm[1].box.xmax, 1000);
   assert.equal(norm[1].rawBox.xmin, -10);
+
+  // Non-finite coordinates in rawBox are sanitized cleanly to 0
+  const nanNorm = normalizeDetections(
+    [{ label: "cat", score: 0.9, box: { xmin: NaN, ymin: Infinity, xmax: -Infinity, ymax: 120 } }],
+    500,
+    500,
+  );
+  assert.deepEqual(nanNorm[0].rawBox, { xmin: 0, ymin: 0, xmax: 0, ymax: 120 });
 
   // Filter threshold & class filter
   const at45 = filterDetections(norm, { threshold: 0.45 });
@@ -222,6 +232,8 @@ test("formatCocoJson, formatYoloTxt, and formula-safe formatDetectionsCsv clamp 
   assert.equal(escapeCsvCell("-5"), "'-5");
   assert.equal(escapeCsvCell("@evil"), "'@evil");
   assert.equal(escapeCsvCell("\t=CMD()"), "'\t=CMD()");
+  assert.equal(escapeCsvCell("\n=1+1"), "\"'\n=1+1\"");
+  assert.equal(escapeCsvCell("\nhello"), "\"'\nhello\"");
   assert.equal(escapeCsvCell("  =1+1,2"), "\"'  =1+1,2\"");
   assert.equal(escapeCsvCell('a,"b"\nc'), '"a,""b""\nc"');
 
@@ -424,6 +436,139 @@ test("RfDetrEngine and DetrStageClient enforce FIFO queues, coalesced load, work
   assert.equal(detrWorkers[1].terminated, 1);
 });
 
+test("RfDetrEngine and DetrStageClient recover cleanly from synchronous worker.postMessage throws inside _pumpQueue", async () => {
+  class ThrowingWorker {
+    constructor() {
+      this.listeners = new Map();
+      this.posted = [];
+      this.failFirstRun = true;
+    }
+    addEventListener(type, fn) {
+      this.listeners.set(type, fn);
+    }
+    postMessage(msg) {
+      if ((msg.type === "detect" || msg.type === "run") && this.failFirstRun) {
+        this.failFirstRun = false;
+        throw new Error("DataCloneError: payload not cloneable");
+      }
+      this.posted.push(msg);
+    }
+    terminate() {}
+    emit(type, evt) {
+      this.listeners.get(type)?.(evt);
+    }
+  }
+
+  // RfDetrEngine: bad first detect throws in postMessage -> rejects p1, immediately pumps p2!
+  const rfW = new ThrowingWorker();
+  const rf = new RfDetrEngine({ workerFactory: () => rfW });
+  const lp = rf.load();
+  rfW.emit("message", { data: { type: "ready", device: "wasm", dtype: "q8" } });
+  await lp;
+
+  const p1 = rf.detect("bad-payload");
+  const p2 = rf.detect("good-payload.jpg");
+  await assert.rejects(p1, /DataCloneError/);
+  const goodPost = rfW.posted.find((m) => m.type === "detect");
+  assert.ok(goodPost && goodPost.image === "good-payload.jpg", "second queued detect pumped immediately after postMessage throw");
+  rfW.emit("message", { data: { type: "result", id: goodPost.id, detections: [], ms: 12, device: "wasm", dtype: "q8" } });
+  const r2 = await p2;
+  assert.equal(r2.ms, 12);
+
+  // DetrStageClient: same synchronous postMessage throw recovery
+  const dW = new ThrowingWorker();
+  const detr = new DetrStageClient({ workerFactory: () => dW });
+  const dlp = detr.load();
+  dW.emit("message", { data: { type: "ready", device: "wasm" } });
+  await dlp;
+
+  const dp1 = detr.detect("bad-payload");
+  const dp2 = detr.detect("good-detr.jpg");
+  await assert.rejects(dp1, /DataCloneError/);
+  const goodDetrPost = dW.posted.find((m) => m.type === "run");
+  assert.ok(goodDetrPost && goodDetrPost.image === "good-detr.jpg", "second queued DETR run pumped immediately after postMessage throw");
+  dW.emit("message", { data: { type: "result", id: goodDetrPost.id, detections: [], ms: 20, device: "wasm" } });
+  assert.equal((await dp2).ms, 20);
+});
+
+test("loadImageElement rejects zero-dimension images and loadUploadedImage flattens alpha onto opaque white", async () => {
+  // Zero-dimension rejection in loadImageElement
+  class ZeroDimImage {
+    set src(_v) {
+      this.naturalWidth = 0;
+      this.naturalHeight = 0;
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  await assert.rejects(
+    loadImageElement("data:image/svg+xml,<svg/>", { ImageCtor: ZeroDimImage }),
+    /zero intrinsic dimensions/i,
+  );
+
+  // loadUploadedImage flattens onto opaque rgb(255 255 255) canvas before drawImage & exports PNG
+  const ops = [];
+  const fakeCanvas = {
+    width: 0,
+    height: 0,
+    getContext() {
+      return {
+        set fillStyle(v) {
+          ops.push(["fillStyle", v]);
+        },
+        fillRect(x, y, w, h) {
+          ops.push(["fillRect", x, y, w, h]);
+        },
+        drawImage(_img, x, y, w, h) {
+          ops.push(["drawImage", x, y, w, h]);
+        },
+      };
+    },
+    toDataURL(mime) {
+      ops.push(["toDataURL", mime]);
+      return "data:image/png;base64,OPAQUE_WHITE_PNG";
+    },
+  };
+
+  const decodedInputs = [];
+  const res = await loadUploadedImage(
+    { name: "transparent.png" },
+    {
+      readDataUrl: async () => "data:image/png;base64,RAW_ALPHA_PNG",
+      decodeImage: async (url) => {
+        decodedInputs.push(url);
+        return { naturalWidth: 320, naturalHeight: 240, src: url };
+      },
+      createCanvas: () => fakeCanvas,
+    },
+  );
+  assert.equal(res.width, 320);
+  assert.equal(res.height, 240);
+  assert.equal(res.dataUrl, "data:image/png;base64,OPAQUE_WHITE_PNG");
+  assert.deepEqual(decodedInputs, [
+    "data:image/png;base64,RAW_ALPHA_PNG",
+    "data:image/png;base64,OPAQUE_WHITE_PNG",
+  ]);
+  assert.deepEqual(ops, [
+    ["fillStyle", "rgb(255 255 255)"],
+    ["fillRect", 0, 0, 320, 240],
+    ["drawImage", 0, 0, 320, 240],
+    ["toDataURL", "image/png"],
+  ]);
+
+  // Zero-dimension upload rejects cleanly
+  await assert.rejects(
+    loadUploadedImage(
+      { name: "empty.svg" },
+      {
+        readDataUrl: async () => "data:image/svg+xml,<svg/>",
+        decodeImage: async () => ({ naturalWidth: 0, naturalHeight: 0 }),
+        createCanvas: () => fakeCanvas,
+      },
+    ),
+    /zero intrinsic dimensions/i,
+  );
+});
+
 test("all 5 RF-DETR Nano routes enforce design tokens, safe DOM, worker protocol, exact Show-the-code boundaries, provenance, and metadata", () => {
   const dir = path.join(ROOT, "models/rf-detr-nano");
   const walk = (d) => {
@@ -496,6 +641,7 @@ test("all 5 RF-DETR Nano routes enforce design tokens, safe DOM, worker protocol
     assert.match(html, /status err/, `${rel} must surface errors via .status.err`);
     assert.match(html, /pagehide/, `${rel} must clean up on pagehide`);
     assert.match(html, /onDispose:/, `${rel} must hook createModelLoader onDispose`);
+    assert.match(html, /loadUploadedImage\(/, `${rel} must use loadUploadedImage for alpha flattening + zero-dim guard`);
     assert.doesNotMatch(html, /\.innerHTML\s*=/, `${rel} must never assign innerHTML`);
 
     for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
@@ -512,11 +658,23 @@ test("all 5 RF-DETR Nano routes enforce design tokens, safe DOM, worker protocol
     }
   }
 
-  // Overview webcam cleanup & durable model disclosures
+  // Overview webcam cleanup, camSeq race guard, >=44px inline row buttons, & durable disclosures
   const overviewHtml = fs.readFileSync(path.join(dir, "index.html"), "utf8");
   assert.match(overviewHtml, /roboflow\/rf-detr/);
   assert.match(overviewHtml, /object-detection/);
   assert.match(overviewHtml, /function stopCamera\(\)/);
+  assert.match(overviewHtml, /let camSeq = 0;/);
+  assert.match(overviewHtml, /\.rf-row-btn\s*\{[^}]*min-inline-size:\s*44px;/);
+
+  // Practical keptCount filtering & monotonic renderSeq race guard
+  const practicalHtml = fs.readFileSync(path.join(dir, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /let renderSeq = 0;/);
+  assert.match(practicalHtml, /allAtThr\.filter\(\(d\) => !active\.rejectedIds\.has\(d\.id\)\)\.length/);
+  assert.doesNotMatch(practicalHtml, /allAtThr\.length - active\.rejectedIds\.size/);
+
+  // Wild lightweight intensity slider canvas-only redraw
+  const wildHtml = fs.readFileSync(path.join(dir, "wild/index.html"), "utf8");
+  assert.match(wildHtml, /intensityRange\.addEventListener\("input", renderCanvasOnly\)/);
 
   // Basics Show-the-code exact complete-function data-lines
   const basicsHtml = fs.readFileSync(path.join(dir, "basics/index.html"), "utf8");
@@ -552,6 +710,8 @@ test("all 5 RF-DETR Nano routes enforce design tokens, safe DOM, worker protocol
   assert.match(multiHtml, /let rfBusy = false;/);
   assert.match(multiHtml, /let detrBusy = false;/);
   assert.match(multiHtml, /const anyBusy = rfBusy \|\| detrBusy;/);
+  assert.match(multiHtml, /rfMs > 0 && detrMs > 0/);
+  assert.match(multiHtml, /active run cancelled/);
   assert.match(rfdetrJs, /detr-object-detection\/worker\.js/);
 
   // Validate conformance.json (and _questions.json once written)

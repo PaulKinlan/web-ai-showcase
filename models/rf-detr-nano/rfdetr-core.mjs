@@ -191,11 +191,15 @@ export function normalizeDetections(raw, width = null, height = null) {
     const score = Number(d.score);
     if (!Number.isFinite(score)) continue;
     const label = String(d.label ?? "unknown").trim() || "unknown";
+    const rawX1 = Number(d.box.xmin);
+    const rawY1 = Number(d.box.ymin);
+    const rawX2 = Number(d.box.xmax);
+    const rawY2 = Number(d.box.ymax);
     const rawBox = {
-      xmin: Number(d.box.xmin) || 0,
-      ymin: Number(d.box.ymin) || 0,
-      xmax: Number(d.box.xmax) || 0,
-      ymax: Number(d.box.ymax) || 0,
+      xmin: Number.isFinite(rawX1) ? rawX1 : 0,
+      ymin: Number.isFinite(rawY1) ? rawY1 : 0,
+      xmax: Number.isFinite(rawX2) ? rawX2 : 0,
+      ymax: Number.isFinite(rawY2) ? rawY2 : 0,
     };
     const clamped = hasDims
       ? clampBox(rawBox, w, h)
@@ -538,7 +542,7 @@ export function matchDetectionsAcrossModels(detsA, detsB, iouThresh = 0.5) {
  */
 export function escapeCsvCell(value) {
   let str = String(value ?? "");
-  if (/^[\t\r ]*[=+\-@]|^[\t\r]/.test(str)) {
+  if (/^[\t\r\n ]*[=+\-@]|^[\t\r\n]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\r\n]/.test(str)) {

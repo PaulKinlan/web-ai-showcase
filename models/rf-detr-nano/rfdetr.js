@@ -92,11 +92,19 @@ export class RfDetrEngine {
   }
 
   _pumpQueue() {
-    if (this._inFlight != null || !this._queue.length || !this.worker || !this.ready) return;
-    const job = this._queue.shift();
-    this._inFlight = job.id;
-    this._pending.set(job.id, job);
-    this.worker.postMessage(job.payload);
+    while (this._inFlight == null && this._queue.length && this.worker && this.ready) {
+      const job = this._queue.shift();
+      this._inFlight = job.id;
+      this._pending.set(job.id, job);
+      try {
+        this.worker.postMessage(job.payload);
+        return;
+      } catch (err) {
+        this._pending.delete(job.id);
+        if (this._inFlight === job.id) this._inFlight = null;
+        job.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
   }
 
   _onMessage(msg) {
@@ -268,11 +276,19 @@ export class DetrStageClient {
   }
 
   _pumpQueue() {
-    if (this._inFlight != null || !this._queue.length || !this.worker || !this.ready) return;
-    const job = this._queue.shift();
-    this._inFlight = job.id;
-    this._pending.set(job.id, job);
-    this.worker.postMessage(job.payload);
+    while (this._inFlight == null && this._queue.length && this.worker && this.ready) {
+      const job = this._queue.shift();
+      this._inFlight = job.id;
+      this._pending.set(job.id, job);
+      try {
+        this.worker.postMessage(job.payload);
+        return;
+      } catch (err) {
+        this._pending.delete(job.id);
+        if (this._inFlight === job.id) this._inFlight = null;
+        job.reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    }
   }
 
   _onMessage(msg) {
@@ -361,13 +377,19 @@ export class DetrStageClient {
 
 // ── Image Loading & Coordinate Helpers ────────────────────────────────────────────────────────
 
-/** Decode a URL or Data URL into an HTMLImageElement with natural dimensions. */
-export function loadImageElement(src) {
+/** Decode a URL or Data URL into an HTMLImageElement with verified non-zero natural dimensions. */
+export function loadImageElement(src, { ImageCtor = Image } = {}) {
   return new Promise((resolve, reject) => {
-    const img = new Image();
+    const img = new ImageCtor();
     img.decoding = "async";
     img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
+    img.onload = () => {
+      if (!img.naturalWidth || !img.naturalHeight) {
+        reject(new Error("Image has zero intrinsic dimensions and cannot be processed."));
+        return;
+      }
+      resolve(img);
+    };
     img.onerror = () => reject(new Error(`Could not decode image: ${String(src).slice(0, 80)}`));
     img.src = src;
   });
@@ -381,6 +403,38 @@ export function fileToDataUrl(file) {
     reader.onerror = () => reject(new Error("Could not read selected file"));
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * Decode a local uploaded image file and flatten alpha transparency onto an opaque white
+ * canvas so transparent PNG/WebP/SVG uploads produce clean RGB pixels for both preview and
+ * RF-DETR / DETR preprocessing. Rejects zero-dimension images cleanly.
+ */
+export async function loadUploadedImage(
+  file,
+  {
+    readDataUrl = fileToDataUrl,
+    decodeImage = loadImageElement,
+    createCanvas = () => document.createElement("canvas"),
+  } = {},
+) {
+  const rawUrl = await readDataUrl(file);
+  const rawImg = await decodeImage(rawUrl);
+  const width = rawImg.naturalWidth;
+  const height = rawImg.naturalHeight;
+  if (!width || !height) {
+    throw new Error("Image has zero intrinsic dimensions and cannot be processed.");
+  }
+  const offscreen = createCanvas();
+  offscreen.width = width;
+  offscreen.height = height;
+  const ctx = offscreen.getContext("2d");
+  ctx.fillStyle = "rgb(255 255 255)";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(rawImg, 0, 0, width, height);
+  const dataUrl = offscreen.toDataURL("image/png");
+  const img = await decodeImage(dataUrl);
+  return { dataUrl, img, width, height };
 }
 
 /** Resolve a relative asset URL to an absolute http(s) URL safe for Web Worker fetch. */
@@ -580,13 +634,13 @@ export function drawDualBenchmarkCanvas(
     for (const m of matchResult.matched) {
       const a = clampBox(m.a.box, W, H);
       const b = clampBox(m.b.box, W, H);
-      const cx = Math.max(0, Math.min(W - 80, Math.max(a.xmin, b.xmin) + 4));
-      const cy = Math.max(0, Math.min(H - 24, Math.max(a.ymin, b.ymin) + 4));
       const badge = `IoU ${(m.iou * 100).toFixed(0)}%`;
       ctx.save();
       ctx.font = `700 ${Math.max(11, Math.round(fontSize * 0.9))}px ui-monospace, Menlo, monospace`;
       const tw = ctx.measureText(badge).width + padX * 2;
       const th = Math.round(fontSize * 0.9) + padY * 2;
+      const cx = Math.max(0, Math.min(W - tw, Math.max(a.xmin, b.xmin) + 4));
+      const cy = Math.max(0, Math.min(H - th, Math.max(a.ymin, b.ymin) + 4));
       ctx.fillStyle = matchColor;
       ctx.fillRect(cx, cy, tw, th);
       ctx.fillStyle = "rgb(255 255 255)";
