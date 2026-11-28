@@ -24,6 +24,7 @@ import worker, {
   resolveSubdomainAssetPath,
   rewriteApplicationUrls,
   rewriteSubdomainHtml,
+  rewriteSubdomainUrl,
   SITE_PREFIX,
   STATIC_ASSET_CACHE_CONTROL,
   STATIC_CACHE_PATHS,
@@ -542,6 +543,9 @@ test("wrangler.jsonc wires worker.mjs, ./dist assets, build command, and minimal
       `${staticPrefix} must stay off run_worker_first`,
     );
   }
+  // Never recommend attaching a wildcard Worker Route while static assets bypass run_worker_first.
+  assert.doesNotMatch(raw, /"pattern":\s*"\*\.webai\.show\/\*"/);
+  assert.match(raw, /Do NOT attach a wildcard \*\.webai\.show\/\*/);
 });
 
 const EXPECTED_SUBDOMAINS = Object.freeze({
@@ -594,19 +598,55 @@ function makeSubdomainFixtureHandler(options = {}) {
   const handle = createHandler((request) => {
     seen.push(request);
     const path = new URL(request.url).pathname;
-    const diskPath = join(ROOT, path.replace(/^\/+/, ""));
-    if (existsSync(diskPath) && path.endsWith(".html")) {
-      const html = rewriteApplicationUrls(readFileSync(diskPath, "utf8"));
+
+    // Faithfully simulate Cloudflare Workers Static Assets `html_handling: "auto-trailing-slash"`:
+    // requesting `.../index.html` returns 307 -> `<dir>/`, while `<dir>/` serves `<dir>/index.html`.
+    if (path.endsWith("/index.html")) {
+      const dirPath = path.slice(0, -"index.html".length) || "/";
       return Promise.resolve(
-        new Response(html, {
-          headers: {
-            "content-type": "text/html; charset=utf-8",
-            "set-cookie": "should-be-stripped=1",
-            etag: '"orig-html-etag"',
-          },
-        }),
+        new Response(null, { status: 307, headers: { location: dirPath } }),
       );
     }
+
+    if (path.endsWith("/")) {
+      const indexDiskPath = join(ROOT, path.replace(/^\/+/, ""), "index.html");
+      if (existsSync(indexDiskPath)) {
+        const html = rewriteApplicationUrls(readFileSync(indexDiskPath, "utf8"));
+        if (request.headers.get("if-none-match") === '"orig-html-etag"') {
+          return Promise.resolve(
+            new Response(null, { status: 304, headers: { etag: '"orig-html-etag"' } }),
+          );
+        }
+        const range = request.headers.get("range");
+        if (range) {
+          const partial = html.slice(0, 200);
+          return Promise.resolve(
+            new Response(partial, {
+              status: 206,
+              headers: {
+                "content-type": "text/html; charset=utf-8",
+                "content-range": `bytes 0-199/${Buffer.byteLength(html)}`,
+                "accept-ranges": "bytes",
+                etag: '"orig-html-etag"',
+              },
+            }),
+          );
+        }
+        return Promise.resolve(
+          new Response(html, {
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              "content-length": String(Buffer.byteLength(html)),
+              "set-cookie": "should-be-stripped=1",
+              etag: '"orig-html-etag"',
+              "last-modified": "Sat, 28 Nov 2026 20:00:00 GMT",
+              "accept-ranges": "bytes",
+            },
+          }),
+        );
+      }
+    }
+
     if (path.endsWith(".js") || path.endsWith(".mjs")) {
       return Promise.resolve(
         new Response(`// served ${path}\nexport default "${path}";\n`, {
@@ -679,15 +719,31 @@ test("every allowlisted subdomain serves its real showcase HTML at / and /index.
     for (const entryPath of ["/", "/index.html"]) {
       seen.length = 0;
       const response = await handle(new Request(`https://${host}${entryPath}`));
-      assert.equal(response.status, 200, `${host}${entryPath}`);
+      assert.equal(response.status, 200, `${host}${entryPath} must return 200 (never 307)`);
       assert.equal(seen.length, 1, `${host}${entryPath} fetches exactly one asset`);
       assert.equal(
         new URL(seen[0].url).pathname,
-        `${expected.mount}/index.html`,
-        `${host}${entryPath} must resolve to ${expected.mount}/index.html`,
+        `${expected.mount}/`,
+        `${host}${entryPath} must resolve to ${expected.mount}/ (auto-trailing-slash safe)`,
       );
       assertIsolated(response);
       assert.equal(response.headers.get("set-cookie"), null);
+      assert.equal(response.headers.get("etag"), null, `${host} strips stale ETag on rewritten HTML`);
+      assert.equal(
+        response.headers.get("last-modified"),
+        null,
+        `${host} strips stale Last-Modified on rewritten HTML`,
+      );
+      assert.equal(
+        response.headers.get("content-length"),
+        null,
+        `${host} strips stale Content-Length on rewritten HTML`,
+      );
+      assert.equal(
+        response.headers.get("accept-ranges"),
+        null,
+        `${host} strips Accept-Ranges on rewritten HTML`,
+      );
       assert.equal(
         response.headers.get("permissions-policy"),
         expected.permissionsPolicy,
@@ -769,6 +825,7 @@ test("rewriteSubdomainHtml preserves #fragment links, rewrites bare/./ app-local
     '    <a href="../">Showcases</a>',
     '    <a href="../../models/pp-ocrv5-mobile/?mode=inside#weights">OCR</a>',
     '    <a href="/storage/">Storage</a>',
+    '    <a href="../" data-src="../../lib/show-code.js">Show code link</a>',
     '    <a href="https://example.org/ext">External</a>',
     '    <img src="../thumbs/doc-scanner.webp" alt="thumb" />',
     '    <img src="../../media/sample.jpg" alt="sample" />',
@@ -801,6 +858,10 @@ test("rewriteSubdomainHtml preserves #fragment links, rewrites bare/./ app-local
     /<a href="https:\/\/webai\.show\/models\/pp-ocrv5-mobile\/\?mode=inside#weights">OCR<\/a>/,
   );
   assert.match(out, /<a href="https:\/\/webai\.show\/storage\/">Storage<\/a>/);
+  assert.match(
+    out,
+    /<a href="https:\/\/webai\.show\/showcases\/" data-src="\/lib\/show-code\.js">Show code link<\/a>/,
+  );
   assert.match(out, /<a href="https:\/\/example\.org\/ext">External<\/a>/);
   assert.match(out, /<img src="\/showcases\/thumbs\/doc-scanner\.webp" alt="thumb" \/>/);
   assert.match(out, /<img src="\/media\/sample\.jpg" alt="sample" \/>/);
@@ -850,6 +911,7 @@ test("createHandler uses Cloudflare HTMLRewriter when available in runtime", asy
       runEl("link", "link", { rel: "manifest", href: "/old.webmanifest" });
       runEl("script[src]", "script", { src: "./workbench.js" });
       runEl("img[src]", "img", { src: "../thumbs/rag-workbench.webp" });
+      runEl("[data-src]", "a", { "data-src": "../../lib/show-code.js" });
       return new Response("<!-- htmlrewriter-streamed -->", {
         status: response.status,
         headers: response.headers,
@@ -909,6 +971,89 @@ test("createHandler uses Cloudflare HTMLRewriter when available in runtime", asy
       (o) => o.selector === "img[src]" && o.name === "src" && o.value === "/showcases/thumbs/rag-workbench.webp",
     ),
   );
+  assert.ok(
+    appliedOps.some(
+      (o) => o.selector === "[data-src]" && o.name === "data-src" && o.value === "/lib/show-code.js",
+    ),
+    "[data-src] on <a> must stay same-origin root-relative",
+  );
+});
+
+test("rewriteSubdomainUrl only treats href attributes as navigation links", () => {
+  const rag = SUBDOMAIN_APPS["rag.webai.show"];
+  assert.equal(rewriteSubdomainUrl("a", "href", "../", rag), "https://webai.show/showcases/");
+  assert.equal(rewriteSubdomainUrl("a", "data-src", "../../lib/show-code.js", rag), "/lib/show-code.js");
+  assert.equal(
+    rewriteSubdomainUrl("link", "href", "../doc-scanner/", rag, "canonical"),
+    "https://webai.show/showcases/doc-scanner/",
+  );
+  assert.equal(
+    rewriteSubdomainUrl("link", "data-src", "../../lib/show-code.js", rag, "canonical"),
+    "/lib/show-code.js",
+  );
+});
+
+test("subdomain entry HTML strips Range and conditional request headers so rewritten HTML is never corrupted", async () => {
+  const { handle, seen } = makeSubdomainFixtureHandler();
+  const response = await handle(
+    new Request("https://rag.webai.show/", {
+      headers: {
+        range: "bytes=0-200",
+        "if-range": '"orig-html-etag"',
+        "if-none-match": '"orig-html-etag"',
+        "if-modified-since": "Sat, 28 Nov 2026 20:00:00 GMT",
+        "if-match": '"orig-html-etag"',
+        "if-unmodified-since": "Sat, 28 Nov 2026 20:00:00 GMT",
+      },
+    }),
+  );
+
+  assert.equal(response.status, 200, "Range/conditional headers must not trigger 206 or 304 on entry HTML");
+  assert.equal(seen.length, 1);
+  for (
+    const stripped of [
+      "range",
+      "if-range",
+      "if-none-match",
+      "if-modified-since",
+      "if-match",
+      "if-unmodified-since",
+    ]
+  ) {
+    assert.equal(
+      seen[0].headers.get(stripped),
+      null,
+      `entry HTML subrequest must strip ${stripped}`,
+    );
+  }
+  assert.equal(response.headers.get("etag"), null);
+  assert.equal(response.headers.get("last-modified"), null);
+  assert.equal(response.headers.get("content-length"), null);
+  assert.equal(response.headers.get("accept-ranges"), null);
+  assertIsolated(response);
+
+  const html = await response.text();
+  assert.ok(html.length > 500, "full HTML document returned (not truncated to 200 bytes)");
+  assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest" \/>/);
+  assert.ok(html.includes('href="https://webai.show/showcases/"'));
+
+  // Even if an upstream ASSETS stub explicitly returns 206, worker must NOT rewrite non-200 HTML.
+  const partialHandle = createHandler(() =>
+    Promise.resolve(
+      new Response('<html><head></head><body><a href="../">part</a></body></html>', {
+        status: 206,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-range": "bytes 0-59/1000",
+        },
+      }),
+    )
+  );
+  const partialRes = await partialHandle(new Request("https://rag.webai.show/"));
+  assert.equal(partialRes.status, 206);
+  const partialBody = await partialRes.text();
+  assert.doesNotMatch(partialBody, /manifest\.webmanifest/, "non-200 response must bypass HTML rewriting");
+  assertIsolated(partialRes);
 });
 
 test("every allowlisted subdomain synthesizes a valid /manifest.webmanifest with tailored file_handlers and security headers", async () => {

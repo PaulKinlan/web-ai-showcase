@@ -401,14 +401,17 @@ export function resolveSubdomainAssetPath(pathname, app) {
   if (!pathname || !pathname.startsWith("/")) return null;
   if (pathname.startsWith("//") || pathname.includes("\\")) return null;
 
+  // Fetch `${app.mount}/` (directory trailing slash, NOT `${app.mount}/index.html`):
+  // under wrangler.jsonc `html_handling: "auto-trailing-slash"`, requesting `.../index.html`
+  // from ASSETS produces a 307 redirect to `${app.mount}/` and bypasses HTML rewriting.
   if (pathname === "/" || pathname === "/index.html") {
-    return { pathname: `${app.mount}/index.html`, isEntryHtml: true, isSharedAsset: false };
+    return { pathname: `${app.mount}/`, isEntryHtml: true, isSharedAsset: false };
   }
 
   const trailingSlash = pathname.endsWith("/");
   const relative = pathname.replace(/^\/+|\/+$/g, "");
   if (!relative) {
-    return { pathname: `${app.mount}/index.html`, isEntryHtml: true, isSharedAsset: false };
+    return { pathname: `${app.mount}/`, isEntryHtml: true, isSharedAsset: false };
   }
 
   const segments = relative.split("/");
@@ -458,7 +461,7 @@ function isNavigationLinkRel(relAttr) {
     .some((token) => NAVIGATION_LINK_RELS.has(token));
 }
 
-export function rewriteSubdomainUrl(tagName, _attrName, rawValue, app, relAttr = "") {
+export function rewriteSubdomainUrl(tagName, attrName, rawValue, app, relAttr = "") {
   if (typeof rawValue !== "string") return rawValue;
   const trimmed = rawValue.trim();
   if (!trimmed || trimmed.startsWith("#")) return rawValue;
@@ -475,13 +478,16 @@ export function rewriteSubdomainUrl(tagName, _attrName, rawValue, app, relAttr =
   if (resolved.origin !== CANONICAL_ORIGIN) return rawValue;
 
   const tag = String(tagName || "").toLowerCase();
+  const attr = String(attrName || "").toLowerCase();
   const mountPrefix = `${app.mount}/`;
   const insideMount = resolved.pathname === app.mount || resolved.pathname.startsWith(mountPrefix);
 
-  // Navigation links (<a href> and document-relation <link rel="canonical|alternate|...">)
+  // Navigation links (<a href> and document-relation <link rel="canonical|alternate|..." href>)
   // pointing outside this app rewrite to absolute https://webai.show/... URLs so backlinks
   // cleanly return to the main catalogue instead of looping inside the standalone subdomain.
-  const isNavigation = tag === "a" || (tag === "link" && isNavigationLinkRel(relAttr));
+  // Require attr === "href" so subresource attributes such as [data-src] on <a> stay same-origin.
+  const isNavigation =
+    attr === "href" && (tag === "a" || (tag === "link" && isNavigationLinkRel(relAttr)));
   if (isNavigation) {
     if (insideMount) {
       if (trimmed.startsWith("/")) return rawValue;
@@ -800,6 +806,15 @@ function createSubdomainHtmlRewriter(app, RewriterCtor) {
     });
 }
 
+const ENTRY_HTML_STRIPPED_REQUEST_HEADERS = Object.freeze([
+  "range",
+  "if-range",
+  "if-none-match",
+  "if-modified-since",
+  "if-match",
+  "if-unmodified-since",
+]);
+
 function withSubdomainHeaders(response, app) {
   const res = isolated(response);
   const headers = new Headers(res.headers);
@@ -835,9 +850,16 @@ async function handleSubdomainRequest(request, url, app, fetchAsset, RewriterCto
   if (!resolved.isSharedAsset) {
     const assetUrl = new URL(resolved.pathname, url.origin);
     assetUrl.search = url.search;
+    const assetHeaders = new Headers(request.headers);
+    if (resolved.isEntryHtml) {
+      // Strip byte-range and conditional headers before fetching HTML we are going to rewrite so
+      // ASSETS never serves a truncated 206 Partial Content or stale 304 validator for the
+      // unrewritten bytes.
+      for (const name of ENTRY_HTML_STRIPPED_REQUEST_HEADERS) assetHeaders.delete(name);
+    }
     assetRequest = new Request(assetUrl.href, {
       method: request.method,
-      headers: request.headers,
+      headers: assetHeaders,
     });
   }
 
@@ -876,12 +898,14 @@ async function handleSubdomainRequest(request, url, app, fetchAsset, RewriterCto
     if (canonical) headers.set("Link", `<${canonical.href}>; rel="canonical"`);
   }
 
-  if (resolved.isEntryHtml && response.status >= 200 && response.status < 300) {
+  if (resolved.isEntryHtml && response.status === 200) {
     const contentType = headers.get("content-type") || "";
     const isHtml = !contentType || /text\/html/i.test(contentType);
     if (isHtml) {
       headers.delete("content-length");
       headers.delete("etag");
+      headers.delete("last-modified");
+      headers.delete("accept-ranges");
       if (request.method === "HEAD" || !response.body) {
         return new Response(null, {
           status: response.status,
