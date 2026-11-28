@@ -612,6 +612,12 @@ test("all 5 routes, worker, controller, and manifests satisfy static invariants 
     // Verify Show the code panels on every route
     const matches = [...html.matchAll(/data-src="([^"]+)"\s+data-lines="(\d+)-(\d+)"/g)];
     assert.ok(matches.length >= 1, `${rel} must include Show the code panels`);
+    // Every show-code panel needs its own distinct, explicit <summary> (show-code.js ignores data-label)
+    const panels = [...html.matchAll(/<details class="show-code"[^>]*>([\s\S]*?)<\/details>/g)];
+    assert.equal(panels.length, matches.length, `${rel} panel count mismatch`);
+    const summaries = panels.map((p) => (p[1].match(/<summary>([\s\S]*?)<\/summary>/) || [])[1]?.trim());
+    for (const s of summaries) assert.ok(s && /^Show the code — /.test(s), `${rel} show-code panel missing descriptive <summary>`);
+    assert.equal(new Set(summaries).size, summaries.length, `${rel} show-code summaries must be distinct`);
     for (const m of matches) {
       const targetFile = m[1];
       const start = Number(m[2]);
@@ -639,8 +645,17 @@ test("all 5 routes, worker, controller, and manifests satisfy static invariants 
   // Basics precision switch recovery + Wild camStarting guards
   const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
   assert.match(basicsHtml, /let loaderLoaded = false;/);
-  assert.match(basicsHtml, /dtypeSelect\.disabled = \(!modelReady && !loaderLoaded\) \|\| busy;/);
-  assert.match(basicsHtml, /modelReady = engine\.ready;/);
+  assert.match(basicsHtml, /dtypeSelect\.disabled = \(!modelReady && !loaderLoaded\) \|\| locked;/);
+  // Precision-switch race: sample clicks can't clear busy mid-switch; modelReady always reconciled
+  assert.match(basicsHtml, /let switchingDtype = false;/);
+  assert.match(basicsHtml, /async function selectPreset\(preset\) \{\s*if \(switchingDtype\) return;/);
+  assert.match(basicsHtml, /btn\.disabled = switchingDtype;/);
+  assert.match(basicsHtml, /finally \{\s*if \(myDtypeSeq === dtypeSeq\) \{\s*switchingDtype = false;\s*modelReady = loaderLoaded && engine\.ready;/);
+
+  const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /exportCsvBtn\.disabled = !hasResults \|\| !lastInventory\.classSummary\.length;/);
+  assert.match(practicalHtml, /photoId: item\.id,/);
+  assert.match(practicalHtml, /cropSnippets = cropSnippets\.filter\(\(c\) => !String\(c\.photoId\)\.startsWith\("upload-"\)\);/);
 
   const wildHtml = fs.readFileSync(path.join(MODEL_DIR, "wild/index.html"), "utf8");
   assert.match(wildHtml, /let camStarting = false;/);

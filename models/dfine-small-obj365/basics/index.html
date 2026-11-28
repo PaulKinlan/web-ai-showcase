@@ -445,9 +445,15 @@
 
       <section class="panel" aria-labelledby="code-h">
         <h2 id="code-h">Show the code</h2>
-        <details class="show-code" data-src="../dfine365-core.mjs" data-lines="162-171" data-label="dfine365-core.mjs — filterTaxonomy() (live 365-class search & COCO-80 split)"></details>
-        <details class="show-code" data-src="../dfine365-core.mjs" data-lines="588-612" data-label="dfine365-core.mjs — computeThresholdSweep() (0.15..0.75 precision vs count)"></details>
-        <details class="show-code" data-src="../dfine365-core.mjs" data-lines="614-642" data-label="dfine365-core.mjs — computeBoxGeometryHistogram() (area & aspect-ratio buckets)"></details>
+        <details class="show-code" data-src="../dfine365-core.mjs" data-lines="162-171">
+          <summary>Show the code — dfine365-core.mjs: filterTaxonomy() (live 365-class search &amp; COCO-80 split)</summary>
+        </details>
+        <details class="show-code" data-src="../dfine365-core.mjs" data-lines="588-612">
+          <summary>Show the code — dfine365-core.mjs: computeThresholdSweep() (0.15–0.75 precision vs count)</summary>
+        </details>
+        <details class="show-code" data-src="../dfine365-core.mjs" data-lines="614-642">
+          <summary>Show the code — dfine365-core.mjs: computeBoxGeometryHistogram() (area &amp; aspect-ratio buckets)</summary>
+        </details>
       </section>
     </main>
 
@@ -502,6 +508,8 @@
       let modelReady = false;
       let loaderLoaded = false;
       let busy = false;
+      let switchingDtype = false;
+      let dtypeSeq = 0;
       let imgSeq = 0;
       let runSeq = 0;
       let currentImg = null;
@@ -524,9 +532,13 @@
       }
 
       function syncControls() {
-        runBtn.disabled = !modelReady || busy || !currentImg;
-        dtypeSelect.disabled = (!modelReady && !loaderLoaded) || busy;
-        fileInput.disabled = busy;
+        const locked = busy || switchingDtype;
+        runBtn.disabled = !modelReady || locked || !currentImg;
+        dtypeSelect.disabled = (!modelReady && !loaderLoaded) || locked;
+        fileInput.disabled = locked;
+        for (const btn of sampleStrip.querySelectorAll(".b-sample-btn")) {
+          btn.disabled = switchingDtype;
+        }
       }
 
       function renderSampleStrip() {
@@ -718,32 +730,42 @@
       }
 
       async function switchDtype(newDtype) {
-        if (busy || (!modelReady && !loaderLoaded)) return;
+        if (busy || switchingDtype || (!modelReady && !loaderLoaded)) return;
         const opt = getDtypeOption(newDtype);
-        const mySeq = ++runSeq;
-        busy = true;
+        const myDtypeSeq = ++dtypeSeq;
+        runSeq += 1;
+        switchingDtype = true;
         modelReady = false;
         syncControls();
         setStatus(`Switching D-FINE Small Obj365 to ${opt.id} (${opt.sizeMB} MB)…`);
 
         try {
           await engine.load(null, { dtype: opt.id });
-          if (mySeq !== runSeq) return;
-          modelReady = engine.ready;
-          busy = false;
+          if (myDtypeSeq !== dtypeSeq) return;
+          switchingDtype = false;
+          modelReady = loaderLoaded && engine.ready;
           syncControls();
-          setStatus(`Loaded ${opt.id} (${opt.sizeMB} MB). Re-running detection…`, { ok: true });
-          if (currentImg) await runDetection();
+          if (modelReady) {
+            setStatus(`Loaded ${opt.id} (${opt.sizeMB} MB). Re-running detection…`, { ok: true });
+            if (currentImg) await runDetection();
+          }
         } catch (err) {
-          if (mySeq !== runSeq || err?.isDisposed) return;
-          modelReady = engine.ready;
-          busy = false;
+          if (myDtypeSeq !== dtypeSeq || err?.isDisposed) return;
+          switchingDtype = false;
+          modelReady = loaderLoaded && engine.ready;
           syncControls();
           setStatus(`Precision switch failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myDtypeSeq === dtypeSeq) {
+            switchingDtype = false;
+            modelReady = loaderLoaded && engine.ready;
+            syncControls();
+          }
         }
       }
 
       async function selectPreset(preset) {
+        if (switchingDtype) return;
         const myImgSeq = ++imgSeq;
         runSeq += 1;
         busy = false;
@@ -758,7 +780,7 @@
           currentImg = img;
           currentLabel = preset.label;
           renderAnalysis();
-          if (modelReady) await runDetection();
+          if (modelReady && !switchingDtype) await runDetection();
           else setStatus(`Loaded "${preset.label}". Prepare D-FINE Small Obj365 above to run the sweep.`);
         } catch (err) {
           if (myImgSeq !== imgSeq) return;
@@ -768,7 +790,7 @@
       }
 
       async function handleFile(file) {
-        if (!file || busy) return;
+        if (!file || busy || switchingDtype) return;
         const myImgSeq = ++imgSeq;
         runSeq += 1;
         lastRaw = null;
@@ -842,6 +864,8 @@
         },
         dispose: async () => {
           runSeq += 1;
+          dtypeSeq += 1;
+          switchingDtype = false;
           loaderLoaded = false;
           modelReady = false;
           busy = false;
@@ -849,6 +873,8 @@
         },
         onDispose: () => {
           runSeq += 1;
+          dtypeSeq += 1;
+          switchingDtype = false;
           loaderLoaded = false;
           modelReady = false;
           busy = false;
@@ -859,6 +885,8 @@
 
       window.addEventListener("pagehide", () => {
         runSeq += 1;
+        dtypeSeq += 1;
+        switchingDtype = false;
         revokeCurrentObjectUrl();
         revokePendingDownloads();
         engine.dispose("Page unloading");
