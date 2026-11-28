@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-28T22:36:02.020Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-28T23:06:19.002Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **346** · scanned: **346** · unique HF repos health-checked: **378**
-  (343 cited · 328 weight-serving · 43 config/tokenizer-only)
+- Built routes: **350** · scanned: **350** · unique HF repos health-checked: **385**
+  (347 cited · 332 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **11**
+- Checkpoint/pin findings: **12**
 
 ### Recorded vocabulary equivalences (34 routes)
 
@@ -30,12 +30,13 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 ## Findings by kind
 
 - gatedInformational: 7
+- taskDrift: 2
 - dtypeFileAbsent: 2
-- taskDrift: 1
 - unauthorized: 1
 
 ## Findings
 
+- `Wespeaker/wespeaker-voxceleb-resnet34-LM` — {"taskDrift":{"recorded":"audio-feature-extraction","upstream":"summarization","reading":"review — confirm the page's claim matches how it is used"}}
 - `facebook/dinov3-vits16-pretrain-lvd1689m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/embeddinggemma-300m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/functiongemma-270m-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
@@ -412,3 +413,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `dinov3-vits16` (transformers.js, q8): `Xenova/dinov2-small`, `onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX`
 - `timestral-5m` (raw-ort, fp32): `onnx-community/Timestral-5M-ONNX`
 - `edgetam-segmentation` (transformers.js, fp16): `onnx-community/EdgeTAM-ONNX`
+- `depth-anything-v3-small` (raw-ort, fp32): `onnx-community/depth-anything-v3-small`
+- `wespeaker-resnet34-lm` (unknown, q8): `onnx-community/wespeaker-voxceleb-resnet34-LM`
+- `yunet-face-detection` (raw-ort, fp32): `opencv/face_detection_yunet`
+- `yolo26n-detection` (transformers.js, q8): `onnx-community/yolo26n-ONNX`
