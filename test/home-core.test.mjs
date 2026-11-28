@@ -12,21 +12,28 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 import {
+  CAPABILITY_GROUPS,
+  capabilityGroupsFor,
   CURATED,
   curatedFor,
+  densityLabel,
   esc,
   filterBuiltModels,
   homepageSearchPayload,
   INSTANT_MAX_MB,
   INTENT_CHIPS,
   matchCachedSlugs,
+  MODALITY_BLURB,
+  MODALITY_LABEL,
   MODALITY_ORDER,
+  normalizeDensity,
   normalizeFilter,
   orderedSections,
   QUICK_FILTERS,
   quickFilterLabel,
   readQuery,
   sectionId,
+  VIEW_DENSITIES,
   writeQuery,
 } from "../home-core.mjs";
 
@@ -251,4 +258,81 @@ test("quick filters normalize, label, round-trip in query URLs, and filter built
     filterBuiltModels(sample, "cached", { cachedSlugs }).map((m) => m.slug),
     ["a", "b", "c"],
   );
+});
+
+test("modality labels and blurbs cover time-series, tabular, vision-text, protein, and every built modality cleanly", () => {
+  for (const key of ["time-series", "tabular", "vision-text", "protein", "video"]) {
+    assert.ok(MODALITY_LABEL[key], `missing MODALITY_LABEL for ${key}`);
+    assert.ok(MODALITY_BLURB[key], `missing MODALITY_BLURB for ${key}`);
+    assert.ok(MODALITY_ORDER.includes(key), `MODALITY_ORDER should include ${key}`);
+  }
+  assert.notEqual(MODALITY_LABEL["vision-text"], "Vision Text", "vision-text must have a crisp human label");
+
+  // Every built modality in models.json must map to an explicit MODALITY_LABEL and MODALITY_BLURB.
+  const secs = orderedSections(built);
+  for (const s of secs) {
+    assert.ok(MODALITY_LABEL[s.key], `built modality '${s.key}' missing explicit MODALITY_LABEL`);
+    assert.ok(s.blurb && s.blurb.length > 5, `built modality '${s.key}' missing blurb`);
+  }
+
+  // Synthetic check for tabular (currently pending) + time-series
+  const synthetic = orderedSections([
+    { slug: "ts-a", modality: "time-series" },
+    { slug: "tab-a", modality: "tabular" },
+    { slug: "vt-a", modality: "vision-text" },
+  ]);
+  assert.deepEqual(
+    synthetic.map((s) => ({ key: s.key, id: s.id, label: s.label })),
+    [
+      { key: "vision-text", id: "cat-vision-text", label: MODALITY_LABEL["vision-text"] },
+      { key: "time-series", id: "cat-time-series", label: MODALITY_LABEL["time-series"] },
+      { key: "tabular", id: "cat-tabular", label: MODALITY_LABEL["tabular"] },
+    ],
+  );
+});
+
+test("view density helpers normalize and label Cards | Compact modes safely", () => {
+  assert.deepEqual([...VIEW_DENSITIES], ["cards", "compact"]);
+  assert.equal(normalizeDensity("cards"), "cards");
+  assert.equal(normalizeDensity("COMPACT"), "compact");
+  assert.equal(normalizeDensity("  compact  "), "compact");
+  assert.equal(normalizeDensity("grid"), "cards");
+  assert.equal(normalizeDensity(""), "cards");
+  assert.equal(normalizeDensity(null), "cards");
+  assert.equal(densityLabel("cards"), "Cards");
+  assert.equal(densityLabel("compact"), "Compact");
+  assert.equal(densityLabel("bogus"), "Cards");
+});
+
+test("CAPABILITY_GROUPS defines 4 unified intent pillars backed by real built starter demos", () => {
+  assert.equal(CAPABILITY_GROUPS.length, 4);
+  const resolved = capabilityGroupsFor(built);
+  assert.equal(resolved.length, 4);
+  for (const group of resolved) {
+    assert.ok(group.id && group.title && group.blurb);
+    assert.ok(group.intents.length >= 3, `${group.id} should provide >= 3 intent actions`);
+    for (const intent of group.intents) {
+      assert.ok(intent.label.length > 2 && intent.q.trim().length > 2);
+    }
+    assert.ok(group.starter, `${group.id} starterSlug '${group.starterSlug}' must resolve to a built model`);
+    assert.equal(group.starter.status, "built");
+  }
+});
+
+test("homepage index.html and home.js uphold site-shell, token-only CSS, and zero-.innerHTML invariants", () => {
+  const html = readFileSync(join(root, "index.html"), "utf8");
+  const js = readFileSync(join(root, "home.js"), "utf8");
+  const style = html.match(/<style>([\s\S]*?)<\/style>/i)?.[1] || "";
+
+  assert.doesNotMatch(js, /\.innerHTML\b/, "home.js must contain zero .innerHTML");
+  assert.match(js, /mountSiteShell\(\{\s*active:\s*"home",\s*rootPrefix:\s*""\s*\}\)/);
+  assert.match(js, /from\s+["']\.\/lib\/safe-url\.js["']/);
+
+  assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b/, "index.html CSS must use design tokens only");
+  assert.doesNotMatch(style, /var\(--(?:ok|err)\b/, "index.html CSS must use --good/--bad, never --ok/--err");
+  assert.match(html, /class="site-shell-bar"[^>]*data-site-shell/);
+  assert.match(html, /<h1>Every model, running in your browser\.<\/h1>/);
+  assert.match(html, /content="Search 345\+/);
+  assert.match(html, /id="density-toggle"/);
+  assert.match(html, /data-density="compact"/);
 });

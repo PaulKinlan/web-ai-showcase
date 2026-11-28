@@ -1,30 +1,30 @@
-// home.js — homepage controller: grouped catalogue with stable, linkable section fragments + a
-// prominent built-only search that reuses the /explore/ search worker (BM25 in a Web Worker; no
-// model download for lexical results). Discovery chips + a tiny curated "start here" set round it out.
+// home.js — homepage controller: unified global site shell, 4-column capability strip,
+// grouped catalogue with stable linkable section fragments, scoped sticky filter/density toolbar,
+// and built-only lexical BM25 search (reusing /explore/'s search worker with zero model download).
 //
 // modern-web-guidance retained + applied (ids):
 // - accessibility: semantic landmarks (<header>/<nav>/<main>/<search>), sequential headings, real
 //   <label>+<input type=search>, native <a>/<button>, visible focus (styles.css), a SINGLE debounced
 //   polite live region for the result count, skip-friendly jump nav, lists for repeated content.
+// - css-layout / interactions-in-complex-layouts: logical properties, CSS Grid + Subgrid showcase
+//   strip, content-visibility:auto + contain-intrinsic-size + containment fallback for low INP,
+//   zero-rebuild Cards|Compact view density switch.
 // - search-hidden-content: the "In the pipeline" disclosure stays a native <details> (Find-in-Page +
-//   deep-linkable). We never display:none headings that deep links target — the catalogue is only
-//   hidden while a search is active (a mode switch), and restored (with fragments) when cleared.
-// - size-aware-styling: grids/controls use the design system's fluid layout (no fixed widths); the
-//   search box is fluid and the results reuse the responsive .model-grid.
+//   deep-linkable).
 //
-// ALL search scoring runs in search/worker.js (CLAUDE.md invariant 15). This file reads DOM, posts
-// requests, and paints. The worker/index are loaded LAZILY on first search intent so page load stays
-// light; lexical search is usable the instant the index is built — the 25 MB semantic model is never
-// downloaded from the homepage (that lives on /explore/).
+// ALL search scoring runs in search/worker.js (CLAUDE.md invariant 15). Safe DOM construction only.
 
+import { mountSiteShell } from "./lib/site-shell.js";
+import { safeSourceHref } from "./lib/safe-url.js";
 import { WorkerClient } from "./lib/worker-protocol.js";
 import { listValidationRecords, settleWithin } from "./lib/model-cache.js";
 import {
-  curatedFor,
+  capabilityGroupsFor,
   filterBuiltModels,
   homepageSearchPayload,
   INTENT_CHIPS,
   matchCachedSlugs,
+  normalizeDensity,
   normalizeFilter,
   orderedSections,
   quickFilterLabel,
@@ -34,44 +34,50 @@ import {
 
 const METHOD = { BUILD: "build", SEARCH: "search" };
 const CHANNEL = { SEARCH: "search", BUILD: "build" };
+const DENSITY_STORAGE_KEY = "webai-home-density";
 const $ = (id) => document.getElementById(id);
 
-// ── device capability line (probe a real adapter — navigator.gpu present ≠ usable) ─────────────────
-(async () => {
-  const dev = $("device");
-  let adapter = false;
-  if ("gpu" in navigator) {
-    try {
-      adapter = !!(await navigator.gpu.requestAdapter());
-    } catch { /* no adapter */ }
+function safeSameOriginHref(rawHref) {
+  if (typeof rawHref !== "string") return null;
+  const trimmed = rawHref.trim();
+  if (!trimmed || /^[a-z][a-z\d+.-]*:/i.test(trimmed) || /^[\\/]{2}/.test(trimmed) || trimmed.includes("\\")) {
+    return null;
   }
-  dev.textContent = adapter
-    ? "✓ WebGPU available — accelerated models will run on your GPU."
-    : "gpu" in navigator
-    ? "△ WebGPU API present but no usable adapter here — WASM models still run; WebGPU-only models say so."
-    : "△ No WebGPU here — WASM-backed models still run (slower); WebGPU-only models say so.";
-  if (adapter) dev.classList.add("ok");
-})();
+  const base = document.baseURI || location.href;
+  const verified = safeSourceHref(trimmed, base);
+  if (!verified) return null;
+  try {
+    if (new URL(verified).origin !== new URL(base).origin) return null;
+  } catch {
+    return null;
+  }
+  return trimmed;
+}
+
+function readStoredDensity() {
+  try {
+    return normalizeDensity(localStorage.getItem(DENSITY_STORAGE_KEY));
+  } catch {
+    return "cards";
+  }
+}
+
+function storeDensity(density) {
+  try {
+    localStorage.setItem(DENSITY_STORAGE_KEY, normalizeDensity(density));
+  } catch { /* storage restricted */ }
+}
 
 // ── fragment scrolling that CONVERGES despite content-visibility height estimation ─────────────────
-// Off-screen .model-cards are size-estimated (contain-intrinsic-size); a single scrollIntoView lands
-// short because intervening cards realise their true height mid-scroll. Re-assert over a few frames
-// until the heading settles at its scroll-margin offset (which clears the sticky search bar).
 function scrollToSection(id) {
   const el = document.getElementById(id);
   if (!el) return;
-  // Force the catalogue to fully render (content-visibility:visible) so ALL card offsets are exact —
-  // otherwise an instant fragment jump skips over off-screen cards whose estimated heights never
-  // resolve, and the heading lands short. `contain-intrinsic-size: auto` then REMEMBERS each realised
-  // size, so restoring content-visibility afterwards won't shift the layout. Perf cost is paid only on
-  // an actual fragment navigation (rare).
   const groups = $("catalogue-groups");
   groups?.classList.add("render-all");
   requestAnimationFrame(() => {
-    el.scrollIntoView({ block: "start" }); // scroll-margin-top clears the sticky bar; layout is exact now
+    el.scrollIntoView({ block: "start" });
     el.setAttribute("tabindex", "-1");
-    el.focus({ preventScroll: true }); // keyboard users land at the section
-    // Keep render-all briefly so any post-scroll de-realise happens only after sizes are remembered.
+    el.focus({ preventScroll: true });
     setTimeout(() => groups?.classList.remove("render-all"), 400);
   });
 }
@@ -100,7 +106,7 @@ function card(m) {
     s.textContent = text;
     return s;
   };
-  tags.append(tag(m.task));
+  if (m.task) tags.append(tag(m.task));
   tags.append(m.backend === "webgpu" ? tag("WebGPU", "tag-webgpu") : tag("WASM"));
   if (m.sizeMB) tags.append(tag(`~${m.sizeMB} MB`));
   tags.append(tag("runnable", "tag-run"));
@@ -108,7 +114,7 @@ function card(m) {
 
   if (m.unlocks && !String(m.unlocks).startsWith("TODO")) {
     const p = document.createElement("p");
-    p.className = "muted";
+    p.className = "muted model-unlocks";
     p.style.fontSize = ".82rem";
     const strong = document.createElement("strong");
     strong.textContent = "Unlocks: ";
@@ -118,23 +124,149 @@ function card(m) {
   return el;
 }
 
+function strongText(text) {
+  const s = document.createElement("strong");
+  s.textContent = text;
+  return s;
+}
+
+const els = {
+  eyebrow: $("hero-eyebrow"),
+  form: $("search-form"),
+  q: $("q"),
+  clear: $("q-clear"),
+  heroCmdBtn: $("hero-cmd-btn"),
+  catQ: $("catalogue-q"),
+  catClear: $("catalogue-q-clear"),
+  count: $("search-count"),
+  catCountPill: $("catalogue-count-pill"),
+  catalogue: $("catalogue"),
+  densityToggle: $("density-toggle"),
+  jump: $("jump"),
+  results: $("results"),
+  resultList: $("result-list"),
+  catalogueView: $("catalogue-view"),
+  catalogueGroups: $("catalogue-groups"),
+};
+
 let BUILT = [];
 let SECTIONS = [];
 let CACHED_SLUGS = new Set();
 let activeFilter = "all";
+let activeDensity = readStoredDensity();
 let lastSearchState = null;
 
+// ── View density toggle (Cards | Compact) ─────────────────────────────────────────────────────────
+function applyDensity(nextDensity, { persist = true } = {}) {
+  activeDensity = normalizeDensity(nextDensity);
+  if (els.catalogue) els.catalogue.dataset.density = activeDensity;
+  if (els.densityToggle) {
+    for (const btn of els.densityToggle.querySelectorAll("button[data-density]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.density === activeDensity));
+    }
+  }
+  if (persist) storeDensity(activeDensity);
+}
+
+// ── Unified 4-column Capability Band ──────────────────────────────────────────────────────────────
+function chipButton(chip, { withArrow = false } = {}) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "chip";
+  const textSpan = document.createElement("span");
+  textSpan.textContent = chip.label;
+  b.append(textSpan);
+  if (withArrow) {
+    const arrow = document.createElement("span");
+    arrow.className = "chip-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.textContent = "→";
+    b.append(arrow);
+  }
+  b.addEventListener("click", () => {
+    syncSearchInputs(chip.q);
+    els.q.focus();
+    runSearch(false);
+  });
+  return b;
+}
+
+function renderCapabilities(builtModels = []) {
+  const mount = $("chips");
+  if (!mount) return;
+  const groups = capabilityGroupsFor(builtModels);
+  const frag = document.createDocumentFragment();
+
+  for (const group of groups) {
+    const article = document.createElement("article");
+    article.className = "capability-card";
+
+    const h3 = document.createElement("h3");
+    h3.textContent = group.title;
+    article.append(h3);
+
+    const blurb = document.createElement("p");
+    blurb.className = "capability-blurb";
+    blurb.textContent = group.blurb;
+    article.append(blurb);
+
+    const ul = document.createElement("ul");
+    ul.className = "capability-intents";
+    ul.setAttribute("role", "list");
+    for (const intent of group.intents) {
+      const li = document.createElement("li");
+      li.append(chipButton(intent, { withArrow: true }));
+      ul.append(li);
+    }
+    article.append(ul);
+
+    const starterWrap = document.createElement("div");
+    starterWrap.className = "capability-starter";
+    const a = document.createElement("a");
+    a.className = "curated-item";
+    if (group.starter) {
+      a.href = `models/${encodeURIComponent(group.starter.slug)}/`;
+      const left = document.createElement("span");
+      left.append(document.createTextNode("Start: "), strongText(group.starter.name));
+      const arrow = document.createElement("span");
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "→";
+      a.append(left, arrow);
+    } else {
+      a.href = `#${group.sectionAnchor}`;
+      const left = document.createElement("span");
+      left.append(document.createTextNode("Browse "), strongText(group.title));
+      const arrow = document.createElement("span");
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "↓";
+      a.append(left, arrow);
+    }
+    starterWrap.append(a);
+    article.append(starterWrap);
+
+    frag.append(article);
+  }
+  mount.replaceChildren(frag);
+}
+
+// ── Jump pills & grouped sections ─────────────────────────────────────────────────────────────────
 function renderJumpAndGroups(modelsToShow) {
   SECTIONS = orderedSections(modelsToShow);
+  const searching = Boolean(els.results && !els.results.hidden);
 
-  // "Jump to" nav — generated from exactly the sections we will render.
-  const jump = $("jump");
-  jump.innerHTML = "";
+  if (els.catCountPill && BUILT.length > 0) {
+    els.catCountPill.textContent = activeFilter === "all"
+      ? `${BUILT.length} built`
+      : `${modelsToShow.length} of ${BUILT.length}`;
+  }
+
+  const jump = els.jump;
+  jump.replaceChildren();
   if (SECTIONS.length) {
-    const jh = document.createElement("h2");
+    const jh = document.createElement("h3");
     jh.className = "jump-title";
     jh.id = "jump-heading";
-    jh.textContent = "Jump to";
+    jh.textContent = "Jump to modality";
     jump.append(jh);
     const jul = document.createElement("ul");
     jul.className = "jump-list";
@@ -147,14 +279,13 @@ function renderJumpAndGroups(modelsToShow) {
       jul.append(li);
     }
     jump.append(jul);
-    jump.hidden = false;
+    jump.hidden = searching;
   } else {
     jump.hidden = true;
   }
 
-  // Grouped sections with stable ids + permalink headings.
-  const groups = $("catalogue-groups");
-  groups.innerHTML = "";
+  const groups = els.catalogueGroups;
+  groups.replaceChildren();
   if (!modelsToShow.length) {
     const empty = document.createElement("div");
     empty.className = "no-results";
@@ -187,6 +318,7 @@ function renderJumpAndGroups(modelsToShow) {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const s of SECTIONS) {
     const section = document.createElement("section");
     section.className = "cat-section";
@@ -220,8 +352,9 @@ function renderJumpAndGroups(modelsToShow) {
       grid.append(card(m));
     }
     section.append(grid);
-    groups.append(section);
+    frag.append(section);
   }
+  groups.append(frag);
 }
 
 function updateFilterButtons() {
@@ -269,7 +402,7 @@ function populatePipelineRows(container, allModels) {
     else if (t.ex.length < 3) t.ex.push(m.hfId);
     byTask.set(m.task, t);
   }
-  container.replaceChildren();
+  const frag = document.createDocumentFragment();
   for (const [task, t] of [...byTask.entries()].sort((a, b) => b[1].total - a[1].total)) {
     const row = document.createElement("div");
     row.className = "task-row";
@@ -282,86 +415,62 @@ function populatePipelineRows(container, allModels) {
     right.className = "ex";
     right.textContent = t.ex.join(", ") + (t.total > t.built + t.ex.length ? " …" : "");
     row.append(left, right);
-    container.append(row);
+    frag.append(row);
   }
+  container.replaceChildren(frag);
 }
 
-// ── render the grouped, linkable catalogue ────────────────────────────────────────────────────────
+// ── render the grouped, linkable catalogue + Band 4 coverage/pipeline ─────────────────────────────
 function renderCatalogue({ built, counts, taskCount, allModels }) {
   BUILT = built;
   const totalCount = counts?.total ?? built.length;
   const remainingCount = Math.max(0, totalCount - built.length);
   const tasksTotal = taskCount || new Set(built.map((m) => m.task).filter(Boolean)).size;
 
-  // Coverage header — honest denominator.
-  const pct = totalCount ? ((built.length / totalCount) * 100).toFixed(1) : "0.0";
-  const cov = $("coverage");
-  cov.textContent = "";
-  const line = document.createElement("p");
-  line.style.margin = "0 0 .3rem";
-  line.append(
-    strongText(String(built.length)),
-    document.createTextNode(" interactive demos built · "),
-  );
-  line.append(
-    strongText(String(totalCount)),
-    document.createTextNode(" browser-runnable model families catalogued across "),
-  );
-  line.append(strongText(String(tasksTotal)), document.createTextNode(" capability tasks."));
-  cov.append(line);
-  const bar = document.createElement("div");
-  bar.className = "bar";
-  const barSpan = document.createElement("span");
-  barSpan.style.width = `${Math.max(Number(pct), 1.5)}%`;
-  bar.append(barSpan);
-  cov.append(bar);
-  const note = document.createElement("p");
-  note.className = "muted";
-  note.style.cssText = "font-size:.8rem;margin:0";
-  note.textContent =
-    `Built ${built.length}/${totalCount} (${pct}%). New model pages ship regularly — the routine keeps closing the gap.`;
-  cov.append(note);
+  // Keep hero eyebrow & search placeholder dynamically fresh
+  if (els.eyebrow) {
+    els.eyebrow.textContent = `web ai showcase · ${built.length} built demos · zero servers`;
+  }
+  if (els.q) {
+    els.q.placeholder = `Search ${built.length} built demos…`;
+  }
 
-  // Reveal progressive-enhancement quick filters and render active subset.
+  // Hydrate Band 2 starter links with real built models
+  renderCapabilities(built);
+
+  // Reveal progressive-enhancement quick filters and render active subset
   const quickFilters = $("quick-filters");
   if (quickFilters) quickFilters.hidden = false;
   applyFilter(activeFilter, { updateHistory: false });
 
-  // Curated "start here".
-  const curated = curatedFor(built);
-  const startWrap = $("start-here");
-  if (curated.length) {
-    startWrap.innerHTML = "";
-    const h2 = document.createElement("h2");
-    h2.id = "start-here-heading";
-    h2.textContent = "Good places to start";
-    startWrap.append(h2);
-    const p = document.createElement("p");
-    p.className = "muted";
-    p.textContent = "A representative demo from each major capability — not a popularity ranking.";
-    startWrap.append(p);
-    const ul = document.createElement("ul");
-    ul.className = "curated-list";
-    for (const c of curated) {
-      const li = document.createElement("li");
-      const a = document.createElement("a");
-      a.className = "curated-item";
-      a.href = `models/${encodeURIComponent(c.slug)}/`;
-      const name = document.createElement("strong");
-      name.textContent = c.model.name;
-      const why = document.createElement("span");
-      why.className = "muted";
-      why.textContent = c.why;
-      a.append(name, why);
-      li.append(a);
-      ul.append(li);
-    }
-    startWrap.append(ul);
-    startWrap.hidden = false;
+  // Band 4: Honest coverage denominator meter
+  const pct = totalCount ? ((built.length / totalCount) * 100).toFixed(1) : "0.0";
+  const cov = $("coverage");
+  if (cov) {
+    const line = document.createElement("p");
+    line.style.margin = "0 0 .35rem";
+    line.append(
+      strongText(String(built.length)),
+      document.createTextNode(" interactive demos built · "),
+      strongText(String(totalCount)),
+      document.createTextNode(" browser-runnable model families catalogued across "),
+      strongText(String(tasksTotal)),
+      document.createTextNode(" capability tasks."),
+    );
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const barSpan = document.createElement("span");
+    barSpan.style.width = `${Math.max(Number(pct), 1.5)}%`;
+    bar.append(barSpan);
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.style.cssText = "font-size:.82rem;margin:0";
+    note.textContent =
+      `Built ${built.length}/${totalCount} (${pct}%). New model pages ship regularly — the routine keeps closing the gap.`;
+    cov.replaceChildren(line, bar, note);
   }
 
-  // Pending universe — a native <details> (searchable + deep-linkable).
-  // When booted from slim models-built.json, full models.json is fetched LAZILY only on open.
+  // Band 4: Pending universe — native <details> (lazy-loads full models.json on open)
   const det = document.createElement("details");
   det.className = "pipeline";
   const sum = document.createElement("summary");
@@ -406,8 +515,7 @@ function renderCatalogue({ built, counts, taskCount, allModels }) {
       }
     });
   }
-  $("pipeline-mount").innerHTML = "";
-  $("pipeline-mount").append(det);
+  $("pipeline-mount")?.replaceChildren(det);
 }
 
 async function loadCatalogueData() {
@@ -462,7 +570,6 @@ async function detectCachedModels(builtModels) {
               } catch { /* skip unreadable cache */ }
             }
           } catch {
-            // Fallback: try opening transformers-cache directly if caches.keys() is restricted.
             try {
               const cache = await caches.open("transformers-cache");
               const reqs = await cache.keys();
@@ -484,27 +591,19 @@ async function detectCachedModels(builtModels) {
   }
 }
 
-function strongText(text) {
-  const s = document.createElement("strong");
-  s.textContent = text;
-  return s;
-}
-
 // ── search: reuse the /explore/ worker for built-only lexical results ─────────────────────────────
-const els = {
-  form: $("search-form"),
-  q: $("q"),
-  clear: $("q-clear"),
-  count: $("search-count"),
-  results: $("results"),
-  resultList: $("result-list"),
-  catalogueView: $("catalogue-view"),
-};
-
 let client = null;
 let indexReady = false;
 let initPromise = null;
 let lastSearchAC = null;
+
+function syncSearchInputs(value, source = null) {
+  if (els.q && source !== els.q) els.q.value = value;
+  if (els.catQ && source !== els.catQ) els.catQ.value = value;
+  const hasVal = Boolean(value);
+  if (els.clear) els.clear.hidden = !hasVal;
+  if (els.catClear) els.catClear.hidden = !hasVal;
+}
 
 async function ensureSearch() {
   if (indexReady) return true;
@@ -547,22 +646,28 @@ function scheduleSearch() {
 function setMode(searching) {
   els.results.hidden = !searching;
   els.catalogueView.hidden = searching;
-  els.clear.hidden = !els.q.value;
+  els.catalogueGroups.hidden = searching;
+  els.jump.hidden = searching || SECTIONS.length === 0;
+  const hasVal = Boolean(els.q.value);
+  els.clear.hidden = !hasVal;
+  if (els.catClear) els.catClear.hidden = !hasVal;
 }
 
 async function runSearch(replaceHistory) {
   const q = els.q.value.trim();
   writeState(q, activeFilter, replaceHistory);
-  els.clear.hidden = !els.q.value;
 
   if (!q) {
     lastSearchState = null;
     setMode(false);
     els.count.textContent = "";
-    els.resultList.innerHTML = "";
+    els.resultList.replaceChildren();
+    const filtered = filterBuiltModels(BUILT, activeFilter, { cachedSlugs: CACHED_SLUGS });
+    updateFilterStatus(filtered.length);
     return;
   }
   setMode(true);
+  updateFilterStatus(0);
 
   let ok = true;
   try {
@@ -591,7 +696,6 @@ async function runSearch(replaceHistory) {
 }
 
 function renderResults(res, q) {
-  // Built-only is enforced in the payload; defend in depth here too.
   const rawHits = (res.hits || []).filter((h) => h.meta?.status === "built");
   const hits = activeFilter === "all"
     ? rawHits
@@ -604,7 +708,6 @@ function renderResults(res, q) {
       };
       return filterBuiltModels([model], activeFilter, { cachedSlugs: CACHED_SLUGS }).length === 1;
     });
-  // res.total is the TRUE built-only match count (exact); k=300 ≥ built count so hits === total.
   const total = activeFilter === "all" && typeof res.total === "number" ? res.total : hits.length;
   const shownNote = hits.length < total ? ` (showing first ${hits.length})` : "";
   const filterNote = activeFilter === "all"
@@ -612,7 +715,6 @@ function renderResults(res, q) {
     : ` · ${quickFilterLabel(activeFilter, { cachedCount: CACHED_SLUGS.size })}`;
   els.count.textContent = `${total} demo${total === 1 ? "" : "s"} for “${q}”${shownNote}${filterNote}`;
 
-  els.resultList.innerHTML = "";
   if (!hits.length) {
     const empty = document.createElement("div");
     empty.className = "no-results";
@@ -638,17 +740,16 @@ function renderResults(res, q) {
     a.textContent = "Search all models (including pending) in the explorer →";
     explore.append(a);
     empty.append(explore);
-    els.resultList.append(empty);
+    els.resultList.replaceChildren(empty);
     return;
   }
 
   const grid = document.createElement("div");
   grid.className = "model-grid";
   for (const h of hits) grid.append(resultCard(h));
-  els.resultList.append(grid);
+  els.resultList.replaceChildren(grid);
 }
 
-// A search hit carries `meta` (from the index) with demoRoute/blurb/task/backend/sizeMB/name.
 function resultCard(h) {
   const m = h.meta || {};
   const model = {
@@ -659,24 +760,11 @@ function resultCard(h) {
     backend: m.backend,
     sizeMB: h.sizeMB || m.sizeMB,
     unlocks: m.unlocks,
-    // demoRoute is like "models/<slug>/"; fall back to slug.
   };
   const el = card(model);
-  if (m.demoRoute) el.href = m.demoRoute;
+  const safeRoute = safeSameOriginHref(m.demoRoute);
+  if (safeRoute) el.href = safeRoute;
   return el;
-}
-
-function chipButton(chip) {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "chip";
-  b.textContent = chip.label;
-  b.addEventListener("click", () => {
-    els.q.value = chip.q;
-    els.q.focus();
-    runSearch(false);
-  });
-  return b;
 }
 
 // ── URL <-> state (?q=&filter=) ───────────────────────────────────────────────────────────────────
@@ -687,23 +775,15 @@ function writeState(q, filter, replace) {
   history[replace ? "replaceState" : "pushState"]({}, "", url);
 }
 
-// ── discovery chips ───────────────────────────────────────────────────────────────────────────────
-function renderChips() {
-  const mount = $("chips");
-  mount.innerHTML = "";
-  const ul = document.createElement("ul");
-  ul.className = "chip-row";
-  for (const chip of INTENT_CHIPS) {
-    const li = document.createElement("li");
-    li.append(chipButton(chip));
-    ul.append(li);
-  }
-  mount.append(ul);
+// ── events ────────────────────────────────────────────────────────────────────────────────────────
+function clearSearch(focusEl) {
+  syncSearchInputs("");
+  runSearch(false);
+  focusEl?.focus();
 }
 
-// ── events ────────────────────────────────────────────────────────────────────────────────────────
 els.q.addEventListener("input", () => {
-  els.clear.hidden = !els.q.value;
+  syncSearchInputs(els.q.value, els.q);
   scheduleSearch();
 });
 els.q.addEventListener("focus", () => {
@@ -714,30 +794,49 @@ els.form.addEventListener("submit", (e) => {
   clearTimeout(searchTimer);
   runSearch(false);
 });
-els.clear.addEventListener("click", () => {
-  els.q.value = "";
-  els.clear.hidden = true;
-  runSearch(false);
-  els.q.focus();
+els.clear.addEventListener("click", () => clearSearch(els.q));
+
+els.catQ?.addEventListener("input", () => {
+  syncSearchInputs(els.catQ.value, els.catQ);
+  scheduleSearch();
 });
+els.catQ?.addEventListener("focus", () => {
+  ensureSearch().catch(() => {});
+}, { once: true });
+els.catQ?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    runSearch(false);
+  }
+});
+els.catClear?.addEventListener("click", () => clearSearch(els.catQ));
+
 $("quick-filters")?.addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-filter]");
   if (!btn) return;
   applyFilter(btn.dataset.filter);
 });
+
+els.densityToggle?.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-density]");
+  if (!btn) return;
+  applyDensity(btn.dataset.density);
+});
+
 window.addEventListener("popstate", () => {
   const { q, filter } = readQuery(location.search);
   activeFilter = filter;
   applyFilter(filter, { updateHistory: false });
-  els.q.value = q;
+  syncSearchInputs(q);
   runSearch(true);
   if (!q && location.hash) scrollToSection(location.hash.slice(1));
 });
 
-// Intercept in-page section links (jump nav + permalink headings) so the scroll CONVERGES past
-// content-visibility estimation, while keeping the URL fragment copyable + back/forward navigable.
+// Intercept in-page modality links (jump nav + permalink headings) so scroll CONVERGES past
+// content-visibility height estimation while keeping copyable + back/forward URL fragments.
 document.addEventListener("click", (e) => {
-  const a = e.target.closest('a[href^="#cat-"], a[href^="#start-here"]');
+  const a = e.target.closest('a[href^="#cat-"]');
   if (!a) return;
   const id = a.getAttribute("href").slice(1);
   if (!document.getElementById(id)) return;
@@ -750,14 +849,18 @@ document.addEventListener("click", (e) => {
 
 // ── boot ──────────────────────────────────────────────────────────────────────────────────────────
 (async () => {
-  renderChips();
+  const siteShell = mountSiteShell({ active: "home", rootPrefix: "" });
+  els.heroCmdBtn?.addEventListener("click", () => siteShell.palette?.open());
+
+  applyDensity(activeDensity, { persist: false });
+  renderCapabilities([]);
+
   const initialState = readQuery(location.search);
   activeFilter = initialState.filter;
 
   try {
     const catalogue = await loadCatalogueData();
     renderCatalogue(catalogue);
-    // Inspect local caches in the background without blocking first render.
     detectCachedModels(BUILT).then((cached) => {
       CACHED_SLUGS = cached;
       updateFilterButtons();
@@ -766,19 +869,17 @@ document.addEventListener("click", (e) => {
       }
     });
   } catch (e) {
-    $("catalogue-groups").innerHTML = "";
     const p = document.createElement("p");
     p.className = "status err";
     p.textContent = `Couldn't load the catalogue: ${e.message}`;
-    $("catalogue-groups").append(p);
+    els.catalogueGroups.replaceChildren(p);
   }
 
   // Restore search from ?q= (bookmark/back-forward). A #fragment with no query = catalogue deep link.
   if (initialState.q) {
-    els.q.value = initialState.q;
+    syncSearchInputs(initialState.q);
     runSearch(true);
-  } else if (location.hash) {
-    // Sections exist now; scroll (converging past content-visibility estimation).
+  } else if (location.hash && location.hash.startsWith("#cat-")) {
     scrollToSection(location.hash.slice(1));
   }
 

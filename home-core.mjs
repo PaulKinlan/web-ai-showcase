@@ -2,38 +2,54 @@
 // deterministic node tests (test/home-core.test.mjs). No imports; no side effects. Everything here is
 // data-in/data-out so it can be unit-tested without a browser and reused verbatim by the page.
 //
-// Design notes (modern-web-guidance ids retained: accessibility, search-hidden-content, size-aware-styling):
+// Design notes (modern-web-guidance ids retained: accessibility, css-layout, scroll-entry-exit-effects,
+// interactions-in-complex-layouts, search-hidden-content, size-aware-styling):
 // - Section ids derive from the DURABLE modality key, never array position or display text (which drift).
 // - Homepage search is built-only + lexical (BM25 in the worker) so it works with no model download.
-// - Query state round-trips through `?q=` for bookmarkable/history-safe search.
+// - Query state round-trips through `?q=&filter=` for bookmarkable/history-safe search.
 
 // ── Section taxonomy — the REAL generated categories (models.json `modality`), not an invented one ────
 // Order is deterministic; only sections with ≥1 built demo render (computed in orderedSections()).
 export const MODALITY_ORDER = [
   "vision",
   "vision-language",
+  "vision-text",
   "audio",
   "audio-language",
   "text",
   "code",
+  "time-series",
+  "tabular",
+  "protein",
+  "video",
 ];
 
 export const MODALITY_LABEL = {
   "vision": "Vision & sight",
   "vision-language": "Vision + language (VLMs)",
+  "vision-text": "Vision ↔ text retrieval",
   "audio": "Audio & speech",
   "audio-language": "Audio + language",
   "text": "Text & language",
   "code": "Code",
+  "time-series": "Time-series forecasting",
+  "tabular": "Tabular data",
+  "protein": "Protein & biology",
+  "video": "Video",
 };
 
 export const MODALITY_BLURB = {
   "vision": "See, segment, restore and understand images.",
   "vision-language": "Models that look at an image and talk about it.",
+  "vision-text": "Cross-modal text-to-image search and zero-shot retrieval.",
   "audio": "Transcribe, classify, and synthesize sound and speech.",
   "audio-language": "Cross-modal audio ↔ text.",
   "text": "Generate, translate, classify, and embed language.",
   "code": "Code generation and understanding.",
+  "time-series": "Zero-shot forecasting and anomaly detection over numeric sequences.",
+  "tabular": "Classification and regression directly over structured tables.",
+  "protein": "Protein language models, embeddings, and mutation scoring.",
+  "video": "Temporal vision and multi-frame video understanding.",
 };
 
 /**
@@ -190,9 +206,9 @@ export function writeQuery({ q, filter } = {}) {
  * lexical BM25 needs no model download (the 25 MB intent model stays on /explore/ only), and
  * status:["built"] keeps homepage results to the interactive demos.
  */
-// k defaults to 300 — comfortably above the built-demo count, so a built-only homepage search returns
+// k defaults to 500 — comfortably above the built-demo count, so a built-only homepage search returns
 // EVERY match in one page (hits.length === total ⇒ the shown count is exact, no silent truncation).
-export function homepageSearchPayload(q, { k = 300, cursor } = {}) {
+export function homepageSearchPayload(q, { k = 500, cursor } = {}) {
   const payload = {
     q: (q || "").trim(),
     filters: { status: ["built"] },
@@ -202,6 +218,21 @@ export function homepageSearchPayload(q, { k = 300, cursor } = {}) {
   };
   if (cursor != null) payload.cursor = cursor;
   return payload;
+}
+
+// ── Catalogue view density ("cards" | "compact") ──────────────────────────────────────────────────────
+export const VIEW_DENSITIES = Object.freeze(["cards", "compact"]);
+const VIEW_DENSITY_SET = new Set(VIEW_DENSITIES);
+
+/** Normalize any candidate catalogue density mode to "cards" or "compact" (defaulting to "cards"). */
+export function normalizeDensity(value) {
+  const key = String(value || "").trim().toLowerCase();
+  return VIEW_DENSITY_SET.has(key) ? key : "cards";
+}
+
+/** Human label for a catalogue density toggle button. */
+export function densityLabel(density) {
+  return normalizeDensity(density) === "compact" ? "Compact" : "Cards";
 }
 
 // ── Discovery: "Try a task" intent chips (set the query; NOT a separate engine) ───────────────────────
@@ -219,6 +250,71 @@ export const INTENT_CHIPS = [
   { label: "Embed / semantic search", q: "sentence embeddings semantic similarity search" },
   { label: "Upscale an image", q: "super resolution upscale enhance image" },
 ];
+
+// ── Unified 4-column Capability Band (replaces separate #chips + #start-here duplication) ─────────────
+export const CAPABILITY_GROUPS = Object.freeze([
+  Object.freeze({
+    id: "vision-spatial",
+    title: "Vision & Spatial",
+    blurb: "Cutouts, depth maps, object boxes & restoration.",
+    sectionAnchor: "cat-vision",
+    starterSlug: "depth-anything",
+    starterWhy: "Depth from a single photo",
+    intents: Object.freeze([
+      Object.freeze({ label: "Remove a background", q: "remove background image cut out subject" }),
+      Object.freeze({ label: "Depth from a photo", q: "depth estimation distance 3d from single image" }),
+      Object.freeze({ label: "Detect objects", q: "object detection bounding boxes in image" }),
+    ]),
+  }),
+  Object.freeze({
+    id: "voice-audio",
+    title: "Voice & Audio",
+    blurb: "Speech recognition, neural TTS, VAD & music.",
+    sectionAnchor: "cat-audio",
+    starterSlug: "whisper-speech-to-text",
+    starterWhy: "Speech → text in-browser",
+    intents: Object.freeze([
+      Object.freeze({ label: "Transcribe speech", q: "transcribe speech audio to text" }),
+      Object.freeze({ label: "Text to speech", q: "text to speech synthesize voice" }),
+      Object.freeze({ label: "Classify sounds", q: "audio classification sound events speech" }),
+    ]),
+  }),
+  Object.freeze({
+    id: "language-chat",
+    title: "Language & Chat",
+    blurb: "On-device LLMs, translation, classification & safety.",
+    sectionAnchor: "cat-text",
+    starterSlug: "qwen-tiny-llm",
+    starterWhy: "Local chat LLM",
+    intents: Object.freeze([
+      Object.freeze({ label: "Chat with an LLM", q: "chat assistant text generation language model" }),
+      Object.freeze({ label: "Translate text", q: "translate translation between languages" }),
+      Object.freeze({ label: "Classify & moderate", q: "sentiment classification moderation safety text" }),
+    ]),
+  }),
+  Object.freeze({
+    id: "docs-search-code",
+    title: "Docs, Search & Code",
+    blurb: "OCR, table parsing, VLMs, embeddings & code.",
+    sectionAnchor: "cat-vision-language",
+    starterSlug: "minilm-embeddings",
+    starterWhy: "Semantic search embeddings",
+    intents: Object.freeze([
+      Object.freeze({ label: "Describe an image", q: "describe image caption visual question answering" }),
+      Object.freeze({ label: "Embed / semantic search", q: "sentence embeddings semantic similarity search" }),
+      Object.freeze({ label: "OCR & documents", q: "ocr document table text recognition" }),
+    ]),
+  }),
+]);
+
+/** Resolve CAPABILITY_GROUPS against real built models so starter links never drift. */
+export function capabilityGroupsFor(builtModels) {
+  const bySlug = new Map((builtModels || []).map((m) => [m.slug, m]));
+  return CAPABILITY_GROUPS.map((group) => ({
+    ...group,
+    starter: bySlug.get(group.starterSlug) || null,
+  }));
+}
 
 // ── Curated "good places to start" — an explicit tiny config with capability rationale ────────────────
 // Chosen for REPRESENTATIVE CAPABILITY breadth, not popularity, and never a fabricated quality score.
