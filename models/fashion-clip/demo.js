@@ -51,26 +51,63 @@ const $ = (id) => document.getElementById(id);
 const mode = document.body.dataset.demo;
 const config = CONFIG[mode] ?? CONFIG.type;
 const isMulti = mode === "domain";
-let fashionEngine;
-let generalEngine;
+let fashionEngine = null;
+let generalEngine = null;
+let running = false;
+let runSeq = 0;
 let currentImage = "/web-ai-showcase/media/assets/fashion-sneaker.jpg";
 
 $("labels").value = config.labels;
 $("demo-help").textContent = config.help;
 
-function setRunnable() {
-  $("run").disabled = !(fashionEngine && (!isMulti || generalEngine));
+function bothReady() {
+  return Boolean(fashionEngine && (!isMulti || generalEngine));
+}
+
+function setRunnable(reason = "") {
+  const ready = bothReady();
+  $("run").disabled = running || !ready;
+  if (running) return;
+  const statusEl = $("run-status");
+  if (!statusEl) return;
+  if (reason === "dispose") {
+    statusEl.classList.remove("err", "ok");
+    if (isMulti) {
+      statusEl.textContent = fashionEngine
+        ? "Stage 1 ready — prepare Stage 2 (general CLIP) to enable comparison."
+        : generalEngine
+        ? "Stage 2 ready — prepare Stage 1 (FashionCLIP) to enable comparison."
+        : "Prepare both models to enable ranking.";
+    } else {
+      statusEl.textContent = "Prepare the model to enable ranking.";
+    }
+    return;
+  }
+  if (statusEl.textContent === "Real local inference complete.") return;
+  statusEl.classList.remove("err", "ok");
+  if (isMulti) {
+    statusEl.textContent = ready
+      ? "Both models ready — click Rank labels to compare."
+      : fashionEngine
+      ? "Stage 1 ready — prepare Stage 2 (general CLIP) to enable comparison."
+      : generalEngine
+      ? "Stage 2 ready — prepare Stage 1 (FashionCLIP) to enable comparison."
+      : "Prepare both models to enable ranking.";
+  } else if (ready) {
+    statusEl.textContent = "Model ready — click Rank labels.";
+  }
 }
 mountLoader({
   mount: $("model-loader"),
   kind: "fashion",
   onReady: (engine) => {
     fashionEngine = engine;
-    setRunnable();
+    setRunnable("ready");
   },
   onDispose: () => {
+    runSeq += 1;
     fashionEngine = null;
-    setRunnable();
+    setRunnable("dispose");
   },
 });
 if (isMulti) {
@@ -80,11 +117,12 @@ if (isMulti) {
     kind: "general",
     onReady: (engine) => {
       generalEngine = engine;
-      setRunnable();
+      setRunnable("ready");
     },
     onDispose: () => {
+      runSeq += 1;
       generalEngine = null;
-      setRunnable();
+      setRunnable("dispose");
     },
   });
 }
@@ -159,6 +197,12 @@ function renderInternals(result) {
 }
 
 $("run").addEventListener("click", async () => {
+  const activeFashion = fashionEngine;
+  const activeGeneral = generalEngine;
+  if (running || !activeFashion || (isMulti && !activeGeneral)) {
+    setRunnable();
+    return;
+  }
   const labels = parseLabels($("labels").value);
   $("run-status").classList.remove("err", "ok");
   if (labels.length < 2) {
@@ -166,16 +210,24 @@ $("run").addEventListener("click", async () => {
     $("run-status").classList.add("err");
     return;
   }
+  const mySeq = ++runSeq;
+  running = true;
   $("run").disabled = true;
   $("run-status").textContent = isMulti
     ? "Running FashionCLIP, then general CLIP…"
     : "Ranking labels in the worker…";
   try {
-    const fashion = await fashionEngine.classify(currentImage, labels);
+    const fashion = await activeFashion.classify(currentImage, labels);
+    if (mySeq !== runSeq || fashionEngine !== activeFashion) return;
     renderRanking($("results"), fashion, "FashionCLIP ranking");
     renderInternals(fashion);
     if (isMulti) {
-      const general = await generalEngine.classify(currentImage, labels);
+      if (!generalEngine || generalEngine !== activeGeneral) {
+        $("run-status").textContent = "Stage 2 was released before comparison completed.";
+        return;
+      }
+      const general = await activeGeneral.classify(currentImage, labels);
+      if (mySeq !== runSeq || generalEngine !== activeGeneral) return;
       renderRanking($("general-results"), general, "General CLIP ranking");
       $("comparison-note").hidden = false;
       const fashionTop =
@@ -189,9 +241,12 @@ $("run").addEventListener("click", async () => {
     $("run-status").textContent = "Real local inference complete.";
     $("run-status").classList.add("ok");
   } catch (error) {
-    $("run-status").textContent = `Inference failed: ${error.message}`;
-    $("run-status").classList.add("err");
+    if (mySeq === runSeq) {
+      $("run-status").textContent = `Inference failed: ${error.message}`;
+      $("run-status").classList.add("err");
+    }
   } finally {
+    running = false;
     setRunnable();
   }
 });

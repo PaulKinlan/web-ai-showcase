@@ -129,7 +129,7 @@ export function renderRanking(container, result, heading = "Ranking") {
 export function mountLoader({ mount, kind, onReady, onDispose }) {
   let engine;
   const model = kind === "general" ? GENERAL_MODEL : FASHION_MODEL;
-  createModelLoader({
+  return createModelLoader({
     mount,
     model,
     load: async (onProgress) => {
@@ -137,7 +137,7 @@ export function mountLoader({ mount, kind, onReady, onDispose }) {
       await engine.load(onProgress);
       return engine;
     },
-    onReady: () => onReady(engine),
+    onReady: (instance) => onReady(instance ?? engine),
     dispose: (instance) => instance.dispose(),
     onDispose: () => {
       engine = null;

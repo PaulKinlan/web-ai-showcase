@@ -9,7 +9,7 @@ import { createModelLoader } from "../../lib/model-loader.js";
 
 // ── Lens & Model Registry ────────────────────────────────────────────────────
 
-const LENSES = {
+export const LENSES = {
   depth: {
     id: "depth",
     label: "Depth X-Ray",
@@ -47,6 +47,145 @@ const LENSES = {
     summary: "PubTables-1M + FinTabNet.c structure parser decomposing rows, columns, headers, and cells.",
   },
 };
+
+export function summarizeLensPack(statesByLens = {}, specs = LENSES) {
+  const ids = Object.keys(specs);
+  const total = ids.length;
+  let readyCount = 0;
+  let busyCount = 0;
+  let checkingCount = 0;
+  let unsupportedCount = 0;
+  let downloadMB = 0;
+  const needsDownload = [];
+  const needsInit = [];
+  const failedLenses = [];
+  const actionableIds = [];
+
+  for (const id of ids) {
+    const entry = statesByLens[id] || { state: "checking", error: "" };
+    const st = typeof entry === "string" ? entry : (entry.state || "checking");
+    const errText = typeof entry === "object" && entry ? String(entry.error || "") : "";
+    const spec = specs[id];
+    const size = Number.isFinite(spec?.sizeMB) ? spec.sizeMB : 0;
+
+    if (st === "ready") {
+      readyCount += 1;
+    } else if (st === "downloading" || st === "initialising") {
+      busyCount += 1;
+    } else if (st === "checking") {
+      checkingCount += 1;
+    } else if (st === "unsupported") {
+      unsupportedCount += 1;
+    } else if (st === "released") {
+      needsInit.push(id);
+      actionableIds.push(id);
+    } else if (st === "error") {
+      failedLenses.push({ id, label: spec?.label || id, error: errText });
+      actionableIds.push(id);
+    } else {
+      // download-required, partial, check-timeout, or unknown uncached state
+      needsDownload.push(id);
+      downloadMB += size;
+      actionableIds.push(id);
+    }
+  }
+
+  const roundedMB = Math.round(downloadMB);
+  const plural = (n) => (n === 1 ? "lens" : "lenses");
+  const allTotalLabel = `${total} ${plural(total)}`;
+
+  let phase = "checking";
+  let label = `Checking ${allTotalLabel}…`;
+  let disabled = true;
+
+  if (readyCount === total && total > 0) {
+    phase = "ready";
+    label = `✓ All ${allTotalLabel} ready`;
+    disabled = true;
+  } else if (busyCount > 0) {
+    phase = "busy";
+    label = `Loading lenses… (${readyCount} of ${total} ready)`;
+    disabled = true;
+  } else if (checkingCount > 0 && actionableIds.length === 0) {
+    phase = "checking";
+    label = `Checking ${allTotalLabel}…`;
+    disabled = true;
+  } else if (actionableIds.length > 0) {
+    const remaining = actionableIds.length;
+    disabled = false;
+    if (failedLenses.length > 0 && needsDownload.length === 0 && needsInit.length === 0) {
+      phase = "error";
+      label = `Retry ${failedLenses.length} failed ${plural(failedLenses.length)}`;
+    } else if (needsDownload.length === total) {
+      phase = "actionable";
+      label = `Download all ${allTotalLabel} (~${roundedMB} MB)`;
+    } else if (needsDownload.length > 0 && needsInit.length === 0 && failedLenses.length === 0) {
+      phase = "actionable";
+      label = `Download remaining ${remaining} ${plural(remaining)} (~${roundedMB} MB)`;
+    } else if (needsDownload.length === 0 && failedLenses.length === 0 && needsInit.length > 0) {
+      phase = "actionable";
+      label = remaining === total
+        ? `Load all ${allTotalLabel} into memory (0 B)`
+        : `Load remaining ${remaining} ${plural(remaining)} into memory (0 B)`;
+    } else {
+      phase = failedLenses.length > 0 ? "error" : "actionable";
+      label = roundedMB > 0
+        ? `Prepare remaining ${remaining} ${plural(remaining)} (~${roundedMB} MB)`
+        : `Prepare remaining ${remaining} ${plural(remaining)}`;
+    }
+  } else if (unsupportedCount > 0) {
+    phase = "unsupported";
+    label = `${readyCount} of ${total} ${plural(total)} ready (${unsupportedCount} unsupported)`;
+    disabled = true;
+  }
+
+  return {
+    total,
+    readyCount,
+    busyCount,
+    checkingCount,
+    unsupportedCount,
+    downloadMB: roundedMB,
+    actionableIds,
+    failedLenses,
+    phase,
+    label,
+    disabled,
+  };
+}
+
+export function orderLensesForBatch(actionableIds, activeLens) {
+  const unique = [...new Set(actionableIds)];
+  if (!activeLens || !unique.includes(activeLens)) return unique;
+  return [activeLens, ...unique.filter((id) => id !== activeLens)];
+}
+
+export async function runBoundedQueue(items, worker, concurrency = 2) {
+  const list = [...items];
+  const results = new Array(list.length);
+  const limit = Math.max(1, Math.min(Number(concurrency) || 1, list.length || 1));
+  let cursor = 0;
+
+  async function next() {
+    while (cursor < list.length) {
+      const idx = cursor++;
+      const item = list[idx];
+      try {
+        const value = await worker(item, idx);
+        results[idx] = { item, status: "fulfilled", value };
+      } catch (reason) {
+        results[idx] = { item, status: "rejected", reason };
+      }
+    }
+  }
+
+  const runners = [];
+  for (let i = 0; i < Math.min(limit, list.length); i++) {
+    runners.push(next());
+  }
+  await Promise.all(runners);
+  return results;
+}
 
 const STRUCT_COLORS = {
   "table": { stroke: "#334155", fill: "rgba(51, 65, 85, 0.08)", short: "Table" },
@@ -978,6 +1117,13 @@ function boxIntersectsLens(box, lx, ly, lr, shape) {
 export function initAILensApp() {
   const els = {
     lensTabs: [...document.querySelectorAll("[data-lens-tab]")],
+    lensBadges: {
+      depth: document.querySelector('[data-lens-badge="depth"]'),
+      objects: document.querySelector('[data-lens-badge="objects"]'),
+      table: document.querySelector('[data-lens-badge="table"]'),
+    },
+    downloadAllBtn: document.getElementById("downloadAllLensesBtn"),
+    lensPackStatus: document.getElementById("lensPackStatus"),
     loaderMounts: {
       depth: document.getElementById("loader-depth"),
       objects: document.getElementById("loader-objects"),
@@ -1050,6 +1196,18 @@ export function initAILensApp() {
       table: new LensWorkerClient("table"),
     },
     loaders: {},
+    loaderObservers: {},
+    lensStates: {
+      depth: { state: "checking", error: "" },
+      objects: { state: "checking", error: "" },
+      table: { state: "checking", error: "" },
+    },
+    stateWaiters: {
+      depth: new Set(),
+      objects: new Set(),
+      table: new Set(),
+    },
+    batchActive: false,
     results: new Map(), // key = `${sceneKey}::${lensId}`
     depthCanvases: new Map(), // key = `${sceneKey}::${colormap}` -> HTMLCanvasElement
     runningLens: null,
@@ -1134,7 +1292,202 @@ export function initAILensApp() {
     }
   }
 
-  // ── Shared createModelLoader Mounting ──────────────────────────────────────
+  // ── Shared createModelLoader Mounting & Multi-Lens Quick-Start ────────────
+
+  function readLoaderState(lensId) {
+    const loader = state.loaders[lensId];
+    if (typeof loader?.getSnapshot === "function") {
+      const snap = loader.getSnapshot();
+      if (snap?.state) return snap.state;
+    }
+    const mount = els.loaderMounts[lensId];
+    return mount?.querySelector(".model-loader")?.dataset.state || state.lensStates[lensId]?.state || "checking";
+  }
+
+  function updateLensState(lensId, nextState, errorText) {
+    const prev = state.lensStates[lensId] || { state: "checking", error: "" };
+    let nextError = prev.error;
+    if (typeof errorText === "string") {
+      nextError = errorText;
+    } else if (nextState === "error") {
+      const mountErr = els.loaderMounts[lensId]?.querySelector(".status.err")?.textContent?.trim();
+      if (mountErr) nextError = mountErr;
+    } else if (
+      nextState === "ready" ||
+      nextState === "downloading" ||
+      nextState === "initialising" ||
+      nextState === "download-required" ||
+      nextState === "released"
+    ) {
+      nextError = "";
+    }
+    state.lensStates[lensId] = { state: nextState, error: nextError };
+    for (const waiter of [...state.stateWaiters[lensId]]) {
+      waiter(nextState);
+    }
+    syncLensPackUI();
+  }
+
+  function waitForLensState(lensId, predicate, timeoutMs = 300_000) {
+    const current = readLoaderState(lensId);
+    if (predicate(current)) return Promise.resolve(current);
+    return new Promise((resolve, reject) => {
+      let timer = null;
+      const onChange = (nextState) => {
+        if (!predicate(nextState)) return;
+        cleanup();
+        resolve(nextState);
+      };
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        state.stateWaiters[lensId].delete(onChange);
+      };
+      state.stateWaiters[lensId].add(onChange);
+      timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`${LENSES[lensId].label} did not finish within ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
+    });
+  }
+
+  function syncLensPackUI() {
+    const summary = summarizeLensPack(state.lensStates, LENSES);
+
+    // Update compact per-tab readiness badges using textContent only.
+    for (const id of Object.keys(LENSES)) {
+      const badge = els.lensBadges[id];
+      if (!badge) continue;
+      const st = state.lensStates[id]?.state || "checking";
+      if (st === "ready") {
+        badge.textContent = "Ready";
+        badge.dataset.state = "ready";
+        badge.hidden = false;
+      } else if (st === "downloading" || st === "initialising") {
+        badge.textContent = st === "downloading" ? "Downloading…" : "Loading…";
+        badge.dataset.state = "busy";
+        badge.hidden = false;
+      } else if (st === "error") {
+        badge.textContent = "Error";
+        badge.dataset.state = "error";
+        badge.hidden = false;
+      } else if (st === "released") {
+        badge.textContent = "Cached";
+        badge.dataset.state = "cached";
+        badge.hidden = false;
+      } else {
+        badge.textContent = "";
+        badge.dataset.state = "";
+        badge.hidden = true;
+      }
+    }
+
+    if (els.downloadAllBtn) {
+      els.downloadAllBtn.textContent = summary.label;
+      els.downloadAllBtn.disabled = state.batchActive || summary.disabled;
+      els.downloadAllBtn.dataset.packPhase = state.batchActive ? "busy" : summary.phase;
+    }
+
+    if (els.lensPackStatus) {
+      els.lensPackStatus.classList.remove("err", "ok");
+      if (summary.failedLenses.length > 0) {
+        const details = summary.failedLenses
+          .map((f) => `${f.label}${f.error ? ` (${f.error})` : ""}`)
+          .join("; ");
+        els.lensPackStatus.textContent = `Lens load failed: ${details}. Click Retry or open that lens tab for details.`;
+        els.lensPackStatus.classList.add("err");
+        els.lensPackStatus.hidden = false;
+      } else if (state.batchActive || summary.phase === "busy") {
+        const parts = Object.keys(LENSES).map((id) => {
+          const st = state.lensStates[id]?.state || "checking";
+          const short = LENSES[id].shortLabel;
+          if (st === "ready") return `${short}: ready`;
+          if (st === "downloading") return `${short}: downloading`;
+          if (st === "initialising") return `${short}: initialising`;
+          if (st === "error") return `${short}: failed`;
+          return `${short}: queued`;
+        });
+        els.lensPackStatus.textContent = `Preparing vision lenses (${summary.readyCount} of ${summary.total} ready) — ${parts.join(" · ")}`;
+        els.lensPackStatus.hidden = false;
+      } else if (summary.phase === "ready") {
+        els.lensPackStatus.textContent = "All 3 vision lenses are ready — switch tabs above to inspect instantaneously.";
+        els.lensPackStatus.classList.add("ok");
+        els.lensPackStatus.hidden = false;
+      } else {
+        els.lensPackStatus.textContent = "";
+        els.lensPackStatus.hidden = true;
+      }
+    }
+  }
+
+  function findPrimaryLoaderButton(mount, loaderState) {
+    const buttons = [...(mount?.querySelectorAll(".loader-actions button") || [])];
+    if (!buttons.length) return null;
+    if (loaderState === "check-timeout") {
+      return buttons.find((b) => /^Continue/i.test(b.textContent || "")) || buttons[0];
+    }
+    return buttons[0];
+  }
+
+  async function triggerSingleLensLoader(lensId) {
+    ensureLoaderMounted(lensId);
+    const mount = els.loaderMounts[lensId];
+    const loader = state.loaders[lensId];
+    const initial = readLoaderState(lensId);
+    if (initial === "ready" || initial === "unsupported") return initial;
+
+    if (initial === "checking") {
+      await waitForLensState(lensId, (st) => st !== "checking", 8000);
+    }
+    const afterCheck = readLoaderState(lensId);
+    if (afterCheck === "ready" || afterCheck === "unsupported") return afterCheck;
+
+    if (afterCheck === "downloading" || afterCheck === "initialising") {
+      return waitForLensState(lensId, (st) => st !== "downloading" && st !== "initialising", 300_000);
+    }
+
+    const settledPromise = waitForLensState(
+      lensId,
+      (st) => st === "ready" || st === "error" || st === "unsupported",
+      300_000,
+    );
+    if (typeof loader?.triggerPrimaryAction === "function") {
+      loader.triggerPrimaryAction();
+    } else {
+      const btn = findPrimaryLoaderButton(mount, afterCheck);
+      if (!btn) {
+        throw new Error(`No download/load action available for ${LENSES[lensId].label}`);
+      }
+      btn.click();
+    }
+    return settledPromise;
+  }
+
+  async function downloadAllRemainingLenses() {
+    if (state.batchActive) return;
+    for (const id of Object.keys(LENSES)) ensureLoaderMounted(id);
+    const summary = summarizeLensPack(state.lensStates, LENSES);
+    if (summary.actionableIds.length === 0) return;
+
+    const ordered = orderLensesForBatch(summary.actionableIds, state.activeLens);
+    state.batchActive = true;
+    syncLensPackUI();
+
+    try {
+      const outcomes = await runBoundedQueue(
+        ordered,
+        async (lensId) => triggerSingleLensLoader(lensId),
+        2,
+      );
+      for (const outcome of outcomes) {
+        if (outcome.status === "rejected") {
+          updateLensState(outcome.item, "error", String(outcome.reason?.message || outcome.reason));
+        }
+      }
+    } finally {
+      state.batchActive = false;
+      syncLensPackUI();
+    }
+  }
 
   function ensureLoaderMounted(lensId) {
     if (state.loaders[lensId]) return;
@@ -1142,8 +1495,9 @@ export function initAILensApp() {
     const client = state.clients[lensId];
     const mount = els.loaderMounts[lensId];
 
-    state.loaders[lensId] = createModelLoader({
+    const loader = createModelLoader({
       mount,
+      group: false,
       model: {
         modelId: spec.modelId,
         runtime: "transformers.js",
@@ -1156,14 +1510,17 @@ export function initAILensApp() {
         return client;
       },
       onReady: async () => {
+        updateLensState(lensId, "ready", "");
         if (state.activeLens === lensId) {
           els.rerunBtn.disabled = false;
           await maybeRunActiveLens();
         }
       },
       onError: (err) => {
+        const message = String(err?.message || err || "Initialisation failed");
+        updateLensState(lensId, "error", message);
         if (state.activeLens === lensId) {
-          setStatus(`Failed to initialise ${spec.modelName}: ${err?.message || err}`, "err");
+          setStatus(`Failed to initialise ${spec.modelName}: ${message}`, "err");
         }
       },
       dispose: async () => {
@@ -1174,6 +1531,7 @@ export function initAILensApp() {
         for (const key of [...state.results.keys()]) {
           if (key.endsWith(`::${lensId}`)) state.results.delete(key);
         }
+        updateLensState(lensId, "released", "");
         if (state.activeLens === lensId) {
           els.rerunBtn.disabled = true;
           clearOverlay();
@@ -1182,6 +1540,25 @@ export function initAILensApp() {
         }
       },
     });
+    state.loaders[lensId] = loader;
+
+    if (typeof loader?.subscribe === "function") {
+      loader.subscribe((snap) => {
+        if (snap?.state) updateLensState(lensId, snap.state, snap.error || undefined);
+      });
+    }
+    if (typeof MutationObserver !== "undefined" && mount) {
+      const obs = new MutationObserver(() => {
+        const domState = mount.querySelector(".model-loader")?.dataset.state;
+        if (domState && domState !== state.lensStates[lensId]?.state) {
+          updateLensState(lensId, domState);
+        }
+      });
+      obs.observe(mount, { subtree: true, attributes: true, attributeFilter: ["data-state"], childList: true });
+      state.loaderObservers[lensId] = obs;
+    }
+    const initialDomState = mount?.querySelector(".model-loader")?.dataset.state;
+    if (initialDomState) updateLensState(lensId, initialDomState);
   }
 
   // ── Real Local Inference Runner ────────────────────────────────────────────
@@ -1726,6 +2103,7 @@ export function initAILensApp() {
   for (const tab of els.lensTabs) {
     tab.addEventListener("click", () => void selectLens(tab.dataset.lensTab));
   }
+  els.downloadAllBtn?.addEventListener("click", () => void downloadAllRemainingLenses());
 
   for (const btn of els.sceneBtns) {
     btn.addEventListener("click", async () => {
@@ -1888,5 +2266,8 @@ export function initAILensApp() {
   renderProceduralScene(state.activeScene);
   syncLensControlsUI();
   ensureLoaderMounted("depth");
+  ensureLoaderMounted("objects");
+  ensureLoaderMounted("table");
+  syncLensPackUI();
   updateLensVisuals();
 }
