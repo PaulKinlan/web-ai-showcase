@@ -346,6 +346,7 @@
 
       let modelReady = false;
       let busy = false;
+      let queuedBacktest = false;
       let runSeq = 0;
       let activeBatchJobId = 0;
 
@@ -361,50 +362,63 @@
       }
 
       function syncControls() {
-        $("runBtn").disabled = !modelReady || busy || fullSeries.length < 24;
+        $("runBtn").disabled = !modelReady || busy || fullSeries.length < 8;
         $("rollingBtn").disabled = !modelReady || busy || fullSeries.length < 72;
         $("exportCsvBtn").disabled = !lastReport;
         $("exportJsonBtn").disabled = !lastReport;
       }
 
+      function resetActiveWork() {
+        runSeq++;
+        if (activeBatchJobId) {
+          engine.cancelBatch(activeBatchJobId);
+          activeBatchJobId = 0;
+        }
+        busy = false;
+        queuedBacktest = false;
+        lastReport = null;
+        $("rollingWrap").hidden = true;
+      }
+
       function loadPreset(id) {
+        resetActiveWork();
         const p = getPresetById(id);
         fullSeries = [...p.context, ...p.truth];
         seriesLabel = p.title;
         seriesUnit = p.unit;
-        lastReport = null;
-        $("rollingWrap").hidden = true;
-        renderChart(null, []);
+        renderChart(getSplit(), null, []);
         syncControls();
       }
 
       function getSplit() {
         const requested = Number($("holdoutSlider").value) || 32;
-        const maxHoldout = Math.min(32, Math.max(8, Math.floor(fullSeries.length * 0.4)));
+        const maxHoldout = Math.min(32, Math.max(4, Math.floor(fullSeries.length * 0.4)));
         const holdout = Math.min(requested, maxHoldout);
-        const splitIdx = fullSeries.length - holdout;
+        const splitIdx = Math.max(4, fullSeries.length - holdout);
         return {
-          holdout,
+          holdout: fullSeries.length - splitIdx,
           splitIdx,
           context: fullSeries.slice(0, splitIdx),
           actual: fullSeries.slice(splitIdx),
+          seriesLabel,
+          seriesUnit,
         };
       }
 
-      function renderChart(quantiles, anomalies) {
-        const { holdout, context, actual } = getSplit();
+      function renderChart(splitSnap, quantiles, anomalies) {
+        const s = splitSnap || getSplit();
         drawFanChart($("fanCanvas"), {
-          context,
+          context: s.context,
           quantiles,
-          actual,
-          horizon: holdout,
-          historyTail: Math.min(112, context.length),
+          actual: s.actual,
+          horizon: s.holdout,
+          historyTail: Math.min(112, s.context.length),
           show50: true,
           show80: true,
           show95: true,
           showTruth: true,
           anomalies,
-          unit: seriesUnit,
+          unit: s.seriesUnit,
         });
       }
 
@@ -449,12 +463,17 @@
       }
 
       async function runBacktest() {
-        if (!modelReady || busy) return;
-        const { holdout, context, actual } = getSplit();
+        if (!modelReady || fullSeries.length < 8) return;
+        if (busy) {
+          queuedBacktest = true;
+          return;
+        }
+        const splitSnap = getSplit();
+        const { holdout, context, actual } = splitSnap;
         const seq = ++runSeq;
         busy = true;
         syncControls();
-        setStatus(`Backtesting “${seriesLabel}” (${context.length} context → ${holdout}-step holdout)…`);
+        setStatus(`Backtesting “${splitSnap.seriesLabel}” (${context.length} context → ${holdout}-step holdout)…`);
 
         try {
           const res = await engine.forecast(context, { horizon: holdout, symmetric: true, clipNonnegative: true });
@@ -464,20 +483,21 @@
           const bt = evaluateBacktest(actual, res.quantiles, lastFinite);
           const anom = detectQuantileAnomalies(actual, res.quantiles);
 
-          $("mMae").textContent = bt ? `${bt.mae.toFixed(2)} ${seriesUnit}`.trim() : "—";
-          $("mNaive").textContent = bt?.naiveMae != null ? `${bt.naiveMae.toFixed(2)} ${seriesUnit}`.trim() : "—";
+          $("mMae").textContent = bt ? `${bt.mae.toFixed(2)} ${splitSnap.seriesUnit}`.trim() : "—";
+          $("mNaive").textContent = bt?.naiveMae != null ? `${bt.naiveMae.toFixed(2)} ${splitSnap.seriesUnit}`.trim() : "—";
           $("mSkill").textContent = bt?.skillMultiplier ? `${bt.skillMultiplier.toFixed(1)}× better` : "—";
           $("mRmseCrps").textContent = bt ? `${bt.rmse.toFixed(2)} / ${bt.crps.toFixed(2)}` : "—";
           $("mCov").textContent = bt ? `${(bt.coverage80 * 100).toFixed(0)}% / ${(bt.coverage95 * 100).toFixed(0)}%` : "—";
           $("mBreaches").textContent = `${anom.breaches80} / ${anom.breaches95}`;
 
-          renderChart(res.quantiles, anom.anomalies);
+          renderChart(splitSnap, res.quantiles, anom.anomalies);
           renderAnomalies(anom);
 
           lastReport = {
-            seriesLabel,
-            unit: seriesUnit,
-            actual,
+            seriesLabel: splitSnap.seriesLabel,
+            unit: splitSnap.seriesUnit,
+            split: splitSnap,
+            actual: splitSnap.actual,
             quantiles: res.quantiles,
             summary: res.summary,
             backtest: bt,
@@ -501,15 +521,21 @@
           if (seq === runSeq) {
             busy = false;
             syncControls();
+            if (queuedBacktest && modelReady) {
+              queuedBacktest = false;
+              void runBacktest();
+            }
           }
         }
       }
 
       async function runRollingBatch() {
         if (!modelReady || busy || fullSeries.length < 72) return;
+        const seriesSnap = fullSeries.slice();
+        const labelSnap = seriesLabel;
         const holdout = Number($("holdoutSlider").value) || 32;
         const step = Math.max(12, Math.floor(holdout * 0.5));
-        const n = fullSeries.length;
+        const n = seriesSnap.length;
         const windows = [
           { splitIndex: Math.max(32, n - holdout - step * 2), horizon: holdout },
           { splitIndex: Math.max(32, n - holdout - step), horizon: holdout },
@@ -518,21 +544,22 @@
 
         const seq = ++runSeq;
         busy = true;
+        queuedBacktest = false;
         syncControls();
         const body = $("rollingBody");
         clearEl(body);
         $("rollingWrap").hidden = false;
-        setStatus(`Running 3-window rolling backtest batch on “${seriesLabel}”…`);
+        setStatus(`Running 3-window rolling backtest batch on “${labelSnap}”…`);
 
         const { jobId, promise } = engine.rollingBacktest(
-          fullSeries,
+          seriesSnap,
           windows,
           { symmetric: true, clipNonnegative: true },
           (ev) => {
             if (seq !== runSeq || !modelReady) return;
             const item = ev.item;
-            const ctx = fullSeries.slice(0, item.splitIndex);
-            const act = fullSeries.slice(item.splitIndex, item.splitIndex + item.horizon);
+            const ctx = seriesSnap.slice(0, item.splitIndex);
+            const act = seriesSnap.slice(item.splitIndex, item.splitIndex + item.horizon);
             const lastFinite = [...ctx].reverse().find(Number.isFinite);
             const bt = evaluateBacktest(act, item.quantiles, lastFinite);
             body.appendChild(
@@ -565,6 +592,10 @@
             busy = false;
             activeBatchJobId = 0;
             syncControls();
+            if (queuedBacktest && modelReady) {
+              queuedBacktest = false;
+              void runBacktest();
+            }
           }
         }
       }
@@ -576,8 +607,8 @@
 
       $("holdoutSlider").addEventListener("input", () => {
         $("holdoutOut").textContent = `${$("holdoutSlider").value} steps`;
-        if (modelReady && !busy) void runBacktest();
-        else renderChart(null, []);
+        if (modelReady) void runBacktest();
+        else renderChart(getSplit(), null, []);
       });
 
       $("fileInput").addEventListener("change", async (e) => {
@@ -586,15 +617,14 @@
         try {
           const text = await file.text();
           const parsed = parseSeriesInput(text);
+          resetActiveWork();
           fullSeries = parsed.values;
           seriesLabel = `${file.name} (${parsed.label})`;
           seriesUnit = "";
-          lastReport = null;
-          $("rollingWrap").hidden = true;
           setStatus(`Loaded ${parsed.values.length} points from “${file.name}” (${parsed.missingCount} missing).`);
           syncControls();
           if (modelReady) void runBacktest();
-          else renderChart(null, []);
+          else renderChart(getSplit(), null, []);
         } catch (err) {
           setStatus(`CSV/JSON parse error: ${err?.message || err}`, "err");
         } finally {
@@ -605,15 +635,14 @@
       $("parseBtn").addEventListener("click", () => {
         try {
           const parsed = parseSeriesInput($("pasteBox").value);
+          resetActiveWork();
           fullSeries = parsed.values;
           seriesLabel = parsed.label;
           seriesUnit = "";
-          lastReport = null;
-          $("rollingWrap").hidden = true;
           setStatus(`Parsed ${parsed.values.length} points (${parsed.missingCount} missing).`);
           syncControls();
           if (modelReady) void runBacktest();
-          else renderChart(null, []);
+          else renderChart(getSplit(), null, []);
         } catch (err) {
           setStatus(`Parse error: ${err?.message || err}`, "err");
         }
@@ -640,7 +669,7 @@
       });
 
       window.addEventListener("resize", () => {
-        renderChart(lastReport?.quantiles || null, lastReport?.anomalyInfo?.anomalies || []);
+        renderChart(lastReport?.split || getSplit(), lastReport?.quantiles || null, lastReport?.anomalyInfo?.anomalies || []);
       });
 
       loadPreset("web-traffic");

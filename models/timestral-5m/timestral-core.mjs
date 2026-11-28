@@ -58,7 +58,8 @@ export function padContext(context) {
   const startSrc = context.length - n;
   const startDst = CONTEXT - n;
   for (let i = 0; i < n; i++) {
-    const v = Number(context[startSrc + i]);
+    const raw = context[startSrc + i];
+    const v = raw == null || raw === "" ? Number.NaN : Number(raw);
     out[startDst + i] = Number.isFinite(v) ? v : Number.NaN;
   }
   return out;
@@ -777,7 +778,10 @@ export function getPresetById(id) {
  * Always preserves at least 1 finite observation so Welford stats remain well-defined.
  */
 export function applyMissingDropout(series, mode = "none", seed = 1337) {
-  const out = Array.from(series || [], (v) => (Number.isFinite(Number(v)) ? Number(v) : Number.NaN));
+  const out = Array.from(series || [], (raw) => {
+    const v = raw == null || raw === "" ? Number.NaN : Number(raw);
+    return Number.isFinite(v) ? v : Number.NaN;
+  });
   if (!out.length || mode === "none") return out;
   const rng = mulberry32(seed);
   const n = out.length;
@@ -979,7 +983,8 @@ export function formatForecastJson({
 } = {}) {
   return JSON.stringify(
     {
-      model: UPSTREAM_REPO,
+      upstreamModel: UPSTREAM_REPO,
+      model: "onnx-community/Timestral-5M-ONNX",
       onnxRepo: MODEL_REPO,
       license: `${LICENSE_NAME} (${LICENSE_REVENUE_CAP}; ${LICENSE_ATTRIBUTION})`,
       runtime: "onnxruntime-web@1.21.0",

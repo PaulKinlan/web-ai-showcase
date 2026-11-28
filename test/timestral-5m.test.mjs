@@ -48,16 +48,25 @@ test("prepareRows reproduces exact Timestral causal float64 Welford + asinh norm
   assert.equal(QUANTILE_KNOTS[10], 0.5);
   assert.equal(QUANTILE_KNOTS[20], 0.99);
 
-  // Right-alignment & NaN preservation in padContext
-  const short = [10, 20, Number.NaN, 40];
+  // Right-alignment & NaN preservation in padContext (including null and "" never coercing to 0!)
+  const short = [10, null, "", 20, Number.NaN, 40];
   const padded = padContext(short);
   assert.equal(padded.length, CONTEXT);
   assert.ok(Number.isNaN(padded[0]));
+  assert.ok(Number.isNaN(padded[CONTEXT - 7]));
+  assert.equal(padded[CONTEXT - 6], 10);
   assert.ok(Number.isNaN(padded[CONTEXT - 5]));
-  assert.equal(padded[CONTEXT - 4], 10);
+  assert.ok(Number.isNaN(padded[CONTEXT - 4]));
   assert.equal(padded[CONTEXT - 3], 20);
   assert.ok(Number.isNaN(padded[CONTEXT - 2]));
   assert.equal(padded[CONTEXT - 1], 40);
+
+  // applyMissingDropout also preserves null/"" as NaN instead of coercing to 0
+  const dropNone = applyMissingDropout([10, null, "", 40], "none");
+  assert.equal(dropNone[0], 10);
+  assert.ok(Number.isNaN(dropNone[1]));
+  assert.ok(Number.isNaN(dropNone[2]));
+  assert.equal(dropNone[3], 40);
 
   const prep = prepareRows(short);
   assert.equal(prep.scaled.length, 2 * CONTEXT);
@@ -267,7 +276,8 @@ test("SIGNAL_PRESETS, applyMissingDropout, parseSeriesInput, and formula-safe RF
   assert.match(lines[1], /"'=HYPERLINK\(""evil""\)"/);
 
   const jsonOut = JSON.parse(formatForecastJson({ seriesLabel: "Grid", unit: "MW", summary, latencyMs: 23 }));
-  assert.equal(jsonOut.model, UPSTREAM_REPO);
+  assert.equal(jsonOut.upstreamModel, UPSTREAM_REPO);
+  assert.equal(jsonOut.model, "onnx-community/Timestral-5M-ONNX");
   assert.equal(jsonOut.onnxRepo, MODEL_REPO);
   assert.match(jsonOut.license, /Mistral Modified MIT/);
   assert.match(jsonOut.license, /\$20 million\/month/);
@@ -393,7 +403,7 @@ test("ZeroShotRiskStageClient enforces coalesced load(), FIFO serialization, err
   const l1 = client.load();
   const l2 = client.load();
   assert.equal(workers.length, 1);
-  assert.match(workers[0].url, /\/models\/zero-shot-text\/worker\.js$/);
+  assert.match(String(workers[0].url), /\/models\/zero-shot-text\/worker\.js$/);
   assert.equal(workers[0].posted.filter((m) => m.type === "load").length, 1);
 
   workers[0].emit("message", { data: { type: "error", message: "Network failed" } });
@@ -456,6 +466,15 @@ test("All 5 Timestral-5M routes pass pin hygiene, literal modelId, license discl
 
     if (/\.(html|js|mjs)$/.test(f)) {
       assert.doesNotMatch(content, /\.innerHTML\b/, `Disallowed .innerHTML usage in ${f}`);
+      // Exact NON_LITERAL_STAGE_PATTERNS from scripts/check-portfolio-acceptance.mjs
+      for (const re of [
+        /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/,
+        /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/,
+        /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/,
+        /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/i,
+      ]) {
+        assert.doesNotMatch(content, re, `Non-literal stage pattern (${re}) in ${f}`);
+      }
     }
   }
 

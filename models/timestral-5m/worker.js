@@ -2,7 +2,7 @@
 // preprocessing, ONNX Runtime Web CPU WASM inference, and symmetric sign-flip postprocessing
 // strictly off the main thread.
 //
-// Upstream model: mistralai/Timestral-5M (Mistral Modified MIT License: $20M/mo revenue cap;
+// Upstream repo:  mistralai/Timestral-5M (Mistral Modified MIT License: $20M/mo revenue cap;
 //                 attribution notice: 2026 - Mistral AI; upstream code Apache-2.0)
 // ONNX weights:   onnx-community/Timestral-5M-ONNX · onnx/model.onnx (21.21 MB fp32)
 // Runtime:        onnxruntime-web@1.21.0 CPU WASM ONLY (~23 ms/forecast; ORT 1.21 WebGPU
@@ -264,10 +264,10 @@ async function runForecast(context, {
   clipNonnegative = true,
   includeBranches = false,
 } = {}) {
-  const myLoadEpoch = loadEpoch;
   const myDisposeEpoch = disposeEpoch;
   await ensureLoaded();
-  assertEpoch(myLoadEpoch, myDisposeEpoch);
+  if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
+  const myLoadEpoch = loadEpoch;
   if (!session) throw makeCancelledError();
 
   const t0 = performance.now();
@@ -342,10 +342,10 @@ async function handleForecast(id, context, opts = {}) {
 }
 
 async function handleRollingBacktest(id, series, windows = [], opts = {}) {
-  const myLoadEpoch = loadEpoch;
   const myDisposeEpoch = disposeEpoch;
   await ensureLoaded();
-  assertEpoch(myLoadEpoch, myDisposeEpoch);
+  if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
+  const myLoadEpoch = loadEpoch;
 
   const results = [];
   const t0 = performance.now();
@@ -441,16 +441,20 @@ self.addEventListener("message", async (e) => {
       return;
     }
     if (type === "load") {
-      await ensureLoaded();
-      post({
-        type: "ready",
-        device: "wasm",
-        dtype: "fp32",
-        inputNames: session ? [...session.inputNames] : ["scaled", "missing", "time_mask", "variate_mask", "positions"],
-        outputNames: session ? [...session.outputNames] : ["preds"],
-        contextLength: CONTEXT,
-        horizonLength: HORIZON,
-        quantileCount: NQ,
+      await enqueueOp(async () => {
+        const myDisposeEpoch = disposeEpoch;
+        await ensureLoaded();
+        if (myDisposeEpoch !== disposeEpoch) throw makeCancelledError();
+        post({
+          type: "ready",
+          device: "wasm",
+          dtype: "fp32",
+          inputNames: session ? [...session.inputNames] : ["scaled", "missing", "time_mask", "variate_mask", "positions"],
+          outputNames: session ? [...session.outputNames] : ["preds"],
+          contextLength: CONTEXT,
+          horizonLength: HORIZON,
+          quantileCount: NQ,
+        });
       });
     } else if (type === "forecast") {
       await enqueueOp(() => handleForecast(id, e.data.context, e.data.opts));

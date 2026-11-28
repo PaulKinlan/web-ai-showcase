@@ -15,8 +15,8 @@ import {
   QUANTILE_KNOTS,
 } from "./timestral-core.mjs";
 
-const TIMESTRAL_WORKER_URL = "/web-ai-showcase/models/timestral-5m/worker.js";
-const ZERO_SHOT_WORKER_URL = "/web-ai-showcase/models/zero-shot-text/worker.js";
+const TIMESTRAL_WORKER_URL = new URL("./worker.js", import.meta.url);
+const ZERO_SHOT_WORKER_URL = new URL("../zero-shot-text/worker.js", import.meta.url);
 
 function makeDisposedError(reason) {
   const err = new Error(reason);
@@ -646,15 +646,23 @@ export function drawFanChart(canvas, {
   ctx.stroke();
   ctx.restore();
 
-  // Top zone labels (kept short so they never collide on 360px screens)
+  // Top zone labels (adaptive + measured collision check so 360px screens never overlap/clip)
   ctx.font = `11px ${t.fontMono}`;
   ctx.textBaseline = "top";
+  const leftLbl = narrow ? `Ctx (${tailLen})` : `Observed context (${tailLen} steps)`;
+  const rightLbl = narrow
+    ? (unit ? `+${H} (${unit})` : `+${H} fcst`)
+    : (unit ? `+${H} forecast (${unit})` : `+${H} forecast`);
+  const leftW = ctx.measureText(leftLbl).width;
+  const rightW = ctx.measureText(rightLbl).width;
   ctx.fillStyle = t.muted;
   ctx.textAlign = "left";
-  ctx.fillText(narrow ? `Context (${tailLen})` : `Observed context (${tailLen} steps)`, padL + 4, 5);
-  ctx.textAlign = "right";
-  ctx.fillStyle = t.accent;
-  ctx.fillText(unit ? `+${H} forecast (${unit})` : `+${H} forecast`, padL + plotW, 5);
+  ctx.fillText(leftLbl, padL + 4, 5);
+  if (padL + 4 + leftW + 8 < padL + plotW - rightW) {
+    ctx.textAlign = "right";
+    ctx.fillStyle = t.accent;
+    ctx.fillText(rightLbl, padL + plotW, 5);
+  }
 
   // Draw nested quantile bands: 95% -> 80% -> 50%
   const drawBand = (loIdx, hiIdx, alpha) => {
@@ -920,7 +928,11 @@ export function drawPatchStatsChart(canvas, patchStats = []) {
   ctx.fillStyle = t.muted;
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.fillText("16 causal patches (32 steps each · height = Welford σ)", padL, 4);
+  ctx.fillText(
+    narrow ? "16 patches · Welford σ" : "16 causal patches (32 steps each · height = Welford σ)",
+    padL,
+    4,
+  );
 
   for (let i = 0; i < count; i++) {
     const p = patchStats[i] || { observedCount: 0, missingCount: 32, scale: 0, keyValid: false };
@@ -1096,7 +1108,12 @@ export function drawRiskBarsChart(canvas, scored = []) {
     ctx.fillStyle = t.muted;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("Run Stage 2 (DeBERTa-v3 Zero-Shot NLI) to classify forecast risk postures", w * 0.5, h * 0.5);
+    if (narrow) {
+      ctx.fillText("Run Stage 2 (DeBERTa-v3 NLI)", w * 0.5, h * 0.5 - 9);
+      ctx.fillText("to classify risk postures", w * 0.5, h * 0.5 + 9);
+    } else {
+      ctx.fillText("Run Stage 2 (DeBERTa-v3 Zero-Shot NLI) to classify forecast risk postures", w * 0.5, h * 0.5);
+    }
     return;
   }
 
