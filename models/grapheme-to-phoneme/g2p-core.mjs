@@ -855,7 +855,10 @@ export function parseBatchEntries(
       // Support tab-delimited "word\tlang[\tnote]" or "lang\tword"
       if (line.includes("\t")) {
         const parts = line.split("\t").map((p) => p.trim());
-        const firstIsLang = Boolean(LANG_BY_CODE.has(parts[0].toLowerCase()) || LANG_ALIASES[parts[0].toLowerCase()]);
+        const firstLower = parts[0].toLowerCase();
+        const firstIsLang = Boolean(
+          LANG_BY_CODE.has(firstLower) || Object.prototype.hasOwnProperty.call(LANG_ALIASES, firstLower),
+        );
         if (firstIsLang && parts[1]) {
           parsed.push({ word: parts[1], code: resolveLangCode(parts[0], safeDefault), note: parts[2] || "" });
         } else if (parts[0]) {

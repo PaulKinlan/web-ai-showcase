@@ -401,8 +401,8 @@
               <h3 id="s2-card-h">Stage 2 · KittenTTS Nano 0.8 (24 kHz Speech)</h3>
               <span class="mm-pill is-good" id="s2-pill">Not run</span>
             </div>
-            <canvas class="mm-wave" id="wave-canvas" width="560" height="86" aria-label="Synthesized 24 kHz speech waveform"></canvas>
-            <audio class="mm-audio" id="audio-player" controls preload="none"></audio>
+            <canvas class="mm-wave" id="wave-canvas" width="560" height="86" role="img" aria-label="Synthesized 24 kHz speech waveform"></canvas>
+            <audio class="mm-audio" id="audio-player" controls preload="none" aria-label="Synthesized 24 kHz speech audio player"></audio>
             <p class="mm-ipa-label">KittenTTS internal eSpeak-NG en-us IPA</p>
             <div class="mm-ipa-box g2p-ipa" id="s2-espeak-ipa">Waiting for Stage 2…</div>
             <p class="muted" style="font-size:0.8rem;margin:0">
@@ -485,9 +485,11 @@
       let ttsReady = false;
       let g2pBusy = false;
       let ttsBusy = false;
+      let pipelineBusy = false;
       let benchBusy = false;
       let g2pSeq = 0;
       let ttsSeq = 0;
+      let pipelineSeq = 0;
       let benchSeq = 0;
       let hasAutoRun = false;
 
@@ -511,7 +513,7 @@
       }
 
       function anyBusy() {
-        return g2pBusy || ttsBusy || benchBusy;
+        return g2pBusy || ttsBusy || pipelineBusy || benchBusy;
       }
 
       function revokeAudioUrl() {
@@ -528,8 +530,8 @@
         const hasText = Boolean($("phrase-text").value.trim());
 
         $("btn-run-both").disabled = !(g2pReady && ttsReady) || busyNow || !hasText;
-        $("btn-stage1").disabled = !g2pReady || g2pBusy || benchBusy || !hasText;
-        $("btn-stage2").disabled = !ttsReady || ttsBusy || benchBusy || !hasText;
+        $("btn-stage1").disabled = !g2pReady || g2pBusy || pipelineBusy || benchBusy || !hasText;
+        $("btn-stage2").disabled = !ttsReady || ttsBusy || pipelineBusy || benchBusy || !hasText;
         $("btn-audit-all").disabled = !(g2pReady && ttsReady) || busyNow;
 
         $("phrase-text").disabled = busyNow;
@@ -834,6 +836,8 @@
           setStageError("run", "Enter a phrase before running the 2-stage pipeline.");
           return;
         }
+        const myPipeSeq = ++pipelineSeq;
+        pipelineBusy = true;
         const lang = $("g2p-lang").value || "eng-us";
         const voice = $("tts-voice").value || "Bella";
         const speed = Number($("tts-speed").value) || 1.0;
@@ -841,12 +845,15 @@
         const presetLabel = MULTI_MODEL_PRESETS.find((p) => p.id === activePresetId)?.name || "Custom phrase";
 
         setStageError("run", "");
+        syncButtons();
         setStatus("Stage 1/2 (CharsiuG2P byT5): Predicting neural IPA phonemes on-device…");
 
         try {
           const s1 = await executeStage1(snapText, lang, compareAccents);
-          if (!s1) {
-            setStatus("Stage 1 (CharsiuG2P) was released before finishing — reload above to run again.");
+          if (myPipeSeq !== pipelineSeq || !s1) {
+            if (myPipeSeq === pipelineSeq) {
+              setStatus("Stage 1 (CharsiuG2P) was released before finishing — reload above to run again.");
+            }
             return;
           }
           if (!ttsReady) {
@@ -858,10 +865,12 @@
 
           setStatus("Stage 2/2 (KittenTTS Nano 0.8): Synthesizing 24 kHz neural speech…");
           const s2 = await executeStage2(snapText, voice, speed);
-          if (!s2) {
-            setStatus(
-              `Stage 1 phonemized ${s1.primaryRes.words.length} word(s) in ${s1.ms} ms; Stage 2 (KittenTTS) was released mid-run.`,
-            );
+          if (myPipeSeq !== pipelineSeq || !s2) {
+            if (myPipeSeq === pipelineSeq) {
+              setStatus(
+                `Stage 1 phonemized ${s1.primaryRes.words.length} word(s) in ${s1.ms} ms; Stage 2 (KittenTTS) was released mid-run.`,
+              );
+            }
             return;
           }
 
@@ -871,13 +880,20 @@
             `2-stage pipeline complete in ${s1.ms + s2.ms} ms: CharsiuG2P vs eSpeak-NG ${cmp.similarityPct.toFixed(1)}% agreement · ${s2.durSec.toFixed(2)}s speech ready to play.`,
           );
         } catch (err) {
-          setStageError("run", `2-stage pipeline error: ${err?.message || err}`);
-          setStatus("Pipeline stopped with an error — see details above.");
+          if (myPipeSeq === pipelineSeq) {
+            setStageError("run", `2-stage pipeline error: ${err?.message || err}`);
+            setStatus("Pipeline stopped with an error — see details above.");
+          }
+        } finally {
+          if (myPipeSeq === pipelineSeq) {
+            pipelineBusy = false;
+            syncButtons();
+          }
         }
       }
 
       async function runStage1Only() {
-        if (!g2pReady || g2pBusy || benchBusy) return;
+        if (!g2pReady || g2pBusy || pipelineBusy || benchBusy) return;
         const snapText = $("phrase-text").value.trim();
         if (!snapText) return;
         setStageError("run", "");
@@ -895,7 +911,7 @@
       }
 
       async function runStage2Only() {
-        if (!ttsReady || ttsBusy || benchBusy) return;
+        if (!ttsReady || ttsBusy || pipelineBusy || benchBusy) return;
         const snapText = $("phrase-text").value.trim();
         if (!snapText) return;
         setStageError("run", "");
@@ -1074,6 +1090,10 @@
         dispose: async (_inst, reason) => {
           g2pSeq += 1;
           g2pBusy = false;
+          if (pipelineBusy) {
+            pipelineSeq += 1;
+            pipelineBusy = false;
+          }
           if (benchBusy) {
             benchSeq += 1;
             benchBusy = false;
@@ -1114,6 +1134,10 @@
         dispose: async (_inst, reason) => {
           ttsSeq += 1;
           ttsBusy = false;
+          if (pipelineBusy) {
+            pipelineSeq += 1;
+            pipelineBusy = false;
+          }
           if (benchBusy) {
             benchSeq += 1;
             benchBusy = false;
@@ -1136,6 +1160,7 @@
       window.addEventListener("pagehide", () => {
         g2pSeq += 1;
         ttsSeq += 1;
+        pipelineSeq += 1;
         benchSeq += 1;
         revokeAudioUrl();
         revokePendingDownloads();

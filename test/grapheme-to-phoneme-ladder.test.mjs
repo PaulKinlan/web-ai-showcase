@@ -251,6 +251,14 @@ test("batch parsers (.txt, .csv, .json), W3C SSML 1.1 builder, and formula-safe 
   assert.equal(jsonParsed.truncatedCount, 2);
   assert.equal(jsonParsed.entries[1].code, "zho-s");
 
+  // Tab-delimited prototype-key safety (constructor / toString are NOT language aliases!)
+  const protoParsed = parseBatchEntries("constructor\teng-us\ntoString\tfra", { defaultLang: "eng-us" });
+  assert.equal(protoParsed.entries.length, 2);
+  assert.equal(protoParsed.entries[0].word, "constructor");
+  assert.equal(protoParsed.entries[0].code, "eng-us");
+  assert.equal(protoParsed.entries[1].word, "toString");
+  assert.equal(protoParsed.entries[1].code, "fra");
+
   // Formula-injection neutralization on every trigger prefix
   assert.equal(escapeCsvCell("=SUM(A1)"), "'=SUM(A1)");
   assert.equal(escapeCsvCell("+123"), "'+123");
@@ -554,10 +562,23 @@ test("all 5 G2P routes satisfy design tokens, zero hex, zero innerHTML, Show-the
     assert.equal(lastLine, "}", `${src}:${end} ends at exact closing brace: ${lastLine}`);
   }
 
-  // Practical rung regression guards: queuedRun + revokePendingDownloads
+  // Overview regression guard: chip click cancels pending debounced phonemize
+  const overviewHtml = fs.readFileSync(path.join(ROOT, "models/grapheme-to-phoneme/index.html"), "utf8");
+  assert.match(overviewHtml, /btn\.addEventListener\("click", \(\) => \{\s*schedulePhonemize\.cancel\(\);/);
+
+  // Basics regression guards: invalidate lastResult on word input & lang change, empty word honesty, greedy fallback || 1
+  assert.match(basicsHtml, /if \(!word\) \{\s*\$\("hero-prompt"\)/);
+  assert.doesNotMatch(basicsHtml, /\$\("word-input"\)\.value\.trim\(\) \|\| "colonel"/);
+  assert.match(basicsHtml, /\$\("word-input"\)\.addEventListener\("input", \(\) => \{[\s\S]*?lastResult = null;[\s\S]*?renderFromSnapshot\(\);/);
+  assert.match(basicsHtml, /\$\("lang-sel"\)\.addEventListener\("change", \(\) => \{[\s\S]*?lastResult = null;[\s\S]*?renderFromSnapshot\(\);/);
+  assert.doesNotMatch(basicsHtml, /Number\(\$\("beam-sel"\)\.value\) \|\| 3/);
+
+  // Practical rung regression guards: queuedRun + greedy beam default + revokePendingDownloads
   const practicalHtml = fs.readFileSync(path.join(ROOT, "models/grapheme-to-phoneme/practical/index.html"), "utf8");
   assert.match(practicalHtml, /let queuedRun = false;/);
   assert.match(practicalHtml, /if \(queuedRun && ready\)/);
+  assert.match(practicalHtml, /numBeams: 1/);
+  assert.doesNotMatch(practicalHtml, /Number\(\$\("beam-sel"\)\.value\) \|\| 3/);
   assert.match(practicalHtml, /revokePendingDownloads\(\)/);
 
   // Wild rung regression guard: empty input resets busy = false cleanly before returning
@@ -568,13 +589,20 @@ test("all 5 G2P routes satisfy design tokens, zero hex, zero innerHTML, Show-the
     "wild/ must reset busy = false when target/candidates are empty",
   );
 
-  // Multi-model regression guards: decoupled seqs, Promise.allSettled, KittenTTS worker reuse, snapshot exports
+  // Multi-model regression guards: decoupled seqs + pipelineBusy/pipelineSeq re-entrancy guard, a11y roles, Promise.allSettled, KittenTTS worker reuse, snapshot exports
   const multiHtml = fs.readFileSync(path.join(ROOT, "models/grapheme-to-phoneme/multi-model/index.html"), "utf8");
   assert.match(multiHtml, /let g2pSeq = 0;/);
   assert.match(multiHtml, /let ttsSeq = 0;/);
+  assert.match(multiHtml, /let pipelineSeq = 0;/);
   assert.match(multiHtml, /let benchSeq = 0;/);
   assert.match(multiHtml, /let g2pBusy = false;/);
   assert.match(multiHtml, /let ttsBusy = false;/);
+  assert.match(multiHtml, /let pipelineBusy = false;/);
+  assert.match(multiHtml, /return g2pBusy \|\| ttsBusy \|\| pipelineBusy \|\| benchBusy;/);
+  assert.match(multiHtml, /\$\("btn-stage1"\)\.disabled = !g2pReady \|\| g2pBusy \|\| pipelineBusy \|\| benchBusy/);
+  assert.match(multiHtml, /\$\("btn-stage2"\)\.disabled = !ttsReady \|\| ttsBusy \|\| pipelineBusy \|\| benchBusy/);
+  assert.match(multiHtml, /role="img" aria-label="Synthesized 24 kHz speech waveform"/);
+  assert.match(multiHtml, /id="audio-player"[^>]*aria-label=/);
   assert.match(multiHtml, /Promise\.allSettled\(/);
   assert.match(multiHtml, /KittenTtsStageClient/);
   assert.match(multiHtml, /kitten-tts-nano-0-8\/worker\.js/);
