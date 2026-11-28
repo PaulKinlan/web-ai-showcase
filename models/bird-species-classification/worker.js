@@ -69,7 +69,7 @@ async function ensureLoaded({ emitReady = true } = {}) {
   const task = (async () => {
     const loaded = await loadPipeline({
       task: TASK,
-      model: MODEL,
+      model: "dennisjooo/Birds-Classifier-EfficientNetB2",
       backend: "wasm",
       dtype: "fp32",
       onProgress: (p) => {

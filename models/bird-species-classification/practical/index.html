@@ -227,7 +227,6 @@
         formatSightingsCsv,
         inferSpeciesProfile,
         MAX_TOP_K,
-        MODEL_ID,
         normalizePredictions,
         sampleRelativeUrl,
         SIZE_MB,
@@ -254,6 +253,7 @@
       let ready = false;
       let busy = false;
       let batchSeq = 0;
+      let rollSeq = 0;
       let itemCounter = 0;
       let selectedId = null;
       let queuedAction = null; // null | "reclassify"
@@ -544,8 +544,11 @@
 
       async function resetToBundledRoll() {
         if (busy) return;
+        const myRollSeq = ++rollSeq;
         setError("");
-        roll = await Promise.all(BIRD_SAMPLES.map((s) => buildSampleEntry(s)));
+        const entries = await Promise.all(BIRD_SAMPLES.map((s) => buildSampleEntry(s)));
+        if (myRollSeq !== rollSeq || busy) return;
+        roll = entries;
         selectedId = roll[0]?.id || null;
         renderAll();
         if (ready) {
@@ -642,7 +645,9 @@
         if (busy) return;
         const dog = CONTROL_SAMPLES[0];
         if (roll.some((r) => r.sourceKey === dog.id)) return;
+        const myRollSeq = rollSeq;
         const entry = await buildSampleEntry(dog);
+        if (busy || myRollSeq !== rollSeq || roll.some((r) => r.sourceKey === dog.id)) return;
         roll.push(entry);
         renderAll();
         setStatus("Added Dog on Grass non-bird control — click Classify Sighting Roll to score it.");
@@ -650,6 +655,7 @@
 
       $("clear-roll-btn").addEventListener("click", () => {
         if (busy) return;
+        rollSeq += 1;
         roll = [];
         selectedId = null;
         setError("");
@@ -666,12 +672,15 @@
         const files = [...($("batch-file-input").files || [])];
         $("batch-file-input").value = "";
         if (!files.length || busy) return;
+        const myRollSeq = rollSeq;
         setError("");
         let added = 0;
         const errors = [];
         for (const f of files) {
+          if (busy || myRollSeq !== rollSeq) return;
           try {
             const { dataUrl, width, height } = await loadUploadedImage(f);
+            if (busy || myRollSeq !== rollSeq) return;
             roll.push({
               id: `sighting-${++itemCounter}`,
               sourceKey: `upload-${itemCounter}`,
@@ -689,9 +698,11 @@
             });
             added += 1;
           } catch (err) {
+            if (busy || myRollSeq !== rollSeq) return;
             errors.push(`${f.name}: ${err?.message || err}`);
           }
         }
+        if (busy || myRollSeq !== rollSeq) return;
         if (errors.length) setError(`Skipped ${errors.length} file(s): ${errors.join("; ")}`);
         if (added > 0) {
           renderAll();
@@ -731,7 +742,7 @@
       createModelLoader({
         mount: $("model-loader"),
         model: {
-          modelId: MODEL_ID,
+          modelId: "dennisjooo/Birds-Classifier-EfficientNetB2",
           runtime: "transformers.js",
           dtype: "fp32",
           sizeMB: SIZE_MB,

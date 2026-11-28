@@ -779,19 +779,70 @@ test("all 5 Bird Species routes enforce design tokens, zero hex, zero innerHTML,
     assert.match(html, /file-input"\)\.disabled\s*=/, `${sub} disables file input while busy`);
   }
 
-  // Multi-model decoupled per-stage seqs, Promise.allSettled, shared RF-DETR worker reuse
+  // Multi-model decoupled per-stage seqs, Promise.allSettled, shared RF-DETR worker reuse,
+  // and Stage 1 dispose must not abort an active Stage 2 run
   const multiHtml = fs.readFileSync(path.join(dir, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /let detSeq = 0;/);
   assert.match(multiHtml, /let clsSeq = 0;/);
   assert.match(multiHtml, /let pipeSeq = 0;/);
+  assert.match(multiHtml, /const wasDetBusy = detBusy;/);
+  assert.match(multiHtml, /if \(pipeBusy && wasDetBusy\)/);
+  assert.match(multiHtml, /if \(!snap \|\| !clsReady\)/);
   assert.match(multiHtml, /Promise\.allSettled\(/);
   assert.match(multiHtml, /rf-detr-nano\/worker\.js/);
   assert.match(birdsJs, /rf-detr-nano\/worker\.js/);
 
-  // Conformance & critique schema checks
+  // Overview onDispose clears stale "Looking…" placeholder
+  const overviewHtml = fs.readFileSync(path.join(dir, "index.html"), "utf8");
+  assert.match(overviewHtml, /if \(\$\("guess"\)\.textContent === "Looking…"\) \$\("guess"\)\.textContent = "";/);
+
+  // Practical rollSeq guards async add-control & multi-file upload against concurrent Clear/Reset
+  const practicalHtml = fs.readFileSync(path.join(dir, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /let rollSeq = 0;/);
+  assert.match(practicalHtml, /if \(busy \|\| myRollSeq !== rollSeq \|\| roll\.some\(\(r\) => r\.sourceKey === dog\.id\)\) return;/);
+
+  // Static literal-model-id check (mirrors scripts/check-portfolio-acceptance.mjs findNonLiteralStageLoads)
+  const nonLiteralStagePatterns = [
+    /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+    /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+  ];
+  for (const f of allFiles) {
+    if (!/\.(html|js|mjs)$/i.test(f)) continue;
+    const rawSrc = fs.readFileSync(f, "utf8");
+    // For HTML files, scan only inline <script> blocks (same scope as check-portfolio-acceptance.mjs)
+    const chunks = f.endsWith(".html")
+      ? [...rawSrc.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1])
+      : [rawSrc];
+    for (const chunk of chunks) {
+      // Strip single-line and block comments so comment prose doesn't false-positive
+      const noComments = chunk.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+      for (const re of nonLiteralStagePatterns) {
+        re.lastIndex = 0;
+        const m = re.exec(noComments);
+        assert.equal(
+          m,
+          null,
+          `Non-literal model/modelId call site in ${path.relative(ROOT, f)}: "${m ? noComments.slice(m.index, m.index + 60) : ""}"`,
+        );
+      }
+    }
+  }
+
+  // Conformance & critique schema checks (including strict followUpGoals object schema for scripts/goals.mjs)
   const conf = JSON.parse(fs.readFileSync(path.join(dir, "conformance.json"), "utf8"));
   assert.deepEqual(validateSuite(conf), [], "conformance.json passes validateSuite");
   const critique = JSON.parse(fs.readFileSync(path.join(dir, "_questions.json"), "utf8"));
   assert.deepEqual(validateCritique(critique), [], "_questions.json passes validateCritique");
+  assert.ok(Array.isArray(critique.followUpGoals) && critique.followUpGoals.length >= 1);
+  for (const g of critique.followUpGoals) {
+    assert.equal(typeof g, "object", "followUpGoals entry must be a schema object, not a bare string");
+    assert.ok(g && typeof g.goal === "string" && g.goal.trim().length > 0, "followUpGoals.goal must be non-empty string");
+    assert.ok(["additive-demo", "targeted-fix"].includes(g.kind), `invalid followUpGoals.kind: ${g.kind}`);
+    if (g.priority != null) {
+      assert.ok(["low", "medium", "high"].includes(g.priority), `invalid followUpGoals.priority: ${g.priority}`);
+    }
+  }
 });
