@@ -309,7 +309,9 @@
 
       let modelReady = false;
       let busy = false;
+      let activeJobId = 0;
       let runSeq = 0;
+      let currentOpId = 0;
       let pairs = NLI_DUEL_PAIRS.map((p) => ({ ...p }));
       let resultsById = new Map();
       let lastMs = 0;
@@ -322,6 +324,7 @@
 
       function syncControls() {
         $("runAllBtn").disabled = !modelReady || busy;
+        $("resetBtn").disabled = busy;
         for (const btn of $("duelGrid").querySelectorAll("button[data-rescore-id]")) {
           btn.disabled = !modelReady || busy;
         }
@@ -457,6 +460,7 @@
       async function runAllPairs() {
         if (!modelReady || busy) return;
         const seq = ++runSeq;
+        const opId = ++currentOpId;
         busy = true;
         syncControls();
         setStatus(`Running all ${pairs.length} adversarial premise-hypothesis duels on CPU WASM…`);
@@ -467,6 +471,7 @@
               setStatus(`Scoring duel ${step.step}/${step.total}: ${step.label}…`);
             }
           });
+          activeJobId = job.jobId;
           const res = await job.promise;
           if (seq !== runSeq || !modelReady || res.cancelled) return;
 
@@ -487,8 +492,9 @@
             setStatus(`Duel scoring failed: ${err?.message || err}`, "err");
           }
         } finally {
-          if (seq === runSeq) {
+          if (opId === currentOpId) {
             busy = false;
+            activeJobId = 0;
             syncControls();
           }
         }
@@ -497,12 +503,14 @@
       async function runSinglePair(pair) {
         if (!modelReady || busy) return;
         const seq = ++runSeq;
+        const opId = ++currentOpId;
         busy = true;
         syncControls();
         setStatus(`Re-scoring “${pair.title}” locally on CPU WASM…`);
 
         try {
           const job = engine.scoreNliPairs({ pairs: [pair] });
+          activeJobId = job.jobId;
           const res = await job.promise;
           if (seq !== runSeq || !modelReady || res.cancelled) return;
           const item = res.results?.[0];
@@ -520,8 +528,9 @@
             setStatus(`Pair scoring failed: ${err?.message || err}`, "err");
           }
         } finally {
-          if (seq === runSeq) {
+          if (opId === currentOpId) {
             busy = false;
+            activeJobId = 0;
             syncControls();
           }
         }
@@ -529,12 +538,15 @@
 
       $("runAllBtn").addEventListener("click", () => void runAllPairs());
       $("resetBtn").addEventListener("click", () => {
+        if (busy) return;
+        runSeq++;
+        if (activeJobId) engine.cancelBatch(activeJobId);
         pairs = NLI_DUEL_PAIRS.map((p) => ({ ...p }));
         resultsById = new Map();
         lastMs = 0;
         renderDuelCards();
         renderScorecard();
-        if (modelReady && !busy) void runAllPairs();
+        if (modelReady) void runAllPairs();
       });
 
       window.addEventListener("resize", () => renderScorecard());
@@ -566,6 +578,8 @@
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
           runSeq++;
+          currentOpId++;
+          activeJobId = 0;
           modelReady = false;
           busy = false;
           syncControls();

@@ -108,6 +108,7 @@ describe("nli-core.mjs — dynamic id2label, NLI math, parsing & CSV safety", ()
     assert.equal(validateHypothesisTemplate("This text is about {}.").ok, true);
     assert.equal(validateHypothesisTemplate("Missing placeholder").ok, false);
     assert.equal(formatHypothesis("The intent is {}.", "billing"), "The intent is billing.");
+    assert.equal(formatHypothesis("Category: {}.", "R&D $& $$ budget"), "Category: R&D $& $$ budget.");
   });
 
   it("escapes CSV cells safely against spreadsheet formula injection (RFC 4180)", () => {
@@ -135,6 +136,21 @@ describe("nli-core.mjs — dynamic id2label, NLI math, parsing & CSV safety", ()
     assert.equal(txtRes.format, "txt");
     assert.equal(txtRes.rows.length, 2);
     assert.equal(txtRes.rows[0].id, "R-01");
+
+    // Headerless CSV: longest-column heuristic must pick real ticket text, not short ID col 0.
+    const headerless = parseQueueInput(
+      'T-101,"We were charged twice on invoice 9042 after downgrading."\n' +
+        'T-102,"SSO login fails for 14" monitor kiosk terminal",extra-ragged-col',
+    );
+    assert.equal(headerless.format, "csv");
+    assert.equal(headerless.rows.length, 2);
+    assert.equal(headerless.columns.length, 3);
+    assert.match(headerless.rows[0].text, /charged twice/);
+
+    // Mid-field quote in unquoted field must not enter quote mode or swallow commas.
+    const midQuote = parseQueueInput('id,text\n1,Broken 14" monitor bezel arrived cracked\n2,Refund request');
+    assert.equal(midQuote.rows.length, 2);
+    assert.equal(midQuote.rows[0].text, 'Broken 14" monitor bezel arrived cracked');
   });
 
   it("routes low-confidence items to Needs Human Review and exports formula-safe CSV", () => {
@@ -342,6 +358,16 @@ describe("Static contract & hygiene checks across all 5 routes", () => {
 
     const mmHtml = readFileSync("models/nli-deberta-v3-small/multi-model/index.html", "utf8");
     assert.ok(mmHtml.includes('modelId: "Xenova/all-MiniLM-L6-v2"'), "multi-model must use literal Stage 1 modelId");
+    assert.ok(mmHtml.includes("data-model-pack"), "multi-model must mount model-pack cleanly above stage cards");
+    assert.ok(mmHtml.includes("clearStage2Outputs"), "multi-model must clear Stage 2 outputs on Stage 1 rerun");
+    assert.ok(mmHtml.includes("invalidatePipelineOutputs"), "multi-model must invalidate stale snapshots on input change");
+
+    const basicsHtml = readFileSync("models/nli-deberta-v3-small/basics/index.html", "utf8");
+    assert.ok(basicsHtml.includes("readExperimentSnapshot"), "basics must snapshot inputs across Experiment A and B");
+    assert.ok(basicsHtml.includes('class="nli-switch"'), "basics toggle must use .nli-switch highlight class");
+
+    const practicalHtml = readFileSync("models/nli-deberta-v3-small/practical/index.html", "utf8");
+    assert.ok(practicalHtml.includes("renderSeq"), "practical must guard async yieldToMain row rendering with renderSeq");
 
     for (const rel of codeFiles) {
       const src = readFileSync(rel, "utf8");

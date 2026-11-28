@@ -192,6 +192,24 @@
         border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
         color: var(--warn);
       }
+      .nli-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.45rem 0.85rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        color: var(--color);
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        font-weight: 600;
+      }
+      .nli-switch[aria-checked="true"] {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 14%, var(--bg-raised));
+        color: var(--accent);
+      }
     </style>
   </head>
   <body>
@@ -332,8 +350,7 @@
           <button
             id="tplMultiToggle"
             type="button"
-            class="nli-preset-btn"
-            style="min-block-size:44px; padding:0.45rem 0.85rem"
+            class="nli-switch"
             role="switch"
             aria-checked="true"
           >
@@ -431,7 +448,10 @@
 
       let modelReady = false;
       let busy = false;
+      let queuedRun = false;
+      let activeJobId = 0;
       let runSeq = 0;
+      let currentOpId = 0;
       let tplMultiLabel = true;
       let activePresetId = BASICS_PRESETS[0].id;
       let lastModesResult = null;
@@ -448,6 +468,8 @@
       }
 
       function applyPreset(preset) {
+        runSeq++;
+        if (activeJobId) engine.cancelBatch(activeJobId);
         activePresetId = preset.id;
         $("sharedText").value = preset.text;
         $("sharedLabels").value = preset.labels.join(", ");
@@ -473,7 +495,10 @@
                 dataset: { presetId: preset.id },
                 onClick: () => {
                   applyPreset(preset);
-                  if (modelReady) void runBothExperiments();
+                  if (modelReady) {
+                    if (busy) queuedRun = true;
+                    else void runBothExperiments();
+                  }
                 },
               },
               el("span", { class: "nli-preset-title", text: preset.title }),
@@ -554,58 +579,82 @@
         }
       }
 
-      function readInputs() {
+      function readExperimentSnapshot() {
         const text = $("sharedText").value.trim();
         const labels = parseCandidateLabels($("sharedLabels").value);
         if (!text) throw new Error("Enter premise text first.");
         if (labels.length < 2) throw new Error("Enter at least 2 candidate labels.");
-        return { text, labels };
+        const templates = [$("tpl1").value, $("tpl2").value, $("tpl3").value].map((raw) => {
+          const v = validateHypothesisTemplate(raw);
+          if (!v.ok) throw new Error(v.error);
+          return v.template;
+        });
+        return { text, labels, templates, multiLabel: tplMultiLabel };
       }
 
-      async function runModes(seq) {
-        const { text, labels } = readInputs();
+      async function runModes(seq, snap) {
         setStatus("Running Experiment A (Single-Label Softmax vs Multi-Label Sigmoid)…");
         const res = await engine.compareModes({
-          text,
-          labels,
-          hypothesisTemplate: $("tpl1").value.trim() || "This text is about {}.",
+          text: snap.text,
+          labels: snap.labels,
+          hypothesisTemplate: snap.templates[0],
         });
         if (seq !== runSeq || !modelReady) return null;
         renderModesResult(res);
         return res;
       }
 
-      async function runTemplates(seq) {
-        const { text, labels } = readInputs();
-        const templates = [$("tpl1").value, $("tpl2").value, $("tpl3").value].map((raw) => {
-          const v = validateHypothesisTemplate(raw);
-          if (!v.ok) throw new Error(v.error);
-          return v.template;
-        });
+      async function runTemplates(seq, snap) {
         setStatus("Running Experiment B (3-Template Sensitivity Probe)…");
         const job = engine.compareTemplates(
-          { text, labels, multiLabel: tplMultiLabel, templates },
+          { text: snap.text, labels: snap.labels, multiLabel: snap.multiLabel, templates: snap.templates },
           (step) => {
             if (seq === runSeq && modelReady) {
               setStatus(`Experiment B · Scoring template ${step.step}/${step.total}: “${step.label}”…`);
             }
           },
         );
+        activeJobId = job.jobId;
         const res = await job.promise;
+        if (activeJobId === job.jobId) activeJobId = 0;
         if (seq !== runSeq || !modelReady || res.cancelled) return null;
         renderTemplatesResult(res);
         return res;
       }
 
+      function finishOp(opId) {
+        if (opId !== currentOpId) return;
+        busy = false;
+        activeJobId = 0;
+        syncControls();
+        if (queuedRun && modelReady) {
+          queuedRun = false;
+          void runBothExperiments();
+        }
+      }
+
       async function runBothExperiments() {
-        if (!modelReady || busy) return;
+        if (!modelReady) return;
+        if (busy) {
+          queuedRun = true;
+          return;
+        }
+        let snap;
+        try {
+          snap = readExperimentSnapshot();
+        } catch (err) {
+          setStatus(`Experiment failed: ${err?.message || err}`, "err");
+          return;
+        }
         const seq = ++runSeq;
+        const opId = ++currentOpId;
         busy = true;
+        queuedRun = false;
         syncControls();
         try {
-          const mRes = await runModes(seq);
+          const mRes = await runModes(seq, snap);
           if (!mRes || seq !== runSeq || !modelReady) return;
-          const tRes = await runTemplates(seq);
+          const tRes = await runTemplates(seq, snap);
           if (!tRes || seq !== runSeq || !modelReady) return;
           const shift = computeTemplateShiftSummary(tRes.runs);
           setStatus(
@@ -618,50 +667,57 @@
             setStatus(`Experiment failed: ${err?.message || err}`, "err");
           }
         } finally {
-          if (seq === runSeq) {
-            busy = false;
-            syncControls();
-          }
+          finishOp(opId);
         }
       }
 
       $("runModesBtn").addEventListener("click", async () => {
         if (!modelReady || busy) return;
+        let snap;
+        try {
+          snap = readExperimentSnapshot();
+        } catch (err) {
+          setStatus(`Experiment A failed: ${err?.message || err}`, "err");
+          return;
+        }
         const seq = ++runSeq;
+        const opId = ++currentOpId;
         busy = true;
         syncControls();
         try {
-          const res = await runModes(seq);
+          const res = await runModes(seq, snap);
           if (res && seq === runSeq) {
             setStatus(`Experiment A complete (${res.ms} ms · nanCount: ${res.nanCount}).`, "ok");
           }
         } catch (err) {
           if (seq === runSeq && !err?.isDisposed) setStatus(`Experiment A failed: ${err?.message || err}`, "err");
         } finally {
-          if (seq === runSeq) {
-            busy = false;
-            syncControls();
-          }
+          finishOp(opId);
         }
       });
 
       $("runTemplatesBtn").addEventListener("click", async () => {
         if (!modelReady || busy) return;
+        let snap;
+        try {
+          snap = readExperimentSnapshot();
+        } catch (err) {
+          setStatus(`Experiment B failed: ${err?.message || err}`, "err");
+          return;
+        }
         const seq = ++runSeq;
+        const opId = ++currentOpId;
         busy = true;
         syncControls();
         try {
-          const res = await runTemplates(seq);
+          const res = await runTemplates(seq, snap);
           if (res && seq === runSeq) {
             setStatus(`Experiment B complete (${res.ms} ms · nanCount: ${res.nanCount}).`, "ok");
           }
         } catch (err) {
           if (seq === runSeq && !err?.isDisposed) setStatus(`Experiment B failed: ${err?.message || err}`, "err");
         } finally {
-          if (seq === runSeq) {
-            busy = false;
-            syncControls();
-          }
+          finishOp(opId);
         }
       });
 
@@ -705,6 +761,9 @@
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
           runSeq++;
+          currentOpId++;
+          queuedRun = false;
+          activeJobId = 0;
           modelReady = false;
           busy = false;
           syncControls();

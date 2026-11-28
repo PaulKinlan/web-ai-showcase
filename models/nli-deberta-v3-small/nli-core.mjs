@@ -536,10 +536,12 @@ export function validateHypothesisTemplate(template) {
 
 /**
  * Format a hypothesis from template + candidate label.
+ * Uses a callback replacement so `$&` / `$$` inside candidate labels are preserved literally.
  */
 export function formatHypothesis(template, label) {
   const tpl = String(template || DEFAULT_HYPOTHESIS_TEMPLATE);
-  return tpl.includes("{}") ? tpl.replace("{}", String(label)) : `${tpl} ${label}`;
+  const strLabel = String(label);
+  return tpl.includes("{}") ? tpl.replace("{}", () => strLabel) : `${tpl} ${strLabel}`;
 }
 
 /**
@@ -592,6 +594,7 @@ export function parseQueueInput(rawText) {
     return { rows: [], hasExpectedTag: false, format: "empty", columns: [] };
   }
 
+  const maxCols = Math.max(1, ...records.map((r) => r.length));
   const firstRowLower = records[0].map((c) => c.trim().toLowerCase());
   const looksLikeHeader = firstRowLower.some((h) =>
     ["text", "message", "ticket", "body", "content", "headline", "input", "query", "description"].includes(h),
@@ -600,10 +603,10 @@ export function parseQueueInput(rawText) {
   let headers;
   let dataRows;
   if (looksLikeHeader && records.length > 1) {
-    headers = records[0].map((c, idx) => c.trim() || `col_${idx + 1}`);
+    headers = Array.from({ length: maxCols }, (_, idx) => (records[0][idx] || "").trim() || `col_${idx + 1}`);
     dataRows = records.slice(1);
   } else {
-    headers = records[0].map((_, idx) => (idx === 0 ? "text" : `col_${idx + 1}`));
+    headers = Array.from({ length: maxCols }, (_, idx) => `col_${idx + 1}`);
     dataRows = records;
   }
 
@@ -674,7 +677,7 @@ export function parseDelimitedRecords(input, delimiter = ",") {
       } else {
         field += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && field.length === 0) {
       inQuotes = true;
     } else if (ch === delimiter) {
       row.push(field);

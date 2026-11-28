@@ -476,8 +476,11 @@
 
       let modelReady = false;
       let busy = false;
+      let queuedRun = false;
       let activeJobId = 0;
       let runSeq = 0;
+      let currentOpId = 0;
+      let renderSeq = 0;
       let activePresetId = QUEUE_PRESETS[0].id;
       let lastBatchSnapshot = null;
 
@@ -490,7 +493,7 @@
       function syncControls() {
         $("runBatchBtn").disabled = !modelReady || busy;
         $("cancelBatchBtn").disabled = !busy || !activeJobId;
-        const hasSnapshot = Boolean(lastBatchSnapshot && lastBatchSnapshot.items.length > 0);
+        const hasSnapshot = Boolean(lastBatchSnapshot && lastBatchSnapshot.items.length > 0 && lastBatchSnapshot.latestSummary);
         $("exportCsvBtn").disabled = !hasSnapshot;
         $("exportJsonBtn").disabled = !hasSnapshot;
       }
@@ -507,7 +510,16 @@
         }
       }
 
+      function invalidateActiveBatch() {
+        runSeq++;
+        renderSeq++;
+        if (activeJobId) engine.cancelBatch(activeJobId);
+        lastBatchSnapshot = null;
+        syncControls();
+      }
+
       function applyPreset(preset) {
+        invalidateActiveBatch();
         activePresetId = preset.id;
         $("queuePaste").value = preset.csv;
         $("taxonomyInput").value = preset.taxonomy.join(", ");
@@ -519,8 +531,6 @@
         for (const btn of $("presetGrid").querySelectorAll("button")) {
           btn.setAttribute("aria-pressed", btn.dataset.presetId === activePresetId ? "true" : "false");
         }
-        lastBatchSnapshot = null;
-        syncControls();
       }
 
       function renderPresets() {
@@ -537,7 +547,10 @@
                 dataset: { presetId: preset.id },
                 onClick: () => {
                   applyPreset(preset);
-                  if (modelReady && !busy) void runBatch();
+                  if (modelReady) {
+                    if (busy) queuedRun = true;
+                    else void runBatch();
+                  }
                 },
               },
               el("span", { class: "nli-preset-title", text: preset.title }),
@@ -548,18 +561,21 @@
       }
 
       async function renderDistributionAndRows() {
+        const rSeq = ++renderSeq;
         if (!lastBatchSnapshot) {
           drawScoreBarsChart($("distCanvas"), [], { emptyText: "Run auto-tagger to inspect routing counts." });
+          syncControls();
           return;
         }
+        const snap = lastBatchSnapshot;
         const thr = getThreshold();
         const summary = summarizeRoutingDistribution(
-          lastBatchSnapshot.items,
-          lastBatchSnapshot.taxonomy,
+          snap.items,
+          snap.taxonomy,
           thr,
         );
-        lastBatchSnapshot.latestSummary = summary;
-        lastBatchSnapshot.threshold = thr;
+        snap.latestSummary = summary;
+        snap.threshold = thr;
 
         $("mRows").textContent = String(summary.total);
         $("mAutoRate").textContent = `${(summary.autoRouteRate * 100).toFixed(0)}% (${summary.autoRouted}/${summary.total})`;
@@ -568,7 +584,7 @@
         $("mTruthAcc").textContent = summary.truthAccuracy != null
           ? `${(summary.truthAccuracy * 100).toFixed(1)}% (${summary.correctTruth}/${summary.evaluatedTruth})`
           : "n/a (no truth col)";
-        $("mBatchMs").textContent = `${lastBatchSnapshot.ms} ms`;
+        $("mBatchMs").textContent = `${snap.ms} ms`;
 
         const maxCount = Math.max(1, ...summary.distribution.map((d) => d.count));
         drawScoreBarsChart(
@@ -614,6 +630,7 @@
         clearEl(rBody);
         let deadline = performance.now() + 24;
         for (const r of summary.routedRows) {
+          if (rSeq !== renderSeq || lastBatchSnapshot !== snap) return;
           const badgeCls = r.needsReview ? "nli-pill nli-pill-review" : "nli-pill nli-pill-ok";
           rBody.appendChild(
             el(
@@ -632,14 +649,19 @@
           );
           if (performance.now() >= deadline) {
             await yieldToMain();
+            if (rSeq !== renderSeq || lastBatchSnapshot !== snap) return;
             deadline = performance.now() + 24;
           }
         }
-        syncControls();
+        if (rSeq === renderSeq) syncControls();
       }
 
       async function runBatch() {
-        if (!modelReady || busy) return;
+        if (!modelReady) return;
+        if (busy) {
+          queuedRun = true;
+          return;
+        }
         const parsed = parseQueueInput($("queuePaste").value);
         const taxonomy = parseCandidateLabels($("taxonomyInput").value);
         const template = $("templateSelect").value;
@@ -657,7 +679,9 @@
         $("queueSummary").textContent = `Active queue (${cappedRows.length} rows · ${parsed.format.toUpperCase()})`;
 
         const seq = ++runSeq;
+        const opId = ++currentOpId;
         busy = true;
+        queuedRun = false;
         lastBatchSnapshot = null;
         syncControls();
         setStatus(`Tagging ${cappedRows.length} rows against ${taxonomy.length} tags on CPU WASM…`);
@@ -693,6 +717,7 @@
           };
 
           await renderDistributionAndRows();
+          if (seq !== runSeq || !lastBatchSnapshot?.latestSummary) return;
           const sum = lastBatchSnapshot.latestSummary;
           setStatus(
             `${res.cancelled ? "Cancelled after" : "Tagged"} ${sum.total} rows in ${res.ms} ms ` +
@@ -704,10 +729,14 @@
             setStatus(`Batch auto-tagging failed: ${err?.message || err}`, "err");
           }
         } finally {
-          if (seq === runSeq) {
+          if (opId === currentOpId) {
             busy = false;
             activeJobId = 0;
             syncControls();
+            if (queuedRun && modelReady) {
+              queuedRun = false;
+              void runBatch();
+            }
           }
         }
       }
@@ -721,10 +750,14 @@
             setStatus(`File “${file.name}” contained no non-empty rows.`, "err");
             return;
           }
+          invalidateActiveBatch();
           $("queuePaste").value = text.trim();
           $("queueSummary").textContent = `${file.name} (${parsed.rows.length} rows · ${parsed.format.toUpperCase()})`;
           setStatus(`Loaded ${parsed.rows.length} rows from “${file.name}”.`);
-          if (modelReady && !busy) void runBatch();
+          if (modelReady) {
+            if (busy) queuedRun = true;
+            else void runBatch();
+          }
         } catch (err) {
           setStatus(`Could not read file: ${err?.message || err}`, "err");
         }
@@ -830,6 +863,9 @@
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
           runSeq++;
+          currentOpId++;
+          renderSeq++;
+          queuedRun = false;
           modelReady = false;
           busy = false;
           activeJobId = 0;

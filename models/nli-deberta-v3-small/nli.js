@@ -623,7 +623,9 @@ export function drawDualComparisonChart(canvas, labels, singleScores, multiScore
   const t = readThemeTokens();
   const list = labels || [];
   const rowH = 44;
-  const padTop = 32;
+  const approxW = canvas.getBoundingClientRect().width || canvas.clientWidth || 320;
+  const stackedLegend = approxW < 360;
+  const padTop = stackedLegend ? 46 : 32;
   const padBot = 14;
   const desiredH = Math.max(180, padTop + Math.max(1, list.length) * rowH + padBot);
   canvas.style.blockSize = `${desiredH}px`;
@@ -632,19 +634,28 @@ export function drawDualComparisonChart(canvas, labels, singleScores, multiScore
   ctx.fillStyle = t.bgRaised;
   ctx.fillRect(0, 0, w, h);
 
-  // Legend
+  // Measure/wrap legend cleanly so 360px mobile never clips text.
   ctx.font = `600 11px ${t.fontMono}`;
   ctx.textBaseline = "middle";
-  ctx.fillStyle = t.accent;
-  ctx.fillRect(14, 10, 12, 10);
-  ctx.fillStyle = t.color;
   ctx.textAlign = "left";
-  ctx.fillText("Single-label softmax", 30, 15);
-
-  ctx.fillStyle = t.good;
-  ctx.fillRect(184, 10, 12, 10);
-  ctx.fillStyle = t.color;
-  ctx.fillText("Multi-label sigmoid", 200, 15);
+  const legendItems = [
+    { label: "Single-label softmax", color: t.accent },
+    { label: "Multi-label sigmoid", color: t.good },
+  ];
+  let lx = 12;
+  let ly = 14;
+  for (const item of legendItems) {
+    const itemW = 16 + ctx.measureText(item.label).width + 14;
+    if (lx > 12 && lx + itemW > w - 8) {
+      lx = 12;
+      ly += 16;
+    }
+    ctx.fillStyle = item.color;
+    ctx.fillRect(lx, ly - 5, 11, 10);
+    ctx.fillStyle = t.color;
+    ctx.fillText(truncateText(ctx, item.label, Math.max(80, w - lx - 24)), lx + 15, ly);
+    lx += itemW;
+  }
 
   if (!list.length) return;
 
@@ -771,7 +782,9 @@ export function drawRankComparisonChart(canvas, comparisonRows) {
   const t = readThemeTokens();
   const list = comparisonRows || [];
   const rowH = 44;
-  const padTop = 32;
+  const approxW = canvas.getBoundingClientRect().width || canvas.clientWidth || 320;
+  const stackedLegend = approxW < 360;
+  const padTop = stackedLegend ? 46 : 32;
   const padBot = 14;
   const desiredH = Math.max(185, padTop + Math.max(1, list.length) * rowH + padBot);
   canvas.style.blockSize = `${desiredH}px`;
@@ -783,15 +796,24 @@ export function drawRankComparisonChart(canvas, comparisonRows) {
   ctx.font = `600 11px ${t.fontMono}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  ctx.fillStyle = t.borderStrong;
-  ctx.fillRect(14, 10, 12, 10);
-  ctx.fillStyle = t.color;
-  ctx.fillText("Stage 1 MiniLM cos", 30, 15);
-
-  ctx.fillStyle = t.accent;
-  ctx.fillRect(172, 10, 12, 10);
-  ctx.fillStyle = t.color;
-  ctx.fillText("Stage 2 DeBERTa NLI", 188, 15);
+  const legendItems = [
+    { label: "Stage 1 MiniLM cos", color: t.borderStrong },
+    { label: "Stage 2 DeBERTa NLI", color: t.accent },
+  ];
+  let lx = 12;
+  let ly = 14;
+  for (const item of legendItems) {
+    const itemW = 16 + ctx.measureText(item.label).width + 14;
+    if (lx > 12 && lx + itemW > w - 8) {
+      lx = 12;
+      ly += 16;
+    }
+    ctx.fillStyle = item.color;
+    ctx.fillRect(lx, ly - 5, 11, 10);
+    ctx.fillStyle = t.color;
+    ctx.fillText(truncateText(ctx, item.label, Math.max(80, w - lx - 24)), lx + 15, ly);
+    lx += itemW;
+  }
 
   if (!list.length) {
     ctx.fillStyle = t.muted;
