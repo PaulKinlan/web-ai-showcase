@@ -438,12 +438,14 @@ test("public/styles.css ships sticky frosted .ladder-nav, compact ready loader, 
   assert.match(css, /:where\(\.ladder-nav\)\s*\{[\s\S]*position:\s*sticky;[\s\S]*top:\s*0;[\s\S]*z-index:\s*30;[\s\S]*backdrop-filter:\s*blur\(10px\);/);
   assert.match(css, /@supports\s*\(container-type:\s*scroll-state\)/);
 
-  // Compact single-row ready .model-loader + .loader-details
+  // Compact single-row ready .model-loader + .loader-details + hidden head guard
+  assert.match(css, /\.model-loader\s+\.loader-ready-head\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
   assert.match(css, /\.model-loader\[data-state="ready"\]\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-wrap:\s*wrap;[\s\S]*align-items:\s*center;/);
   assert.match(css, /\.model-loader\s+\.loader-details-toggle/);
 
   // Unified site shell + popovers + command palette top-layer transitions
   assert.match(css, /:where\(\.site-shell-bar,\s*\.site-bar\)/);
+  assert.match(css, /\.shell-popover\[popover\],\s*\.studio-popover\[popover\]\s*\{[\s\S]*position:\s*fixed;/);
   assert.match(css, /dialog\.cmd-palette/);
   assert.match(css, /@starting-style/);
   assert.match(css, /transition-behavior:\s*allow-discrete;/);
@@ -453,11 +455,14 @@ test("public/styles.css ships sticky frosted .ladder-nav, compact ready loader, 
   // Subgrid with preceding explicit same-cascade fallback
   assert.match(css, /grid-template-rows:\s*auto 1fr;\s*grid-template-rows:\s*subgrid;/);
 
-  // Scroll-driven card reveal strictly gated by BOTH reduced-motion AND @supports
+  // Scroll-driven card reveal strictly gated by BOTH reduced-motion AND @supports,
+  // animating independent `translate` with `backwards` fill so :hover transform lifts stay intact.
   assert.match(
     css,
     /@media\s*\(prefers-reduced-motion:\s*no-preference\)\s*\{\s*@supports\s*\(\(animation-timeline:\s*view\(\)\)\s*and\s*\(animation-range:\s*entry\)\)/,
   );
+  assert.match(css, /@keyframes\s+webai-showcase-reveal\s*\{[\s\S]*translate:\s*0 12px;[\s\S]*translate:\s*0 0;/);
+  assert.match(css, /animation:\s*webai-showcase-reveal linear backwards;/);
 
   // Full-bleed Pinnacle App Shell (Wave 10 readiness)
   assert.match(css, /body\.app-shell\s*\{[\s\S]*1560px/);
@@ -602,7 +607,27 @@ test("keyboard shortcut detection handles ⌘K, Ctrl+K, and ignores bare / insid
   );
   assert.equal(isEditableTarget({ tagName: "DIV", isContentEditable: true }), true);
   assert.equal(isEditableTarget({ tagName: "DIV", getAttribute: () => "true" }), true);
+  assert.equal(isEditableTarget({ tagName: "DIV", getAttribute: () => "" }), true);
+  assert.equal(isEditableTarget({ tagName: "DIV", getAttribute: () => "plaintext-only" }), true);
+  assert.equal(isEditableTarget({ tagName: "DIV", getAttribute: () => "false" }), false);
   assert.equal(isEditableTarget({ tagName: "BUTTON", getAttribute: () => null }), false);
+
+  // Ignore IME composition and respect shadow-DOM composedPath()[0]
+  assert.equal(
+    shouldTriggerPaletteShortcut({ key: "k", metaKey: true, isComposing: true }),
+    null,
+  );
+  assert.equal(
+    shouldTriggerPaletteShortcut({
+      key: "/",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      target: { tagName: "CUSTOM-HOST" },
+      composedPath: () => [{ tagName: "INPUT" }, { tagName: "CUSTOM-HOST" }],
+    }),
+    null,
+  );
 });
 
 test("stepActiveIndex wraps cleanly across listbox options", () => {
@@ -827,6 +852,9 @@ test("createModelLoader keeps Release from memory directly visible in compact re
                   put: () => {
                     queueMicrotask(() => tx.oncomplete?.());
                   },
+                  delete: () => {
+                    queueMicrotask(() => tx.oncomplete?.());
+                  },
                 }),
               };
               return tx;
@@ -842,8 +870,9 @@ test("createModelLoader keeps Release from memory directly visible in compact re
     try {
       const mount = doc.createElement("div");
       doc.body.append(mount);
-      let disposed = false;
-      let onDisposeCalled = false;
+      let disposeCalls = 0;
+      let onDisposeCalls = 0;
+      let loadCalls = 0;
 
       createModelLoader({
         mount,
@@ -853,13 +882,16 @@ test("createModelLoader keeps Release from memory directly visible in compact re
           dtype: "q8",
           sizeMB: 44.3,
         },
-        load: async () => ({ ok: true }),
+        load: async () => {
+          loadCalls++;
+          return { ok: true, loadCalls };
+        },
         onReady: () => {},
         dispose: async () => {
-          disposed = true;
+          disposeCalls++;
         },
         onDispose: () => {
-          onDisposeCalled = true;
+          onDisposeCalls++;
         },
       });
 
@@ -904,10 +936,38 @@ test("createModelLoader keeps Release from memory directly visible in compact re
       for (let i = 0; i < 20 && root.dataset.state !== "released"; i++) {
         await new Promise((r) => setTimeout(r, 10));
       }
-      assert.equal(disposed, true);
-      assert.equal(onDisposeCalled, true);
+      assert.equal(disposeCalls, 1);
+      assert.equal(onDisposeCalls, 1);
       assert.equal(root.querySelector(".loader-detail").parentNode, root);
       assert.equal(root.querySelector("model-memory-diagnostics").parentNode, root);
+
+      // released -> Load model into memory -> ready (re-enters compact ready bar)
+      const reloadBtn = actions.querySelectorAll("button").find((b) => /Load model into memory/.test(b.textContent));
+      assert.ok(reloadBtn, "released state must offer Load model into memory");
+      reloadBtn.click();
+      for (let i = 0; i < 20 && root.dataset.state !== "ready"; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(root.dataset.state, "ready");
+      assert.equal(loadCalls, 2);
+      assert.ok(actions.querySelector("details.loader-details"), "reloaded ready state renders compact disclosure");
+
+      // ready -> Clear cached model -> download-required (disposes, clears cache, restores detail/memory)
+      const clearBtn = actions.querySelectorAll("button").find((b) => /Clear cached model/.test(b.textContent));
+      assert.ok(clearBtn, "Clear cached model button must be clickable from ready state");
+      clearBtn.click();
+      for (let i = 0; i < 30 && root.dataset.state !== "download-required"; i++) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(root.dataset.state, "download-required");
+      assert.equal(disposeCalls, 2);
+      assert.equal(onDisposeCalls, 2);
+      assert.equal(root.querySelector(".loader-detail").parentNode, root);
+      assert.equal(root.querySelector("model-memory-diagnostics").parentNode, root);
+      assert.ok(
+        actions.querySelectorAll("button").some((b) => /Download model/.test(b.textContent)),
+        "clearing cache returns to Download model prompt",
+      );
     } finally {
       if (prevSelf === undefined) delete globalThis.self;
       else globalThis.self = prevSelf;
@@ -916,5 +976,118 @@ test("createModelLoader keeps Release from memory directly visible in compact re
       if (prevCaches === undefined) delete globalThis.caches;
       else globalThis.caches = prevCaches;
     }
+  });
+});
+
+test("command palette handles offline partial load + retry, focus restore, Enter activation, and Home/End caret safety", async () => {
+  await withFakeDom("https://webai.show/", async (doc) => {
+    const opener = doc.createElement("button");
+    opener.textContent = "Open";
+    doc.body.append(opener);
+    opener.focus();
+
+    let failNetwork = true;
+    let navigated = null;
+    const palette = mountCommandPalette({
+      rootPrefix: "",
+      baseHref: "https://webai.show/",
+      onNavigate: (href, item) => {
+        navigated = { href, id: item.id };
+      },
+      fetchImpl: async (url) => {
+        if (failNetwork) throw new Error("offline");
+        if (url.endsWith("models.json")) {
+          return {
+            ok: true,
+            json: async () => ({
+              models: [{ slug: "whisper-speech-to-text", name: "Whisper", status: "built", backend: "webgpu", sizeMB: 120 }],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ workflows: [] }) };
+      },
+    });
+
+    // 1. Offline first open -> partial status notice appears for BOTH empty and non-empty queries
+    palette.open();
+    await palette.load();
+    const statusEl = palette.dialog.querySelector(".cmd-status");
+    assert.match(statusEl.textContent, /unavailable offline/i);
+    palette.input.value = "ai lens";
+    palette.input.dispatchEvent({ type: "input" });
+    assert.match(statusEl.textContent, /unavailable offline/i);
+
+    // 2. Home/End must NOT be hijacked while input has text (preserves caret navigation)
+    let homePrevented = false;
+    palette.input.dispatchEvent({
+      type: "keydown",
+      key: "Home",
+      preventDefault: () => {
+        homePrevented = true;
+      },
+    });
+    assert.equal(homePrevented, false, "Home key should not be hijacked when input has text");
+
+    // When input is empty, End moves selection to the last option cleanly
+    palette.input.value = "";
+    palette.input.dispatchEvent({ type: "input" });
+    let endPrevented = false;
+    palette.input.dispatchEvent({
+      type: "keydown",
+      key: "End",
+      preventDefault: () => {
+        endPrevented = true;
+      },
+    });
+    assert.equal(endPrevented, true, "End key jumps listbox when input is empty");
+
+    // 3. Closing restores focus to opener (including fallback when dialog.close is absent)
+    const realClose = palette.dialog.close;
+    palette.dialog.close = undefined;
+    palette.close();
+    assert.equal(palette.dialog.open, false);
+    assert.equal(doc.activeElement, opener, "focus restored to opener on fallback close");
+    assert.equal(palette.input.getAttribute("aria-expanded"), "false");
+    palette.dialog.close = realClose;
+
+    // 4. Reopening retries failed fetch -> loads full models.json & Enter activates active option
+    failNetwork = false;
+    palette.open();
+    await palette.load();
+    assert.doesNotMatch(statusEl.textContent, /unavailable offline/i);
+    palette.input.value = "whisper";
+    palette.input.dispatchEvent({ type: "input" });
+    palette.input.dispatchEvent({ type: "keydown", key: "Enter" });
+    assert.deepEqual(navigated, { href: "models/whisper-speech-to-text/", id: "model:whisper-speech-to-text" });
+    assert.equal(palette.dialog.open, false);
+
+    palette.destroy();
+  });
+});
+
+test("mountSiteShell uses <p> popover titles, avoids duplicate <header> banners, and handles throwing deviceProbe", async () => {
+  await withFakeDom("https://webai.show/", async (doc) => {
+    const existingHeader = doc.createElement("header");
+    doc.body.append(existingHeader);
+
+    const shell = mountSiteShell({
+      active: "showcases",
+      rootPrefix: "",
+      enablePalette: false,
+      deviceProbe: async () => {
+        throw new Error("probe failure");
+      },
+    });
+
+    assert.equal(shell.bar.tagName, "DIV", "must not create a second top-level <header> banner");
+    assert.equal(doc.getElementById("webai-device-popover").querySelector("h2"), null, "popover must not use <h2>");
+    assert.equal(
+      doc.getElementById("webai-device-popover").querySelector("p.shell-popover-title")?.textContent,
+      "Device & Local Cache",
+    );
+    const probeResult = await shell.refreshDevice();
+    assert.equal(probeResult, null, "throwing deviceProbe must settle cleanly to null");
+
+    shell.destroy();
   });
 });
