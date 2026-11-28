@@ -571,6 +571,11 @@ self.addEventListener("message", async (e) => {
     }
   } catch (err) {
     if (err?.cancelledByEpoch) return;
-    post({ type: "error", id: data.id ?? null, message: String(err?.message || err) });
+    post({
+      type: "error",
+      id: data.id ?? null,
+      loadId: data.loadId ?? null,
+      message: String(err?.message || err),
+    });
   }
 });

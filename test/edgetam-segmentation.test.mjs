@@ -42,7 +42,11 @@ import {
   WEBGPU_DTYPE,
   WEBGPU_SIZE_MB,
 } from "../models/edgetam-segmentation/edgetam-core.mjs";
-import { EdgeTamEngine, RfDetrStageClient } from "../models/edgetam-segmentation/edgetam.js";
+import {
+  EdgeTamEngine,
+  eventToNorm,
+  RfDetrStageClient,
+} from "../models/edgetam-segmentation/edgetam.js";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -95,6 +99,41 @@ test("point/box prompt clamping & pixelBoxToNormalized handle out-of-range and r
 
   const nb = pixelBoxToNormalized({ xmin: -20, ymin: 50, xmax: 520, ymax: 250 }, 500, 200);
   assert.deepEqual(nb, [0, 0.25, 1, 1]);
+});
+
+test("eventToNorm projects pointer coordinates accurately on matched, pillarboxed portrait, and letterboxed landscape canvases", () => {
+  // Exact-aspect portrait canvas (300x400 CSS box matching 1200x1600 canvas)
+  const exactCanvas = {
+    width: 1200,
+    height: 1600,
+    getBoundingClientRect: () => ({ left: 100, top: 50, width: 300, height: 400 }),
+  };
+  const pExact = eventToNorm(exactCanvas, { clientX: 250, clientY: 250 });
+  assert.ok(Math.abs(pExact.x - 0.5) < 1e-6);
+  assert.ok(Math.abs(pExact.y - 0.5) < 1e-6);
+
+  // Pillarboxed portrait canvas (1200x1600 = 0.75 aspect inside wider 600x400 box -> content is 300x400 centered at x=[150, 450])
+  const pillarCanvas = {
+    width: 1200,
+    height: 1600,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 400 }),
+  };
+  const pLeftEdge = eventToNorm(pillarCanvas, { clientX: 150, clientY: 100 });
+  assert.ok(Math.abs(pLeftEdge.x - 0) < 1e-6, "Left edge of portrait content maps to 0.0, not 0.25");
+  assert.ok(Math.abs(pLeftEdge.y - 0.25) < 1e-6);
+  const pMidRight = eventToNorm(pillarCanvas, { clientX: 375, clientY: 300 });
+  assert.ok(Math.abs(pMidRight.x - 0.75) < 1e-6);
+  assert.ok(Math.abs(pMidRight.y - 0.75) < 1e-6);
+
+  // Letterboxed landscape canvas (1600x800 = 2.0 aspect inside 400x400 box -> content is 400x200 centered at y=[100, 300])
+  const letterCanvas = {
+    width: 1600,
+    height: 800,
+    getBoundingClientRect: () => ({ left: 20, top: 10, width: 400, height: 400 }),
+  };
+  const pTopEdge = eventToNorm(letterCanvas, { clientX: 220, clientY: 110 });
+  assert.ok(Math.abs(pTopEdge.x - 0.5) < 1e-6);
+  assert.ok(Math.abs(pTopEdge.y - 0) < 1e-6);
 });
 
 test("rankAmbiguityMasks, computeMaskMetrics, and computeMaskIoU compute exact mask analytics", () => {
@@ -348,6 +387,13 @@ test("EdgeTamEngine enforces FIFO embed/segment, buffer cloning, coalesced load(
   const secondId = spawned[2].posted.filter((x) => x.msg.type === "load").at(-1).msg.loadId;
   assert.notEqual(firstId, secondId);
 
+  // Stale load-phase error from superseded loadId must ALSO be ignored (must not tear down active load!)
+  spawned[2].emit("message", {
+    data: { type: "error", id: null, loadId: firstId, message: "stale superseded error" },
+  });
+  assert.equal(spawned[2].terminated, false, "Stale error from superseded loadId must not terminate worker");
+  assert.equal(engine.worker, spawned[2]);
+
   spawned[2].emit("message", { data: { type: "ready", device: "webgpu", loadId: firstId } });
   assert.equal(engine.ready, false, "Stale ready from superseded loadId must be ignored");
   spawned[2].emit("message", { data: { type: "ready", device: "wasm", loadId: secondId } });
@@ -470,6 +516,7 @@ test("all 5 routes and worker satisfy strict 4.3.0 pin hygiene, literal repo IDs
   ];
   assert.equal(modelCalls.length, 2, "worker.js must pass literal repo ID to both ModelClass.from_pretrained call sites");
   assert.match(workerSrc, /if \(loadingPromise && loadingBackend !== reqBackend\)\s*\{\s*loadEpoch \+= 1;\s*\}/);
+  assert.match(workerSrc, /loadId:\s*data\.loadId \?\? null/);
 
   // All 5 routes structural checks
   const routes = [
@@ -483,6 +530,7 @@ test("all 5 routes and worker satisfy strict 4.3.0 pin hygiene, literal repo IDs
   for (const { rel, canonical } of routes) {
     const html = fs.readFileSync(path.join(ROOT, rel), "utf8");
     assert.ok(html.includes(`rel="canonical" href="${canonical}"`), `${rel} missing canonical URL`);
+    assert.match(html, /<nav class="crumbs"/, `${rel} must use shared .crumbs breadcrumb class`);
     assert.match(html, /<main[\s>]/, `${rel} missing <main> landmark`);
     assert.match(html, /class="ladder-nav"/, `${rel} missing .ladder-nav`);
     assert.match(html, /createModelLoader\(/, `${rel} must use shared createModelLoader`);
@@ -496,21 +544,24 @@ test("all 5 routes and worker satisfy strict 4.3.0 pin hygiene, literal repo IDs
     assert.match(html, /classList\.toggle\("err"/, `${rel} must surface errors via .status.err`);
     assert.match(html, /onDispose:/, `${rel} must wire onDispose`);
     assert.match(html, /pagehide/, `${rel} must clean up on pagehide`);
+    assert.match(html, /let imgSeq = 0/, `${rel} must guard async image loads with monotonic imgSeq`);
     assert.match(html, /min-block-size:\s*44px/, `${rel} must enforce >=44px tap targets`);
     assert.match(html, /Apache-2\.0/, `${rel} must cite Apache-2.0 license`);
     assert.doesNotMatch(html, /aspect-ratio:\s*3\s*\/\s*2/i, `${rel} must never hardcode aspect-ratio: 3 / 2`);
+    assert.doesNotMatch(html, /canvas\s*\{[^}]*object-fit:\s*contain/i, `${rel} must not letterbox interactive canvases via object-fit: contain`);
     assert.match(html, /fileInput\.disabled = (?:busy|anyBusy\(\))/, `${rel} must disable fileInput while busy`);
     for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
       assert.doesNotMatch(m[1], /#[0-9a-fA-F]{3,8}\b/, `${rel} <style> must contain zero raw hex colors`);
     }
   }
 
-  // Overview backend recovery & focus CSS
+  // Overview backend recovery, >=44px kb button width, & focus CSS
   const overviewHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
   assert.ok(overviewHtml.includes("facebook/EdgeTAM"));
   assert.match(overviewHtml, /let loaderLoaded = false/);
   assert.match(overviewHtml, /if \(\(!modelReady && !loaderLoaded\) \|\| busy\) return;/);
   assert.match(overviewHtml, /backendSelect\.addEventListener\("change"[\s\S]*?const mySeq = \+\+runSeq;/);
+  assert.match(overviewHtml, /\.et-kb-pad button\s*\{[^}]*min-inline-size:\s*44px/);
   assert.match(overviewHtml, /\.et-upload-btn:has\(:focus-visible\)/);
   assert.match(overviewHtml, /\.et-upload-btn:has\(:disabled\)/);
 
@@ -539,12 +590,17 @@ test("all 5 routes and worker satisfy strict 4.3.0 pin hygiene, literal repo IDs
     }
   }
 
-  // Practical snapshot-safe PNG export check
+  // Practical snapshot-safe PNG export & pointercancel cleanup checks
   const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
-  assert.match(practicalHtml, /const snapSeq = runSeq;[\s\S]*?const snapMode = compMode;[\s\S]*?await canvasToPngBlob\(outputCanvas\)/);
+  assert.match(
+    practicalHtml,
+    /const snapSeq = runSeq;[\s\S]*?const snapKey = currentImageKey;[\s\S]*?const snapDisplayLabel = currentLabel;[\s\S]*?await canvasToPngBlob\(outputCanvas\)/,
+  );
+  assert.match(practicalHtml, /if \(snapSeq !== runSeq \|\| snapKey !== currentImageKey\) return;/);
+  assert.match(practicalHtml, /promptCanvas\.addEventListener\("pointercancel"/);
   assert.match(practicalHtml, /\.p-upload-btn:has\(:focus-visible\)/);
 
-  // Multi-model dual loader, decoupled stages, Promise.allSettled, snapshot PNG export
+  // Multi-model dual loader, decoupled stages, Promise.allSettled, >=44px row btn width, snapshot PNG export
   const multiHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /modelId:\s*"onnx-community\/rfdetr_nano-ONNX"/);
@@ -553,6 +609,7 @@ test("all 5 routes and worker satisfy strict 4.3.0 pin hygiene, literal repo IDs
   assert.match(multiHtml, /Promise\.allSettled/);
   assert.match(multiHtml, /revokePendingDownloads/);
   assert.equal([...multiHtml.matchAll(/if \(detReady && segReady && !anyBusy\(\)\)/g)].length, 2);
+  assert.match(multiHtml, /\.mm-row-btn\s*\{[^}]*min-inline-size:\s*44px/);
   assert.match(multiHtml, /const snapKey = currentImageKey;[\s\S]*?await canvasToPngBlob\(stageCanvas\)/);
   assert.match(multiHtml, /\.mm-upload-btn:has\(:focus-visible\)/);
 
@@ -566,8 +623,14 @@ test("all 5 routes and worker satisfy strict 4.3.0 pin hygiene, literal repo IDs
     assert.deepEqual(validateCritique(q), [], "_questions.json must pass validateCritique");
     for (const fg of q.followUpGoals || []) {
       assert.equal(typeof fg.goal, "string");
-      assert.equal(typeof fg.kind, "string");
-      assert.equal(typeof fg.priority, "string");
+      assert.ok(
+        ["additive-demo", "targeted-fix"].includes(fg.kind),
+        `Invalid followUpGoals kind "${fg.kind}"`,
+      );
+      assert.ok(
+        ["low", "medium", "high"].includes(fg.priority),
+        `Invalid followUpGoals priority "${fg.priority}"`,
+      );
     }
   }
 });

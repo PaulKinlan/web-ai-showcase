@@ -225,10 +225,11 @@
       }
       .p-canvas-wrap canvas {
         display: block;
-        inline-size: 100%;
+        inline-size: auto;
+        max-inline-size: 100%;
         block-size: auto;
         max-block-size: 58vh;
-        object-fit: contain;
+        margin-inline: auto;
       }
       #prompt-canvas {
         cursor: crosshair;
@@ -277,7 +278,7 @@
     </style>
   </head>
   <body>
-    <nav class="crumb" aria-label="Breadcrumb">
+    <nav class="crumbs" aria-label="Breadcrumb">
       <a href="../../../">← All models</a>
       <span aria-hidden="true">/</span>
       <a href="../">Meta EdgeTAM</a>
@@ -476,6 +477,7 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let imgSeq = 0;
       let exportBusy = false;
 
       let currentPreset = PRACTICAL_PRESETS[0];
@@ -686,6 +688,7 @@
       }
 
       async function selectPreset(presetId, { autoRun = true } = {}) {
+        const myImgSeq = ++imgSeq;
         const preset = PRACTICAL_PRESETS.find((p) => p.id === presetId) || PRACTICAL_PRESETS[0];
         currentPreset = preset;
         currentLabel = preset.label;
@@ -694,6 +697,7 @@
         }
         try {
           const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
           revokeUploadUrl();
           currentImg = img;
           currentImageKey = `practical:${preset.id}`;
@@ -709,6 +713,7 @@
             await runSegment();
           }
         } catch (err) {
+          if (myImgSeq !== imgSeq) return;
           setStatus(`Could not load "${preset.label}": ${err?.message || err}`, true);
         }
       }
@@ -782,6 +787,11 @@
         renderViews();
         if (modelReady) void runSegment();
       });
+      promptCanvas.addEventListener("pointercancel", () => {
+        dragStart = null;
+        draftBox = null;
+        renderViews();
+      });
 
       for (const btn of compModeBar.querySelectorAll("button[data-comp]")) {
         btn.addEventListener("click", () => {
@@ -821,8 +831,13 @@
         const file = fileInput.files?.[0];
         fileInput.value = "";
         if (!file) return;
+        const myImgSeq = ++imgSeq;
         try {
           const loaded = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(loaded.objectUrl); } catch { /* ignore */ }
+            return;
+          }
           revokeUploadUrl();
           uploadedObjectUrl = loaded.objectUrl;
           currentPreset = null;
@@ -843,6 +858,7 @@
             await runSegment();
           }
         } catch (err) {
+          if (myImgSeq !== imgSeq) return;
           setStatus(err?.message || "Invalid image file.", true);
         }
       });
@@ -851,7 +867,9 @@
       downloadPngBtn.addEventListener("click", async () => {
         if (!lastResult || exportBusy) return;
         const snapSeq = runSeq;
-        const snapLabel = currentLabel.replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() || "subject";
+        const snapKey = currentImageKey;
+        const snapDisplayLabel = currentLabel;
+        const snapLabel = snapDisplayLabel.replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() || "subject";
         const snapMode = compMode;
         const snapWidth = outputCanvas.width;
         const snapHeight = outputCanvas.height;
@@ -859,10 +877,10 @@
         syncControls();
         try {
           const blob = await canvasToPngBlob(outputCanvas);
-          if (snapSeq !== runSeq) return;
+          if (snapSeq !== runSeq || snapKey !== currentImageKey) return;
           triggerBlobDownload(blob, `edgetam-${snapLabel}-${snapMode}.png`);
           setStatus(
-            `Exported ${snapWidth}×${snapHeight} PNG (${MODE_LABELS[snapMode] || snapMode}) for "${currentLabel}".`,
+            `Exported ${snapWidth}×${snapHeight} PNG (${MODE_LABELS[snapMode] || snapMode}) for "${snapDisplayLabel}".`,
           );
         } catch (err) {
           setStatus(`PNG export failed: ${err?.message || err}`, true);

@@ -228,6 +228,15 @@ export class EdgeTamEngine {
         break;
       }
       case "error": {
+        // Ignore stale load-phase errors from a superseded earlier backend load.
+        if (
+          msg.id == null &&
+          msg.loadId != null &&
+          this._activeLoadId != null &&
+          msg.loadId !== this._activeLoadId
+        ) {
+          break;
+        }
         const err = new Error(msg.message || "Meta EdgeTAM worker error");
         if (msg.id != null) {
           const job = this._pending.get(msg.id);
@@ -709,8 +718,29 @@ export function closeOverlayBitmaps(overlays) {
 export function eventToNorm(canvas, evt) {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return { x: 0.5, y: 0.5 };
-  const x = (evt.clientX - rect.left) / rect.width;
-  const y = (evt.clientY - rect.top) / rect.height;
+  let contentLeft = rect.left;
+  let contentTop = rect.top;
+  let contentW = rect.width;
+  let contentH = rect.height;
+
+  const cw = Number(canvas.width) || 0;
+  const ch = Number(canvas.height) || 0;
+  if (cw > 0 && ch > 0) {
+    const contentAspect = cw / ch;
+    const boxAspect = rect.width / rect.height;
+    if (Math.abs(contentAspect - boxAspect) > 1e-3) {
+      if (contentAspect < boxAspect) {
+        contentW = rect.height * contentAspect;
+        contentLeft = rect.left + (rect.width - contentW) / 2;
+      } else {
+        contentH = rect.width / contentAspect;
+        contentTop = rect.top + (rect.height - contentH) / 2;
+      }
+    }
+  }
+
+  const x = (evt.clientX - contentLeft) / Math.max(1e-6, contentW);
+  const y = (evt.clientY - contentTop) / Math.max(1e-6, contentH);
   return {
     x: Math.min(1, Math.max(0, x)),
     y: Math.min(1, Math.max(0, y)),

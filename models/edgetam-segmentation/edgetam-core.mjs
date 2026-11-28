@@ -278,19 +278,19 @@ export const PRESET_IMAGES = [
   },
   {
     id: "people-yoga",
-    label: "Outdoor yoga",
+    label: "Sunset yoga pose",
     category: "Scene",
     repoPath: "media/assets/people-yoga.jpg",
-    alt: "People practicing yoga outdoors on a lawn",
+    alt: "A person holding a yoga pose against a sunset sky",
     width: 1600,
     height: 1067,
     license: "CC BY 2.0",
-    credit: "CC BY 2.0",
+    credit: "Zach Dischner",
     defaultPoint: { x: 0.5, y: 0.52, label: 1 },
     refinementSteps: [
       {
         title: "Step 1: Person click",
-        note: "Click a person in the scene.",
+        note: "Click the person in the scene.",
         points: [{ x: 0.5, y: 0.52, label: 1 }],
       },
       {
@@ -302,8 +302,8 @@ export const PRESET_IMAGES = [
         ],
       },
       {
-        title: "Step 3: − Background lawn point",
-        note: "Exclude surrounding lawn.",
+        title: "Step 3: − Sunset sky point",
+        note: "Exclude surrounding sunset sky.",
         points: [
           { x: 0.5, y: 0.52, label: 1 },
           { x: 0.5, y: 0.36, label: 1 },
@@ -314,14 +314,14 @@ export const PRESET_IMAGES = [
   },
   {
     id: "city-street",
-    label: "City street",
+    label: "Évora street",
     category: "Scene",
     repoPath: "media/assets/city-street.jpg",
-    alt: "Busy urban city street with vehicles and pedestrians",
+    alt: "Narrow medieval pedestrian street scene in Évora, Portugal",
     width: 1063,
     height: 1600,
     license: "CC BY 2.0",
-    credit: "CC BY 2.0",
+    credit: "Ken & Nyetta",
     defaultPoint: { x: 0.48, y: 0.64, label: 1 },
     refinementSteps: [
       {
