@@ -612,6 +612,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/png", "image/jpeg", "image/webp"],
     sampleLocalFile: "darkroom.js",
   },
+  "radio.webai.show": {
+    mount: "/showcases/codec-radio",
+    name: "Codec Radio — 1 kbps Neural Voice Postcard",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "codec-radio.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -723,7 +730,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   );
   assert.deepEqual(
     micSelfHosts.sort(),
-    ["melody.webai.show", "studio.webai.show", "voice.webai.show"],
+    ["melody.webai.show", "radio.webai.show", "studio.webai.show", "voice.webai.show"],
     "microphone=(self) granted only to audio apps",
   );
 

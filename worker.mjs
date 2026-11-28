@@ -166,6 +166,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
     fileHandlers: IMAGE_FILE_HANDLERS,
   }),
+  "radio.webai.show": Object.freeze({
+    host: "radio.webai.show",
+    slug: "codec-radio",
+    mount: "/showcases/codec-radio",
+    name: "Codec Radio — 1 kbps Neural Voice Postcard",
+    shortName: "Codec Radio",
+    description:
+      "Compress voice messages into ~600-byte ~1 kbps URL #hash postcards locally with SNAC 24kHz, Smart-Turn v3, and WeSpeaker.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "📻",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
