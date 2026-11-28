@@ -620,15 +620,23 @@ test("all 5 routes, worker, client, and schemas satisfy strict static invariants
     }
   }
 
-  // Multi-model dual loader checks
+  // Multi-model dual loader & review-hardened staleness/header checks
   const multiHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /modelId:\s*"Xenova\/ms-marco-MiniLM-L-6-v2"/);
   assert.match(multiHtml, /stage1Seq/);
-  assert.match(multiHtml, /stage2Seq/);
-  assert.match(multiHtml, /stage1Busy/);
-  assert.match(multiHtml, /stage2Busy/);
+  assert.match(multiHtml, /stage2Seq\s*\+=\s*1/);
+  assert.match(multiHtml, /snap\.seq !== lastStage1Snap\?\.seq/);
+  assert.match(multiHtml, /clearBumpCanvas\(\)/);
   assert.match(multiHtml, /if \(!s1Aligned && !s2Aligned\) return;/);
+
+  // Review blockers regression guards: narrow bump chart headers, 384-d vs 2_Dense honesty, Basics >=3 target split
+  assert.match(clientSrc, /narrow \? "S1: LEAF" : "STAGE 1: LEAF BI-ENCODER"/);
+  assert.match(clientSrc, /truncateTextToFit\(ctx, leftHeader, maxHeaderW\)/);
+  const overviewHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(overviewHtml, /2_Dense/);
+  const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
+  assert.match(basicsHtml, /passageLines\.length >= 3 \? \[0, 1\] : \[0\]/);
 
   // Validate conformance.json
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));

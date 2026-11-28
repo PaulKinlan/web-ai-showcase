@@ -1106,14 +1106,17 @@ export function renderBumpChartCanvas(canvas, shifts) {
   const leftX = sidePad + leftLabelW + 14;
   const rightX = width - sidePad - rightLabelW - 14;
 
-  // Column headers
+  // Column headers (compact + truncated on narrow 360px viewports to guarantee zero overlap)
+  const maxHeaderW = Math.max(40, Math.floor((width - sidePad * 2) / 2) - 6);
+  const leftHeader = narrow ? "S1: LEAF" : "STAGE 1: LEAF BI-ENCODER";
+  const rightHeader = narrow ? "S2: RERANK" : "STAGE 2: CROSS-ENCODER";
   ctx.font = `700 11px ${tokens.fontMono}`;
   ctx.fillStyle = tokens.muted;
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
-  ctx.fillText("STAGE 1: LEAF BI-ENCODER", sidePad, 10);
+  ctx.fillText(truncateTextToFit(ctx, leftHeader, maxHeaderW), sidePad, 10);
   ctx.textAlign = "right";
-  ctx.fillText("STAGE 2: CROSS-ENCODER", width - sidePad, 10);
+  ctx.fillText(truncateTextToFit(ctx, rightHeader, maxHeaderW), width - sidePad, 10);
 
   const yOfRank = (rank) => padT + (rank - 1) * rowH + rowH / 2;
 

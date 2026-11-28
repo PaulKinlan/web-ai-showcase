@@ -1301,7 +1301,7 @@ export const MULTIMODEL_PRESETS = [
         id: "L1",
         title: "Teacher-Aligned Asymmetric Retrieval",
         relevant: true,
-        text: "Yes — mdbr-leaf-ir is distilled via LEAF to remain directly aligned with Snowflake/snowflake-arctic-embed-m-v1.5, so fast 23M-param query embeddings can search documents indexed once by the larger teacher.",
+        text: "Yes — via its SentenceTransformers 2_Dense (384 to 768) projection layer, mdbr-leaf-ir aligns directly with Snowflake/snowflake-arctic-embed-m-v1.5 so fast 23M-param query embeddings can search documents indexed once by the larger teacher.",
       },
       {
         id: "L2",
@@ -1337,7 +1337,7 @@ export const MULTIMODEL_PRESETS = [
         id: "L7",
         title: "Mean Pooling & L2 Norm",
         relevant: false,
-        text: "The ONNX export of mdbr-leaf-ir applies mean token pooling over final hidden states followed by L2 normalization to emit 384-d unit vectors.",
+        text: "The browser ONNX export of mdbr-leaf-ir runs the 384-d MiniLM-L6-v2 LEAF backbone (mean pooling + L2 normalization) without the optional 2_Dense 768-d SentenceTransformers projection layer.",
       },
       {
         id: "L8",
