@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/bird-species-classification/practical/" />
+    <title>Practical · Field Sightings Batch Checklist &amp; Biodiversity Logger · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Batch-classify a multi-photo birdwatching roll locally in-browser with EfficientNet-B2 (525 species), filter sightings by confidence floor, tally species richness, and export Darwin-Core JSON or formula-safe CSV."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+    <style>
+      .pr-progress-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        margin: 0.65rem 0;
+      }
+      .pr-progress-meta {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.4rem;
+        font-family: var(--font-mono);
+        font-size: 0.78rem;
+        color: var(--muted);
+      }
+      .pr-thumb-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        min-inline-size: 10rem;
+      }
+      .pr-thumb-cell img {
+        inline-size: 3.25rem;
+        block-size: 3.25rem;
+        object-fit: cover;
+        border-radius: calc(var(--radius-sm) - 3px);
+        border: 1px solid var(--border);
+        flex: none;
+      }
+      .pr-row-btn {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+        padding: 0.35rem 0.7rem;
+        font-size: 0.8rem;
+      }
+      .pr-tally-strip {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 0.6rem 0;
+      }
+      .pr-detail-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+        gap: 1rem;
+        align-items: start;
+        margin-top: 0.7rem;
+      }
+      .pr-detail-img {
+        display: block;
+        inline-size: auto;
+        max-inline-size: 100%;
+        max-block-size: 18rem;
+        block-size: auto;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+      }
+      .pr-table tr.is-selected td {
+        background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Bird species classification</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Bird species classification use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · batch field checklist · WASM fp32 · ~34 MB</p>
+      <h1>Field Sightings Batch Checklist &amp; Biodiversity Logger</h1>
+      <p class="lede">
+        Turn a folder of birdwatching photographs into an offline biodiversity checklist — zero cloud
+        uploads. Batch-classify the bundled 4-species roll or upload your own multi-photo field roll,
+        filter low-confidence sightings live with the confidence floor, inspect per-photo Top-5
+        rankings, and export a <strong>Darwin-Core-inspired JSON</strong> or
+        <strong>formula-safe CSV</strong> sightings ledger.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="model-h">
+        <h2 id="model-h" style="margin-top:0;border:0;padding:0">1 · On-device classifier</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="batch-status" role="status" aria-live="polite">
+          Prepare the EfficientNet-B2 classifier above to batch-classify your sightings roll.
+        </p>
+        <p class="status err" id="err-status" role="alert" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="roll-h">
+        <h2 id="roll-h" style="margin-top:0;border:0;padding:0">2 · Sighting roll &amp; batch controls</h2>
+        <p class="muted" style="margin:0.25rem 0 0.5rem;font-size:0.88rem">
+          Start with the 4 licensed bird samples, add a non-bird control to see how the confidence floor
+          flags uncertain guesses, or upload multiple bird photos from your device.
+        </p>
+
+        <div class="sample-strip" id="roll-strip" role="group" aria-label="Bundled bird sightings preview"></div>
+
+        <div class="bird-toolbar">
+          <button type="button" id="run-batch-btn" disabled>Classify Sighting Roll</button>
+          <button type="button" class="secondary" id="add-files-btn">Add Photos…</button>
+          <input type="file" id="batch-file-input" accept="image/*" multiple hidden />
+          <button type="button" class="secondary" id="reset-roll-btn">Reset to 4-Bird Roll</button>
+          <button type="button" class="secondary" id="add-control-btn">Add Non-Bird Control (Dog)</button>
+          <button type="button" class="secondary" id="clear-roll-btn">Clear Roll</button>
+        </div>
+
+        <div class="pr-progress-wrap">
+          <div class="pr-progress-meta">
+            <span id="prog-label">0 of 0 classified</span>
+            <span id="prog-ms">Total inference: –</span>
+          </div>
+          <progress id="batch-progress" value="0" max="1" aria-label="Batch classification progress"></progress>
+        </div>
+
+        <div class="bird-slider-row">
+          <label for="floor-range">Acceptance confidence floor (live)</label>
+          <input type="range" id="floor-range" min="0" max="0.90" step="0.05" value="0.50" />
+          <output id="floor-out" for="floor-range">50%</output>
+        </div>
+
+        <div class="bird-toolbar" style="margin-top:0.25rem">
+          <label class="bird-check" for="flagged-only-chk">
+            <input type="checkbox" id="flagged-only-chk" />
+            <span>Show flagged / below-floor sightings only</span>
+          </label>
+          <button type="button" class="secondary" id="export-csv-btn" disabled>Export Checklist CSV</button>
+          <button type="button" class="secondary" id="export-json-btn" disabled>Export Darwin Core JSON</button>
+        </div>
+
+        <div class="bird-metrics" aria-label="Biodiversity checklist summary">
+          <div class="bird-metric"><span>Classified</span><strong id="m-classified">0 / 0</strong></div>
+          <div class="bird-metric"><span>Accepted ≥ Floor</span><strong id="m-accepted">0</strong></div>
+          <div class="bird-metric"><span>Unique Species</span><strong id="m-unique">0</strong></div>
+          <div class="bird-metric"><span>Flagged / Review</span><strong id="m-flagged">0</strong></div>
+          <div class="bird-metric"><span>Mean Top-1</span><strong id="m-mean">–</strong></div>
+        </div>
+
+        <div id="species-tally" class="pr-tally-strip" aria-label="Accepted species richness tally"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="ledger-h">
+        <h2 id="ledger-h" style="margin-top:0;border:0;padding:0">3 · Sightings ledger</h2>
+        <div class="bird-table-wrap">
+          <table class="pr-table">
+            <caption>On-device bird sightings checklist classified by EfficientNet-B2</caption>
+            <thead>
+              <tr>
+                <th scope="col">Photo</th>
+                <th scope="col">Top-1 Species</th>
+                <th scope="col">Top-1 / Margin</th>
+                <th scope="col">Verdict</th>
+                <th scope="col">Floor Check</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="ledger-rows">
+              <tr><td colspan="7" class="muted">No sightings loaded.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="detail-h" id="detail-panel" hidden>
+        <h2 id="detail-h" style="margin-top:0;border:0;padding:0">4 · Selected sighting Top-5 breakdown</h2>
+        <div class="pr-detail-grid">
+          <div>
+            <img id="detail-img" class="pr-detail-img" alt="Selected bird sighting" />
+            <p class="muted" id="detail-meta" style="font-size:0.82rem;margin:0.45rem 0 0"></p>
+          </div>
+          <div>
+            <h3 id="detail-species" style="margin-top:0">–</h3>
+            <p class="muted" id="detail-verdict" style="font-size:0.86rem;margin:0 0 0.6rem">–</p>
+            <div class="bird-bars" id="detail-bars"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Part of <a href="/web-ai-showcase/">Web AI Showcase</a> ·
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild Crop &amp; Occlusion Lab →</a> ·
+      <a href="/web-ai-showcase/image-credits/">Image credits</a>
+    </footer>
+
+    <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import {
+        BIRD_SAMPLES,
+        classifyAmbiguityVerdict,
+        computeConfidenceMetrics,
+        CONTROL_SAMPLES,
+        formatDarwinCoreJson,
+        formatSightingsCsv,
+        inferSpeciesProfile,
+        MAX_TOP_K,
+        MODEL_ID,
+        normalizePredictions,
+        sampleRelativeUrl,
+        SIZE_MB,
+        summarizeChecklist,
+      } from "../birds-core.mjs";
+      import {
+        BIRD_CSS,
+        BirdEngine,
+        loadImageElement,
+        loadUploadedImage,
+        renderBars,
+        revokePendingDownloads,
+        toAbsoluteAssetUrl,
+        triggerBlobDownload,
+      } from "../birds.js";
+
+      const style = document.createElement("style");
+      style.textContent = BIRD_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new BirdEngine();
+
+      let ready = false;
+      let busy = false;
+      let batchSeq = 0;
+      let itemCounter = 0;
+      let selectedId = null;
+      let queuedAction = null; // null | "reclassify"
+
+      /**
+       * Array of roll items:
+       * { id, name, fileName, previewUrl, imageArg, alt, width, height, labels, ms, capturedAt, error }
+       */
+      let roll = [];
+
+      function currentFloor() {
+        return Number($("floor-range").value) || 0;
+      }
+
+      function setStatus(msg, ok = false) {
+        $("batch-status").textContent = msg;
+        $("batch-status").className = ok ? "status ok" : "status";
+      }
+
+      function setError(msg) {
+        $("err-status").textContent = msg || "";
+        $("err-status").hidden = !msg;
+      }
+
+      function syncControls() {
+        const hasRoll = roll.length > 0;
+        const classified = roll.filter((r) => Array.isArray(r.labels) && r.labels.length > 0);
+
+        $("run-batch-btn").disabled = !ready || busy || !hasRoll;
+        $("add-files-btn").disabled = busy;
+        $("batch-file-input").disabled = busy;
+        $("reset-roll-btn").disabled = busy;
+        $("add-control-btn").disabled = busy || roll.some((r) => r.sourceKey === "dog-outdoor");
+        $("clear-roll-btn").disabled = busy || !hasRoll;
+
+        $("export-csv-btn").disabled = busy || classified.length === 0;
+        $("export-json-btn").disabled = busy || classified.length === 0;
+      }
+
+      function renderRollStrip() {
+        const frag = document.createDocumentFragment();
+        for (const item of roll) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sample-btn";
+          btn.setAttribute("aria-pressed", String(item.id === selectedId));
+          btn.disabled = busy;
+          const img = document.createElement("img");
+          img.src = item.previewUrl;
+          img.alt = item.alt;
+          const lbl = document.createElement("span");
+          lbl.className = "sample-lbl";
+          lbl.textContent = item.name;
+          btn.append(img, lbl);
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            selectedId = item.id;
+            renderAll();
+          });
+          frag.append(btn);
+        }
+        $("roll-strip").replaceChildren(frag);
+      }
+
+      function renderDetailPanel() {
+        const item = roll.find((r) => r.id === selectedId);
+        if (!item || !Array.isArray(item.labels) || !item.labels.length) {
+          $("detail-panel").hidden = true;
+          return;
+        }
+        const metrics = computeConfidenceMetrics(item.labels);
+        const verdict = classifyAmbiguityVerdict(item.labels);
+        const profile = inferSpeciesProfile(metrics.top1.label);
+
+        $("detail-panel").hidden = false;
+        $("detail-img").src = item.previewUrl;
+        $("detail-img").alt = item.alt;
+        $("detail-meta").textContent =
+          `${item.fileName} · ${item.width}×${item.height} · ${profile.familyGroup} · ${item.ms} ms`;
+        $("detail-species").textContent =
+          `${metrics.top1.displayName} (${(metrics.top1.score * 100).toFixed(1)}%)`;
+        $("detail-verdict").textContent =
+          `${verdict.label} — ${verdict.reason} Entropy ${metrics.entropyBits.toFixed(2)} bits.`;
+        renderBars($("detail-bars"), item.labels.slice(0, 5), { minConfidence: currentFloor() });
+      }
+
+      function renderAll() {
+        const floor = currentFloor();
+        $("floor-out").textContent = `${Math.round(floor * 100)}%`;
+        const summary = summarizeChecklist(roll, { confidenceFloor: floor });
+        const flaggedOnly = $("flagged-only-chk").checked;
+
+        $("m-classified").textContent = `${summary.classifiedCount} / ${summary.totalPhotos}`;
+        $("m-accepted").textContent = String(summary.acceptedCount);
+        $("m-unique").textContent = String(summary.uniqueSpeciesCount);
+        $("m-flagged").textContent = String(summary.flaggedCount);
+        $("m-mean").textContent = summary.classifiedCount
+          ? `${(summary.meanTop1Confidence * 100).toFixed(1)}%`
+          : "–";
+
+        const prog = $("batch-progress");
+        prog.max = Math.max(1, roll.length);
+        prog.value = summary.classifiedCount;
+        $("prog-label").textContent = `${summary.classifiedCount} of ${roll.length} classified`;
+        const totalMs = roll.reduce((acc, r) => acc + (Number(r.ms) || 0), 0);
+        $("prog-ms").textContent = totalMs > 0 ? `Total inference: ${totalMs} ms` : "Total inference: –";
+
+        // Accepted species richness tally chips
+        const tallyFrag = document.createDocumentFragment();
+        if (summary.speciesCounts.length) {
+          for (const sp of summary.speciesCounts) {
+            const chip = document.createElement("span");
+            chip.className = "tag tag-run";
+            chip.textContent = `${sp.displayName} ×${sp.count} (peak ${(sp.maxScore * 100).toFixed(0)}%)`;
+            tallyFrag.append(chip);
+          }
+        } else if (summary.classifiedCount > 0) {
+          const emptyChip = document.createElement("span");
+          emptyChip.className = "tag tag-flag";
+          emptyChip.textContent = `0 species meet the ${Math.round(floor * 100)}% floor — lower the floor to inspect`;
+          tallyFrag.append(emptyChip);
+        }
+        $("species-tally").replaceChildren(tallyFrag);
+
+        renderRollStrip();
+
+        // Sightings table
+        const tbody = $("ledger-rows");
+        if (!roll.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = "Roll is empty. Reset to the 4-Bird Roll or click Add Photos…";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          renderDetailPanel();
+          syncControls();
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        let shownRows = 0;
+
+        for (const item of roll) {
+          const hasResult = Array.isArray(item.labels) && item.labels.length > 0;
+          const metrics = hasResult ? computeConfidenceMetrics(item.labels) : null;
+          const verdict = hasResult ? classifyAmbiguityVerdict(item.labels) : null;
+          const meetsFloor = hasResult ? metrics.top1.score >= floor : false;
+
+          if (flaggedOnly && hasResult && meetsFloor) continue;
+          shownRows += 1;
+
+          const tr = document.createElement("tr");
+          if (item.id === selectedId) tr.className = "is-selected";
+
+          // Photo cell
+          const tdPhoto = document.createElement("td");
+          const cellBox = document.createElement("div");
+          cellBox.className = "pr-thumb-cell";
+          const img = document.createElement("img");
+          img.src = item.previewUrl;
+          img.alt = item.alt;
+          const metaDiv = document.createElement("div");
+          const nameStrong = document.createElement("strong");
+          nameStrong.style.display = "block";
+          nameStrong.textContent = item.name;
+          const dimsSpan = document.createElement("span");
+          dimsSpan.className = "muted bird-mono";
+          dimsSpan.textContent = item.width && item.height ? `${item.width}×${item.height}` : "pending";
+          metaDiv.append(nameStrong, dimsSpan);
+          cellBox.append(img, metaDiv);
+          tdPhoto.append(cellBox);
+
+          // Top-1 species cell
+          const tdSpecies = document.createElement("td");
+          if (hasResult) {
+            const spStrong = document.createElement("strong");
+            spStrong.style.display = "block";
+            spStrong.textContent = metrics.top1.displayName;
+            const fam = document.createElement("span");
+            fam.className = "muted";
+            fam.style.fontSize = "0.78rem";
+            fam.textContent = inferSpeciesProfile(metrics.top1.label).familyGroup;
+            tdSpecies.append(spStrong, fam);
+          } else if (item.error) {
+            tdSpecies.className = "status err";
+            tdSpecies.textContent = item.error;
+          } else {
+            tdSpecies.className = "muted";
+            tdSpecies.textContent = "Queued…";
+          }
+
+          // Top-1 / Margin cell
+          const tdProb = document.createElement("td");
+          tdProb.className = "bird-mono";
+          tdProb.textContent = hasResult
+            ? `${(metrics.top1.score * 100).toFixed(1)}% · Δ${metrics.marginPct.toFixed(1)} pp`
+            : "–";
+
+          // Verdict badge cell
+          const tdVerdict = document.createElement("td");
+          const badge = document.createElement("span");
+          badge.className = hasResult ? `bird-badge is-${verdict.tone}` : "bird-badge";
+          badge.textContent = hasResult ? verdict.label : "Pending";
+          tdVerdict.append(badge);
+
+          // Floor check cell
+          const tdFloor = document.createElement("td");
+          const floorBadge = document.createElement("span");
+          if (!hasResult) {
+            floorBadge.className = "bird-badge";
+            floorBadge.textContent = "–";
+          } else if (meetsFloor) {
+            floorBadge.className = "bird-badge is-good";
+            floorBadge.textContent = "Accepted";
+          } else {
+            floorBadge.className = "bird-badge is-warn";
+            floorBadge.textContent = "Below floor";
+          }
+          tdFloor.append(floorBadge);
+
+          // Latency cell
+          const tdMs = document.createElement("td");
+          tdMs.className = "bird-mono";
+          tdMs.textContent = hasResult ? `${item.ms} ms` : "–";
+
+          // Inspect button cell
+          const tdAct = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary pr-row-btn";
+          btn.textContent = "Top-5";
+          btn.setAttribute("aria-label", `Inspect Top-5 species for ${item.name}`);
+          btn.disabled = !hasResult;
+          btn.addEventListener("click", () => {
+            selectedId = item.id;
+            renderAll();
+          });
+          tdAct.append(btn);
+
+          tr.append(tdPhoto, tdSpecies, tdProb, tdVerdict, tdFloor, tdMs, tdAct);
+          frag.append(tr);
+        }
+
+        if (shownRows === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = `All classified sightings meet or exceed the ${Math.round(floor * 100)}% confidence floor.`;
+          tr.append(td);
+          tbody.replaceChildren(tr);
+        } else {
+          tbody.replaceChildren(frag);
+        }
+
+        renderDetailPanel();
+        syncControls();
+      }
+
+      async function buildSampleEntry(sample) {
+        const relUrl = sampleRelativeUrl(sample, 1);
+        const absUrl = toAbsoluteAssetUrl(relUrl);
+        let width = sample.width;
+        let height = sample.height;
+        try {
+          const img = await loadImageElement(absUrl);
+          width = img.naturalWidth;
+          height = img.naturalHeight;
+        } catch { /* fallback to manifest dims */ }
+        return {
+          id: `sighting-${++itemCounter}`,
+          sourceKey: sample.id,
+          name: sample.name,
+          fileName: sample.file,
+          previewUrl: relUrl,
+          imageArg: absUrl,
+          alt: sample.alt,
+          width,
+          height,
+          labels: null,
+          ms: 0,
+          capturedAt: null,
+          error: "",
+        };
+      }
+
+      async function resetToBundledRoll() {
+        if (busy) return;
+        setError("");
+        roll = await Promise.all(BIRD_SAMPLES.map((s) => buildSampleEntry(s)));
+        selectedId = roll[0]?.id || null;
+        renderAll();
+        if (ready) {
+          setStatus(`Loaded ${roll.length} bundled bird sightings — click Classify Sighting Roll to score all.`);
+        }
+      }
+
+      async function runBatchClassification({ onlyUnclassified = false } = {}) {
+        if (!ready || !roll.length) return;
+        if (busy) {
+          queuedAction = "reclassify";
+          return;
+        }
+        const mySeq = ++batchSeq;
+        busy = true;
+        setError("");
+        syncControls();
+        renderRollStrip();
+
+        // Snapshot target items so live filtering never mutates iteration order
+        const targets = onlyUnclassified
+          ? roll.filter((item) => !Array.isArray(item.labels) || !item.labels.length)
+          : roll.slice();
+
+        if (!targets.length) {
+          busy = false;
+          syncControls();
+          setStatus("All sightings in the current roll are already classified.", true);
+          return;
+        }
+
+        let completedThisRun = 0;
+        let releasedMidBatch = false;
+
+        try {
+          for (let i = 0; i < targets.length; i++) {
+            if (mySeq !== batchSeq || !ready) {
+              releasedMidBatch = true;
+              break;
+            }
+            const item = targets[i];
+            setStatus(`Classifying ${i + 1}/${targets.length}: ${item.name}…`);
+            try {
+              const res = await engine.classify(item.imageArg, MAX_TOP_K);
+              if (mySeq !== batchSeq || !ready) {
+                releasedMidBatch = true;
+                break;
+              }
+              item.labels = normalizePredictions(res.labels, { topK: MAX_TOP_K });
+              item.ms = res.ms;
+              item.capturedAt = new Date().toISOString();
+              item.error = "";
+              completedThisRun += 1;
+              if (!selectedId) selectedId = item.id;
+              renderAll();
+            } catch (err) {
+              if (mySeq !== batchSeq || !ready) {
+                releasedMidBatch = true;
+                break;
+              }
+              item.error = err?.message || String(err);
+              renderAll();
+            }
+          }
+
+          if (releasedMidBatch || mySeq !== batchSeq || !ready) {
+            const totalDone = roll.filter((r) => Array.isArray(r.labels) && r.labels.length).length;
+            setStatus(
+              `Batch paused after ${totalDone}/${roll.length} photo(s) — model released from memory. Reload above to classify remaining photos.`,
+            );
+          } else {
+            const summary = summarizeChecklist(roll, { confidenceFloor: currentFloor() });
+            setStatus(
+              `Batch complete: ${summary.classifiedCount}/${roll.length} classified · ${summary.uniqueSpeciesCount} unique species accepted at ≥${Math.round(currentFloor() * 100)}% (${summary.flaggedCount} flagged).`,
+              true,
+            );
+          }
+        } finally {
+          if (mySeq === batchSeq) {
+            busy = false;
+            renderAll();
+            if (queuedAction && ready) {
+              queuedAction = null;
+              void runBatchClassification({ onlyUnclassified: true });
+            }
+          }
+        }
+      }
+
+      $("run-batch-btn").addEventListener("click", () => void runBatchClassification({ onlyUnclassified: false }));
+      $("reset-roll-btn").addEventListener("click", () => void resetToBundledRoll());
+
+      $("add-control-btn").addEventListener("click", async () => {
+        if (busy) return;
+        const dog = CONTROL_SAMPLES[0];
+        if (roll.some((r) => r.sourceKey === dog.id)) return;
+        const entry = await buildSampleEntry(dog);
+        roll.push(entry);
+        renderAll();
+        setStatus("Added Dog on Grass non-bird control — click Classify Sighting Roll to score it.");
+      });
+
+      $("clear-roll-btn").addEventListener("click", () => {
+        if (busy) return;
+        roll = [];
+        selectedId = null;
+        setError("");
+        renderAll();
+        setStatus("Cleared sighting roll.");
+      });
+
+      $("add-files-btn").addEventListener("click", () => {
+        if (busy) return;
+        $("batch-file-input").click();
+      });
+
+      $("batch-file-input").addEventListener("change", async () => {
+        const files = [...($("batch-file-input").files || [])];
+        $("batch-file-input").value = "";
+        if (!files.length || busy) return;
+        setError("");
+        let added = 0;
+        const errors = [];
+        for (const f of files) {
+          try {
+            const { dataUrl, width, height } = await loadUploadedImage(f);
+            roll.push({
+              id: `sighting-${++itemCounter}`,
+              sourceKey: `upload-${itemCounter}`,
+              name: f.name.replace(/\.[^.]+$/, "") || f.name,
+              fileName: f.name,
+              previewUrl: dataUrl,
+              imageArg: dataUrl,
+              alt: `Uploaded sighting photo: ${f.name}`,
+              width,
+              height,
+              labels: null,
+              ms: 0,
+              capturedAt: null,
+              error: "",
+            });
+            added += 1;
+          } catch (err) {
+            errors.push(`${f.name}: ${err?.message || err}`);
+          }
+        }
+        if (errors.length) setError(`Skipped ${errors.length} file(s): ${errors.join("; ")}`);
+        if (added > 0) {
+          renderAll();
+          setStatus(`Added ${added} uploaded photo(s) to the sighting roll.`);
+          if (ready) void runBatchClassification({ onlyUnclassified: true });
+        }
+      });
+
+      $("floor-range").addEventListener("input", renderAll);
+      $("flagged-only-chk").addEventListener("change", renderAll);
+
+      $("export-csv-btn").addEventListener("click", () => {
+        const classified = roll.filter((r) => Array.isArray(r.labels) && r.labels.length > 0);
+        if (!classified.length) return;
+        const snapFloor = currentFloor();
+        const csv = formatSightingsCsv(classified, { confidenceFloor: snapFloor });
+        triggerBlobDownload(
+          new Blob([csv], { type: "text/csv;charset=utf-8" }),
+          "bird-sightings-checklist.csv",
+        );
+      });
+
+      $("export-json-btn").addEventListener("click", () => {
+        const classified = roll.filter((r) => Array.isArray(r.labels) && r.labels.length > 0);
+        if (!classified.length) return;
+        const snapFloor = currentFloor();
+        const json = formatDarwinCoreJson(classified, {
+          confidenceFloor: snapFloor,
+          generatedAt: new Date().toISOString(),
+        });
+        triggerBlobDownload(
+          new Blob([json], { type: "application/json;charset=utf-8" }),
+          "bird-sightings-darwin-core.json",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: MODEL_ID,
+          runtime: "transformers.js",
+          dtype: "fp32",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          ready = true;
+          setError("");
+          syncControls();
+          setStatus(`EfficientNet-B2 ready on WASM — click Classify Sighting Roll to score ${roll.length} photo(s).`);
+        },
+        dispose: async (_inst, reason) => {
+          batchSeq += 1;
+          queuedAction = null;
+          busy = false;
+          engine.dispose(reason || "Bird species classifier released from memory");
+        },
+        onDispose: () => {
+          ready = false;
+          busy = false;
+          queuedAction = null;
+          setError("");
+          renderAll();
+          const done = roll.filter((r) => Array.isArray(r.labels) && r.labels.length).length;
+          setStatus(
+            done > 0
+              ? `Model released from memory (${done}/${roll.length} classified sighting(s) remain visible & exportable). Reload above to continue.`
+              : "Model released from memory. Reload above to classify sightings.",
+          );
+        },
+        onError: (err) => setError(`Model load error: ${err?.message || err}`),
+      });
+
+      window.addEventListener("pagehide", () => {
+        batchSeq += 1;
+        queuedAction = null;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      void resetToBundledRoll();
+    </script>
+  </body>
+</html>

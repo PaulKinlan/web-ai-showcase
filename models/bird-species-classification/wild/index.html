@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/bird-species-classification/wild/" />
+    <title>Wild · Interactive Zoom-Crop &amp; Occlusion Sensitivity Lab · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Draw or step an interactive crop box across head/beak, wing/plumage, and off-center regions and run live EfficientNet-B2 inference on each crop to discover which anatomical cue drives 525-species bird recognition."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+    <style>
+      .wl-lab-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+        gap: 1rem;
+        align-items: start;
+        margin-top: 0.85rem;
+      }
+      .wl-stage {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.85rem;
+        min-inline-size: 0;
+      }
+      .wl-crop-canvas {
+        display: block;
+        inline-size: 100%;
+        max-inline-size: 100%;
+        block-size: auto;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        cursor: crosshair;
+        touch-action: none;
+      }
+      .wl-compare-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+        gap: 0.9rem;
+        margin-top: 0.9rem;
+      }
+      .wl-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-raised);
+        padding: 0.9rem 1rem;
+        box-shadow: var(--shadow-sm);
+        display: flex;
+        flex-direction: column;
+        gap: 0.55rem;
+        min-inline-size: 0;
+      }
+      .wl-card.is-full {
+        border-inline-start: 4px solid var(--accent);
+      }
+      .wl-card.is-crop {
+        border-inline-start: 4px solid var(--good);
+      }
+      .wl-card-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.4rem;
+      }
+      .wl-card-head h3 {
+        margin: 0;
+        font-size: 1.02rem;
+      }
+      .wl-crop-thumb {
+        display: block;
+        inline-size: auto;
+        max-inline-size: 100%;
+        max-block-size: 11rem;
+        block-size: auto;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+      }
+      .wl-delta-banner {
+        padding: 0.78rem 0.95rem;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+        font-size: 0.9rem;
+        margin-top: 0.85rem;
+      }
+      .wl-delta-banner.is-good {
+        border-inline-start: 4px solid var(--good);
+      }
+      .wl-delta-banner.is-warn {
+        border-inline-start: 4px solid var(--warn);
+      }
+      .wl-delta-banner.is-bad {
+        border-inline-start: 4px solid var(--bad);
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Bird species classification</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Bird species classification use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="./" aria-current="page">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · wild · anatomical crop &amp; occlusion lab · WASM fp32 · ~34 MB</p>
+      <h1>Interactive Zoom-Crop &amp; Occlusion Sensitivity Lab</h1>
+      <p class="lede">
+        What visual cue actually drives a 525-species <strong>EfficientNet-B2</strong> bird decision —
+        the beak and facial pattern, or the body plumage? Drag a crop rectangle directly on the photo
+        (or step through anatomical preset regions), run live inference on the isolated crop, and
+        compare <strong>Full Frame vs Crop confidence delta</strong> side-by-side.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="model-h">
+        <h2 id="model-h" style="margin-top:0;border:0;padding:0">1 · On-device classifier</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="lab-status" role="status" aria-live="polite">
+          Prepare EfficientNet-B2 above to probe anatomical crop sensitivity live on-device.
+        </p>
+        <p class="status err" id="err-status" role="alert" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="canvas-h">
+        <h2 id="canvas-h" style="margin-top:0;border:0;padding:0">2 · Choose a bird &amp; position the focus crop</h2>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Bird photographs for crop sensitivity testing">
+          <button type="button" class="sample-btn" data-sample="bald-eagle" aria-pressed="true">
+            <img src="../sample-bald-eagle.jpg" alt="Portrait of an adult Bald Eagle with white head and yellow hooked beak" fetchpriority="high" />
+            <span class="sample-lbl">Bald Eagle</span>
+          </button>
+          <button type="button" class="sample-btn" data-sample="puffin" aria-pressed="false">
+            <img src="../sample-puffin.jpg" alt="An Atlantic Puffin spreading its wings on a mossy cliff rock" loading="lazy" />
+            <span class="sample-lbl">Atlantic Puffin</span>
+          </button>
+          <button type="button" class="sample-btn" data-sample="flamingo" aria-pressed="false">
+            <img src="../sample-flamingo.jpg" alt="Close-up of a coral-orange American Flamingo with bent black-tipped bill" loading="lazy" />
+            <span class="sample-lbl">Flamingo</span>
+          </button>
+          <button type="button" class="sample-btn" data-sample="peacock" aria-pressed="false">
+            <img src="../sample-peacock.jpg" alt="Close-up of an Indian Peacock head with blue crest plumes" loading="lazy" />
+            <span class="sample-lbl">Peacock</span>
+          </button>
+        </div>
+
+        <div class="bird-toolbar">
+          <button type="button" id="classify-crop-btn" disabled>Classify Current Crop vs Full Frame</button>
+          <button type="button" class="secondary" id="sweep-btn" disabled>Run 4-Region Anatomical Sweep</button>
+          <button type="button" class="secondary" id="upload-btn">Upload photo…</button>
+          <input type="file" id="file-input" accept="image/*" hidden />
+        </div>
+
+        <div class="bird-toolbar" id="crop-presets" role="group" aria-label="Anatomical crop presets"></div>
+        <p class="muted" id="crop-hypothesis" style="font-size:0.84rem;margin:0.15rem 0 0.5rem"></p>
+
+        <div class="wl-lab-grid">
+          <div class="wl-stage">
+            <canvas
+              id="crop-canvas"
+              class="wl-crop-canvas"
+              width="681"
+              height="1024"
+              role="img"
+              aria-label="Interactive bird photo crop canvas — drag to select a focus region or use the coordinate sliders"
+            ></canvas>
+            <p class="muted" id="canvas-caption" style="font-size:0.8rem;margin:0.45rem 0 0">
+              Drag directly on the image to draw any custom crop box, or use the preset chips &amp; sliders.
+            </p>
+          </div>
+
+          <div class="wl-stage">
+            <h3 style="margin-top:0">Crop geometry (keyboard &amp; touch step controls)</h3>
+            <div class="bird-slider-row">
+              <label for="x-range">Left X (%)</label>
+              <input type="range" id="x-range" min="0" max="85" step="1" value="8" />
+              <output id="x-out" for="x-range">8%</output>
+            </div>
+            <div class="bird-slider-row">
+              <label for="y-range">Top Y (%)</label>
+              <input type="range" id="y-range" min="0" max="85" step="1" value="2" />
+              <output id="y-out" for="y-range">2%</output>
+            </div>
+            <div class="bird-slider-row">
+              <label for="w-range">Width (%)</label>
+              <input type="range" id="w-range" min="15" max="100" step="1" value="84" />
+              <output id="w-out" for="w-range">84%</output>
+            </div>
+            <div class="bird-slider-row">
+              <label for="h-range">Height (%)</label>
+              <input type="range" id="h-range" min="15" max="100" step="1" value="46" />
+              <output id="h-out" for="h-range">46%</output>
+            </div>
+
+            <div class="bird-metrics" aria-label="Active crop pixel geometry">
+              <div class="bird-metric"><span>Crop Pixels</span><strong id="m-crop-px">–</strong></div>
+              <div class="bird-metric"><span>Frame Area</span><strong id="m-crop-area">–</strong></div>
+              <div class="bird-metric"><span>Region</span><strong id="m-crop-label">Head &amp; beak</strong></div>
+            </div>
+
+            <p class="muted" style="font-size:0.82rem;margin:0.45rem 0 0.3rem">Live extracted crop sent to EfficientNet-B2:</p>
+            <img id="crop-preview-img" class="wl-crop-thumb" alt="Extracted sub-crop that will be classified" />
+          </div>
+        </div>
+
+        <div id="delta-banner" class="wl-delta-banner">
+          Click <strong>Classify Current Crop vs Full Frame</strong> (or run the 4-region sweep) to measure
+          how hiding or isolating anatomical parts changes the 525-species prediction.
+        </div>
+
+        <div class="wl-compare-grid">
+          <article class="wl-card is-full" aria-labelledby="full-card-h">
+            <div class="wl-card-head">
+              <h3 id="full-card-h">Full-Frame Baseline</h3>
+              <span class="bird-badge" id="full-badge">Not run</span>
+            </div>
+            <p id="full-species" style="margin:0;font-weight:700;font-size:1.05rem">–</p>
+            <div class="bird-bars" id="full-bars"></div>
+            <p class="muted bird-mono" id="full-meta" style="margin:0;font-size:0.78rem">–</p>
+          </article>
+
+          <article class="wl-card is-crop" aria-labelledby="crop-card-h">
+            <div class="wl-card-head">
+              <h3 id="crop-card-h">Active Zoom-Crop</h3>
+              <span class="bird-badge" id="crop-badge">Not run</span>
+            </div>
+            <p id="crop-species" style="margin:0;font-weight:700;font-size:1.05rem">–</p>
+            <div class="bird-bars" id="crop-bars"></div>
+            <p class="muted bird-mono" id="crop-meta" style="margin:0;font-size:0.78rem">–</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h" style="margin-top:0;border:0;padding:0">3 · Anatomical cue sensitivity table</h2>
+        <div class="bird-toolbar">
+          <button type="button" class="secondary" id="export-sweep-btn" disabled>Export Sensitivity Sweep JSON</button>
+        </div>
+        <div class="bird-table-wrap">
+          <table>
+            <caption>Full-frame vs anatomical sub-crop species predictions on the active photograph</caption>
+            <thead>
+              <tr>
+                <th scope="col">Crop Region</th>
+                <th scope="col">Pixels (% Frame)</th>
+                <th scope="col">Top-1 Species</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Δ vs Full Frame</th>
+                <th scope="col">Sensitivity Verdict</th>
+              </tr>
+            </thead>
+            <tbody id="sweep-rows">
+              <tr>
+                <td colspan="6" class="muted">Run a crop comparison or the 4-region sweep above to compare anatomical cues.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Part of <a href="/web-ai-showcase/">Web AI Showcase</a> ·
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model Wildlife Pipeline →</a> ·
+      <a href="/web-ai-showcase/image-credits/">Image credits</a>
+    </footer>
+
+    <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import {
+        BIRD_SAMPLES,
+        clampCropRect,
+        classifyAmbiguityVerdict,
+        compareFullVsCrop,
+        MAX_TOP_K,
+        MODEL_ID,
+        normalizePredictions,
+        normalizedCropToPixels,
+        sampleRelativeUrl,
+        SIZE_MB,
+      } from "../birds-core.mjs";
+      import {
+        BIRD_CSS,
+        BirdEngine,
+        canvasPointerToImageCoords,
+        drawCropLabCanvas,
+        extractCropDataUrl,
+        loadImageElement,
+        loadUploadedImage,
+        renderBars,
+        revokePendingDownloads,
+        toAbsoluteAssetUrl,
+        triggerBlobDownload,
+      } from "../birds.js";
+
+      const style = document.createElement("style");
+      style.textContent = BIRD_CSS;
+      document.head.append(style);
+
+      const $ = (id) => document.getElementById(id);
+      const canvas = $("crop-canvas");
+      const engine = new BirdEngine();
+
+      let ready = false;
+      let busy = false;
+      let runSeq = 0;
+      let sampleSeq = 0;
+
+      let currentSource = null; // { id, name, img, imageArg, width, height, crops }
+      let activeCropId = "head-beak";
+      let activeCropLabel = "Head & beak";
+      let cropRect = { x: 0, y: 0, w: 100, h: 100, areaPct: 100 };
+
+      let fullBaseline = null; // { sourceId, labels, ms }
+      let lastCropResult = null; // { sourceId, regionLabel, cropRect, labels, ms }
+      let sweepHistory = []; // snapshot-aligned rows for currentSource
+
+      let dragStart = null;
+      let activePointerId = null;
+
+      function setStatus(msg, ok = false) {
+        $("lab-status").textContent = msg;
+        $("lab-status").className = ok ? "status ok" : "status";
+      }
+
+      function setError(msg) {
+        $("err-status").textContent = msg || "";
+        $("err-status").hidden = !msg;
+      }
+
+      function syncControls() {
+        $("classify-crop-btn").disabled = !ready || busy || !currentSource;
+        $("sweep-btn").disabled = !ready || busy || !currentSource;
+        $("upload-btn").disabled = busy;
+        $("file-input").disabled = busy;
+        for (const id of ["x-range", "y-range", "w-range", "h-range"]) {
+          $(id).disabled = busy;
+        }
+        for (const b of $("sample-strip").querySelectorAll(".sample-btn")) {
+          b.disabled = busy;
+        }
+        for (const b of $("crop-presets").querySelectorAll(".bird-chip")) {
+          b.disabled = busy;
+        }
+        $("export-sweep-btn").disabled = busy || sweepHistory.length === 0;
+      }
+
+      function syncSlidersFromRect() {
+        if (!currentSource) return;
+        const W = currentSource.width;
+        const H = currentSource.height;
+        const xPct = Math.round((cropRect.x / W) * 100);
+        const yPct = Math.round((cropRect.y / H) * 100);
+        const wPct = Math.max(15, Math.round((cropRect.w / W) * 100));
+        const hPct = Math.max(15, Math.round((cropRect.h / H) * 100));
+        $("x-range").value = String(Math.min(85, xPct));
+        $("y-range").value = String(Math.min(85, yPct));
+        $("w-range").value = String(Math.min(100, wPct));
+        $("h-range").value = String(Math.min(100, hPct));
+        $("x-out").textContent = `${xPct}%`;
+        $("y-out").textContent = `${yPct}%`;
+        $("w-out").textContent = `${wPct}%`;
+        $("h-out").textContent = `${hPct}%`;
+      }
+
+      function renderCanvasAndCropPreview() {
+        if (!currentSource?.img) return;
+        cropRect = clampCropRect(cropRect, currentSource.width, currentSource.height, { minSize: 24 });
+        drawCropLabCanvas(canvas, currentSource.img, cropRect);
+        $("m-crop-px").textContent = `${cropRect.w}×${cropRect.h}`;
+        $("m-crop-area").textContent = `${cropRect.areaPct.toFixed(1)}%`;
+        $("m-crop-label").textContent = activeCropLabel;
+
+        try {
+          const preview = extractCropDataUrl(currentSource.img, cropRect, { minSize: 24 });
+          $("crop-preview-img").src = preview.dataUrl;
+          $("crop-preview-img").alt = `Cropped ${activeCropLabel} (${preview.width}×${preview.height} px) from ${currentSource.name}`;
+        } catch { /* ignore transient preview errors */ }
+      }
+
+      function renderPresetChips() {
+        if (!currentSource) return;
+        const frag = document.createDocumentFragment();
+        for (const preset of currentSource.crops) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "bird-chip";
+          btn.setAttribute("aria-pressed", String(preset.id === activeCropId));
+          btn.disabled = busy;
+          btn.textContent = preset.label;
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyPresetCrop(preset);
+          });
+          frag.append(btn);
+        }
+        $("crop-presets").replaceChildren(frag);
+      }
+
+      function applyPresetCrop(preset) {
+        if (!currentSource) return;
+        activeCropId = preset.id;
+        activeCropLabel = preset.label;
+        cropRect = normalizedCropToPixels(preset, currentSource.width, currentSource.height, { minSize: 24 });
+        $("crop-hypothesis").textContent = `${preset.region}: ${preset.hypothesis}`;
+        syncSlidersFromRect();
+        renderPresetChips();
+        renderCanvasAndCropPreview();
+      }
+
+      function renderComparisonCards() {
+        const hasFull = Boolean(fullBaseline && currentSource && fullBaseline.sourceId === currentSource.id);
+        const hasCrop = Boolean(lastCropResult && currentSource && lastCropResult.sourceId === currentSource.id);
+
+        if (hasFull) {
+          const top = fullBaseline.labels[0];
+          const verdict = classifyAmbiguityVerdict(fullBaseline.labels);
+          $("full-badge").className = `bird-badge is-${verdict.tone}`;
+          $("full-badge").textContent = `${(top.score * 100).toFixed(1)}% · ${verdict.label}`;
+          $("full-species").textContent = top.displayName;
+          renderBars($("full-bars"), fullBaseline.labels.slice(0, 4));
+          $("full-meta").textContent = `${currentSource.width}×${currentSource.height} px (100% frame) · ${fullBaseline.ms} ms`;
+        } else {
+          $("full-badge").className = "bird-badge";
+          $("full-badge").textContent = "Not run";
+          $("full-species").textContent = "–";
+          $("full-bars").replaceChildren();
+          $("full-meta").textContent = "–";
+        }
+
+        if (hasCrop) {
+          const top = lastCropResult.labels[0];
+          const verdict = classifyAmbiguityVerdict(lastCropResult.labels);
+          $("crop-badge").className = `bird-badge is-${verdict.tone}`;
+          $("crop-badge").textContent = `${(top.score * 100).toFixed(1)}% · ${verdict.label}`;
+          $("crop-species").textContent = `${top.displayName} (${lastCropResult.regionLabel})`;
+          renderBars($("crop-bars"), lastCropResult.labels.slice(0, 4));
+          $("crop-meta").textContent =
+            `${lastCropResult.cropRect.w}×${lastCropResult.cropRect.h} px (${lastCropResult.cropRect.areaPct.toFixed(1)}% frame) · ${lastCropResult.ms} ms`;
+        } else {
+          $("crop-badge").className = "bird-badge";
+          $("crop-badge").textContent = "Not run";
+          $("crop-species").textContent = "–";
+          $("crop-bars").replaceChildren();
+          $("crop-meta").textContent = "–";
+        }
+
+        const banner = $("delta-banner");
+        if (hasFull && hasCrop) {
+          const cmp = compareFullVsCrop(fullBaseline.labels, lastCropResult.labels);
+          const tone = cmp.verdict === "shifted" ? "bad" : cmp.verdict === "weakened" ? "warn" : "good";
+          banner.className = `wl-delta-banner is-${tone}`;
+          banner.textContent = `${lastCropResult.regionLabel}: ${cmp.summary}`;
+        } else {
+          banner.className = "wl-delta-banner";
+          banner.textContent =
+            "Click Classify Current Crop vs Full Frame (or run the 4-region sweep) to measure how hiding or isolating anatomical cues changes EfficientNet-B2's species decision.";
+        }
+      }
+
+      function renderSweepTable() {
+        const tbody = $("sweep-rows");
+        if (!sweepHistory.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = "Run a crop comparison or the 4-region sweep above to compare anatomical cues.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          syncControls();
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const row of sweepHistory) {
+          const tr = document.createElement("tr");
+          const tdReg = document.createElement("td");
+          tdReg.textContent = row.regionLabel;
+
+          const tdPx = document.createElement("td");
+          tdPx.className = "bird-mono";
+          tdPx.textContent = `${row.cropRect.w}×${row.cropRect.h} (${row.cropRect.areaPct.toFixed(1)}%)`;
+
+          const tdSp = document.createElement("td");
+          tdSp.textContent = row.top1DisplayName;
+
+          const tdConf = document.createElement("td");
+          tdConf.className = "bird-mono";
+          tdConf.textContent = `${(row.top1Score * 100).toFixed(1)}%`;
+
+          const tdDelta = document.createElement("td");
+          tdDelta.className = "bird-mono";
+          tdDelta.textContent = row.isBaseline
+            ? "Baseline"
+            : `${row.top1DeltaPp >= 0 ? "+" : ""}${row.top1DeltaPp.toFixed(1)} pp`;
+
+          const tdVerd = document.createElement("td");
+          const badge = document.createElement("span");
+          const tone = row.isBaseline
+            ? "accent"
+            : row.verdict === "shifted"
+            ? "bad"
+            : row.verdict === "weakened"
+            ? "warn"
+            : "good";
+          badge.className = `bird-badge is-${tone}`;
+          badge.textContent = row.isBaseline ? "Full frame" : row.verdict;
+          tdVerd.append(badge);
+
+          tr.append(tdReg, tdPx, tdSp, tdConf, tdDelta, tdVerd);
+          frag.append(tr);
+        }
+        tbody.replaceChildren(frag);
+        syncControls();
+      }
+
+      function recordSweepRow({ key, regionLabel, rect, labels, ms, isBaseline = false }) {
+        const top = labels[0];
+        const cmp = fullBaseline ? compareFullVsCrop(fullBaseline.labels, labels) : null;
+        const row = {
+          key,
+          regionLabel,
+          cropRect: { ...rect },
+          top1Label: top.label,
+          top1DisplayName: top.displayName,
+          top1Score: top.score,
+          top1DeltaPp: cmp ? cmp.top1DeltaPp : 0,
+          sameSpeciesAsFull: cmp ? cmp.sameSpecies : true,
+          verdict: isBaseline ? "baseline" : cmp ? cmp.verdict : "maintained",
+          ms,
+          isBaseline,
+        };
+        const idx = sweepHistory.findIndex((r) => r.key === key);
+        if (idx >= 0) sweepHistory[idx] = row;
+        else sweepHistory.push(row);
+        renderSweepTable();
+      }
+
+      async function ensureFullBaseline(mySeq, sourceSnap) {
+        if (fullBaseline && fullBaseline.sourceId === sourceSnap.id) return fullBaseline;
+        setStatus(`Computing full-frame baseline on ${sourceSnap.name}…`);
+        const res = await engine.classify(sourceSnap.imageArg, MAX_TOP_K);
+        if (mySeq !== runSeq || !ready) return null;
+        const labels = normalizePredictions(res.labels, { topK: MAX_TOP_K });
+        fullBaseline = { sourceId: sourceSnap.id, labels, ms: res.ms };
+        recordSweepRow({
+          key: "full",
+          regionLabel: "Full frame",
+          rect: { x: 0, y: 0, w: sourceSnap.width, h: sourceSnap.height, areaPct: 100 },
+          labels,
+          ms: res.ms,
+          isBaseline: true,
+        });
+        renderComparisonCards();
+        return fullBaseline;
+      }
+
+      async function classifyActiveCrop() {
+        if (!ready || busy || !currentSource) return;
+        const mySeq = ++runSeq;
+        const sourceSnap = currentSource;
+        const rectSnap = { ...cropRect };
+        const labelSnap = activeCropLabel;
+        const keySnap = activeCropId || `custom-${rectSnap.x}-${rectSnap.y}-${rectSnap.w}-${rectSnap.h}`;
+
+        busy = true;
+        setError("");
+        syncControls();
+
+        try {
+          const base = await ensureFullBaseline(mySeq, sourceSnap);
+          if (!base || mySeq !== runSeq || !ready) return;
+
+          setStatus(`Classifying crop "${labelSnap}" (${rectSnap.w}×${rectSnap.h} px)…`);
+          const extracted = extractCropDataUrl(sourceSnap.img, rectSnap, { minSize: 24 });
+          const res = await engine.classify(extracted.dataUrl, MAX_TOP_K);
+          if (mySeq !== runSeq || !ready) return;
+
+          const labels = normalizePredictions(res.labels, { topK: MAX_TOP_K });
+          lastCropResult = {
+            sourceId: sourceSnap.id,
+            regionLabel: labelSnap,
+            cropRect: extracted.rect,
+            labels,
+            ms: res.ms,
+          };
+          if (keySnap !== "full") {
+            recordSweepRow({
+              key: keySnap,
+              regionLabel: labelSnap,
+              rect: extracted.rect,
+              labels,
+              ms: res.ms,
+              isBaseline: false,
+            });
+          }
+          renderComparisonCards();
+          const cmp = compareFullVsCrop(base.labels, labels);
+          setStatus(`Crop comparison done in ${res.ms} ms: ${cmp.summary}`, true);
+        } catch (err) {
+          if (mySeq !== runSeq || !ready) return;
+          setError(`Crop classification failed: ${err?.message || err}`);
+          setStatus("Crop classification stopped with an error.");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAnatomicalSweep() {
+        if (!ready || busy || !currentSource) return;
+        const mySeq = ++runSeq;
+        const sourceSnap = currentSource;
+        const presets = sourceSnap.crops.slice();
+
+        busy = true;
+        setError("");
+        syncControls();
+
+        let completed = 0;
+        let releasedMidSweep = false;
+
+        try {
+          const base = await ensureFullBaseline(mySeq, sourceSnap);
+          if (!base || mySeq !== runSeq || !ready) {
+            releasedMidSweep = true;
+          } else {
+            completed = 1;
+            const subPresets = presets.filter((p) => p.id !== "full");
+            for (let i = 0; i < subPresets.length; i++) {
+              if (mySeq !== runSeq || !ready) {
+                releasedMidSweep = true;
+                break;
+              }
+              const p = subPresets[i];
+              applyPresetCrop(p);
+              const pxRect = normalizedCropToPixels(p, sourceSnap.width, sourceSnap.height, { minSize: 24 });
+              setStatus(`Sweep ${i + 2}/${presets.length}: Classifying "${p.label}"…`);
+              const extracted = extractCropDataUrl(sourceSnap.img, pxRect, { minSize: 24 });
+              const res = await engine.classify(extracted.dataUrl, MAX_TOP_K);
+              if (mySeq !== runSeq || !ready) {
+                releasedMidSweep = true;
+                break;
+              }
+              const labels = normalizePredictions(res.labels, { topK: MAX_TOP_K });
+              lastCropResult = {
+                sourceId: sourceSnap.id,
+                regionLabel: p.label,
+                cropRect: extracted.rect,
+                labels,
+                ms: res.ms,
+              };
+              recordSweepRow({
+                key: p.id,
+                regionLabel: p.label,
+                rect: extracted.rect,
+                labels,
+                ms: res.ms,
+                isBaseline: false,
+              });
+              renderComparisonCards();
+              completed += 1;
+            }
+          }
+
+          if (releasedMidSweep || mySeq !== runSeq || !ready) {
+            setStatus(
+              `Sweep paused after ${completed}/${presets.length} region(s) — model released from memory. Reload above to continue.`,
+            );
+          } else {
+            setStatus(
+              `Completed 4-region anatomical sweep on ${sourceSnap.name} — compare head/beak vs plumage-only rows below.`,
+              true,
+            );
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || !ready) return;
+          setError(`Sweep error: ${err?.message || err}`);
+          setStatus("Sweep stopped with an error.");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function defaultUploadCrops() {
+        return [
+          { id: "full", label: "Full frame", region: "Baseline", x: 0, y: 0, w: 1, h: 1, hypothesis: "Entire uploaded photograph." },
+          { id: "upper-center", label: "Upper center", region: "Anatomical cue", x: 0.2, y: 0.05, w: 0.6, h: 0.45, hypothesis: "Typical head & bill region." },
+          { id: "lower-body", label: "Lower half (no head)", region: "Head occluded", x: 0.15, y: 0.5, w: 0.7, h: 0.48, hypothesis: "Tests lower plumage without the upper frame." },
+          { id: "shifted-left", label: "Left shifted crop", region: "Shifted crop", x: 0.0, y: 0.1, w: 0.5, h: 0.75, hypothesis: "Off-center framing check." },
+        ];
+      }
+
+      async function selectSample(sampleId) {
+        if (busy) return;
+        const seq = ++sampleSeq;
+        const item = BIRD_SAMPLES.find((s) => s.id === sampleId) || BIRD_SAMPLES[0];
+        for (const btn of $("sample-strip").querySelectorAll(".sample-btn")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.sample === item.id));
+        }
+        const relUrl = sampleRelativeUrl(item, 1);
+        const absUrl = toAbsoluteAssetUrl(relUrl);
+        setError("");
+        try {
+          const img = await loadImageElement(absUrl);
+          if (seq !== sampleSeq) return;
+          currentSource = {
+            id: item.id,
+            name: item.name,
+            img,
+            imageArg: absUrl,
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+            crops: item.crops,
+          };
+          fullBaseline = null;
+          lastCropResult = null;
+          sweepHistory = [];
+          $("canvas-caption").textContent =
+            `${item.name} (${img.naturalWidth}×${img.naturalHeight} · ${item.creator} · ${item.license}) — drag on image to draw a custom crop.`;
+          applyPresetCrop(item.crops[1] || item.crops[0]);
+          renderComparisonCards();
+          renderSweepTable();
+          syncControls();
+        } catch (err) {
+          if (seq !== sampleSeq) return;
+          setError(`Could not load sample image: ${err?.message || err}`);
+        }
+      }
+
+      // Pointer drag on canvas to draw any custom crop box
+      canvas.addEventListener("pointerdown", (e) => {
+        if (busy || !currentSource) return;
+        const pt = canvasPointerToImageCoords(canvas, e.clientX, e.clientY);
+        dragStart = pt;
+        activePointerId = e.pointerId;
+        canvas.setPointerCapture?.(e.pointerId);
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragStart || e.pointerId !== activePointerId || !currentSource) return;
+        const pt = canvasPointerToImageCoords(canvas, e.clientX, e.clientY);
+        const x = Math.min(dragStart.x, pt.x);
+        const y = Math.min(dragStart.y, pt.y);
+        const w = Math.max(24, Math.abs(pt.x - dragStart.x));
+        const h = Math.max(24, Math.abs(pt.y - dragStart.y));
+        activeCropId = "custom";
+        activeCropLabel = "Custom drag crop";
+        cropRect = clampCropRect({ x, y, w, h }, currentSource.width, currentSource.height, { minSize: 24 });
+        $("crop-hypothesis").textContent = "Custom drag region: click Classify Current Crop vs Full Frame to test.";
+        syncSlidersFromRect();
+        renderPresetChips();
+        renderCanvasAndCropPreview();
+      });
+
+      const endDrag = (e) => {
+        if (e.pointerId !== activePointerId) return;
+        dragStart = null;
+        activePointerId = null;
+      };
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", endDrag);
+
+      // Accessible coordinate slider listeners
+      function onSliderChange() {
+        if (!currentSource) return;
+        const W = currentSource.width;
+        const H = currentSource.height;
+        const x = (Number($("x-range").value) / 100) * W;
+        const y = (Number($("y-range").value) / 100) * H;
+        const w = (Number($("w-range").value) / 100) * W;
+        const h = (Number($("h-range").value) / 100) * H;
+        activeCropId = "custom";
+        activeCropLabel = "Custom slider crop";
+        cropRect = clampCropRect({ x, y, w, h }, W, H, { minSize: 24 });
+        $("crop-hypothesis").textContent = "Custom coordinate crop: click Classify Current Crop vs Full Frame to test.";
+        syncSlidersFromRect();
+        renderPresetChips();
+        renderCanvasAndCropPreview();
+      }
+
+      for (const id of ["x-range", "y-range", "w-range", "h-range"]) {
+        $(id).addEventListener("input", onSliderChange);
+      }
+
+      for (const btn of $("sample-strip").querySelectorAll(".sample-btn")) {
+        btn.addEventListener("click", () => void selectSample(btn.dataset.sample));
+      }
+
+      $("classify-crop-btn").addEventListener("click", () => void classifyActiveCrop());
+      $("sweep-btn").addEventListener("click", () => void runAnatomicalSweep());
+
+      $("upload-btn").addEventListener("click", () => {
+        if (busy) return;
+        $("file-input").click();
+      });
+
+      $("file-input").addEventListener("change", async () => {
+        const file = $("file-input").files?.[0];
+        $("file-input").value = "";
+        if (!file || busy) return;
+        const seq = ++sampleSeq;
+        setError("");
+        try {
+          const { dataUrl, img, width, height } = await loadUploadedImage(file);
+          if (seq !== sampleSeq) return;
+          for (const btn of $("sample-strip").querySelectorAll(".sample-btn")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          const crops = defaultUploadCrops();
+          currentSource = {
+            id: `upload-${Date.now()}`,
+            name: file.name,
+            img,
+            imageArg: dataUrl,
+            width,
+            height,
+            crops,
+          };
+          fullBaseline = null;
+          lastCropResult = null;
+          sweepHistory = [];
+          $("canvas-caption").textContent = `${file.name} (${width}×${height} · Local upload, alpha white-flattened).`;
+          applyPresetCrop(crops[1]);
+          renderComparisonCards();
+          renderSweepTable();
+          syncControls();
+        } catch (err) {
+          if (seq !== sampleSeq) return;
+          setError(`Could not load uploaded image: ${err?.message || err}`);
+        }
+      });
+
+      $("export-sweep-btn").addEventListener("click", () => {
+        if (!sweepHistory.length || !currentSource) return;
+        const payload = {
+          schema: "bird-crop-sensitivity-v1",
+          model: MODEL_ID,
+          generatedAt: new Date().toISOString(),
+          photo: {
+            name: currentSource.name,
+            width: currentSource.width,
+            height: currentSource.height,
+          },
+          rows: sweepHistory,
+        };
+        triggerBlobDownload(
+          new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" }),
+          "bird-crop-sensitivity-sweep.json",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: MODEL_ID,
+          runtime: "transformers.js",
+          dtype: "fp32",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          ready = true;
+          setError("");
+          syncControls();
+          setStatus("EfficientNet-B2 ready on WASM — drag a crop or click Run 4-Region Anatomical Sweep.");
+        },
+        dispose: async (_inst, reason) => {
+          runSeq += 1;
+          busy = false;
+          engine.dispose(reason || "Bird species classifier released from memory");
+        },
+        onDispose: () => {
+          ready = false;
+          busy = false;
+          setError("");
+          syncControls();
+          setStatus("Model released from memory. Reload above to run crop experiments again.");
+        },
+        onError: (err) => setError(`Model load error: ${err?.message || err}`),
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      void selectSample("bald-eagle");
+    </script>
+  </body>
+</html>
