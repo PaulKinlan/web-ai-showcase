@@ -602,8 +602,8 @@ test("all 5 ORMBG routes enforce design tokens, safe DOM, literal repo IDs, work
   assert.match(workerJs, /type === "dispose"[\s\S]*?loadEpoch \+= 1;/);
   assert.match(workerJs, /if \(err\?\.cancelledByEpoch\) return;/);
 
-  // Strict transformers pin token hygiene across all files (must match audit-model-currency.mjs)
-  const pinRe = /@huggingface\/transformers@([0-9]+\.[0-9]+\.[0-9]+[^/ \t"'<>`]*)/g;
+  // Strict transformers pin token hygiene across all files (catches ANY non-3.7.5 marker including non-semver tokens)
+  const pinRe = /@huggingface\/transformers@([^/\s"'<>`]*)/g;
   for (const f of allFiles) {
     const src = fs.readFileSync(f, "utf8");
     for (const m of src.matchAll(pinRe)) {
@@ -683,14 +683,21 @@ test("all 5 ORMBG routes enforce design tokens, safe DOM, literal repo IDs, work
     assert.equal(lines[end - 1], "}", `${src}:${end} must end on exact closing brace`);
   }
 
-  // Multi-model: 2 loaders, literal Xenova/modnet, Promise.allSettled, decoupled dispose seqs, snapshot alignment
+  // Practical: batch selection controls disabled during active batch
+  const practicalHtml = fs.readFileSync(path.join(dir, "practical/index.html"), "utf8");
+  assert.match(practicalHtml, /\$\("selectAllBtn"\)\.disabled = batchRunning;/);
+  assert.match(practicalHtml, /\$\("selectNoneBtn"\)\.disabled = batchRunning;/);
+
+  // Multi-model: 2 loaders, literal Xenova/modnet, honest dual backend/size copy, Promise.allSettled, decoupled dispose seqs, snapshot alignment & neutral status reset
   const multiHtml = fs.readFileSync(path.join(dir, "multi-model/index.html"), "utf8");
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multiHtml, /modelId:\s*"Xenova\/modnet"/);
+  assert.match(multiHtml, /~7 MB WASM q8 \/ ~26 MB WebGPU fp32/);
   assert.match(multiHtml, /Promise\.allSettled\(/);
   assert.match(multiHtml, /let ormbgDisposeSeq = 0;/);
   assert.match(multiHtml, /let modnetDisposeSeq = 0;/);
   assert.match(multiHtml, /sourceSnapshotId/);
+  assert.match(multiHtml, /if \(hadSource\) \{[\s\S]*?statusEl\.className = "status";/);
   assert.match(ormbgJs, /modnet-portrait-matting\/worker\.js/);
 
   // Validate conformance.json (and _questions.json once written)
