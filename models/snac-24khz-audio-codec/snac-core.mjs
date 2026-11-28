@@ -848,6 +848,8 @@ export function serializeTokensJson(codes, meta = {}) {
   return JSON.stringify(payload, null, 2);
 }
 
+export const MAX_PACKET_COARSE_FRAMES = 720; // ~61.4 s of 24 kHz audio (720 * 2048 samples)
+
 /** Parse and strictly validate a SNAC token packet JSON string before passing to ONNX decode. */
 export function parseTokensJson(rawText) {
   let obj;
@@ -869,6 +871,11 @@ export function parseTokensJson(rawText) {
   if (raw0.length === 0) {
     throw new Error("Token packet tiers cannot be empty.");
   }
+  if (raw0.length > MAX_PACKET_COARSE_FRAMES) {
+    throw new Error(
+      `Token packet exceeds max length (${raw0.length} coarse frames > limit ${MAX_PACKET_COARSE_FRAMES}).`,
+    );
+  }
   if (raw1.length !== raw0.length * 2 || raw2.length !== raw0.length * 4) {
     throw new Error(
       `Invalid multi-scale tier lengths [${raw0.length}, ${raw1.length}, ${raw2.length}]: expected 1 : 2 : 4 ratio ([${raw0.length}, ${raw0.length * 2}, ${raw0.length * 4}]).`,
@@ -877,11 +884,13 @@ export function parseTokensJson(rawText) {
   const validateArr = (arr, name) => {
     const out = new Int32Array(arr.length);
     for (let i = 0; i < arr.length; i++) {
-      const v = Number(arr[i]);
-      if (!Number.isInteger(v) || v < 0 || v >= CODEBOOK_SIZE) {
-        throw new Error(`Token ${name}[${i}] = ${arr[i]} is out of valid integer range [0, ${CODEBOOK_SIZE - 1}].`);
+      const raw = arr[i];
+      if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw >= CODEBOOK_SIZE) {
+        throw new Error(
+          `Token ${name}[${i}] = ${JSON.stringify(raw)} is not a valid integer in [0, ${CODEBOOK_SIZE - 1}].`,
+        );
       }
-      out[i] = v;
+      out[i] = raw;
     }
     return out;
   };

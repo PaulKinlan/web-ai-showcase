@@ -305,6 +305,7 @@
       let queued = false;
       let runSeq = 0;
       let activeRunSeq = 0;
+      let clipSeq = 0;
       let activeClipId = REFERENCE_CLIPS[0].id;
       let currentAudio = null; // { label, attribution, pcm, durationSec }
       let lastResult = null;
@@ -419,13 +420,14 @@
       }
 
       async function selectPresetClip(clipId, { autoRun = false } = {}) {
+        const myClipSeq = ++clipSeq;
         activeClipId = clipId;
         updateChipPressed();
         runSeq += 1;
         setStatus("Preparing 24 kHz audio clip…");
         try {
           const clip = await fetchClip24kMono(clipId, { maxSeconds: 12 });
-          if (activeClipId !== clipId) return;
+          if (myClipSeq !== clipSeq || activeClipId !== clipId) return;
           setOriginalAudio({
             label: clip.name,
             attribution: clip.attribution,
@@ -442,7 +444,9 @@
             );
           }
         } catch (err) {
-          setStatus(`Could not load audio clip: ${err?.message || err}`, true);
+          if (myClipSeq === clipSeq) {
+            setStatus(`Could not load audio clip: ${err?.message || err}`, true);
+          }
         }
       }
 
@@ -520,12 +524,14 @@
       $("fileInput").addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const myClipSeq = ++clipSeq;
         activeClipId = "__upload__";
         updateChipPressed();
         runSeq += 1;
         setStatus(`Decoding "${file.name}" to 24 kHz mono…`);
         try {
           const decoded = await decodeTo24kMono(await file.arrayBuffer(), { maxSeconds: 12 });
+          if (myClipSeq !== clipSeq) return;
           const trimNote = decoded.trimmed
             ? ` (trimmed from ${decoded.originalDurationSec.toFixed(1)} s to 12.0 s for snappy browser inference)`
             : "";
@@ -538,18 +544,23 @@
           if (ready) void runRoundtrip();
           else setStatus(`Loaded "${file.name}". Prepare SNAC 24kHz above to compress.`);
         } catch (err) {
-          setStatus(`Could not decode uploaded audio: ${err?.message || err}`, true);
+          if (myClipSeq === clipSeq) {
+            setStatus(`Could not decode uploaded audio: ${err?.message || err}`, true);
+          }
         } finally {
           e.target.value = "";
         }
       });
 
       $("micBtn").addEventListener("click", async () => {
+        if (mic.starting) return;
         if (mic.active) {
+          const myClipSeq = ++clipSeq;
           $("micBtn").disabled = true;
           $("micBtn").textContent = "Processing recording…";
           try {
             const rec = await mic.stop({ maxSeconds: 10 });
+            if (myClipSeq !== clipSeq) return;
             activeClipId = "__mic__";
             updateChipPressed();
             runSeq += 1;
@@ -559,21 +570,27 @@
               pcm: rec.pcm,
               durationSec: rec.durationSec,
             });
-            $("micBtn").textContent = "Record microphone";
-            $("micBtn").disabled = false;
             if (ready) void runRoundtrip();
           } catch (err) {
+            if (myClipSeq === clipSeq) {
+              setStatus(`Microphone capture error: ${err?.message || err}`, true);
+            }
+          } finally {
             $("micBtn").textContent = "Record microphone";
-            $("micBtn").disabled = false;
-            setStatus(`Microphone capture error: ${err?.message || err}`, true);
+            $("micBtn").disabled = !MicRecorder.supported();
           }
           return;
         }
+        $("micBtn").disabled = true;
+        $("micBtn").textContent = "Requesting microphone…";
         try {
           await mic.start();
           $("micBtn").textContent = "Stop recording";
+          $("micBtn").disabled = false;
           setStatus("Recording from microphone… click Stop recording when finished (up to 10 s).");
         } catch (err) {
+          $("micBtn").textContent = "Record microphone";
+          $("micBtn").disabled = !MicRecorder.supported();
           setStatus(String(err?.message || err), true);
         }
       });

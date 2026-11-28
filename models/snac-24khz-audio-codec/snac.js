@@ -512,6 +512,8 @@ export class MicRecorder {
     this.stream = null;
     this.chunks = [];
     this.active = false;
+    this.starting = false;
+    this._startGen = 0;
   }
 
   static supported() {
@@ -523,29 +525,48 @@ export class MicRecorder {
     if (!MicRecorder.supported()) {
       throw new Error("Microphone recording is not supported in this browser.");
     }
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (err) {
-      if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
-        throw new Error("Microphone permission was denied. Allow mic access or upload/choose a preset clip.");
-      }
-      if (err?.name === "NotFoundError") {
-        throw new Error("No microphone input device was found on this system.");
-      }
-      throw new Error(`Could not open microphone: ${err?.message || err}`);
+    if (this.active || this.starting) {
+      throw new Error("Microphone capture is already starting or active.");
     }
-    this.chunks = [];
+    this.starting = true;
+    const gen = ++this._startGen;
+    let acquired = null;
     try {
-      this.rec = new MediaRecorder(this.stream);
-      this.rec.addEventListener("dataavailable", (e) => {
-        if (e.data && e.data.size > 0) this.chunks.push(e.data);
-      });
-      this.rec.start();
-      this.active = true;
-    } catch (err) {
-      this.active = false;
-      this._stopTracks();
-      throw err;
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
+          throw new Error("Microphone permission was denied. Allow mic access or upload/choose a preset clip.");
+        }
+        if (err?.name === "NotFoundError") {
+          throw new Error("No microphone input device was found on this system.");
+        }
+        throw new Error(`Could not open microphone: ${err?.message || err}`);
+      }
+
+      if (gen !== this._startGen) {
+        for (const track of acquired.getTracks?.() || []) track.stop();
+        throw new Error("Microphone recording start was cancelled.");
+      }
+
+      this.stream = acquired;
+      this.chunks = [];
+      try {
+        this.rec = new MediaRecorder(this.stream);
+        this.rec.addEventListener("dataavailable", (e) => {
+          if (e.data && e.data.size > 0) this.chunks.push(e.data);
+        });
+        this.rec.start();
+        this.active = true;
+      } catch (err) {
+        this.active = false;
+        this._stopTracks();
+        throw err;
+      }
+    } finally {
+      if (gen === this._startGen) {
+        this.starting = false;
+      }
     }
   }
 
@@ -585,6 +606,8 @@ export class MicRecorder {
   }
 
   cancel() {
+    this._startGen += 1;
+    this.starting = false;
     this.active = false;
     try {
       if (this.rec && this.rec.state !== "inactive") this.rec.stop();

@@ -304,6 +304,7 @@
       let activeRunSeq = 0;
 
       const revFlags = [false, false, false];
+      const slotSeq = { A: 0, B: 0 };
       const clipState = {
         A: { key: "jfk", label: "", attribution: "", pcm: null, url: null },
         B: { key: "libri", label: "", attribution: "", pcm: null, url: null },
@@ -348,9 +349,12 @@
       }
 
       async function loadSlot(slot, clipId) {
+        const mySlotSeq = ++slotSeq[slot];
+        runSeq += 1;
         const st = clipState[slot];
         try {
           const clip = await fetchClip24kMono(clipId, { maxSeconds: 6 });
+          if (mySlotSeq !== slotSeq[slot]) return false;
           st.key = `preset:${clipId}`;
           st.label = clip.shortLabel;
           st.attribution = `Clip ${slot}: ${clip.attribution}`;
@@ -360,19 +364,23 @@
           $(`audio${slot}`).src = st.url;
           updateAttribution();
           syncControls();
+          return true;
         } catch (err) {
-          setStatus(`Could not load Clip ${slot}: ${err?.message || err}`, true);
+          if (mySlotSeq === slotSeq[slot]) {
+            setStatus(`Could not load Clip ${slot}: ${err?.message || err}`, true);
+          }
+          return false;
         }
       }
 
-      async function ensureSlotEncoded(seq, slot) {
-        const st = clipState[slot];
-        if (encodedCache.has(st.key)) return encodedCache.get(st.key);
-        setStatus(`Encoding Clip ${slot} (${st.label}) into SNAC tokens…`);
-        const enc = await engine.encode(st.pcm);
-        if (seq !== runSeq) return null;
+      async function ensureSlotEncoded(seq, slot, snap) {
+        if (encodedCache.has(snap.key)) return encodedCache.get(snap.key);
+        setStatus(`Encoding Clip ${slot} (${snap.label}) into SNAC tokens…`);
+        const enc = await engine.encode(snap.pcm);
         const record = { codes: enc.codes, inputSamples: enc.inputSamples, durationSec: enc.durationSec };
-        encodedCache.set(st.key, record);
+        // Always key the cache by the immutable snapshot key that produced enc.codes (never mutable clipState).
+        encodedCache.set(snap.key, record);
+        if (seq !== runSeq) return null;
         return record;
       }
 
@@ -387,8 +395,10 @@
         const stutter = Number($("stutterSelect").value) || 1;
         const qStep = Number($("quantSlider").value) || 1;
         const shift = Number($("shiftSlider").value) || 0;
-        const labelA = clipState.A.label;
-        const labelB = clipState.B.label;
+        const snapA = { key: clipState.A.key, label: clipState.A.label, pcm: clipState.A.pcm.slice() };
+        const snapB = { key: clipState.B.key, label: clipState.B.label, pcm: clipState.B.pcm.slice() };
+        const labelA = snapA.label;
+        const labelB = snapB.label;
 
         const seq = ++runSeq;
         activeRunSeq = seq;
@@ -396,9 +406,9 @@
         syncControls();
 
         try {
-          const encA = await ensureSlotEncoded(seq, "A");
+          const encA = await ensureSlotEncoded(seq, "A", snapA);
           if (!encA || seq !== runSeq) return;
-          const encB = await ensureSlotEncoded(seq, "B");
+          const encB = await ensureSlotEncoded(seq, "B", snapB);
           if (!encB || seq !== runSeq) return;
 
           const spliced = crossSpliceCodes(encA.codes, encB.codes, routes, { splitRatio: 0.5 });
@@ -509,22 +519,25 @@
       });
 
       $("clipASelect").addEventListener("change", async () => {
-        await loadSlot("A", $("clipASelect").value);
-        if (ready) void synthesizeHybrid();
+        const ok = await loadSlot("A", $("clipASelect").value);
+        if (ok && ready) void synthesizeHybrid();
       });
       $("clipBSelect").addEventListener("change", async () => {
-        await loadSlot("B", $("clipBSelect").value);
-        if (ready) void synthesizeHybrid();
+        const ok = await loadSlot("B", $("clipBSelect").value);
+        if (ok && ready) void synthesizeHybrid();
       });
 
       for (const slot of ["A", "B"]) {
         $(`upload${slot}`).addEventListener("change", async (e) => {
           const file = e.target.files?.[0];
           if (!file) return;
+          const mySlotSeq = ++slotSeq[slot];
+          runSeq += 1;
           try {
             const dec = await decodeTo24kMono(await file.arrayBuffer(), { maxSeconds: 6 });
+            if (mySlotSeq !== slotSeq[slot]) return;
             const st = clipState[slot];
-            st.key = `upload:${slot}:${Date.now()}`;
+            st.key = `upload:${slot}:${mySlotSeq}:${Date.now()}`;
             st.label = file.name;
             st.attribution = `Clip ${slot}: Visitor upload (${file.name}, local 24 kHz mono)`;
             st.pcm = dec.pcm;
@@ -535,7 +548,9 @@
             syncControls();
             if (ready) void synthesizeHybrid();
           } catch (err) {
-            setStatus(`Could not decode upload for Clip ${slot}: ${err?.message || err}`, true);
+            if (mySlotSeq === slotSeq[slot]) {
+              setStatus(`Could not decode upload for Clip ${slot}: ${err?.message || err}`, true);
+            }
           } finally {
             e.target.value = "";
           }

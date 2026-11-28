@@ -17,6 +17,7 @@ import {
   crossSpliceCodes,
   encodeMonoWav,
   FRAME_HOP,
+  MAX_PACKET_COARSE_FRAMES,
   MODEL_ID,
   mutateCodes,
   normalizeCodeTiers,
@@ -29,7 +30,7 @@ import {
   synthTestSignal,
   TIERS,
 } from "../models/snac-24khz-audio-codec/snac-core.mjs";
-import { MoonshineStageClient, SnacEngine } from "../models/snac-24khz-audio-codec/snac.js";
+import { MicRecorder, MoonshineStageClient, SnacEngine } from "../models/snac-24khz-audio-codec/snac.js";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -218,7 +219,29 @@ test("snac-core mutateCodes, crossSpliceCodes, JSON packet serialization/validat
   );
   assert.throws(
     () => parseTokensJson(JSON.stringify({ tiers: { coarse: [4096], mid: [0, 0], fine: [0, 0, 0, 0] } })),
-    /out of valid integer range/i,
+    /not a valid integer/i,
+  );
+  // Strict JSON number validation: reject null, booleans, strings, arrays, objects without coercion
+  for (const badVal of [null, true, false, "42", "", [1], {}]) {
+    assert.throws(
+      () => parseTokensJson(JSON.stringify({ tiers: { coarse: [badVal], mid: [0, 0], fine: [0, 0, 0, 0] } })),
+      /not a valid integer/i,
+      `Must reject coerced non-number token: ${JSON.stringify(badVal)}`,
+    );
+  }
+  // Bounded packet size: reject packets exceeding MAX_PACKET_COARSE_FRAMES before allocating
+  assert.equal(MAX_PACKET_COARSE_FRAMES, 720);
+  const tooMany = MAX_PACKET_COARSE_FRAMES + 1;
+  assert.throws(
+    () =>
+      parseTokensJson({
+        tiers: {
+          coarse: new Array(tooMany).fill(0),
+          mid: new Array(tooMany * 2).fill(0),
+          fine: new Array(tooMany * 4).fill(0),
+        },
+      }),
+    /exceeds max length/i,
   );
   assert.throws(() => normalizeCodeTiers([[], [], []]), /non-empty/i);
 
@@ -328,6 +351,57 @@ test("MoonshineStageClient reuses shared moonshine-asr/worker.js with FIFO queue
   await assert.rejects(t2, /Stage 2 released/);
   assert.equal(instances[1].terminated, true);
   assert.equal(client.worker, null);
+});
+
+test("MicRecorder prevents concurrent start() races and stops tracks if cancel() fires during getUserMedia()", async () => {
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const prevMR = globalThis.MediaRecorder;
+  let resolveGUM = null;
+  let stoppedCount = 0;
+
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia: () =>
+          new Promise((resolve) => {
+            resolveGUM = resolve;
+          }),
+      },
+    },
+  });
+  globalThis.MediaRecorder = class FakeMediaRecorder {
+    start() {}
+    addEventListener() {}
+  };
+
+  try {
+    const rec = new MicRecorder();
+    const p1 = rec.start();
+    assert.equal(rec.starting, true);
+    await assert.rejects(rec.start(), /already starting or active/i);
+
+    // Cancel while getUserMedia is still pending, then resolve getUserMedia -> tracks MUST be stopped
+    rec.cancel();
+    assert.equal(rec.starting, false);
+    resolveGUM({
+      getTracks: () => [
+        {
+          stop() {
+            stoppedCount += 1;
+          },
+        },
+      ],
+    });
+    await assert.rejects(p1, /cancelled/i);
+    assert.equal(stoppedCount, 1, "MediaStream track must be stopped when cancelled mid-getUserMedia");
+    assert.equal(rec.stream, null);
+    assert.equal(rec.active, false);
+  } finally {
+    if (prevNavDesc) Object.defineProperty(globalThis, "navigator", prevNavDesc);
+    else delete globalThis.navigator;
+    globalThis.MediaRecorder = prevMR;
+  }
 });
 
 test("All 5 SNAC 24kHz routes, metadata, Show-the-code slices, and provenance hygiene satisfy repo standards", () => {

@@ -261,6 +261,7 @@
       let activeStage = null; // null | "codec" | "asr"
       let runSeq = 0;
       let activeRunSeq = 0;
+      let clipSeq = 0;
       let queuedFullRun = false;
 
       let activeClipId = SPEECH_CLIPS[0].id;
@@ -396,6 +397,7 @@
       }
 
       async function selectClip(clipId) {
+        const myClipSeq = ++clipSeq;
         activeClipId = clipId;
         updateChipPressed();
         runSeq += 1;
@@ -404,7 +406,7 @@
         setStatus("Preparing 24 kHz speech clip…");
         try {
           const clip = await fetchClip24kMono(clipId, { maxSeconds: 12 });
-          if (activeClipId !== clipId) return;
+          if (myClipSeq !== clipSeq || activeClipId !== clipId) return;
           currentAudio = {
             id: clip.id,
             label: clip.shortLabel,
@@ -426,7 +428,9 @@
               : `Loaded ${clip.shortLabel} (${clip.durationSec.toFixed(2)} s). Prepare both workers above to benchmark.`,
           );
         } catch (err) {
-          setStageError("run", `Could not load speech clip: ${err?.message || err}`);
+          if (myClipSeq === clipSeq) {
+            setStageError("run", `Could not load speech clip: ${err?.message || err}`);
+          }
         }
       }
 
@@ -655,8 +659,10 @@
         activeRunSeq = seq;
         setStageError("run", "");
 
+        const passes = ["full", "loss20"];
+        let completedPasses = 0;
         try {
-          for (const condKey of ["full", "loss20"]) {
+          for (const condKey of passes) {
             if (seq !== runSeq || !codecReady || !asrReady) break;
             codecBusy = true;
             activeStage = "codec";
@@ -673,9 +679,14 @@
             const rep = await executeStage2(seq, s1);
             asrBusy = false;
             if (seq !== runSeq || !rep) break;
+            completedPasses += 1;
           }
-          if (seq === runSeq && lastReport) {
+          if (seq === runSeq && completedPasses === passes.length) {
             setStatus("Completed 0% vs 20% packet-loss SNAC → Moonshine ASR intelligibility comparison.");
+          } else if (seq === runSeq && completedPasses > 0) {
+            setStatus(
+              `Stopped after ${completedPasses}/${passes.length} pass — a worker was released before completing the comparison.`,
+            );
           }
         } catch (err) {
           if (seq !== runSeq) return;
@@ -698,14 +709,16 @@
       $("fileInput").addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const myClipSeq = ++clipSeq;
         activeClipId = "__upload__";
         updateChipPressed();
         runSeq += 1;
         lastStage1 = null;
         try {
           const dec = await decodeTo24kMono(await file.arrayBuffer(), { maxSeconds: 12 });
+          if (myClipSeq !== clipSeq) return;
           currentAudio = {
-            id: `upload:${Date.now()}`,
+            id: `upload:${myClipSeq}:${Date.now()}`,
             label: file.name,
             attribution: `Visitor-supplied speech (${dec.sourceSampleRate} Hz → 24 kHz & 16 kHz locally; never uploaded).`,
             referenceText: "",
@@ -721,7 +734,9 @@
           syncButtons();
           setStatus(`Loaded "${file.name}". Click Run 2-stage benchmark.`);
         } catch (err) {
-          setStageError("run", `Could not decode audio: ${err?.message || err}`);
+          if (myClipSeq === clipSeq) {
+            setStageError("run", `Could not decode audio: ${err?.message || err}`);
+          }
         } finally {
           e.target.value = "";
         }

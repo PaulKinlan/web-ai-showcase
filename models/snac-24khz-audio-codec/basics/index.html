@@ -275,9 +275,10 @@
 
       let ready = false;
       let busy = false;
-      let queued = false;
+      let queuedAction = null; // null | "encode" | "decode"
       let runSeq = 0;
       let activeRunSeq = 0;
+      let clipSeq = 0;
       let activeClipId = REFERENCE_CLIPS[1].id; // LibriSpeech clean speech makes rich token trees!
       let currentAudio = null;
       let lastEncode = null;
@@ -396,13 +397,14 @@
       }
 
       async function selectClip(clipId, { autoEncode = false } = {}) {
+        const myClipSeq = ++clipSeq;
         activeClipId = clipId;
         updateChipPressed();
         runSeq += 1;
         setStatus("Preparing 24 kHz audio clip…");
         try {
           const clip = await fetchClip24kMono(clipId, { maxSeconds: 12 });
-          if (activeClipId !== clipId) return;
+          if (myClipSeq !== clipSeq || activeClipId !== clipId) return;
           currentAudio = { label: clip.name, attribution: clip.attribution, pcm: clip.pcm, durationSec: clip.durationSec };
           $("clipAttr").textContent = clip.attribution;
           syncControls();
@@ -412,14 +414,24 @@
             setStatus(`Loaded ${clip.name} (${clip.durationSec.toFixed(2)} s).`);
           }
         } catch (err) {
-          setStatus(`Could not load clip: ${err?.message || err}`, true);
+          if (myClipSeq === clipSeq) {
+            setStatus(`Could not load clip: ${err?.message || err}`, true);
+          }
         }
+      }
+
+      function drainQueuedAction() {
+        const next = queuedAction;
+        queuedAction = null;
+        if (!ready || !next) return;
+        if (next === "encode" && currentAudio) void runEncode();
+        else if (next === "decode" && $("packetJson").value.trim()) void runDecodeFromJson();
       }
 
       async function runEncode() {
         if (!ready || !currentAudio) return;
         if (busy) {
-          queued = true;
+          queuedAction = "encode";
           return;
         }
         const snap = { label: currentAudio.label, pcm: currentAudio.pcm.slice(), durationSec: currentAudio.durationSec };
@@ -462,16 +474,18 @@
           if (activeRunSeq === seq) {
             busy = false;
             syncControls();
-            if (queued && ready && currentAudio) {
-              queued = false;
-              void runEncode();
-            }
+            drainQueuedAction();
           }
         }
       }
 
       async function runDecodeFromJson() {
-        if (!ready || busy) return;
+        if (!ready) return;
+        if (busy) {
+          queuedAction = "decode";
+          setDecodeStatus("Queued JSON packet decode — will run once the active operation finishes.");
+          return;
+        }
         const raw = $("packetJson").value.trim();
         if (!raw) {
           setDecodeStatus("Paste or encode a JSON token packet first.", true);
@@ -519,6 +533,7 @@
           if (activeRunSeq === seq) {
             busy = false;
             syncControls();
+            drainQueuedAction();
           }
         }
       }
@@ -541,8 +556,15 @@
           parseTokensJson(txt); // validate immediately
           $("packetJson").value = txt;
           syncControls();
-          setDecodeStatus(`Loaded "${file.name}". Decoding packet…`);
-          if (ready && !busy) void runDecodeFromJson();
+          if (!ready) {
+            setDecodeStatus(`Loaded "${file.name}". Prepare SNAC 24kHz above, then click Decode JSON packet.`);
+          } else if (busy) {
+            queuedAction = "decode";
+            setDecodeStatus(`Loaded "${file.name}". Queued JSON packet decode — will run after the current operation finishes.`);
+          } else {
+            setDecodeStatus(`Loaded "${file.name}". Decoding packet…`);
+            void runDecodeFromJson();
+          }
         } catch (err) {
           setDecodeStatus(`Invalid JSON packet file: ${err?.message || err}`, true);
         } finally {
@@ -553,12 +575,14 @@
       $("audioUpload").addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const myClipSeq = ++clipSeq;
         activeClipId = "__upload__";
         updateChipPressed();
         runSeq += 1;
         setStatus(`Decoding "${file.name}" to 24 kHz mono…`);
         try {
           const decoded = await decodeTo24kMono(await file.arrayBuffer(), { maxSeconds: 12 });
+          if (myClipSeq !== clipSeq) return;
           currentAudio = {
             label: file.name,
             attribution: `Visitor-supplied audio (${decoded.sourceSampleRate} Hz → 24 kHz mono locally; never uploaded).`,
@@ -568,8 +592,11 @@
           $("clipAttr").textContent = currentAudio.attribution;
           syncControls();
           if (ready) void runEncode();
+          else setStatus(`Loaded "${file.name}". Prepare SNAC 24kHz above to encode.`);
         } catch (err) {
-          setStatus(`Could not decode uploaded audio: ${err?.message || err}`, true);
+          if (myClipSeq === clipSeq) {
+            setStatus(`Could not decode uploaded audio: ${err?.message || err}`, true);
+          }
         } finally {
           e.target.value = "";
         }
@@ -600,7 +627,7 @@
           runSeq += 1;
           ready = false;
           busy = false;
-          queued = false;
+          queuedAction = null;
           syncControls();
           setStatus("SNAC 24kHz released from memory. Reload above to inspect tokens.");
         },
