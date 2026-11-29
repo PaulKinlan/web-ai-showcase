@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/moonshine-tiny/basics/" />
+    <meta property="og:url" content="https://webai.show/models/moonshine-tiny/basics/" />
+    <title>Basics: Variable-Length RoPE vs 30s Padding — Moonshine Tiny · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Empirical live scaling lab for Moonshine Tiny (28.18 MB q8 WASM): slice audio into 2s, 4s, 6s, 8s, and 11s sub-clips, tune beam width and max tokens, and measure linear O(T) RoPE encoder latency vs Whisper's flat 30s pad cost."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../moonshine-tiny.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📐</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">moonshine-tiny</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · variable-length RoPE O(T) scaling · WASM q8 · 28.18 MB</p>
+      <h1>Inside Moonshine Tiny: <em>Variable-Length RoPE vs 30s Padding</em></h1>
+      <p class="lede">
+        Whisper encoders pad every audio input to 30 seconds (480,000 samples) before running self-attention.
+        <strong>Moonshine Tiny</strong> uses rotary position embeddings (RoPE, <code>partial_rotary_factor: 0.9</code>)
+        over the true utterance length — slice one recording from <code>2 s → 11 s</code> below to watch real
+        inference latency scale linearly instead of paying a flat 30-second tax.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Moonshine Tiny use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Scaling Lab</a>
+      <a href="../practical/">Practical · Batch Notes</a>
+      <a href="../wild/">Wild · Stress &amp; WER</a>
+      <a href="../multi-model/">Multi-model · Voice → PII</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0">1 · Moonshine Tiny worker (28.18 MB q8 WASM)</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h" style="margin-top:0">2 · Empirical sub-clip scaling sweep (2s, 4s, 6s, 8s, 11s)</h2>
+
+        <div class="mt-row">
+          <label for="clipSelect">
+            Source clip
+            <select id="clipSelect">
+              <option value="jfk" selected>JFK inaugural (11.0 s · full 2s→11s sweep)</option>
+              <option value="libri">LibriSpeech Robin Hood (4.9 s · 2s→4.9s sweep)</option>
+            </select>
+          </label>
+          <label for="beamSelect">
+            Beam search (<code>num_beams</code>)
+            <select id="beamSelect">
+              <option value="1" selected>1 (greedy · fastest)</option>
+              <option value="2">2 beams</option>
+              <option value="3">3 beams</option>
+            </select>
+          </label>
+          <label for="maxTokSelect">
+            Token cap (<code>max_new_tokens</code>)
+            <select id="maxTokSelect">
+              <option value="0" selected>Auto (6.5 tok/s heuristic)</option>
+              <option value="48">48 tokens</option>
+              <option value="96">96 tokens</option>
+              <option value="192">192 tokens</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="mt-row">
+          <button id="sweepBtn" type="button" disabled>Run empirical scaling sweep</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel sweep</button>
+          <label class="mt-file-zone" id="fileDropZone">
+            <input id="fileInput" class="mt-file-input" type="file" accept="audio/*" aria-label="Upload custom audio for scaling sweep" />
+            <span>Upload audio to slice</span>
+          </label>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Moonshine Tiny above to run the live sub-clip latency sweep.
+        </p>
+
+        <canvas
+          id="scalingCanvas"
+          class="mt-chart"
+          width="820"
+          height="220"
+          role="img"
+          aria-label="Measured Moonshine Tiny latency in milliseconds versus clip duration in seconds"
+        ></canvas>
+
+        <div class="mt-metrics" aria-label="Linear scaling regression summary">
+          <div class="mt-metric"><span>2s vs 11s latency</span><strong id="mRange">–</strong></div>
+          <div class="mt-metric"><span>Linear slope</span><strong id="mSlope">–</strong></div>
+          <div class="mt-metric"><span>Linearity (R²)</span><strong id="mR2" class="good">–</strong></div>
+          <div class="mt-metric"><span>2s vs 30s pad saved</span><strong id="mSaved">–</strong></div>
+          <div class="mt-metric"><span>NaN count</span><strong id="mNan">–</strong></div>
+        </div>
+
+        <div class="mt-table-wrap">
+          <table class="mt-table">
+            <caption class="mt-sr-only">Measured inference time, real-time factor, and transcript per sub-clip length</caption>
+            <thead>
+              <tr>
+                <th scope="col">Sub-clip</th>
+                <th scope="col">Samples @ 16 kHz</th>
+                <th scope="col">Whisper 30s pad waste</th>
+                <th scope="col">Measured ms</th>
+                <th scope="col">Speedup</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="sweepBody">
+              <tr><td colspan="7" class="muted">Run the empirical scaling sweep above to inspect real per-slice timings.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3 · Inspect transcription &amp; regression code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="157-259">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>transcribe()</code> (variable-length audio + real NaN/RTF measurement)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../moonshine-tiny-core.mjs" data-lines="434-485">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>moonshine-tiny-core.mjs</code> — <code>computeLinearScalingStats()</code> (OLS latency regression)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/UsefulSensors/moonshine-tiny" target="_blank" rel="noopener">UsefulSensors/moonshine-tiny</a>
+      (<strong>MIT</strong>) ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        computeLinearScalingStats,
+        estimateWhisperPadComparison,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        PRESET_CLIPS,
+        SAMPLE_RATE,
+        SCALING_DURATIONS,
+        sliceDurationSec,
+      } from "../moonshine-tiny-core.mjs";
+      import {
+        decodeAudioToMono16k,
+        drawScalingChart,
+        el,
+        fetchPresetPcm,
+        isDisposedError,
+        MoonshineTinyEngine,
+      } from "../moonshine-tiny.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MoonshineTinyEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let sweepSeq = 0;
+      let cancelRequested = false;
+      let sourcePcm = null;
+      let sourceLabel = "JFK inaugural";
+      let results = [];
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function syncButtons() {
+        $("sweepBtn").disabled = !modelReady || busy || !sourcePcm;
+        $("cancelBtn").disabled = !busy;
+      }
+
+      function targetDurationsForPcm(pcm) {
+        const totalSec = pcm.length / SAMPLE_RATE;
+        const list = SCALING_DURATIONS.filter((d) => d <= totalSec + 0.05);
+        if (!list.length || Math.abs(list[list.length - 1] - totalSec) > 0.35) {
+          list.push(Number(totalSec.toFixed(2)));
+        }
+        return list.map((d) => Math.min(Number(totalSec.toFixed(2)), d));
+      }
+
+      function renderResults() {
+        drawScalingChart($("scalingCanvas"), results);
+        const body = $("sweepBody");
+        if (!results.length) {
+          body.replaceChildren(
+            el("tr", null, el("td", { colSpan: 7, className: "muted", textContent: "Run the empirical scaling sweep above to inspect real per-slice timings." })),
+          );
+          for (const id of ["mRange", "mSlope", "mR2", "mSaved", "mNan"]) $(id).textContent = "–";
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        let totalNan = 0;
+        for (const r of results) {
+          totalNan += r.nanCount || 0;
+          const cmp = estimateWhisperPadComparison(r.durationSec);
+          frag.append(
+            el(
+              "tr",
+              null,
+              el("td", { className: "mono", textContent: `${r.durationSec.toFixed(2)} s` }),
+              el("td", { className: "mono", textContent: r.sampleCount.toLocaleString() }),
+              el("td", { className: "mono", textContent: `${(cmp.wastedFraction * 100).toFixed(0)}% avoided` }),
+              el("td", { className: "mono", textContent: `${r.ms} ms` }),
+              el("td", { className: "mono", textContent: `${r.speedup.toFixed(1)}×` }),
+              el("td", { className: "mono", textContent: r.tokens != null ? String(r.tokens) : "–" }),
+              el("td", { textContent: r.text || "(empty)" }),
+            ),
+          );
+        }
+        body.replaceChildren(frag);
+
+        const stats = computeLinearScalingStats(results);
+        const first = results[0];
+        const last = results[results.length - 1];
+        $("mRange").textContent = `${first.ms} ms → ${last.ms} ms`;
+        $("mSlope").textContent = `${stats.slopeMsPerSec.toFixed(1)} ms / s`;
+        $("mR2").textContent = results.length >= 2 ? stats.rSquared.toFixed(3) : "–";
+        const firstCmp = estimateWhisperPadComparison(first.durationSec);
+        $("mSaved").textContent = `${(firstCmp.wastedFraction * 100).toFixed(0)}% window saved`;
+        const nanEl = $("mNan");
+        nanEl.textContent = `${totalNan} NaN`;
+        nanEl.className = totalNan === 0 ? "good" : "bad";
+      }
+
+      async function loadSelectedClip() {
+        const id = $("clipSelect").value;
+        const preset = PRESET_CLIPS.find((p) => p.id === id) || PRESET_CLIPS[0];
+        try {
+          sourcePcm = await fetchPresetPcm(preset);
+          sourceLabel = preset.shortLabel;
+          results = [];
+          renderResults();
+          syncButtons();
+          if (modelReady) void runSweep();
+        } catch (err) {
+          setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        }
+      }
+
+      async function runSweep() {
+        if (!modelReady || busy || !sourcePcm) return;
+        const mySeq = ++sweepSeq;
+        cancelRequested = false;
+        busy = true;
+        results = [];
+        renderResults();
+        syncButtons();
+
+        const numBeams = Number($("beamSelect").value) || 1;
+        const maxNewTokens = Number($("maxTokSelect").value) || 0;
+        const durations = targetDurationsForPcm(sourcePcm);
+
+        try {
+          for (let i = 0; i < durations.length; i++) {
+            if (cancelRequested || mySeq !== sweepSeq || !modelReady) break;
+            const dur = durations[i];
+            const slice = sliceDurationSec(sourcePcm, dur, SAMPLE_RATE);
+            const actualDur = slice.length / SAMPLE_RATE;
+            setStatus(`Benchmarking ${actualDur.toFixed(2)} s slice (${i + 1} / ${durations.length})…`);
+            const res = await engine.transcribe(slice, {
+              audioDur: actualDur,
+              numBeams,
+              maxNewTokens,
+            });
+            if (cancelRequested || mySeq !== sweepSeq) break;
+            results.push({
+              durationSec: actualDur,
+              sampleCount: slice.length,
+              ms: res.ms,
+              speedup: res.speedup,
+              tokens: res.tokens,
+              nanCount: res.nanCount,
+              text: res.text,
+            });
+            renderResults();
+          }
+
+          if (mySeq !== sweepSeq) return;
+          if (cancelRequested) {
+            setStatus(`Scaling sweep cancelled after ${results.length} slice(s).`);
+          } else {
+            const stats = computeLinearScalingStats(results);
+            setStatus(
+              `Sweep complete across ${results.length} slices of ${sourceLabel}: slope ${stats.slopeMsPerSec.toFixed(1)} ms/s (R² = ${stats.rSquared.toFixed(3)}).`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq !== sweepSeq || isDisposedError(err)) return;
+          setStatus(`Scaling sweep failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === sweepSeq) {
+            busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      $("clipSelect").addEventListener("change", () => {
+        if (!busy) void loadSelectedClip();
+      });
+      $("sweepBtn").addEventListener("click", () => void runSweep());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        setStatus("Stopping scaling sweep after active slice…");
+      });
+
+      const dropZone = $("fileDropZone");
+      async function handleUpload(file) {
+        if (!file || busy) return;
+        try {
+          const pcm = await decodeAudioToMono16k(file);
+          if (!pcm.length) throw new Error("Decoded file has 0 samples.");
+          sourcePcm = pcm;
+          sourceLabel = file.name;
+          results = [];
+          renderResults();
+          syncButtons();
+          if (modelReady) void runSweep();
+        } catch (err) {
+          setStatus(`Upload failed: ${err?.message ?? err}`, "err");
+        }
+      }
+      $("fileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) void handleUpload(f);
+        e.target.value = "";
+      });
+      dropZone.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("is-drag");
+      });
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("is-drag");
+      });
+      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-drag"));
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("is-drag");
+        const f = e.dataTransfer?.files?.[0];
+        if (f) void handleUpload(f);
+      });
+
+      void loadSelectedClip();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Moonshine Tiny ASR",
+        model: {
+          modelId: "onnx-community/moonshine-tiny-ONNX",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (sourcePcm && !results.length) void runSweep();
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncButtons();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          sweepSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          busy = false;
+          engine.dispose(reason || "Moonshine Tiny released from memory");
+        },
+        onDispose: () => {
+          sweepSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          busy = false;
+          syncButtons();
+          setStatus("Moonshine Tiny released from memory — files stay cached locally.");
+        },
+      });
+
+      window.addEventListener("resize", () => drawScalingChart($("scalingCanvas"), results));
+      window.addEventListener("pagehide", () => {
+        sweepSeq += 1;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

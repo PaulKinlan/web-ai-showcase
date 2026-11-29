@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/moonshine-tiny/wild/" />
+    <meta property="og:url" content="https://webai.show/models/moonshine-tiny/wild/" />
+    <title>Wild: Noise, Bandpass &amp; Speed Perturbation Stress Lab — Moonshine Tiny · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test Moonshine Tiny (28.18 MB q8 WASM) with live client-side DSP perturbations: Gaussian noise at 20/10/5 dB SNR, telephone 300-3400 Hz bandpass, and 0.85x/1.25x playback speed resampling, with real WER and word-level diff."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../moonshine-tiny.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>⚡</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">moonshine-tiny</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">wild</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · wild · live DSP stress &amp; WER diff · WASM q8 · 28.18 MB</p>
+      <h1>Wild: <em>Noise, Bandpass &amp; Speed Perturbation Stress Lab</em></h1>
+      <p class="lede">
+        How resilient is a 27.1M-parameter quantized speech model outside a quiet studio? Synthesize calibrated
+        <strong>Gaussian noise (20 / 10 / 5 dB SNR)</strong>, a <strong>300–3400 Hz telephone bandpass</strong>,
+        and <strong>0.85× / 1.25× speed shifts</strong> right in the browser, audition the degraded audio, and
+        compute live <strong>Word Error Rate (WER)</strong> and word-level diffs against the clean baseline.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Moonshine Tiny use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Scaling Lab</a>
+      <a href="../practical/">Practical · Batch Notes</a>
+      <a href="./" aria-current="page">Wild · Stress &amp; WER</a>
+      <a href="../multi-model/">Multi-model · Voice → PII</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0">1 · Moonshine Tiny worker (28.18 MB q8 WASM)</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="stress-h">
+        <h2 id="stress-h" style="margin-top:0">2 · Apply DSP perturbation &amp; measure live WER</h2>
+
+        <div class="mt-row">
+          <label for="clipSelect">
+            Clean clip
+            <select id="clipSelect">
+              <option value="libri" selected>LibriSpeech Robin Hood (4.9 s · CC BY 4.0)</option>
+              <option value="jfk">JFK inaugural (11.0 s · Public domain)</option>
+            </select>
+          </label>
+          <label class="mt-file-zone" id="fileDropZone">
+            <input id="fileInput" class="mt-file-input" type="file" accept="audio/*" aria-label="Upload custom clean audio for stress test" />
+            <span>Upload audio</span>
+          </label>
+        </div>
+
+        <div class="mt-row" id="pertBar" role="group" aria-label="Acoustic perturbation presets"></div>
+
+        <div class="mt-row">
+          <button id="runOneBtn" type="button" disabled>Run selected perturbation</button>
+          <button id="runSweepBtn" type="button" class="secondary" disabled>Run all 7 conditions</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel sweep</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Moonshine Tiny above to run live DSP perturbations and WER diffs.
+        </p>
+
+        <div class="mt-audio-bar">
+          <audio id="player" class="mt-audio" controls preload="metadata" aria-label="Audition perturbed audio"></audio>
+          <span class="muted" id="clipMeta" style="font-family:var(--font-mono);font-size:0.8rem">Loading clip…</span>
+        </div>
+
+        <canvas
+          id="waveCanvas"
+          class="mt-canvas"
+          width="780"
+          height="96"
+          role="img"
+          aria-label="Perturbed 16 kHz mono audio waveform"
+        ></canvas>
+
+        <div class="mt-metrics" aria-label="Live WER diagnostics">
+          <div class="mt-metric"><span>WER vs clean baseline</span><strong id="mWer">–</strong></div>
+          <div class="mt-metric"><span>Word accuracy</span><strong id="mAcc" class="good">–</strong></div>
+          <div class="mt-metric"><span>Sub / Del / Ins</span><strong id="mOps">–</strong></div>
+          <div class="mt-metric"><span>Latency · speed</span><strong id="mMs">–</strong></div>
+          <div class="mt-metric"><span>NaN count</span><strong id="mNan">–</strong></div>
+        </div>
+
+        <div class="mt-grid-2">
+          <div class="mt-card">
+            <h3>Clean Moonshine baseline</h3>
+            <p id="cleanText" class="mt-transcript" style="margin:0">Run a perturbation to establish the clean baseline.</p>
+          </div>
+          <div class="mt-card">
+            <h3>Word-level diff (<span id="activeCondLabel">Clean</span> vs baseline)</h3>
+            <div id="diffBox" class="mt-transcript" style="margin:0">
+              <span class="muted">Run a perturbation to inspect substitutions, deletions, and insertions.</span>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1rem">Condition scoreboard</h3>
+        <div class="mt-table-wrap">
+          <table class="mt-table">
+            <caption class="mt-sr-only">Measured WER and latency across all acoustic perturbation conditions</caption>
+            <thead>
+              <tr>
+                <th scope="col">Condition</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Latency</th>
+                <th scope="col">WER vs clean</th>
+                <th scope="col">WER vs ref</th>
+                <th scope="col">Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="stressBody">
+              <tr><td colspan="6" class="muted">Run a condition or full sweep above to populate the stress scoreboard.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3 · Inspect Gaussian SNR noise &amp; Levenshtein WER code</h2>
+        <details class="show-code" data-src="../moonshine-tiny-core.mjs" data-lines="499-536">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>moonshine-tiny-core.mjs</code> — <code>addGaussianNoiseAtSnr()</code> (Box-Muller calibrated SNR noise)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../moonshine-tiny-core.mjs" data-lines="640-723">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>moonshine-tiny-core.mjs</code> — <code>computeWerAndDiff()</code> (Levenshtein word-level alignment)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/UsefulSensors/moonshine-tiny" target="_blank" rel="noopener">UsefulSensors/moonshine-tiny</a>
+      (<strong>MIT</strong>) ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        applyPerturbation,
+        computeWerAndDiff,
+        encodeMonoWav,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        PERTURBATION_PRESETS,
+        PRESET_CLIPS,
+        SAMPLE_RATE,
+      } from "../moonshine-tiny-core.mjs";
+      import {
+        decodeAudioToMono16k,
+        drawWaveform,
+        el,
+        fetchPresetPcm,
+        isDisposedError,
+        MoonshineTinyEngine,
+        pcmToWavUrl,
+        renderWordDiff,
+        revokeAudioUrl,
+        revokePendingDownloads,
+      } from "../moonshine-tiny.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MoonshineTinyEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let cancelRequested = false;
+      let cleanPcm = null;
+      let cleanLabel = PRESET_CLIPS[1].shortLabel;
+      let cleanRef = PRESET_CLIPS[1].reference;
+      let cleanBaselineText = null;
+      let activePertId = PERTURBATION_PRESETS[2].id; // default SNR 10 dB
+      let currentPertPcm = null;
+      let currentAudioUrl = null;
+      const scoreboard = new Map();
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function syncButtons() {
+        $("runOneBtn").disabled = !modelReady || busy || !cleanPcm;
+        $("runSweepBtn").disabled = !modelReady || busy || !cleanPcm;
+        $("cancelBtn").disabled = !busy;
+      }
+
+      function renderPertChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PERTURBATION_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "mt-chip",
+            dataset: { pert: p.id },
+            "aria-pressed": String(p.id === activePertId),
+            textContent: p.label,
+            title: p.description,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            activePertId = p.id;
+            for (const b of $("pertBar").querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.pert === activePertId));
+            }
+            previewPerturbation();
+          });
+          frag.append(btn);
+        }
+        $("pertBar").replaceChildren(frag);
+      }
+
+      function previewPerturbation() {
+        if (!cleanPcm) return null;
+        const pert = PERTURBATION_PRESETS.find((p) => p.id === activePertId) || PERTURBATION_PRESETS[0];
+        currentPertPcm = applyPerturbation(cleanPcm, pert.id);
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+        currentAudioUrl = pcmToWavUrl(currentPertPcm, encodeMonoWav, SAMPLE_RATE);
+        $("player").src = currentAudioUrl;
+        $("clipMeta").textContent = `${cleanLabel} · ${pert.label} · ${(currentPertPcm.length / SAMPLE_RATE).toFixed(2)} s`;
+        $("activeCondLabel").textContent = pert.label;
+        drawWaveform($("waveCanvas"), currentPertPcm);
+        return currentPertPcm;
+      }
+
+      function renderScoreboard() {
+        const body = $("stressBody");
+        if (!scoreboard.size) {
+          body.replaceChildren(
+            el("tr", null, el("td", { colSpan: 6, className: "muted", textContent: "Run a condition or full sweep above to populate the stress scoreboard." })),
+          );
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const p of PERTURBATION_PRESETS) {
+          const row = scoreboard.get(p.id);
+          if (!row) continue;
+          frag.append(
+            el(
+              "tr",
+              null,
+              el("td", null, el("strong", { textContent: p.label })),
+              el("td", { className: "mono", textContent: `${row.audioSec.toFixed(2)} s` }),
+              el("td", { className: "mono", textContent: `${row.ms} ms` }),
+              el("td", { className: "mono", textContent: `${(row.werClean.wer * 100).toFixed(1)}%` }),
+              el("td", { className: "mono", textContent: row.werRef ? `${(row.werRef.wer * 100).toFixed(1)}%` : "–" }),
+              el("td", { textContent: row.text || "(empty)" }),
+            ),
+          );
+        }
+        body.replaceChildren(frag);
+      }
+
+      async function ensureCleanBaseline(mySeq) {
+        if (cleanBaselineText != null) return cleanBaselineText;
+        setStatus(`Running clean baseline on ${cleanLabel}…`);
+        const res = await engine.transcribe(cleanPcm, { audioDur: cleanPcm.length / SAMPLE_RATE });
+        if (mySeq !== runSeq) return null;
+        cleanBaselineText = res.text || "";
+        $("cleanText").textContent = cleanBaselineText || "(no speech detected)";
+        const werRef = cleanRef ? computeWerAndDiff(cleanRef, cleanBaselineText) : null;
+        scoreboard.set("clean", {
+          audioSec: res.audioSec,
+          ms: res.ms,
+          nanCount: res.nanCount,
+          text: cleanBaselineText,
+          werClean: computeWerAndDiff(cleanBaselineText, cleanBaselineText),
+          werRef,
+        });
+        renderScoreboard();
+        return cleanBaselineText;
+      }
+
+      async function evaluateCondition(pertId, mySeq) {
+        const pert = PERTURBATION_PRESETS.find((p) => p.id === pertId) || PERTURBATION_PRESETS[0];
+        const pcm = applyPerturbation(cleanPcm, pert.id);
+        const dur = pcm.length / SAMPLE_RATE;
+
+        if (pert.id === activePertId) {
+          currentPertPcm = pcm;
+          if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+          currentAudioUrl = pcmToWavUrl(pcm, encodeMonoWav, SAMPLE_RATE);
+          $("player").src = currentAudioUrl;
+          $("clipMeta").textContent = `${cleanLabel} · ${pert.label} · ${dur.toFixed(2)} s`;
+          $("activeCondLabel").textContent = pert.label;
+          drawWaveform($("waveCanvas"), pcm);
+        }
+
+        const base = await ensureCleanBaseline(mySeq);
+        if (base == null || mySeq !== runSeq) return null;
+
+        setStatus(`Transcribing ${pert.label}…`);
+        const res = pert.id === "clean" && scoreboard.has("clean")
+          ? {
+              text: cleanBaselineText,
+              ms: scoreboard.get("clean").ms,
+              audioSec: scoreboard.get("clean").audioSec,
+              speedup: scoreboard.get("clean").audioSec / Math.max(0.001, scoreboard.get("clean").ms / 1000),
+              nanCount: scoreboard.get("clean").nanCount,
+            }
+          : await engine.transcribe(pcm, { audioDur: dur });
+        if (mySeq !== runSeq) return null;
+
+        const werClean = computeWerAndDiff(base, res.text || "");
+        const werRef = cleanRef ? computeWerAndDiff(cleanRef, res.text || "") : null;
+        const entry = {
+          audioSec: res.audioSec,
+          ms: res.ms,
+          speedup: res.speedup || 0,
+          nanCount: res.nanCount || 0,
+          text: res.text || "",
+          werClean,
+          werRef,
+        };
+        scoreboard.set(pert.id, entry);
+
+        $("mWer").textContent = `${(werClean.wer * 100).toFixed(1)}%`;
+        $("mAcc").textContent = `${(werClean.accuracy * 100).toFixed(1)}%`;
+        $("mOps").textContent = `${werClean.substitutions}S / ${werClean.deletions}D / ${werClean.insertions}I`;
+        $("mMs").textContent = `${entry.ms} ms (${entry.speedup.toFixed(1)}×)`;
+        const nanEl = $("mNan");
+        nanEl.textContent = String(entry.nanCount);
+        nanEl.className = entry.nanCount === 0 ? "good" : "bad";
+        $("activeCondLabel").textContent = pert.label;
+        renderWordDiff($("diffBox"), werClean.ops);
+        renderScoreboard();
+        return entry;
+      }
+
+      async function loadSourceClip() {
+        const id = $("clipSelect").value;
+        const preset = PRESET_CLIPS.find((p) => p.id === id) || PRESET_CLIPS[1];
+        try {
+          cleanPcm = await fetchPresetPcm(preset);
+          cleanLabel = preset.shortLabel;
+          cleanRef = preset.reference;
+          cleanBaselineText = null;
+          scoreboard.clear();
+          $("cleanText").textContent = "Run a perturbation to establish the clean baseline.";
+          renderWordDiff($("diffBox"), []);
+          renderScoreboard();
+          previewPerturbation();
+          syncButtons();
+        } catch (err) {
+          setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        }
+      }
+
+      $("clipSelect").addEventListener("change", () => {
+        if (!busy) void loadSourceClip();
+      });
+
+      $("runOneBtn").addEventListener("click", async () => {
+        if (!modelReady || busy || !cleanPcm) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        syncButtons();
+        try {
+          const res = await evaluateCondition(activePertId, mySeq);
+          if (res && mySeq === runSeq) {
+            setStatus(
+              `Done in ${res.ms} ms — WER ${(res.werClean.wer * 100).toFixed(1)}% vs clean baseline (${res.nanCount} NaN).`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq === runSeq && !isDisposedError(err)) {
+            setStatus(`Stress test failed: ${err?.message ?? err}`, "err");
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
+        }
+      });
+
+      $("runSweepBtn").addEventListener("click", async () => {
+        if (!modelReady || busy || !cleanPcm) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        syncButtons();
+        try {
+          for (const p of PERTURBATION_PRESETS) {
+            if (cancelRequested || mySeq !== runSeq || !modelReady) break;
+            await evaluateCondition(p.id, mySeq);
+          }
+          if (mySeq !== runSeq) return;
+          if (cancelRequested) {
+            setStatus(`Stress sweep cancelled (${scoreboard.size} condition(s) recorded).`);
+          } else {
+            setStatus(`Completed all ${PERTURBATION_PRESETS.length} acoustic stress conditions.`, "ok");
+          }
+        } catch (err) {
+          if (mySeq === runSeq && !isDisposedError(err)) {
+            setStatus(`Stress sweep failed: ${err?.message ?? err}`, "err");
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
+        }
+      });
+
+      $("cancelBtn").addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        setStatus("Cancelling stress sweep after active condition…");
+      });
+
+      const dropZone = $("fileDropZone");
+      async function handleUpload(file) {
+        if (!file || busy) return;
+        try {
+          const pcm = await decodeAudioToMono16k(file);
+          if (!pcm.length) throw new Error("Decoded file has 0 samples.");
+          cleanPcm = pcm;
+          cleanLabel = file.name;
+          cleanRef = "";
+          cleanBaselineText = null;
+          scoreboard.clear();
+          $("cleanText").textContent = "Run a perturbation to establish the clean baseline.";
+          renderWordDiff($("diffBox"), []);
+          renderScoreboard();
+          previewPerturbation();
+          syncButtons();
+          setStatus(`Loaded ${file.name} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s).`, "ok");
+        } catch (err) {
+          setStatus(`Upload failed: ${err?.message ?? err}`, "err");
+        }
+      }
+      $("fileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) void handleUpload(f);
+        e.target.value = "";
+      });
+      dropZone.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("is-drag");
+      });
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("is-drag");
+      });
+      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-drag"));
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("is-drag");
+        const f = e.dataTransfer?.files?.[0];
+        if (f) void handleUpload(f);
+      });
+
+      renderPertChips();
+      void loadSourceClip();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Moonshine Tiny ASR",
+        model: {
+          modelId: "onnx-community/moonshine-tiny-ONNX",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (cleanPcm && !scoreboard.size) {
+            const mySeq = ++runSeq;
+            busy = true;
+            syncButtons();
+            void evaluateCondition(activePertId, mySeq)
+              .then((res) => {
+                if (res && mySeq === runSeq) {
+                  setStatus(
+                    `Done in ${res.ms} ms — WER ${(res.werClean.wer * 100).toFixed(1)}% vs clean baseline.`,
+                    "ok",
+                  );
+                }
+              })
+              .catch((err) => {
+                if (mySeq === runSeq && !isDisposedError(err)) {
+                  setStatus(`Stress test failed: ${err?.message ?? err}`, "err");
+                }
+              })
+              .finally(() => {
+                if (mySeq === runSeq) {
+                  busy = false;
+                  syncButtons();
+                }
+              });
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncButtons();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          runSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          busy = false;
+          engine.dispose(reason || "Moonshine Tiny released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          busy = false;
+          syncButtons();
+          setStatus("Moonshine Tiny released from memory — files stay cached locally.");
+        },
+      });
+
+      window.addEventListener("resize", () => {
+        if (currentPertPcm) drawWaveform($("waveCanvas"), currentPertPcm);
+      });
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
