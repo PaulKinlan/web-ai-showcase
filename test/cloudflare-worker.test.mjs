@@ -647,6 +647,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/png", "image/jpeg", "image/webp"],
     sampleLocalFile: "photo-vault.js",
   },
+  "translate.webai.show": {
+    mount: "/showcases/polyglot-studio",
+    name: "Polyglot Localization & Subtitle Studio",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["application/json", "text/csv", "text/vtt", "application/x-subrip", "text/plain"],
+    sampleLocalFile: "polyglot-studio.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {

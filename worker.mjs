@@ -48,6 +48,19 @@ const TABULAR_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const LOCALIZATION_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "application/json": Object.freeze([".json"]),
+      "text/csv": Object.freeze([".csv"]),
+      "text/vtt": Object.freeze([".vtt"]),
+      "application/x-subrip": Object.freeze([".srt"]),
+      "text/plain": Object.freeze([".srt", ".txt", ".md"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -247,6 +260,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🗂️",
     permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
     fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
+  "translate.webai.show": Object.freeze({
+    host: "translate.webai.show",
+    slug: "polyglot-studio",
+    mount: "/showcases/polyglot-studio",
+    name: "Polyglot Localization & Subtitle Studio",
+    shortName: "Polyglot Studio",
+    description:
+      "Localize i18n JSON, .SRT/.VTT subtitles, and CSV macros into FR/ES/IT/PT/RO with live MiniLM cross-lingual fidelity QA and lazy FR-to-EN round-trip verification offline.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🌐",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: LOCALIZATION_FILE_HANDLERS,
   }),
 });
 
