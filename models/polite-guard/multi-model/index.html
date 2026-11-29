@@ -115,7 +115,8 @@
         <div class="pg-metrics" aria-label="Combined two-stage triage metrics">
           <div class="pg-metric"><span>Stage 1 Tone</span><b id="mmTone">–</b></div>
           <div class="pg-metric"><span>Politeness Index</span><b id="mmIndex">–</b></div>
-          <div class="pg-metric"><span>Top Urgency Class</span><b id="mmTopUrgency">–</b></div>
+          <div class="pg-metric"><span>Top NLI Hypothesis</span><b id="mmTopUrgency">–</b></div>
+          <div class="pg-metric"><span>Peak Urgent Signal</span><b id="mmPeakUrgent">–</b></div>
           <div class="pg-metric"><span>Stage 1 / Stage 2 ms</span><b id="mmLatency">–</b></div>
           <div class="pg-metric"><span>Stage 2 id2label order</span><b id="mmClassOrder">–</b></div>
         </div>
@@ -152,13 +153,13 @@
           </div>
 
           <div class="pg-card">
-            <h3>Stage 2 · Dynamic 3-Way NLI Urgency Scores (<code>res.classNames</code>)</h3>
+            <h3>Stage 2 · Dynamic 3-Way NLI Hypothesis Scores (<code>res.classNames</code>)</h3>
             <div class="pg-table-wrap" style="margin-top:0">
               <table class="pg-table">
-                <caption class="pg-sr-only">Zero-shot NLI urgency scores mapped dynamically from res.classNames</caption>
+                <caption class="pg-sr-only">Zero-shot NLI hypothesis scores mapped dynamically from res.classNames</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Urgency Label</th>
+                    <th scope="col">Hypothesis</th>
                     <th scope="col">Score</th>
                     <th scope="col">Entailment</th>
                     <th scope="col">Neutral</th>
@@ -207,8 +208,10 @@
       import "../../../lib/show-code.js";
       import {
         classifyToneUrgencyMatrix,
+        findPeakUrgentCandidate,
         formatExportCsv,
         formatExportJson,
+        isUrgentCandidateLabel,
         LABEL_META,
         mapNliClassProbabilities,
         MULTI_MODEL_PRESETS,
@@ -246,6 +249,7 @@
       const mmTone = document.getElementById("mmTone");
       const mmIndex = document.getElementById("mmIndex");
       const mmTopUrgency = document.getElementById("mmTopUrgency");
+      const mmPeakUrgent = document.getElementById("mmPeakUrgent");
       const mmLatency = document.getElementById("mmLatency");
       const mmClassOrder = document.getElementById("mmClassOrder");
       const matrixGrid = document.getElementById("matrixGrid");
@@ -260,7 +264,7 @@
       let stage2Seq = 0;
       let activePresetId = MULTI_MODEL_PRESETS[0].id;
       let stage1Snapshot = null; // { sourceText, result, ms }
-      let stage2Snapshot = null; // { sourceText, scored, mappedNli, classNames, ms, multiLabel }
+      let stage2Snapshot = null; // { sourceText, labelsKey, scored, mappedNli, classNames, ms, multiLabel }
 
       function setStage1Status(text, isErr = false) {
         stage1Status.textContent = text;
@@ -281,12 +285,74 @@
           .filter(Boolean);
       }
 
-      function isAlignedBoth() {
+      function currentLabelsKey() {
+        return parseLabels().join("|");
+      }
+
+      function isStage1Aligned() {
+        return Boolean(stage1Snapshot && stage1Snapshot.sourceText === mmInput.value);
+      }
+
+      function isStage2Aligned() {
         return Boolean(
-          stage1Snapshot &&
-            stage2Snapshot &&
-            stage1Snapshot.sourceText === mmInput.value &&
-            stage2Snapshot.sourceText === mmInput.value,
+          stage2Snapshot &&
+            stage2Snapshot.sourceText === mmInput.value &&
+            stage2Snapshot.labelsKey === currentLabelsKey() &&
+            stage2Snapshot.multiLabel === Boolean(mmMultiLabel.checked),
+        );
+      }
+
+      function isAlignedBoth() {
+        return isStage1Aligned() && isStage2Aligned();
+      }
+
+      function clearStage1View() {
+        stage1Snapshot = null;
+        mmTone.textContent = "–";
+        mmTone.className = "";
+        mmIndex.textContent = "–";
+        mmIndex.className = "";
+        stage1Bars.replaceChildren(
+          el("p", {
+            className: "muted",
+            style: { margin: "0" },
+            textContent: "Run Stage 1 to inspect all 4 politeness probabilities.",
+          }),
+        );
+        setStage1Status("", false);
+      }
+
+      function clearStage2View() {
+        stage2Snapshot = null;
+        mmTopUrgency.textContent = "–";
+        mmPeakUrgent.textContent = "–";
+        mmPeakUrgent.className = "";
+        mmClassOrder.textContent = "–";
+        nliTbody.replaceChildren(
+          el("tr", {}, [
+            el("td", {
+              colSpan: 5,
+              className: "muted",
+              textContent: "Run Stage 2 to score zero-shot urgency hypotheses.",
+            }),
+          ]),
+        );
+        setStage2Status("", false);
+      }
+
+      function resetRoutingBanner() {
+        const s1Ms = isStage1Aligned() ? `${stage1Snapshot.ms} ms` : "–";
+        const s2Ms = isStage2Aligned() ? `${stage2Snapshot.ms} ms` : "–";
+        mmLatency.textContent = `${s1Ms} / ${s2Ms}`;
+        for (const quadEl of matrixGrid.querySelectorAll(".pg-quad")) {
+          quadEl.classList.remove("is-active");
+        }
+        routingCallout.className = "pg-callout";
+        routingCallout.replaceChildren(
+          el("strong", { textContent: "Routing verdict: " }),
+          document.createTextNode(
+            "Run both stages for the current ticket and settings to update the 2×2 verdict.",
+          ),
         );
       }
 
@@ -320,6 +386,9 @@
           for (const b of mmPresetsEl.querySelectorAll("button")) {
             b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
           }
+          clearStage1View();
+          clearStage2View();
+          resetRoutingBanner();
           syncControls();
           if (stage1Ready && stage2Ready) runFullPipeline();
           else if (stage1Ready) runStage1();
@@ -329,15 +398,18 @@
       }
 
       function renderCombinedMatrix() {
-        const s1Ms = stage1Snapshot ? `${stage1Snapshot.ms} ms` : "–";
-        const s2Ms = stage2Snapshot ? `${stage2Snapshot.ms} ms` : "–";
+        const s1Ms = isStage1Aligned() ? `${stage1Snapshot.ms} ms` : "–";
+        const s2Ms = isStage2Aligned() ? `${stage2Snapshot.ms} ms` : "–";
         mmLatency.textContent = `${s1Ms} / ${s2Ms}`;
 
         for (const quadEl of matrixGrid.querySelectorAll(".pg-quad")) {
           quadEl.classList.remove("is-active");
         }
 
-        if (!isAlignedBoth()) return;
+        if (!isAlignedBoth()) {
+          resetRoutingBanner();
+          return;
+        }
         const verdict = classifyToneUrgencyMatrix(stage1Snapshot.result, stage2Snapshot.scored);
         const activeQuad = matrixGrid.querySelector(`[data-quad="${verdict.quadrant}"]`);
         if (activeQuad) activeQuad.classList.add("is-active");
@@ -357,6 +429,11 @@
       async function runStage1({ autoChain = false } = {}) {
         const text = mmInput.value;
         if (!stage1Ready || !text.trim()) return;
+        if (stage2Snapshot && stage2Snapshot.sourceText !== text) {
+          stage2Seq += 1;
+          clearStage2View();
+          resetRoutingBanner();
+        }
         const mySeq = ++stage1Seq;
         stage1Busy = true;
         syncControls();
@@ -396,11 +473,17 @@
       async function runStage2() {
         const text = mmInput.value;
         const labels = parseLabels();
+        const labelsKey = labels.join("|");
         if (!stage2Ready || !text.trim() || !labels.length) return;
+        if (stage1Snapshot && stage1Snapshot.sourceText !== text) {
+          stage1Seq += 1;
+          clearStage1View();
+          resetRoutingBanner();
+        }
         const mySeq = ++stage2Seq;
         stage2Busy = true;
         syncControls();
-        setStage2Status("Stage 2 · Scoring zero-shot urgency hypotheses with DeBERTa-v3 NLI…");
+        setStage2Status("Stage 2 · Scoring zero-shot NLI hypotheses with DeBERTa-v3 NLI…");
 
         try {
           const multi = mmMultiLabel.checked;
@@ -410,6 +493,7 @@
           const mappedNli = mapNliClassProbabilities(res.nli, res.classNames);
           stage2Snapshot = {
             sourceText: text,
+            labelsKey,
             scored: res.scored || [],
             mappedNli,
             classNames: mappedNli.classNames,
@@ -418,15 +502,34 @@
           };
 
           const top = stage2Snapshot.scored[0];
+          const peakUrgent = findPeakUrgentCandidate(stage2Snapshot.scored);
           mmTopUrgency.textContent = top ? `${top.label} (${(top.score * 100).toFixed(1)}%)` : "–";
+          if (peakUrgent) {
+            const pct = (peakUrgent.score * 100).toFixed(1);
+            mmPeakUrgent.textContent = `${peakUrgent.label} (${pct}%)`;
+            mmPeakUrgent.className = peakUrgent.score >= 0.5 ? "warn" : "good";
+          } else {
+            mmPeakUrgent.textContent = "No urgent label";
+            mmPeakUrgent.className = "";
+          }
           mmClassOrder.textContent = mappedNli.classNames.join(" / ");
 
           const nliByLabel = new Map(mappedNli.rows.map((r) => [r.label, r]));
           nliTbody.replaceChildren(
             ...stage2Snapshot.scored.map((s) => {
               const nr = nliByLabel.get(s.label) || { entailment: 0, neutral: 0, contradiction: 0 };
-              return el("tr", {}, [
-                el("td", {}, [el("strong", { textContent: s.label })]),
+              const urgentHit = isUrgentCandidateLabel(s.label) && Number(s.score) >= 0.5;
+              return el("tr", { className: urgentHit ? "is-flagged" : "" }, [
+                el("td", {}, [
+                  el("strong", { textContent: s.label }),
+                  urgentHit
+                    ? el("span", {
+                        className: "pg-pill tone-bad",
+                        style: { marginInlineStart: "0.45rem" },
+                        textContent: "Urgent ≥ 50%",
+                      })
+                    : null,
+                ]),
                 el("td", { textContent: `${(s.score * 100).toFixed(1)}%` }),
                 el("td", { textContent: `${(nr.entailment * 100).toFixed(1)}%` }),
                 el("td", { textContent: `${(nr.neutral * 100).toFixed(1)}%` }),
@@ -435,8 +538,11 @@
             }),
           );
 
+          const peakDesc = peakUrgent
+            ? `peak urgent signal "${peakUrgent.label}" ${(peakUrgent.score * 100).toFixed(1)}% vs 50% threshold`
+            : "no urgent-candidate label in list";
           setStage2Status(
-            `Stage 2 complete in ${res.ms} ms: top urgency "${top?.label ?? "none"}" (${((top?.score ?? 0) * 100).toFixed(1)}%).`,
+            `Stage 2 complete in ${res.ms} ms: top hypothesis "${top?.label ?? "none"}" (${((top?.score ?? 0) * 100).toFixed(1)}%); ${peakDesc}.`,
           );
           renderCombinedMatrix();
         } catch (err) {
@@ -457,8 +563,34 @@
       runStage1Btn.addEventListener("click", () => runStage1({ autoChain: false }));
       runStage2Btn.addEventListener("click", runStage2);
       runFullBtn.addEventListener("click", runFullPipeline);
-      mmInput.addEventListener("input", syncControls);
-      mmLabels.addEventListener("input", syncControls);
+      mmInput.addEventListener("input", () => {
+        activePresetId = "";
+        for (const b of mmPresetsEl.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        stage1Seq += 1;
+        stage2Seq += 1;
+        stage1Busy = false;
+        stage2Busy = false;
+        clearStage1View();
+        clearStage2View();
+        resetRoutingBanner();
+        syncControls();
+      });
+      mmLabels.addEventListener("input", () => {
+        stage2Seq += 1;
+        stage2Busy = false;
+        clearStage2View();
+        resetRoutingBanner();
+        syncControls();
+      });
+      mmMultiLabel.addEventListener("change", () => {
+        stage2Seq += 1;
+        stage2Busy = false;
+        clearStage2View();
+        resetRoutingBanner();
+        syncControls();
+      });
 
       exportCsvBtn.addEventListener("click", () => {
         if (!isAlignedBoth()) return;
@@ -551,7 +683,8 @@
           stage1Seq += 1;
           stage1Ready = false;
           stage1Busy = false;
-          setStage1Status("", false);
+          clearStage1View();
+          resetRoutingBanner();
           syncControls();
         },
       });
@@ -585,7 +718,8 @@
           stage2Seq += 1;
           stage2Ready = false;
           stage2Busy = false;
-          setStage2Status("", false);
+          clearStage2View();
+          resetRoutingBanner();
           syncControls();
         },
       });

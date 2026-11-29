@@ -16,9 +16,11 @@ import {
   computeAblationImpacts,
   computeWordDiff,
   csvCell,
+  findPeakUrgentCandidate,
   formatExportCsv,
   formatExportJson,
   ID2LABEL,
+  isUrgentCandidateLabel,
   LABEL_ORDER,
   mapNliClassProbabilities,
   MODEL_ID,
@@ -232,6 +234,16 @@ test("mapNliClassProbabilities handles DeBERTa-v3 [contradiction, entailment, ne
   assert.equal(classifyToneUrgencyMatrix(impoliteStage1, urgentStage2).quadrant, "impolite-urgent");
   assert.equal(classifyToneUrgencyMatrix(impoliteStage1, lowStage2).quadrant, "impolite-low");
   assert.equal(classifyToneUrgencyMatrix(politeStage1, lowStage2).quadrant, "polite-low");
+
+  assert.equal(isUrgentCandidateLabel("urgent production outage"), true);
+  assert.equal(isUrgentCandidateLabel("routine support question"), false);
+  const peak = findPeakUrgentCandidate([
+    { label: "routine support question", score: 0.98 },
+    { label: "urgent production outage", score: 0.72 },
+    { label: "security or billing incident", score: 0.41 },
+  ]);
+  assert.deepEqual(peak, { label: "urgent production outage", score: 0.72 });
+  assert.equal(findPeakUrgentCandidate([{ label: "routine support question", score: 0.9 }]), null);
 });
 
 // ── 7. Mocked Worker Clients: FIFO, Coalesced Load, Teardown & err.isDisposed ─
@@ -496,17 +508,43 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy strict static contr
     assert.match(html, /isDisposed/, `${rel} must suppress err.isDisposed`);
   }
 
-  // Multi-model specific checks
+  // Multi-model specific checks (snapshot alignment, staleness clearing, honest Stage 2 labeling)
   const mmHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model", "index.html"), "utf8");
   assert.match(mmHtml, /modelId:\s*"Xenova\/nli-deberta-v3-xsmall"/);
   assert.match(mmHtml, /mapNliClassProbabilities\(/);
   assert.match(mmHtml, /classifyToneUrgencyMatrix\(/);
+  assert.match(mmHtml, /stage2Snapshot\.labelsKey === currentLabelsKey\(\)/);
+  assert.match(mmHtml, /stage2Snapshot\.multiLabel === Boolean\(mmMultiLabel\.checked\)/);
+  assert.match(mmHtml, /mmMultiLabel\.addEventListener\("change"/);
+  assert.match(mmHtml, /clearStage1View\(\)/);
+  assert.match(mmHtml, /clearStage2View\(\)/);
+  assert.match(mmHtml, /resetRoutingBanner\(\)/);
+  assert.match(mmHtml, /Top NLI Hypothesis/);
+  assert.match(mmHtml, /Peak Urgent Signal/);
+  assert.match(mmHtml, /Urgent ≥ 50%/);
+  assert.doesNotMatch(mmHtml, /Top Urgency Class/);
 
-  // Practical monotonic renderSeq guard check
+  // Overview clearBtn concurrency guard
+  const ovHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(ovHtml, /clearBtn\.addEventListener\("click",\s*\(\)\s*=>\s*\{\s*runSeq \+= 1;\s*busy = false;/);
+
+  // Basics manual input clears preset aria-pressed
+  const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics", "index.html"), "utf8");
+  assert.match(basicsHtml, /ablateInput\.addEventListener\("input",[\s\S]*?aria-pressed", "false"/);
+
+  // Wild debounce & empty-draft runSeq guards
+  const wildHtml = fs.readFileSync(path.join(MODEL_DIR, "wild", "index.html"), "utf8");
+  assert.match(wildHtml, /function selectDraft\(draft\)\s*\{\s*clearTimeout\(debounceTimer\);\s*runSeq \+= 1;/);
+  assert.match(wildHtml, /if \(!liveDraft\.value\.trim\(\)\)\s*\{\s*runSeq \+= 1;/);
+  assert.match(wildHtml, /resetDraftBtn\.addEventListener\("click",[\s\S]*?clearTimeout\(debounceTimer\)[\s\S]*?syncControls\(\);/);
+
+  // Practical monotonic renderSeq guard & 60-row cap notice
   const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical", "index.html"), "utf8");
   assert.match(practicalHtml, /let renderSeq = 0;/);
   assert.match(practicalHtml, /const myRender = \+\+renderSeq;/);
   assert.match(practicalHtml, /if \(myRender !== renderSeq\) return;/);
+  assert.match(practicalHtml, /if \(!modelReady\) return;/);
+  assert.match(practicalHtml, /capped at first \$\{MAX_AUDIT_ROWS\} of \$\{records\.length\} rows/);
 
   // Exact Show the code data-lines boundaries across all 5 HTML routes
   let totalShowCode = 0;

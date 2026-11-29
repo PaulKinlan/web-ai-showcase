@@ -930,3 +930,30 @@ export function classifyToneUrgencyMatrix(stage1Result, stage2Scored, { urgencyT
     topUrgentLabel: topStage2.label,
   };
 }
+
+/**
+ * Determine whether a zero-shot NLI hypothesis label represents an urgent escalation trigger.
+ */
+export function isUrgentCandidateLabel(label) {
+  const lbl = String(label ?? "").trim().toLowerCase();
+  return (
+    URGENT_LABEL_SET.has(lbl) ||
+    /\b(urgent|outage|incident|security|down|critical|billing|p0|p1)\b/i.test(lbl)
+  );
+}
+
+/**
+ * Return the highest-scoring urgent-candidate hypothesis from Stage 2 NLI output (or null).
+ */
+export function findPeakUrgentCandidate(scoredList) {
+  const list = Array.isArray(scoredList) ? scoredList : [];
+  let best = null;
+  for (const item of list) {
+    if (!item || !isUrgentCandidateLabel(item.label)) continue;
+    const score = Number(item.score ?? 0);
+    if (!best || score > best.score) {
+      best = { label: String(item.label), score };
+    }
+  }
+  return best;
+}
