@@ -7,6 +7,25 @@
     <meta name="description" content="Point your webcam at anything and MobileCLIP scores it against a set of moods in real time — the fast encode makes live zero-shot classification practical. Sample-scan fallback when there's no camera." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⚡</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">MobileCLIP</a></p>
@@ -33,6 +52,12 @@
         <button id="stop" type="button" class="secondary" disabled>Stop</button>
         <button id="sampleMode" type="button" class="secondary">Use samples instead</button>
       </div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Or score one photo — upload or drop</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
 
       <div class="canvas-grid">
@@ -58,6 +83,8 @@
       const $ = (id) => document.getElementById(id);
       const engine = new MobileClipEngine();
       let ready = false, running = false, stream = null, mode = "camera";
+      let busy = false, imgSeq = 0, camInFlight = null, stillURL = null, stillName = "";
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       const samples = ["../sample-cats.jpg", "../sample-room.jpg", "../sample-river.jpg"];
       let sampleURLs = [], sampleIdx = 0;
       const cap = document.createElement("canvas");
@@ -68,7 +95,7 @@
         mount: $("model-loader"),
         model: { modelId: "Xenova/mobileclip_s0", runtime: "transformers.js", dtype: "fp16/q8", sizeMB: 66, requiresWebGPU: false },
         load: async (onProgress) => { await engine.load(onProgress); return engine; },
-        onReady: () => { ready = true; $("start").disabled = false; },
+        onReady: () => { ready = true; $("start").disabled = busy; if (stillURL) scoreStill(imgSeq); },
       });
 
       $("start").addEventListener("click", startCamera);
@@ -76,7 +103,7 @@
       $("sampleMode").addEventListener("click", () => { mode = "samples"; startSamples(); });
 
       async function startCamera() {
-        if (!ready) return;
+        if (!ready || busy) return;
         mode = "camera";
         try {
           stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
@@ -94,6 +121,7 @@
 
       function startSamples() {
         if (!ready) { $("status").textContent = "Model still loading…"; return; }
+        if (busy) return;
         stop(false);
         $("video").hidden = true; $("sampleImg").hidden = false;
         $("stop").disabled = false; $("start").disabled = true;
@@ -125,16 +153,78 @@
             if (!s) { requestAnimationFrame(loop); return; }
             $("sampleImg").src = s.src; url = s.url; sampleIdx++;
           }
-          const r = await engine.classify(url, labels);
+          const job = engine.classify(url, labels);
+          camInFlight = job;
+          const r = await job;
+          if (!running) return;
           renderBars($("bars"), r.labels.map((label, i) => ({ label, prob: r.probs[i], cosine: r.cosines[i] })), { showCosine: true });
           const now = performance.now(); const fps = 1000 / (now - lastT); lastT = now;
           $("latency").hidden = false; $("rVision").textContent = r.visionMs + " ms"; $("rFps").textContent = fps.toFixed(1);
         } catch (err) {
+          if (!running) return;
           $("status").textContent = "Scoring failed: " + err.message; $("status").classList.add("err"); running = false; return;
-        }
+        } finally { camInFlight = null; }
         if (mode === "samples") await new Promise((res) => setTimeout(res, 900));
         requestAnimationFrame(loop);
       }
+
+      function decodeImageUrl(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
+      function imageToDataURL(im, max = 1024) { const s = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)); const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.naturalWidth * s)); c.height = Math.max(1, Math.round(im.naturalHeight * s)); const g = c.getContext("2d"); g.fillStyle = "white"; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.92); }
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = await decodeImageUrl(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          if (running || stream) stop();
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq || busy) return;
+          stillName = file.name || "pasted image";
+          stillURL = imageToDataURL(im);
+          $("uploadLabel").textContent = stillName;
+          $("video").hidden = true; $("sampleImg").hidden = false;
+          $("sampleImg").src = stillURL; $("sampleImg").alt = "Your photo: " + stillName;
+          $("status").classList.remove("err");
+          if (ready) await scoreStill(seq);
+          else $("status").textContent = `Loaded ${stillName} — it will be scored once the model is ready.`;
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      async function scoreStill(seq) {
+        if (!ready || busy || !stillURL || seq !== imgSeq) return;
+        const labels = parseLabels($("labels").value);
+        if (labels.length < 2) { $("status").textContent = "Give at least two vibes."; $("status").classList.add("err"); return; }
+        busy = true; uploadFile.disabled = true; $("start").disabled = true; $("sampleMode").disabled = true;
+        $("status").classList.remove("err"); $("status").textContent = `Scoring ${stillName}…`;
+        try {
+          const r = await engine.classify(stillURL, labels);
+          if (seq !== imgSeq) return;
+          renderBars($("bars"), r.labels.map((label, i) => ({ label, prob: r.probs[i], cosine: r.cosines[i] })), { showCosine: true });
+          $("latency").hidden = false; $("rVision").textContent = r.visionMs + " ms"; $("rFps").textContent = "–";
+          $("status").textContent = `Scored ${stillName}.`;
+        } catch (err) {
+          if (seq === imgSeq) { $("status").textContent = "Scoring failed: " + err.message; $("status").classList.add("err"); }
+        } finally { busy = false; uploadFile.disabled = false; $("start").disabled = !ready || running; $("sampleMode").disabled = false; }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>
 </body>

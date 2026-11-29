@@ -240,6 +240,24 @@
         font-family: var(--font-mono);
         font-size: 0.82rem;
       }
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+      .upload-row select { min-block-size: 44px; }
     </style>
   </head>
   <body>
@@ -297,6 +315,9 @@
         <div class="mm-chips" id="pairBar" role="group" aria-label="Benchmark comparison pairs"></div>
 
         <div class="sample-strip" id="pairStrip" aria-label="Active benchmark photos"></div>
+
+        <div class="upload-row"><label class="upload-btn" id="uploadDrop" for="uploadFile"><span id="uploadLabel">Upload or drop a photo</span><input type="file" id="uploadFile" accept="image/*" /></label>
+          <label>as <select id="uploadTarget"><option value="A" selected>Image A (Norm Map)</option><option value="B">Image B (Pair Target)</option></select></label></div>
 
         <div class="mm-toolbar">
           <button type="button" id="runBothBtn" disabled>Run Head-to-Head (Both Generations)</button>
@@ -388,6 +409,7 @@
         MULTIMODEL_PAIRS,
         PRESET_IMAGES,
         resolveMediaUrl,
+        validateImageDimensions,
         WASM_SIZE_MB,
       } from "../dinov3-core.mjs";
       import {
@@ -415,6 +437,10 @@
       const exportCsvBtn = document.getElementById("exportCsvBtn");
       const exportJsonBtn = document.getElementById("exportJsonBtn");
       const statusEl = document.getElementById("status");
+      const uploadFile = document.getElementById("uploadFile");
+      const uploadDrop = document.getElementById("uploadDrop");
+      const uploadLabel = document.getElementById("uploadLabel");
+      const uploadTarget = document.getElementById("uploadTarget");
 
       const mV3Cos = document.getElementById("mV3Cos");
       const mV2Cos = document.getElementById("mV2Cos");
@@ -446,6 +472,15 @@
       let lastV3 = null;
       let lastV2 = null;
       let lastRows = [];
+      // Upload: a custom pair replaces Image A or B with the visitor's own photo.
+      let customPair = null;
+      let imgSeq = 0;
+      let busy = false;
+
+      function currentPair() {
+        if (customPair && customPair.id === selectedPairId) return customPair;
+        return MULTIMODEL_PAIRS.find((p) => p.id === selectedPairId) || MULTIMODEL_PAIRS[0];
+      }
 
       renderTokenNormBars(v3Bars, [], { emptyText: "Run Stage 1 or Head-to-Head to inspect DINOv3 token norms." });
       renderTokenNormBars(v2Bars, [], { emptyText: "Run Stage 2 or Head-to-Head to inspect DINOv2 token norms." });
@@ -460,6 +495,8 @@
       }
 
       function syncControls() {
+        busy = anyBusy();
+        uploadFile.disabled = busy;
         const hasImgs = Boolean(imgA && imgB);
         runBothBtn.disabled = !(v3Ready && v2Ready) || anyBusy() || !hasImgs;
         runV3OnlyBtn.disabled = !v3Ready || v3Busy || !hasImgs;
@@ -469,6 +506,19 @@
       }
 
       function renderPairPreview() {
+        if (customPair && customPair.id === selectedPairId) {
+          const frag = document.createDocumentFragment();
+          for (const [tag, side] of [["Image A (Norm Map)", customPair.sides.A], ["Image B (Pair Target)", customPair.sides.B]]) {
+            const card = document.createElement("div");
+            card.className = "mm-thumb-card";
+            const sp = document.createElement("span");
+            sp.textContent = `${tag}: ${side.label}`;
+            card.append(side.el, sp);
+            frag.append(card);
+          }
+          pairStrip.replaceChildren(frag);
+          return;
+        }
         const pair = MULTIMODEL_PAIRS.find((p) => p.id === selectedPairId) || MULTIMODEL_PAIRS[0];
         const pA = presetById.get(pair.imageA);
         const pB = presetById.get(pair.imageB);
@@ -496,13 +546,16 @@
           b.setAttribute("aria-pressed", String(b.dataset.pairId === selectedPairId));
         }
         renderPairPreview();
+        uploadLabel.textContent = "Upload or drop a photo";
         const pA = presetById.get(pair.imageA);
         const pB = presetById.get(pair.imageB);
+        const mySeq = ++imgSeq;
         try {
           const [loadedA, loadedB] = await Promise.all([
             loadImageElement(resolveMediaUrl(pA.repoPath)),
             loadImageElement(resolveMediaUrl(pB.repoPath)),
           ]);
+          if (mySeq !== imgSeq) return;
           imgA = loadedA;
           imgB = loadedB;
           if (!lastV3 || lastV3.pairId !== selectedPairId) {
@@ -514,6 +567,7 @@
           syncControls();
           setStatus(`${pair.label}: ${pair.relation}.`);
         } catch (err) {
+          if (mySeq !== imgSeq) return;
           setStatus(`Could not load pair: ${err?.message || err}`, true);
         }
       }
@@ -818,7 +872,7 @@
 
       runBothBtn.addEventListener("click", async () => {
         if (!v3Ready || !v2Ready || anyBusy() || !imgA || !imgB) return;
-        const pairSnap = MULTIMODEL_PAIRS.find((p) => p.id === selectedPairId) || MULTIMODEL_PAIRS[0];
+        const pairSnap = currentPair();
         const imgASnap = imgA;
         const prepA = prepareRgbBufferFromImage(imgA, { maxEdge: 448 });
         const prepB = prepareRgbBufferFromImage(imgB, { maxEdge: 448 });
@@ -856,7 +910,7 @@
 
       runV3OnlyBtn.addEventListener("click", async () => {
         if (!v3Ready || v3Busy || !imgA || !imgB) return;
-        const pairSnap = MULTIMODEL_PAIRS.find((p) => p.id === selectedPairId) || MULTIMODEL_PAIRS[0];
+        const pairSnap = currentPair();
         const prepA = prepareRgbBufferFromImage(imgA, { maxEdge: 448 });
         const prepB = prepareRgbBufferFromImage(imgB, { maxEdge: 448 });
         setStatus(`Running Stage 1 only (DINOv3 ViT-S/16) on "${pairSnap.label}"…`);
@@ -875,7 +929,7 @@
 
       runV2OnlyBtn.addEventListener("click", async () => {
         if (!v2Ready || v2Busy || !imgA || !imgB) return;
-        const pairSnap = MULTIMODEL_PAIRS.find((p) => p.id === selectedPairId) || MULTIMODEL_PAIRS[0];
+        const pairSnap = currentPair();
         const prepA = prepareRgbBufferFromImage(imgA, { maxEdge: 448 });
         const prepB = prepareRgbBufferFromImage(imgB, { maxEdge: 448 });
         setStatus(`Running Stage 2 only (DINOv2 Small) on "${pairSnap.label}"…`);
@@ -932,6 +986,83 @@
         });
         triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "dinov3-vs-dinov2-bench.json");
         setStatus("Exported generational vision benchmark as JSON.");
+      });
+
+      function previewSide(pair, key) {
+        if (pair.sides) return pair.sides[key];
+        const preset = presetById.get(key === "A" ? pair.imageA : pair.imageB);
+        const el = document.createElement("img");
+        el.src = resolveMediaUrl(preset.repoPath);
+        el.alt = preset.alt;
+        el.width = preset.width;
+        el.height = preset.height;
+        return { label: preset.label, el };
+      }
+
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          statusEl.textContent = "Please choose an image file."; statusEl.classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = new Image();
+          im.src = objUrl;
+          await im.decode();
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          const check = validateImageDimensions(im.naturalWidth, im.naturalHeight);
+          if (!check.ok) throw new Error(check.error);
+          const name = file.name || "uploaded photo";
+          const key = uploadTarget.value === "B" ? "B" : "A";
+          const prev = currentPair();
+          const sides = { A: previewSide(prev, "A"), B: previewSide(prev, "B") };
+          im.alt = `Uploaded photo: ${name}`;
+          im.width = im.naturalWidth;
+          im.height = im.naturalHeight;
+          sides[key] = { label: name, el: im };
+          customPair = {
+            id: `upload-${seq}`,
+            label: `Upload: ${sides.A.label} vs ${sides.B.label}`,
+            relation: "Your own photo pair",
+            sides,
+          };
+          selectedPairId = customPair.id;
+          queuedPairId = null;
+          if (key === "A") imgA = im;
+          else imgB = im;
+          for (const b of pairBar.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
+          renderPairPreview();
+          uploadLabel.textContent = name;
+          if (imgA) {
+            drawPatchOverlayCanvas(canvasV3, imgA, { maxWidth: 460, maxHeight: 360, mode: "none" });
+            drawPatchOverlayCanvas(canvasV2, imgA, { maxWidth: 460, maxHeight: 360, centerCropSquare: true, mode: "none" });
+          }
+          syncControls();
+          statusEl.classList.remove("err");
+          if (!runBothBtn.disabled) {
+            runBothBtn.click();
+          } else {
+            setStatus(`Loaded ${name} as Image ${key} — initialise both stages above, then run the bench.`);
+          }
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          statusEl.textContent = "Could not read image: " + (err?.message || "unsupported file");
+          statusEl.classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
       });
 
       void applyPair(MULTIMODEL_PAIRS[0].id);

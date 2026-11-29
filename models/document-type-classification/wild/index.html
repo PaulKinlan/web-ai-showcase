@@ -7,6 +7,25 @@
     <meta name="description" content="Splice one document type onto another, rotate and crop, and watch DiT's 16-class distribution slide between types in real time — a hands-on look at how a document classifier handles ambiguity, all in the browser." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📄</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">DiT document classification</a></p>
@@ -34,6 +53,12 @@
             </label>
             <label style="font-size:.82rem;flex:1 1 120px">Bottom half
               <select id="botSel" style="inline-size:100%"></select>
+            </label>
+          </div>
+          <div class="upload-row">
+            <label class="upload-btn" id="uploadDrop" for="uploadFile">
+              <span id="uploadLabel">Splice in your own page — upload or drop</span>
+              <input type="file" id="uploadFile" accept="image/*" />
             </label>
           </div>
           <canvas id="canvas" width="425" height="550" style="inline-size:100%;max-inline-size:340px;border:1px solid var(--border);border-radius:8px;background:#fff;display:block"></canvas>
@@ -113,10 +138,11 @@
         clearTimeout(timer);
         timer = setTimeout(runClassify, 350);
       }
-      let running = false, pendingAgain = false;
+      let running = false, pendingAgain = false, busy = false, imgSeq = 0;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       async function runClassify() {
         if (running) { pendingAgain = true; return; }
-        running = true;
+        running = true; busy = true; uploadFile.disabled = busy;
         $("runStatus").textContent = "Classifying composite…"; $("runStatus").classList.remove("err", "ok");
         try {
           const url = canvasToDataURL(canvas, "image/png");
@@ -129,8 +155,51 @@
           $("rVerdict").innerHTML = conf ? '<b style="color:var(--good)">confident</b>' : '<b style="color:var(--warn)">torn</b>';
           $("runStatus").textContent = "Done."; $("runStatus").classList.add("ok");
         } catch (err) { $("runStatus").textContent = "Failed: " + err.message; $("runStatus").classList.add("err"); }
-        finally { running = false; if (pendingAgain) { pendingAgain = false; runClassify(); } }
+        finally { running = false; busy = false; uploadFile.disabled = busy; if (pendingAgain) { pendingAgain = false; runClassify(); } }
       }
+
+      function decodeImageUrl(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        const st = $("runStatus");
+        if (file.type && !file.type.startsWith("image/")) {
+          st.textContent = "Please choose an image file."; st.classList.remove("ok"); st.classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = await decodeImageUrl(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          const name = file.name || "pasted image";
+          imgs.upload = im;
+          for (const sel of [$("topSel"), $("botSel")]) {
+            let o = sel.querySelector('option[value="upload"]');
+            if (!o) { o = document.createElement("option"); o.value = "upload"; sel.append(o); }
+            o.textContent = "Your page: " + (name.length > 28 ? name.slice(0, 27) + "…" : name);
+          }
+          $("topSel").value = "upload"; $("seam").value = "100";
+          $("uploadLabel").textContent = name;
+          st.classList.remove("err", "ok");
+          if (!ready) st.textContent = `Loaded ${name} as the top half — it will be classified once the model is ready.`;
+          scheduleClassify();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          st.textContent = "Could not read image: " + (err?.message || "unsupported file"); st.classList.remove("ok"); st.classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
 
       for (const id of ["seam", "rot", "topSel", "botSel"]) {
         $(id).addEventListener("input", scheduleClassify);

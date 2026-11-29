@@ -7,6 +7,25 @@
     <meta name="description" content="Two modalities, one idea: DINOv2 turns images into 384-d vectors and MiniLM turns their captions into 384-d vectors, each with its own similarity matrix — see 'meaning is geometry' hold in pictures and in words. Both models run in your browser." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🦕</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">DINOv2-small</a></p>
@@ -34,6 +53,12 @@
       <p class="muted" style="font-size:.85rem">Each row is one item: an image and a caption describing it.
         Edit the captions if you like, then run both models.</p>
       <div id="pairs"></div>
+      <div class="upload-row">
+        <label class="upload-btn" id="uploadDrop" for="uploadFile">
+          <span id="uploadLabel">Add your own photo as a row — upload or drop</span>
+          <input type="file" id="uploadFile" accept="image/*" />
+        </label>
+      </div>
       <button id="run" type="button" disabled style="margin-top:.6rem">Embed images &amp; captions</button>
       <p class="status" id="status" role="status" aria-live="polite" hidden></p>
     </section>
@@ -69,8 +94,9 @@
       const $ = (id) => document.getElementById(id);
       const vis = new VisionEngine();
       const txt = new EmbedEngine();
-      let visReady = false, txtReady = false;
-      const maybeEnable = () => { if (visReady && txtReady) $("run").disabled = false; };
+      let visReady = false, txtReady = false, busy = false, imgSeq = 0, userItem = null;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function maybeEnable() { $("run").disabled = busy || !(visReady && txtReady); }
 
       const DATA = [
         { src: "../samples/cat-1.jpg", name: "cat A", caption: "an orange cat's face looking at the camera" },
@@ -97,26 +123,82 @@
       });
 
       $("run").addEventListener("click", async () => {
-        $("status").hidden = false; $("status").classList.remove("err"); $("run").disabled = true;
+        if (busy) return;
+        busy = true; uploadFile.disabled = true;
+        $("status").hidden = false; $("status").classList.remove("err", "ok"); $("run").disabled = true;
         try {
+          const items = userItem ? [...DATA, userItem] : DATA;
           const captions = DATA.map((_, i) => $(`cap${i}`).value.trim());
-          const labels = DATA.map((d) => d.name);
+          if (userItem) captions.push($("capU").value.trim() || "a photo");
+          const labels = items.map((d) => d.name);
 
           $("status").textContent = "Embedding images…";
           const imgEmbs = []; let iMs = 0, iDev = "wasm";
-          for (let i = 0; i < DATA.length; i++) { const r = await vis.embed(DATA[i].src); imgEmbs.push(r.clsEmb); iMs += r.ms; iDev = r.device; }
+          for (let i = 0; i < items.length; i++) { const r = await vis.embed(items[i].src); imgEmbs.push(r.clsEmb); iMs += r.ms; iDev = r.device; }
 
           $("status").textContent = "Embedding captions…";
           const tr = await txt.embed(captions);
 
-          renderImageMatrix($("imgMatrix"), imgSimMatrix(imgEmbs), DATA);
+          renderImageMatrix($("imgMatrix"), imgSimMatrix(imgEmbs), items);
           renderMatrix($("txtMatrix"), txtSimMatrix(tr.embeddings), labels);
           $("resultPanel").hidden = false;
           $("iBackend").textContent = iDev.toUpperCase(); $("iMs").textContent = iMs + " ms";
           $("tBackend").textContent = tr.device.toUpperCase(); $("tMs").textContent = tr.ms + " ms";
           $("status").textContent = "Done — compare the two matrices."; $("status").classList.add("ok");
         } catch (err) { $("status").textContent = "Failed: " + err.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { busy = false; uploadFile.disabled = false; maybeEnable(); }
+      });
+
+      function decodeImageUrl(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
+      function imageToDataURL(im, max = 1024) { const s = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)); const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.naturalWidth * s)); c.height = Math.max(1, Math.round(im.naturalHeight * s)); const g = c.getContext("2d"); g.fillStyle = "white"; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.92); }
+      function upsertUserRow(src, fileName) {
+        let row = $("userRow");
+        if (!row) {
+          row = document.createElement("div"); row.className = "result-row"; row.id = "userRow";
+          const wrap = document.createElement("div"); wrap.style.cssText = "display:flex;gap:.6rem;align-items:center";
+          const img = document.createElement("img"); img.className = "mx-thumb"; img.id = "userThumb";
+          const cap = document.createElement("input"); cap.type = "text"; cap.id = "capU"; cap.placeholder = "Describe your photo in a few words";
+          cap.setAttribute("aria-label", "Caption for your photo"); cap.style.cssText = "flex:1;padding:.35rem;font:inherit;font-size:.85rem";
+          wrap.append(img, cap); row.append(wrap);
+          $("pairs").querySelector(".sent-list").append(row);
+        }
+        $("userThumb").src = src; $("userThumb").alt = "Your photo: " + fileName;
+      }
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        const st = $("status");
+        if (file.type && !file.type.startsWith("image/")) {
+          st.hidden = false; st.textContent = "Please choose an image file."; st.classList.remove("ok"); st.classList.add("err");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = await decodeImageUrl(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          const name = file.name || "pasted image";
+          userItem = { src: imageToDataURL(im, 512), name: "your photo" };
+          upsertUserRow(userItem.src, name);
+          $("uploadLabel").textContent = name;
+          st.hidden = false; st.classList.remove("err", "ok");
+          st.textContent = `Added ${name} as row ${DATA.length + 1} — give it a caption, then embed images & captions.`;
+          $("capU").focus();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          st.hidden = false; st.textContent = "Could not read image: " + (err?.message || "unsupported file"); st.classList.remove("ok"); st.classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
       });
     </script>
   </body>

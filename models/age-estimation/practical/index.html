@@ -7,6 +7,25 @@
     <meta name="description" content="An age-gate UX done responsibly: the on-device estimate is a SIGNAL that pre-selects a friendlier default, never a hard verdict. The user always sees and can override the choice. Nothing is uploaded." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎂</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">Age estimation</a></p>
@@ -43,6 +62,7 @@
             <img class="sample-thumb" src="../sample-c.jpg" data-src="../sample-c.jpg" alt="Sample face C, sunglasses" tabindex="0" role="button" />
             <img class="sample-thumb" src="../sample-d.jpg" data-src="../sample-d.jpg" alt="Sample face D, glasses" tabindex="0" role="button" />
           </div>
+          <div class="upload-row"><label class="upload-btn" id="uploadDrop" for="uploadFile"><span id="uploadLabel">Upload or drop a photo</span><input type="file" id="uploadFile" accept="image/*" /></label></div>
           <div class="field-row"><button id="run" type="button" disabled>Suggest a default</button></div>
         </div>
 
@@ -99,11 +119,13 @@
       const $ = (id) => document.getElementById(id);
       const engine = new AgeEngine();
       const cam = new Webcam($("cam"));
-      let currentImageURL = null, ready = false;
+      let currentImageURL = null, ready = false, busy = false, imgSeq = 0;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function setBusy(b) { busy = b; uploadFile.disabled = busy; }
 
       function setStatus(m, cls) { $("status").textContent = m || ""; $("status").classList.remove("err","ok"); if (cls) $("status").classList.add(cls); }
       async function useURL(url, previewSrc) { currentImageURL = url; $("preview").src = previewSrc ?? url; $("preview").hidden = false; $("run").disabled = !ready; }
-      async function pickSample(el) { stopCam(); for (const t of $("samples").children) t.classList.toggle("active", t === el); const blob = await (await fetch(el.dataset.src)).blob(); await useURL(await fileToDataURL(new File([blob], "s", { type: blob.type })), el.dataset.src); }
+      async function pickSample(el) { const seq = ++imgSeq; stopCam(); $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); const blob = await (await fetch(el.dataset.src)).blob(); const url = await fileToDataURL(new File([blob], "s", { type: blob.type })); if (seq !== imgSeq) return; await useURL(url, el.dataset.src); }
       for (const thumb of $("samples").children) { thumb.addEventListener("click", () => pickSample(thumb)); thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(thumb); } }); }
 
       if (!Webcam.supported()) { $("camBtn").disabled = true; $("camBtn").textContent = "No camera API here"; }
@@ -113,7 +135,7 @@
         try { setStatus("Starting camera…"); await cam.start(); $("cam").hidden = false; $("preview").hidden = true; $("grabBtn").hidden = false; $("camBtn").textContent = "■ Stop camera"; setStatus("Camera on — capture a frame. Nothing is uploaded.", "ok"); }
         catch (e) { setStatus("Camera unavailable: " + e.message, "err"); }
       });
-      $("grabBtn").addEventListener("click", async () => { const url = cam.grab(); if (!url) { setStatus("Camera not ready.", "err"); return; } for (const t of $("samples").children) t.classList.remove("active"); currentImageURL = url; await suggest(); });
+      $("grabBtn").addEventListener("click", async () => { if (busy) return; ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; const url = cam.grab(); if (!url) { setStatus("Camera not ready.", "err"); return; } for (const t of $("samples").children) t.classList.remove("active"); currentImageURL = url; await suggest(); });
 
       // Map an expected age to a suggested mode. Only a CONFIDENT read pre-selects; ambiguous → none.
       function modeForAge(age) { if (age < 13) return "kids"; if (age < 18) return "teen"; return "adult"; }
@@ -135,8 +157,45 @@
         $("decision").classList.add("ok");
       });
 
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) { setStatus("Please choose an image file.", "err"); return; }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = new Image();
+          im.src = objUrl;
+          await im.decode();
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          stopCam();
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "uploaded photo";
+          await useURL(dataUrl);
+          if (ready) await suggest();
+          else setStatus("Photo loaded — it will be estimated once the model is ready.");
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          setStatus("Could not read image: " + (err?.message || "unsupported file"), "err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
+
       async function suggest() {
         if (!currentImageURL) { setStatus("Choose a face first.", "err"); return; }
+        if (busy) return;
+        setBusy(true); $("grabBtn").disabled = true;
         $("run").disabled = true; setStatus("Estimating…"); $("decision").textContent = ""; $("decision").classList.remove("ok");
         try {
           const r = await engine.estimate(currentImageURL);
@@ -159,7 +218,7 @@
             setStatus("Ambiguous read — no mode pre-selected. Please choose.", "ok");
           }
         } catch (e) { setStatus("Estimate failed: " + e.message, "err"); }
-        finally { $("run").disabled = false; }
+        finally { setBusy(false); $("grabBtn").disabled = false; $("run").disabled = false; }
       }
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>

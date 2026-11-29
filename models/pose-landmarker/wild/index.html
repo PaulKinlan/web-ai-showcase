@@ -7,6 +7,25 @@
     <meta name="description" content="Strike a pose to match the target: PoseLandmarker scores how closely your body matches a reference pose, live from your webcam — or score one sample photo against another. In your browser." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">PoseLandmarker</a></p>
@@ -37,6 +56,7 @@
         <button id="camBtn" type="button" disabled>Play with webcam</button>
         <span id="camState" class="muted" aria-live="polite"></span>
       </div>
+      <div class="upload-row"><label class="upload-btn" id="uploadDrop" for="uploadFile"><span id="uploadLabel">Upload or drop a photo</span><input type="file" id="uploadFile" accept="image/*" /></label></div>
 
       <div style="text-align:center;padding:1rem;border-radius:var(--radius);background:var(--bg-raised);border:1px solid var(--border);margin:.6rem 0">
         <div class="muted" style="font-size:.8rem;text-transform:uppercase;letter-spacing:.05em">Match score</div>
@@ -60,6 +80,9 @@
       const $ = (id) => document.getElementById(id);
       let pose = null, camOn = false, rafId = null, usingRvfc = false, targetNorm = null, best = 0;
       const KEY = [11,12,13,14,15,16,23,24,25,26,27,28];
+      let busy = false, imgSeq = 0, camInFlight = null;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function setBusy(b) { busy = b; uploadFile.disabled = busy; $("camBtn").disabled = busy || !pose; }
       function setStatus(m, c) { $("status").textContent = m; $("status").classList.remove("err","ok"); if (c) $("status").classList.add(c); }
 
       // Normalize a pose: center on hip midpoint, scale by shoulder-hip torso length.
@@ -93,6 +116,21 @@
         best = 0; $("rBest").textContent = 0;
         setStatus(targetNorm ? "Target set — now match it." : "Couldn't read the target pose.", targetNorm ? "ok" : "err");
       }
+      // Score an uploaded photo of you (or anyone) against the current target pose.
+      async function scoreStill(im) {
+        if (!pose || busy) return;
+        setBusy(true); setStatus("Scoring your photo…");
+        try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          const r = await pose.detectImage(im);
+          drawPoses($("stage"), im, r, { minVisibility: 0.4 });
+          $("rDelegate").textContent = pose.delegate;
+          if (!r.landmarks[0]) setStatus("No body found in the photo.", "err");
+          else if (!targetNorm) setStatus("Body found — pick a readable target pose to score it.", "err");
+          else { showScore(matchScore(targetNorm, normalize(r.landmarks[0]))); setStatus("Scored your photo against the target.", "ok"); }
+        } catch (e) { setStatus("Failed: " + e.message, "err"); }
+        finally { setBusy(false); }
+      }
       for (const t of $("targets").children) { t.addEventListener("click", () => setTarget(t)); t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setTarget(t); } }); }
 
       createModelLoader({
@@ -119,13 +157,15 @@
       async function onFrame() {
         if (!camOn) return;
         const v = $("video");
+        const p = pose.detectVideo(v, performance.now()); camInFlight = p;
         try {
-          const r = await pose.detectVideo(v, performance.now());
+          const r = await p;
           if (!camOn) return;
           drawPoses($("stage"), v, r, { mirror: true, minVisibility: 0.4 });
           $("rDelegate").textContent = pose.delegate;
           if (r.landmarks[0]) showScore(matchScore(targetNorm, normalize(r.landmarks[0])));
         } catch (e) { if (camOn && e.name !== "SupersededError" && e.name !== "AbortError") setStatus("Webcam error: " + e.message, "err"); }
+        finally { if (camInFlight === p) camInFlight = null; }
         if (camOn) scheduleFrame();
       }
       function stopCam() { if (!camOn) return; camOn = false; stopLoop(); const v = $("video"); v.srcObject?.getTracks().forEach(t => t.stop()); v.srcObject = null; v.hidden = true; $("camBtn").textContent = "Play with webcam"; $("camState").textContent = ""; }
@@ -133,11 +173,43 @@
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
           const v = $("video"); v.srcObject = stream; await v.play();
+          if (busy) { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; return; }
           camOn = true; $("camBtn").textContent = "Stop"; $("camState").innerHTML = '<span class="rec-dot"></span>Live';
           scheduleFrame();
         } catch (e) { $("camState").textContent = "Camera blocked: " + e.message; }
       }
       $("camBtn").addEventListener("click", () => { camOn ? stopCam() : startCam(); });
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) { setStatus("Please choose an image file.", "err"); return; }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = await decode(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          stopCam();
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq || busy) return;
+          $("uploadLabel").textContent = file.name || "uploaded photo";
+          const c = $("stage"); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext("2d").drawImage(im, 0, 0);
+          if (pose) await scoreStill(im); else setStatus("Photo loaded — upload it again once the model is ready.");
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          setStatus("Could not read image: " + (err?.message || "unsupported file"), "err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       addEventListener("pagehide", () => { stopCam(); pose?.terminate?.(); });
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>

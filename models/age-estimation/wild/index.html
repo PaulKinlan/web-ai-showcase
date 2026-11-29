@@ -7,6 +7,25 @@
     <meta name="description" content="Watch the estimate wobble: a live graph of expected age, re-read from webcam frames several times a second — showing just how unstable a single-frame age read is. On-device, or a camera-free sample sequence." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎂</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">Age estimation</a></p>
@@ -37,6 +56,7 @@
             <button id="camBtn" type="button">▶ Start live tracking</button>
             <button id="seqBtn" type="button" class="secondary">Run sample sequence (no camera)</button>
           </div>
+          <div class="upload-row"><label class="upload-btn" id="uploadDrop" for="uploadFile"><span id="uploadLabel">Upload or drop a photo</span><input type="file" id="uploadFile" accept="image/*" /></label></div>
           <p class="muted" style="font-size:.82rem" id="nowLine"></p>
         </div>
         <div class="stage-col">
@@ -61,7 +81,9 @@
       const $ = (id) => document.getElementById(id);
       const engine = new AgeEngine();
       const cam = new Webcam($("cam"));
-      let ready = false, running = false, frames = 0, t0 = 0;
+      let ready = false, running = false, frames = 0, t0 = 0, busy = false, imgSeq = 0, camInFlight = null;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function setBusy(b) { busy = b; uploadFile.disabled = busy; }
 
       const HISTORY = 40;
       const AGE_MIN = 0, AGE_MAX = 80;
@@ -110,11 +132,13 @@
       async function loop() {
         if (!running) return;
         const url = cam.grab();
-        if (url) { try { pushResult(await engine.estimate(url)); } catch (e) { setStatus("Read failed: " + e.message, "err"); } }
+        if (url) { const p = engine.estimate(url); camInFlight = p; try { const r = await p; if (running) pushResult(r); } catch (e) { setStatus("Read failed: " + e.message, "err"); } finally { if (camInFlight === p) camInFlight = null; } }
         if (running) setTimeout(loop, 650);
       }
+      function stopCam() { running = false; cam.stop(); $("cam").hidden = true; $("preview").hidden = false; $("camBtn").textContent = "▶ Start live tracking"; }
       $("camBtn").addEventListener("click", async () => {
-        if (running) { running = false; cam.stop(); $("cam").hidden = true; $("preview").hidden = false; $("camBtn").textContent = "▶ Start live tracking"; setStatus("Stopped.", ""); return; }
+        if (running) { stopCam(); setStatus("Stopped.", ""); return; }
+        if (busy) return;
         if (!ready) { setStatus("Model still loading…"); return; }
         try { setStatus("Starting camera…"); await cam.start(); $("cam").hidden = false; $("preview").hidden = true; $("camBtn").textContent = "■ Stop"; running = true; frames = 0; series.length = 0; t0 = performance.now(); setStatus("Tracking live — watch the estimate wobble. Nothing uploaded.", "ok"); loop(); }
         catch (e) { setStatus("Camera unavailable: " + e.message, "err"); }
@@ -122,7 +146,8 @@
 
       $("seqBtn").addEventListener("click", async () => {
         if (!ready) { setStatus("Model still loading…"); return; }
-        $("seqBtn").disabled = true; setStatus("Running sample sequence…");
+        if (busy) return;
+        $("seqBtn").disabled = true; setBusy(true); setStatus("Running sample sequence…");
         const samples = ["../sample-a.jpg","../sample-b.jpg","../sample-c.jpg","../sample-d.jpg","../sample-a.jpg","../sample-b.jpg"];
         frames = 0; series.length = 0; t0 = performance.now();
         try {
@@ -135,7 +160,49 @@
           }
           setStatus("Sample sequence done — different faces land in different buckets; a live camera does the same per frame.", "ok");
         } catch (e) { setStatus("Failed: " + e.message, "err"); }
-        finally { $("seqBtn").disabled = false; }
+        finally { setBusy(false); $("seqBtn").disabled = false; }
+      });
+
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) { setStatus("Please choose an image file.", "err"); return; }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = new Image();
+          im.src = objUrl;
+          await im.decode();
+          const dataUrl = await fileToDataURL(file);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          if (running) stopCam();
+          $("preview").src = dataUrl;
+          $("uploadLabel").textContent = file.name || "uploaded photo";
+          if (!ready) { setStatus("Photo loaded — it will be read once the model is ready."); return; }
+          setBusy(true); $("camBtn").disabled = true; $("seqBtn").disabled = true;
+          try {
+            if (camInFlight) await camInFlight.catch(() => {});
+            if (seq !== imgSeq) return;
+            setStatus("Reading uploaded photo…");
+            if (!frames) t0 = performance.now();
+            pushResult(await engine.estimate(dataUrl));
+            setStatus("Added your photo as one frame on the chart.", "ok");
+          } catch (e) { if (seq === imgSeq) setStatus("Read failed: " + e.message, "err"); } finally { setBusy(false); $("camBtn").disabled = !Webcam.supported(); $("seqBtn").disabled = false; }
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          setStatus("Could not read image: " + (err?.message || "unsupported file"), "err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
       });
 
       createModelLoader({

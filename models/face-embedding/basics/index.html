@@ -7,6 +7,25 @@
     <meta name="description" content="The fundamental of face embeddings: turn two faces into 128-number vectors and read one similarity number. Try a same-person and a different-people pair and watch the number move." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧑‍🤝‍🧑</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">FaceNet</a></p>
@@ -51,6 +70,7 @@
         </div>
       </div>
 
+      <div class="upload-row"><label class="upload-btn" id="uploadDrop" for="uploadFile"><span id="uploadLabel">Upload or drop a photo</span><input type="file" id="uploadFile" accept="image/*" /></label><label>into <select id="uploadSide"><option value="A">Face A</option><option value="B">Face B</option></select></label></div>
       <div class="controls-row"><button id="run" type="button" disabled>Compare faces</button></div>
 
       <div id="resultWrap" hidden>
@@ -81,9 +101,12 @@
       const $ = (id) => document.getElementById(id);
       const engine = new FaceEmbedEngine();
       const state = { A: null, B: null };
+      const sideSeq = { A: 0, B: 0 };
+      let busy = false, imgSeq = 0;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
 
-      async function setFace(side, src) { state[side] = await urlToBitmap(src); drawSquare($("canvas" + side), await createImageBitmap(state[side])); }
-      async function pickSample(side, el) { for (const t of $("samples" + side).children) t.classList.toggle("active", t === el); await setFace(side, el.dataset.src); }
+      async function setFace(side, src) { const t = ++sideSeq[side]; const bmp = await urlToBitmap(src); if (t !== sideSeq[side]) return; state[side] = bmp; drawSquare($("canvas" + side), await createImageBitmap(state[side])); }
+      async function pickSample(side, el) { ++imgSeq; $("uploadSide").value = side; $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples" + side).children) t.classList.toggle("active", t === el); await setFace(side, el.dataset.src); }
       for (const side of ["A", "B"]) {
         for (const thumb of $("samples" + side).children) {
           thumb.addEventListener("click", () => pickSample(side, thumb));
@@ -109,7 +132,8 @@
       });
 
       $("run").addEventListener("click", async () => {
-        if (!state.A || !state.B) return;
+        if (!state.A || !state.B || busy) return;
+        busy = true; uploadFile.disabled = busy;
         $("run").disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Embedding…";
         try {
           const [rA, rB] = await Promise.all([engine.embed(await createImageBitmap(state.A)), engine.embed(await createImageBitmap(state.B))]);
@@ -121,7 +145,49 @@
           $("rBackend").textContent = rA.device.toUpperCase(); $("rMs").textContent = Math.max(rA.ms, rB.ms) + " ms";
           $("status").textContent = "Done."; $("status").classList.add("ok");
         } catch (err) { $("status").textContent = "Comparison failed: " + err.message; $("status").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        finally { busy = false; uploadFile.disabled = busy; $("run").disabled = false; }
+      });
+
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").classList.remove("ok"); $("status").classList.add("err");
+          return;
+        }
+        const side = $("uploadSide").value === "B" ? "B" : "A";
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = new Image();
+          im.src = objUrl;
+          await im.decode();
+          const bmp = await createImageBitmap(im);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          ++sideSeq[side];
+          state[side] = bmp;
+          drawSquare($("canvas" + side), bmp);
+          for (const t of $("samples" + side).children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "uploaded photo";
+          $("status").classList.remove("err", "ok");
+          $("status").textContent = `Loaded ${file.name || "your photo"} as Face ${side}.`;
+          if (!$("run").disabled) $("run").click();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").classList.remove("ok"); $("status").classList.add("err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
       });
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>

@@ -209,6 +209,23 @@
         border: 1px solid var(--border);
         background: var(--bg-secondary);
       }
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
     </style>
   </head>
   <body>
@@ -282,6 +299,7 @@
               aria-label="Speed sketch drawing pad"
             ></canvas>
           </div>
+          <div class="upload-row"><label class="upload-btn" id="uploadDrop" for="uploadFile"><span id="uploadLabel">Upload or drop a photo</span><input type="file" id="uploadFile" accept="image/*" /></label></div>
           <p class="status" id="status" role="status" aria-live="polite">
             Preparing QuickDraw MobileViT (~21 MB)…
           </p>
@@ -354,6 +372,8 @@
       let classifyTimer = null;
       let lastTop = [];
       const gallery = [];
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      let imgSeq = 0;
 
       function setStatus(msg, isErr = false) {
         const el = $("status");
@@ -508,6 +528,7 @@
         const gray = canvasToGray28(pad);
         if (!gray) return;
         busy = true;
+        uploadFile.disabled = busy;
         try {
           const { top, ms } = await engine.classify(gray, 5);
           lastTop = top;
@@ -528,6 +549,7 @@
           setStatus(`Inference error: ${err.message}`, true);
         } finally {
           busy = false;
+          uploadFile.disabled = busy;
         }
       }
 
@@ -602,6 +624,73 @@
         strictTop1 = true;
         $("modeCasual").setAttribute("aria-pressed", "false");
         $("modeStrict").setAttribute("aria-pressed", "true");
+      });
+
+      // Upload: sketch OR upload — a photo of a doodle is fitted (contain, centred) onto the pad's dark
+      // background; light paper is inverted so pencil lines become the light "ink" the recognizer reads.
+      function paintUploadToSketch(img) {
+        const c2d = pad.getContext("2d");
+        const W = pad.width, H = pad.height;
+        const s = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+        const dw = Math.max(1, Math.round(img.naturalWidth * s)), dh = Math.max(1, Math.round(img.naturalHeight * s));
+        const tmp = document.createElement("canvas");
+        tmp.width = dw; tmp.height = dh;
+        const t = tmp.getContext("2d", { willReadFrequently: true });
+        t.fillStyle = "#ffffff"; t.fillRect(0, 0, dw, dh);
+        t.drawImage(img, 0, 0, dw, dh);
+        const data = t.getImageData(0, 0, dw, dh), px = data.data;
+        let sum = 0;
+        for (let i = 0; i < px.length; i += 4) sum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+        const invert = sum / (px.length / 4) > 127;
+        for (let i = 0; i < px.length; i += 4) {
+          const l = px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+          const ink = invert ? 255 - l : l;
+          const v = ink < 64 ? 0 : Math.round(((ink - 64) * 255) / 191);
+          px[i] = Math.max(11, v); px[i + 1] = Math.max(15, v); px[i + 2] = Math.max(20, v); px[i + 3] = 255;
+        }
+        clearPad();
+        c2d.putImageData(data, Math.round((W - dw) / 2), Math.round((H - dh) / 2));
+      }
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) {
+          $("status").textContent = "Please choose an image file."; $("status").className = "status err";
+          return;
+        }
+        if (!playing || roundLocked) {
+          setStatus("Start a round first — then sketch the prompt or upload a photo of your doodle.");
+          return;
+        }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = new Image();
+          im.src = objUrl;
+          await im.decode();
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          if (!playing || roundLocked) return;
+          drawing = false; clearTimeout(classifyTimer);
+          paintUploadToSketch(im);
+          $("uploadLabel").textContent = file.name || "uploaded image";
+          setStatus(`Uploaded ${file.name || "image"} for "${rounds[roundIdx]}".`);
+          await classifyLive();
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
+          $("status").className = "status err";
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
       });
 
       createModelLoader({

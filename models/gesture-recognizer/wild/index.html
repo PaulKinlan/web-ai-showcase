@@ -7,6 +7,25 @@
     <meta name="description" content="Play rock-paper-scissors against the computer with your hand: ✊ rock, ✋ paper, ✌️ scissors, recognised live from your webcam by MediaPipe GestureRecognizer. Keeps score, in your browser." />
     <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✊</text></svg>" />
+    <style>
+      .upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .5rem 0; }
+      .upload-btn {
+        position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center;
+        gap: .4rem; min-block-size: 48px; min-inline-size: 48px; max-inline-size: 100%;
+        padding: .5rem .9rem; border: 2px dashed var(--border-strong); border-radius: var(--radius-sm);
+        background: var(--bg-raised); color: var(--color); font-size: .88rem; font-weight: 500;
+        cursor: pointer; transition: border-color .15s ease, background-color .15s ease;
+      }
+      .upload-btn > span { min-inline-size: 0; overflow-wrap: anywhere; text-align: center; }
+      .upload-btn:hover, .upload-btn.drag { border-color: var(--accent); background: var(--bg-secondary); }
+      .upload-btn:focus-within, .upload-btn:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); }
+      .upload-btn:has(input:disabled) { opacity: .48; cursor: not-allowed; }
+      .upload-btn input[type="file"] {
+        position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; padding: 0; border: 0;
+        opacity: 0; cursor: pointer;
+      }
+      .upload-btn input[type="file"]:disabled { cursor: not-allowed; }
+    </style>
   </head>
   <body>
     <p class="crumbs"><a href="/web-ai-showcase/">← All models</a> · <a href="../">GestureRecognizer</a></p>
@@ -38,6 +57,7 @@
         <img class="sample-thumb" src="../../hand-landmarker/sample-victory.jpg" data-src="../../hand-landmarker/sample-victory.jpg" alt="Victory — scissors" tabindex="0" role="button" />
         <img class="sample-thumb" src="../../hand-landmarker/sample-thumb.jpg" data-src="../../hand-landmarker/sample-thumb.jpg" alt="Thumbs up — not a valid throw" tabindex="0" role="button" />
       </div>
+      <div class="upload-row"><label class="upload-btn" id="uploadDrop" for="uploadFile"><span id="uploadLabel">Upload or drop a photo</span><input type="file" id="uploadFile" accept="image/*" /></label></div>
 
       <div class="rps-board" aria-live="polite">
         <div class="rps-side"><div class="rps-label">You</div><div class="rps-emoji" id="youEmoji">–</div></div>
@@ -68,10 +88,14 @@
       const MOVES = { Closed_Fist: "rock", Open_Palm: "paper", Victory: "scissors" };
       const EMOJI = { rock: "✊", paper: "✋", scissors: "✌️" };
       let score = { you: 0, cpu: 0, draw: 0 };
+      let busy = false, imgSeq = 0, camInFlight = null;
+      const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
+      function setBusy(b) { busy = b; uploadFile.disabled = busy; $("camBtn").disabled = busy || !rec; }
       function setStatus(m, c) { $("status").textContent = m; $("status").classList.remove("err","ok"); if (c) $("status").classList.add(c); }
       function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
 
-      async function pickSample(el) { for (const t of $("samples").children) t.classList.toggle("active", t === el); currentImg = await decode(el.dataset.src); const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight; c.getContext("2d").drawImage(currentImg, 0, 0); $("sampleBtn").disabled = !rec; }
+      function setImage(im) { currentImg = im; const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight; c.getContext("2d").drawImage(currentImg, 0, 0); $("sampleBtn").disabled = !rec || throwing; }
+      async function pickSample(el) { const seq = ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); const im = await decode(el.dataset.src); if (seq !== imgSeq) return; setImage(im); }
       for (const thumb of $("samples").children) { thumb.addEventListener("click", () => pickSample(thumb)); thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(thumb); } }); }
 
       createModelLoader({
@@ -110,7 +134,14 @@
       }
 
       $("throwBtn").addEventListener("click", () => { if (!camOn) return; countdownThrow(() => rec.recognizeVideo($("video"), performance.now()), $("video"), true); });
-      $("sampleBtn").addEventListener("click", () => { if (!rec || !currentImg) return; countdownThrow(() => rec.recognizeImage(currentImg), currentImg, false); });
+      async function throwStill() {
+        if (!rec || !currentImg || busy || throwing) return;
+        setBusy(true);
+        try { if (camInFlight) await camInFlight.catch(() => {}); await countdownThrow(() => rec.recognizeImage(currentImg), currentImg, false); }
+        catch (e) { setStatus("Failed: " + e.message, "err"); }
+        finally { setBusy(false); }
+      }
+      $("sampleBtn").addEventListener("click", throwStill);
 
       function cancelFrame(v) { if (rafId == null) return; if (usingRvfc && v && typeof v.cancelVideoFrameCallback === "function") v.cancelVideoFrameCallback(rafId); else cancelAnimationFrame(rafId); rafId = null; }
       function stopCam() { if (!camOn) return; camOn = false; const v = $("video"); cancelFrame(v); v.srcObject?.getTracks().forEach(t => t.stop()); v.srcObject = null; v.hidden = true; $("camBtn").textContent = "Start webcam"; $("throwBtn").disabled = true; $("camState").textContent = ""; }
@@ -118,14 +149,17 @@
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
           const v = $("video"); v.srcObject = stream; await v.play();
+          if (busy) { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; return; }
           camOn = true; $("camBtn").textContent = "Stop webcam"; $("throwBtn").disabled = false; $("camState").innerHTML = '<span class="rec-dot"></span>Live';
           usingRvfc = typeof v.requestVideoFrameCallback === "function"; // per-frame callback, rAF fallback
           // Completion-paced preview loop (paused during a throw): recognise OFF the main thread, draw hands.
           const loop = async () => {
             if (!camOn) return;
-            if (!throwing) {
-              try { const r = await rec.recognizeVideo(v, performance.now()); drawHands($("stage"), v, r, { mirror: true }); }
+            if (!throwing && !busy) {
+              const p = rec.recognizeVideo(v, performance.now()); camInFlight = p;
+              try { const r = await p; drawHands($("stage"), v, r, { mirror: true }); }
               catch (e) { if (e.name !== "SupersededError" && e.name !== "AbortError") setStatus("Webcam error: " + e.message, "err"); }
+              finally { if (camInFlight === p) camInFlight = null; }
             }
             if (camOn) rafId = usingRvfc ? v.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
           };
@@ -133,6 +167,38 @@
         } catch (e) { $("camState").textContent = "Camera blocked: " + e.message; setStatus("This game is best with a webcam. " + e.message, "err"); }
       }
       $("camBtn").addEventListener("click", () => { camOn ? stopCam() : startCam(); });
+      async function handleFile(file) {
+        if (!file || busy || uploadFile.disabled) return;
+        if (file.type && !file.type.startsWith("image/")) { setStatus("Please choose an image file.", "err"); return; }
+        const seq = ++imgSeq;
+        const objUrl = URL.createObjectURL(file);
+        try {
+          const im = await decode(objUrl);
+          if (seq !== imgSeq || busy || uploadFile.disabled) return;
+          stopCam();
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq || busy) return;
+          for (const t of $("samples").children) t.classList.remove("active");
+          $("uploadLabel").textContent = file.name || "uploaded photo";
+          setImage(im);
+          if (rec) await throwStill(); else setStatus("Photo loaded — throw it once the model is ready.");
+        } catch (err) {
+          if (seq !== imgSeq) return;
+          setStatus("Could not read image: " + (err?.message || "unsupported file"), "err");
+        } finally { URL.revokeObjectURL(objUrl); }
+      }
+      uploadFile.addEventListener("change", () => { const f = uploadFile.files?.[0]; uploadFile.value = ""; if (f) handleFile(f); });
+      ["dragenter", "dragover"].forEach((ev) => uploadDrop.addEventListener(ev, (e) => { e.preventDefault(); if (!uploadFile.disabled) uploadDrop.classList.add("drag"); }));
+      ["dragleave", "drop"].forEach((ev) => uploadDrop.addEventListener(ev, () => uploadDrop.classList.remove("drag")));
+      uploadDrop.addEventListener("drop", (e) => { e.preventDefault(); if (uploadFile.disabled) return; const f = e.dataTransfer?.files?.[0]; if (f) handleFile(f); });
+      document.addEventListener("paste", (e) => {
+        if (e.defaultPrevented || uploadFile.disabled) return;
+        const t = e.target;
+        if ((t?.tagName === "INPUT" && t.type !== "file") || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+        const item = Array.from(e.clipboardData?.items || []).find((i) => i.type.startsWith("image/"));
+        const f = item?.getAsFile();
+        if (f) { e.preventDefault(); handleFile(f); }
+      });
       window.addEventListener("pagehide", () => { stopCam(); rec?.close(); }); // free camera + worker on teardown
     </script>
   </body>
