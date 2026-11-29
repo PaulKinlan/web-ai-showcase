@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/rtdetr-r50vd/wild/" />
+    <title>RT-DETR R50vd Wild — Privacy-First Webcam Scene Monitor &amp; Spatial Zone Counter · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Draw a zone on a live webcam feed or a photo and let RT-DETR R50vd count the COCO objects inside it, with alert rules such as 'person ≥ 1' — the camera never leaves your device and nothing is recorded."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+    <style>
+      #stage.is-drawing { cursor: crosshair; touch-action: none; }
+      .rd-rule { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--border); }
+      .rd-rule select, .rd-rule input { min-block-size: 44px; }
+      .rd-rule input[type="number"] { inline-size: 5rem; }
+      .rd-rule .rd-state { min-inline-size: 6rem; font-family: var(--font-mono); font-size: 0.82rem; }
+      #event-log { max-block-size: 14rem; overflow-y: auto; font-family: var(--font-mono); font-size: 0.8rem; margin: 0.4rem 0; padding-inline-start: 2.4rem; }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">RT-DETR R50vd</a>
+      <span aria-hidden="true">/</span>
+      <span>Wild</span>
+    </nav>
+
+    <header>
+      <div class="rd-badges">
+        <span class="rd-badge">use case · wild</span>
+        <span class="rd-badge">live webcam · on-device</span>
+        <span class="rd-badge">onnx-community/rtdetr_r50vd · q8 WASM</span>
+      </div>
+      <h1>Live Webcam &amp; Privacy-First Scene Monitor + Spatial Zone Counter</h1>
+      <p class="lede">
+        Mark a region — a doorway, a desk, a shelf — and RT-DETR R50vd counts which COCO objects are inside it,
+        frame after frame, raising the alerts you define. Frames are analysed in a Web Worker and immediately
+        discarded: no upload, no recording, no storage.
+      </p>
+      <nav class="ladder-nav" aria-label="RT-DETR R50vd use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="../basics/">Basics: NMS-Free Calibration</a>
+        <a href="../practical/">Practical: Photo Audit &amp; Inventory</a>
+        <a href="./" aria-current="page">Wild: Webcam Zone Monitor</a>
+        <a href="../multi-model/">Multi-model: Detect → ViT Crops</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="mon-h">
+        <h2 id="mon-h">Scene monitor</h2>
+        <div id="model-loader"></div>
+        <p class="rd-note">
+          RT-DETR R50vd is a 45 MB transformer: on CPU WebAssembly expect roughly one analysed frame every
+          1–3 s. That is plenty for occupancy and "is something in the zone?" monitoring; the frame rate readout
+          below is measured, not estimated.
+        </p>
+
+        <div class="rd-row">
+          <button id="cam-start" type="button">Start webcam</button>
+          <button id="cam-stop" type="button" class="secondary" hidden>Stop webcam</button>
+          <button id="paste-btn" type="button" class="secondary">Paste image</button>
+        </div>
+        <label class="rd-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Or drop / choose a photo (stops the webcam)</strong>
+          <span class="muted">Paste with Ctrl/⌘ + V works too.</span>
+          <input id="file-input" type="file" accept="image/*" data-no-media-enhance aria-label="Choose a photo to monitor instead of the webcam" />
+        </label>
+        <div class="rd-samples sample-strip" id="samples" role="group" aria-label="Sample scenes (no camera needed)"></div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading a sample scene…</p>
+
+        <div class="rd-chips" id="zone-presets" role="group" aria-label="Zone presets"></div>
+        <div class="rd-row">
+          <button id="draw-btn" type="button" class="secondary" aria-pressed="false">Draw a custom zone</button>
+          <div class="rd-field">
+            <label for="zone-mode">Counts as inside when</label>
+            <select id="zone-mode">
+              <option value="center">the box centre is in the zone</option>
+              <option value="overlap">≥ 30% of the box overlaps the zone</option>
+            </select>
+          </div>
+          <div class="rd-field">
+            <label for="thresh">Confidence threshold: <output id="thresh-out" for="thresh">0.40</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.9" step="0.01" value="0.40" />
+          </div>
+        </div>
+
+        <video id="cam-video" playsinline muted hidden></video>
+        <div class="rd-stage">
+          <div class="rd-frame">
+            <canvas id="stage" role="img" aria-label="Analysed frame with the monitoring zone and detected objects"></canvas>
+          </div>
+        </div>
+        <p id="draw-help" class="muted">Pick a preset zone, or press "Draw a custom zone" and drag across the image.</p>
+
+        <div class="rd-metrics" aria-label="Monitor telemetry">
+          <div class="rd-metric"><span>Source</span><strong id="m-source">–</strong></div>
+          <div class="rd-metric"><span>Frame latency</span><strong id="m-ms">–</strong></div>
+          <div class="rd-metric"><span>Analysed FPS</span><strong id="m-fps">–</strong></div>
+          <div class="rd-metric"><span>In zone</span><strong id="m-in">–</strong></div>
+          <div class="rd-metric"><span>Outside</span><strong id="m-out">–</strong></div>
+          <div class="rd-metric"><span>Frames analysed</span><strong id="m-frames">0</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="rules-h">
+        <h2 id="rules-h">Alert rules</h2>
+        <p class="muted">Rules are checked against the objects inside the zone on every analysed frame.</p>
+        <div id="rules"></div>
+        <div class="rd-row">
+          <button id="add-rule" type="button" class="secondary">Add rule</button>
+          <button id="clear-log" type="button" class="secondary">Clear event log</button>
+        </div>
+        <p id="alert-live" class="status" role="status" aria-live="polite">No alerts yet.</p>
+        <h3>Event log (this tab only — nothing is saved)</h3>
+        <ol id="event-log" aria-label="Alert events"></ol>
+      </section>
+
+      <section class="panel" aria-labelledby="zone-h">
+        <h2 id="zone-h">Objects in the zone</h2>
+        <div class="rd-table-wrap">
+          <table class="rd-table">
+            <caption>Per-class counts inside vs outside the zone</caption>
+            <thead><tr><th scope="col">Class</th><th scope="col">Inside</th><th scope="col">Outside</th><th scope="col">Best score</th></tr></thead>
+            <tbody id="zone-tbody"><tr><td colspan="4" class="muted">No frame analysed yet.</td></tr></tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../rtdetr-core.mjs" data-lines="601-620" data-label="rtdetr-core.mjs — detectionInZone()">
+          <summary>Show the code — centre / overlap zone membership test</summary>
+        </details>
+        <details class="show-code" data-src="../rtdetr-core.mjs" data-lines="640-650" data-label="rtdetr-core.mjs — evaluateAlertRules()">
+          <summary>Show the code — alert rule evaluation over the zone tally</summary>
+        </details>
+        <details class="show-code" data-src="../rtdetr.js" data-lines="279-365" data-label="rtdetr.js — createCamGuard()">
+          <summary>Show the code — webcam guard that aborts a pending permission prompt</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        clientToImageCoords,
+        COCO_LABELS,
+        computeBoundedDimensions,
+        countZone,
+        DEFAULT_THRESHOLD,
+        DETECTION_FLOOR,
+        evaluateAlertRules,
+        filterDetections,
+        normalizeLabel,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+        ZONE_PRESETS,
+        zoneFromPoints,
+      } from "../rtdetr-core.mjs";
+      import {
+        createCamGuard,
+        describeCameraError,
+        drawScene,
+        injectStyles,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        readClipboardImage,
+        resolveMediaUrl,
+        RtDetrEngine,
+        snapshotVideo,
+        sourceSize,
+        wireImageInput,
+      } from "../rtdetr.js";
+
+      injectStyles();
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const canvas = $("stage");
+      const video = $("cam-video");
+      const fileInput = $("file-input");
+      const thresh = $("thresh");
+
+      const engine = new RtDetrEngine();
+      const cam = createCamGuard();
+      let modelReady = false;
+      let live = false; // webcam loop active
+      let camInFlight = null; // the detect() promise of the current webcam frame
+      let stillBusy = false;
+      let imgSeq = 0;
+      let liveGen = 0;
+      let frame = null; // { canvas|img, label, dets, width, height, ms }
+      let objectUrl = null;
+      let zone = { ...ZONE_PRESETS[0].zone };
+      let zonePresetId = ZONE_PRESETS[0].id;
+      let draft = null;
+      let drawing = false;
+      let dragStart = null;
+      let frames = 0;
+      let fpsT0 = 0;
+      let fpsFrames = 0;
+      const ruleState = new Map();
+      let rules = [
+        { id: 1, label: "person", op: ">=", count: 1 },
+        { id: 2, label: "chair", op: ">=", count: 2 },
+      ];
+      let ruleSeq = 3;
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        $("cam-start").hidden = live;
+        $("cam-stop").hidden = !live;
+        $("cam-start").disabled = !modelReady || stillBusy;
+        fileInput.disabled = stillBusy;
+        $("paste-btn").disabled = stillBusy;
+        for (const b of document.querySelectorAll(".rd-sample")) b.disabled = stillBusy;
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+
+      // ── Rendering ──
+      function render() {
+        $("thresh-out").textContent = Number(thresh.value).toFixed(2);
+        if (!frame) return;
+        const shown = filterDetections(frame.dets || [], { threshold: Number(thresh.value) });
+        const tally = countZone(shown, zone, frame.width, frame.height, { mode: $("zone-mode").value });
+        const results = evaluateAlertRules(tally, rules);
+        const anyFired = results.some((r) => r.fired && r.valid);
+        drawScene(canvas, frame.src, shown, {
+          width: frame.width,
+          height: frame.height,
+          zone,
+          draftZone: draft,
+          zoneAlert: anyFired,
+          highlightIds: new Set(tally.inside.map((d) => d.id)),
+        });
+        $("m-in").textContent = frame.dets ? String(tally.insideCount) : "–";
+        $("m-out").textContent = frame.dets ? String(tally.outsideCount) : "–";
+
+        const byLabel = new Map();
+        for (const d of shown) {
+          const k = normalizeLabel(d.label);
+          const e = byLabel.get(k) || { inside: 0, outside: 0, best: 0 };
+          if (tally.inside.includes(d)) e.inside += 1;
+          else e.outside += 1;
+          e.best = Math.max(e.best, d.score);
+          byLabel.set(k, e);
+        }
+        const tbody = $("zone-tbody");
+        if (!frame.dets) {
+          const tr = document.createElement("tr");
+          const td = cell(modelReady ? "Analysing…" : "Load the model to analyse this scene.", "muted");
+          td.colSpan = 4;
+          tr.append(td);
+          tbody.replaceChildren(tr);
+        } else if (!byLabel.size) {
+          const tr = document.createElement("tr");
+          const td = cell("Nothing above the threshold.", "muted");
+          td.colSpan = 4;
+          tr.append(td);
+          tbody.replaceChildren(tr);
+        } else {
+          tbody.replaceChildren(...[...byLabel.entries()].sort((a, b) => b[1].inside - a[1].inside).map(([k, e]) => {
+            const tr = document.createElement("tr");
+            tr.append(cell(k), cell(String(e.inside), e.inside ? "rd-mono rd-good" : "rd-mono"), cell(String(e.outside), "rd-mono"), cell(`${(e.best * 100).toFixed(1)}%`, "rd-mono"));
+            return tr;
+          }));
+        }
+        if (frame.dets) updateRuleStates(results);
+      }
+
+      function updateRuleStates(results) {
+        const announce = [];
+        results.forEach((r, i) => {
+          const rule = rules[i];
+          if (!rule) return;
+          const stateEl = document.querySelector(`[data-rule-state="${rule.id}"]`);
+          if (stateEl) {
+            stateEl.textContent = !r.valid ? "unknown class" : r.fired ? `ALERT (${r.observed})` : `ok (${r.observed})`;
+            stateEl.className = `rd-state ${!r.valid ? "rd-warn" : r.fired ? "rd-bad" : "rd-good"}`;
+          }
+          const prev = ruleState.get(rule.id) || false;
+          if (r.valid && r.fired && !prev) announce.push(`${r.label} ${r.op} ${r.count} (observed ${r.observed})`);
+          ruleState.set(rule.id, r.valid && r.fired);
+        });
+        if (announce.length) {
+          const t = new Date().toLocaleTimeString();
+          $("alert-live").textContent = `Alert at ${t}: ${announce.join("; ")} in zone on ${frame.label}.`;
+          $("alert-live").classList.add("err");
+          for (const a of announce) {
+            const li = document.createElement("li");
+            li.textContent = `${t} — ${a} · ${frame.label}`;
+            $("event-log").prepend(li);
+          }
+          while ($("event-log").children.length > 50) $("event-log").lastElementChild.remove();
+        } else if (![...ruleState.values()].some(Boolean)) {
+          $("alert-live").textContent = "All rules clear.";
+          $("alert-live").classList.remove("err");
+        }
+      }
+
+      function renderRules() {
+        $("rules").replaceChildren(...rules.map((rule) => {
+          const row = document.createElement("div");
+          row.className = "rd-rule";
+          const lab = document.createElement("select");
+          lab.setAttribute("aria-label", "Class to watch");
+          for (const l of COCO_LABELS) {
+            const o = document.createElement("option");
+            o.value = l;
+            o.textContent = l;
+            lab.append(o);
+          }
+          lab.value = rule.label;
+          const op = document.createElement("select");
+          op.setAttribute("aria-label", "Comparison");
+          for (const [v, t] of [[">=", "at least"], ["==", "exactly"], ["<", "fewer than"]]) {
+            const o = document.createElement("option");
+            o.value = v;
+            o.textContent = t;
+            op.append(o);
+          }
+          op.value = rule.op;
+          const n = document.createElement("input");
+          n.type = "number";
+          n.min = "0";
+          n.max = "50";
+          n.value = String(rule.count);
+          n.setAttribute("aria-label", "Count");
+          const state = document.createElement("span");
+          state.dataset.ruleState = String(rule.id);
+          state.className = "rd-state";
+          state.textContent = "–";
+          const del = document.createElement("button");
+          del.type = "button";
+          del.className = "secondary";
+          del.textContent = "Remove";
+          del.setAttribute("aria-label", `Remove rule for ${rule.label}`);
+          const update = () => {
+            rule.label = lab.value;
+            rule.op = op.value;
+            rule.count = Math.max(0, Math.min(50, Math.round(Number(n.value) || 0)));
+            ruleState.delete(rule.id);
+            render();
+          };
+          lab.addEventListener("change", update);
+          op.addEventListener("change", update);
+          n.addEventListener("change", update);
+          del.addEventListener("click", () => {
+            rules = rules.filter((r) => r !== rule);
+            ruleState.delete(rule.id);
+            renderRules();
+            render();
+          });
+          row.append(lab, op, n, state, del);
+          return row;
+        }));
+      }
+
+      function renderZonePresets() {
+        $("zone-presets").replaceChildren(...ZONE_PRESETS.map((p) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "rd-chip";
+          b.textContent = p.label;
+          b.setAttribute("aria-pressed", zonePresetId === p.id ? "true" : "false");
+          b.addEventListener("click", () => {
+            zone = { ...p.zone };
+            zonePresetId = p.id;
+            ruleState.clear();
+            renderZonePresets();
+            render();
+          });
+          return b;
+        }));
+      }
+
+      // ── Zone drawing (pointer) ──
+      function toNorm(e) {
+        const p = clientToImageCoords(canvas.getBoundingClientRect(), canvas.width, canvas.height, e.clientX, e.clientY);
+        return { x: p.x / canvas.width, y: p.y / canvas.height };
+      }
+      $("draw-btn").addEventListener("click", () => {
+        drawing = !drawing;
+        $("draw-btn").setAttribute("aria-pressed", String(drawing));
+        canvas.classList.toggle("is-drawing", drawing);
+        $("draw-help").textContent = drawing
+          ? "Drag across the image to draw the zone. Press the button again to finish."
+          : "Pick a preset zone, or press \"Draw a custom zone\" and drag across the image.";
+      });
+      canvas.addEventListener("pointerdown", (e) => {
+        if (!drawing || !frame) return;
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        dragStart = toNorm(e);
+        draft = null;
+      });
+      canvas.addEventListener("pointermove", (e) => {
+        if (!dragStart) return;
+        draft = zoneFromPoints(dragStart, toNorm(e), 0.001);
+        render();
+      });
+      const endDrag = (e) => {
+        if (!dragStart) return;
+        const z = zoneFromPoints(dragStart, toNorm(e));
+        dragStart = null;
+        draft = null;
+        if (z) {
+          zone = z;
+          zonePresetId = "";
+          ruleState.clear();
+          renderZonePresets();
+          $("draw-help").textContent = `Custom zone set: ${Math.round(z.x1 * 100)}–${Math.round(z.x2 * 100)}% across, ${Math.round(z.y1 * 100)}–${Math.round(z.y2 * 100)}% down.`;
+        }
+        render();
+      };
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", () => {
+        dragStart = null;
+        draft = null;
+        render();
+      });
+
+      // ── Still images ──
+      async function analyseStill(src, label, my) {
+        if (!modelReady) {
+          frame = { src, label, dets: null, ...computeBoundedDimensions(sourceSize(src).width, sourceSize(src).height, 1280) };
+          render();
+          setStatus(`"${label}" ready — load RT-DETR R50vd above to monitor it.`);
+          return;
+        }
+        stillBusy = true;
+        syncControls();
+        setStatus(`Analysing ${label}…`);
+        try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (my !== imgSeq) return;
+          const prep = prepareRgb(src, { maxEdge: 1280 });
+          const res = await engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR });
+          if (my !== imgSeq) return;
+          frame = { src, label, dets: res.detections, width: res.width, height: res.height, ms: res.ms };
+          frames += 1;
+          $("m-source").textContent = "photo";
+          $("m-ms").textContent = `${res.ms} ms`;
+          $("m-fps").textContent = "–";
+          $("m-frames").textContent = String(frames);
+          render();
+          setStatus(`Analysed ${label} in ${res.ms} ms. Change the zone or rules — counts update instantly.`, "ok");
+        } catch (err) {
+          if (my !== imgSeq || err?.isDisposed) return;
+          setStatus(`Detection failed: ${err?.message || err}`, "err");
+        } finally {
+          if (my === imgSeq) {
+            stillBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function useStill(src, label, url = null) {
+        const my = ++imgSeq;
+        await stopLive("Webcam stopped — monitoring the photo instead.");
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = url;
+        ruleState.clear();
+        frame = { src, label, dets: null, ...computeBoundedDimensions(sourceSize(src).width, sourceSize(src).height, 1280) };
+        render();
+        await analyseStill(src, label, my);
+      }
+
+      const markSample = (id) => {
+        for (const b of document.querySelectorAll(".rd-sample")) b.setAttribute("aria-pressed", b.dataset.id === id ? "true" : "false");
+      };
+
+      async function selectSample(s) {
+        const my = ++imgSeq;
+        markSample(s.id);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(s.path));
+          if (my === imgSeq) await useStill(img, s.label);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Could not load sample: ${err?.message || err}`, "err");
+        }
+      }
+
+      async function handleFiles(files, how) {
+        const my = ++imgSeq;
+        markSample("");
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(files[0]);
+          if (my !== imgSeq) return URL.revokeObjectURL(url);
+          $("drop-title").textContent = `${how === "paste" ? "Pasted" : "Monitoring"}: ${name}`;
+          await useStill(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+        }
+      }
+
+      // ── Live webcam loop ──
+      async function stopLive(message) {
+        const wasLive = live || cam.isActive;
+        live = false;
+        liveGen += 1;
+        cam.stop();
+        video.hidden = true;
+        syncControls();
+        // Never let a photo run overlap the last in-flight webcam frame.
+        if (camInFlight) await camInFlight.catch(() => {});
+        if (wasLive && message) setStatus(message);
+      }
+
+      async function liveLoop(gen) {
+        while (live && gen === liveGen) {
+          if (document.hidden || video.readyState < 2) {
+            await new Promise((r) => setTimeout(r, 250));
+            continue;
+          }
+          let p = null;
+          try {
+            const shot = snapshotVideo(video);
+            const prep = prepareRgb(shot, { maxEdge: 960 });
+            p = engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR });
+            camInFlight = p;
+            const res = await p;
+            if (!live || gen !== liveGen) break;
+            frame = { src: shot, label: "webcam", dets: res.detections, width: res.width, height: res.height, ms: res.ms };
+            frames += 1;
+            fpsFrames += 1;
+            const dt = performance.now() - fpsT0;
+            if (dt >= 3000) {
+              $("m-fps").textContent = (fpsFrames / (dt / 1000)).toFixed(2);
+              fpsFrames = 0;
+              fpsT0 = performance.now();
+            }
+            $("m-ms").textContent = `${res.ms} ms`;
+            $("m-frames").textContent = String(frames);
+            render();
+          } catch (err) {
+            if (!live || gen !== liveGen || err?.isDisposed) break;
+            setStatus(`Frame failed: ${err?.message || err}`, "err");
+            await new Promise((r) => setTimeout(r, 1000));
+          } finally {
+            if (p && camInFlight === p) camInFlight = null;
+          }
+          await new Promise((r) => requestAnimationFrame(() => r()));
+        }
+      }
+
+      $("cam-start").addEventListener("click", async () => {
+        if (!modelReady || stillBusy) return;
+        const my = ++imgSeq;
+        setStatus("Requesting camera permission — frames stay on this device…");
+        video.hidden = false;
+        try {
+          const res = await cam.start(video);
+          if (res.aborted || my !== imgSeq) return;
+          markSample("");
+          live = true;
+          const gen = ++liveGen;
+          frames = 0;
+          fpsFrames = 0;
+          fpsT0 = performance.now();
+          ruleState.clear();
+          $("m-source").textContent = "webcam";
+          video.hidden = true; // the analysed frame is drawn on the canvas
+          syncControls();
+          setStatus("Webcam live — analysing frames on-device. Press Stop webcam to end.", "ok");
+          void liveLoop(gen);
+        } catch (err) {
+          video.hidden = true;
+          await stopLive();
+          setStatus(describeCameraError(err), "err");
+        }
+      });
+      $("cam-stop").addEventListener("click", () => void stopLive("Webcam stopped."));
+      $("paste-btn").addEventListener("click", async () => {
+        try {
+          await handleFiles([await readClipboardImage()], "paste");
+        } catch (err) {
+          setStatus(err?.message || String(err), "err");
+        }
+      });
+      $("add-rule").addEventListener("click", () => {
+        rules.push({ id: ruleSeq++, label: "dog", op: ">=", count: 1 });
+        renderRules();
+        render();
+      });
+      $("clear-log").addEventListener("click", () => {
+        $("event-log").replaceChildren();
+        ruleState.clear();
+        $("alert-live").textContent = "Event log cleared.";
+        $("alert-live").classList.remove("err");
+      });
+      $("zone-mode").addEventListener("change", () => {
+        ruleState.clear();
+        render();
+      });
+      thresh.addEventListener("input", render);
+      document.addEventListener("visibilitychange", () => {
+        if (live) setStatus(document.hidden ? "Paused while the tab is hidden." : "Webcam live — analysing frames on-device.");
+      });
+
+      $("samples").replaceChildren(...SAMPLE_PHOTOS.slice(0, 6).map((s, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "rd-sample";
+        b.dataset.id = s.id;
+        b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+        const img = document.createElement("img");
+        img.src = resolveMediaUrl(s.path);
+        img.alt = s.alt;
+        img.loading = "lazy";
+        img.width = 160;
+        img.height = 107;
+        const span = document.createElement("span");
+        span.textContent = s.label;
+        b.append(img, span);
+        b.addEventListener("click", () => void selectSample(s));
+        return b;
+      }));
+
+      wireImageInput({ input: fileInput, dropZone: $("drop-zone"), onFiles: handleFiles, isLocked: () => stillBusy });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "RT-DETR R50vd",
+        model: { modelId: "onnx-community/rtdetr_r50vd", runtime: "transformers.js", dtype: "q8", sizeMB: SIZE_MB, requiresWebGPU: false },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (frame && !frame.dets && frame.src) {
+            const my = ++imgSeq;
+            void analyseStill(frame.src, frame.label, my);
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          stillBusy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+        },
+        dispose: async () => {
+          imgSeq += 1;
+          modelReady = false;
+          await stopLive();
+          engine.dispose("RT-DETR R50vd released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          stillBusy = false;
+          syncControls();
+          setStatus("RT-DETR R50vd released from memory. Load it again to resume monitoring.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        live = false;
+        liveGen += 1;
+        imgSeq += 1;
+        cam.destroy();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        engine.dispose("Page closed");
+      });
+
+      thresh.value = String(DEFAULT_THRESHOLD);
+      renderZonePresets();
+      renderRules();
+      syncControls();
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>
