@@ -583,19 +583,25 @@ export function analyzeZeroShotResult({
   template = "a photo of {}",
   imageEmbedDim = PROJECTION_DIM,
   tokenLength = 0,
-  nanCount = 0,
+  embedNanCount = 0,
+  nanCount = null,
 }) {
   const safeLabels = Array.isArray(labels) ? labels.map((l) => String(l)) : [];
   const safePrompts = Array.isArray(prompts) && prompts.length === safeLabels.length
     ? prompts.map((p) => String(p))
     : safeLabels.map((l) => applyPromptTemplate(l, template));
 
-  let computedNan = Number(nanCount) || 0;
-  if (logits) computedNan += countNonFiniteValues(logits);
-  if (scores) computedNan += countNonFiniteValues(scores);
-  if (cosines) computedNan += countNonFiniteValues(cosines);
-  if (imageEmbeds) computedNan += countNonFiniteValues(imageEmbeds);
-  if (textEmbeds) computedNan += countNonFiniteValues(textEmbeds);
+  let computedNan = 0;
+  if (nanCount !== null && nanCount !== undefined) {
+    computedNan = Number(nanCount) || 0;
+  } else {
+    computedNan = Number(embedNanCount) || 0;
+    if (logits) computedNan += countNonFiniteValues(logits);
+    if (scores) computedNan += countNonFiniteValues(scores);
+    if (cosines) computedNan += countNonFiniteValues(cosines);
+    if (imageEmbeds) computedNan += countNonFiniteValues(imageEmbeds);
+    if (textEmbeds) computedNan += countNonFiniteValues(textEmbeds);
+  }
 
   const probs = Array.isArray(scores) && scores.length === safeLabels.length
     ? scores.map((s) => (Number.isFinite(Number(s)) ? Number(s) : 0))
@@ -730,8 +736,8 @@ export function evaluatePerturbationDelta(baselineRanked, perturbedRanked) {
   const baseMap = new Map((baselineRanked || []).map((r) => [r.label, r.score]));
   const pertMap = new Map((perturbedRanked || []).map((r) => [r.label, r.score]));
   let l1Shift = 0;
-  for (const [label, p] of baseMap.entries()) {
-    l1Shift += Math.abs(p - (pertMap.get(label) ?? 0));
+  for (const label of new Set([...baseMap.keys(), ...pertMap.keys()])) {
+    l1Shift += Math.abs((baseMap.get(label) ?? 0) - (pertMap.get(label) ?? 0));
   }
   return {
     baselineTop1: baseTop1.label,

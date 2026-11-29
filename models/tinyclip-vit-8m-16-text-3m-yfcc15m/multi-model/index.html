@@ -34,7 +34,7 @@
       <h1>Multi-model: D-FINE Small Obj365 → TinyCLIP Crop Attribute Classifier</h1>
       <p class="lede">
         <strong>Stage 1</strong> — D-FINE Small Obj365 (11.33 MB q8 WASM, reusing
-        <code>../../models/dfine-small-obj365/worker.js</code>) locates up to 365 everyday objects.
+        <code>models/dfine-small-obj365/worker.js</code>) locates up to 365 everyday objects.
         <strong>Stage 2</strong> — each object crop is classified by TinyCLIP ViT-8M/16 (24.28 MB q8 WASM)
         against any custom attributes you invent (materials, finishes, styles, eras) — a complete
         open-vocabulary scene inspector in <strong>35.6 MB</strong>.
@@ -135,10 +135,10 @@
         <div class="tc-crop-grid" id="crop-grid" aria-live="polite"></div>
         <p id="crops-empty" class="muted">Run both stages above to inspect each object crop and its top-3 TinyCLIP attributes.</p>
 
-        <details class="show-code" data-src="../tinyclip.js" data-lines="1010-1071">
+        <details class="show-code" data-src="../tinyclip.js" data-lines="1035-1096">
           <summary>Show the code — drawDetectionsCanvas() overlay of D-FINE boxes &amp; TinyCLIP crop tags</summary>
         </details>
-        <details class="show-code" data-src="../tinyclip.js" data-lines="748-781">
+        <details class="show-code" data-src="../tinyclip.js" data-lines="758-791">
           <summary>Show the code — cropToRgb() white-flattened padded crop extraction</summary>
         </details>
       </section>
@@ -238,9 +238,15 @@
 
       function syncControls() {
         threshOut.textContent = Number(threshRange.value).toFixed(2);
+        const busy = s1Busy || s2Busy;
         const hasBoxes = getActiveBoxes().length > 0;
-        fileInput.disabled = s1Busy || s2Busy;
-        runFullBtn.disabled = !s1Ready || !s2Ready || s1Busy || s2Busy || !currentSource;
+        fileInput.disabled = busy;
+        threshRange.disabled = busy;
+        maxCropsSelect.disabled = busy;
+        for (const el of document.querySelectorAll(".tc-sample-btn, #attr-presets .tc-pill")) {
+          el.disabled = busy;
+        }
+        runFullBtn.disabled = !s1Ready || !s2Ready || busy || !currentSource;
         runS1Btn.disabled = !s1Ready || s1Busy || !currentSource;
         runS2Btn.disabled = !s2Ready || s2Busy || !currentSource || !hasBoxes;
         exportCsvBtn.disabled = cropResults.length === 0;
@@ -505,8 +511,7 @@
           currentSource = img;
           currentLabel = preset.label;
           renderSceneAndCards();
-          if (s1Ready && s2Ready) await runFullPipeline();
-          else if (s1Ready) await runStage1Detect();
+          if (s1Ready && !s1Busy) void runFullPipeline();
           else setStatus(`"${preset.label}" ready. Load both stages above to run.`);
         } catch (err) {
           if (myImgSeq !== imgSeq) return;
@@ -539,8 +544,7 @@
           currentLabel = name;
           $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
           renderSceneAndCards();
-          if (s1Ready && s2Ready) await runFullPipeline();
-          else if (s1Ready) await runStage1Detect();
+          if (s1Ready && !s1Busy) void runFullPipeline();
         } catch (err) {
           if (myImgSeq !== imgSeq) return;
           hasInputError = true;
@@ -554,6 +558,9 @@
         dropZone,
         onFiles: (files) => void handleFiles(files),
         onReject: (msg) => {
+          imgSeq += 1;
+          s1Seq += 1;
+          s2Seq += 1;
           hasInputError = true;
           setStatus(msg, { err: true });
         },
@@ -561,11 +568,13 @@
       });
 
       threshRange.addEventListener("input", () => {
+        s2Seq += 1;
         cropResults = [];
         selectedCropIndex = -1;
         renderSceneAndCards();
       });
       maxCropsSelect.addEventListener("change", () => {
+        s2Seq += 1;
         cropResults = [];
         selectedCropIndex = -1;
         renderSceneAndCards();
@@ -656,10 +665,7 @@
           metaS1El.textContent = `Ready — ${detClient.device} ${detClient.dtype} (${detClient.sizeMB} MB, Apache-2.0).`;
           syncControls();
           if (currentSource && !s1Busy && !hasInputError) {
-            if (s2Ready && !s2Busy) void runFullPipeline();
-            else void runStage1Detect().then((ok) => {
-              if (ok && s2Ready && !s2Busy && !cropResults.length) void runStage2Classify();
-            });
+            void runFullPipeline();
           }
         },
         onError: (err) => {
@@ -680,14 +686,22 @@
           s1Seq += 1;
           s1Ready = false;
           s1Busy = false;
+          lastDetections = null;
+          cropResults = [];
+          selectedCropIndex = -1;
+          renderSceneAndCards();
+          const s2Snap = s2Loader.getSnapshot?.();
+          const bothReleased = Boolean(s2Snap && (s2Snap.isReleased || s2Snap.operation === "releasing"));
           metaS1El.textContent = s2Ready
             ? "Released from memory (Stage 2 TinyCLIP unaffected)."
             : "Released from memory.";
           if (!s2Busy) {
             setStatus(
-              s2Ready
-                ? "Stage 1 (D-FINE Small Obj365) released from memory (Stage 2 TinyCLIP unaffected)."
-                : "Both Stage 1 (D-FINE) and Stage 2 (TinyCLIP) released from memory.",
+              bothReleased
+                ? "Both Stage 1 (D-FINE) and Stage 2 (TinyCLIP) released from memory."
+                : s2Ready
+                  ? "Stage 1 (D-FINE Small Obj365) released from memory (Stage 2 TinyCLIP unaffected)."
+                  : "Stage 1 (D-FINE Small Obj365) released from memory.",
             );
           }
           syncControls();
@@ -736,14 +750,21 @@
           s2Seq += 1;
           s2Ready = false;
           s2Busy = false;
+          cropResults = [];
+          selectedCropIndex = -1;
+          renderSceneAndCards();
+          const s1Snap = s1Loader.getSnapshot?.();
+          const bothReleased = Boolean(s1Snap && (s1Snap.isReleased || s1Snap.operation === "releasing"));
           metaS2El.textContent = s1Ready
             ? "Released from memory (Stage 1 D-FINE unaffected)."
             : "Released from memory.";
           if (!s1Busy) {
             setStatus(
-              s1Ready
-                ? "Stage 2 (TinyCLIP ViT-8M/16) released from memory (Stage 1 D-FINE unaffected)."
-                : "Both Stage 1 (D-FINE) and Stage 2 (TinyCLIP) released from memory.",
+              bothReleased
+                ? "Both Stage 1 (D-FINE) and Stage 2 (TinyCLIP) released from memory."
+                : s1Ready
+                  ? "Stage 2 (TinyCLIP ViT-8M/16) released from memory (Stage 1 D-FINE unaffected)."
+                  : "Stage 2 (TinyCLIP ViT-8M/16) released from memory.",
             );
           }
           syncControls();

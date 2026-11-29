@@ -201,13 +201,13 @@
           </table>
         </div>
 
-        <details class="show-code" data-src="./worker.js" data-lines="81-174">
+        <details class="show-code" data-src="./worker.js" data-lines="80-173">
           <summary>Show the code — TinyCLIP worker coalesced load &amp; epoch cancellation</summary>
         </details>
-        <details class="show-code" data-src="./worker.js" data-lines="176-314">
+        <details class="show-code" data-src="./worker.js" data-lines="175-321">
           <summary>Show the code — Zero-shot inference, cosine &amp; logit extraction in worker.js</summary>
         </details>
-        <details class="show-code" data-src="./tinyclip-core.mjs" data-lines="571-636">
+        <details class="show-code" data-src="./tinyclip-core.mjs" data-lines="571-642">
           <summary>Show the code — Real NaN audit, entropy, and logit_scale fit in tinyclip-core.mjs</summary>
         </details>
       </section>
@@ -335,6 +335,8 @@ const scores = await classifier(image, ["a dog on grass", "a pizza on a plate"],
       let modelReady = false;
       let busy = false;
       let camStarting = false;
+      let camReqSeq = 0;
+      let pasteReading = false;
       let imgSeq = 0;
       let runSeq = 0;
       let currentSource = null;
@@ -358,10 +360,11 @@ const scores = await classifier(image, ["a dog on grass", "a pizza on a plate"],
       }
 
       function syncControls() {
-        const locked = busy || camStarting;
+        const locked = busy || camStarting || pasteReading;
         fileInput.disabled = locked;
         pasteBtn.disabled = locked;
         camBtn.disabled = locked;
+        snapBtn.disabled = locked;
         classifyBtn.disabled = !modelReady || locked || !currentSource;
         exportCsvBtn.disabled = !lastResult || !lastResult.ranked?.length;
         exportJsonBtn.disabled = !lastResult || !lastResult.ranked?.length;
@@ -493,13 +496,14 @@ const scores = await classifier(image, ["a dog on grass", "a pizza on a plate"],
           return;
         }
         const mySeq = ++runSeq;
+        const snapSource = currentSource;
         const snapLabel = currentLabel;
         busy = true;
         syncControls();
         setStatus(`Classifying "${snapLabel}" against ${labels.length} prompt(s)…`);
 
         try {
-          const prep = prepareRgbBufferFromSource(currentSource, { maxEdge: 640 });
+          const prep = prepareRgbBufferFromSource(snapSource, { maxEdge: 640 });
           const res = await engine.classify({
             rgb: prep.rgb,
             width: prep.width,
@@ -507,7 +511,7 @@ const scores = await classifier(image, ["a dog on grass", "a pizza on a plate"],
             labels,
             template: templateSelect.value,
           });
-          if (mySeq !== runSeq || !modelReady) return;
+          if (mySeq !== runSeq || !modelReady || snapSource !== currentSource) return;
           lastResult = res;
           lastSnapshotLabel = snapLabel;
           renderResults(res);
@@ -528,6 +532,7 @@ const scores = await classifier(image, ["a dog on grass", "a pizza on a plate"],
       }
 
       async function setActiveSource(source, label, objectUrl = null) {
+        runSeq += 1;
         revokeCurrentObjectUrl();
         currentObjectUrl = objectUrl;
         currentSource = source;
@@ -590,46 +595,65 @@ const scores = await classifier(image, ["a dog on grass", "a pizza on a plate"],
         dropZone,
         onFiles: (files, sourceKind) => void handleFiles(files, sourceKind),
         onReject: (msg) => {
+          imgSeq += 1;
+          runSeq += 1;
           hasInputError = true;
           setStatus(msg, { err: true });
         },
-        isLocked: () => busy || camStarting,
+        isLocked: () => busy || camStarting || pasteReading,
       });
 
       pasteBtn.addEventListener("click", async () => {
-        if (busy) return;
+        if (busy || camStarting || pasteReading) return;
+        pasteReading = true;
+        syncControls();
         try {
           const file = await readClipboardImage();
+          pasteReading = false;
+          syncControls();
           await handleFiles([file], "paste");
         } catch (err) {
+          pasteReading = false;
+          imgSeq += 1;
+          runSeq += 1;
+          hasInputError = true;
           setStatus(err?.message || String(err), { err: true });
+          syncControls();
         }
       });
 
       camBtn.addEventListener("click", async () => {
-        if (busy || camStarting) return;
+        if (busy || camStarting || pasteReading) return;
+        const myCamSeq = ++camReqSeq;
         camStarting = true;
         camBox.hidden = false;
         syncControls();
         setStatus("Starting local camera preview (nothing leaves your device)…");
         try {
           const { aborted } = await cam.start(camVideo);
-          if (aborted) return;
+          if (aborted || myCamSeq !== camReqSeq) return;
           setStatus("Camera ready — press Capture frame when framed.", { ok: true });
         } catch (err) {
+          if (myCamSeq !== camReqSeq) return;
           camBox.hidden = true;
           setStatus(describeCameraError(err), { err: true });
         } finally {
-          camStarting = false;
-          syncControls();
+          if (myCamSeq === camReqSeq) {
+            camStarting = false;
+            syncControls();
+          }
         }
       });
 
       snapBtn.addEventListener("click", async () => {
+        if (busy || camStarting) return;
         try {
           const frame = snapshotVideoFrame(camVideo);
+          camReqSeq += 1;
           cam.stop();
           camBox.hidden = true;
+          imgSeq += 1;
+          runSeq += 1;
           hasInputError = false;
           markActivePreset("");
           await setActiveSource(frame, `Camera snapshot (${frame.width}×${frame.height})`);
@@ -639,6 +663,8 @@ const scores = await classifier(image, ["a dog on grass", "a pizza on a plate"],
       });
 
       camCloseBtn.addEventListener("click", () => {
+        camReqSeq += 1;
+        camStarting = false;
         cam.stop();
         camBox.hidden = true;
         setStatus("Camera stopped and tracks released.");

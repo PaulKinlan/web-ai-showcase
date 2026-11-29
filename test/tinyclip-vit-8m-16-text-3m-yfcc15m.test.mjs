@@ -156,6 +156,16 @@ test("prompt templates, candidate parsing, softmax, cosine, entropy, logit_scale
   assert.equal(res.nanCount, 1);
   assert.equal(res.ranked[0].label, "dog");
   assert.equal(res.ms, 69);
+
+  // Explicit nanCount must remain authoritative (never double-count NaN logits)
+  const resAuth = analyzeZeroShotResult({
+    labels: ["dog", "cat", "pizza"],
+    logits: [18.9, 16.7, Number.NaN],
+    cosines: [0.3, 0.25, 0.15],
+    nanCount: 1,
+    ms: 69,
+  });
+  assert.equal(resAuth.nanCount, 1);
 });
 
 test("prompt-template comparison, distractor dilution, perturbation delta, and album triage", () => {
@@ -198,6 +208,8 @@ test("prompt-template comparison, distractor dilution, perturbation delta, and a
   assert.equal(delta.baselineTop1, "dog");
   assert.equal(delta.perturbedTop1, "iPod");
   assert.ok(delta.targetScoreDelta < -0.5);
+  // Union of keys must include labels present only in pertRun (iPod)
+  assert.ok(delta.l1Shift > 0.9);
 
   const triage = aggregateAlbumTriage([
     { state: "done", result: r1 },
@@ -240,10 +252,11 @@ test("0x0 guard, alpha white-flatten, formula-safe CSV (incl. 0-row headers), an
   assert.equal(json.license, "MIT");
 });
 
-test("wireImageInput calls drop preventDefault without stopPropagation and respects paste defaultPrevented", () => {
+test("wireImageInput calls drop preventDefault without stopPropagation, handles locked/activeElement/win cleanup", () => {
   const inputListeners = new Map();
   const dropListeners = new Map();
-  const docListeners = new Map();
+  const winListeners = new Map();
+  let locked = false;
   const fakeInput = {
     disabled: false,
     files: [],
@@ -251,14 +264,26 @@ test("wireImageInput calls drop preventDefault without stopPropagation and respe
     addEventListener: (t, fn) => inputListeners.set(t, fn),
     removeEventListener: (t) => inputListeners.delete(t),
   };
+  let dragClassRemoved = false;
   const fakeDrop = {
-    classList: { add() {}, remove() {} },
+    classList: {
+      add() {},
+      remove(cls) {
+        if (cls === "is-drag") dragClassRemoved = true;
+      },
+    },
     addEventListener: (t, fn) => dropListeners.set(t, fn),
     removeEventListener: (t) => dropListeners.delete(t),
   };
   const fakeDoc = {
-    addEventListener: (t, fn) => docListeners.set(t, fn),
-    removeEventListener: (t) => docListeners.delete(t),
+    activeElement: { tagName: "BODY" },
+  };
+  const fakeWin = {
+    addEventListener: (t, fn, cap) => winListeners.set(`${t}:${Boolean(cap)}`, fn),
+    removeEventListener: (t, fn, cap) => {
+      const k = `${t}:${Boolean(cap)}`;
+      if (winListeners.get(k) === fn) winListeners.delete(k);
+    },
   };
 
   const received = [];
@@ -267,6 +292,8 @@ test("wireImageInput calls drop preventDefault without stopPropagation and respe
     input: fakeInput,
     dropZone: fakeDrop,
     doc: fakeDoc,
+    win: fakeWin,
+    isLocked: () => locked,
     onFiles: (files, src) => received.push({ count: files.length, src }),
     onReject: (msg) => rejected.push(msg),
   });
@@ -287,7 +314,7 @@ test("wireImageInput calls drop preventDefault without stopPropagation and respe
   assert.deepEqual(received[0], { count: 1, src: "drop" });
 
   // Paste with defaultPrevented=true must be ignored
-  docListeners.get("paste")({
+  winListeners.get("paste:false")({
     defaultPrevented: true,
     target: { tagName: "BODY" },
     clipboardData: {
@@ -301,13 +328,46 @@ test("wireImageInput calls drop preventDefault without stopPropagation and respe
   });
   assert.equal(received.length, 1);
 
-  // Non-image drop triggers onReject
+  // Paste while doc.activeElement is editable must be ignored
+  fakeDoc.activeElement = { tagName: "TEXTAREA" };
+  winListeners.get("paste:false")({
+    defaultPrevented: false,
+    target: { tagName: "BODY" },
+    clipboardData: {
+      items: [{
+        kind: "file",
+        type: "image/png",
+        getAsFile: () => ({ name: "p.png", type: "image/png" }),
+      }],
+    },
+    preventDefault() {},
+  });
+  assert.equal(received.length, 1);
+  fakeDoc.activeElement = { tagName: "BODY" };
+
+  // Locked non-image drop must NOT call onReject
+  locked = true;
+  dropListeners.get("drop")({
+    preventDefault() {},
+    dataTransfer: { files: [{ name: "notes.txt", type: "text/plain" }] },
+  });
+  assert.equal(rejected.length, 0);
+  locked = false;
+
+  // Non-image drop when unlocked triggers onReject
   dropListeners.get("drop")({
     preventDefault() {},
     dataTransfer: { files: [{ name: "notes.txt", type: "text/plain" }] },
   });
   assert.equal(rejected.length, 1);
+
+  // Window capture drop clears drag highlight
+  dragClassRemoved = false;
+  winListeners.get("drop:true")({});
+  assert.equal(dragClassRemoved, true);
+
   detach();
+  assert.equal(winListeners.size, 0);
 });
 
 test("createCamGuard aborts stale getUserMedia, catches play() error, and stops tracks on pagehide", async () => {
@@ -465,8 +525,27 @@ test("TinyClipEngine and DfineStageClient enforce FIFO, buffer cloning, coalesce
   assert.equal(res1.nanCount, 0);
   assert.equal(spawned[1].posted.filter((x) => x.msg.type === "classify").length, 2);
 
+  // Single NaN logit sent from worker must yield exact nanCount === 1 (not double-counted)
+  // Resolve c2 first, then test cNan cleanly while queue is idle
+  const sent2 = spawned[1].posted.filter((x) => x.msg.type === "classify").at(-1);
+  spawned[1].emit("message", {
+    data: {
+      type: "result",
+      id: sent2.msg.id,
+      labels: ["dog", "cat"],
+      prompts: ["a photo of dog", "a photo of cat"],
+      logits: [18.9, Number.NaN],
+      scores: [1, 0],
+      cosines: [0.3, 0.2],
+      nanCount: 1,
+      ms: 65,
+    },
+  });
+  assert.equal((await c2).nanCount, 1);
+
+  const c3 = engine.classify({ rgb: callerRgb, width: 2, height: 1, labels: ["dog", "cat"] });
   engine.dispose("Manual release");
-  await assert.rejects(c2, (err) => err?.isDisposed === true && /Manual release/.test(err.message));
+  await assert.rejects(c3, (err) => err?.isDisposed === true && /Manual release/.test(err.message));
   assert.equal(spawned[1].terminated, true);
 
   // DfineStageClient
@@ -485,8 +564,61 @@ test("TinyClipEngine and DfineStageClient enforce FIFO, buffer cloning, coalesce
   });
   assert.equal((await dl).sizeMB, 11.33);
   const d1 = dfClient.detect({ rgb: callerRgb, width: 2, height: 1 });
+  const d2 = dfClient.detect({ rgb: callerRgb, width: 2, height: 1 });
+  // Untagged worker error rejects first pending job
+  dfSpawned[0].emit("message", { data: { type: "error", id: null, message: "runtime oops" } });
+  await assert.rejects(d1, /runtime oops/);
   dfClient.dispose("Stage 1 released");
-  await assert.rejects(d1, (err) => err?.isDisposed === true);
+  await assert.rejects(d2, (err) => err?.isDisposed === true);
+});
+
+test("worker.js dispose followed immediately by load resolves ready cleanly", async () => {
+  const prevSelf = globalThis.self;
+  const posted = [];
+  let onMessage = null;
+  globalThis.self = {
+    addEventListener(type, fn) {
+      if (type === "message") onMessage = fn;
+    },
+    postMessage(msg) {
+      posted.push(msg);
+    },
+  };
+  try {
+    const workerMod = await import(
+      `../models/tinyclip-vit-8m-16-text-3m-yfcc15m/worker.js?test=${Date.now()}`
+    );
+    let pipeLoads = 0;
+    let pipeDisposes = 0;
+    workerMod.setImporterForTest(async () => ({
+      env: { allowLocalModels: true },
+      RawImage: class {},
+      pipeline: async () => {
+        pipeLoads += 1;
+        return {
+          dispose: async () => {
+            pipeDisposes += 1;
+          },
+        };
+      },
+    }));
+
+    assert.equal(typeof onMessage, "function");
+    await onMessage({ data: { type: "load", dtype: "q8", loadId: 1 } });
+    assert.equal(posted.some((m) => m.type === "ready" && m.loadId === 1), true);
+
+    // Fire dispose and immediately queue load before awaiting dispose
+    const pDispose = onMessage({ data: { type: "dispose", id: 10 } });
+    const pReload = onMessage({ data: { type: "load", dtype: "q8", loadId: 2 } });
+    await Promise.all([pDispose, pReload]);
+
+    assert.equal(pipeDisposes, 1);
+    assert.equal(pipeLoads, 2);
+    assert.equal(posted.some((m) => m.type === "disposed" && m.id === 10), true);
+    assert.equal(posted.some((m) => m.type === "ready" && m.loadId === 2), true);
+  } finally {
+    globalThis.self = prevSelf;
+  }
 });
 
 test("all 5 routes, worker, controller, CSS, and conformance satisfy static invariants", () => {

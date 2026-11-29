@@ -20,6 +20,7 @@ import {
 } from "./tinyclip-core.mjs";
 
 let mod = null;
+let importTransformers = () => import(TRANSFORMERS_URL);
 let pipe = null;
 let activeDtype = null;
 let loadingPromise = null;
@@ -71,8 +72,6 @@ async function releaseCurrentPipe() {
 }
 
 async function disposeLoaded() {
-  disposeEpoch += 1;
-  loadEpoch += 1;
   loadingPromise = null;
   loadingDtype = null;
   await releaseCurrentPipe();
@@ -123,7 +122,7 @@ export async function ensureLoaded(
     }
 
     if (!mod) {
-      mod = await import(TRANSFORMERS_URL);
+      mod = await importTransformers();
     }
     if (isStale()) {
       throw makeCancelError("TinyCLIP ViT-8M/16 load cancelled by dispose or newer load");
@@ -216,6 +215,9 @@ export async function classifyImage(
     input = new RawImage(pixels, width, height, 3);
   } else if (image) {
     input = await RawImage.read(image);
+    if (myDisposeEpoch !== disposeEpoch || myLoadEpoch !== loadEpoch) {
+      throw makeCancelError("TinyCLIP ViT-8M/16 classify cancelled by dispose or reload");
+    }
   } else {
     throw new Error("classifyImage requires a white-flattened RGB buffer or valid image URL.");
   }
@@ -226,12 +228,16 @@ export async function classifyImage(
   let logits = null;
   let scores = null;
   let cosines = null;
+  let embedNanCount = 0;
   let nanCount = 0;
   let imageEmbedDim = PROJECTION_DIM;
   let tokenLength = 0;
 
   if (pipe.processor && pipe.tokenizer && pipe.model) {
     const imageInputs = await pipe.processor(input);
+    if (myDisposeEpoch !== disposeEpoch || myLoadEpoch !== loadEpoch) {
+      throw makeCancelError("TinyCLIP ViT-8M/16 classify cancelled by dispose or reload");
+    }
     const textInputs = pipe.tokenizer(prompts, {
       padding: true,
       max_length: CONTEXT_LENGTH,
@@ -251,7 +257,6 @@ export async function classifyImage(
       ? Array.from(rawOut.logits_per_image.data, Number)
       : null;
     if (rawLogits && rawLogits.length === cleanLabels.length) {
-      nanCount += countNonFiniteValues(rawLogits);
       logits = rawLogits;
       scores = softmax(rawLogits);
     }
@@ -265,14 +270,13 @@ export async function classifyImage(
       imageEmbedDim = Number(imgDims[imgDims.length - 1]) || PROJECTION_DIM;
     }
     if (imgData && txtData && imgData.length >= imageEmbedDim) {
-      nanCount += countNonFiniteValues(imgData);
-      nanCount += countNonFiniteValues(txtData);
+      embedNanCount += countNonFiniteValues(imgData);
+      embedNanCount += countNonFiniteValues(txtData);
       const imgVec = imgData.slice(0, imageEmbedDim);
       cosines = cleanLabels.map((_, i) => {
         const tVec = txtData.slice(i * imageEmbedDim, (i + 1) * imageEmbedDim);
         return cosineSimilarity(imgVec, tVec);
       });
-      nanCount += countNonFiniteValues(cosines);
     }
   }
 
@@ -285,11 +289,13 @@ export async function classifyImage(
     const byLabel = new Map();
     for (const item of Array.isArray(out) ? out : []) {
       const s = Number(item?.score);
-      if (!Number.isFinite(s)) nanCount += 1;
+      if (!Number.isFinite(s)) embedNanCount += 1;
       byLabel.set(String(item?.label ?? ""), Number.isFinite(s) ? s : 0);
     }
     scores = cleanLabels.map((l) => byLabel.get(l) ?? 0);
   }
+
+  nanCount = embedNanCount + countNonFiniteValues(logits) + countNonFiniteValues(cosines);
 
   const ms = Math.round(performance.now() - t0);
   const opt = getDtypeOption(activeDtype || DTYPE);
@@ -301,6 +307,7 @@ export async function classifyImage(
     logits,
     scores,
     cosines,
+    embedNanCount,
     nanCount,
     imageEmbedDim,
     tokenLength,
@@ -313,26 +320,32 @@ export async function classifyImage(
   });
 }
 
-self.addEventListener("message", async (e) => {
-  const data = e.data || {};
-  const { type, id = null, loadId = null } = data;
-  try {
-    if (type === "dispose") {
-      disposeEpoch += 1;
-      loadEpoch += 1;
-      await enqueueOp(() => disposeLoaded());
-      post({ type: "disposed", id });
-    } else if (type === "load") {
-      const reqDisposeEpoch = disposeEpoch;
-      await enqueueOp(() =>
-        ensureLoaded(data.dtype || DTYPE, { emitReady: true, loadId, reqDisposeEpoch })
-      );
-    } else if (type === "classify") {
-      const reqDisposeEpoch = disposeEpoch;
-      await enqueueOp(() => classifyImage(data, reqDisposeEpoch));
+export function setImporterForTest(fn) {
+  importTransformers = typeof fn === "function" ? fn : () => import(TRANSFORMERS_URL);
+}
+
+if (typeof self !== "undefined" && typeof self.addEventListener === "function") {
+  self.addEventListener("message", async (e) => {
+    const data = e.data || {};
+    const { type, id = null, loadId = null } = data;
+    try {
+      if (type === "dispose") {
+        disposeEpoch += 1;
+        loadEpoch += 1;
+        await enqueueOp(() => disposeLoaded());
+        post({ type: "disposed", id });
+      } else if (type === "load") {
+        const reqDtype = data.dtype || DTYPE;
+        if (loadingPromise && loadingDtype !== reqDtype) loadEpoch += 1;
+        const reqDisposeEpoch = disposeEpoch;
+        await enqueueOp(() => ensureLoaded(reqDtype, { emitReady: true, loadId, reqDisposeEpoch }));
+      } else if (type === "classify") {
+        const reqDisposeEpoch = disposeEpoch;
+        await enqueueOp(() => classifyImage(data, reqDisposeEpoch));
+      }
+    } catch (err) {
+      if (err?.cancelledByEpoch) return;
+      post({ type: "error", id, loadId, message: String(err?.message ?? err) });
     }
-  } catch (err) {
-    if (err?.cancelledByEpoch) return;
-    post({ type: "error", id, loadId, message: String(err?.message ?? err) });
-  }
-});
+  });
+}

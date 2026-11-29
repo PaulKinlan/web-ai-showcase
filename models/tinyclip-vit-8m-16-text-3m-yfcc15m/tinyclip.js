@@ -170,6 +170,7 @@ export class TinyClipEngine {
             logits: msg.logits,
             scores: msg.scores,
             cosines: msg.cosines,
+            embedNanCount: msg.embedNanCount,
             nanCount: msg.nanCount,
             ms: msg.ms,
             device: msg.device || this.device,
@@ -459,6 +460,15 @@ export class DfineStageClient {
         this._pumpQueue();
       } else if (!this.ready || this._loadWaiters.length > 0) {
         this._teardownWorker(err);
+      } else {
+        const firstKey = this._pending.keys().next().value;
+        if (firstKey != null) {
+          const job = this._pending.get(firstKey);
+          this._pending.delete(firstKey);
+          if (this._inFlight === firstKey) this._inFlight = null;
+          job.reject(err);
+          this._pumpQueue();
+        }
       }
     }
   }
@@ -798,8 +808,10 @@ export function wireImageInput({
   multiple = false,
   isLocked = () => false,
   doc = typeof document !== "undefined" ? document : null,
+  win = typeof window !== "undefined" ? window : null,
 }) {
   const deliver = (files, source) => {
+    if (isLocked()) return false;
     const all = [...(files || [])];
     const valid = all.filter((f) => !f.type || f.type.startsWith("image/"));
     if (!valid.length && all.length && source !== "paste") {
@@ -810,7 +822,7 @@ export function wireImageInput({
       );
       return false;
     }
-    if (!valid.length || isLocked()) return false;
+    if (!valid.length) return false;
     onFiles(multiple ? valid : valid.slice(0, 1), source);
     return true;
   };
@@ -824,15 +836,23 @@ export function wireImageInput({
     e.preventDefault();
     if (!isLocked()) dropZone?.classList.add("is-drag");
   };
-  const onDragLeave = () => dropZone?.classList.remove("is-drag");
+  const clearDrag = () => dropZone?.classList.remove("is-drag");
   const onDrop = (e) => {
     // Call preventDefault() WITHOUT stopPropagation() so .mie-drop-overlay dismisses on window drop.
     e.preventDefault();
-    dropZone?.classList.remove("is-drag");
+    clearDrag();
     deliver(e.dataTransfer?.files, "drop");
   };
   const onPaste = (e) => {
-    if (e.defaultPrevented || isEditableTarget(e.target) || input.disabled) return;
+    if (
+      e.defaultPrevented ||
+      isEditableTarget(e.target) ||
+      isEditableTarget(doc?.activeElement) ||
+      input.disabled ||
+      isLocked()
+    ) {
+      return;
+    }
     const files = [...(e.clipboardData?.items || [])]
       .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
       .map((it) => it.getAsFile())
@@ -846,18 +866,23 @@ export function wireImageInput({
   if (dropZone) {
     dropZone.addEventListener("dragenter", onDragOver);
     dropZone.addEventListener("dragover", onDragOver);
-    dropZone.addEventListener("dragleave", onDragLeave);
+    dropZone.addEventListener("dragleave", clearDrag);
     dropZone.addEventListener("drop", onDrop);
   }
-  doc?.addEventListener("paste", onPaste);
+  const pasteTarget = win || doc;
+  win?.addEventListener?.("drop", clearDrag, true);
+  win?.addEventListener?.("dragend", clearDrag);
+  pasteTarget?.addEventListener?.("paste", onPaste);
 
   return () => {
     input.removeEventListener("change", onChange);
-    doc?.removeEventListener("paste", onPaste);
+    win?.removeEventListener?.("drop", clearDrag, true);
+    win?.removeEventListener?.("dragend", clearDrag);
+    pasteTarget?.removeEventListener?.("paste", onPaste);
     if (dropZone) {
       dropZone.removeEventListener("dragenter", onDragOver);
       dropZone.removeEventListener("dragover", onDragOver);
-      dropZone.removeEventListener("dragleave", onDragLeave);
+      dropZone.removeEventListener("dragleave", clearDrag);
       dropZone.removeEventListener("drop", onDrop);
     }
   };
