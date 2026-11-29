@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/bge-reranker-large/practical/" />
+    <meta property="og:url" content="https://webai.show/models/bge-reranker-large/practical/" />
+    <title>Practical: Bilingual RAG Evaluation Bench (MRR@5 &amp; nDCG@5) · BGE-reranker-large</title>
+    <meta
+      name="description"
+      content="Cancellable FIFO multi-query bilingual EN/ZH RAG evaluation bench powered by BAAI/bge-reranker-large (580.04 MB WASM q8): live MRR@5, nDCG@5, Top-1 Recall, RFC 4180 CSV/JSON/TXT upload, and OWASP formula-safe exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../bge-reranker-large.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">BGE-reranker-large</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="BGE-reranker-large use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Bilingual RAG Eval Bench · MRR@5 · nDCG@5 · 580.04 MB q8 WASM</p>
+      <h1>Practical — Bilingual Search &amp; RAG Evaluation Bench</h1>
+      <p class="lede">
+        Evaluate <strong>BAAI/bge-reranker-large</strong> sequentially across English, Chinese, and cross-lingual
+        queries in a cancellable FIFO queue. Append your own query or upload a labelled <code>.csv</code> /
+        <code>.json</code> / <code>.txt</code> corpus to measure live <strong>MRR@5</strong>, <strong>nDCG@5</strong>,
+        and <strong>Top-1 Recall</strong> with zero server calls.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="bench-h">
+        <h2 id="bench-h">1. Sequential Benchmark Runner &amp; Corpus Upload</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <label class="rr-drop-zone" id="dropZone" for="fileInput">
+          <strong>Drop a .csv, .json, .md, or .txt query-passage set, click to browse, or press Ctrl/Cmd+V</strong>
+          <span class="muted">CSV columns: query, title, text, relevant (1/true/yes). JSON: { query, passages: [{ text, relevant }] }.</span>
+          <input
+            id="fileInput"
+            type="file"
+            accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown,text/csv,application/json"
+            aria-label="Upload a labelled benchmark file for MRR and nDCG evaluation"
+          />
+        </label>
+
+        <div class="rr-grid-2">
+          <div class="rr-field">
+            <label for="customQueryInput">Custom benchmark query</label>
+            <input
+              id="customQueryInput"
+              type="text"
+              dir="auto"
+              placeholder="e.g. How do blue/green vector indexes avoid search downtime?"
+              autocomplete="off"
+            />
+          </div>
+          <div class="rr-field">
+            <label for="customPassagesInput">Candidate passages (prefix gold line with * to mark relevant)</label>
+            <textarea
+              id="customPassagesInput"
+              rows="3"
+              dir="auto"
+              placeholder="* Dual-write to a shadow index and atomically swap the read alias.&#10;Cosine similarity normalizes vector length."
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="rr-toolbar">
+          <button id="runBenchBtn" type="button" disabled>Run 5-Query Benchmark</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="addQueryBtn" type="button" class="secondary">Append Custom Query</button>
+          <button id="resetBenchBtn" type="button" class="secondary">Reset Default 5 Queries</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div class="rr-metrics" aria-label="Aggregate RAG evaluation metrics">
+          <div class="rr-metric"><span>Queries Completed</span><b id="mDone">0 / 5</b></div>
+          <div class="rr-metric"><span>Mean MRR@5</span><b id="mMrr">–</b></div>
+          <div class="rr-metric"><span>Mean nDCG@5</span><b id="mNdcg">–</b></div>
+          <div class="rr-metric"><span>Top-1 Recall</span><b id="mRecall">–</b></div>
+          <div class="rr-metric"><span>Mean Latency</span><b id="mMs">–</b></div>
+          <div class="rr-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="rr-table-wrap">
+          <table class="rr-table">
+            <caption class="rr-sr-only">Per-query MRR@5, nDCG@5, Top-1 winner, and latency results</caption>
+            <thead>
+              <tr>
+                <th scope="col">ID / Lang</th>
+                <th scope="col">Benchmark Query</th>
+                <th scope="col">Top-1 Winner</th>
+                <th scope="col">Logit</th>
+                <th scope="col">MRR@5</th>
+                <th scope="col">nDCG@5</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="benchTbody">
+              <tr>
+                <td colspan="7" class="muted">Run the benchmark above to populate per-query MRR@5 and nDCG@5 metrics.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">2. Inspect Evaluation &amp; Formula-Safe Export Code</h2>
+        <details class="show-code" data-src="../bge-reranker-large-core.mjs" data-lines="209-248">
+          <summary>Show the code · <code>bge-reranker-large-core.mjs</code> — <code>computeQueryMetrics()</code></summary>
+        </details>
+        <details class="show-code" data-src="../bge-reranker-large-core.mjs" data-lines="384-426">
+          <summary>Show the code · <code>bge-reranker-large-core.mjs</code> — <code>parseRaggedCsv()</code></summary>
+        </details>
+        <details class="show-code" data-src="../bge-reranker-large-core.mjs" data-lines="576-582">
+          <summary>Show the code · <code>bge-reranker-large-core.mjs</code> — <code>formatExportCsv()</code></summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a>
+      <a href="../wild/">Next: Wild →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        aggregateBenchmarkMetrics,
+        computeQueryMetrics,
+        detectScriptFamily,
+        finalizeRankedRows,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseUploadedCorpus,
+        PRACTICAL_BENCHMARK,
+        summarizeRanking,
+        UPSTREAM_MODEL,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../bge-reranker-large-core.mjs";
+      import {
+        BgeRerankerLargeClient,
+        el,
+        revokePendingDownloads,
+        triggerTextDownload,
+        wireFileAndDrop,
+        wireWindowPaste,
+        yieldToMain,
+      } from "../bge-reranker-large.js";
+
+      const $ = (id) => document.getElementById(id);
+      const client = new BgeRerankerLargeClient();
+
+      const dropZone = $("dropZone");
+      const fileInput = $("fileInput");
+      const customQueryInput = $("customQueryInput");
+      const customPassagesInput = $("customPassagesInput");
+      const runBenchBtn = $("runBenchBtn");
+      const cancelBtn = $("cancelBtn");
+      const addQueryBtn = $("addQueryBtn");
+      const resetBenchBtn = $("resetBenchBtn");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+      const exportMdBtn = $("exportMdBtn");
+      const runStatus = $("runStatus");
+      const benchTbody = $("benchTbody");
+
+      let modelReady = false;
+      let batchBusy = false;
+      let cancelRequested = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let batchSeq = 0;
+      let inputSeq = 0;
+      let queries = PRACTICAL_BENCHMARK.map((q) => ({ ...q, items: q.items.map((it) => ({ ...it })) }));
+      let completedRuns = [];
+
+      function isBusy() {
+        return batchBusy || readingFile;
+      }
+
+      function setStatus(text, { err = false, ok = false } = {}) {
+        runStatus.textContent = text;
+        runStatus.hidden = !text;
+        runStatus.classList.toggle("err", Boolean(err));
+        runStatus.classList.toggle("ok", Boolean(ok && !err));
+      }
+
+      function syncControls() {
+        const busyNow = isBusy();
+        runBenchBtn.textContent = `Run ${queries.length}-Query Benchmark`;
+        runBenchBtn.disabled = !modelReady || busyNow;
+        cancelBtn.disabled = !batchBusy;
+        addQueryBtn.disabled = busyNow;
+        resetBenchBtn.disabled = busyNow;
+        fileInput.disabled = busyNow;
+        dropZone.classList.toggle("is-disabled", busyNow);
+        const hasRuns = completedRuns.length > 0;
+        exportCsvBtn.disabled = !hasRuns || busyNow;
+        exportJsonBtn.disabled = !hasRuns || busyNow;
+        exportMdBtn.disabled = !hasRuns || busyNow;
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (runStatus.classList.contains("err")) setStatus("");
+        syncControls();
+      }
+
+      function renderSummaryAndTable() {
+        const agg = aggregateBenchmarkMetrics(completedRuns, 5);
+        $("mDone").textContent = `${completedRuns.length} / ${queries.length}`;
+        $("mMrr").textContent = completedRuns.length ? agg.mrrAt5.toFixed(3) : "–";
+        $("mNdcg").textContent = completedRuns.length ? agg.ndcgAt5.toFixed(3) : "–";
+        $("mRecall").textContent = completedRuns.length ? `${(agg.top1Recall * 100).toFixed(0)}%` : "–";
+        $("mMs").textContent = completedRuns.length ? `${Math.round(agg.meanMs)} ms` : "–";
+        $("mNan").textContent = completedRuns.length ? `${agg.nanCount} NaN` : "–";
+        $("mNan").className = completedRuns.length ? (agg.nanCount === 0 ? "is-good" : "is-bad") : "";
+
+        if (!completedRuns.length) {
+          benchTbody.replaceChildren(
+            el("tr", {}, [
+              el("td", {
+                colspan: "7",
+                className: "muted",
+                textContent: "Run the benchmark above to populate per-query MRR@5 and nDCG@5 metrics.",
+              }),
+            ]),
+          );
+          return;
+        }
+
+        benchTbody.replaceChildren(
+          ...completedRuns.map((run) => {
+            const top = run.ranked[0];
+            const m = run.metrics;
+            return el("tr", {}, [
+              el("td", {}, [
+                el("strong", { textContent: run.id }),
+                el("div", { className: "muted", style: "font-size:0.74rem", textContent: run.lang }),
+              ]),
+              el("td", { dir: "auto", textContent: run.query }),
+              el("td", {}, [
+                el("span", {
+                  className: `rr-badge ${top?.relevant ? "is-good" : "is-warn"}`,
+                  textContent: top?.relevant ? "GOLD" : "MISS",
+                }),
+                document.createTextNode(` ${top?.title || ""}`),
+              ]),
+              el("td", {
+                className: "num",
+                textContent: top ? `${top.logit >= 0 ? "+" : ""}${top.logit.toFixed(2)}` : "–",
+              }),
+              el("td", { className: "num", textContent: m.mrrAtK.toFixed(3) }),
+              el("td", { className: "num", textContent: m.ndcgAtK.toFixed(3) }),
+              el("td", { className: "num", textContent: `${run.ms} ms` }),
+            ]);
+          }),
+        );
+      }
+
+      async function runBenchmark() {
+        if (!modelReady || isBusy()) return;
+        clearInputError();
+        const mySeq = ++batchSeq;
+        batchBusy = true;
+        cancelRequested = false;
+        completedRuns = [];
+        renderSummaryAndTable();
+        syncControls();
+
+        let done = 0;
+        try {
+          for (const q of queries) {
+            if (cancelRequested || mySeq !== batchSeq || !modelReady) break;
+            setStatus(`Evaluating ${done + 1} / ${queries.length}: ${q.name}…`);
+            const passages = q.items.map((it) => it.text);
+            const res = await client.rerank(q.query, passages, { maxLength: 512, includeTokens: false });
+            if (cancelRequested || mySeq !== batchSeq || !modelReady) break;
+
+            const ranked = finalizeRankedRows(res.results, q.items);
+            const metrics = computeQueryMetrics(ranked, 5);
+            const summary = summarizeRanking(ranked, res.nanCount ?? 0);
+            completedRuns.push({
+              id: q.id,
+              name: q.name,
+              lang: q.lang,
+              query: q.query,
+              ranked,
+              metrics,
+              summary,
+              ms: res.ms,
+              nanCount: res.nanCount ?? 0,
+            });
+            done += 1;
+            renderSummaryAndTable();
+            await yieldToMain();
+          }
+          if (cancelRequested) {
+            setStatus(`Benchmark cancelled after ${done} / ${queries.length} queries.`);
+          } else if (done > 0) {
+            const agg = aggregateBenchmarkMetrics(completedRuns, 5);
+            setStatus(
+              `Evaluated ${done} / ${queries.length} queries: MRR@5=${agg.mrrAt5.toFixed(3)}, nDCG@5=${
+                agg.ndcgAt5.toFixed(3)
+              } (${agg.nanCount} NaN).`,
+              { ok: agg.nanCount === 0 },
+            );
+          }
+        } catch (err) {
+          if (mySeq !== batchSeq || err?.isDisposed) return;
+          setStatus(`Benchmark failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === batchSeq) {
+            batchBusy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      function appendCustomBenchmarkItem(query, items) {
+        const idx = queries.length + 1;
+        queries.push({
+          id: `Q${idx}`,
+          name: `Custom Query ${idx}`,
+          lang: detectScriptFamily(query),
+          query,
+          items,
+        });
+        renderSummaryAndTable();
+        syncControls();
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || isBusy()) return;
+        const myInputSeq = ++inputSeq;
+        readingFile = true;
+        hasInputError = false;
+        syncControls();
+        setStatus(`Reading "${file.name}"…`);
+        let parsed = null;
+        try {
+          const text = await file.text();
+          if (myInputSeq !== inputSeq) return;
+          parsed = parseUploadedCorpus(text, file.name);
+        } catch (err) {
+          if (myInputSeq !== inputSeq) return;
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, { err: true });
+          return;
+        } finally {
+          if (myInputSeq === inputSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+        if (myInputSeq !== inputSeq || !parsed) return;
+        const qText = parsed.query || customQueryInput.value.trim() || `Uploaded corpus (${file.name})`;
+        const items = parsed.items.some((it) => it.relevant)
+          ? parsed.items
+          : parsed.items.map((it, i) => ({ ...it, relevant: i === 0 }));
+        appendCustomBenchmarkItem(qText, items);
+        clearInputError();
+        setStatus(`Appended "${qText}" (${items.length} passages) from ${file.name}.`, { ok: true });
+      }
+
+      wireFileAndDrop(dropZone, fileInput, (files) => void handleFiles(files), {
+        isBusy,
+        onReject: (msg) => {
+          inputSeq += 1;
+          readingFile = false;
+          hasInputError = true;
+          syncControls();
+          setStatus(msg, { err: true });
+        },
+      });
+
+      wireWindowPaste(
+        {
+          onFiles: (files) => void handleFiles(files),
+          onText: (pasted) => {
+            try {
+              const parsed = parseUploadedCorpus(pasted, "");
+              const qText = parsed.query || customQueryInput.value.trim() || "Pasted benchmark query";
+              const items = parsed.items.map((it, i) => ({ ...it, relevant: it.relevant || i === 0 }));
+              appendCustomBenchmarkItem(qText, items);
+              clearInputError();
+              setStatus(`Appended "${qText}" (${items.length} passages) from clipboard.`, { ok: true });
+            } catch (err) {
+              hasInputError = true;
+              setStatus(err?.message || "Pasted text needs at least 2 lines.", { err: true });
+            }
+          },
+        },
+        { isBusy },
+      );
+
+      customQueryInput.addEventListener("input", clearInputError);
+      customPassagesInput.addEventListener("input", clearInputError);
+
+      addQueryBtn.addEventListener("click", () => {
+        if (isBusy()) return;
+        const qText = customQueryInput.value.trim();
+        const rawLines = customPassagesInput.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (!qText || rawLines.length < 2) {
+          hasInputError = true;
+          setStatus("Enter a custom query and at least 2 passage lines to append.", { err: true });
+          return;
+        }
+        const items = rawLines.map((line, i) => {
+          const isGold = line.startsWith("*");
+          return {
+            id: `C-${i + 1}`,
+            title: `Candidate ${i + 1}`,
+            text: isGold ? line.slice(1).trim() : line,
+            relevant: isGold,
+          };
+        });
+        if (!items.some((it) => it.relevant)) items[0].relevant = true;
+        appendCustomBenchmarkItem(qText, items);
+        customQueryInput.value = "";
+        customPassagesInput.value = "";
+        clearInputError();
+        setStatus(`Appended "${qText}" to benchmark queue (${queries.length} total).`, { ok: true });
+      });
+
+      resetBenchBtn.addEventListener("click", () => {
+        if (isBusy()) return;
+        queries = PRACTICAL_BENCHMARK.map((q) => ({ ...q, items: q.items.map((it) => ({ ...it })) }));
+        completedRuns = [];
+        clearInputError();
+        renderSummaryAndTable();
+        syncControls();
+      });
+
+      runBenchBtn.addEventListener("click", () => void runBenchmark());
+      cancelBtn.addEventListener("click", () => {
+        if (!batchBusy) return;
+        cancelRequested = true;
+        cancelBtn.disabled = true;
+        setStatus("Cancelling benchmark after active query…");
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!completedRuns.length) return;
+        const cols = ["id", "lang", "query", "top1_title", "top1_relevant", "top1_logit", "mrr_at_5", "ndcg_at_5", "ms"];
+        const rows = completedRuns.map((r) => ({
+          id: r.id,
+          lang: r.lang,
+          query: r.query,
+          top1_title: r.ranked[0]?.title || "",
+          top1_relevant: r.ranked[0]?.relevant ? "true" : "false",
+          top1_logit: (r.ranked[0]?.logit ?? 0).toFixed(6),
+          mrr_at_5: r.metrics.mrrAtK.toFixed(4),
+          ndcg_at_5: r.metrics.ndcgAtK.toFixed(4),
+          ms: r.ms,
+        }));
+        triggerTextDownload(
+          formatExportCsv(rows, cols),
+          "bge-reranker-large-benchmark.csv",
+          "text/csv;charset=utf-8",
+        );
+        setStatus("Exported formula-safe benchmark CSV.", { ok: true });
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!completedRuns.length) return;
+        triggerTextDownload(
+          formatExportJson({
+            mode: "practical-rag-benchmark",
+            upstreamModel: UPSTREAM_MODEL,
+            aggregate: aggregateBenchmarkMetrics(completedRuns, 5),
+            runs: completedRuns,
+          }),
+          "bge-reranker-large-benchmark.json",
+          "application/json;charset=utf-8",
+        );
+        setStatus("Exported benchmark JSON.", { ok: true });
+      });
+
+      exportMdBtn.addEventListener("click", () => {
+        if (!completedRuns.length) return;
+        const agg = aggregateBenchmarkMetrics(completedRuns, 5);
+        const cols = ["id", "lang", "top1_relevant", "mrr_at_5", "ndcg_at_5", "ms"];
+        const rows = completedRuns.map((r) => ({
+          id: r.id,
+          lang: r.lang,
+          top1_relevant: r.ranked[0]?.relevant ? "PASS" : "MISS",
+          mrr_at_5: r.metrics.mrrAtK.toFixed(3),
+          ndcg_at_5: r.metrics.ndcgAtK.toFixed(3),
+          ms: `${r.ms} ms`,
+        }));
+        triggerTextDownload(
+          formatExportMarkdown(
+            "BGE-reranker-large Bilingual RAG Benchmark",
+            [
+              `**Mean MRR@5:** ${agg.mrrAt5.toFixed(3)} · **Mean nDCG@5:** ${agg.ndcgAt5.toFixed(3)}`,
+              `**Top-1 Recall:** ${(agg.top1Recall * 100).toFixed(0)}%`,
+            ],
+            cols,
+            rows,
+          ),
+          "bge-reranker-large-benchmark.md",
+          "text/markdown;charset=utf-8",
+        );
+        setStatus("Exported benchmark Markdown report.", { ok: true });
+      });
+
+      renderSummaryAndTable();
+      syncControls();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/bge-reranker-large",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await client.load(onProgress);
+          return client;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !batchBusy && completedRuns.length === 0) void runBenchmark();
+        },
+        onError: (err) => {
+          modelReady = false;
+          batchBusy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Load failed: ${err?.message || err}`, { err: true });
+        },
+        dispose: (inst, reason) => {
+          batchSeq += 1;
+          modelReady = false;
+          batchBusy = false;
+          cancelRequested = false;
+          hasInputError = false;
+          inst.dispose(reason || "BGE-reranker-large released from memory");
+        },
+        onDispose: () => {
+          batchSeq += 1;
+          modelReady = false;
+          batchBusy = false;
+          cancelRequested = false;
+          hasInputError = false;
+          completedRuns = [];
+          renderSummaryAndTable();
+          syncControls();
+          setStatus("BGE-reranker-large released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        batchSeq += 1;
+        client.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

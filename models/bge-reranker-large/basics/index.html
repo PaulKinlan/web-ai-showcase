@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/bge-reranker-large/basics/" />
+    <meta property="og:url" content="https://webai.show/models/bge-reranker-large/basics/" />
+    <title>Basics: Cross-Attention, Sigmoid Calibration &amp; 512-Token Budget · BGE-reranker-large</title>
+    <meta
+      name="description"
+      content="Explore BAAI/bge-reranker-large fundamentals in-browser: joint SentencePiece pair scoring, logistic sigmoid curve z in [-12, +12], and live 128->512 token truncation budget audit."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../bge-reranker-large.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">BGE-reranker-large</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="BGE-reranker-large use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · text-ranking · 24L XLM-RoBERTa-large · 580.04 MB q8 WASM</p>
+      <h1>Basics — Joint Pair Scoring, Sigmoid Curve &amp; 512-Token Budget</h1>
+      <p class="lede">
+        See what a cross-encoder fundamentally computes: it encodes <code>[&lt;s&gt; query &lt;/s&gt;&lt;/s&gt; passage &lt;/s&gt;]</code>
+        together inside a 512-token SentencePiece window, emits a single unbounded relevance logit, and maps that
+        logit onto a 0–100% sigmoid probability. Test how cross-lingual paraphrases and 128→512 truncation change
+        real logits live.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="probe-h">
+        <h2 id="probe-h">1. Cross-Attention vs Truncation Budget Probe</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="rr-chips" id="scenarioBar" role="group" aria-label="Basics scenarios"></div>
+        <p class="muted" id="scenarioDesc"></p>
+
+        <div class="rr-field">
+          <label for="queryInput">Query</label>
+          <input id="queryInput" type="text" dir="auto" spellcheck="false" autocomplete="off" />
+        </div>
+
+        <div class="rr-field">
+          <label for="passagesInput">Candidate passages (Passage #1 is audited across 128 → 512 token budgets)</label>
+          <textarea id="passagesInput" rows="6" dir="auto" spellcheck="false"></textarea>
+        </div>
+
+        <div class="rr-toolbar">
+          <button id="runPairBtn" type="button" disabled>Score Pairs + Run 128→512 Audit</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Audit CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="rr-metrics" aria-label="Basics scoring metrics">
+          <div class="rr-metric"><span>Winner Logit</span><b id="mWinLogit">–</b></div>
+          <div class="rr-metric"><span>Runner-up Gap</span><b id="mGap">–</b></div>
+          <div class="rr-metric"><span>128→512 Recovery</span><b id="mRecovery">–</b></div>
+          <div class="rr-metric"><span>Passage #1 Tokens</span><b id="mTokens">–</b></div>
+          <div class="rr-metric"><span>Class Head</span><b id="mHead">–</b></div>
+          <div class="rr-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div id="rankedBox" aria-live="polite">
+          <p class="muted">Run the probe above to compare ranked cross-encoder scores.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="viz-h">
+        <h2 id="viz-h">2. Sigmoid Calibration &amp; 128→512 Truncation Drift</h2>
+        <div class="rr-grid-2">
+          <div class="rr-box">
+            <h3>Logistic Sigmoid Curve σ(z) = 1 / (1 + e⁻ᶻ)</h3>
+            <canvas
+              id="sigmoidCanvas"
+              class="rr-canvas"
+              width="600"
+              height="210"
+              role="img"
+              aria-label="Logistic sigmoid curve plotting current candidate logits"
+            ></canvas>
+          </div>
+          <div class="rr-box">
+            <h3>SentencePiece max_length Budget (128 → 512)</h3>
+            <canvas
+              id="budgetCanvas"
+              class="rr-canvas"
+              width="600"
+              height="210"
+              role="img"
+              aria-label="Bar chart of Passage 1 raw logit across 128, 256, 384, and 512 token budgets"
+            ></canvas>
+          </div>
+        </div>
+
+        <div class="rr-table-wrap" style="margin-top:0.85rem">
+          <table class="rr-table">
+            <caption class="rr-sr-only">128 to 512 SentencePiece budget audit results for Passage 1</caption>
+            <thead>
+              <tr>
+                <th scope="col">Budget</th>
+                <th scope="col">Kept / Full Tokens</th>
+                <th scope="col">Dropped</th>
+                <th scope="col">Raw Logit</th>
+                <th scope="col">Sigmoid σ(z)</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Tail Tokens Kept</th>
+              </tr>
+            </thead>
+            <tbody id="budgetTbody">
+              <tr>
+                <td colspan="7" class="muted">Run the audit above to inspect token truncation effects.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">3. Inspect SentencePiece Budget Audit Code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="339-421">
+          <summary>Show the code · <code>worker.js</code> — <code>budgetAudit()</code></summary>
+        </details>
+        <details class="show-code" data-src="../bge-reranker-large.js" data-lines="902-980">
+          <summary>Show the code · <code>bge-reranker-large.js</code> — <code>drawBudgetAuditCanvas()</code></summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a>
+      <a href="../practical/">Next: Practical →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_SCENARIOS,
+        finalizeRankedRows,
+        formatExportCsv,
+        formatExportJson,
+        parsePassages,
+        summarizeRanking,
+        UPSTREAM_MODEL,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../bge-reranker-large-core.mjs";
+      import {
+        BgeRerankerLargeClient,
+        drawBudgetAuditCanvas,
+        drawSigmoidCurveCanvas,
+        el,
+        renderRankedPassages,
+        revokePendingDownloads,
+        triggerTextDownload,
+      } from "../bge-reranker-large.js";
+
+      const $ = (id) => document.getElementById(id);
+      const client = new BgeRerankerLargeClient();
+
+      const scenarioBar = $("scenarioBar");
+      const scenarioDesc = $("scenarioDesc");
+      const queryInput = $("queryInput");
+      const passagesInput = $("passagesInput");
+      const runPairBtn = $("runPairBtn");
+      const cancelBtn = $("cancelBtn");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+      const runStatus = $("runStatus");
+      const rankedBox = $("rankedBox");
+      const budgetTbody = $("budgetTbody");
+      const sigmoidCanvas = $("sigmoidCanvas");
+      const budgetCanvas = $("budgetCanvas");
+
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let activeScenarioId = BASICS_SCENARIOS[0].id;
+      let lastRankSnap = null;
+      let lastBudgetSnap = null;
+
+      function setStatus(text, { err = false, ok = false } = {}) {
+        runStatus.textContent = text;
+        runStatus.hidden = !text;
+        runStatus.classList.toggle("err", Boolean(err));
+        runStatus.classList.toggle("ok", Boolean(ok && !err));
+      }
+
+      function syncControls() {
+        runPairBtn.disabled = !modelReady || busy;
+        cancelBtn.disabled = !busy;
+        for (const btn of scenarioBar.querySelectorAll("button")) btn.disabled = busy;
+        const hasAudit = Boolean(lastBudgetSnap?.rows?.length);
+        exportCsvBtn.disabled = !hasAudit || busy;
+        exportJsonBtn.disabled = !(lastRankSnap || hasAudit) || busy;
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (runStatus.classList.contains("err")) setStatus("");
+        syncControls();
+      }
+
+      function renderScenarios() {
+        scenarioBar.replaceChildren(
+          ...BASICS_SCENARIOS.map((s) =>
+            el("button", {
+              type: "button",
+              className: "rr-chip",
+              "aria-pressed": s.id === activeScenarioId ? "true" : "false",
+              textContent: s.label,
+              onClick: () => {
+                if (busy) return;
+                applyScenario(s);
+                if (modelReady) void runProbe();
+              },
+            })
+          ),
+        );
+      }
+
+      function applyScenario(s) {
+        activeScenarioId = s.id;
+        hasInputError = false;
+        if (runStatus.classList.contains("err")) setStatus("");
+        scenarioDesc.textContent = s.description;
+        queryInput.value = s.query;
+        passagesInput.value = s.passages.join("\n");
+        for (const [idx, btn] of [...scenarioBar.querySelectorAll("button")].entries()) {
+          btn.setAttribute("aria-pressed", BASICS_SCENARIOS[idx]?.id === s.id ? "true" : "false");
+        }
+        syncControls();
+      }
+
+      function renderViews() {
+        if (lastRankSnap) {
+          const { ranked, summary, classNames } = lastRankSnap;
+          $("mWinLogit").textContent = `${summary.topLogit >= 0 ? "+" : ""}${summary.topLogit.toFixed(3)}`;
+          $("mGap").textContent = `+${summary.scoreGap.toFixed(3)}`;
+          $("mHead").textContent = (classNames || ["LABEL_0"]).join("/");
+          renderRankedPassages(rankedBox, ranked);
+          drawSigmoidCurveCanvas(sigmoidCanvas, ranked);
+        } else {
+          $("mWinLogit").textContent = "–";
+          $("mGap").textContent = "–";
+          $("mHead").textContent = "–";
+          renderRankedPassages(rankedBox, []);
+          drawSigmoidCurveCanvas(sigmoidCanvas, []);
+        }
+
+        if (lastBudgetSnap?.rows?.length) {
+          const rows = lastBudgetSnap.rows;
+          const first = rows[0];
+          const last = rows[rows.length - 1];
+          const delta = last.logit - first.logit;
+          $("mRecovery").textContent = `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}`;
+          $("mRecovery").className = delta >= 0 ? "is-good" : "is-bad";
+          $("mTokens").textContent = `${last.keptTokens} / ${lastBudgetSnap.untruncatedTokens}`;
+          const totalNan = (lastRankSnap?.nanCount ?? 0) + (lastBudgetSnap.nanCount ?? 0);
+          $("mNan").textContent = `${totalNan} NaN`;
+          $("mNan").className = totalNan === 0 ? "is-good" : "is-bad";
+
+          budgetTbody.replaceChildren(
+            ...rows.map((r) =>
+              el("tr", {}, [
+                el("td", { className: "num", textContent: `${r.maxLength} tok` }),
+                el("td", { className: "num", textContent: `${r.keptTokens} / ${r.untruncatedTokens}` }),
+                el("td", { className: "num", textContent: String(r.droppedTokens) }),
+                el("td", {
+                  className: `num ${r.logit >= 0 ? "is-good" : "is-bad"}`,
+                  textContent: `${r.logit >= 0 ? "+" : ""}${r.logit.toFixed(3)}`,
+                }),
+                el("td", { className: "num", textContent: `${(r.prob * 100).toFixed(1)}%` }),
+                el("td", { className: "num", textContent: `${r.ms} ms` }),
+                el("td", { dir: "auto", textContent: (r.tailTokens || []).join(" ") }),
+              ])
+            ),
+          );
+          drawBudgetAuditCanvas(budgetCanvas, rows);
+        } else {
+          $("mRecovery").textContent = "–";
+          $("mRecovery").className = "";
+          $("mTokens").textContent = "–";
+          $("mNan").textContent = "–";
+          $("mNan").className = "";
+          budgetTbody.replaceChildren(
+            el("tr", {}, [
+              el("td", {
+                colspan: "7",
+                className: "muted",
+                textContent: "Run the audit above to inspect token truncation effects.",
+              }),
+            ]),
+          );
+          drawBudgetAuditCanvas(budgetCanvas, []);
+        }
+      }
+
+      async function runProbe() {
+        if (!modelReady || busy) return;
+        const query = queryInput.value.trim();
+        const passages = parsePassages(passagesInput.value);
+        if (!query) {
+          hasInputError = true;
+          setStatus("Enter a query before running the probe.", { err: true });
+          return;
+        }
+        if (passages.length < 2) {
+          hasInputError = true;
+          setStatus("Provide at least 2 candidate passages.", { err: true });
+          return;
+        }
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Scoring candidates and auditing 128 → 512 SentencePiece budgets…");
+
+        try {
+          const rankRes = await client.rerank(query, passages, { maxLength: 512, includeTokens: false });
+          if (mySeq !== runSeq || !modelReady) return;
+          const ranked = finalizeRankedRows(rankRes.results);
+          lastRankSnap = {
+            query,
+            ranked,
+            summary: summarizeRanking(ranked, rankRes.nanCount ?? 0),
+            classNames: rankRes.classNames,
+            nanCount: rankRes.nanCount ?? 0,
+            ms: rankRes.ms,
+          };
+
+          const budgetRes = await client.budgetAudit(query, passages[0], {
+            budgets: [128, 256, 384, 512],
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          lastBudgetSnap = budgetRes;
+          renderViews();
+          const totalNan = (rankRes.nanCount ?? 0) + (budgetRes.nanCount ?? 0);
+          setStatus(
+            `Scored ${ranked.length} passages (${rankRes.ms} ms) + 4-step budget audit (${budgetRes.ms} ms, ${totalNan} NaN).`,
+            { ok: totalNan === 0 },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Probe failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      queryInput.addEventListener("input", () => {
+        runSeq += 1;
+        clearInputError();
+      });
+      passagesInput.addEventListener("input", () => {
+        runSeq += 1;
+        clearInputError();
+      });
+      runPairBtn.addEventListener("click", () => void runProbe());
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        setStatus("Cancelled pending budget audit steps.");
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!lastBudgetSnap?.rows?.length) return;
+        const cols = ["maxLength", "keptTokens", "untruncatedTokens", "droppedTokens", "logit", "prob", "ms"];
+        const rows = lastBudgetSnap.rows.map((r) => ({
+          maxLength: r.maxLength,
+          keptTokens: r.keptTokens,
+          untruncatedTokens: r.untruncatedTokens,
+          droppedTokens: r.droppedTokens,
+          logit: r.logit.toFixed(6),
+          prob: r.prob.toFixed(6),
+          ms: r.ms,
+        }));
+        triggerTextDownload(
+          formatExportCsv(rows, cols),
+          "bge-reranker-large-budget-audit.csv",
+          "text/csv;charset=utf-8",
+        );
+        setStatus("Exported formula-safe budget audit CSV.", { ok: true });
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!lastRankSnap && !lastBudgetSnap) return;
+        triggerTextDownload(
+          formatExportJson({
+            mode: "basics-sigmoid-and-budget-audit",
+            upstreamModel: UPSTREAM_MODEL,
+            ranking: lastRankSnap,
+            budgetAudit: lastBudgetSnap,
+          }),
+          "bge-reranker-large-basics.json",
+          "application/json;charset=utf-8",
+        );
+        setStatus("Exported Basics JSON.", { ok: true });
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastRankSnap?.ranked?.length) drawSigmoidCurveCanvas(sigmoidCanvas, lastRankSnap.ranked);
+        if (lastBudgetSnap?.rows?.length) drawBudgetAuditCanvas(budgetCanvas, lastBudgetSnap.rows);
+      });
+
+      applyScenario(BASICS_SCENARIOS[0]);
+      renderScenarios();
+      renderViews();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/bge-reranker-large",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await client.load(onProgress);
+          return client;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy) void runProbe();
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Load failed: ${err?.message || err}`, { err: true });
+        },
+        dispose: (inst, reason) => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          inst.dispose(reason || "BGE-reranker-large released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          lastRankSnap = null;
+          lastBudgetSnap = null;
+          renderViews();
+          syncControls();
+          setStatus("BGE-reranker-large released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        client.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
