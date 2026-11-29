@@ -173,6 +173,7 @@
       let uploadSeq = 0;
       let readingFile = false;
       let hasInputError = false;
+      let cancelRequested = false;
       let activeJobId = 0;
       let parsedData = null;
       let completedSnapshot = null;
@@ -187,7 +188,7 @@
         const hasValid = Boolean(parsedData && parsedData.items.length > 0);
         $("runBtn").disabled = !modelReady || busy || readingFile || !hasValid;
         $("fileInput").disabled = busy || readingFile;
-        $("cancelBtn").disabled = !busy || !activeJobId;
+        $("cancelBtn").disabled = !busy || !activeJobId || cancelRequested;
         const hasSnap = Boolean(completedSnapshot && completedSnapshot.items.length > 0);
         $("exportSrtBtn").hidden = mode !== "srt";
         $("exportSrtBtn").disabled = !hasSnap || mode !== "srt";
@@ -356,6 +357,8 @@
       }
 
       function switchMode(nextMode, { loadSample = true, resetSelection = true } = {}) {
+        uploadSeq++;
+        readingFile = false;
         abortActiveRun();
         mode = nextMode;
         $("modeSrtBtn").setAttribute("aria-pressed", String(mode === "srt"));
@@ -378,8 +381,20 @@
       $("modeCsvBtn").addEventListener("click", () => switchMode("csv", { loadSample: true, resetSelection: true }));
       $("modeTxtBtn").addEventListener("click", () => switchMode("txt", { loadSample: true, resetSelection: true }));
       $("loadSampleBtn").addEventListener("click", () => switchMode(mode, { loadSample: true, resetSelection: true }));
-      $("rawInput").addEventListener("input", () => parseCurrentInput({ preserveCol: true, resetSelection: false }));
-      $("colSelect").addEventListener("change", () => parseCurrentInput({ preserveCol: true, resetSelection: false }));
+      $("rawInput").addEventListener("input", () => {
+        uploadSeq++;
+        readingFile = false;
+        parseCurrentInput({ preserveCol: true, resetSelection: false });
+      });
+      $("colSelect").addEventListener("change", () => {
+        uploadSeq++;
+        readingFile = false;
+        parseCurrentInput({ preserveCol: true, resetSelection: false });
+      });
+      $("beamSelect").addEventListener("change", () => {
+        abortActiveRun();
+        syncControls();
+      });
 
       async function handleFileLoad(file) {
         if (!file || busy) return;
@@ -411,6 +426,7 @@
           completedSnapshot = null;
           $("mParsed").textContent = "0";
           $("mCompleted").textContent = "0";
+          resetTelemetry();
           renderRows([]);
           setStatus(`Failed to read ${file.name}: ${err?.message || err}`, "err");
         } finally {
@@ -455,6 +471,8 @@
         const text = e.clipboardData?.getData("text/plain");
         if (!text || !text.trim()) return;
         e.preventDefault();
+        uploadSeq++;
+        readingFile = false;
         $("rawInput").value = text;
         parseCurrentInput({ preserveCol: false, resetSelection: true });
       });
@@ -463,7 +481,9 @@
         if (!modelReady || busy || !parsedData || parsedData.items.length === 0) return;
         const mySeq = ++runSeq;
         busy = true;
+        cancelRequested = false;
         completedSnapshot = null;
+        resetTelemetry();
 
         const snapMode = parsedData.mode;
         const snapHeaders = [...parsedData.headers];
@@ -505,7 +525,9 @@
               }
               $("batchProgress").value = msg.step;
               $("mCompleted").textContent = `${msg.step} / ${msg.total}`;
-              setStatus(`Translated ${msg.step} of ${msg.total} items…`);
+              if (!cancelRequested) {
+                setStatus(`Translated ${msg.step} of ${msg.total} items…`);
+              }
               await yieldToMain();
             },
           },
@@ -515,6 +537,9 @@
 
         try {
           const res = await promise;
+          if (mySeq !== runSeq) return;
+
+          await yieldToMain();
           if (mySeq !== runSeq) return;
 
           for (const entry of res.results || []) {
@@ -528,13 +553,18 @@
           renderRows(snapItems);
 
           const avgMs = res.completed > 0 ? Math.round(res.totalMs / res.completed) : 0;
-          $("mCompleted").textContent = `${res.completed} / ${res.total}`;
-          $("mTotalMs").textContent = `${Math.round(res.totalMs)} ms`;
-          $("mAvgMs").textContent = `${avgMs} ms`;
-          $("mTokens").textContent = `${res.totalInTokens} → ${res.totalOutTokens}`;
-          $("mNan").textContent = String(res.nanCount);
-          $("mNan").className = res.nanCount === 0 ? "good" : "bad";
-          $("batchProgress").value = res.completed;
+          if (res.completed === 0) {
+            resetTelemetry();
+            $("mCompleted").textContent = "0";
+          } else {
+            $("mCompleted").textContent = `${res.completed} / ${res.total}`;
+            $("mTotalMs").textContent = `${Math.round(res.totalMs)} ms`;
+            $("mAvgMs").textContent = `${avgMs} ms`;
+            $("mTokens").textContent = `${res.totalInTokens} → ${res.totalOutTokens}`;
+            $("mNan").textContent = String(res.nanCount);
+            $("mNan").className = res.nanCount === 0 ? "good" : "bad";
+            $("batchProgress").value = res.completed;
+          }
 
           completedSnapshot =
             res.completed > 0
@@ -570,6 +600,7 @@
         } finally {
           if (mySeq === runSeq) {
             busy = false;
+            cancelRequested = false;
             activeJobId = 0;
             syncControls();
           }
@@ -578,7 +609,9 @@
 
       $("runBtn").addEventListener("click", runBatch);
       $("cancelBtn").addEventListener("click", () => {
-        if (activeJobId) {
+        if (activeJobId && !cancelRequested) {
+          cancelRequested = true;
+          $("cancelBtn").disabled = true;
           engine.cancelBatch(activeJobId);
           setStatus("Cancelling after current item finishes…");
         }
@@ -641,6 +674,8 @@
         onDispose: () => {
           modelReady = false;
           busy = false;
+          cancelRequested = false;
+          hasInputError = false;
           activeJobId = 0;
           syncControls();
           setStatus("Model released from memory — files remain cached locally.");

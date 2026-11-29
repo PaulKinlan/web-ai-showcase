@@ -100,6 +100,16 @@ test("metadata constants, Japanese script analysis, subword fertility, sentence 
   assert.equal(segs[0], "彼女は「本当にすごい！」と言った。");
   assert.equal(segs[1], "次の文ですか？");
 
+  // Nested Japanese dialogue preset stays intact while non-quotative closing quote splits
+  const dialogueSegs = splitJapaneseSentences(OVERVIEW_PRESETS[3].text, { maxChars: 220 });
+  assert.equal(dialogueSegs.length, 1);
+  assert.equal(dialogueSegs[0], OVERVIEW_PRESETS[3].text);
+
+  const nonQuotativeSegs = splitJapaneseSentences("「本当ですか？」次の文です。", {
+    maxChars: 220,
+  });
+  assert.deepEqual(nonQuotativeSegs, ["「本当ですか？」", "次の文です。"]);
+
   // Long sentence clause splitting under maxChars
   const longClause =
     "第一の項目では高速なローカル処理を紹介し、第二の項目ではプライバシー保護の仕組みを説明し、第三の項目ではオフライン動作の利点を解説します。";
@@ -146,14 +156,32 @@ test("SRT/CSV/TXT parsers, OWASP formula-safe escaping, explicit 0-row headers, 
   const srtBi = formatSrt(translatedCues, { bilingual: true });
   assert.match(srtBi, /Translated cue 1\.\n皆さんこんにちは/);
 
+  assert.equal(formatSrt([]), "");
+
+  const edgeSrt = formatSrt(
+    [
+      {
+        index: "1",
+        timingLine: "00:00:01,200 --> 00:00:04,500",
+        sourceText: "A --> B\n\nC ---> D",
+        translation: "",
+      },
+    ],
+    { bilingual: true },
+  );
+  assert.equal(edgeSrt, "1\n00:00:01,200 --> 00:00:04,500\nA → B\nC → D\n");
+
   assert.throws(() => parseSrt(""), /empty/i);
   assert.throws(() => parseSrt("not srt"), /No valid SRT cues/i);
 
-  // CSV parser auto-column detection
+  // CSV parser auto-column detection (prefers actual Japanese text over generic header names)
   const parsedCsv = parseCsv(PRACTICAL_CSV_SAMPLE);
   assert.equal(parsedCsv.headers.length, 4);
   assert.equal(parsedCsv.rows.length, 6);
   assert.equal(parsedCsv.defaultTextCol, "ja_title");
+
+  const parsedPreferredContentCsv = parseCsv("title,body\nItem A,日本語テスト");
+  assert.equal(parsedPreferredContentCsv.defaultTextCol, "body");
 
   // TXT document parser
   const txtItems = parseTxtDocument(PRACTICAL_TXT_SAMPLE);

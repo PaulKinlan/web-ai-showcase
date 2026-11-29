@@ -44,7 +44,7 @@
           <strong>Stage 1</strong> (<code>Xenova/opus-mt-ja-en</code>, 108.71 MB WASM <code>q8</code>,
           <strong>Apache-2.0</strong>) translates incoming Japanese customer support tickets into English off-thread.
           <strong>Stage 2</strong> (<code>Xenova/nli-deberta-v3-xsmall</code>, 87.3 MB WASM <code>q8</code>,
-          <strong>MIT</strong>, reusing <code>../../models/zero-shot-text/worker.js</code>) scores custom routing
+          <strong>MIT</strong>, reusing <code>../../zero-shot-text/worker.js</code>) scores custom routing
           queues via dynamic <code>res.classNames</code> NLI mapping — <strong>196 MB total, 100% offline</strong>.
         </p>
       </header>
@@ -63,7 +63,7 @@
           <div class="ja-stage-box">
             <h3>Stage 2 · DeBERTa-v3 Zero-Shot NLI (87.3 MB WASM q8)</h3>
             <div id="loader-stage2"></div>
-            <p><code>Xenova/nli-deberta-v3-xsmall</code> (reusing <code>../../models/zero-shot-text/worker.js</code>) · MIT</p>
+            <p><code>Xenova/nli-deberta-v3-xsmall</code> (reusing <code>../../zero-shot-text/worker.js</code>) · MIT</p>
           </div>
         </div>
 
@@ -175,13 +175,13 @@
           data-lines="281-449"
           data-label="models/opus-mt-ja-en/opus-ja.js · ZeroShotTriageClient (reusing ../zero-shot-text/worker.js)"
         >
-          <summary>Show the code — ZeroShotTriageClient reusing ../../models/zero-shot-text/worker.js</summary>
+          <summary>Show the code — ZeroShotTriageClient reusing ../../zero-shot-text/worker.js</summary>
         </details>
 
         <details
           class="show-code"
           data-src="../opus-ja-core.mjs"
-          data-lines="665-705"
+          data-lines="697-737"
           data-label="models/opus-mt-ja-en/opus-ja-core.mjs · mapNliClassProbabilities()"
         >
           <summary>Show the code — Dynamic res.classNames entailment / neutral / contradiction mapping</summary>
@@ -346,9 +346,11 @@
             el("span", { className: "ja-preset-sub", textContent: "Support ticket" }),
           );
           btn.addEventListener("click", () => {
-            if (stage1Busy) return;
+            uploadSeq += 1;
+            readingFile = false;
             hasInputError = false;
             stage1Seq += 1;
+            stage1Busy = false;
             stage1Snapshot = null;
             cancelStage2Work();
             activePresetId = p.id;
@@ -417,6 +419,7 @@
         $("handoffBadge").textContent = "Running Stage 1…";
         setStage1Status("Stage 1 · Translating Japanese ticket via Opus-MT JA→EN…", false);
 
+        let resultSnap = null;
         try {
           const res = await opusEngine.translate(
             { text: jaText, numBeams: 1, maxNewTokens: 256, splitSentences: true, includeTokens: false },
@@ -431,12 +434,13 @@
           await yieldToMain();
           if (mySeq !== stage1Seq) return null;
 
-          stage1Snapshot = {
+          resultSnap = {
             jaText,
             enTranslation: res.translation,
             ms: res.ms,
             nanCount: res.nanCount,
           };
+          stage1Snapshot = resultSnap;
           $("handoffOut").textContent = res.translation || "(empty output)";
           $("handoffBadge").textContent = `${res.metrics.enWords} words · ${Math.round(res.ms)} ms`;
           $("mmLatency").textContent = `${Math.round(res.ms)} ms / —`;
@@ -446,11 +450,6 @@
             `Stage 1 complete in ${Math.round(res.ms)} ms (${res.inTokens} → ${res.outTokens} tokens, ${res.nanCount} NaNs).`,
             false,
           );
-          syncControls();
-          if (autoChain && stage2Ready && !stage2Busy) {
-            await runStage2(stage1Snapshot);
-          }
-          return stage1Snapshot;
         } catch (err) {
           if (err?.isDisposed || mySeq !== stage1Seq) return null;
           $("handoffOut").textContent = "Stage 1 translation failed.";
@@ -463,6 +462,17 @@
             syncControls();
           }
         }
+        if (
+          autoChain &&
+          resultSnap &&
+          resultSnap === stage1Snapshot &&
+          isStage1Aligned() &&
+          stage2Ready &&
+          !stage2Busy
+        ) {
+          await runStage2(resultSnap);
+        }
+        return resultSnap;
       }
 
       async function runStage2(snapArg = null) {
@@ -485,7 +495,17 @@
           if (mySeq !== stage2Seq) return null;
 
           const mapped = mapNliClassProbabilities(res.nli, res.classNames);
-          const nliNan = res.scored.some((s) => !Number.isFinite(s.score)) ? 1 : 0;
+          const hasBadRawNli = (Array.isArray(res.nli) ? res.nli : []).some(
+            (r) =>
+              (Array.isArray(r?.probs) ? r.probs : []).some((v) => !Number.isFinite(v)) ||
+              (Array.isArray(r?.logits) ? r.logits : []).some((v) => !Number.isFinite(v)),
+          );
+          const nliNan =
+            !Number.isFinite(res.ms) ||
+              res.scored.some((s) => !Number.isFinite(s.score)) ||
+              hasBadRawNli
+              ? 1
+              : 0;
           const totalNan = snap.nanCount + nliNan;
 
           stage2Snapshot = {
@@ -527,7 +547,7 @@
 
       async function runFullPipeline() {
         const s1 = await runStage1({ autoChain: false });
-        if (s1 && stage2Ready && !stage2Busy) {
+        if (s1 && s1 === stage1Snapshot && isStage1Aligned() && stage2Ready && !stage2Busy) {
           await runStage2(s1);
         }
       }
@@ -539,6 +559,8 @@
       syncControls();
 
       $("mmInput").addEventListener("input", () => {
+        uploadSeq += 1;
+        readingFile = false;
         hasInputError = false;
         stage1Seq += 1;
         stage1Busy = false;
@@ -547,6 +569,7 @@
         for (const b of $("mmPresets").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", "false");
         }
+        setStage1Status("", false);
         updateSourceBadge();
         clearStage2({ keepStage1: false });
         syncControls();
@@ -630,10 +653,16 @@
         const text = e.clipboardData?.getData("text/plain");
         if (!text || !text.trim()) return;
         e.preventDefault();
+        uploadSeq += 1;
+        readingFile = false;
         hasInputError = false;
         stage1Seq += 1;
         stage1Busy = false;
         stage1Snapshot = null;
+        activePresetId = "";
+        for (const b of $("mmPresets").querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
         $("mmInput").value = text.slice(0, 4000);
         updateSourceBadge();
         clearStage2({ keepStage1: false });
@@ -704,6 +733,9 @@
           stage1Seq += 1;
           stage1Ready = false;
           stage1Busy = false;
+          hasInputError = false;
+          stage1Snapshot = null;
+          clearStage2({ keepStage1: false });
           const s2Snap = stage2Loader.getSnapshot?.();
           const s2Released = s2Snap?.state === "released" || s2Snap?.operation === "releasing";
           setStage1Status(
@@ -750,6 +782,7 @@
           stage2Seq += 1;
           stage2Ready = false;
           stage2Busy = false;
+          hasInputError = false;
           clearStage2({ keepStage1: true });
           const s1Snap = stage1Loader.getSnapshot?.();
           const s1Released = s1Snap?.state === "released" || s1Snap?.operation === "releasing";

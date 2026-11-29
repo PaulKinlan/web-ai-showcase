@@ -189,10 +189,19 @@ export function splitJapaneseSentences(rawText, { maxChars = 220 } = {}) {
   for (const para of paragraphs) {
     const rawParts = [];
     let buf = "";
+    let depth = 0;
     const chars = [...para];
     for (let i = 0; i < chars.length; i++) {
       const ch = chars[i];
       buf += ch;
+      if (/[「『（【《(]/.test(ch)) {
+        depth++;
+        continue;
+      }
+      if (/[」』）】》)]/.test(ch)) {
+        depth = Math.max(0, depth - 1);
+        continue;
+      }
       const isJaEnd = ch === "。" || ch === "！" || ch === "？";
       const isAsciiEnd = (ch === "." || ch === "!" || ch === "?") &&
         (i === chars.length - 1 || /\s/.test(chars[i + 1])) &&
@@ -205,9 +214,13 @@ export function splitJapaneseSentences(rawText, { maxChars = 220 } = {}) {
         ) {
           i++;
           buf += chars[i];
+          if (/[」』）】》)]/.test(chars[i])) {
+            depth = Math.max(0, depth - 1);
+          }
           closedQuote = true;
         }
-        // Keep embedded quotes with their quotative clause (e.g. 「すごい！」と言った。)
+        // Only split when quote/bracket depth is 0 and not followed by quotative と/っ
+        if (depth > 0) continue;
         if (
           closedQuote && i + 1 < chars.length && (chars[i + 1] === "と" || chars[i + 1] === "っ")
         ) {
@@ -400,14 +413,25 @@ export function parseSrt(rawText) {
   return cues;
 }
 
+function sanitizeSrtBody(raw) {
+  return String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/-{2,}>/g, "→")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function formatSrt(cues, { bilingual = false } = {}) {
-  return (Array.isArray(cues) ? cues : [])
+  if (!Array.isArray(cues) || cues.length === 0) return "";
+  return cues
     .map((cue, idx) => {
       const index = cue.index ?? String(idx + 1);
       const timing = cue.timingLine || `${cue.start} --> ${cue.end}${cue.trailingSettings || ""}`;
-      const en = String(cue.translation ?? "").trim();
-      const ja = String(cue.sourceText ?? "").trim();
-      const body = bilingual && ja ? `${en}\n${ja}` : en || ja;
+      const en = sanitizeSrtBody(cue.translation ?? "");
+      const ja = sanitizeSrtBody(cue.sourceText ?? "");
+      const body = bilingual && en && ja ? `${en}\n${ja}` : en || ja;
       return `${index}\n${timing}\n${body}`;
     })
     .join("\n\n") + "\n";
@@ -477,7 +501,8 @@ export function parseCsv(rawText) {
     return obj;
   });
 
-  // Auto-detect Japanese text column: check canonical names first, then count Japanese chars per col.
+  // Auto-detect Japanese text column: score actual Japanese character presence first (tie-broken by
+  // preferred column names), falling back to preferredNames alone if no column contains Japanese.
   const preferredNames = [
     "ja_title",
     "ja_text",
@@ -493,18 +518,25 @@ export function parseCsv(rawText) {
     "comment",
     "subtitle",
   ];
-  let defaultTextCol = headers.find((h) => preferredNames.includes(h.toLowerCase())) || "";
-  if (!defaultTextCol) {
-    let bestScore = -1;
-    for (const h of headers) {
-      const score = rows.reduce((acc, r) => acc + (JA_CHAR_RE.test(r[h] || "") ? 1 : 0), 0);
-      if (score > bestScore) {
-        bestScore = score;
-        defaultTextCol = h;
-      }
+  const prefRank = (h) => {
+    const idx = preferredNames.indexOf(h.toLowerCase());
+    return idx >= 0 ? idx : preferredNames.length;
+  };
+  let defaultTextCol = "";
+  let bestScore = 0;
+  for (const h of headers) {
+    const score = rows.reduce((acc, r) => acc + (JA_CHAR_RE.test(r[h] || "") ? 1 : 0), 0);
+    if (
+      score > bestScore ||
+      (score > 0 && score === bestScore && prefRank(h) < prefRank(defaultTextCol))
+    ) {
+      bestScore = score;
+      defaultTextCol = h;
     }
   }
-  if (!defaultTextCol) defaultTextCol = headers[0];
+  if (!defaultTextCol) {
+    defaultTextCol = headers.find((h) => preferredNames.includes(h.toLowerCase())) || headers[0];
+  }
 
   return { headers, rows, defaultTextCol, delimiter: delim };
 }
