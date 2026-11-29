@@ -162,7 +162,11 @@ short version for tools that look for `AGENTS.md`.
   don't substitute Piper), **shadow-removal** (no single-image shadow-removal model ships a
   browser-runnable ONNX — ShadowFormer/SpA-Former/DC-ShadowNet/DHAN + doc deshadowers GCDRNet/DocRes are
   PyTorch/.pth-only, zero ONNX; the only "shadow" ONNX are a security PoC + an anime scorer; don't relabel
-  a generic brighten/low-light model — built low-light/dehaze/denoise/dewarp cover adjacent restoration).
+  a generic brighten/low-light model — built low-light/dehaze/denoise/dewarp cover adjacent restoration),
+  **roberta-large** (`FacebookAI/roberta-large` — `Xenova/roberta-large` and `onnx-community/roberta-large-ONNX`
+  both HTTP 401; full HF sweep found zero `q8`/quantized fill-mask ONNX; only a `1,628.09 MB` `fp32` root
+  `model.onnx` exists whose `tokenizer_config.json` also omits `mask_token` and exceeds browser WASM
+  feasibility; don't relabel built `roberta-base` or `xlm-roberta-base`).
   Never mislabel a substitute as the blocked family.
 - **Transformers.js version policy & staged rollout (web-ai-showcase-djr / web-ai-showcase-9v4).**
   The shared pin in `lib/webai.js` is 3.7.5. Per the policy decision in
