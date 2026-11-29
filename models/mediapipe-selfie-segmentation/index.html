@@ -253,7 +253,7 @@ const { alphas } = await model(inputs); // Float32Array [1, 1, 256, 256] in [0..
         <details class="show-code" data-src="./worker.js" data-lines="92-177">
           <summary>Show the code — worker.js: ensureLoaded() (shared 3.7.5 WASM + epoch guards)</summary>
         </details>
-        <details class="show-code" data-src="./worker.js" data-lines="179-298">
+        <details class="show-code" data-src="./worker.js" data-lines="179-301">
           <summary>Show the code — worker.js: segmentImage() (AutoProcessor + AutoModel alphas extraction)</summary>
         </details>
         <details class="show-code" data-src="./selfie-core.mjs" data-lines="320-412">
@@ -411,6 +411,11 @@ const { alphas } = await model(inputs); // Float32Array [1, 1, 256, 256] in [0..
           previewCanvas.height = Math.round((previewCanvas.width / natW) * natH);
           ctx.drawImage(currentImg, 0, 0, previewCanvas.width, previewCanvas.height);
           $("preview-note").textContent = `${currentLabel} (${natW}×${natH}px) — ready to segment.`;
+          $("m-fg").textContent = "–";
+          $("m-mean").textContent = "–";
+          $("m-edge").textContent = "–";
+          $("m-ms").textContent = "–";
+          $("m-nan").textContent = "0";
           drawHistogramCanvas(histCanvas, new Array(10).fill(0), 0);
           return;
         }
@@ -507,26 +512,27 @@ const { alphas } = await model(inputs); // Float32Array [1, 1, 256, 256] in [0..
         readingFile = true;
         syncControls();
         setStatus(`Decoding "${file.name || "photo"}"…`);
+        let decoded = null;
         try {
-          const { img, objectUrl, name } = await loadUploadedImageFile(file);
-          if (myImgSeq !== imgSeq) {
-            try {
-              URL.revokeObjectURL(objectUrl);
-            } catch { /* ignore */ }
-            return;
-          }
-          strip.markActive("");
-          await adoptImage(img, name, objectUrl);
+          decoded = await loadUploadedImageFile(file);
         } catch (err) {
           if (myImgSeq !== imgSeq) return;
+          readingFile = false;
           hasInputError = true;
+          syncControls();
           setStatus(`Upload error: ${err?.message || err}`, { err: true });
-        } finally {
-          if (myImgSeq === imgSeq) {
-            readingFile = false;
-            syncControls();
-          }
+          return;
         }
+        if (myImgSeq !== imgSeq) {
+          try {
+            URL.revokeObjectURL(decoded.objectUrl);
+          } catch { /* ignore */ }
+          return;
+        }
+        readingFile = false;
+        syncControls();
+        strip.markActive("");
+        await adoptImage(decoded.img, decoded.name, decoded.objectUrl);
       }
 
       const strip = renderPresetStrip($("sample-strip"), OVERVIEW_PRESETS, (p) => void selectPreset(p), {
@@ -653,11 +659,14 @@ const { alphas } = await model(inputs); // Float32Array [1, 1, 256, 256] in [0..
         cam.stop();
         camSnapBtn.disabled = true;
         camPanel.hidden = true;
+        const myImgSeq = ++imgSeq;
         try {
           const img = await loadImageElement(snapUrl);
+          if (myImgSeq !== imgSeq) return;
           strip.markActive("");
           await adoptImage(img, "Webcam snapshot");
         } catch (err) {
+          if (myImgSeq !== imgSeq) return;
           setStatus(`Could not capture snapshot: ${err?.message || err}`, { err: true });
         }
       });
@@ -695,13 +704,18 @@ const { alphas } = await model(inputs); // Float32Array [1, 1, 256, 256] in [0..
         dispose: async () => {
           runSeq += 1;
           busy = false;
+          readingFile = false;
+          hasInputError = false;
           engine.dispose("User released MediaPipe Selfie Segmentation");
         },
         onDispose: () => {
           runSeq += 1;
           modelReady = false;
           busy = false;
+          readingFile = false;
           hasInputError = false;
+          lastResult = null;
+          renderLiveComposite();
           syncControls();
           setStatus("Model released from memory (0.22 MB weights stay cached on your device).");
         },

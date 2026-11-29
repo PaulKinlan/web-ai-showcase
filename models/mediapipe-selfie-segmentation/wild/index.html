@@ -500,6 +500,34 @@
         }
       }
 
+      function clearWildResults({ clearDomain = false } = {}) {
+        suiteResults = new Map();
+        markActiveChip("baseline");
+        $("m-base-fg").textContent = "–";
+        $("m-mean-iou").textContent = "–";
+        $("m-worst").textContent = "–";
+        $("m-flip-iou").textContent = "–";
+        $("m-total-ms").textContent = "–";
+        $("m-nan").textContent = "0";
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "muted";
+        td.textContent = "Run the 6-perturbation sweep above to populate IoU scores.";
+        tr.append(td);
+        $("suite-tbody").replaceChildren(tr);
+        if (clearDomain) {
+          const p = document.createElement("p");
+          p.className = "muted";
+          p.textContent = "Click Probe Portrait vs Cat vs Room above to run all three side by side.";
+          $("domain-grid").replaceChildren(p);
+        }
+        if (currentImg) {
+          const prep = renderPerturbedInput(currentImg, PERTURBATION_SPECS[0], { maxEdge: 512 });
+          drawPertPreview(PERTURBATION_SPECS[0], prep.canvas, null);
+        }
+      }
+
       async function adoptImage(img, label, objectUrl = null) {
         hasInputError = false;
         runSeq += 1;
@@ -508,10 +536,7 @@
         currentObjectUrl = objectUrl;
         currentImg = img;
         currentLabel = label;
-        suiteResults = new Map();
-        markActiveChip("baseline");
-        const prep = renderPerturbedInput(img, PERTURBATION_SPECS[0], { maxEdge: 512 });
-        drawPertPreview(PERTURBATION_SPECS[0], prep.canvas, null);
+        clearWildResults();
         syncControls();
         if (modelReady) await runStressSweep();
         else setStatus(`Loaded "${label}". Initialise the model above to run the 6-perturbation sweep.`);
@@ -540,26 +565,27 @@
         readingFile = true;
         syncControls();
         setStatus(`Decoding "${file.name || "photo"}"…`);
+        let decoded = null;
         try {
-          const { img, objectUrl, name } = await loadUploadedImageFile(file);
-          if (myImgSeq !== imgSeq) {
-            try {
-              URL.revokeObjectURL(objectUrl);
-            } catch { /* ignore */ }
-            return;
-          }
-          strip.markActive("");
-          await adoptImage(img, name, objectUrl);
+          decoded = await loadUploadedImageFile(file);
         } catch (err) {
           if (myImgSeq !== imgSeq) return;
+          readingFile = false;
           hasInputError = true;
+          syncControls();
           setStatus(`Upload error: ${err?.message || err}`, { err: true });
-        } finally {
-          if (myImgSeq === imgSeq) {
-            readingFile = false;
-            syncControls();
-          }
+          return;
         }
+        if (myImgSeq !== imgSeq) {
+          try {
+            URL.revokeObjectURL(decoded.objectUrl);
+          } catch { /* ignore */ }
+          return;
+        }
+        readingFile = false;
+        syncControls();
+        strip.markActive("");
+        await adoptImage(decoded.img, decoded.name, decoded.objectUrl);
       }
 
       const strip = renderPresetStrip($("sample-strip"), WILD_PRESETS, (p) => void selectPreset(p), {
@@ -622,13 +648,17 @@
         dispose: async () => {
           runSeq += 1;
           busy = false;
+          readingFile = false;
+          hasInputError = false;
           engine.dispose("User released model");
         },
         onDispose: () => {
           runSeq += 1;
           modelReady = false;
           busy = false;
+          readingFile = false;
           hasInputError = false;
+          clearWildResults({ clearDomain: true });
           syncControls();
           setStatus("Model released from memory (cached weights stay on device).");
         },

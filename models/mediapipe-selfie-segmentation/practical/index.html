@@ -222,6 +222,7 @@
       let modelReady = false;
       let busy = false;
       let readingFile = false;
+      let imgSeq = 0;
       let runSeq = 0;
       let nextItemId = 1;
       let queue = [];
@@ -354,24 +355,29 @@
           dlBtn.disabled = !item.result;
           dlBtn.addEventListener("click", async () => {
             if (!item.result) return;
-            const outCanvas = document.createElement("canvas");
-            compositeSegmentation(
-              outCanvas,
-              item.img,
-              item.result.alphas,
-              item.result.maskWidth,
-              item.result.maskHeight,
-              {
-                mode: modeSelect.value || "cutout",
-                threshold: Number(threshRange.value) || DEFAULT_THRESHOLD,
-                feather: Number(featherRange.value) ?? DEFAULT_FEATHER,
-                blurPx: 14,
-                maxEdge: 1280,
-              },
-            );
-            const blob = await canvasToPngBlob(outCanvas);
-            const base = item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "avatar";
-            triggerBlobDownload(blob, `${base}-${modeSelect.value || "cutout"}.png`);
+            try {
+              const outCanvas = document.createElement("canvas");
+              compositeSegmentation(
+                outCanvas,
+                item.img,
+                item.result.alphas,
+                item.result.maskWidth,
+                item.result.maskHeight,
+                {
+                  mode: modeSelect.value || "cutout",
+                  threshold: Number(threshRange.value) || DEFAULT_THRESHOLD,
+                  feather: Number(featherRange.value) ?? DEFAULT_FEATHER,
+                  blurPx: 14,
+                  maxEdge: 1280,
+                },
+              );
+              const blob = await canvasToPngBlob(outCanvas);
+              const base = item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "avatar";
+              triggerBlobDownload(blob, `${base}-${modeSelect.value || "cutout"}.png`);
+              setStatus(`Exported PNG cutout for "${item.name}".`, { ok: true });
+            } catch (err) {
+              setStatus(`PNG export failed: ${err?.message || err}`, { err: true });
+            }
           });
           tdDl.append(dlBtn);
 
@@ -417,20 +423,12 @@
             try {
               const prep = sourceToRgba(item.img, { maxEdge: 768 });
               const res = await engine.segment({ ...prep, dtype: "q8", threshold: thr });
-              if (mySeq !== runSeq || !modelReady) {
-                item.state = item.result ? "done" : "cancelled";
-                renderQueue();
-                return;
-              }
+              if (mySeq !== runSeq || !modelReady) return;
               item.result = res;
               item.state = "done";
               completed += 1;
             } catch (err) {
-              if (mySeq !== runSeq || !modelReady || err?.isDisposed) {
-                item.state = item.result ? "done" : "cancelled";
-                renderQueue();
-                return;
-              }
+              if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
               item.state = "error";
             }
             renderQueue();
@@ -449,18 +447,17 @@
 
       async function loadStarterBatch() {
         if (busy || readingFile) return;
-        const mySeq = ++runSeq;
+        const myImgSeq = ++imgSeq;
         readingFile = true;
         hasInputError = false;
         syncControls();
         setStatus("Loading starter portrait batch (6 ledgered photos)…");
         try {
-          for (const item of queue) revokeItemUrls(item);
           const loaded = [];
           for (const p of PRACTICAL_STARTER_PRESETS) {
             const url = resolveMediaUrl(p.repoPath);
             const img = await loadImageElement(url);
-            if (mySeq !== runSeq) return;
+            if (myImgSeq !== imgSeq) return;
             loaded.push({
               id: nextItemId++,
               name: p.label,
@@ -472,7 +469,9 @@
               result: null,
             });
           }
+          for (const item of queue) revokeItemUrls(item);
           queue = loaded;
+          readingFile = false;
           renderQueue();
           setStatus(
             modelReady
@@ -480,10 +479,13 @@
               : "Loaded 6 starter portraits. Initialise the model above to run batch cutting.",
           );
         } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
           hasInputError = true;
+          syncControls();
           setStatus(`Could not load starter batch: ${err?.message || err}`, { err: true });
         } finally {
-          if (mySeq === runSeq) {
+          if (myImgSeq === imgSeq && readingFile) {
             readingFile = false;
             syncControls();
           }
@@ -492,7 +494,7 @@
 
       async function handleFiles(files) {
         if (!files?.length || busy || readingFile) return;
-        const mySeq = ++runSeq;
+        const myImgSeq = ++imgSeq;
         readingFile = true;
         hasInputError = false;
         syncControls();
@@ -505,15 +507,17 @@
         }
         setStatus(`Decoding ${slice.length} uploaded photo(s)…`);
         try {
+          const decodedItems = [];
           for (const file of slice) {
             const { img, objectUrl, name } = await loadUploadedImageFile(file);
-            if (mySeq !== runSeq) {
+            if (myImgSeq !== imgSeq) {
               try {
                 URL.revokeObjectURL(objectUrl);
               } catch { /* ignore */ }
+              for (const d of decodedItems) revokeItemUrls(d);
               return;
             }
-            queue.push({
+            decodedItems.push({
               id: nextItemId++,
               name,
               alt: name,
@@ -524,13 +528,18 @@
               result: null,
             });
           }
+          queue.push(...decodedItems);
+          readingFile = false;
           renderQueue();
           setStatus(`Added ${slice.length} photo(s) to queue (${queue.length} total).`);
         } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
           hasInputError = true;
+          syncControls();
           setStatus(`Upload error: ${err?.message || err}`, { err: true });
         } finally {
-          if (mySeq === runSeq) {
+          if (myImgSeq === imgSeq && readingFile) {
             readingFile = false;
             syncControls();
           }
@@ -539,7 +548,10 @@
 
       wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
         onReject: (msg) => {
+          imgSeq += 1;
+          readingFile = false;
           hasInputError = true;
+          syncControls();
           setStatus(msg, { err: true });
         },
       });
@@ -661,15 +673,24 @@
           setStatus(`Model load failed: ${err?.message || err}`, { err: true });
         },
         dispose: async () => {
+          imgSeq += 1;
           runSeq += 1;
           busy = false;
+          readingFile = false;
+          hasInputError = false;
           engine.dispose("User released model");
         },
         onDispose: () => {
+          imgSeq += 1;
           runSeq += 1;
           modelReady = false;
           busy = false;
+          readingFile = false;
           hasInputError = false;
+          for (const item of queue) {
+            if (item.state === "running") item.state = item.result ? "done" : "queued";
+          }
+          renderQueue();
           syncControls();
           setStatus("Model released from memory (cached weights stay on device).");
         },

@@ -634,9 +634,25 @@ export function readToken(name, fallback = "currentColor") {
   return v || fallback;
 }
 
-function parseRgbString(str, fallback = [63, 53, 232]) {
-  const m = String(str || "").match(/(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/);
+function resolveTokenRgb(name, fallback = [63, 53, 232]) {
+  const raw = readToken(name, "");
+  if (!raw) return fallback;
+  const m = raw.match(/(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/);
   if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (typeof document !== "undefined") {
+    try {
+      const c = document.createElement("canvas");
+      c.width = 1;
+      c.height = 1;
+      const cx = c.getContext("2d");
+      if (cx) {
+        cx.fillStyle = raw;
+        cx.fillRect(0, 0, 1, 1);
+        const px = cx.getImageData(0, 0, 1, 1).data;
+        return [px[0], px[1], px[2]];
+      }
+    } catch { /* ignore */ }
+  }
   return fallback;
 }
 
@@ -701,7 +717,7 @@ export function compositeSegmentation(
   }
 
   if (mode === "overlay") {
-    const accentRgb = parseRgbString(readToken("--accent", "rgb(63, 53, 232)"), [63, 53, 232]);
+    const accentRgb = resolveTokenRgb("--accent", [63, 53, 232]);
     const out = ctx.createImageData(w, h);
     const dst = out.data;
     for (let i = 0; i < total; i++) {
@@ -907,7 +923,7 @@ export function drawAlphaDiffCanvas(canvas, alphasA, alphasB = null, width = 256
   const img = ctx.createImageData(width, height);
   const dst = img.data;
   const total = width * height;
-  const badRgb = parseRgbString(readToken("--bad", "rgb(180, 35, 24)"), [180, 35, 24]);
+  const badRgb = resolveTokenRgb("--bad", [180, 35, 24]);
 
   if (!alphasB) {
     for (let i = 0; i < total; i++) {

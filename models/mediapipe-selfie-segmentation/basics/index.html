@@ -164,7 +164,7 @@
         <details class="show-code" data-src="../selfie-core.mjs" data-lines="555-615">
           <summary>Show the code — selfie-core.mjs: computeMaskIoU() (IoU, Dice, MAE, and flipped pixel %)</summary>
         </details>
-        <details class="show-code" data-src="../selfie.js" data-lines="827-896">
+        <details class="show-code" data-src="../selfie.js" data-lines="843-912">
           <summary>Show the code — selfie.js: drawThresholdCurveCanvas() (token-styled threshold curve)</summary>
         </details>
       </section>
@@ -256,11 +256,39 @@
         strip.setDisabled(activeBusy);
       }
 
+      function clearDiffViews() {
+        for (const id of ["fp32-canvas", "err-canvas"]) {
+          const c = $(id);
+          const cx = c?.getContext?.("2d");
+          if (cx) cx.clearRect(0, 0, c.width, c.height);
+        }
+        $("fp32-note").textContent = "fp32 matte (0.46 MB)";
+        $("err-note").textContent = "5× amplified |q8 − fp32| difference map";
+        $("m-iou").textContent = "–";
+        $("m-dice").textContent = "–";
+        $("m-mae").textContent = "–";
+        $("m-maxae").textContent = "–";
+        $("m-flip").textContent = "–";
+        $("m-lat").textContent = "–";
+      }
+
       function renderViews() {
         const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
         if (!q8Res) {
           drawThresholdCurveCanvas($("curve-canvas"), [], thr);
           drawHistogramCanvas($("hist-canvas"), new Array(10).fill(0), 0);
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 5;
+          td.className = "muted";
+          td.textContent = "Run inference above to populate the threshold sweep.";
+          tr.append(td);
+          $("sweep-tbody").replaceChildren(tr);
+          const q8c = $("q8-canvas");
+          q8c?.getContext?.("2d")?.clearRect(0, 0, q8c.width, q8c.height);
+          $("q8-note").textContent = "q8 matte (0.22 MB)";
+          $("m-nan").textContent = "0";
+          clearDiffViews();
           return;
         }
         const sweep = computeThresholdSweep(q8Res.alphas);
@@ -320,6 +348,7 @@
           $("m-lat").textContent = `${q8Res.inferMs} / ${fp32Res.inferMs} ms`;
           $("m-nan").textContent = String((q8Res.nanCount || 0) + (fp32Res.nanCount || 0));
         } else {
+          clearDiffViews();
           $("m-nan").textContent = String(q8Res.nanCount || 0);
         }
       }
@@ -429,26 +458,27 @@
         readingFile = true;
         syncControls();
         setStatus(`Decoding "${file.name || "photo"}"…`);
+        let decoded = null;
         try {
-          const { img, objectUrl, name } = await loadUploadedImageFile(file);
-          if (myImgSeq !== imgSeq) {
-            try {
-              URL.revokeObjectURL(objectUrl);
-            } catch { /* ignore */ }
-            return;
-          }
-          strip.markActive("");
-          await adoptImage(img, name, objectUrl);
+          decoded = await loadUploadedImageFile(file);
         } catch (err) {
           if (myImgSeq !== imgSeq) return;
+          readingFile = false;
           hasInputError = true;
+          syncControls();
           setStatus(`Upload error: ${err?.message || err}`, { err: true });
-        } finally {
-          if (myImgSeq === imgSeq) {
-            readingFile = false;
-            syncControls();
-          }
+          return;
         }
+        if (myImgSeq !== imgSeq) {
+          try {
+            URL.revokeObjectURL(decoded.objectUrl);
+          } catch { /* ignore */ }
+          return;
+        }
+        readingFile = false;
+        syncControls();
+        strip.markActive("");
+        await adoptImage(decoded.img, decoded.name, decoded.objectUrl);
       }
 
       const strip = renderPresetStrip($("sample-strip"), OVERVIEW_PRESETS, (p) => void selectPreset(p), {
@@ -506,13 +536,19 @@
         dispose: async () => {
           runSeq += 1;
           busy = false;
+          readingFile = false;
+          hasInputError = false;
           engine.dispose("User released model");
         },
         onDispose: () => {
           runSeq += 1;
           modelReady = false;
           busy = false;
+          readingFile = false;
           hasInputError = false;
+          q8Res = null;
+          fp32Res = null;
+          renderViews();
           syncControls();
           setStatus("Model released from memory (cached weights remain on device).");
         },

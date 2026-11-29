@@ -217,19 +217,22 @@ async function segmentImage(
   const tPrep0 = performance.now();
   const rgb = flattenRgbaToWhiteRgb(rgba, check.width, check.height);
   const rawImg = new mod.RawImage(rgb, check.width, check.height, 3);
-  const inputs = await segProcessor(rawImg);
-  if (myDisposeEpoch !== disposeEpoch || myLoadEpoch !== loadEpoch) {
-    throw makeCancelError("Selfie Segmentation inference cancelled by dispose or reload");
-  }
-  const prepMs = Math.round((performance.now() - tPrep0) * 10) / 10;
 
+  let inputs = null;
   let output = null;
+  let prepMs = 0;
   let inferMs = 0;
   let alphasCopy = null;
   let maskW = INPUT_SIZE;
   let maskH = INPUT_SIZE;
 
   try {
+    inputs = await segProcessor(rawImg);
+    if (myDisposeEpoch !== disposeEpoch || myLoadEpoch !== loadEpoch) {
+      throw makeCancelError("Selfie Segmentation inference cancelled by dispose or reload");
+    }
+    prepMs = Math.round((performance.now() - tPrep0) * 10) / 10;
+
     const tInf0 = performance.now();
     output = await segModel(inputs);
     inferMs = Math.round((performance.now() - tInf0) * 10) / 10;
