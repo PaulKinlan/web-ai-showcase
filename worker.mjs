@@ -1,3 +1,9 @@
+import {
+  handleInboundEmail,
+  handleNewsletterHttpRequest,
+  handleScheduledDigest,
+} from "./lib/newsletter-service.mjs";
+
 export const SITE_PREFIX = "/web-ai-showcase";
 export const CANONICAL_ORIGIN = "https://webai.show";
 const CANONICAL_HOST = new URL(CANONICAL_ORIGIN).hostname;
@@ -547,6 +553,10 @@ export const SUBDOMAIN_APPS = Object.freeze({
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
+  "admin",
+  "api",
+  "internal-admin",
+  "migrations",
   "scripts",
   "test",
   "test-browser",
@@ -583,6 +593,7 @@ export const PUBLIC_ROOT_FILES = new Set([
   "llms.txt",
   "models-built.json",
   "models.json",
+  "newsletter-feed.json",
   "sitemap.xml",
   "sw.js",
 ]);
@@ -597,6 +608,7 @@ export const PUBLIC_DIRECTORIES = new Set([
   "lib",
   "media",
   "models",
+  "newsletter",
   "public",
   "reports",
   "search",
@@ -1366,15 +1378,10 @@ async function handleSubdomainRequest(request, url, app, fetchAsset, RewriterCto
 
 export function createHandler(
   fetchAsset,
-  { HTMLRewriter: RewriterCtor = globalThis.HTMLRewriter } = {},
+  { HTMLRewriter: RewriterCtor = globalThis.HTMLRewriter, env = {}, verifyAdmin } = {},
 ) {
   return async (request) => {
     const url = new URL(request.url);
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return isolated(
-        new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }),
-      );
-    }
 
     if (isUnknownSubdomainHost(url.hostname)) {
       return isolated(new Response("Not found", { status: 404 }));
@@ -1382,12 +1389,22 @@ export function createHandler(
 
     const legacyPath = stripLegacyPrefix(url.pathname);
     if (legacyPath !== null) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return isolated(
+          new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }),
+        );
+      }
       const target = canonicalRedirectTarget(legacyPath, url.search);
       if (!target) return isolated(new Response("Not found", { status: 404 }));
       return isolated(Response.redirect(target.href, 308));
     }
 
     if (isLegacyDeployHost(url.hostname)) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return isolated(
+          new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }),
+        );
+      }
       const target = canonicalRedirectTarget(url.pathname, url.search);
       if (!target) return isolated(new Response("Not found", { status: 404 }));
       return isolated(Response.redirect(target.href, 308));
@@ -1395,7 +1412,30 @@ export function createHandler(
 
     const subdomainApp = resolveSubdomainApp(url.hostname);
     if (subdomainApp) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return withSubdomainHeaders(
+          new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }),
+          subdomainApp,
+        );
+      }
       return handleSubdomainRequest(request, url, subdomainApp, fetchAsset, RewriterCtor);
+    }
+
+    const newsletterResponse = await handleNewsletterHttpRequest(
+      request,
+      url,
+      env,
+      fetchAsset,
+      verifyAdmin ? { verifyAdmin } : undefined,
+    );
+    if (newsletterResponse) {
+      return newsletterResponse;
+    }
+
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return isolated(
+        new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } }),
+      );
     }
 
     if (!publicPath(url.pathname) || typeof fetchAsset !== "function") {
@@ -1452,6 +1492,12 @@ export function createHandler(
 export default {
   async fetch(request, env) {
     const fetchAsset = env?.ASSETS ? (req) => env.ASSETS.fetch(req) : null;
-    return createHandler(fetchAsset)(request);
+    return createHandler(fetchAsset, { env })(request);
+  },
+  async scheduled(controller, env, ctx) {
+    return handleScheduledDigest(controller, env, ctx);
+  },
+  async email(message, env, ctx) {
+    return handleInboundEmail(message, env, ctx);
   },
 };

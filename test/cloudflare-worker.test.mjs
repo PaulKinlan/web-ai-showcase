@@ -33,8 +33,10 @@ import worker, {
 import {
   buildCloudflareSite,
   buildModelsBuiltPayload,
+  buildNewsletterFeedPayload,
   canonicalPathnameForFile,
   EXCLUDED_STAGE_DIRECTORIES,
+  extractShowcasesFromHtml,
   SLIM_BUILT_FIELDS,
 } from "../scripts/build-cloudflare.mjs";
 
@@ -301,7 +303,7 @@ test("canonicalPathnameForFile maps index.html and named files cleanly", () => {
 });
 
 test("PUBLIC_ROOT_FILES and formatHeadersFile support discovery artifacts and tiered caching without weakening isolation", () => {
-  for (const file of ["models-built.json", "sitemap.xml", "llms.txt"]) {
+  for (const file of ["models-built.json", "newsletter-feed.json", "sitemap.xml", "llms.txt"]) {
     assert.equal(PUBLIC_ROOT_FILES.has(file), true, `${file} must be in PUBLIC_ROOT_FILES`);
     assert.equal(publicPath(`/${file}`), true, `/${file} must be public`);
   }
@@ -533,7 +535,19 @@ test("wrangler.jsonc wires worker.mjs, ./dist assets, build command, and minimal
     "/manifest.webmanifest",
     "/web-ai-showcase",
     "/web-ai-showcase/*",
+    "/admin",
+    "/admin/*",
+    "/internal-admin",
+    "/internal-admin/*",
+    "/api/*",
+    "/newsletter/confirm",
+    "/newsletter/confirm/*",
+    "/newsletter/unsubscribe",
+    "/newsletter/unsubscribe/*",
   ]);
+  assert.deepEqual(cfg.triggers?.crons, ["0 9 * * 1"]);
+  assert.equal(cfg.vars?.NEWSLETTER_FROM_EMAIL, "paul@webai.show");
+  assert.equal(cfg.vars?.IDEAS_EMAIL, "ideas@webai.show");
   assert.equal(cfg.build?.command, "node scripts/build-cloudflare.mjs");
   // Shared static asset directories remain off run_worker_first ($0 Worker CPU).
   for (const staticPrefix of ["/lib/*", "/public/*", "/models/*", "/media/*"]) {
@@ -1428,4 +1442,58 @@ test("unknown subdomains and blocked subdomain paths fail closed with isolated 4
     "camera=(self), microphone=(), geolocation=()",
   );
   assertIsolated(refused);
+});
+
+test("buildCloudflareSite emits newsletter-feed.json from real showcases + models and isolates admin/ into internal-admin/", () => {
+  const realShowcasesHtml = readFileSync(join(ROOT, "showcases/index.html"), "utf8");
+  const realModels = JSON.parse(readFileSync(join(ROOT, "models.json"), "utf8"));
+  const showcases = extractShowcasesFromHtml(realShowcasesHtml, SUBDOMAIN_APPS);
+  assert.ok(showcases.length >= 36, `expected >= 36 showcases extracted, got ${showcases.length}`);
+  const aiLens = showcases.find((s) => s.slug === "ai-lens");
+  assert.ok(aiLens);
+  assert.equal(aiLens.href, "https://webai.show/showcases/ai-lens/");
+  assert.equal(aiLens.thumb, "https://webai.show/showcases/thumbs/ai-lens.webp");
+  assert.equal(aiLens.subdomain, "lens.webai.show");
+
+  const feed = buildNewsletterFeedPayload({
+    showcasesHtml: realShowcasesHtml,
+    catalogue: realModels,
+    subdomainApps: SUBDOMAIN_APPS,
+    generatedAt: "2026-11-29T12:00:00.000Z",
+  });
+  assert.equal(feed.stats.showcaseCount, showcases.length);
+  assert.ok(feed.stats.builtCount >= 400);
+  assert.equal(feed.stats.subdomainCount, Object.keys(SUBDOMAIN_APPS).length);
+
+  const fixture = mkdtempSync(join(tmpdir(), "cf-newsletter-build-"));
+  const outDir = join(fixture, "dist");
+  try {
+    writeFileSync(join(fixture, "index.html"), "<!doctype html><html><head><title>Home</title></head><body></body></html>");
+    writeFileSync(join(fixture, "models.json"), JSON.stringify({ models: realModels.models.slice(0, 5) }));
+    mkdirSync(join(fixture, "showcases"), { recursive: true });
+    writeFileSync(join(fixture, "showcases/index.html"), realShowcasesHtml);
+    mkdirSync(join(fixture, "newsletter"), { recursive: true });
+    writeFileSync(join(fixture, "newsletter/index.html"), "<!doctype html><html><head><title>Newsletter</title></head><body></body></html>");
+    mkdirSync(join(fixture, "admin"), { recursive: true });
+    writeFileSync(join(fixture, "admin/index.html"), "<!doctype html><html><head><title>Admin</title></head><body></body></html>");
+    writeFileSync(join(fixture, "admin/admin.js"), "console.log('admin');");
+
+    buildCloudflareSite({ rootDir: fixture, outDir });
+
+    assert.equal(existsSync(join(outDir, "newsletter-feed.json")), true);
+    assert.equal(existsSync(join(outDir, "newsletter/index.html")), true);
+    assert.equal(existsSync(join(outDir, "internal-admin/index.html")), true);
+    assert.equal(existsSync(join(outDir, "internal-admin/admin.js")), true);
+    assert.equal(existsSync(join(outDir, "admin/index.html")), false, "admin/ must NOT be staged at public /admin/");
+
+    const sitemap = readFileSync(join(outDir, "sitemap.xml"), "utf8");
+    assert.match(sitemap, /<loc>https:\/\/webai\.show\/newsletter\/<\/loc>/);
+    assert.doesNotMatch(sitemap, /admin/i);
+
+    const llms = readFileSync(join(outDir, "llms.txt"), "utf8");
+    assert.match(llms, /https:\/\/webai\.show\/newsletter\//);
+    assert.doesNotMatch(llms, /\/admin\//);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });

@@ -67,7 +67,12 @@ export const SLIM_BUILT_FIELDS = Object.freeze([
   "cachedHint",
 ]);
 
-const GENERATED_ROOT_FILES = new Set(["models-built.json", "sitemap.xml", "llms.txt"]);
+const GENERATED_ROOT_FILES = new Set([
+  "models-built.json",
+  "newsletter-feed.json",
+  "sitemap.xml",
+  "llms.txt",
+]);
 
 const REWRITABLE_EXTENSIONS = new Set([
   ".html",
@@ -89,6 +94,125 @@ export function canonicalPathnameForFile(relPosixPath) {
     return `/${normalized.slice(0, -"index.html".length)}`;
   }
   return `/${normalized}`;
+}
+
+function decodeHtmlEntities(value) {
+  return String(value ?? "")
+    .replaceAll("&amp;", "&")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&apos;", "'")
+    .replaceAll("&nbsp;", " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function extractShowcasesFromHtml(html, subdomainApps = SUBDOMAIN_APPS) {
+  if (!html || typeof html !== "string") return [];
+  const subdomainByMount = new Map(
+    Object.entries(subdomainApps || {}).map(([host, app]) => [app.mount, host]),
+  );
+  const showcases = [];
+  const cardRe = /<a\b([^>]*\bclass=["'][^"']*\bidea\b[^"']*["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = cardRe.exec(html)) !== null) {
+    const attrs = match[1];
+    const body = match[2];
+    const hrefRaw = /\bhref=["']([^"']+)["']/i.exec(attrs)?.[1] || "";
+    const catRaw = /\bdata-cat=["']([^"']+)["']/i.exec(attrs)?.[1] || "workflows";
+    const slug = hrefRaw.replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
+    if (!slug) continue;
+
+    const thumbRel = /<img\b[^>]*\bsrc=["']([^"']+)["']/i.exec(body)?.[1] || "";
+    const thumbClean = thumbRel.replace(/^\.\//, "").replace(/^\/+/, "");
+    const kicker = decodeHtmlEntities(
+      /<p\b[^>]*\bclass=["'][^"']*\bidea-kicker\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i.exec(body)?.[1] ||
+        "",
+    );
+    const title = decodeHtmlEntities(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i.exec(body)?.[1] || slug);
+    const description = decodeHtmlEntities(
+      /<p\b[^>]*\bclass=["'][^"']*\bidea-desc\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i.exec(body)?.[1] ||
+        "",
+    );
+    const tags = [...body.matchAll(/<span\b[^>]*\bclass=["'][^"']*\btag\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi)]
+      .map((m) => decodeHtmlEntities(m[1]))
+      .filter(Boolean);
+
+    const mount = `/showcases/${slug}`;
+    showcases.push({
+      slug,
+      href: `${CANONICAL_ORIGIN}${mount}/`,
+      path: `${mount}/`,
+      title,
+      kicker,
+      description,
+      thumb: thumbClean
+        ? `${CANONICAL_ORIGIN}/showcases/${thumbClean}`
+        : `${CANONICAL_ORIGIN}/showcases/thumbs/${encodeURIComponent(slug)}.webp`,
+      category: decodeHtmlEntities(catRaw),
+      subdomain: subdomainByMount.get(mount) || null,
+      tags,
+    });
+  }
+  return showcases;
+}
+
+export function buildNewsletterFeedPayload({
+  showcasesHtml = "",
+  catalogue = { models: [] },
+  subdomainApps = SUBDOMAIN_APPS,
+  generatedAt = new Date().toISOString(),
+} = {}) {
+  const showcases = extractShowcasesFromHtml(showcasesHtml, subdomainApps);
+  const allModels = Array.isArray(catalogue?.models)
+    ? catalogue.models
+    : Array.isArray(catalogue)
+    ? catalogue
+    : [];
+  const builtModels = [];
+  let pendingCount = 0;
+  let blockedCount = 0;
+
+  for (const m of allModels) {
+    if (m?.status === "built") {
+      builtModels.push({
+        slug: m.slug,
+        name: m.name || m.slug,
+        hfId: m.hfId || "",
+        task: m.task || "",
+        modality: m.modality || "other",
+        backend: m.backend || "wasm",
+        dtype: m.dtype || null,
+        sizeMB: typeof m.sizeMB === "number" ? m.sizeMB : null,
+        blurb: m.blurb || "",
+        unlocks: m.unlocks || "",
+        lastChecked: m.support?.lastChecked || m.lastChecked || null,
+        href: `${CANONICAL_ORIGIN}/models/${encodeURIComponent(m.slug)}/`,
+      });
+    } else if (m?.status === "pending") {
+      pendingCount++;
+    } else if (m?.status === "blocked") {
+      blockedCount++;
+    }
+  }
+
+  return {
+    version: 1,
+    stats: {
+      builtCount: builtModels.length,
+      eligibleCount: builtModels.length + pendingCount,
+      pendingCount,
+      blockedCount,
+      totalCatalogued: allModels.length,
+      showcaseCount: showcases.length,
+      subdomainCount: Object.keys(subdomainApps || {}).length,
+      generatedAt,
+    },
+    showcases,
+    models: builtModels,
+  };
 }
 
 export function buildModelsBuiltPayload(catalogue) {
@@ -182,6 +306,7 @@ export function formatLlmsTxt(payload) {
     `- [Side-by-Side Model Arena](${CANONICAL_ORIGIN}/compare/): Live dual-worker in-browser model comparison on identical inputs.`,
     `- [Chrome Built-in AI (0 MB)](${CANONICAL_ORIGIN}/builtin-ai/): Browser-native Prompt, Summarizer, Translator, LanguageDetector, Writer, and Rewriter APIs with cross-browser fallbacks.`,
     `- [Explore by Intent](${CANONICAL_ORIGIN}/explore/): Semantic and lexical search across the full catalogue.`,
+    `- [Weekly Newsletter & Ideas](${CANONICAL_ORIGIN}/newsletter/): Automated weekly visual digest subscription and demo idea submission.`,
     `- [Storage & Cache Manager](${CANONICAL_ORIGIN}/storage/): Inspect and manage locally cached models and browser storage quota.`,
     `- [Architecture](${CANONICAL_ORIGIN}/architecture/): How client-side inference, Web Workers, Cache Storage, and cross-origin isolation work.`,
     `- [Conformance Report](${CANONICAL_ORIGIN}/reports/conformance/): Headless-browser verification results across model demos.`,
@@ -246,20 +371,30 @@ function writeGeneratedAsset({ destPath, relPosixPath, content, maxAssetBytes, s
   return buf.byteLength;
 }
 
-function stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats, htmlUrls }) {
+function stageFile({
+  srcPath,
+  destPath,
+  relPosixPath,
+  maxAssetBytes,
+  stats,
+  htmlUrls,
+  canonicalizeHtml = true,
+  includeInSitemap = true,
+}) {
   mkdirSync(dirname(destPath), { recursive: true });
   const ext = extname(relPosixPath).toLowerCase();
 
   if (REWRITABLE_EXTENSIONS.has(ext)) {
     const raw = readFileSync(srcPath, "utf8");
     let content = rewriteApplicationUrls(raw);
-    if (HTML_EXTENSIONS.has(ext)) {
+    if (HTML_EXTENSIONS.has(ext) && canonicalizeHtml) {
       const canonical = canonicalTarget(canonicalPathnameForFile(relPosixPath));
       if (canonical) {
         content = htmlWithCanonical(content, canonical);
         stats.htmlCanonicalized++;
         // Exclude internal selftest/poc pages and raw responsive report index from public sitemap.xml
         if (
+          includeInSitemap &&
           !relPosixPath.includes("/__") &&
           !relPosixPath.startsWith("reports/responsive/")
         ) {
@@ -291,7 +426,16 @@ function stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats, html
   stats.bytes += size;
 }
 
-function walkDirectory({ srcDir, destDir, relPrefix, maxAssetBytes, stats, htmlUrls }) {
+function walkDirectory({
+  srcDir,
+  destDir,
+  relPrefix,
+  maxAssetBytes,
+  stats,
+  htmlUrls,
+  canonicalizeHtml = true,
+  includeInSitemap = true,
+}) {
   const entries = readdirSync(srcDir, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
@@ -321,9 +465,20 @@ function walkDirectory({ srcDir, destDir, relPrefix, maxAssetBytes, stats, htmlU
         maxAssetBytes,
         stats,
         htmlUrls,
+        canonicalizeHtml,
+        includeInSitemap,
       });
     } else if (lstat.isFile()) {
-      stageFile({ srcPath, destPath, relPosixPath, maxAssetBytes, stats, htmlUrls });
+      stageFile({
+        srcPath,
+        destPath,
+        relPosixPath,
+        maxAssetBytes,
+        stats,
+        htmlUrls,
+        canonicalizeHtml,
+        includeInSitemap,
+      });
     }
   }
 }
@@ -389,11 +544,28 @@ export function buildCloudflareSite({
     });
   }
 
+  // Stage private admin/ UI into dist/internal-admin/ so worker.mjs can serve it ONLY after
+  // verifyAdminRequest() passes — never exposed via PUBLIC_DIRECTORIES, sitemap.xml, or llms.txt.
+  const adminSrcDir = join(resolvedRoot, "admin");
+  if (existsSync(adminSrcDir) && lstatSync(adminSrcDir).isDirectory()) {
+    walkDirectory({
+      srcDir: adminSrcDir,
+      destDir: join(resolvedOut, "internal-admin"),
+      relPrefix: "internal-admin",
+      maxAssetBytes,
+      stats,
+      htmlUrls,
+      canonicalizeHtml: false,
+      includeInSitemap: false,
+    });
+  }
+
   // Generate slim homepage/storage payload from models.json when present.
   let builtPayload = null;
+  let catalogue = { models: [] };
   const modelsJsonPath = join(resolvedRoot, "models.json");
   if (existsSync(modelsJsonPath) && lstatSync(modelsJsonPath).isFile()) {
-    const catalogue = JSON.parse(readFileSync(modelsJsonPath, "utf8"));
+    catalogue = JSON.parse(readFileSync(modelsJsonPath, "utf8"));
     builtPayload = buildModelsBuiltPayload(catalogue);
     const json = rewriteApplicationUrls(JSON.stringify(builtPayload));
     stats.modelsBuiltBytes = writeGeneratedAsset({
@@ -404,6 +576,24 @@ export function buildCloudflareSite({
       stats,
     });
   }
+
+  // Generate build-time newsletter feed snapshot (showcases + built models + stats).
+  const showcasesIndexPath = join(resolvedRoot, "showcases", "index.html");
+  const showcasesHtml = existsSync(showcasesIndexPath) && lstatSync(showcasesIndexPath).isFile()
+    ? readFileSync(showcasesIndexPath, "utf8")
+    : "";
+  const newsletterFeed = buildNewsletterFeedPayload({
+    showcasesHtml,
+    catalogue,
+    subdomainApps: SUBDOMAIN_APPS,
+  });
+  stats.newsletterFeedBytes = writeGeneratedAsset({
+    destPath: join(resolvedOut, "newsletter-feed.json"),
+    relPosixPath: "newsletter-feed.json",
+    content: rewriteApplicationUrls(JSON.stringify(newsletterFeed)),
+    maxAssetBytes,
+    stats,
+  });
 
   // Generate discovery artifacts: sitemap.xml and llms.txt.
   const sitemapXml = formatSitemapXml(htmlUrls);
