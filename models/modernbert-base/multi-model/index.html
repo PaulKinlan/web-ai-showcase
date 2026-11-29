@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/modernbert-base/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/modernbert-base/multi-model/" />
+    <title>Multi-model: ModernBERT Cloze Proposals → DeBERTa-v3 NLI Semantic Verifier · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="True 2-stage local pipeline (~242 MB WASM q8): Stage 1 onnx-community/ModernBERT-base-ONNX (154.68 MB, Apache-2.0) generates top-K [MASK] completions; Stage 2 Xenova/nli-deberta-v3-xsmall (87.3 MB, MIT) re-ranks candidates by NLI entailment against your target semantic goal."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../modernbert-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔗</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ModernBERT-Base</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Multi-model</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="ModernBERT-Base use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="./" aria-current="page">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Multi-model · ModernBERT-Base (154.68 MB q8 · Apache-2.0) → DeBERTa-v3 NLI (87.3 MB q8 · MIT)
+      </p>
+      <h1>Cloze Candidate Generator → NLI Semantic Re-Ranker (~242 MB Total)</h1>
+      <p class="lede">
+        Masked language models predict what is <em>probable</em> in context, not necessarily what
+        matches your <em>intent</em>. <strong>Stage 1</strong>
+        (<code>onnx-community/ModernBERT-base-ONNX</code>) proposes top-K cloze words;
+        <strong>Stage 2</strong> (<code>Xenova/nli-deberta-v3-xsmall</code> via
+        <code>../zero-shot-text/worker.js</code>) scores each completed sentence for entailment
+        against your target claim and re-ranks them locally.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="pack-h">
+        <h2 id="pack-h">1. Two independent on-device models (~242 MB total)</h2>
+        <div data-model-pack></div>
+        <div class="mb-stage-cards">
+          <div class="mb-stage-card">
+            <h3>Stage 1 · ModernBERT-Base Fill-Mask (154.68 MB)</h3>
+            <p class="muted">
+              Uses <code>../worker.js</code> — WASM <code>q8</code> 22-layer RoPE masked LM proposing
+              top-K candidates for <code>[MASK]</code>.
+            </p>
+            <div id="loaderStage1"></div>
+          </div>
+          <div class="mb-stage-card">
+            <h3>Stage 2 · DeBERTa-v3 Zero-Shot NLI (87.3 MB)</h3>
+            <p class="muted">
+              Reuses <code>../../zero-shot-text/worker.js</code> — WASM <code>q8</code> cross-encoder
+              scoring entailment vs contradiction per completion.
+            </p>
+            <div id="loaderStage2"></div>
+          </div>
+        </div>
+        <p class="status" id="stage1Err" role="status" aria-live="polite" hidden></p>
+        <p class="status" id="stage2Err" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="pipe-h">
+        <h2 id="pipe-h">2. Masked prompt → Stage 1 proposals → Stage 2 NLI verification</h2>
+        <p class="status" id="runStatus" role="status" aria-live="polite">
+          Initialise both stages above to run the 2-stage cloze + NLI semantic re-ranker.
+        </p>
+
+        <div class="mb-chips" id="presetBar" role="group" aria-label="Verification presets"></div>
+
+        <label class="mb-drop-zone" id="dropZone" for="fileInput">
+          <strong>Drop a .txt, .md, .csv, or .json prompt, click to browse, or press Ctrl/Cmd+V</strong>
+          <span class="muted">Include <code>[MASK]</code> (or <code>___</code>) — verified completely offline.</span>
+          <input
+            id="fileInput"
+            type="file"
+            accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown,text/csv,application/json"
+            aria-label="Upload a masked text prompt for 2-stage cloze generation and NLI verification"
+          />
+        </label>
+
+        <div class="mb-field">
+          <label for="maskedInput">Stage 1 masked prompt (include <code>[MASK]</code>)</label>
+          <textarea id="maskedInput" rows="3" spellcheck="false" disabled></textarea>
+        </div>
+
+        <div class="mb-grid-2">
+          <div class="mb-field">
+            <label for="targetLabelInput">Stage 2 target semantic label (entailment goal)</label>
+            <input id="targetLabelInput" type="text" autocomplete="off" disabled />
+          </div>
+          <div class="mb-field">
+            <label for="contrastLabelsInput">Contrast NLI labels (comma-separated)</label>
+            <input id="contrastLabelsInput" type="text" autocomplete="off" disabled />
+          </div>
+        </div>
+
+        <div class="mb-toolbar">
+          <label for="candCountRange" style="display:inline-flex;align-items:center;gap:0.45rem;font-family:var(--font-mono);font-size:0.8rem;color:var(--muted)">
+            candidates K: <output id="candCountOut" for="candCountRange">6</output>
+            <input id="candCountRange" type="range" min="3" max="10" step="1" value="6" disabled />
+          </label>
+          <button id="runChainBtn" type="button" disabled>Run 2-Stage Chain (Stage 1 → Stage 2)</button>
+          <button id="runS1Btn" type="button" class="secondary" disabled>Stage 1 Only (Proposals)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="mb-metrics" aria-label="2-stage pipeline telemetry">
+          <div class="mb-metric"><span>Stage 1 top fill</span><b id="mS1Top">–</b></div>
+          <div class="mb-metric"><span>Stage 2 top pick</span><b id="mS2Top">–</b></div>
+          <div class="mb-metric"><span>Rank shift (Δ)</span><b id="mShift">–</b></div>
+          <div class="mb-metric"><span>Stage 1 / Stage 2 ms</span><b id="mMs">–</b></div>
+          <div class="mb-metric"><span>NaN count (S1 / S2)</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="mb-table-wrap">
+          <table class="mb-table">
+            <caption class="mb-sr-only">
+              Stage 1 ModernBERT cloze candidates re-ranked by Stage 2 DeBERTa-v3 NLI target entailment score
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Stage 2 Rank</th>
+                <th scope="col">Candidate (S1 → S2 Δ)</th>
+                <th scope="col">Stage 1 Fill Prob</th>
+                <th scope="col">Target NLI Score</th>
+                <th scope="col">Entailment / Contra</th>
+                <th scope="col">Completed Sentence</th>
+              </tr>
+            </thead>
+            <tbody id="chainTbody">
+              <tr>
+                <td colspan="6" class="muted">Run the 2-stage pipeline above to rank completions by meaning.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">Inspect Stage 2 client &amp; semantic re-ranker</h2>
+        <details class="show-code" data-src="../modernbert-base.js" data-lines="273-340">
+          <summary>
+            Show the code · <code>modernbert-base.js</code> — <code>ZeroShotNliClient</code>
+            (reusing <code>../../zero-shot-text/worker.js</code>)
+          </summary>
+        </details>
+        <details class="show-code" data-src="../modernbert-core.mjs" data-lines="569-604">
+          <summary>
+            Show the code · <code>modernbert-core.mjs</code> — <code>rankCandidatesWithNli()</code>
+          </summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul class="mb-refs">
+          <li>
+            <a
+              href="https://huggingface.co/onnx-community/ModernBERT-base-ONNX"
+              target="_blank"
+              rel="noopener"
+            >Stage 1 · onnx-community/ModernBERT-base-ONNX (154.68 MB q8 · Apache-2.0)</a>
+          </li>
+          <li>
+            <a
+              href="https://huggingface.co/Xenova/nli-deberta-v3-xsmall"
+              target="_blank"
+              rel="noopener"
+            >Stage 2 · Xenova/nli-deberta-v3-xsmall (87.3 MB q8 · MIT)</a>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../wild/">← Wild</a> ·
+      <a href="../">Back to ModernBERT-Base overview →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        COMBINED_PACK_SIZE_MB,
+        formatExportCsv,
+        formatExportJson,
+        MASK_TOKEN,
+        MULTIMODEL_PRESETS,
+        normalizeClozeInput,
+        parseUploadedDocuments,
+        rankCandidatesWithNli,
+        resolveNliClassIndices,
+        STAGE2_DTYPE,
+        STAGE2_SIZE_MB,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../modernbert-core.mjs";
+      import {
+        el,
+        ModernBertFillMaskEngine,
+        revokePendingDownloads,
+        triggerTextDownload,
+        wireFileAndDrop,
+        wireWindowPaste,
+        ZeroShotNliClient,
+      } from "../modernbert-base.js";
+
+      const $ = (id) => document.getElementById(id);
+      const fillEngine = new ModernBertFillMaskEngine();
+      const nliClient = new ZeroShotNliClient();
+
+      let s1Ready = false;
+      let s2Ready = false;
+      let s1ReleasedAt = -Infinity;
+      let s2ReleasedAt = -Infinity;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let lastChainRows = [];
+      let chainSeq = 0;
+
+      function setStatus(text, isErr = false) {
+        $("runStatus").textContent = text;
+        $("runStatus").classList.toggle("err", Boolean(isErr));
+      }
+
+      function setStageErr(targetEl, text) {
+        if (!text) {
+          targetEl.hidden = true;
+          targetEl.textContent = "";
+          targetEl.classList.remove("err");
+        } else {
+          targetEl.hidden = false;
+          targetEl.textContent = text;
+          targetEl.classList.add("err");
+        }
+      }
+
+      function syncControls() {
+        const inputsOff = (!s1Ready && !s2Ready) || busy || readingFile;
+        $("maskedInput").disabled = inputsOff;
+        $("targetLabelInput").disabled = inputsOff;
+        $("contrastLabelsInput").disabled = inputsOff;
+        $("candCountRange").disabled = inputsOff;
+        $("runS1Btn").disabled = !s1Ready || busy || readingFile || hasInputError;
+        $("runChainBtn").disabled = !s1Ready || !s2Ready || busy || readingFile || hasInputError;
+        const canExport = !busy && lastChainRows.length > 0;
+        $("exportCsvBtn").disabled = !canExport;
+        $("exportJsonBtn").disabled = !canExport;
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.disabled = busy || readingFile;
+        }
+      }
+
+      function applyPreset(preset) {
+        hasInputError = false;
+        $("maskedInput").value = preset.maskedText;
+        $("targetLabelInput").value = preset.targetLabel;
+        $("contrastLabelsInput").value = preset.contrastLabels;
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", b.textContent === preset.label ? "true" : "false");
+        }
+      }
+
+      $("presetBar").replaceChildren(
+        ...MULTIMODEL_PRESETS.map((p, idx) =>
+          el("button", {
+            type: "button",
+            className: "mb-chip",
+            "aria-pressed": idx === 0 ? "true" : "false",
+            textContent: p.label,
+            onClick: () => {
+              applyPreset(p);
+              if (s1Ready && s2Ready && !busy) void runChain();
+              else if (s1Ready && !busy) void runStage1Only();
+            },
+          })
+        ),
+      );
+      applyPreset(MULTIMODEL_PRESETS[0]);
+
+      function renderChainRows(rows, s1Ms, s2Ms, s1Nan, stage2Ran) {
+        lastChainRows = rows;
+        if (!rows.length) {
+          $("chainTbody").replaceChildren(
+            el("tr", {}, el("td", { colspan: "6", className: "muted", textContent: "No candidates returned." })),
+          );
+          return;
+        }
+
+        const topS1 = [...rows].sort((a, b) => a.stage1Rank - b.stage1Rank)[0];
+        const topS2 = rows[0];
+        $("mS1Top").textContent = `${topS1.token} (${(topS1.prob * 100).toFixed(1)}%)`;
+        $("mS2Top").textContent = stage2Ran
+          ? `${topS2.token} (${(topS2.targetScore * 100).toFixed(1)}%)`
+          : "Stage 2 pending";
+        $("mShift").textContent = stage2Ran
+          ? `${topS2.rankDelta >= 0 ? "+" : ""}${topS2.rankDelta} (was #${topS2.stage1Rank})`
+          : "–";
+        $("mMs").textContent = stage2Ran ? `${s1Ms} / ${s2Ms} ms` : `${s1Ms} / – ms`;
+        const s2Nan = rows.reduce((acc, r) => acc + (r.nanCount || 0), 0);
+        $("mNan").textContent = `${s1Nan} / ${stage2Ran ? s2Nan : 0}`;
+        $("mNan").className = s1Nan + s2Nan > 0 ? "is-bad" : "is-good";
+
+        $("chainTbody").replaceChildren(
+          ...rows.map((r) => {
+            const deltaText = stage2Ran
+              ? `S1 #${r.stage1Rank} → S2 #${r.stage2Rank} (${r.rankDelta > 0 ? `+${r.rankDelta}` : r.rankDelta})`
+              : `S1 #${r.stage1Rank}`;
+            return el("tr", {}, [
+              el("td", { className: "num", textContent: `#${stage2Ran ? r.stage2Rank : r.stage1Rank}` }),
+              el("td", {}, [
+                el("div", { style: "font-family:var(--font-mono);font-weight:700", textContent: r.token }),
+                el("div", { className: "muted", style: "font-size:0.74rem", textContent: deltaText }),
+              ]),
+              el("td", { className: "num", textContent: `${(r.prob * 100).toFixed(1)}% (${r.logit.toFixed(2)})` }),
+              el("td", {
+                className: `num ${stage2Ran && r.targetScore >= 0.5 ? "is-good" : ""}`,
+                textContent: stage2Ran ? `${(r.targetScore * 100).toFixed(1)}%` : "–",
+              }),
+              el("td", {
+                className: "num",
+                textContent: stage2Ran
+                  ? `${(r.entailmentProb * 100).toFixed(0)}% / ${(r.contradictionProb * 100).toFixed(0)}%`
+                  : "–",
+              }),
+              el("td", { textContent: r.sentence }),
+            ]);
+          }),
+        );
+      }
+
+      async function runStage1Only() {
+        if (!s1Ready || busy || readingFile) return;
+        const norm = normalizeClozeInput($("maskedInput").value);
+        if (!norm.text.includes(MASK_TOKEN)) {
+          hasInputError = false;
+          setStatus("Stage 1 prompt must include [MASK] (or ___).", true);
+          syncControls();
+          return;
+        }
+        hasInputError = false;
+        busy = true;
+        const mySeq = ++chainSeq;
+        syncControls();
+        setStatus("Running Stage 1 (ModernBERT-Base fill-mask proposals)…");
+        try {
+          const topk = Number($("candCountRange").value) || 6;
+          const s1 = await fillEngine.fill(norm.text, { topk });
+          if (mySeq !== chainSeq || !s1Ready) return;
+          const preds = (s1.masks[0]?.predictions || []).map((p, idx) => ({
+            ...p,
+            stage1Rank: idx + 1,
+            stage2Rank: idx + 1,
+            rankDelta: 0,
+            sentence: norm.text.replace(MASK_TOKEN, p.token),
+            targetScore: 0,
+            entailmentProb: 0,
+            contradictionProb: 0,
+            nanCount: 0,
+          }));
+          renderChainRows(preds, s1.ms, 0, s1.nanCount || 0, false);
+          setStatus(`Stage 1 proposed ${preds.length} candidates in ${s1.ms} ms. Initialise/run Stage 2 to semantically verify.`);
+        } catch (err) {
+          if (err?.isDisposed) return;
+          setStatus(`Stage 1 failed: ${err.message}`, true);
+        } finally {
+          busy = false;
+          syncControls();
+        }
+      }
+
+      async function runChain() {
+        if (!s1Ready || !s2Ready || busy || readingFile) return;
+        const norm = normalizeClozeInput($("maskedInput").value);
+        if (!norm.text.includes(MASK_TOKEN)) {
+          setStatus("Stage 1 prompt must include [MASK] (or ___).", true);
+          return;
+        }
+        const targetLabel = $("targetLabelInput").value.trim();
+        const contrast = $("contrastLabelsInput").value
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!targetLabel) {
+          setStatus("Enter a Stage 2 target semantic label.", true);
+          return;
+        }
+        const labels = [targetLabel, ...contrast.filter((c) => c.toLowerCase() !== targetLabel.toLowerCase())];
+
+        hasInputError = false;
+        busy = true;
+        const mySeq = ++chainSeq;
+        syncControls();
+        setStatus("Running Stage 1 (ModernBERT-Base) → Stage 2 (DeBERTa-v3 NLI)…");
+
+        let s1 = null;
+        try {
+          const topk = Number($("candCountRange").value) || 6;
+          s1 = await fillEngine.fill(norm.text, { topk });
+        } catch (err) {
+          if (!err?.isDisposed) setStatus(`Stage 1 failed: ${err.message}`, true);
+          busy = false;
+          syncControls();
+          return;
+        }
+
+        if (mySeq !== chainSeq || !s1Ready || !s2Ready) {
+          busy = false;
+          syncControls();
+          return;
+        }
+
+        const cands = (s1.masks[0]?.predictions || []).map((p) => ({
+          ...p,
+          sentence: norm.text.replace(MASK_TOKEN, p.token),
+        }));
+
+        try {
+          const nliScores = [];
+          let totalS2Ms = 0;
+          for (const cand of cands) {
+            if (mySeq !== chainSeq || !s2Ready) return;
+            const res = await nliClient.classify(cand.sentence, labels, false);
+            totalS2Ms += Number(res.ms || 0);
+            const idxMap = resolveNliClassIndices(res.classNames);
+            const targetScored = res.scored.find((x) => x.label === targetLabel);
+            const targetRow = res.nli.find((x) => x.label === targetLabel);
+            const probs = targetRow?.probs || [];
+            nliScores.push({
+              targetScore: targetScored?.score ?? 0,
+              entailmentProb: probs[idxMap.entailmentIdx] ?? 0,
+              neutralProb: probs[idxMap.neutralIdx] ?? 0,
+              contradictionProb: probs[idxMap.contradictionIdx] ?? 0,
+              ms: res.ms,
+            });
+          }
+          if (mySeq !== chainSeq || !s2Ready) return;
+          const ranked = rankCandidatesWithNli(cands, nliScores, targetLabel);
+          renderChainRows(ranked, s1.ms, totalS2Ms, s1.nanCount || 0, true);
+          setStatus(
+            `2-stage chain complete (${s1.ms} ms S1 + ${totalS2Ms} ms S2): top semantic match "${ranked[0]?.token ?? "–"}" (${((ranked[0]?.targetScore ?? 0) * 100).toFixed(1)}%).`,
+          );
+        } catch (err) {
+          if (!err?.isDisposed) setStatus(`Stage 2 NLI verification failed: ${err.message}`, true);
+        } finally {
+          busy = false;
+          syncControls();
+        }
+      }
+
+      $("runS1Btn").addEventListener("click", () => {
+        void runStage1Only();
+      });
+      $("runChainBtn").addEventListener("click", () => {
+        void runChain();
+      });
+      $("candCountRange").addEventListener("input", () => {
+        $("candCountOut").textContent = $("candCountRange").value;
+      });
+      $("maskedInput").addEventListener("input", () => {
+        if (!hasInputError) return;
+        hasInputError = false;
+        setStatus("Prompt updated — run Stage 1 or the 2-stage chain.");
+        syncControls();
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!lastChainRows.length) return;
+        const csv = formatExportCsv(
+          lastChainRows.map((r) => ({
+            stage1Rank: r.stage1Rank,
+            stage2Rank: r.stage2Rank,
+            rankDelta: r.rankDelta,
+            token: r.token,
+            stage1ProbPct: (r.prob * 100).toFixed(2),
+            stage1Logit: r.logit.toFixed(4),
+            targetNliPct: (r.targetScore * 100).toFixed(2),
+            entailmentPct: (r.entailmentProb * 100).toFixed(2),
+            contradictionPct: (r.contradictionProb * 100).toFixed(2),
+            sentence: r.sentence,
+          })),
+          [
+            "stage1Rank",
+            "stage2Rank",
+            "rankDelta",
+            "token",
+            "stage1ProbPct",
+            "stage1Logit",
+            "targetNliPct",
+            "entailmentPct",
+            "contradictionPct",
+            "sentence",
+          ],
+        );
+        triggerTextDownload("modernbert-nli-chain.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastChainRows.length) return;
+        const json = formatExportJson({
+          route: "multi-model",
+          stage2Model: "Xenova/nli-deberta-v3-xsmall",
+          maskedPrompt: $("maskedInput").value,
+          targetLabel: $("targetLabelInput").value,
+          rows: lastChainRows,
+        });
+        triggerTextDownload("modernbert-nli-chain.json", json, "application/json;charset=utf-8");
+      });
+
+      async function handleUploadText(raw, name) {
+        readingFile = true;
+        syncControls();
+        try {
+          const docs = parseUploadedDocuments(raw, name, { splitBlocks: false });
+          const norm = normalizeClozeInput(docs[0].text);
+          $("maskedInput").value = norm.text.includes(MASK_TOKEN) ? norm.text : `${norm.text} ${MASK_TOKEN}`;
+          hasInputError = false;
+          setStatus(`Loaded "${docs[0].title}" into Stage 1 input.`);
+        } catch (err) {
+          hasInputError = true;
+          setStatus(err.message, true);
+        } finally {
+          readingFile = false;
+          syncControls();
+        }
+        if (s1Ready && s2Ready && !hasInputError) await runChain();
+        else if (s1Ready && !hasInputError) await runStage1Only();
+      }
+
+      wireFileAndDrop({
+        dropZone: $("dropZone"),
+        fileInput: $("fileInput"),
+        onFiles: async (files) => {
+          const file = files[0];
+          const raw = await file.text();
+          await handleUploadText(raw, file.name);
+        },
+        onError: (err) => {
+          hasInputError = true;
+          syncControls();
+          setStatus(err.message, true);
+        },
+      });
+
+      wireWindowPaste((text) => {
+        void handleUploadText(text, "clipboard.txt");
+      });
+
+      let loader1;
+      let loader2;
+      let pack;
+
+      loader1 = createModelLoader({
+        mount: $("loaderStage1"),
+        group: false,
+        model: {
+          modelId: "onnx-community/ModernBERT-base-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          setStageErr($("stage1Err"), "");
+          await fillEngine.load(onProgress);
+          return fillEngine;
+        },
+        onReady: () => {
+          s1Ready = true;
+          readingFile = false;
+          hasInputError = false;
+          setStageErr($("stage1Err"), "");
+          syncControls();
+          if (s1Ready && s2Ready) void runChain();
+          else setStatus("Stage 1 ready. Initialise Stage 2 to run the full NLI re-ranking chain (or run Stage 1 Only).");
+        },
+        onError: (err) => {
+          setStageErr($("stage1Err"), `Stage 1 failed: ${err?.message ?? err}`);
+        },
+        dispose: async () => {
+          fillEngine.dispose("Stage 1 ModernBERT-Base released from memory");
+        },
+        onDispose: () => {
+          s1Ready = false;
+          s1ReleasedAt = performance.now();
+          hasInputError = false;
+          readingFile = false;
+          chainSeq += 1;
+          busy = false;
+          const packSnap = pack?.getSnapshot?.();
+          const s2Snap = loader2?.getSnapshot?.();
+          const anyQueued = Boolean(packSnap?.chips?.some((c) => c.state === "queued"));
+          if (
+            !anyQueued &&
+            s2Snap?.operation !== "releasing" &&
+            s2Snap?.operation !== "clearing" &&
+            s2Snap?.isReady &&
+            !s2Snap?.isReleased &&
+            Math.abs(s1ReleasedAt - s2ReleasedAt) >= 4000
+          ) {
+            setStatus("Stage 1 released from memory; Stage 2 DeBERTa-v3 NLI remains loaded.");
+          } else {
+            setStatus("Models released from memory (cached weights remain in browser storage).");
+          }
+          syncControls();
+        },
+      });
+
+      loader2 = createModelLoader({
+        mount: $("loaderStage2"),
+        group: false,
+        model: {
+          modelId: "Xenova/nli-deberta-v3-xsmall",
+          runtime: "transformers.js",
+          dtype: STAGE2_DTYPE,
+          sizeMB: STAGE2_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          setStageErr($("stage2Err"), "");
+          await nliClient.load(onProgress);
+          return nliClient;
+        },
+        onReady: () => {
+          s2Ready = true;
+          hasInputError = false;
+          readingFile = false;
+          setStageErr($("stage2Err"), "");
+          syncControls();
+          if (s1Ready && s2Ready) void runChain();
+          else setStatus("Stage 2 ready. Initialise Stage 1 to run the full 2-stage chain.");
+        },
+        onError: (err) => {
+          setStageErr($("stage2Err"), `Stage 2 failed: ${err?.message ?? err}`);
+        },
+        dispose: async () => {
+          nliClient.dispose("Stage 2 DeBERTa-v3 NLI released from memory");
+        },
+        onDispose: () => {
+          s2Ready = false;
+          s2ReleasedAt = performance.now();
+          hasInputError = false;
+          readingFile = false;
+          chainSeq += 1;
+          busy = false;
+          const packSnap = pack?.getSnapshot?.();
+          const s1Snap = loader1?.getSnapshot?.();
+          const anyQueued = Boolean(packSnap?.chips?.some((c) => c.state === "queued"));
+          if (
+            !anyQueued &&
+            s1Snap?.operation !== "releasing" &&
+            s1Snap?.operation !== "clearing" &&
+            s1Snap?.isReady &&
+            !s1Snap?.isReleased &&
+            Math.abs(s1ReleasedAt - s2ReleasedAt) >= 4000
+          ) {
+            setStatus("Stage 2 released from memory; Stage 1 ModernBERT-Base remains loaded.");
+          } else {
+            setStatus("Models released from memory (cached weights remain in browser storage).");
+          }
+          syncControls();
+        },
+      });
+
+      pack = createModelPack({
+        mount: document.querySelector("[data-model-pack]"),
+        loaders: [loader1, loader2],
+        title: `ModernBERT-Base + DeBERTa-v3 NLI Pack (~${COMBINED_PACK_SIZE_MB} MB)`,
+        concurrency: 1,
+      });
+
+      syncControls();
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        fillEngine.dispose("Page unloading");
+        nliClient.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

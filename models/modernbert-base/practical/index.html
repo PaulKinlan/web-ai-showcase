@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/modernbert-base/practical/" />
+    <meta property="og:url" content="https://webai.show/models/modernbert-base/practical/" />
+    <title>Practical: Batch Copyediting &amp; Cloze Triage · ModernBERT-Base</title>
+    <meta
+      name="description"
+      content="Upload .txt, .md, .csv, or .json files to run cancellable FIFO batch cloze copyediting with onnx-community/ModernBERT-base-ONNX (154.68 MB q8 WASM) and export formula-safe CSV, JSON, and Markdown reports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../modernbert-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📥</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ModernBERT-Base</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="ModernBERT-Base use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Batch Copyediting &amp; Cloze Triage · 154.68 MB WASM q8</p>
+      <h1>Batch Copyediting &amp; Masked Cloze Triage</h1>
+      <p class="lede">
+        Drop multiple <code>.txt</code>, <code>.md</code>, <code>.csv</code>, or <code>.json</code>
+        drafts containing <code>[MASK]</code> (or <code>___</code>). Every item runs sequentially
+        off the main thread through <code>onnx-community/ModernBERT-base-ONNX</code> with clean
+        mid-batch cancellation and OWASP formula-safe CSV, JSON, and Markdown exports.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1. Document upload &amp; batch controls</h2>
+        <div id="loader"></div>
+        <p class="status" id="runStatus" role="status" aria-live="polite">
+          Initialise ModernBERT-Base above to run the batch cloze triage queue.
+        </p>
+
+        <label class="mb-drop-zone" id="dropZone" for="fileInput">
+          <strong>Drop .txt, .md, .csv, or .json files here (multi-file), click to browse, or press Ctrl/Cmd+V</strong>
+          <span class="muted">Supports RFC 4180 CSVs with auto column detection — processed 100% locally.</span>
+          <input
+            id="fileInput"
+            type="file"
+            multiple
+            accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown,text/csv,application/json"
+            aria-label="Upload text, markdown, CSV, or JSON files for batch cloze copyediting"
+          />
+        </label>
+
+        <div class="mb-grid-2">
+          <div class="mb-field">
+            <label for="quickAddInput">Add a custom cloze sentence (with <code>[MASK]</code> or <code>___</code>)</label>
+            <input
+              id="quickAddInput"
+              type="text"
+              placeholder="e.g. Deployments require dual [MASK] approval before merging."
+              autocomplete="off"
+            />
+          </div>
+          <div class="mb-field" id="csvColWrap" hidden>
+            <label for="csvColSel">Uploaded CSV text column</label>
+            <select id="csvColSel"></select>
+          </div>
+        </div>
+
+        <div class="mb-toolbar">
+          <button id="addItemBtn" type="button" class="secondary">Add to queue</button>
+          <button id="runBatchBtn" type="button" disabled>Run batch cloze</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="restoreBtn" type="button" class="secondary">Restore starter queue</button>
+          <button id="clearQueueBtn" type="button" class="secondary">Clear queue</button>
+          <button id="exportCsvBtn" type="button" class="secondary">Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary">Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary">Export Markdown</button>
+        </div>
+
+        <div class="mb-progress-row">
+          <label for="batchProgress" class="muted" style="font-size:0.82rem">Batch progress</label>
+          <progress id="batchProgress" max="1" value="0"></progress>
+          <span id="batchProgressText" class="muted" style="font-family:var(--font-mono);font-size:0.78rem">idle</span>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ledger-h">
+        <h2 id="ledger-h">2. Batch cloze ledger</h2>
+
+        <div class="mb-metrics" aria-label="Batch telemetry">
+          <div class="mb-metric"><span>Queue items</span><b id="mTotal">–</b></div>
+          <div class="mb-metric"><span>Completed</span><b id="mDone">–</b></div>
+          <div class="mb-metric"><span>Mean top-1 prob</span><b id="mMeanProb">–</b></div>
+          <div class="mb-metric"><span>Mean latency</span><b id="mMeanMs">–</b></div>
+          <div class="mb-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="mb-table-wrap">
+          <table class="mb-table">
+            <caption class="mb-sr-only">
+              Batch copyediting queue showing document excerpt, top-1 fill, alternatives, confidence, entropy, tokens, latency, and remove action
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Title &amp; masked input</th>
+                <th scope="col">State</th>
+                <th scope="col">Top fill</th>
+                <th scope="col">Prob / logit</th>
+                <th scope="col">Entropy</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Remove</th>
+              </tr>
+            </thead>
+            <tbody id="queueTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">Inspect CSV parser &amp; OWASP formula-safe exports</h2>
+        <details class="show-code" data-src="../modernbert-core.mjs" data-lines="244-290">
+          <summary>
+            Show the code · <code>modernbert-core.mjs</code> — <code>parseRaggedCsv()</code>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../modernbert-core.mjs" data-lines="482-489">
+          <summary>
+            Show the code · <code>modernbert-core.mjs</code> — <code>formatExportCsv()</code>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        MASK_TOKEN,
+        normalizeClozeInput,
+        parseUploadedDocuments,
+        PRACTICAL_STARTER_QUEUE,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../modernbert-core.mjs";
+      import {
+        el,
+        ModernBertFillMaskEngine,
+        revokePendingDownloads,
+        triggerTextDownload,
+        wireFileAndDrop,
+        wireWindowPaste,
+        yieldToMain,
+      } from "../modernbert-base.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new ModernBertFillMaskEngine();
+      let isReady = false;
+      let batchRunning = false;
+      let batchCancelled = false;
+      let batchEpoch = 0;
+      let readingFile = false;
+      let hasInputError = false;
+      let lastCsvPayload = null;
+      let queue = [];
+
+      function setStatus(text, isErr = false) {
+        $("runStatus").textContent = text;
+        $("runStatus").classList.toggle("err", Boolean(isErr));
+      }
+
+      function cloneStarterQueue() {
+        return PRACTICAL_STARTER_QUEUE.map((it) => ({
+          id: it.id,
+          title: it.title,
+          text: it.text,
+          state: "queued",
+          result: null,
+          error: null,
+        }));
+      }
+
+      function resetBatchProgress() {
+        $("batchProgress").max = Math.max(1, queue.length);
+        $("batchProgress").value = 0;
+        $("batchProgressText").textContent = queue.length ? `0 / ${queue.length}` : "idle";
+      }
+
+      function syncControls() {
+        $("runBatchBtn").disabled = !isReady || batchRunning || readingFile || hasInputError || !queue.length;
+        $("cancelBtn").disabled = !batchRunning;
+        $("addItemBtn").disabled = batchRunning || readingFile;
+        $("restoreBtn").disabled = batchRunning || readingFile;
+        $("clearQueueBtn").disabled = batchRunning || readingFile;
+        $("csvColSel").disabled = batchRunning || readingFile;
+      }
+
+      function renderMetrics() {
+        const done = queue.filter((q) => q.state === "done" && q.result);
+        $("mTotal").textContent = String(queue.length);
+        $("mDone").textContent = `${done.length} / ${queue.length}`;
+        if (!done.length) {
+          $("mMeanProb").textContent = "–";
+          $("mMeanMs").textContent = "–";
+          $("mNan").textContent = "–";
+          $("mNan").className = "";
+          return;
+        }
+        const sumProb = done.reduce((acc, q) => acc + (q.result.masks[0]?.predictions[0]?.prob ?? 0), 0);
+        const sumMs = done.reduce((acc, q) => acc + (q.result.ms ?? 0), 0);
+        const nans = done.reduce((acc, q) => acc + (q.result.nanCount ?? 0), 0);
+        $("mMeanProb").textContent = `${((sumProb / done.length) * 100).toFixed(1)}%`;
+        $("mMeanMs").textContent = `${Math.round(sumMs / done.length)} ms`;
+        $("mNan").textContent = String(nans);
+        $("mNan").className = nans > 0 ? "is-bad" : "is-good";
+      }
+
+      function renderTable() {
+        if (!queue.length) {
+          $("queueTbody").replaceChildren(
+            el("tr", {}, el("td", { colspan: "9", className: "muted", textContent: "Queue is empty. Upload files, paste text, or restore the starter queue." })),
+          );
+          renderMetrics();
+          return;
+        }
+
+        $("queueTbody").replaceChildren(
+          ...queue.map((item, idx) => {
+            const top = item.result?.masks?.[0]?.predictions?.[0];
+            const ent = item.result?.masks?.[0]?.metrics?.entropyBits;
+            const alt = item.result?.masks?.[0]?.predictions?.slice(1, 3).map((p) => p.token).join(", ");
+            const stateClass = item.state === "done"
+              ? "is-good"
+              : item.state === "cancelled" || item.state === "error"
+              ? "is-warn"
+              : "";
+            return el("tr", {}, [
+              el("td", { textContent: item.id }),
+              el("td", {}, [
+                el("div", { style: "font-weight:600;margin-bottom:0.2rem", textContent: item.title }),
+                el("div", { className: "muted", style: "font-size:0.78rem", textContent: item.text.slice(0, 140) + (item.text.length > 140 ? "…" : "") }),
+                alt ? el("div", { className: "muted", style: "font-family:var(--font-mono);font-size:0.72rem;margin-top:0.2rem", textContent: `alts: ${alt}` }) : null,
+              ]),
+              el("td", { className: stateClass, textContent: item.state }),
+              el("td", { style: "font-family:var(--font-mono);font-weight:600", textContent: top ? top.token : "–" }),
+              el("td", { className: "num", textContent: top ? `${(top.prob * 100).toFixed(1)}% (${top.logit.toFixed(2)})` : "–" }),
+              el("td", { className: "num", textContent: Number.isFinite(ent) ? `${ent.toFixed(2)} b` : "–" }),
+              el("td", { className: "num", textContent: item.result ? `${item.result.tokenCount}` : "–" }),
+              el("td", { className: "num", textContent: item.result ? `${item.result.ms} ms` : "–" }),
+              el("td", {}, el("button", {
+                type: "button",
+                className: "secondary",
+                disabled: batchRunning,
+                "aria-label": `Remove ${item.id}`,
+                textContent: "×",
+                onClick: () => {
+                  queue.splice(idx, 1);
+                  resetBatchProgress();
+                  renderTable();
+                  syncControls();
+                },
+              })),
+            ]);
+          }),
+        );
+        renderMetrics();
+      }
+
+      function populateCsvColumnPicker(headers, selectedCol) {
+        const sel = $("csvColSel");
+        sel.replaceChildren(
+          ...headers.map((h, i) => el("option", { value: String(i), textContent: h, selected: i === selectedCol })),
+        );
+        $("csvColWrap").hidden = false;
+      }
+
+      async function ingestFiles(files) {
+        if (batchRunning) return;
+        readingFile = true;
+        syncControls();
+        try {
+          const added = [];
+          lastCsvPayload = null;
+          $("csvColWrap").hidden = true;
+          for (const f of files) {
+            const raw = await f.text();
+            const parsed = parseUploadedDocuments(raw, f.name, { splitBlocks: true });
+            if (f.name.toLowerCase().endsWith(".csv") && parsed[0]?.csvHeaders) {
+              lastCsvPayload = { raw, name: f.name };
+              populateCsvColumnPicker(parsed[0].csvHeaders, parsed[0].selectedColumn);
+            }
+            for (const doc of parsed) {
+              const norm = normalizeClozeInput(doc.text);
+              added.push({
+                id: doc.id,
+                title: doc.title,
+                text: norm.text.includes(MASK_TOKEN) ? norm.text : `${norm.text} ${MASK_TOKEN}`,
+                state: "queued",
+                result: null,
+                error: null,
+              });
+            }
+          }
+          queue = added;
+          hasInputError = false;
+          resetBatchProgress();
+          renderTable();
+          setStatus(`Loaded ${queue.length} document${queue.length === 1 ? "" : "s"} into the batch queue.`);
+        } catch (err) {
+          hasInputError = true;
+          setStatus(err.message, true);
+        } finally {
+          readingFile = false;
+          syncControls();
+        }
+        if (isReady && !hasInputError && queue.length) await runBatch();
+      }
+
+      $("csvColSel").addEventListener("change", () => {
+        if (!lastCsvPayload || batchRunning) return;
+        try {
+          const colIdx = Number($("csvColSel").value);
+          const parsed = parseUploadedDocuments(lastCsvPayload.raw, lastCsvPayload.name, { csvColumn: colIdx });
+          queue = parsed.map((doc) => {
+            const norm = normalizeClozeInput(doc.text);
+            return {
+              id: doc.id,
+              title: doc.title,
+              text: norm.text.includes(MASK_TOKEN) ? norm.text : `${norm.text} ${MASK_TOKEN}`,
+              state: "queued",
+              result: null,
+              error: null,
+            };
+          });
+          hasInputError = false;
+          resetBatchProgress();
+          renderTable();
+          setStatus(`Switched CSV column to "${$("csvColSel").selectedOptions[0]?.textContent}" (${queue.length} rows).`);
+          if (isReady) void runBatch();
+        } catch (err) {
+          hasInputError = true;
+          setStatus(err.message, true);
+        } finally {
+          syncControls();
+        }
+      });
+
+      async function runBatch() {
+        if (!isReady || batchRunning || readingFile || !queue.length) return;
+        const myEpoch = ++batchEpoch;
+        batchRunning = true;
+        batchCancelled = false;
+        for (const item of queue) {
+          item.state = "queued";
+          item.result = null;
+          item.error = null;
+        }
+        $("batchProgress").max = queue.length;
+        $("batchProgress").value = 0;
+        $("batchProgressText").textContent = `0 / ${queue.length}`;
+        syncControls();
+        renderTable();
+        setStatus(`Running batch cloze across ${queue.length} items…`);
+
+        let completed = 0;
+        try {
+          for (let i = 0; i < queue.length; i++) {
+            if (batchCancelled || myEpoch !== batchEpoch || !isReady) break;
+            const item = queue[i];
+            item.state = "running";
+            renderTable();
+            const res = await engine.fill(item.text, { topk: 5 });
+            if (batchCancelled || myEpoch !== batchEpoch || !isReady) {
+              item.state = "cancelled";
+              break;
+            }
+            item.result = res;
+            item.state = "done";
+            completed += 1;
+            $("batchProgress").value = completed;
+            $("batchProgressText").textContent = `${completed} / ${queue.length}`;
+            renderTable();
+            await yieldToMain();
+          }
+          if (batchCancelled) {
+            for (const item of queue) {
+              if (item.state === "queued" || item.state === "running") item.state = "cancelled";
+            }
+            renderTable();
+            setStatus(`Batch cancelled after ${completed} / ${queue.length} items.`);
+          } else {
+            setStatus(`Batch complete: ${completed} / ${queue.length} documents filled.`);
+          }
+        } catch (err) {
+          if (err?.isDisposed) return;
+          setStatus(`Batch failed: ${err.message}`, true);
+        } finally {
+          if (myEpoch === batchEpoch) {
+            batchRunning = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("cancelBtn").addEventListener("click", () => {
+        if (!batchRunning) return;
+        batchCancelled = true;
+        $("cancelBtn").disabled = true;
+        setStatus("Cancelling batch after current inference finishes…");
+      });
+
+      $("runBatchBtn").addEventListener("click", () => {
+        void runBatch();
+      });
+
+      $("addItemBtn").addEventListener("click", () => {
+        const raw = $("quickAddInput").value.trim();
+        if (!raw) {
+          setStatus("Enter a cloze sentence containing [MASK] or ___ before adding.", true);
+          return;
+        }
+        const norm = normalizeClozeInput(raw);
+        if (!norm.text.includes(MASK_TOKEN)) {
+          setStatus("Custom row must include [MASK] (or ___).", true);
+          return;
+        }
+        hasInputError = false;
+        queue.push({
+          id: `C${queue.length + 1}`,
+          title: "Custom row",
+          text: norm.text,
+          state: "queued",
+          result: null,
+          error: null,
+        });
+        $("quickAddInput").value = "";
+        resetBatchProgress();
+        renderTable();
+        syncControls();
+        setStatus(`Added custom row (${queue.length} total in queue).`);
+      });
+
+      $("restoreBtn").addEventListener("click", () => {
+        lastCsvPayload = null;
+        $("csvColWrap").hidden = true;
+        hasInputError = false;
+        queue = cloneStarterQueue();
+        resetBatchProgress();
+        renderTable();
+        syncControls();
+        setStatus("Restored starter 6-document copyediting queue.");
+        if (isReady) void runBatch();
+      });
+
+      $("clearQueueBtn").addEventListener("click", () => {
+        lastCsvPayload = null;
+        $("csvColWrap").hidden = true;
+        hasInputError = false;
+        queue = [];
+        resetBatchProgress();
+        renderTable();
+        syncControls();
+        setStatus("Queue cleared.");
+      });
+
+      function buildExportRows() {
+        return queue
+          .filter((q) => q.state === "done" && q.result)
+          .map((q) => {
+            const top = q.result.masks[0]?.predictions?.[0];
+            const ent = q.result.masks[0]?.metrics?.entropyBits;
+            return {
+              id: q.id,
+              title: q.title,
+              snippet: q.text,
+              topToken: top ? top.token : "",
+              topProbPct: top ? (top.prob * 100).toFixed(2) : "",
+              topLogit: top ? top.logit.toFixed(4) : "",
+              entropyBits: Number.isFinite(ent) ? ent.toFixed(4) : "",
+              tokens: q.result.tokenCount,
+              ms: q.result.ms,
+              nanCount: q.result.nanCount,
+            };
+          });
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const csv = formatExportCsv(buildExportRows(), [
+          "id",
+          "title",
+          "snippet",
+          "topToken",
+          "topProbPct",
+          "topLogit",
+          "entropyBits",
+          "tokens",
+          "ms",
+          "nanCount",
+        ]);
+        triggerTextDownload("modernbert-batch-cloze.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        const json = formatExportJson({
+          route: "practical",
+          rows: buildExportRows(),
+        });
+        triggerTextDownload("modernbert-batch-cloze.json", json, "application/json;charset=utf-8");
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const md = formatExportMarkdown({
+          title: "ModernBERT-Base Batch Cloze Copyediting Report",
+          rows: buildExportRows(),
+        });
+        triggerTextDownload("modernbert-batch-cloze.md", md, "text/markdown;charset=utf-8");
+      });
+
+      wireFileAndDrop({
+        dropZone: $("dropZone"),
+        fileInput: $("fileInput"),
+        onFiles: ingestFiles,
+        onError: (err) => {
+          hasInputError = true;
+          syncControls();
+          setStatus(err.message, true);
+        },
+      });
+
+      wireWindowPaste((text) => {
+        void ingestFiles([{ name: "pasted.txt", text: async () => text }]);
+      });
+
+      queue = cloneStarterQueue();
+      resetBatchProgress();
+      renderTable();
+      syncControls();
+
+      createModelLoader({
+        mount: $("loader"),
+        model: {
+          modelId: "onnx-community/ModernBERT-base-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          isReady = true;
+          readingFile = false;
+          hasInputError = false;
+          syncControls();
+          void runBatch();
+        },
+        dispose: async () => {
+          batchEpoch += 1;
+          batchRunning = false;
+          batchCancelled = false;
+          engine.dispose("ModernBERT-Base released from memory");
+        },
+        onDispose: () => {
+          isReady = false;
+          batchRunning = false;
+          batchCancelled = false;
+          readingFile = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
