@@ -301,7 +301,7 @@ export function registerPolyglotWebMcpTools(api, { nav = globalThis.navigator, c
         },
         required: ["rawText"],
       },
-      execute: async ({ rawText, fileName } = {}) => api.applyRawSource(rawText, fileName || "webmcp-source.txt"),
+      execute: async ({ rawText, fileName } = {}) => api.applyRawSource(rawText, fileName || ""),
     },
     {
       name: "polyglot_export_bundle",
@@ -441,6 +441,9 @@ export function drawExpansionFidelityChart(canvas, localeStats) {
   const cssH = compact ? 250 : 220;
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
 
+  if (canvas.style) {
+    canvas.style.blockSize = `${cssH}px`;
+  }
   if (canvas.width !== cssW * dpr || canvas.height !== cssH * dpr) {
     canvas.width = cssW * dpr;
     canvas.height = cssH * dpr;
@@ -624,6 +627,12 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     }),
   };
 
+  const STAGE_LABELS = {
+    stage1: "OPUS-MT EN→Romance",
+    stage2: "Multilingual MiniLM-L12-v2",
+    stage3: "OPUS-MT FR→EN Verifier",
+  };
+
   const state = {
     presetId: CURATED_PRESETS[0].id,
     sourceTitle: CURATED_PRESETS[0].label,
@@ -633,6 +642,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     rawText: CURATED_PRESETS[0].rawText,
     sourceValid: true,
     sourceError: null,
+    readingSource: false,
     rows: [],
     selectedRowIndex: 0,
     srtPreviewLang: "fr",
@@ -643,7 +653,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     packing: false,
     busy: { pipeline: false, backtrans: false },
     activeStageId: null,
-    runSeq: 0,
+    activePipeToken: 0,
+    nextPipeToken: 0,
+    stage1RunSeq: 0,
     scoreSeq: 0,
     backSeq: 0,
     uploadSeq: 0,
@@ -704,7 +716,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   }
 
   function syncControls() {
-    const hasValidRows = state.sourceValid && !state.sourceError && state.rows.length > 0;
+    const hasValidRows = state.sourceValid && !state.sourceError && !state.readingSource && state.rows.length > 0;
     const hasLangs = state.selectedLangs.size > 0;
     const busyPipe = state.busy.pipeline;
     const hasTrans = hasValidRows && anyTranslationsPresent();
@@ -1152,13 +1164,16 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   function applyParsedSource({ rawText, fileName, title, presetId = null, formatHint = "", sentenceAlign = false }) {
     const parsed = detectAndParseSource(rawText, fileName, formatHint);
     clearPendingRescoreTimers();
-    state.runSeq += 1;
+    state.uploadSeq += 1;
+    state.readingSource = false;
+    state.stage1RunSeq += 1;
     state.scoreSeq += 1;
     state.backSeq += 1;
     state.renderSeq += 1;
     state.busy.pipeline = false;
     state.busy.backtrans = false;
     state.activeStageId = null;
+    state.activePipeToken = 0;
 
     state.sourceVersion += 1;
     state.sourceError = null;
@@ -1192,12 +1207,16 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
 
   function handleSourceFailure(err) {
     clearPendingRescoreTimers();
-    state.runSeq += 1;
+    state.uploadSeq += 1;
+    state.readingSource = false;
+    state.stage1RunSeq += 1;
     state.scoreSeq += 1;
     state.backSeq += 1;
+    state.renderSeq += 1;
     state.busy.pipeline = false;
     state.busy.backtrans = false;
     state.activeStageId = null;
+    state.activePipeToken = 0;
     state.sourceValid = false;
     state.rows = [];
     state.sourceError = String(err?.message || err || "Could not parse the uploaded source.");
@@ -1231,6 +1250,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   async function handleIncomingFile(file) {
     if (!file) return;
     const seq = ++state.uploadSeq;
+    state.readingSource = true;
+    syncControls();
     try {
       if (file.size > 2 * 1024 * 1024) {
         throw new Error(`"${file.name}" exceeds the 2 MB local text limit.`);
@@ -1241,23 +1262,35 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       }
       const text = await file.text();
       if (seq !== state.uploadSeq) return;
+      state.readingSource = false;
       applyParsedSource({
         rawText: text,
-        fileName: file.name || "uploaded.txt",
+        fileName: file.name || "",
         title: file.name || "Local file",
         presetId: null,
       });
     } catch (err) {
       if (seq !== state.uploadSeq) return;
       handleSourceFailure(err);
+    } finally {
+      if (seq === state.uploadSeq) {
+        state.readingSource = false;
+        syncControls();
+      }
     }
   }
 
   // ── Core Inference Pipeline (Stage 1 EN→5 Romance → Stage 2 MiniLM Fidelity) ─
 
-  async function scoreSingleRowFidelity(row, myScoreSeq, myDispose2) {
-    if (!state.ready.stage2 || !row || myScoreSeq !== state.scoreSeq || myDispose2 !== clients.stage2.disposeSeq) {
-      return null;
+  async function scoreSingleRowFidelity(row, myScoreSeq, myDispose2, myRenderSeq) {
+    if (
+      !state.ready.stage2 ||
+      !row ||
+      myScoreSeq !== state.scoreSeq ||
+      myDispose2 !== clients.stage2.disposeSeq ||
+      myRenderSeq !== state.renderSeq
+    ) {
+      return 0;
     }
     const langs = activeLangs();
     const items = langs
@@ -1267,41 +1300,64 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
         translation: row.translations?.[code]?.translation || "",
       }))
       .filter((it) => it.translation.trim().length > 0);
-    if (!items.length) return null;
+    if (!items.length) return 0;
 
     const res = await clients.stage2.request("scoreFidelity", {
       sourceText: row.source,
       items,
     });
-    if (myScoreSeq !== state.scoreSeq || myDispose2 !== clients.stage2.disposeSeq) return null;
+    if (
+      myScoreSeq !== state.scoreSeq ||
+      myDispose2 !== clients.stage2.disposeSeq ||
+      myRenderSeq !== state.renderSeq
+    ) {
+      return 0;
+    }
 
     for (const s of res.scores || []) {
       if (row.translations?.[s.code] && row.translations[s.code].translation.trim() === s.translation.trim()) {
         row.translations[s.code].cosine = Number.isFinite(s.cosine) ? s.cosine : null;
       }
     }
-    state.nanTotal += res.nanCount || 0;
     syncRowCellValuesDom(row);
-    return res;
+    return res.nanCount || 0;
   }
 
   function scheduleRowFidelityRescore(rowId) {
-    if (!state.ready.stage2 || !state.sourceValid) return;
+    if (!state.ready.stage2 || !state.sourceValid || state.readingSource) return;
     const prev = state.rowRescoreTimers.get(rowId);
     if (prev) clearTimeout(prev);
+    const myScoreSeq = state.scoreSeq;
+    const mySourceVer = state.sourceVersion;
+    const myRenderSeq = state.renderSeq;
+    const myDispose2 = clients.stage2.disposeSeq;
     const timer = setTimeout(async () => {
       state.rowRescoreTimers.delete(rowId);
+      if (
+        state.busy.pipeline ||
+        state.readingSource ||
+        !state.ready.stage2 ||
+        !state.sourceValid ||
+        myScoreSeq !== state.scoreSeq ||
+        mySourceVer !== state.sourceVersion ||
+        myRenderSeq !== state.renderSeq ||
+        myDispose2 !== clients.stage2.disposeSeq
+      ) {
+        return;
+      }
       const row = state.rows.find((r) => r.id === rowId);
-      if (!row || !state.ready.stage2 || !state.sourceValid) return;
-      const myScoreSeq = state.scoreSeq;
-      const myDispose2 = clients.stage2.disposeSeq;
+      if (!row) return;
       try {
-        await scoreSingleRowFidelity(row, myScoreSeq, myDispose2);
-        if (myScoreSeq === state.scoreSeq && myDispose2 === clients.stage2.disposeSeq) {
+        await scoreSingleRowFidelity(row, myScoreSeq, myDispose2, myRenderSeq);
+        if (
+          myScoreSeq === state.scoreSeq &&
+          myDispose2 === clients.stage2.disposeSeq &&
+          myRenderSeq === state.renderSeq
+        ) {
           updateMetricsAndChart();
         }
       } catch (err) {
-        if (!isDisposedError(err)) {
+        if (!isDisposedError(err) && myDispose2 === clients.stage2.disposeSeq) {
           setStatus(`MiniLM fidelity re-score failed: ${String(err?.message || err)}`, "err");
         }
       }
@@ -1310,47 +1366,65 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   }
 
   async function runStage2AuditOnly() {
-    if (!state.sourceValid || state.sourceError || !state.ready.stage2 || !anyTranslationsPresent()) return;
-    const myRunSeq = ++state.runSeq;
+    if (state.readingSource || !state.sourceValid || state.sourceError || !state.ready.stage2 || !anyTranslationsPresent()) return;
+    clearPendingRescoreTimers();
+    const myPipeToken = ++state.nextPipeToken;
     const myScoreSeq = ++state.scoreSeq;
     const myDispose2 = clients.stage2.disposeSeq;
     const mySourceVer = state.sourceVersion;
+    const myRenderSeq = state.renderSeq;
 
     state.busy.pipeline = true;
     state.activeStageId = "stage2";
+    state.activePipeToken = myPipeToken;
     syncControls();
     setStatus("Auditing cross-lingual meaning with Multilingual MiniLM-L12-v2…");
 
     const t0 = performance.now();
+    let runNan = 0;
     try {
       for (let i = 0; i < state.rows.length; i++) {
-        if (myRunSeq !== state.runSeq || myScoreSeq !== state.scoreSeq || myDispose2 !== clients.stage2.disposeSeq || mySourceVer !== state.sourceVersion) {
+        if (
+          myPipeToken !== state.activePipeToken ||
+          myScoreSeq !== state.scoreSeq ||
+          myDispose2 !== clients.stage2.disposeSeq ||
+          mySourceVer !== state.sourceVersion ||
+          myRenderSeq !== state.renderSeq
+        ) {
           return;
         }
         setProgress(i, state.rows.length);
-        await scoreSingleRowFidelity(state.rows[i], myScoreSeq, myDispose2);
+        runNan += await scoreSingleRowFidelity(state.rows[i], myScoreSeq, myDispose2, myRenderSeq);
         await yieldToMain();
       }
-      if (myRunSeq !== state.runSeq || myScoreSeq !== state.scoreSeq || myDispose2 !== clients.stage2.disposeSeq || mySourceVer !== state.sourceVersion) {
+      if (
+        myPipeToken !== state.activePipeToken ||
+        myScoreSeq !== state.scoreSeq ||
+        myDispose2 !== clients.stage2.disposeSeq ||
+        mySourceVer !== state.sourceVersion ||
+        myRenderSeq !== state.renderSeq
+      ) {
         return;
       }
+      state.nanTotal = runNan;
       state.timings.stage2Ms = Math.max(1, Math.round(performance.now() - t0));
       setProgress(state.rows.length, state.rows.length);
       updateMetricsAndChart();
       updateBackTransDrawer();
-      setStatus(`MiniLM fidelity audit complete (${state.rows.length} rows in ${state.timings.stage2Ms} ms, ${state.nanTotal} NaN).`, "ok");
+      setStatus(`MiniLM fidelity audit complete (${state.rows.length} rows in ${state.timings.stage2Ms} ms, ${runNan} NaN).`, "ok");
     } catch (err) {
       if (isDisposedError(err) || myDispose2 !== clients.stage2.disposeSeq) {
         setStatus("Multilingual MiniLM-L12-v2 was released mid-audit. Stage 1 translations stay intact.");
         return;
       }
-      if (myRunSeq === state.runSeq) {
+      if (myPipeToken === state.activePipeToken) {
         setStatus(`MiniLM fidelity audit failed: ${String(err?.message || err)}`, "err");
       }
     } finally {
-      if (myRunSeq === state.runSeq && state.activeStageId === "stage2") {
+      if (state.activePipeToken === myPipeToken) {
         state.busy.pipeline = false;
         state.activeStageId = null;
+        state.activePipeToken = 0;
         setProgress(0, 0);
         syncControls();
       }
@@ -1358,29 +1432,40 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   }
 
   async function runLocalizationPipeline() {
-    if (!state.sourceValid || state.sourceError || !state.rows.length || !state.ready.stage1) return;
+    if (state.readingSource || !state.sourceValid || state.sourceError || !state.rows.length || !state.ready.stage1) return;
     const targets = activeLangs();
     if (!targets.length) return;
 
     clearPendingRescoreTimers();
-    const myRunSeq = ++state.runSeq;
+    const myPipeToken = ++state.nextPipeToken;
+    const myStage1RunSeq = ++state.stage1RunSeq;
     const myScoreSeq = ++state.scoreSeq;
     const myDispose1 = clients.stage1.disposeSeq;
     const myDispose2 = clients.stage2.disposeSeq;
     const mySourceVer = state.sourceVersion;
+    const myRenderSeq = state.renderSeq;
     const numBeams = Number(beamSelect.value) || 1;
 
+    let currentStage = "stage1";
     state.busy.pipeline = true;
     state.activeStageId = "stage1";
+    state.activePipeToken = myPipeToken;
     state.timings.stage1Ms = null;
     state.timings.stage2Ms = null;
     state.nanTotal = 0;
     syncControls();
 
     const tStart1 = performance.now();
+    let runNan = 0;
     try {
       for (let i = 0; i < state.rows.length; i++) {
-        if (myRunSeq !== state.runSeq || myDispose1 !== clients.stage1.disposeSeq || mySourceVer !== state.sourceVersion) {
+        if (
+          myPipeToken !== state.activePipeToken ||
+          myStage1RunSeq !== state.stage1RunSeq ||
+          myDispose1 !== clients.stage1.disposeSeq ||
+          mySourceVer !== state.sourceVersion ||
+          myRenderSeq !== state.renderSeq
+        ) {
           return;
         }
         const row = state.rows[i];
@@ -1395,7 +1480,13 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           sentenceAlign: state.sentenceAlign,
         });
 
-        if (myRunSeq !== state.runSeq || myDispose1 !== clients.stage1.disposeSeq || mySourceVer !== state.sourceVersion) {
+        if (
+          myPipeToken !== state.activePipeToken ||
+          myStage1RunSeq !== state.stage1RunSeq ||
+          myDispose1 !== clients.stage1.disposeSeq ||
+          mySourceVer !== state.sourceVersion ||
+          myRenderSeq !== state.renderSeq
+        ) {
           return;
         }
 
@@ -1409,60 +1500,86 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           };
         }
         row.backTranslation = null;
-        state.nanTotal += res.nanCount || 0;
+        runNan += res.nanCount || 0;
         syncRowCellValuesDom(row);
         updateSimulator();
         updateMetricsAndChart();
         await yieldToMain();
       }
 
-      if (myRunSeq !== state.runSeq || myDispose1 !== clients.stage1.disposeSeq || mySourceVer !== state.sourceVersion) {
+      if (
+        myPipeToken !== state.activePipeToken ||
+        myStage1RunSeq !== state.stage1RunSeq ||
+        myDispose1 !== clients.stage1.disposeSeq ||
+        mySourceVer !== state.sourceVersion ||
+        myRenderSeq !== state.renderSeq
+      ) {
         return;
       }
       state.timings.stage1Ms = Math.max(1, Math.round(performance.now() - tStart1));
 
       if (state.ready.stage2) {
+        currentStage = "stage2";
         state.activeStageId = "stage2";
         const tStart2 = performance.now();
         for (let i = 0; i < state.rows.length; i++) {
-          if (myRunSeq !== state.runSeq || myScoreSeq !== state.scoreSeq || myDispose2 !== clients.stage2.disposeSeq || mySourceVer !== state.sourceVersion) {
+          if (
+            myPipeToken !== state.activePipeToken ||
+            myScoreSeq !== state.scoreSeq ||
+            myDispose2 !== clients.stage2.disposeSeq ||
+            mySourceVer !== state.sourceVersion ||
+            myRenderSeq !== state.renderSeq
+          ) {
             return;
           }
           const row = state.rows[i];
           setStatus(`Stage 2: Scoring MiniLM semantic fidelity for ${row.key} (${i + 1}/${state.rows.length})…`);
           setProgress(i, state.rows.length);
-          await scoreSingleRowFidelity(row, myScoreSeq, myDispose2);
+          runNan += await scoreSingleRowFidelity(row, myScoreSeq, myDispose2, myRenderSeq);
+          if (myRenderSeq !== state.renderSeq) return;
           updateMetricsAndChart();
           await yieldToMain();
         }
-        if (myRunSeq !== state.runSeq || myScoreSeq !== state.scoreSeq || myDispose2 !== clients.stage2.disposeSeq || mySourceVer !== state.sourceVersion) {
+        if (
+          myPipeToken !== state.activePipeToken ||
+          myScoreSeq !== state.scoreSeq ||
+          myDispose2 !== clients.stage2.disposeSeq ||
+          mySourceVer !== state.sourceVersion ||
+          myRenderSeq !== state.renderSeq
+        ) {
           return;
         }
         state.timings.stage2Ms = Math.max(1, Math.round(performance.now() - tStart2));
       }
 
+      state.nanTotal = runNan;
       setProgress(state.rows.length, state.rows.length);
       updateMetricsAndChart();
       updateSimulator();
       updateBackTransDrawer();
       const s2Msg = state.timings.stage2Ms != null ? ` + Stage 2 MiniLM (${state.timings.stage2Ms} ms)` : "";
       setStatus(
-        `Localized ${state.rows.length} items across ${targets.length} Romance locales (${state.timings.stage1Ms} ms${s2Msg}, ${state.nanTotal} NaN). Edit any cell inline to test live QA.`,
+        `Localized ${state.rows.length} items across ${targets.length} Romance locales (${state.timings.stage1Ms} ms${s2Msg}, ${runNan} NaN). Edit any cell inline to test live QA.`,
         "ok",
       );
     } catch (err) {
-      if (isDisposedError(err) || myDispose1 !== clients.stage1.disposeSeq || myDispose2 !== clients.stage2.disposeSeq) {
-        const who = state.activeStageId === "stage2" ? "MiniLM Stage 2" : "OPUS-MT EN→Romance Stage 1";
+      const activeDisposed =
+        currentStage === "stage1"
+          ? myDispose1 !== clients.stage1.disposeSeq
+          : myDispose2 !== clients.stage2.disposeSeq;
+      if (isDisposedError(err) || activeDisposed) {
+        const who = currentStage === "stage2" ? STAGE_LABELS.stage2 : STAGE_LABELS.stage1;
         setStatus(`${who} was released mid-run. Weights stay cached on your device.`);
         return;
       }
-      if (myRunSeq === state.runSeq) {
+      if (myPipeToken === state.activePipeToken) {
         setStatus(`Localization pipeline failed: ${String(err?.message || err)}`, "err");
       }
     } finally {
-      if (myRunSeq === state.runSeq) {
+      if (state.activePipeToken === myPipeToken) {
         state.busy.pipeline = false;
         state.activeStageId = null;
+        state.activePipeToken = 0;
         setProgress(0, 0);
         syncControls();
       }
@@ -1472,74 +1589,98 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   // ── Lazy Stage 3 (FR → EN Neural Round-Trip Verifier) ───────────────────────
 
   async function runBackTranslation() {
-    if (!state.sourceValid || state.sourceError) return;
-    if (!state.ready.stage3) {
-      setStatus("Downloading lazy Stage 3 OPUS-MT FR→EN verifier (~107.5 MB)…");
-      try {
-        await loaders.stage3.triggerPrimaryAction();
-      } catch (err) {
-        if (!isDisposedError(err)) {
-          setStatus(`Stage 3 download failed: ${String(err?.message || err)}`, "err");
-        }
-        return;
-      }
-      if (!state.ready.stage3) return;
-    }
-
-    const row = selectedRow();
-    if (!row || !row.translations?.fr?.translation) {
-      setStatus("Translate the selected row into French first before running FR→EN round-trip verification.");
-      return;
-    }
-
+    if (state.readingSource || !state.sourceValid || state.sourceError) return;
     const myBackSeq = ++state.backSeq;
-    const myDispose3 = clients.stage3.disposeSeq;
     const mySourceVer = state.sourceVersion;
+    const myRenderSeq = state.renderSeq;
     state.busy.backtrans = true;
     syncControls();
-    setStatus(`Stage 3: Back-translating ${row.key} (FR → EN) locally…`);
 
     try {
+      if (!state.ready.stage3) {
+        setStatus("Downloading lazy Stage 3 OPUS-MT FR→EN verifier (~107.47 MB)…");
+        await loaders.stage3.triggerPrimaryAction();
+        if (myBackSeq !== state.backSeq || mySourceVer !== state.sourceVersion || myRenderSeq !== state.renderSeq) {
+          return;
+        }
+        if (!state.ready.stage3) return;
+      }
+
+      const row = selectedRow();
+      if (!row || !row.translations?.fr?.translation) {
+        setStatus("Translate the selected row into French first before running FR→EN round-trip verification.");
+        return;
+      }
+
+      const myDispose3 = clients.stage3.disposeSeq;
+      setStatus(`Stage 3: Back-translating ${row.key} (FR → EN) locally…`);
+
       const res = await clients.stage3.request("translate", {
         text: row.translations.fr.translation,
         numBeams: 2,
         maxNewTokens: 256,
         sentenceAlign: state.sentenceAlign,
       });
-      if (myBackSeq !== state.backSeq || myDispose3 !== clients.stage3.disposeSeq || mySourceVer !== state.sourceVersion) {
+      if (
+        myBackSeq !== state.backSeq ||
+        myDispose3 !== clients.stage3.disposeSeq ||
+        mySourceVer !== state.sourceVersion ||
+        myRenderSeq !== state.renderSeq
+      ) {
         return;
       }
 
       let cos = null;
+      let totalNan = res.nanCount || 0;
       if (state.ready.stage2 && res.translation) {
         const myDispose2 = clients.stage2.disposeSeq;
-        const fid = await clients.stage2.request("scoreFidelity", {
-          sourceText: row.source,
-          items: [{ code: "en_back", name: "Back-translated EN", translation: res.translation }],
-        });
-        if (myBackSeq !== state.backSeq || myDispose3 !== clients.stage3.disposeSeq || myDispose2 !== clients.stage2.disposeSeq) {
-          return;
+        try {
+          const fid = await clients.stage2.request("scoreFidelity", {
+            sourceText: row.source,
+            items: [{ code: "en_back", name: "Back-translated EN", translation: res.translation }],
+          });
+          if (
+            myBackSeq === state.backSeq &&
+            myDispose3 === clients.stage3.disposeSeq &&
+            myDispose2 === clients.stage2.disposeSeq &&
+            mySourceVer === state.sourceVersion &&
+            myRenderSeq === state.renderSeq
+          ) {
+            cos = fid.scores?.[0]?.cosine ?? null;
+            totalNan += fid.nanCount || 0;
+          }
+        } catch (fidErr) {
+          if (!isDisposedError(fidErr) && myDispose2 === clients.stage2.disposeSeq) {
+            setStatus(`FR → EN verified (${res.ms} ms), but MiniLM scoring failed: ${String(fidErr?.message || fidErr)}`, "err");
+          }
         }
-        cos = fid.scores?.[0]?.cosine ?? null;
+      }
+
+      if (
+        myBackSeq !== state.backSeq ||
+        myDispose3 !== clients.stage3.disposeSeq ||
+        mySourceVer !== state.sourceVersion ||
+        myRenderSeq !== state.renderSeq
+      ) {
+        return;
       }
 
       row.backTranslation = {
         translation: res.translation,
         ms: res.ms,
         cosine: cos,
+        nanCount: totalNan,
       };
       state.timings.stage3Ms = res.ms;
       updateBackTransDrawer();
       updateMetricsAndChart();
-      setStatus(`FR → EN round-trip verified for ${row.key} in ${res.ms} ms.`, "ok");
+      setStatus(`FR → EN round-trip verified for ${row.key} in ${res.ms} ms (${totalNan} NaN).`, "ok");
     } catch (err) {
-      if (isDisposedError(err) || myDispose3 !== clients.stage3.disposeSeq) {
+      if (isDisposedError(err) || myBackSeq !== state.backSeq) {
         setStatus("OPUS-MT FR→EN verifier was released from memory.");
         return;
       }
-      if (myBackSeq === state.backSeq) {
-        setStatus(`FR → EN round-trip verification failed: ${String(err?.message || err)}`, "err");
-      }
+      setStatus(`FR → EN round-trip verification failed: ${String(err?.message || err)}`, "err");
     } finally {
       if (myBackSeq === state.backSeq) {
         state.busy.backtrans = false;
@@ -1555,7 +1696,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     state.stageInfo[stageId] = info;
     syncControls();
 
-    if (state.sourceError) return; // Never overwrite persistent upload .status.err!
+    if (state.sourceError || state.readingSource) return; // Never overwrite persistent upload .status.err!
 
     if (state.packing) return;
 
@@ -1563,7 +1704,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       if (!state.autoRanCore && state.sourceValid && !state.busy.pipeline) {
         state.autoRanCore = true;
         setTimeout(() => {
-          if (!state.packing && !state.busy.pipeline && state.ready.stage1 && state.sourceValid && !state.sourceError) {
+          if (!state.packing && !state.busy.pipeline && !state.readingSource && state.ready.stage1 && state.sourceValid && !state.sourceError) {
             void runLocalizationPipeline();
           }
         }, 50);
@@ -1576,8 +1717,20 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       }
     } else if (stageId === "stage3") {
       updateBackTransDrawer();
-      setStatus("Stage 3 (OPUS-MT FR→EN) ready for round-trip verification.", "ok");
+      if (!state.busy.backtrans) {
+        setStatus("Stage 3 (OPUS-MT FR→EN) ready for round-trip verification.", "ok");
+      }
     }
+  }
+
+  function formatReleaseStatus(releasedId) {
+    const remaining = Object.entries(STAGE_LABELS)
+      .filter(([id]) => id !== releasedId && state.ready[id])
+      .map(([, lbl]) => lbl);
+    if (!remaining.length) {
+      return "All loaded models released from memory. Weights stay cached on your device.";
+    }
+    return `${STAGE_LABELS[releasedId]} released from memory. ${remaining.join(" & ")} remain ready.`;
   }
 
   function onStageDispose(stageId) {
@@ -1585,32 +1738,29 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     state.stageInfo[stageId] = null;
 
     if (stageId === "stage1") {
-      state.runSeq += 1;
       if (state.activeStageId === "stage1") {
+        state.stage1RunSeq += 1;
         state.busy.pipeline = false;
         state.activeStageId = null;
+        state.activePipeToken = 0;
         setProgress(0, 0);
       }
-      if (!state.sourceError) {
-        setStatus("OPUS-MT EN→Romance released from memory. Weights stay cached on your device.");
-      }
     } else if (stageId === "stage2") {
+      clearPendingRescoreTimers();
       state.scoreSeq += 1;
       if (state.activeStageId === "stage2") {
         state.busy.pipeline = false;
         state.activeStageId = null;
+        state.activePipeToken = 0;
         setProgress(0, 0);
-      }
-      if (!state.sourceError) {
-        setStatus("Multilingual MiniLM-L12-v2 released from memory. Stage 1 translations stay intact.");
       }
     } else if (stageId === "stage3") {
       state.backSeq += 1;
       state.busy.backtrans = false;
       updateBackTransDrawer();
-      if (!state.sourceError) {
-        setStatus("OPUS-MT FR→EN Verifier released from memory. Weights stay cached on your device.");
-      }
+    }
+    if (!state.sourceError) {
+      setStatus(formatReleaseStatus(stageId));
     }
     syncControls();
   }
@@ -1620,11 +1770,12 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     if (state.activeStageId === stageId) {
       state.busy.pipeline = false;
       state.activeStageId = null;
+      state.activePipeToken = 0;
       setProgress(0, 0);
     }
     if (stageId === "stage3") state.busy.backtrans = false;
     syncControls();
-    setStatus(`${stageId} failed: ${String(err?.message || err)}`, "err");
+    setStatus(`${STAGE_LABELS[stageId] || stageId} failed: ${String(err?.message || err)}`, "err");
   }
 
   // Mount all 3 ungrouped loaders with explicit label: and literal modelId strings
@@ -1688,9 +1839,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   for (const [id, ldr] of Object.entries(loaders)) {
     ldr.subscribe((snap) => {
       state.stageSnap[id] = snap;
-      if (snap?.isReady === false && state.ready[id]) {
-        state.ready[id] = false;
-      }
+      state.ready[id] = Boolean(snap?.isReady);
       syncControls();
     });
   }
@@ -1709,8 +1858,19 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     corePack.subscribe((packSnap) => {
       const wasPacking = state.packing;
       state.packing = packSnap.state === "busy";
-      if (wasPacking && !state.packing && state.ready.stage1 && state.sourceValid && !state.sourceError && !state.busy.pipeline) {
-        void runLocalizationPipeline();
+      if (wasPacking && !state.packing) {
+        queueMicrotask(() => {
+          if (
+            !state.packing &&
+            state.ready.stage1 &&
+            state.sourceValid &&
+            !state.sourceError &&
+            !state.readingSource &&
+            !state.busy.pipeline
+          ) {
+            void runLocalizationPipeline();
+          }
+        });
       }
     });
   }
@@ -1766,13 +1926,16 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
         } else {
           state.selectedLangs.add(l.code);
         }
-        state.runSeq += 1;
+        clearPendingRescoreTimers();
+        state.stage1RunSeq += 1;
         state.scoreSeq += 1;
+        state.renderSeq += 1;
+        state.activePipeToken = 0;
         state.busy.pipeline = false;
         state.activeStageId = null;
         setProgress(0, 0);
         rebuildMatrixDom();
-        if (state.ready.stage1 && state.sourceValid && !state.sourceError) {
+        if (state.ready.stage1 && state.sourceValid && !state.sourceError && !state.readingSource) {
           void runLocalizationPipeline();
         }
       });
@@ -1784,17 +1947,25 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     ...TARGET_LANGUAGES.map((l) => el("option", { value: l.code, textContent: `${l.code.toUpperCase()} (${l.name})` })),
   );
 
+  let dragDepth = 0;
+  function clearDropHover() {
+    dragDepth = 0;
+    delete workspaceFrame.dataset.dropHover;
+  }
+
   sourceFileInput.addEventListener("change", () => {
+    clearDropHover();
     const file = sourceFileInput.files?.[0];
     sourceFileInput.value = "";
     if (file) void handleIncomingFile(file);
   });
 
   applySourceBtn.addEventListener("click", () => {
+    if (state.readingSource) return;
     try {
       applyParsedSource({
         rawText: sourceEditor.value,
-        fileName: "custom-source.txt",
+        fileName: "",
         title: "Custom Source",
         presetId: null,
       });
@@ -1817,7 +1988,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   srtNextBtn.addEventListener("click", () => selectRowIndex(state.selectedRowIndex + 1));
 
   function buildExport(kind, lang = exportSrtLang.value || "fr") {
-    if (!state.sourceValid || !state.rows.length) return null;
+    if (state.readingSource || !state.sourceValid || state.sourceError || !state.rows.length) return null;
     const langs = activeLangs();
     if (kind === "json") {
       return {
@@ -1885,8 +2056,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     if (exp) triggerBlobDownload(exp.filename, exp.content, exp.mime);
   });
 
-  // Full-window drag-and-drop (call e.preventDefault() WITHOUT e.stopPropagation() so .mie-drop-overlay dismisses)
-  let dragDepth = 0;
+  // Full-window drag-and-drop (capture-phase hover cleanup + bubble preventDefault WITHOUT stopPropagation)
   window.addEventListener("dragenter", (e) => {
     if (!hasFileTransfer(e)) return;
     dragDepth += 1;
@@ -1901,21 +2071,18 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) delete workspaceFrame.dataset.dropHover;
   });
-  window.addEventListener("dragend", () => {
-    dragDepth = 0;
-    delete workspaceFrame.dataset.dropHover;
-  });
+  window.addEventListener("dragend", clearDropHover, { capture: true });
+  window.addEventListener("drop", clearDropHover, { capture: true });
   window.addEventListener("drop", (e) => {
-    dragDepth = 0;
-    delete workspaceFrame.dataset.dropHover;
+    clearDropHover();
     const files = e.dataTransfer?.files;
     if (!files || !files.length) return;
     e.preventDefault();
     void handleIncomingFile(files[0]);
   });
 
-  // Ctrl/Cmd+V paste (if (e.defaultPrevented) return; ignore when editing inside inputs/textareas without files)
-  document.addEventListener("paste", (e) => {
+  // Ctrl/Cmd+V paste on window (if (e.defaultPrevented) return; ignore when editing inside inputs/textareas without files)
+  window.addEventListener("paste", (e) => {
     if (e.defaultPrevented) return;
     const files = e.clipboardData?.files;
     if (files && files.length > 0) {
@@ -1933,7 +2100,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       try {
         applyParsedSource({
           rawText: text,
-          fileName: "pasted-text.txt",
+          fileName: "",
           title: "Pasted Localization Copy",
           presetId: null,
         });
@@ -1957,17 +2124,24 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     });
   }
 
-  // Responsive canvas redraw + dark-mode sync
+  // Responsive canvas redraw + ResizeObserver + dark-mode sync
   let resizeRaf = 0;
+  let chartObserver = null;
   const scheduleChartRedraw = () => {
     if (resizeRaf) return;
+    const myRenderSeq = state.renderSeq;
     resizeRaf = requestAnimationFrame(() => {
       resizeRaf = 0;
+      if (myRenderSeq !== state.renderSeq) return;
       const stats = state.sourceValid ? computeLocaleStats(state.rows, activeLangs(), state.format) : [];
       drawExpansionFidelityChart(chartCanvas, stats);
     });
   };
   window.addEventListener("resize", scheduleChartRedraw);
+  if (typeof ResizeObserver === "function" && chartCanvas?.parentElement) {
+    chartObserver = new ResizeObserver(scheduleChartRedraw);
+    chartObserver.observe(chartCanvas.parentElement);
+  }
   const darkMq = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
   darkMq?.addEventListener?.("change", scheduleChartRedraw);
 
@@ -1991,7 +2165,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     selectPreset: (id) => selectPreset(id),
     applyRawSource: (rawText, fileName) => {
       try {
-        applyParsedSource({ rawText, fileName, title: fileName, presetId: null });
+        const cleanName = typeof fileName === "string" ? fileName.trim() : "";
+        applyParsedSource({ rawText, fileName: cleanName, title: cleanName || "WebMCP Source", presetId: null });
         return { ok: true, format: state.format, rows: state.rows.length };
       } catch (err) {
         handleSourceFailure(err);
@@ -2004,6 +2179,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   window.addEventListener("pagehide", () => {
     clearPendingRescoreTimers();
     if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    chartObserver?.disconnect();
     webMcp.cleanup();
     clients.stage1.dispose("Page unloading");
     clients.stage2.dispose("Page unloading");

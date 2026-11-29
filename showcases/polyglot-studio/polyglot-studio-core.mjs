@@ -4,7 +4,7 @@
 
 export const STAGE1_MODEL_ID = "Xenova/opus-mt-en-ROMANCE";
 export const STAGE1_DTYPE = "q8";
-export const STAGE1_SIZE_MB = 113.1;
+export const STAGE1_SIZE_MB = 113.11;
 export const STAGE1_LICENSE = "Apache-2.0";
 
 export const STAGE2_MODEL_ID = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
@@ -488,6 +488,15 @@ export function parseSrtOrVtt(input, { kind = "srt" } = {}) {
 
 const DISALLOWED_BINARY_EXT_RE = /\.(png|jpe?g|webp|gif|avif|bmp|ico|pdf|zip|gz|tar|mp3|wav|ogg|mp4|webm|wasm|onnx|bin|exe|dmg)$/i;
 
+const METADATA_LEAF_KEYS = new Set(["text", "budget", "maxChars", "max_chars", "surface"]);
+
+function isMetadataLeafObject(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+  if (typeof obj.text !== "string") return false;
+  const keys = Object.keys(obj);
+  return keys.length > 0 && keys.every((k) => METADATA_LEAF_KEYS.has(k));
+}
+
 /**
  * Auto-detect and parse an uploaded, pasted, or preset source document into structured localization rows.
  * Throws descriptive errors for binary, malformed, empty, or non-localizable files.
@@ -564,7 +573,7 @@ export function detectAndParseSource(rawText, fileName = "", formatHint = "") {
             });
           }
         } else if (v && typeof v === "object" && !Array.isArray(v)) {
-          if (typeof v.text === "string" && v.text.trim()) {
+          if (isMetadataLeafObject(v) && v.text.trim()) {
             const budget = Number(v.budget ?? v.maxChars ?? v.max_chars);
             items.push({
               id: `row-${items.length + 1}`,
@@ -589,7 +598,8 @@ export function detectAndParseSource(rawText, fileName = "", formatHint = "") {
   if (format === "srt" || format === "vtt") {
     const cues = parseSrtOrVtt(clean, { kind: format });
     if (!cues.length) {
-      throw new Error(`No valid ${format.toUpperCase()} timestamp cues found (expected HH:MM:SS,${format === "srt" ? "mmm" : ""} --> ...).`);
+      const sep = format === "vtt" ? "." : ",";
+      throw new Error(`No valid ${format.toUpperCase()} timestamp cues found (expected HH:MM:SS${sep}mmm --> ...).`);
     }
     return { format, items: cues, meta: { totalRows: cues.length } };
   }
@@ -753,7 +763,7 @@ export function formatLocalizedSrt(rows, langCode) {
     const tc = row?.timecodeSrt || `${formatSrtTimestamp(row?.startTs || "00:00:00,000")} --> ${formatSrtTimestamp(row?.endTs || "00:00:03,000")}`;
     const rawText = code === "en" ? row?.source : row?.translations?.[code]?.translation || row?.source || "";
     const body = sanitizeSrtCueText(rawText);
-    const num = String(row?.cueNumber || idx).trim();
+    const num = String(row?.cueNumber || idx).replace(/[\r\n]+/g, " ").trim();
     blocks.push(`${num}\n${tc}\n${body}`);
     idx += 1;
   }
@@ -768,7 +778,7 @@ export function formatLocalizedVtt(rows, langCode) {
     const tc = row?.timecodeVtt || `${formatVttTimestamp(row?.startTs || "00:00:00.000")} --> ${formatVttTimestamp(row?.endTs || "00:00:03.000")}`;
     const rawText = code === "en" ? row?.source : row?.translations?.[code]?.translation || row?.source || "";
     const body = sanitizeVttCueText(rawText);
-    const cueId = String(row?.cueNumber || row?.key || idx).replace(/-->/g, "->").trim();
+    const cueId = String(row?.cueNumber || row?.key || idx).replace(/[\r\n]+/g, " ").replace(/-->/g, "->").trim();
     blocks.push(`${cueId}\n${tc}\n${body}`);
     idx += 1;
   }
@@ -879,6 +889,26 @@ export function computeLocaleStats(rows, langCodes, format = "json") {
   });
 }
 
+/**
+ * Escape Markdown inline syntax and normalize line breaks for QA Audit Markdown cells and prose.
+ */
+export function escapeMarkdownInline(value) {
+  return String(value ?? "")
+    .replace(/\r\n|\r|\n/g, " ")
+    .replace(/[\\`*_[\]()|<>#]/g, "\\$&");
+}
+
+function formatMarkdownInlineCode(value) {
+  const clean = String(value ?? "").replace(/\r\n|\r|\n/g, " ");
+  let maxRun = 0;
+  for (const m of clean.matchAll(/`+/g)) {
+    if (m[0].length > maxRun) maxRun = m[0].length;
+  }
+  const fence = "`".repeat(maxRun + 1);
+  const pad = clean.startsWith("`") || clean.endsWith("`") ? " " : "";
+  return `${fence}${pad}${clean}${pad}${fence}`;
+}
+
 export function formatQaAuditMarkdown({
   sourceTitle = "Localization Project",
   format = "json",
@@ -889,7 +919,7 @@ export function formatQaAuditMarkdown({
   const langs = normalizeTargetCodes(langCodes);
   const stats = computeLocaleStats(rows, langs, format);
   const lines = [
-    `# Polyglot Localization QA Audit — ${sourceTitle}`,
+    `# Polyglot Localization QA Audit — ${escapeMarkdownInline(sourceTitle)}`,
     "",
     `- **Format:** \`${format}\` · **Items:** ${rows.length} · **Locales:** ${langs.map((c) => c.toUpperCase()).join(", ")}`,
     `- **Stage 1 Translator:** \`${STAGE1_MODEL_ID}\` (${STAGE1_DTYPE}, ${stageInfo?.stage1?.device || "wasm"})`,
@@ -906,28 +936,28 @@ export function formatQaAuditMarkdown({
     const cosStr = s.meanCosine !== null ? s.meanCosine.toFixed(3) : "–";
     const alerts = s.overflowCount + s.cpsAlerts;
     lines.push(
-      `| ${s.code.toUpperCase()} (${s.name}) | ${s.translatedCount}/${rows.length} | ${expStr} | ${cosStr} | ${s.fidelityLabel} | ${alerts} | ${s.placeholderIssues} |`,
+      `| ${s.code.toUpperCase()} (${escapeMarkdownInline(s.name)}) | ${s.translatedCount}/${rows.length} | ${expStr} | ${cosStr} | ${s.fidelityLabel} | ${alerts} | ${s.placeholderIssues} |`,
     );
   }
   lines.push("", "## Item Matrix", "");
   for (const row of rows) {
-    lines.push(`### \`${row.key}\``, "", `- **EN:** ${row.source}`);
+    lines.push(`### ${formatMarkdownInlineCode(row.key)}`, "", `- **EN:** ${escapeMarkdownInline(row.source)}`);
     for (const code of langs) {
       const cell = row?.translations?.[code];
       if (!cell?.translation) continue;
       const exp = computeExpansionMetrics(row.source, cell.translation, row.budgetChars);
       const cos = Number.isFinite(cell.cosine) ? cell.cosine.toFixed(3) : "–";
       const ph = checkPlaceholderIntegrity(row.source, cell.translation);
-      const phNote = ph.status === "missing" ? ` · Missing placeholders: ${ph.missing.join(", ")}` : "";
+      const phNote = ph.status === "missing" ? ` · Missing placeholders: ${escapeMarkdownInline(ph.missing.join(", "))}` : "";
       lines.push(
-        `- **${code.toUpperCase()}:** ${cell.translation} _(${exp.expansionPct >= 0 ? "+" : ""}${exp.expansionPct.toFixed(1)}% · cos ${cos}${phNote})_`,
+        `- **${code.toUpperCase()}:** ${escapeMarkdownInline(cell.translation)} _(${exp.expansionPct >= 0 ? "+" : ""}${exp.expansionPct.toFixed(1)}% · cos ${cos}${phNote})_`,
       );
     }
     if (row?.backTranslation?.translation) {
       const btCos = Number.isFinite(row.backTranslation.cosine)
         ? ` · cos ${row.backTranslation.cosine.toFixed(3)}`
         : "";
-      lines.push(`- **FR→EN Back-Translation:** ${row.backTranslation.translation}${btCos}`);
+      lines.push(`- **FR→EN Back-Translation:** ${escapeMarkdownInline(row.backTranslation.translation)}${btCos}`);
     }
     lines.push("");
   }

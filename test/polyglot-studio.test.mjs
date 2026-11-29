@@ -20,6 +20,7 @@ import {
   csvCell,
   CURATED_PRESETS,
   detectAndParseSource,
+  escapeMarkdownInline,
   extractPlaceholders,
   formatI18nBundle,
   formatLocalizedSrt,
@@ -114,8 +115,33 @@ Hello browser subtitle!
   assert.throws(() => detectAndParseSource("{bad json", "broken.json"), /Invalid JSON/i);
   assert.throws(() => detectAndParseSource("[]", "array.json"), /plain object/i);
   assert.throws(() => detectAndParseSource("{}", "empty.json"), /zero non-empty string/i);
-  assert.throws(() => detectAndParseSource("No timestamps here", "bad.srt"), /No valid SRT/i);
+  assert.throws(() => detectAndParseSource("No timestamps here", "bad.srt"), /HH:MM:SS,mmm/);
+  assert.throws(() => detectAndParseSource("No timestamps here", "bad.vtt"), /HH:MM:SS\.mmm/);
   assert.equal(parseSrtOrVtt("").length, 0);
+
+  // Nested i18n JSON sibling keys alongside `text` must recurse instead of dropping siblings
+  const nestedJson = JSON.stringify({
+    cta: { text: "Save", aria: "Save draft" },
+    badge: { text: "Local", budget: 12, surface: "pill" },
+  });
+  const parsedNested = detectAndParseSource(nestedJson, "");
+  assert.equal(parsedNested.format, "json");
+  assert.deepEqual(
+    parsedNested.items.map((x) => [x.key, x.source, x.budgetChars]),
+    [
+      ["cta.text", "Save", null],
+      ["cta.aria", "Save draft", null],
+      ["badge", "Local", 12],
+    ],
+  );
+
+  // CSV auto-detect with empty fileName ("") + 0-row CSV header + ragged CSV normalization
+  const rawCsv = `id,english_copy,budget\nR1,"Save changes",24\nR2,"Cancel"`;
+  const parsedCsv = detectAndParseSource(rawCsv, "");
+  assert.equal(parsedCsv.format, "csv");
+  assert.equal(parsedCsv.items.length, 2);
+  assert.equal(parsedCsv.items[1].budgetChars, null);
+  assert.throws(() => detectAndParseSource("id,english_copy\n", "empty.csv"), /at least one data row/i);
 });
 
 // ── 2. Placeholders, Subtitles, Fidelity & Word Diff ─────────────────────────
@@ -214,9 +240,22 @@ test("exports sanitize SRT/VTT cue bodies and neutralize CSV spreadsheet formula
 
   const stats = computeLocaleStats(rows, ["fr"], "json");
   assert.equal(stats[0].meanCosine, 0.88);
-  const md = formatQaAuditMarkdown({ sourceTitle: "Test", format: "json", rows, langCodes: ["fr"] });
-  assert.match(md, /# Polyglot Localization QA Audit/);
-  assert.match(md, /cta\.save/);
+  const md = formatQaAuditMarkdown({
+    sourceTitle: "Test | *Title* #1",
+    format: "json",
+    rows: [
+      {
+        ...rows[0],
+        key: "cta.`save`",
+        source: "Save *draft* | [docs](http://x)\nLine 2",
+      },
+    ],
+    langCodes: ["fr"],
+  });
+  assert.match(md, /# Polyglot Localization QA Audit — Test \\\| \\\*Title\\\* \\#1/);
+  assert.match(md, /### `` cta\.`save` ``/);
+  assert.match(md, /Save \\\*draft\\\* \\\| \\\[docs\\\]\\\(http:\/\/x\\\) Line 2/);
+  assert.equal(escapeMarkdownInline("a|b<c>\nd"), "a\\|b\\<c\\> d");
 });
 
 // ── 4. StageWorkerClient Lifecycle & WebMCP Registration ─────────────────────
@@ -419,6 +458,7 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
 
   assert.match(html, /<body class="app-shell">/);
   assert.match(html, /<header class="studio-bar" data-studio-bar>/);
+  assert.match(html, /<nav class="studio-brand crumbs" aria-label="Breadcrumb">/);
   assert.match(html, /<main id="main-content"/);
   assert.match(html, /<div data-model-pack><\/div>/);
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/);
@@ -462,9 +502,12 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
   assert.equal(STAGE1_MODEL_ID, "Xenova/opus-mt-en-ROMANCE");
   assert.equal(STAGE2_MODEL_ID, "Xenova/paraphrase-multilingual-MiniLM-L12-v2");
   assert.equal(STAGE3_MODEL_ID, "Xenova/opus-mt-fr-en");
-  assert.equal(STAGE1_SIZE_MB, 113.1);
+  assert.equal(STAGE1_SIZE_MB, 113.11);
   assert.equal(STAGE2_SIZE_MB, 118);
   assert.equal(STAGE3_SIZE_MB, 107.47);
+  assert.match(js, /activePipeToken/);
+  assert.match(js, /readingSource/);
+  assert.match(js, /capture:\s*true/);
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage1)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage2)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage3)));
