@@ -727,6 +727,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/ogg", "audio/webm", "audio/flac"],
     sampleLocalFile: "app.js",
   },
+  "narrator.webai.show": {
+    mount: "/showcases/video-narrator",
+    name: "Video Narrator — Live Video Audio-Description & Alt-Text Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["video/*", "video/mp4", "video/webm", "video/quicktime"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -833,7 +840,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["3d.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "vault.webai.show"],
+    ["3d.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "narrator.webai.show", "vault.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(

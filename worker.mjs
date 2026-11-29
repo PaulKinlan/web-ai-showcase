@@ -151,6 +151,18 @@ const MAGIC_CANVAS_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const VIDEO_NARRATOR_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "video/*": Object.freeze([".mp4", ".webm", ".mov", ".m4v", ".ogv"]),
+      "video/mp4": Object.freeze([".mp4", ".m4v"]),
+      "video/webm": Object.freeze([".webm"]),
+      "video/quicktime": Object.freeze([".mov"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -490,6 +502,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🎛️",
     permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
     fileHandlers: SOUND_LAB_FILE_HANDLERS,
+  }),
+  "narrator.webai.show": Object.freeze({
+    host: "narrator.webai.show",
+    slug: "video-narrator",
+    mount: "/showcases/video-narrator",
+    name: "Video Narrator — Live Video Audio-Description & Alt-Text Studio · Web AI Showcase",
+    shortName: "Video Narrator",
+    description:
+      "Zero-upload WCAG 2.2 AA video audio-description and alt-text storyboard studio chaining Meta DINOv3 shot-cut detection (21.94 MB), ViT-GPT2 scene captioning (~250 MB), and KittenTTS Nano 0.8 narration (27.65 MB) off the main thread.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎬",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: VIDEO_NARRATOR_FILE_HANDLERS,
   }),
 });
 
