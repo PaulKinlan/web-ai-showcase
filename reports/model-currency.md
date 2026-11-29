@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:51:57.808Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:55:13.039Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **450** · scanned: **450** · unique HF repos health-checked: **557**
-  (446 cited · 425 weight-serving · 46 config/tokenizer-only)
+- Built routes: **451** · scanned: **451** · unique HF repos health-checked: **559**
+  (447 cited · 426 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -128,6 +128,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `gpt2-text-generation` (transformers.js, int8): `Xenova/gpt2` · config-only: `Xenova/gpt2`
 - `roberta-fill-mask` (transformers.js, q8): `Xenova/roberta-base` · config-only: `Xenova/roberta-base`
 - `multilingual-e5-large` (transformers.js, q8): `Xenova/bge-reranker-base`, `Xenova/multilingual-e5-large`
+- `paraphrase-multilingual-mpnet-base-v2` (transformers.js, q8): `Xenova/paraphrase-multilingual-mpnet-base-v2`
 - `qwen3-embedding-0-6b` (transformers.js, q8): `onnx-community/Qwen3-Embedding-0.6B-ONNX`
 - `distilbert-base-uncased` (transformers.js, q8): `Xenova/distilbert-base-uncased` · config-only: `Xenova/distilbert-base-uncased`
 - `nsfw-image-detection` (transformers.js, q8): `AdamCodd/vit-base-nsfw-detector`
