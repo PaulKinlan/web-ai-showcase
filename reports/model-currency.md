@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T03:26:02.186Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T03:27:32.654Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **395** · scanned: **395** · unique HF repos health-checked: **463**
-  (392 cited · 377 weight-serving · 45 config/tokenizer-only)
+- Built routes: **397** · scanned: **397** · unique HF repos health-checked: **467**
+  (394 cited · 379 weight-serving · 45 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -256,6 +256,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `code-embeddings` (transformers.js, q8): `jinaai/jina-embeddings-v2-base-code`
 - `distilroberta-finetuned-financial-news-sentiment-analysis` (transformers.js, q8): `Xenova/distilroberta-finetuned-financial-news-sentiment-analysis`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
+- `opus-mt-ko-en` (transformers.js, q8): `Xenova/opus-mt-ko-en`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
 - `tinyroberta-squad2` (transformers.js, q8): `onnx-community/tinyroberta-squad2-ONNX`
 - `opus-mt-es-en` (unknown, q8): `Xenova/opus-mt-es-en`
@@ -463,3 +464,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `jina-reranker-v1-turbo-en` (transformers.js, q8): no explicit model id in source · config-only: `jinaai/jina-reranker-v1-turbo-en`
 - `mxbai-embed-xsmall-v1` (transformers.js, q8): `Xenova/ms-marco-MiniLM-L-6-v2`, `mixedbread-ai/mxbai-embed-xsmall-v1`
 - `mdbr-leaf-mt` (transformers.js, q8): `MongoDB/mdbr-leaf-mt`, `Xenova/ms-marco-MiniLM-L-6-v2`
+- `swin-tiny` (transformers.js, q8): `Xenova/swin-tiny-patch4-window7-224`
