@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T00:01:00.212Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T00:02:43.027Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **359** · scanned: **359** · unique HF repos health-checked: **401**
-  (356 cited · 341 weight-serving · 43 config/tokenizer-only)
+- Built routes: **360** · scanned: **360** · unique HF repos health-checked: **403**
+  (357 cited · 342 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -427,3 +427,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `rampart-pii` (unknown, q4): `nationaldesignstudio/rampart`
 - `mdbr-leaf-ir` (transformers.js, q8): `MongoDB/mdbr-leaf-ir`
 - `granite-timeseries-patchtst` (transformers.js, q8): `onnx-community/granite-timeseries-patchtst`
+- `dfine-small-obj365` (unknown, q8): `onnx-community/dfine_s_obj365-ONNX`
