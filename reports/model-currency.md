@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T04:05:08.792Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T04:17:52.901Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **409** · scanned: **409** · unique HF repos health-checked: **489**
-  (406 cited · 391 weight-serving · 45 config/tokenizer-only)
+- Built routes: **410** · scanned: **410** · unique HF repos health-checked: **490**
+  (407 cited · 392 weight-serving · 45 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -478,3 +478,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `wav2vec2-base-superb-ks` (transformers.js, q8): `Xenova/wav2vec2-base-superb-ks`
 - `whisper-tiny` (transformers.js, q8): `Xenova/whisper-tiny`
 - `gte-base-en-v1-5` (transformers.js, q8): `Alibaba-NLP/gte-base-en-v1.5`
+- `tmr-ai-text-detector` (transformers.js, q8): `onnx-community/tmr-ai-text-detector-ONNX`
