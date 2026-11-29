@@ -194,7 +194,6 @@
       import { createModelLoader } from "../../../lib/model-loader.js";
       import {
         clampNumBeams,
-        escapeCsvCell,
         evaluateTurkishQualityFlags,
         formatBatchCsv,
         formatBatchJson,
@@ -259,12 +258,21 @@
         $("exportI18nBtn").disabled = !hasOut || currentMode !== "json";
       }
 
-      function refreshParsedState({ preserveStatus = false } = {}) {
+      function cancelActiveBatchState() {
+        runSeq += 1;
+        if (activeJobId) engine.cancelBatch(activeJobId);
+        busy = false;
+        cancelRequested = false;
+        activeJobId = 0;
+      }
+
+      function refreshParsedState({ preserveStatus = false, resetColumn = false } = {}) {
         const raw = $("rawInput").value;
         parsedItems = [];
         csvState = null;
         $("colWrap").hidden = currentMode !== "csv";
         $("jsonPreviewWrap").hidden = currentMode !== "json";
+        if (currentMode !== "csv") $("colSelect").replaceChildren();
 
         if (!raw.trim()) {
           $("mParsed").textContent = "0";
@@ -279,7 +287,8 @@
             if (!parsed.headers.length || !parsed.rows.length) {
               throw new Error("CSV needs a header row and at least one data row.");
             }
-            const prevIdx = Number($("colSelect").value);
+            const rawCol = $("colSelect").value;
+            const prevIdx = resetColumn || rawCol === "" ? -1 : Number(rawCol);
             const selectedCol = Number.isInteger(prevIdx) && prevIdx >= 0 && prevIdx < parsed.headers.length
               ? prevIdx
               : parsed.defaultTextCol;
@@ -319,12 +328,10 @@
       }
 
       function setMode(mode, { resetText = true } = {}) {
-        runSeq += 1;
-        busy = false;
-        cancelRequested = false;
-        activeJobId = 0;
+        cancelActiveBatchState();
         currentMode = mode;
         lastBatchSnapshot = null;
+        $("colSelect").replaceChildren();
         $("multiFileBadge").hidden = true;
         $("batchProgress").hidden = true;
         for (const b of [$("modeCsvBtn"), $("modeMdBtn"), $("modeJsonBtn")]) {
@@ -351,7 +358,7 @@
         $("mTokSec").textContent = "—";
         $("mGlossary").textContent = "—";
         $("mQuality").textContent = "—";
-        refreshParsedState();
+        refreshParsedState({ resetColumn: true });
       }
 
       $("glossaryInput").value = PRACTICAL_GLOSSARY_SAMPLE;
@@ -363,15 +370,13 @@
       $("resetSampleBtn").addEventListener("click", () => setMode(currentMode, { resetText: true }));
 
       $("rawInput").addEventListener("input", () => {
-        runSeq += 1;
-        busy = false;
+        cancelActiveBatchState();
         lastBatchSnapshot = null;
         $("multiFileBadge").hidden = true;
         refreshParsedState();
       });
       $("colSelect").addEventListener("change", () => {
-        runSeq += 1;
-        busy = false;
+        cancelActiveBatchState();
         lastBatchSnapshot = null;
         refreshParsedState();
       });
@@ -380,8 +385,7 @@
         const files = Array.from(fileList || []);
         if (!files.length) return;
         const myUpload = ++uploadSeq;
-        runSeq += 1;
-        busy = false;
+        cancelActiveBatchState();
         readingFile = true;
         hasInputError = false;
         lastBatchSnapshot = null;
@@ -425,7 +429,7 @@
             $("multiFileBadge").textContent = `Loaded ${files.length} file(s): ${files.map((f) => f.name).join(", ")}`;
             $("multiFileBadge").hidden = false;
           }
-          refreshParsedState({ preserveStatus: true });
+          refreshParsedState({ preserveStatus: true, resetColumn: true });
           if (!hasInputError) {
             setStatus(`Loaded ${files.length} file(s) (${parsedItems.length} translatable items).`, "ok");
           }
@@ -495,6 +499,7 @@
         const pasted = e.clipboardData?.getData("text/plain");
         if (pasted && pasted.trim()) {
           e.preventDefault();
+          cancelActiveBatchState();
           $("rawInput").value = pasted.trim();
           lastBatchSnapshot = null;
           refreshParsedState();

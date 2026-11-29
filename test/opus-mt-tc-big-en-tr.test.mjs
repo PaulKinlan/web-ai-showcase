@@ -561,6 +561,41 @@ test("worker.js and all 5 HTML/CSS routes obey strict repo invariants, vm.Script
   assert.match(mmHtml, /s2ReleasedAt\s*=\s*-Infinity/);
   assert.match(mmHtml, /siblingLoader\?\.getSnapshot\?\.\(\)/);
 
+  const basicsHtml = fs.readFileSync(
+    path.join(ROOT, "models/opus-mt-tc-big-en-tr/basics/index.html"),
+    "utf8",
+  );
+  assert.match(
+    basicsHtml,
+    /Arm A \$\{a\.inTokens\}→\$\{a\.outTokens\} tok \(\$\{a\.metrics\.ortho\.agglutinatedCount\} agglutinated\) vs Arm B \$\{b\.inTokens\}→\$\{b\.outTokens\} tok \(\$\{b\.metrics\.ortho\.agglutinatedCount\} agglutinated/,
+    "basics: ablationStatus must report Arm B agglutinatedCount separately from Arm A",
+  );
+
+  const practicalHtml = fs.readFileSync(
+    path.join(ROOT, "models/opus-mt-tc-big-en-tr/practical/index.html"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    practicalHtml,
+    /\bescapeCsvCell\b/,
+    "practical: must not keep unused escapeCsvCell import",
+  );
+  assert.match(
+    practicalHtml,
+    /rawCol === "" \? -1 : Number\(rawCol\)/,
+    "practical: must treat empty colSelect.value as unset (-1) so defaultTextCol wins",
+  );
+  assert.match(
+    practicalHtml,
+    /function cancelActiveBatchState\(\)[\s\S]*engine\.cancelBatch\(activeJobId\)/,
+    "practical: must cancel active worker batch via cancelActiveBatchState()",
+  );
+  assert.match(
+    practicalHtml,
+    /refreshParsedState\(\{ preserveStatus: true, resetColumn: true \}\)/,
+    "practical: handleFiles must reset column selection to defaultTextCol on newly uploaded CSVs",
+  );
+
   const suite = JSON.parse(
     fs.readFileSync(path.join(ROOT, "models/opus-mt-tc-big-en-tr/conformance.json"), "utf8"),
   );
