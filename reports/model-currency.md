@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T02:33:07.753Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T02:39:13.367Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **381** · scanned: **381** · unique HF repos health-checked: **440**
-  (378 cited · 363 weight-serving · 43 config/tokenizer-only)
+- Built routes: **383** · scanned: **383** · unique HF repos health-checked: **444**
+  (380 cited · 365 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -177,6 +177,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `romanian-voxpopuli-asr` (raw-ort, fp32): `OpenVoiceOS/wav2vec2-base-10k-voxpopuli-ft-ro-onnx`
 - `hungarian-voxpopuli-asr` (raw-ort, fp32): `OpenVoiceOS/wav2vec2-base-10k-voxpopuli-ft-hu-onnx`
 - `croatian-voxpopuli-asr` (raw-ort, fp32): `OpenVoiceOS/wav2vec2-base-10k-voxpopuli-ft-hr-onnx`
+- `jina-embeddings-v2-small-en` (transformers.js, q8): `Xenova/jina-embeddings-v2-small-en`
 - `opus-mt-nl-en` (transformers.js, q8): `Xenova/opus-mt-nl-en`
 - `table-transformer` (transformers.js, q8): `Xenova/table-transformer-detection`, `Xenova/table-transformer-structure-recognition`
 - `clipseg-text-segmentation` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/clipseg-rd64-refined`
@@ -291,6 +292,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `pii-detection-redaction` (transformers.js, q8): `phatvo/deberta_finetuned_pii-ONNX`
 - `rtdetr-r50vd` (unknown, q8): `onnx-community/rtdetr_r50vd`
 - `mobilevit-small` (transformers.js, fp32): `Xenova/mobilevit-small`
+- `opus-mt-ja-en` (transformers.js, q8): `Xenova/opus-mt-ja-en`
 - `mobilenetv4-conv-small-e2400-r224-in1k` (transformers.js, fp32): `onnx-community/mobilenetv4_conv_small.e2400_r224_in1k`
 - `depth-anything-v2-large` (transformers.js, fp16): `onnx-community/depth-anything-v2-large`
 - `pp-doclayoutv3` (raw-ort, fp32): `alex-dinh/PP-DocLayoutV3-ONNX`
