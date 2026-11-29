@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/ruri-v3-30m/basics/" />
+    <meta property="og:url" content="https://webai.show/models/ruri-v3-30m/basics/" />
+    <title>Basics: Inside Ruri v3 30M — Prefix Ablation, 128-Token Clip &amp; SentencePiece · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Look inside cl-nagoya/ruri-v3-30m (43.78 MB q8 WASM, Apache-2.0): live 1+3 prefix asymmetry ablation (検索クエリ/検索文書/トピック/bare), long-context vs 128-token truncation ablation, and Japanese SentencePiece 102,400-vocab subword breakdown."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../ruri.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ruri-v3-30m</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Ruri v3 30M use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">
+          Basics · Inside Ruri v3 30M · 43.78 MB WASM q8 · Apache-2.0
+        </p>
+        <h1>Inside Ruri v3 30M: Prefixes, Long-Context Window &amp; SentencePiece</h1>
+        <p class="lede">
+          Three controlled ablations running live on <code>onnx-community/ruri-v3-30m-ONNX</code>:
+          (1) <strong>1+3 prefix asymmetry</strong>, (2) <strong>full ModernBERT-Ja context vs 128-token truncation</strong>,
+          and (3) <strong>102,400-token SentencePiece subword breakdown</strong> without external MeCab segmentation.
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top: 0">1 · On-device Model &amp; Cache</h2>
+        <div id="loader"></div>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="ablate-h">
+        <h2 id="ablate-h" style="margin-top: 0">2 · Prefix Asymmetry &amp; Long-Context vs 128-Token Clip</h2>
+        <p class="muted">
+          Documents <code>L1</code> and <code>L2</code> open with an identical Japanese preamble exceeding 128 tokens
+          and diverge only in Chapter 2 (local Worker vs cloud billing). A 128-token clip cannot see Chapter 2,
+          so both score almost identically; full context (2,048 cap) separates them.
+        </p>
+
+        <div id="dropzone" class="ruri-dropzone">
+          <span class="muted" style="font-size: 0.86rem">
+            Drop a <code>.txt</code>, <code>.md</code>, <code>.csv</code>, or <code>.json</code> document to tokenize &amp;
+            ablate, paste with <code>Ctrl/Cmd+V</code>, or upload:
+          </span>
+          <label class="ruri-file-label" id="uploadLabel">
+            <span>Upload Japanese text file</span>
+            <input
+              id="basicsFileInput"
+              type="file"
+              accept=".txt,.md,.csv,.json,text/plain,text/csv,application/json"
+              aria-label="Upload text file for prefix and context ablation"
+            />
+          </label>
+        </div>
+
+        <div class="ruri-field">
+          <label for="ablateQuery">Ablation query</label>
+          <input id="ablateQuery" type="text" class="ruri-input" lang="ja" spellcheck="false" />
+        </div>
+
+        <div class="ruri-toolbar">
+          <div class="ruri-field" style="flex: 1 1 12rem; margin: 0">
+            <label for="fullCapSelect">Full-context token cap</label>
+            <select id="fullCapSelect">
+              <option value="512">512 tokens</option>
+              <option value="1024">1,024 tokens</option>
+              <option value="2048" selected>2,048 tokens (default)</option>
+              <option value="4096">4,096 tokens</option>
+            </select>
+          </div>
+          <button id="runAblationBtn" type="button" disabled>Run Prefix &amp; Context Ablations</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Ablation CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="ruri-metrics" aria-label="Ablation telemetry">
+          <div class="ruri-metric"><span>Query+Doc margin</span><strong id="mQdMargin">—</strong></div>
+          <div class="ruri-metric"><span>Bare "" margin</span><strong id="mBareMargin">—</strong></div>
+          <div class="ruri-metric"><span>Full-ctx L1−L2 gap</span><strong id="mFullGap">—</strong></div>
+          <div class="ruri-metric"><span>128-tok L1−L2 gap</span><strong id="mClipGap">—</strong></div>
+          <div class="ruri-metric"><span>NaN count</span><strong id="mNan">—</strong></div>
+        </div>
+
+        <div class="ruri-grid-2">
+          <div class="ruri-card">
+            <h3>1+3 Prefix Asymmetry Matrix</h3>
+            <canvas
+              id="prefixCanvas"
+              class="ruri-canvas"
+              role="img"
+              aria-label="Grouped comparison of prefix schemes on relevant vs distractor cosine"
+            ></canvas>
+            <div class="ruri-table-wrap">
+              <table class="ruri-table">
+                <caption class="ruri-sr-only">Prefix scheme ablation scores</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Prefix Pair</th>
+                    <th scope="col" class="num">L1 (Relevant)</th>
+                    <th scope="col" class="num">L2 (Distractor)</th>
+                    <th scope="col" class="num">Margin</th>
+                  </tr>
+                </thead>
+                <tbody id="prefixTbody">
+                  <tr><td colspan="4" class="muted">Waiting for ablation run…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="ruri-card">
+            <h3>Full Context vs 128-Token Truncation</h3>
+            <canvas
+              id="clipCanvas"
+              class="ruri-canvas"
+              role="img"
+              aria-label="Full context vs 128-token clipped cosine scores"
+            ></canvas>
+            <div class="ruri-table-wrap">
+              <table class="ruri-table">
+                <caption class="ruri-sr-only">Context truncation ablation scores</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Document</th>
+                    <th scope="col" class="num">Exact Tok</th>
+                    <th scope="col" class="num">Full Cos</th>
+                    <th scope="col" class="num">128-Tok Cos</th>
+                  </tr>
+                </thead>
+                <tbody id="clipTbody">
+                  <tr><td colspan="4" class="muted">Waiting for ablation run…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="tok-h">
+        <h2 id="tok-h" style="margin-top: 0">3 · Japanese SentencePiece Subword &amp; Script Breakdown</h2>
+        <p class="muted">
+          Inspect how Ruri v3's 102,400-token SentencePiece vocabulary splits Kanji, Hiragana, Katakana, and ASCII
+          without any external morphological analyzer.
+        </p>
+
+        <fieldset class="ruri-fieldset">
+          <legend class="ruri-legend">Tokenization presets</legend>
+          <div class="ruri-chips" id="tokPresetBar" role="group" aria-label="Tokenization text presets"></div>
+        </fieldset>
+
+        <div class="ruri-field">
+          <label for="tokInput">Text to inspect with SentencePiece</label>
+          <textarea id="tokInput" class="ruri-textarea" style="min-block-size: 5rem" lang="ja" spellcheck="false"></textarea>
+        </div>
+
+        <div class="ruri-toolbar">
+          <button id="tokenizeBtn" type="button" disabled>Inspect Subword Tokens</button>
+        </div>
+
+        <div class="ruri-metrics" aria-label="Tokenization metrics">
+          <div class="ruri-metric"><span>Total tokens</span><strong id="tCount">—</strong></div>
+          <div class="ruri-metric"><span>Non-space chars</span><strong id="tChars">—</strong></div>
+          <div class="ruri-metric"><span>Fertility (tok/char)</span><strong id="tFertility">—</strong></div>
+          <div class="ruri-metric"><span>Script profile</span><strong id="tScript">—</strong></div>
+        </div>
+
+        <div class="ruri-tokens" id="tokenPieces" aria-label="Decoded SentencePiece subword tokens"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top: 0">4 · Inspect Implementation</h2>
+        <details
+          class="show-code"
+          data-src="../ruri-core.mjs"
+          data-lines="91-96"
+          data-label="models/ruri-v3-30m/ruri-core.mjs · formatRuriText()"
+        >
+          <summary>Show the code — Idempotent Ruri v3 1+3 prefix formatting</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="../worker.js"
+          data-lines="204-242"
+          data-label="models/ruri-v3-30m/worker.js · extractTokens()"
+        >
+          <summary>Show the code — Off-thread SentencePiece token extraction</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Back to overview</a> ·
+      <a href="../practical/">Next: Practical KB Search →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_LONG_PASSAGES,
+        CLIP_BASELINE_TOKENS,
+        cosineSimilarity,
+        formatExportCsv,
+        formatExportJson,
+        formatRuriText,
+        MODEL_SIZE_MB,
+        parseCorpusFile,
+        stripRuriPrefix,
+        summarizeTokens,
+        TOKENIZATION_SAMPLES,
+        WASM_DTYPE,
+      } from "../ruri-core.mjs";
+      import {
+        clearEl,
+        el,
+        renderComparisonBars,
+        revokePendingDownloads,
+        RuriEmbedEngine,
+        setupTextInputSurface,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../ruri-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new RuriEmbedEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let customDocs = BASICS_LONG_PASSAGES.documents.map((d) => ({ ...d }));
+      let lastSnapshot = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const s = $("runStatus");
+        s.textContent = text;
+        s.hidden = !text;
+        s.classList.toggle("err", Boolean(isError));
+        s.classList.toggle("ok", Boolean(isOk) && !isError);
+      }
+
+      function clearInputError() {
+        const s = $("runStatus");
+        if (s.classList.contains("err")) {
+          s.classList.remove("err");
+          s.textContent = "";
+          s.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        const reading = inputSurface?.isReading?.() ?? false;
+        $("runAblationBtn").disabled = !modelReady || busy || reading;
+        $("tokenizeBtn").disabled = !modelReady || busy || reading;
+        $("exportCsvBtn").disabled = !lastSnapshot || busy;
+        $("exportJsonBtn").disabled = !lastSnapshot || busy;
+        for (const b of $("tokPresetBar").querySelectorAll("button")) b.disabled = busy || reading;
+        inputSurface?.syncDisabled?.();
+      }
+
+      function renderTokPresets() {
+        const bar = $("tokPresetBar");
+        clearEl(bar);
+        TOKENIZATION_SAMPLES.forEach((sample, idx) => {
+          bar.append(
+            el(
+              "button",
+              {
+                type: "button",
+                className: "ruri-chip",
+                "data-id": sample.id,
+                "aria-pressed": idx === 0 ? "true" : "false",
+                onClick: () => {
+                  clearInputError();
+                  $("tokInput").value = sample.text;
+                  for (const b of bar.querySelectorAll("button")) {
+                    b.setAttribute("aria-pressed", b.dataset.id === sample.id ? "true" : "false");
+                  }
+                  if (modelReady && !busy) void runTokenizeOnly();
+                },
+              },
+              sample.label,
+            ),
+          );
+        });
+      }
+
+      function renderTokensUI(text, tokRow) {
+        const summary = summarizeTokens(text, tokRow.tokens);
+        $("tCount").textContent = String(tokRow.tokenCount);
+        $("tChars").textContent = String(summary.chars);
+        $("tFertility").textContent = summary.fertility.toFixed(2);
+        $("tScript").textContent = summary.scriptHint;
+
+        const container = $("tokenPieces");
+        clearEl(container);
+        for (const tok of tokRow.tokens) {
+          container.append(
+            el(
+              "span",
+              { className: "ruri-tok", "data-script": tok.script },
+              el("span", { textContent: tok.piece }),
+              el("span", { className: "ruri-tok-id", textContent: `#${tok.id}` }),
+            ),
+          );
+        }
+      }
+
+      async function runTokenizeOnly() {
+        if (!modelReady || busy) return;
+        const text = $("tokInput").value.trim();
+        if (!text) return setStatus("Enter text to inspect tokenization.", { isError: true });
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          const out = await engine.tokenize([text]);
+          if (seq !== runSeq || !modelReady) return;
+          renderTokensUI(text, out.rows[0]);
+          setStatus(
+            `Tokenized ${out.rows[0].tokenCount} SentencePiece tokens (${out.nanCount} NaN) in ${out.ms} ms.`,
+            { isError: out.nanCount > 0, isOk: out.nanCount === 0 },
+          );
+        } catch (err) {
+          if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          setStatus(`Tokenization error: ${err?.message ?? err}`, { isError: true });
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAblations() {
+        if (!modelReady || busy) return;
+        const rawQuery = stripRuriPrefix($("ablateQuery").value);
+        if (!rawQuery) return setStatus("Enter an ablation query first.", { isError: true });
+        const docs = customDocs.slice(0, 3);
+        const fullCap = Number($("fullCapSelect").value) || 2048;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running 1+3 prefix ablation & ${fullCap} vs ${CLIP_BASELINE_TOKENS}-token comparison…`);
+
+        try {
+          const schemes = [
+            { id: "qd", label: "検索クエリ + 検索文書 (Recommended)", qMode: "query", dMode: "document" },
+            { id: "topic", label: "トピック + トピック (Symmetric Topic)", qMode: "topic", dMode: "topic" },
+            { id: "bare", label: 'Bare "" + "" (No Prefix)', qMode: "bare", dMode: "bare" },
+            { id: "swapped", label: "Swapped (検索文書 Q + 検索クエリ D)", qMode: "document", dMode: "query" },
+          ];
+
+          const prefixRows = [];
+          let totalNan = 0;
+
+          for (const sc of schemes) {
+            const texts = [formatRuriText(rawQuery, sc.qMode), ...docs.map((d) => formatRuriText(d.text, sc.dMode))];
+            const out = await engine.embed(texts, { maxTokens: fullCap });
+            if (seq !== runSeq || !modelReady) return;
+            totalNan += out.nanCount || 0;
+            const [qVec, ...dVecs] = out.embeddings;
+            const posCos = cosineSimilarity(qVec, dVecs[0]);
+            const negCos = dVecs.length > 1 ? cosineSimilarity(qVec, dVecs[1]) : 0;
+            prefixRows.push({
+              ...sc,
+              posCos,
+              negCos,
+              margin: posCos - negCos,
+            });
+          }
+
+          // Context clip vs full comparison
+          const qText = formatRuriText(rawQuery, "query");
+          const dTexts = docs.map((d) => formatRuriText(d.text, "document"));
+          const [fullOut, clipOut, tokOut] = await Promise.all([
+            engine.embed([qText, ...dTexts], { maxTokens: fullCap }),
+            engine.embed([qText, ...dTexts], { maxTokens: CLIP_BASELINE_TOKENS }),
+            engine.tokenize([$("tokInput").value.trim() || TOKENIZATION_SAMPLES[0].text]),
+          ]);
+          if (seq !== runSeq || !modelReady) return;
+          await yieldToMain();
+          if (seq !== runSeq || !modelReady) return;
+
+          totalNan += (fullOut.nanCount || 0) + (clipOut.nanCount || 0) + (tokOut.nanCount || 0);
+
+          const clipRows = docs.map((d, idx) => {
+            const fullCos = cosineSimilarity(fullOut.embeddings[0], fullOut.embeddings[idx + 1]);
+            const clipCos = cosineSimilarity(clipOut.embeddings[0], clipOut.embeddings[idx + 1]);
+            return {
+              id: d.id,
+              title: d.title,
+              exactTokens: fullOut.tokenCounts[idx + 1],
+              clippedUsed: clipOut.usedTokens[idx + 1],
+              fullCos,
+              clipCos,
+            };
+          });
+
+          const qdRow = prefixRows.find((r) => r.id === "qd");
+          const bareRow = prefixRows.find((r) => r.id === "bare");
+          const fullGap = clipRows.length >= 2 ? clipRows[0].fullCos - clipRows[1].fullCos : 0;
+          const clipGap = clipRows.length >= 2 ? clipRows[0].clipCos - clipRows[1].clipCos : 0;
+
+          $("mQdMargin").textContent = `${qdRow.margin >= 0 ? "+" : ""}${qdRow.margin.toFixed(4)}`;
+          $("mQdMargin").className = qdRow.margin >= 0 ? "good" : "bad";
+          $("mBareMargin").textContent = `${bareRow.margin >= 0 ? "+" : ""}${bareRow.margin.toFixed(4)}`;
+          $("mFullGap").textContent = `${fullGap >= 0 ? "+" : ""}${fullGap.toFixed(4)}`;
+          $("mFullGap").className = fullGap > clipGap ? "good" : "";
+          $("mClipGap").textContent = `${clipGap >= 0 ? "+" : ""}${clipGap.toFixed(4)}`;
+          $("mNan").textContent = String(totalNan);
+          $("mNan").className = totalNan === 0 ? "good" : "bad";
+
+          const pBody = $("prefixTbody");
+          clearEl(pBody);
+          for (const r of prefixRows) {
+            pBody.append(
+              el(
+                "tr",
+                null,
+                el("td", { textContent: r.label }),
+                el("td", { className: "num", textContent: r.posCos.toFixed(4) }),
+                el("td", { className: "num", textContent: r.negCos.toFixed(4) }),
+                el("td", { className: "num", textContent: `${r.margin >= 0 ? "+" : ""}${r.margin.toFixed(4)}` }),
+              ),
+            );
+          }
+
+          const cBody = $("clipTbody");
+          clearEl(cBody);
+          for (const r of clipRows) {
+            cBody.append(
+              el(
+                "tr",
+                null,
+                el("td", { textContent: `${r.id} · ${r.title}` }),
+                el("td", { className: "num", textContent: String(r.exactTokens) }),
+                el("td", { className: "num", textContent: r.fullCos.toFixed(4) }),
+                el("td", { className: "num", textContent: r.clipCos.toFixed(4) }),
+              ),
+            );
+          }
+
+          renderComparisonBars(
+            $("prefixCanvas"),
+            prefixRows.map((r) => ({ label: r.id.toUpperCase(), a: r.posCos, b: r.negCos, aGood: true })),
+            { labelA: "L1 (Relevant)", labelB: "L2 (Distractor)" },
+          );
+          renderComparisonBars(
+            $("clipCanvas"),
+            clipRows.map((r) => ({ label: r.id, a: r.fullCos, b: r.clipCos, aGood: r.id === "L1" })),
+            { labelA: `Full (${fullCap} cap)`, labelB: `${CLIP_BASELINE_TOKENS}-tok clip` },
+          );
+
+          renderTokensUI($("tokInput").value.trim() || TOKENIZATION_SAMPLES[0].text, tokOut.rows[0]);
+
+          lastSnapshot = { rawQuery, fullCap, prefixRows, clipRows, totalNan };
+          setStatus(
+            `Ablation complete on ${WASM_DTYPE} WASM (${totalNan} NaN): full-context gap ${(fullGap >= 0 ? "+" : "") + fullGap.toFixed(4)} vs 128-tok clip ${(clipGap >= 0 ? "+" : "") + clipGap.toFixed(4)}.`,
+            { isError: totalNan > 0, isOk: totalNan === 0 },
+          );
+        } catch (err) {
+          if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          setStatus(`Ablation error: ${err?.message ?? err}`, { isError: true });
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      const inputSurface = setupTextInputSurface({
+        dropzone: $("dropzone"),
+        fileInput: $("basicsFileInput"),
+        fileLabel: $("uploadLabel"),
+        isBusy: () => busy,
+        clearInputError,
+        onError: (msg) => setStatus(msg, { isError: true }),
+        onFileText: async (text, filename) => {
+          const parsed = parseCorpusFile(text, filename, { maxDocs: 3 });
+          if (!parsed.length) return setStatus(`"${filename}" contained no readable text.`, { isError: true });
+          $("tokInput").value = parsed[0].text.slice(0, 600);
+          if (parsed.length >= 2) {
+            customDocs = parsed.map((d, i) => ({ ...d, id: `U${i + 1}` }));
+          }
+          setStatus(`Loaded ${parsed.length} section(s) from "${filename}".`, { isOk: true });
+          if (modelReady && !busy) await runTokenizeOnly();
+        },
+        onPasteText: async (text) => {
+          $("tokInput").value = text.slice(0, 600);
+          setStatus("Pasted text into SentencePiece inspector.", { isOk: true });
+          if (modelReady && !busy) await runTokenizeOnly();
+        },
+      });
+
+      $("ablateQuery").value = BASICS_LONG_PASSAGES.query;
+      $("tokInput").value = TOKENIZATION_SAMPLES[0].text;
+      renderTokPresets();
+      syncControls();
+
+      $("ablateQuery").addEventListener("input", clearInputError);
+      $("tokInput").addEventListener("input", clearInputError);
+      $("ablateQuery").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing && modelReady && !busy) {
+          e.preventDefault();
+          void runAblations();
+        }
+      });
+      $("runAblationBtn").addEventListener("click", () => void runAblations());
+      $("tokenizeBtn").addEventListener("click", () => void runTokenizeOnly());
+      $("fullCapSelect").addEventListener("change", () => {
+        if (modelReady && !busy) void runAblations();
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!lastSnapshot) return;
+        const rows = lastSnapshot.prefixRows.map((r) => ({
+          scheme: r.label,
+          relevant_cos: r.posCos.toFixed(5),
+          distractor_cos: r.negCos.toFixed(5),
+          margin: r.margin.toFixed(5),
+          full_cap: lastSnapshot.fullCap,
+        }));
+        const csv = formatExportCsv(rows, ["scheme", "relevant_cos", "distractor_cos", "margin", "full_cap"]);
+        triggerBlobDownload(csv, "ruri-v3-30m-ablation.csv", "text/csv;charset=utf-8");
+        setStatus("Exported OWASP CSV.", { isOk: true });
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastSnapshot) return;
+        const json = formatExportJson({
+          mode: "basics-prefix-and-context-ablation",
+          ...lastSnapshot,
+        });
+        triggerBlobDownload(json, "ruri-v3-30m-ablation.json", "application/json;charset=utf-8");
+        setStatus("Exported JSON.", { isOk: true });
+      });
+
+      createModelLoader({
+        mount: $("loader"),
+        model: {
+          modelId: "onnx-community/ruri-v3-30m-ONNX",
+          runtime: "Transformers.js · WASM",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setStatus("Ruri v3 30M ready — running prefix & 128-token context ablations…");
+          void runAblations();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Ruri v3 30M released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Ruri v3 30M released from memory. Cached files stay on your device.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        inputSurface.destroy();
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
