@@ -636,6 +636,20 @@ export function buildCloudflareSite({
     stats,
   });
 
+  // Enable the slim models-built.json fast path only in staged builds where it was emitted.
+  const stagedHomePath = join(resolvedOut, "home.js");
+  if (existsSync(stagedHomePath) && existsSync(join(resolvedOut, "models-built.json"))) {
+    const homeRaw = readFileSync(stagedHomePath, "utf8");
+    const homeStampRe = /^const HAS_MODELS_BUILT = (?:false|true); \/\/ __MODELS_BUILT_STAMP__$/m;
+    if (homeStampRe.test(homeRaw)) {
+      writeFileSync(
+        stagedHomePath,
+        homeRaw.replace(homeStampRe, "const HAS_MODELS_BUILT = true; // __MODELS_BUILT_STAMP__"),
+        "utf8",
+      );
+    }
+  }
+
   // Stamp dist/sw.js with a deterministic content hash of the shell assets so every deploy
   // automatically rotates webai-shell-* without touching webai-runtime-v1 or transformers-cache.
   const stagedSwPath = join(resolvedOut, "sw.js");

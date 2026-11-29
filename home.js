@@ -35,6 +35,8 @@ import {
 const METHOD = { BUILD: "build", SEARCH: "search" };
 const CHANNEL = { SEARCH: "search", BUILD: "build" };
 const DENSITY_STORAGE_KEY = "webai-home-density";
+// Flipped to true in dist/home.js by scripts/build-cloudflare.mjs when models-built.json is emitted.
+const HAS_MODELS_BUILT = false; // __MODELS_BUILT_STAMP__
 const $ = (id) => document.getElementById(id);
 
 function safeSameOriginHref(rawHref) {
@@ -531,20 +533,23 @@ function renderCatalogue({ built, counts, taskCount, allModels }) {
 }
 
 async function loadCatalogueData() {
-  try {
-    const res = await fetch("models-built.json");
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.built) && data?.counts) {
-        return {
-          built: data.built,
-          counts: data.counts,
-          taskCount: data.taskCount ?? new Set(data.built.map((m) => m.task).filter(Boolean)).size,
-          allModels: null,
-        };
+  if (HAS_MODELS_BUILT) {
+    try {
+      const res = await fetch("models-built.json");
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.built) && data?.counts) {
+          return {
+            built: data.built,
+            counts: data.counts,
+            taskCount: data.taskCount ??
+              new Set(data.built.map((m) => m.task).filter(Boolean)).size,
+            allModels: null,
+          };
+        }
       }
-    }
-  } catch { /* fall back to models.json on unbuilt local dev servers */ }
+    } catch { /* fall back to models.json if slim payload is unavailable */ }
+  }
 
   const res = await fetch("models.json");
   if (!res.ok) throw new Error(`HTTP ${res.status} loading models.json`);
