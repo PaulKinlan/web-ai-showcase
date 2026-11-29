@@ -343,24 +343,25 @@ export function rankByTextQuery(
   queryEmbedding,
   { logitScale = CLIP_LOGIT_SCALE, tagFilter = null } = {},
 ) {
-  const list = filterPhotosByTag(photos, tagFilter);
+  const all = Array.isArray(photos) ? photos : [];
   if (!queryEmbedding || !queryEmbedding.length) {
+    const filtered = filterPhotosByTag(all, tagFilter);
     return {
-      ranked: list.map((photo, idx) => ({
+      ranked: filtered.map((photo, idx) => ({
         photo,
         rank: idx + 1,
         cosine: null,
         matchPct: null,
         indexed: Boolean(photo.clipEmbedding),
       })),
-      indexedCount: list.filter((p) => Boolean(p.clipEmbedding)).length,
-      filteredCount: list.length,
+      indexedCount: all.filter((p) => Boolean(p.clipEmbedding)).length,
+      filteredCount: filtered.length,
     };
   }
 
   const indexedItems = [];
   const unindexedItems = [];
-  for (const photo of list) {
+  for (const photo of all) {
     if (photo.clipEmbedding && photo.clipEmbedding.length === queryEmbedding.length) {
       const cosine = cosineSimilarity(queryEmbedding, photo.clipEmbedding);
       indexedItems.push({ photo, cosine, indexed: true });
@@ -369,6 +370,8 @@ export function rankByTextQuery(
     }
   }
 
+  // Compute softmax over ALL CLIP-indexed vault photos before applying tagFilter so
+  // single-tag subsets keep honest vault-wide match percentages instead of inflating to 100%.
   const probs = softmaxScores(indexedItems.map((it) => it.cosine * logitScale));
   const scored = indexedItems.map((it, i) => ({
     photo: it.photo,
@@ -378,14 +381,22 @@ export function rankByTextQuery(
   }));
   scored.sort((a, b) => b.cosine - a.cosine || a.photo.id.localeCompare(b.photo.id));
 
-  const combined = [...scored, ...unindexedItems].map((item, idx) => ({
-    ...item,
-    rank: idx + 1,
-  }));
+  const targetTag = String(tagFilter || "").trim().toLowerCase();
+  const matchesTag = (photo) =>
+    !targetTag ||
+    (Array.isArray(photo?.detections) &&
+      photo.detections.some((d) => String(d?.label || "").trim().toLowerCase() === targetTag));
+
+  const combined = [...scored, ...unindexedItems]
+    .filter((item) => matchesTag(item.photo))
+    .map((item, idx) => ({
+      ...item,
+      rank: idx + 1,
+    }));
   return {
     ranked: combined,
     indexedCount: indexedItems.length,
-    filteredCount: list.length,
+    filteredCount: combined.length,
   };
 }
 
@@ -579,11 +590,11 @@ export function computePca2D(embeddings, { maxIter = 45 } = {}) {
     if (py > maxY) maxY = py;
   }
 
-  const spanX = maxX - minX || 1;
-  const spanY = maxY - minY || 1;
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
   const coords = rawCoords.map(([px, py]) => [
-    ((px - minX) / spanX) * 2 - 1,
-    ((py - minY) / spanY) * 2 - 1,
+    spanX < 1e-9 ? 0 : ((px - minX) / spanX) * 2 - 1,
+    spanY < 1e-9 ? 0 : ((py - minY) / spanY) * 2 - 1,
   ]);
   const r1 = clamp(c1.energy / totalEnergy, 0, 1, 0);
   const r2 = clamp(c2.energy / totalEnergy, 0, 1 - r1, 0);
@@ -821,7 +832,7 @@ export function clusterNearDuplicates(
 
 export function escapeCsvCell(value) {
   const s = String(value ?? "");
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  const safe = /^[\t\r\n ]*[=+\-@\t\r]/.test(s) ? `'${s}` : s;
   if (/[",\r\n]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }

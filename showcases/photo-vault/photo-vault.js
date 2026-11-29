@@ -357,48 +357,59 @@ export function classifyCameraError(err) {
 
 export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObserver } = {}) {
   if (!root) return Promise.resolve("missing");
-  const cur = root.dataset.state;
-  if (cur === "ready" || cur === "unsupported") return Promise.resolve(cur);
-  let retried = false;
-  const clickBtn = (state) => {
-    if (state === "error" || state === "check-timeout") {
-      if (retried) return false;
-      retried = true;
-    }
-    const sel = state === "released" ? ".loader-actions button" : ".loader-actions button:not(.secondary)";
-    const btn = root.querySelector(sel) || root.querySelector(".loader-actions button");
-    if (!btn) return false;
-    btn.click();
-    return true;
-  };
-  const wait = () =>
-    new Promise((resolve) => {
-      if (typeof ObserverImpl !== "function") {
-        resolve(root.dataset.state);
-        return;
+  const initial = root.dataset?.state || "";
+  if (initial === "ready" || initial === "unsupported") return Promise.resolve(initial);
+  return new Promise((resolve) => {
+    let settled = false;
+    let clicked = false;
+    let sawActive = initial === "downloading" || initial === "initialising";
+    let obs = null;
+    const finish = (v) => {
+      if (settled) return;
+      settled = true;
+      try {
+        obs?.disconnect?.();
+      } catch { /* ignore */ }
+      resolve(v);
+    };
+    const clickPrimary = () => {
+      const btn =
+        root.querySelector(".loader-actions button:not(.secondary):not([disabled])") ||
+        root.querySelector(".loader-actions button:not([disabled])");
+      if (!btn) return false;
+      clicked = true;
+      btn.click();
+      return true;
+    };
+    const handle = () => {
+      if (settled) return;
+      const cur = root.dataset?.state || "";
+      if (cur === "ready" || cur === "unsupported") return finish(cur);
+      if (cur === "downloading" || cur === "initialising" || cur === "checking") {
+        if (cur !== "checking") sawActive = true;
+        return undefined;
       }
-      const obs = new ObserverImpl(() => {
-        const s = root.dataset.state;
-        if (s === "ready" || s === "unsupported" || s === "released") {
-          obs.disconnect();
-          resolve(s);
-          return;
-        }
-        if ((s === "error" || s === "check-timeout") && retried) {
-          obs.disconnect();
-          resolve(s);
-          return;
-        }
-        if (s === "download-required" || s === "partial" || s === "error" || s === "check-timeout") {
-          clickBtn(s);
-        }
-      });
+      if (
+        cur === "error" ||
+        cur === "released" ||
+        cur === "check-timeout" ||
+        cur === "download-required" ||
+        cur === "partial" ||
+        cur === "update"
+      ) {
+        if (sawActive || clicked) return finish(cur);
+        if (!clickPrimary()) return finish(cur);
+        if ((root.dataset?.state || "") !== cur) handle();
+        return undefined;
+      }
+      return finish(cur || "unknown");
+    };
+    if (typeof ObserverImpl === "function") {
+      obs = new ObserverImpl(() => handle());
       obs.observe(root, { attributes: true, attributeFilter: ["data-state"] });
-    });
-  if (cur === "download-required" || cur === "partial" || cur === "released" || cur === "error" || cur === "check-timeout") {
-    clickBtn(cur);
-  }
-  return wait();
+    }
+    handle();
+  });
 }
 
 // ── DOM & Canvas Utilities ───────────────────────────────────────────────────────────────────────
@@ -464,6 +475,25 @@ function imageToBoundedRgb(img, maxEdge = WORK_MAX_EDGE) {
 function boxColorCss(index) {
   const hue = (index * 53 + 220) % 360;
   return `hsl(${hue} 78% 44%)`;
+}
+
+function drawCoverImage(ctx, img, dx, dy, dw, dh) {
+  const iw = img.naturalWidth || img.width || 1;
+  const ih = img.naturalHeight || img.height || 1;
+  const targetRatio = dw / dh;
+  const srcRatio = iw / ih;
+  let sx = 0;
+  let sy = 0;
+  let sw = iw;
+  let sh = ih;
+  if (srcRatio > targetRatio) {
+    sw = ih * targetRatio;
+    sx = (iw - sw) * 0.5;
+  } else if (srcRatio < targetRatio) {
+    sh = iw / targetRatio;
+    sy = (ih - sh) * 0.5;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
 function attachLightDismissFallback(dialogEl) {
@@ -533,7 +563,10 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     ready: { clip: false, dino: false, dfine: false },
     stageInfo: { clip: null, dino: null, dfine: null },
     stageEpoch: { clip: 0, dino: 0, dfine: 0 },
+    indexRunSeq: { clip: 0, dino: 0, dfine: 0 },
     indexing: { clip: false, dino: false, dfine: false },
+    lastStatusTone: "",
+    searchSeq: 0,
     mode: "grid", // "grid" | "duplicates" | "constellation"
     query: "",
     activeQueryEmbedding: null,
@@ -547,6 +580,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     constellationPcaPct: 0,
     constellationField: null,
     inspectorPhotoId: null,
+    inspectorRenderSeq: 0,
     inspectorShowBoxes: true,
     inspectorSelectedBox: -1,
     nextUserSeq: 1,
@@ -555,6 +589,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   // DOM refs
   const commandDeck = $("commandDeck");
   const workspaceFrame = $("workspaceFrame");
+  const panesEl = document.querySelector(".pv-panes");
   const searchForm = $("searchForm");
   const searchInput = $("searchInput");
   const searchBtn = $("searchBtn");
@@ -608,7 +643,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   attachLightDismissFallback(inspectorDialog);
   attachLightDismissFallback(cameraDialog);
 
-  function setStatus(text, tone = "") {
+  function setStatus(text, tone = "", { preserveError = false } = {}) {
+    if (preserveError && state.lastStatusTone === "err") return;
+    state.lastStatusTone = tone;
     vaultStatusEl.textContent = text;
     vaultStatusEl.classList.remove("ok", "err");
     if (tone === "ok") vaultStatusEl.classList.add("ok");
@@ -892,11 +929,16 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     }
 
     // Mode visibility
+    if (panesEl) panesEl.dataset.mode = state.mode;
     for (const btn of modeButtons) {
       btn.setAttribute("aria-pressed", btn.dataset.vaultMode === state.mode ? "true" : "false");
     }
 
-    if (state.mode === "duplicates") {
+    if (state.mode === "constellation") {
+      vaultGridEl.hidden = true;
+      clustersWrapEl.hidden = true;
+      vaultGridEl.replaceChildren();
+    } else if (state.mode === "duplicates") {
       vaultGridEl.hidden = true;
       clustersWrapEl.hidden = false;
       if (dupResult.indexedCount < 2) {
@@ -951,6 +993,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
     if (constellationCard) {
       constellationCard.dataset.focused = state.mode === "constellation" ? "true" : "false";
+    }
+    if (state.mode === "constellation" && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => drawConstellation());
     }
   }
 
@@ -1036,7 +1081,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
       const img = getCachedThumbImg(node.photo);
       if (img) {
-        ctx.drawImage(img, rx, ry, thumbSize, thumbSize);
+        drawCoverImage(ctx, img, rx, ry, thumbSize, thumbSize);
       } else {
         ctx.fillStyle = pal.border;
         ctx.fillRect(rx, ry, thumbSize, thumbSize);
@@ -1050,7 +1095,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       ctx.stroke();
     }
 
-    // Caption for selected/hovered node (kept inside canvas bounds cleanly)
+    // Caption for selected/hovered node (clamped cleanly inside canvas bounds)
     const activeId = state.hoveredNodeId || state.selectedPhotoId;
     const activeNode = nodeById.get(activeId);
     if (activeNode) {
@@ -1058,7 +1103,8 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       ctx.font = "600 11px system-ui, sans-serif";
       const textW = Math.min(cssW - 24, ctx.measureText(label).width + 14);
       const pillX = clamp(activeNode.x - textW / 2, 6, cssW - textW - 6, 6);
-      const pillY = activeNode.y + half + 22 > cssH ? activeNode.y - half - 22 : activeNode.y + half + 4;
+      const rawPillY = activeNode.y + half + 22 > cssH ? activeNode.y - half - 22 : activeNode.y + half + 4;
+      const pillY = clamp(rawPillY, 4, Math.max(4, cssH - 22), 4);
       ctx.fillStyle = pal.raised;
       ctx.strokeStyle = pal.accent;
       ctx.lineWidth = 1;
@@ -1074,9 +1120,11 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
     ctx.restore();
 
+    const selectedPhoto = state.photos.find((p) => p.id === (state.hoveredNodeId || state.selectedPhotoId)) || null;
+    const selPrefix = selectedPhoto ? `Selected: ${selectedPhoto.title} · ` : "";
     constellationMetaEl.textContent = layout.embeddingField
-      ? `2D PCA (${layout.embeddingField === "dinoEmbedding" ? "DINOv3 384-d" : "MobileCLIP 512-d"}) · ${layout.varianceExplained[2]}% variance · Click or Arrow keys to inspect`
-      : "Grid preview · Load DINOv3 or MobileCLIP to project 2D visual constellation";
+      ? `${selPrefix}2D PCA (${layout.embeddingField === "dinoEmbedding" ? "DINOv3 384-d" : "MobileCLIP 512-d"}) · ${layout.varianceExplained[2]}% variance · Click or Arrow keys to inspect`
+      : `${selPrefix}Grid preview · Load DINOv3 or MobileCLIP to project 2D visual constellation`;
   }
 
   function hitTestConstellation(clientX, clientY) {
@@ -1108,61 +1156,69 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
   async function renderInspectorCanvas(photo) {
     if (!inspectorCanvas || !photo) return;
-    const img = await loadHtmlImage(photo.srcUrl);
-    if (state.inspectorPhotoId !== photo.id) return;
+    const myRenderSeq = ++state.inspectorRenderSeq;
+    try {
+      const img = await loadHtmlImage(photo.srcUrl);
+      if (myRenderSeq !== state.inspectorRenderSeq || state.inspectorPhotoId !== photo.id) return;
 
-    const maxW = 560;
-    const maxH = 420;
-    const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
-    const w = Math.max(1, Math.round(img.naturalWidth * scale));
-    const h = Math.max(1, Math.round(img.naturalHeight * scale));
-    inspectorCanvas.width = w;
-    inspectorCanvas.height = h;
-    const ctx = inspectorCanvas.getContext("2d");
-    if (!ctx) return;
+      const maxW = 560;
+      const maxH = 420;
+      const scale = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      inspectorCanvas.width = w;
+      inspectorCanvas.height = h;
+      const ctx = inspectorCanvas.getContext("2d");
+      if (!ctx) return;
 
-    ctx.fillStyle = "rgb(255, 255, 255)";
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
+      ctx.fillStyle = "rgb(255, 255, 255)";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
 
-    if (state.inspectorShowBoxes && photo.detections.length) {
-      ctx.font = "600 12px system-ui, sans-serif";
-      photo.detections.forEach((det, idx) => {
-        const x = det.box.xmin * w;
-        const y = det.box.ymin * h;
-        const bw = Math.max(2, (det.box.xmax - det.box.xmin) * w);
-        const bh = Math.max(2, (det.box.ymax - det.box.ymin) * h);
-        const col = boxColorCss(idx);
-        const isSel = state.inspectorSelectedBox === idx;
+      if (state.inspectorShowBoxes && photo.detections.length) {
+        ctx.font = "600 12px system-ui, sans-serif";
+        photo.detections.forEach((det, idx) => {
+          const x = det.box.xmin * w;
+          const y = det.box.ymin * h;
+          const bw = Math.max(2, (det.box.xmax - det.box.xmin) * w);
+          const bh = Math.max(2, (det.box.ymax - det.box.ymin) * h);
+          const col = boxColorCss(idx);
+          const isSel = state.inspectorSelectedBox === idx;
 
-        ctx.strokeStyle = col;
-        ctx.lineWidth = isSel ? 3.5 : 2;
-        ctx.strokeRect(x, y, bw, bh);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = isSel ? 3.5 : 2;
+          ctx.strokeRect(x, y, bw, bh);
 
-        const text = `${det.label} ${(det.score * 100).toFixed(0)}%`;
-        const tw = ctx.measureText(text).width + 10;
-        const ly = y >= 20 ? y - 19 : y + 2;
-        ctx.fillStyle = col;
-        ctx.fillRect(x, ly, Math.min(tw, w - x), 18);
-        ctx.fillStyle = "rgb(255, 255, 255)";
-        ctx.textBaseline = "middle";
-        ctx.fillText(text, x + 5, ly + 9, Math.max(10, w - x - 8));
-      });
+          const text = `${det.label} ${(det.score * 100).toFixed(0)}%`;
+          const tw = ctx.measureText(text).width + 10;
+          const ly = y >= 20 ? y - 19 : y + 2;
+          ctx.fillStyle = col;
+          ctx.fillRect(x, ly, Math.min(tw, w - x), 18);
+          ctx.fillStyle = "rgb(255, 255, 255)";
+          ctx.textBaseline = "middle";
+          ctx.fillText(text, x + 5, ly + 9, Math.max(10, w - x - 8));
+        });
+      }
+    } catch (err) {
+      if (myRenderSeq !== state.inspectorRenderSeq || state.inspectorPhotoId !== photo.id) return;
+      inspectorQueryScores.textContent = `Could not render inspector preview: ${String(err?.message || err)}`;
     }
   }
 
-  function openInspector(photoId) {
-    const photo = state.photos.find((p) => p.id === photoId);
-    if (!photo) return;
-    state.inspectorPhotoId = photo.id;
-    state.inspectorSelectedBox = -1;
+  function refreshOpenInspector({ redrawCanvas = false } = {}) {
+    if (!inspectorDialog.open || !state.inspectorPhotoId) return;
+    const photo = state.photos.find((p) => p.id === state.inspectorPhotoId);
+    if (!photo) {
+      inspectorDialog.close();
+      return;
+    }
+
     inspectorTitle.textContent = photo.title;
     inspectorToggleBoxesBtn.setAttribute("aria-pressed", state.inspectorShowBoxes ? "true" : "false");
     inspectorToggleBoxesBtn.textContent = state.inspectorShowBoxes ? "Hide Boxes" : "Show Boxes";
     inspectorFindSimilarBtn.disabled = !photo.dinoEmbedding && !photo.clipEmbedding;
     inspectorRemoveBtn.hidden = !photo.isCustom;
 
-    // Semantic query readout
     if (state.activeQueryEmbedding && photo.clipEmbedding) {
       const rankList = rankByTextQuery(state.photos, state.activeQueryEmbedding, { logitScale: CLIP_LOGIT_SCALE }).ranked;
       const found = rankList.find((r) => r.photo.id === photo.id);
@@ -1175,7 +1231,6 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       inspectorQueryScores.textContent = "Load Stage 1 (MobileCLIP-S0) to enable natural-language semantic scoring.";
     }
 
-    // DINOv3 top-3 nearest neighbors
     const neighbors = getTopNeighbors(state.photos, photo.id, 3);
     if (neighbors.length) {
       const btns = neighbors.map((n) => {
@@ -1199,7 +1254,6 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       inspectorNeighborsEl.replaceChildren(msg);
     }
 
-    // D-FINE detected objects
     if (photo.detections.length) {
       const items = photo.detections.map((d, idx) => {
         const li = document.createElement("li");
@@ -1227,9 +1281,16 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     }
 
     inspectorMetaEl.textContent = `${photo.width}×${photo.height} px · ${photo.isCustom ? "Local user photo (0 bytes uploaded)" : photo.attribution}`;
+    if (redrawCanvas) void renderInspectorCanvas(photo);
+  }
 
+  function openInspector(photoId) {
+    const photo = state.photos.find((p) => p.id === photoId);
+    if (!photo) return;
+    state.inspectorPhotoId = photo.id;
+    state.inspectorSelectedBox = -1;
     if (!inspectorDialog.open) inspectorDialog.showModal();
-    void renderInspectorCanvas(photo);
+    refreshOpenInspector({ redrawCanvas: true });
   }
 
   // ── Background Incremental Vault Indexing ────────────────────────────────────────────────────
@@ -1237,22 +1298,31 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   async function indexStage(stageName) {
     if (!state.ready[stageName] || state.indexing[stageName]) return;
     const myEpoch = state.stageEpoch[stageName];
+    const myRunSeq = ++state.indexRunSeq[stageName];
     state.indexing[stageName] = true;
-    try {
-      const targets = state.photos.filter((p) => {
-        if (stageName === "clip") return !p.clipEmbedding;
-        if (stageName === "dino") return !p.dinoEmbedding;
-        if (stageName === "dfine") return !p.dfineIndexed;
-        return false;
-      });
-      if (!targets.length) return;
 
-      for (let i = 0; i < targets.length; i++) {
-        if (!state.ready[stageName] || state.stageEpoch[stageName] !== myEpoch) return;
-        const photo = targets[i];
-        setStatus(`Indexing ${stageName.toUpperCase()} (${i + 1}/${targets.length}): ${photo.title}…`);
+    const isUnindexed = (p) => {
+      if (stageName === "clip") return !p.clipEmbedding;
+      if (stageName === "dino") return !p.dinoEmbedding;
+      if (stageName === "dfine") return !p.dfineIndexed;
+      return false;
+    };
+
+    try {
+      let processed = 0;
+      while (state.ready[stageName] && state.stageEpoch[stageName] === myEpoch) {
+        const remaining = state.photos.filter(isUnindexed);
+        if (!remaining.length) break;
+        const photo = remaining[0];
+        processed += 1;
+        setStatus(
+          `Indexing ${stageName.toUpperCase()} (${processed}/${processed + remaining.length - 1}): ${photo.title}…`,
+          "",
+          { preserveError: true },
+        );
         const prep = await ensurePhotoRgb(photo);
         if (!state.ready[stageName] || state.stageEpoch[stageName] !== myEpoch) return;
+        if (!state.photos.includes(photo)) continue;
 
         const rgbCopy = new Uint8ClampedArray(prep.rgb);
         if (stageName === "clip") {
@@ -1262,6 +1332,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
             [rgbCopy.buffer],
           );
           if (state.stageEpoch.clip !== myEpoch) return;
+          if (!state.photos.includes(photo)) continue;
           photo.clipEmbedding = res.embedding;
           photo.clipMs = res.visionMs;
         } else if (stageName === "dino") {
@@ -1271,6 +1342,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
             [rgbCopy.buffer],
           );
           if (state.stageEpoch.dino !== myEpoch) return;
+          if (!state.photos.includes(photo)) continue;
           photo.dinoEmbedding = res.clsUnit;
           photo.dinoMs = res.ms;
         } else if (stageName === "dfine") {
@@ -1280,6 +1352,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
             [rgbCopy.buffer],
           );
           if (state.stageEpoch.dfine !== myEpoch) return;
+          if (!state.photos.includes(photo)) continue;
           photo.detections = normalizeDetections(res.detections, res.width || prep.width, res.height || prep.height, {
             minScore: DFINE_FLOOR,
           });
@@ -1288,24 +1361,32 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
         }
 
         renderAll();
-        if (inspectorDialog.open && state.inspectorPhotoId === photo.id) {
-          openInspector(photo.id);
+        if (inspectorDialog.open && state.inspectorPhotoId) {
+          const redrawCanvas = stageName === "dfine" && state.inspectorPhotoId === photo.id;
+          refreshOpenInspector({ redrawCanvas });
         }
         await yieldToMain();
       }
 
-      if (state.stageEpoch[stageName] === myEpoch) {
-        if (stageName === "clip" && state.query.trim()) {
+      if (processed > 0 && state.stageEpoch[stageName] === myEpoch) {
+        if (stageName === "clip" && state.query.trim() && !state.similarAnchorId) {
           await runNaturalSearch(state.query);
         } else {
-          setStatus(`Indexed ${state.photos.length} vault photos (${stageName.toUpperCase()} ready).`, "ok");
+          const indexedTotal = state.photos.filter((p) => !isUnindexed(p)).length;
+          setStatus(
+            `Indexed ${indexedTotal}/${state.photos.length} vault photos (${stageName.toUpperCase()} ready).`,
+            "ok",
+            { preserveError: true },
+          );
         }
       }
     } catch (err) {
       if (isDisposedError(err)) return;
       setStatus(`${stageName.toUpperCase()} indexing error: ${String(err?.message || err)}`, "err");
     } finally {
-      state.indexing[stageName] = false;
+      if (state.indexRunSeq[stageName] === myRunSeq) {
+        state.indexing[stageName] = false;
+      }
       updateDiagnostics();
     }
   }
@@ -1319,6 +1400,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   // ── Natural-Language Search & Visual Similarity ──────────────────────────────────────────────
 
   async function runNaturalSearch(rawQuery) {
+    const mySearchSeq = ++state.searchSeq;
     const q = String(rawQuery || "").trim();
     state.query = q;
     state.similarAnchorId = null;
@@ -1345,7 +1427,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       } else {
         setStatus(`Encoding search query "${q}"…`);
         const res = await clipClient.request("embed-text", { queries: [q] });
-        if (state.query.trim().toLowerCase() !== cacheKey) return;
+        if (mySearchSeq !== state.searchSeq || state.query.trim().toLowerCase() !== cacheKey) return;
         queryEmbeddingCache.set(cacheKey, res.embeddings);
         state.activeQueryEmbedding = res.embeddings;
         state.lastQueryEncodeMs = res.textMs;
@@ -1361,7 +1443,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
         "ok",
       );
     } catch (err) {
-      if (isDisposedError(err)) return;
+      if (isDisposedError(err) || mySearchSeq !== state.searchSeq) return;
       setStatus(`Search failed: ${String(err?.message || err)}`, "err");
     }
   }
@@ -1373,6 +1455,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       setStatus("Load Stage 2 (DINOv3) or Stage 1 (MobileCLIP) first to find visually similar photos.");
       return;
     }
+    state.searchSeq += 1;
     state.similarAnchorId = photoId;
     state.selectedPhotoId = photoId;
     if (state.mode === "duplicates") state.mode = "grid";
@@ -1394,6 +1477,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     }
 
     let addedCount = 0;
+    let failedCount = 0;
     let lastPhoto = null;
     for (const file of files) {
       const objUrl = URL.createObjectURL(file);
@@ -1430,6 +1514,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
         lastPhoto = photo;
         addedCount += 1;
       } catch {
+        failedCount += 1;
         blobUrls.delete(objUrl);
         URL.revokeObjectURL(objUrl);
       }
@@ -1438,7 +1523,14 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
     if (addedCount > 0 && lastPhoto) {
       renderAll();
-      setStatus(`Added ${addedCount} local photo(s) to the vault (0 bytes uploaded).`, "ok");
+      if (failedCount > 0) {
+        setStatus(
+          `Added ${addedCount} local photo(s) to the vault (${failedCount} file(s) failed to decode).`,
+          "err",
+        );
+      } else {
+        setStatus(`Added ${addedCount} local photo(s) to the vault (0 bytes uploaded).`, "ok");
+      }
       triggerPendingIndexing();
     } else {
       setStatus("Could not decode the selected image file(s).", "err");
@@ -1527,7 +1619,12 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
         try {
           const img = await loadHtmlImage(p.thumbUrl || p.srcUrl);
-          ctx.drawImage(img, slot.x, slot.y, slot.thumbW, slot.thumbH);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(slot.x, slot.y, slot.thumbW, slot.thumbH);
+          ctx.clip();
+          drawCoverImage(ctx, img, slot.x, slot.y, slot.thumbW, slot.thumbH);
+          ctx.restore();
         } catch {
           ctx.fillStyle = pal.secondary;
           ctx.fillRect(slot.x, slot.y, slot.thumbW, slot.thumbH);
@@ -1574,10 +1671,12 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   });
   clearSearchBtn.addEventListener("click", () => {
     clearTimeout(searchTimer);
+    state.searchSeq += 1;
     searchInput.value = "";
     void runNaturalSearch("");
   });
   clearFilterBtn.addEventListener("click", () => {
+    state.searchSeq += 1;
     state.query = "";
     searchInput.value = "";
     state.activeQueryEmbedding = null;
@@ -1602,11 +1701,13 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   });
 
   addPhotosInput.addEventListener("change", () => {
+    setDropHover(false);
     const files = addPhotosInput.files;
     if (files?.length) void ingestImageFiles(files, "Added photo");
     addPhotosInput.value = "";
   });
   addFolderInput.addEventListener("change", () => {
+    setDropHover(false);
     const files = addFolderInput.files;
     if (files?.length) void ingestImageFiles(files, "Folder import");
     addFolderInput.value = "";
@@ -1632,6 +1733,8 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   window.addEventListener("dragleave", (e) => {
     if (e.relatedTarget == null) setDropHover(false);
   });
+  window.addEventListener("dragend", () => setDropHover(false));
+  window.addEventListener("drop", () => setDropHover(false), { capture: true });
   window.addEventListener("drop", (e) => {
     if (!e.dataTransfer?.files?.length) {
       setDropHover(false);
@@ -1731,6 +1834,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     const idx = state.photos.findIndex((p) => p.id === id && p.isCustom);
     if (idx < 0) return;
     const [removed] = state.photos.splice(idx, 1);
+    thumbImgCache.delete(removed.id);
     if (blobUrls.has(removed.srcUrl)) {
       blobUrls.delete(removed.srcUrl);
       URL.revokeObjectURL(removed.srcUrl);
@@ -1742,6 +1846,11 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     setStatus(`Removed "${removed.title}" from the vault.`);
   });
   inspectorCloseBtn.addEventListener("click", () => inspectorDialog.close());
+  inspectorDialog.addEventListener("close", () => {
+    state.inspectorRenderSeq += 1;
+    state.inspectorPhotoId = null;
+    state.inspectorSelectedBox = -1;
+  });
 
   // Camera capture dialog
   const camGuard = createCamGuard();
@@ -1946,7 +2055,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     ? createModelPack({
         mount: packMount,
         loaders: [clipLoader, dinoLoader, dfineLoader],
-        title: "Smart Photo Vault Pack (~99.2 MB)",
+        title: "Smart Photo Vault Pack (~99.3 MB)",
         description:
           "Chains MobileCLIP-S0 (natural-language search), Meta DINOv3 ViT-S/16 (visual similarity & 2D PCA constellation), and D-FINE Obj365 (365-class object auto-tagger) in shared browser cache.",
       })

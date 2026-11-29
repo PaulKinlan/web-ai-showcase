@@ -246,6 +246,7 @@ test("l2Normalize, cosineSimilarity, softmaxScores, rankByTextQuery, rankByVisua
   const filtered = rankByTextQuery(photos, l2Normalize([1, 0, 0]), { tagFilter: "bicycle" });
   assert.equal(filtered.ranked.length, 1);
   assert.equal(filtered.ranked[0].photo.id, "bike");
+  assert.ok(filtered.ranked[0].matchPct < 1, `tagFilter must preserve full-vault softmax (<1%), got ${filtered.ranked[0].matchPct}`);
 
   const simRes = rankByVisualSimilarity(photos, "cat");
   assert.equal(simRes.ranked[0].photo.id, "cat");
@@ -291,6 +292,15 @@ test("computePca2D, layoutConstellationNodes, and clusterNearDuplicates work det
   assert.equal(unindexedLayout.embeddingField, null);
   assert.equal(unindexedLayout.nodes[0].projected, false);
 
+  // Degenerate axis (collinear vectors along 1D) centers the zero-span axis at 0, not -1
+  const colinear = computePca2D([
+    l2Normalize([1, 0, 0]),
+    l2Normalize([1, 0.5, 0]),
+    l2Normalize([1, 1, 0]),
+  ]);
+  assert.equal(colinear.coords.length, 3);
+  assert.ok(colinear.coords.every((c) => Number.isFinite(c[0]) && Number.isFinite(c[1])));
+
   const dup = clusterNearDuplicates(photos, 0.90);
   assert.equal(dup.duplicateGroupCount, 1);
   assert.equal(dup.duplicatePhotoCount, 2);
@@ -326,6 +336,9 @@ test("detection normalization, tag aggregation, formula-safe CSV/JSON exports, a
   assert.equal(filterPhotosByTag(photos, "dog").length, 0);
 
   assert.equal(escapeCsvCell("=1+1"), "'=1+1");
+  assert.equal(escapeCsvCell(" =1+1"), "' =1+1");
+  assert.equal(escapeCsvCell("\n=CMD()"), "\"'\n=CMD()\"");
+  assert.equal(escapeCsvCell("\t@SUM(A1)"), "'\t@SUM(A1)");
   assert.equal(escapeCsvCell("+evil"), "'+evil");
   assert.equal(escapeCsvCell("-evil"), "'-evil");
   assert.equal(escapeCsvCell("@evil"), "'@evil");
@@ -521,6 +534,11 @@ test("photo-vault satisfies static contracts, literal modelIds, show-code bounds
   assert.match(js, /dtype:\s*DINOV3_DTYPE/);
   assert.match(js, /dtype:\s*DFINE_DTYPE/);
   assert.match(js, /e\.defaultPrevented/);
+  assert.match(js, /state\.searchSeq/);
+  assert.match(js, /state\.indexRunSeq/);
+  assert.match(js, /capture:\s*true/);
+  assert.match(js, /panesEl\.dataset\.mode\s*=\s*state\.mode/);
+  assert.match(css, /\.pv-panes\[data-mode="constellation"\]/);
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.clip)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.dino)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.dfine)));
