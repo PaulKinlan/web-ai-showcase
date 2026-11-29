@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:46:40.821Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:50:22.851Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **448** · scanned: **448** · unique HF repos health-checked: **554**
-  (444 cited · 423 weight-serving · 46 config/tokenizer-only)
+- Built routes: **449** · scanned: **449** · unique HF repos health-checked: **556**
+  (445 cited · 424 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -218,6 +218,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `distilbert-base-multilingual-cased-sentiments-student` (transformers.js, q8): `Xenova/distilbert-base-multilingual-cased-sentiments-student`
 - `opus-mt-fr-en` (unknown, q8): `Xenova/opus-mt-fr-en`
 - `distilbart-cnn-12-6` (transformers.js, q8): `Xenova/distilbart-cnn-12-6`
+- `distilbert-base-multilingual-cased` (transformers.js, q8): `onnx-community/distilbert-base-multilingual-cased-ONNX`
 - `phi-3-5-mini-webllm` (webllm, q4f16_1): no explicit model id in source
 - `phi-4-webllm` (webllm, q4f16_1): no explicit model id in source
 - `mdeberta-v3-base-xnli-multilingual-nli-2mil7` (transformers.js, q8): `Xenova/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`

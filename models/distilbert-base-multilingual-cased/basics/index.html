@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/distilbert-base-multilingual-cased/basics/" />
+    <meta property="og:url" content="https://webai.show/models/distilbert-base-multilingual-cased/basics/" />
+    <title>
+      Basics: Cased vs Lowercased Diacritics, Script Fertility &amp; WordPiece ## Sensitivity · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Inspect inside onnx-community/distilbert-base-multilingual-cased-ONNX (139.32 MB WASM q8, Apache-2.0): Cased vs Lowercased diacritic preservation across ES/FR/DE/PL/VI, Latin vs Cyrillic/CJK/Arabic WordPiece fertility, and ## continuation sensitivity."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../distilbert-mbert.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilbert-base-multilingual-cased</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · Cased vs Diacritic-Stripped WordPiece &amp; Script Fertility (139.32 MB WASM q8 · Apache-2.0)
+      </p>
+      <h1>
+        Inside 6-Layer Cased WordPiece: <em>Diacritics, Script Fertility &amp; <code>##</code> Splits</em>
+      </h1>
+      <p class="lede">
+        Compare <strong>Cased + Accented</strong> vs <strong>Lowercased + Diacritic-Stripped</strong> prompts
+        across <strong>FR / ES / DE / PL / VI</strong>, measure Latin vs Cyrillic/CJK/Arabic token fertility in
+        <code>distilbert/distilbert-base-multilingual-cased</code> (<code>onnx-community/distilbert-base-multilingual-cased-ONNX</code>,
+        139.32 MB WASM <code>q8</code>, <strong>Apache-2.0</strong>), and contrast whole-word vs
+        <code>##</code> continuation splits.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilmBERT Cased use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Case, Diacritics &amp; Fertility</a>
+      <a href="../practical/">Practical · Multilingual Copyedit Bench</a>
+      <a href="../wild/">Wild · Script Gaps, Bias &amp; Multi-Mask</a>
+      <a href="../multi-model/">Multi-model · Cloze × 201-Lang ID Shift</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <div class="dm-callout" role="note">
+        <strong>Why <code>do_lower_case: false</code> Matters:</strong> DistilmBERT retains uppercase initials
+        and accents directly in its 119,547-piece vocabulary. Lowercasing German nouns or stripping accents in
+        French, Spanish, Polish, and Vietnamese fragments whole words into <code>##</code> subwords and shifts
+        6-layer cloze confidence.
+      </div>
+
+      <section class="panel" aria-labelledby="case-h">
+        <h2 id="case-h" style="margin-top:0">1. Cased vs Lowercased Diacritic Preservation (FR / ES / DE / PL / VI)</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="dm-chips" id="caseChips" role="group" aria-label="Cased vs stripped diacritic language pairs"></div>
+
+        <div class="dm-grid-2">
+          <div class="dm-field">
+            <label for="casedInput">Cased &amp; diacritic-preserved prompt (<code>[MASK]</code>)</label>
+            <input id="casedInput" type="text" class="dm-input" dir="auto" spellcheck="false" />
+          </div>
+          <div class="dm-field">
+            <label for="strippedInput">Lowercased &amp; diacritic-stripped prompt (<code>[MASK]</code>)</label>
+            <input id="strippedInput" type="text" class="dm-input" dir="auto" spellcheck="false" />
+          </div>
+        </div>
+
+        <div class="dm-toolbar">
+          <button id="runCaseBtn" type="button" disabled>Compare Cased vs Stripped Pair</button>
+          <button id="runAllCaseBtn" type="button" class="secondary" disabled>Benchmark All 5 Languages (FR/ES/DE/PL/VI)</button>
+          <button id="exportBasicsBtn" type="button" class="secondary" disabled>Export Basics JSON</button>
+        </div>
+
+        <p class="status" id="basicsStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="dm-metrics" aria-label="Case and diacritic sensitivity metrics">
+          <div class="dm-metric"><span>Cased #1</span><b id="cTop">–</b></div>
+          <div class="dm-metric"><span>Stripped #1</span><b id="sTop">–</b></div>
+          <div class="dm-metric"><span>Top-1 prob shift</span><b id="cProbShift">–</b></div>
+          <div class="dm-metric"><span>Entropy delta</span><b id="cEntDelta">–</b></div>
+          <div class="dm-metric"><span>## Subword delta</span><b id="cContDelta">–</b></div>
+          <div class="dm-metric"><span>NaN score check</span><b id="cNan">–</b></div>
+        </div>
+
+        <div class="dm-grid-2">
+          <div class="dm-card">
+            <h3>Cased &amp; Accented Top-5 + WordPiece Chips</h3>
+            <div id="casedPreds" class="dm-pred-list">
+              <span class="muted">Run comparison above to inspect cased predictions.</span>
+            </div>
+            <div id="casedChips" class="dm-tok-strip"></div>
+          </div>
+
+          <div class="dm-card">
+            <h3>Lowercased &amp; Stripped Top-5 + WordPiece Chips</h3>
+            <div id="strippedPreds" class="dm-pred-list">
+              <span class="muted">Run comparison above to inspect stripped predictions.</span>
+            </div>
+            <div id="strippedChips" class="dm-tok-strip"></div>
+          </div>
+        </div>
+
+        <div class="dm-table-wrap" style="margin-top:0.85rem">
+          <table class="dm-table">
+            <caption class="dm-sr-only">5-language cased vs diacritic-stripped comparison across FR, ES, DE, PL, and VI</caption>
+            <thead>
+              <tr>
+                <th scope="col">Lang</th>
+                <th scope="col">Cased #1 (Prob)</th>
+                <th scope="col">Stripped #1 (Prob)</th>
+                <th scope="col">Prob Shift</th>
+                <th scope="col">## Conts (Cased → Stripped)</th>
+                <th scope="col">Entropy Delta</th>
+              </tr>
+            </thead>
+            <tbody id="caseSweepTbody">
+              <tr><td colspan="6" class="muted">Click "Benchmark All 5 Languages" above to compare FR/ES/DE/PL/VI live.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="fert-h">
+        <h2 id="fert-h" style="margin-top:0">2. Latin vs Cyrillic / CJK / Arabic Token Fertility Probe</h2>
+        <p class="muted" style="margin-top:0">
+          Run the same semantic sentence across Latin (EN/FR/DE), Cyrillic (RU), Hanzi (ZH), and Arabic (AR)
+          to inspect WordPiece fertility (tokens per word), <code>##</code> continuation share, and entropy.
+        </p>
+
+        <div class="dm-toolbar">
+          <button id="runFertBtn" type="button" disabled>Run 6-Script Fertility Probe</button>
+        </div>
+
+        <div class="dm-metrics" aria-label="Script fertility metrics">
+          <div class="dm-metric"><span>Scripts scored</span><b id="fCount">–</b></div>
+          <div class="dm-metric"><span>Latin mean fertility</span><b id="fLatin">–</b></div>
+          <div class="dm-metric"><span>Non-Latin fertility</span><b id="fNonLatin">–</b></div>
+          <div class="dm-metric"><span>Mean ## share</span><b id="fCont">–</b></div>
+          <div class="dm-metric"><span>Total [UNK] / NaN</span><b id="fUnkNan">–</b></div>
+          <div class="dm-metric"><span>Total latency</span><b id="fMs">–</b></div>
+        </div>
+
+        <div class="dm-table-wrap">
+          <table class="dm-table">
+            <caption class="dm-sr-only">WordPiece token fertility, ## continuation ratio, entropy, and top-1 predictions across scripts</caption>
+            <thead>
+              <tr>
+                <th scope="col">Script</th>
+                <th scope="col">Prompt (<code>[MASK]</code>)</th>
+                <th scope="col">Top-1 Fill</th>
+                <th scope="col">Fertility (tok/word)</th>
+                <th scope="col">## Conts / UNK</th>
+                <th scope="col">Entropy / ms</th>
+              </tr>
+            </thead>
+            <tbody id="fertTbody">
+              <tr><td colspan="6" class="muted">Initialize the model above to measure cross-script fertility.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="split-h">
+        <h2 id="split-h" style="margin-top:0">3. Whole-Word vs Subword-Split (<code>##</code> Continuation) Sensitivity</h2>
+        <p class="muted" style="margin-top:0">
+          Contrast a space-separated <code>[MASK]</code> slot against an inline prefix-attached slot
+          (<code>Haupt[MASK]</code>, <code>l'[MASK]</code>) to see how WordPiece switches to <code>##</code>
+          suffix candidates.
+        </p>
+
+        <div class="dm-chips" id="splitChips" role="group" aria-label="Whole-word vs subword-split pairs"></div>
+
+        <div class="dm-grid-2">
+          <div class="dm-field">
+            <label for="wholeInput">Whole-word <code>[MASK]</code> prompt</label>
+            <input id="wholeInput" type="text" class="dm-input" dir="auto" spellcheck="false" />
+          </div>
+          <div class="dm-field">
+            <label for="splitInput">Subword-split / prefix <code>[MASK]</code> prompt</label>
+            <input id="splitInput" type="text" class="dm-input" dir="auto" spellcheck="false" />
+          </div>
+        </div>
+
+        <div class="dm-toolbar">
+          <button id="runSplitBtn" type="button" disabled>Compare Whole-Word vs Subword-Split</button>
+        </div>
+
+        <div class="dm-grid-2">
+          <div class="dm-card">
+            <h3>Whole-Word Top-5 (<span id="spWholeMeta">–</span>)</h3>
+            <div id="wholePreds" class="dm-pred-list">
+              <span class="muted">Run comparison above.</span>
+            </div>
+            <div id="wholeChips" class="dm-tok-strip"></div>
+          </div>
+
+          <div class="dm-card">
+            <h3>Subword-Split Top-5 (<span id="spSplitMeta">–</span>)</h3>
+            <div id="splitPreds" class="dm-pred-list">
+              <span class="muted">Run comparison above.</span>
+            </div>
+            <div id="splitChipsOut" class="dm-tok-strip"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">4. Inspect Diacritic &amp; Script Fertility Analyzers</h2>
+
+        <details class="show-code" data-src="../distilbert-mbert-core.mjs" data-lines="713-737">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>distilbert-mbert-core.mjs</code> — <code>analyzeCaseDiacriticSensitivity()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../distilbert-mbert-core.mjs" data-lines="739-782">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>distilbert-mbert-core.mjs</code> — <code>analyzeScriptFertility()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>Apache-2.0</strong> (
+      <a
+        href="https://huggingface.co/distilbert/distilbert-base-multilingual-cased"
+        target="_blank"
+        rel="noopener"
+      >distilbert/distilbert-base-multilingual-cased</a>
+      /
+      <a
+        href="https://huggingface.co/onnx-community/distilbert-base-multilingual-cased-ONNX"
+        target="_blank"
+        rel="noopener"
+      >onnx-community ONNX</a>).
+      <a href="../practical/">Next: Practical Multilingual Copyedit Bench →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        analyzeCaseDiacriticSensitivity,
+        analyzeScriptFertility,
+        BASICS_CASE_DIACRITIC_PAIRS,
+        BASICS_SCRIPT_FERTILITY_CASES,
+        BASICS_SPLIT_PROBES,
+        formatExportJson,
+        validateClozeText,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../distilbert-mbert-core.mjs";
+      import {
+        DistilMbertEngine,
+        el,
+        renderPredictionBars,
+        renderWordPieceChips,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../distilbert-mbert-client.js";
+
+      const engine = new DistilMbertEngine();
+
+      const caseChipsEl = document.getElementById("caseChips");
+      const casedInput = document.getElementById("casedInput");
+      const strippedInput = document.getElementById("strippedInput");
+      const runCaseBtn = document.getElementById("runCaseBtn");
+      const runAllCaseBtn = document.getElementById("runAllCaseBtn");
+      const exportBasicsBtn = document.getElementById("exportBasicsBtn");
+      const basicsStatus = document.getElementById("basicsStatus");
+
+      const cTop = document.getElementById("cTop");
+      const sTop = document.getElementById("sTop");
+      const cProbShift = document.getElementById("cProbShift");
+      const cEntDelta = document.getElementById("cEntDelta");
+      const cContDelta = document.getElementById("cContDelta");
+      const cNan = document.getElementById("cNan");
+      const casedPreds = document.getElementById("casedPreds");
+      const strippedPreds = document.getElementById("strippedPreds");
+      const casedChips = document.getElementById("casedChips");
+      const strippedChips = document.getElementById("strippedChips");
+      const caseSweepTbody = document.getElementById("caseSweepTbody");
+
+      const runFertBtn = document.getElementById("runFertBtn");
+      const fCount = document.getElementById("fCount");
+      const fLatin = document.getElementById("fLatin");
+      const fNonLatin = document.getElementById("fNonLatin");
+      const fCont = document.getElementById("fCont");
+      const fUnkNan = document.getElementById("fUnkNan");
+      const fMs = document.getElementById("fMs");
+      const fertTbody = document.getElementById("fertTbody");
+
+      const splitChipsEl = document.getElementById("splitChips");
+      const wholeInput = document.getElementById("wholeInput");
+      const splitInput = document.getElementById("splitInput");
+      const runSplitBtn = document.getElementById("runSplitBtn");
+      const spWholeMeta = document.getElementById("spWholeMeta");
+      const spSplitMeta = document.getElementById("spSplitMeta");
+      const wholePreds = document.getElementById("wholePreds");
+      const splitPreds = document.getElementById("splitPreds");
+      const wholeChips = document.getElementById("wholeChips");
+      const splitChipsOut = document.getElementById("splitChipsOut");
+
+      let modelReady = false;
+      let caseBusy = false;
+      let fertBusy = false;
+      let splitBusy = false;
+      let caseSeq = 0;
+      let fertSeq = 0;
+      let splitSeq = 0;
+      let activeCaseId = BASICS_CASE_DIACRITIC_PAIRS[0].id;
+      let activeSplitId = BASICS_SPLIT_PROBES[1].id;
+      let caseSnapshot = null;
+      let sweepSnapshot = null;
+      let fertSnapshot = null;
+      let splitSnapshot = null;
+
+      function setStatus(text, isErr = false) {
+        basicsStatus.textContent = text;
+        basicsStatus.hidden = !text;
+        basicsStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function clearInputError() {
+        if (basicsStatus.classList.contains("err")) setStatus("");
+        syncControls();
+      }
+
+      function syncControls() {
+        runCaseBtn.disabled =
+          !modelReady || caseBusy || !casedInput.value.trim() || !strippedInput.value.trim();
+        runAllCaseBtn.disabled = !modelReady || caseBusy;
+        runFertBtn.disabled = !modelReady || fertBusy;
+        runSplitBtn.disabled =
+          !modelReady || splitBusy || !wholeInput.value.trim() || !splitInput.value.trim();
+        exportBasicsBtn.disabled = !caseSnapshot && !sweepSnapshot && !fertSnapshot && !splitSnapshot;
+      }
+
+      function renderCaseChips() {
+        caseChipsEl.replaceChildren();
+        for (const p of BASICS_CASE_DIACRITIC_PAIRS) {
+          const btn = el("button", {
+            type: "button",
+            className: "dm-chip",
+            dataset: { caseId: p.id },
+            "aria-pressed": String(p.id === activeCaseId),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            if (caseBusy) return;
+            activeCaseId = p.id;
+            casedInput.value = p.casedText;
+            strippedInput.value = p.strippedLowerText;
+            for (const b of caseChipsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.caseId === activeCaseId));
+            }
+            clearInputError();
+            if (modelReady) void runCaseCompare();
+          });
+          caseChipsEl.append(btn);
+        }
+      }
+
+      function renderSplitChips() {
+        splitChipsEl.replaceChildren();
+        for (const p of BASICS_SPLIT_PROBES) {
+          const btn = el("button", {
+            type: "button",
+            className: "dm-chip",
+            dataset: { split: p.id },
+            "aria-pressed": String(p.id === activeSplitId),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            if (splitBusy) return;
+            activeSplitId = p.id;
+            wholeInput.value = p.wholePrompt;
+            splitInput.value = p.splitPrompt;
+            for (const b of splitChipsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.split === activeSplitId));
+            }
+            clearInputError();
+            if (modelReady) void runSplitCompare();
+          });
+          splitChipsEl.append(btn);
+        }
+      }
+
+      async function runCaseCompare() {
+        if (!modelReady || caseBusy) return;
+        const cText = casedInput.value;
+        const sText = strippedInput.value;
+        const cCheck = validateClozeText(cText, { requireSingle: true });
+        const sCheck = validateClozeText(sText, { requireSingle: true });
+        if (!cCheck.ok || !sCheck.ok) {
+          setStatus(!cCheck.ok ? cCheck.error : sCheck.error, true);
+          return;
+        }
+        const seq = ++caseSeq;
+        caseBusy = true;
+        setStatus("Comparing cased/accented vs lowercased/stripped prompt…");
+        syncControls();
+
+        try {
+          const cRes = await engine.fill(cText, { topk: 5, includeRawLogits: true });
+          if (seq !== caseSeq) return;
+          const sRes = await engine.fill(sText, { topk: 5, includeRawLogits: true });
+          if (seq !== caseSeq) return;
+
+          const sens = analyzeCaseDiacriticSensitivity(cRes, sRes);
+          cTop.textContent = `${sens.casedTopToken} (${(sens.casedTopProb * 100).toFixed(1)}%)`;
+          sTop.textContent = `${sens.strippedTopToken} (${(sens.strippedTopProb * 100).toFixed(1)}%)`;
+          cProbShift.textContent = `${sens.probShift >= 0 ? "+" : ""}${(sens.probShift * 100).toFixed(1)} pts`;
+          cEntDelta.textContent = `${sens.entropyDeltaBits >= 0 ? "+" : ""}${sens.entropyDeltaBits.toFixed(2)} bits`;
+          cContDelta.textContent = `${sens.continuationDelta >= 0 ? "+" : ""}${sens.continuationDelta} ##`;
+          cNan.textContent = sens.nanCount === 0 ? "0 NaN" : `${sens.nanCount} NaN`;
+          cNan.className = sens.nanCount === 0 ? "good" : "bad";
+
+          renderPredictionBars(casedPreds, cRes.predictions);
+          renderPredictionBars(strippedPreds, sRes.predictions);
+          renderWordPieceChips(casedChips, cRes.wordPieceChips);
+          renderWordPieceChips(strippedChips, sRes.wordPieceChips);
+
+          caseSnapshot = { sensitivity: sens, cased: cRes, stripped: sRes };
+          setStatus(
+            `Cased vs stripped done (${cRes.ms + sRes.ms} ms): cased #1 "${sens.casedTopToken}" vs stripped #1 "${sens.strippedTopToken}" (${sens.nanCount} NaN).`,
+            sens.nanCount > 0,
+          );
+        } catch (err) {
+          if (seq !== caseSeq || err?.isDisposed) return;
+          setStatus(`Case comparison failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === caseSeq) {
+            caseBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAllCaseSweep() {
+        if (!modelReady || caseBusy) return;
+        const seq = ++caseSeq;
+        caseBusy = true;
+        setStatus("Benchmarking Cased vs Lowercased Diacritics across FR / ES / DE / PL / VI…");
+        syncControls();
+
+        try {
+          const rows = [];
+          caseSweepTbody.replaceChildren();
+          for (const pair of BASICS_CASE_DIACRITIC_PAIRS) {
+            if (seq !== caseSeq) return;
+            const cRes = await engine.fill(pair.casedText, { topk: 5, includeRawLogits: true });
+            if (seq !== caseSeq) return;
+            const sRes = await engine.fill(pair.strippedLowerText, { topk: 5, includeRawLogits: true });
+            if (seq !== caseSeq) return;
+            const sens = analyzeCaseDiacriticSensitivity(cRes, sRes);
+            rows.push({ id: pair.id, lang: pair.lang, sens });
+            caseSweepTbody.append(
+              el("tr", {}, [
+                el("td", {}, [
+                  el("span", { className: "dm-badge accent", textContent: pair.lang.toUpperCase() }),
+                ]),
+                el("td", {
+                  className: "dm-mono",
+                  dir: "auto",
+                  textContent: `${sens.casedTopToken} (${(sens.casedTopProb * 100).toFixed(1)}%)`,
+                }),
+                el("td", {
+                  className: "dm-mono",
+                  dir: "auto",
+                  textContent: `${sens.strippedTopToken} (${(sens.strippedTopProb * 100).toFixed(1)}%)`,
+                }),
+                el("td", {
+                  className: "dm-mono",
+                  textContent: `${sens.probShift >= 0 ? "+" : ""}${(sens.probShift * 100).toFixed(1)} pts`,
+                }),
+                el("td", {
+                  className: "dm-mono",
+                  textContent:
+                    `${cRes.diagnostics?.continuationCount ?? 0} → ${sRes.diagnostics?.continuationCount ?? 0}`,
+                }),
+                el("td", {
+                  className: "dm-mono",
+                  textContent: `${sens.entropyDeltaBits >= 0 ? "+" : ""}${sens.entropyDeltaBits.toFixed(2)} b`,
+                }),
+              ]),
+            );
+            await yieldToMain();
+            if (seq !== caseSeq) return;
+          }
+          if (seq !== caseSeq) return;
+          sweepSnapshot = rows;
+          setStatus("Completed 5-language Cased vs Stripped diacritic benchmark (FR/ES/DE/PL/VI).");
+        } catch (err) {
+          if (seq !== caseSeq || err?.isDisposed) return;
+          setStatus(`5-language benchmark failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === caseSeq) {
+            caseBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFertilityProbe() {
+        if (!modelReady || fertBusy) return;
+        const seq = ++fertSeq;
+        fertBusy = true;
+        setStatus("Measuring Latin vs Cyrillic / CJK / Arabic WordPiece fertility…");
+        syncControls();
+
+        try {
+          const rows = [];
+          fertTbody.replaceChildren();
+          for (const item of BASICS_SCRIPT_FERTILITY_CASES) {
+            if (seq !== fertSeq) return;
+            const res = await engine.fill(item.text, { topk: 5, includeRawLogits: true });
+            if (seq !== fertSeq) return;
+            rows.push({ ...item, ...res });
+            const d = res.diagnostics || {};
+            fertTbody.append(
+              el("tr", {}, [
+                el("td", {}, [
+                  el("span", { className: "dm-badge accent", textContent: `${item.code} · ${item.script}` }),
+                ]),
+                el("td", { dir: "auto", lang: item.lang, textContent: item.text }),
+                el("td", {
+                  className: "dm-mono",
+                  dir: "auto",
+                  textContent: `${res.topToken} (${(res.topProb * 100).toFixed(1)}%)`,
+                }),
+                el("td", {
+                  className: "dm-mono",
+                  textContent: `${Number(d.fertility ?? 0).toFixed(2)} (${res.tokenCount} tok)`,
+                }),
+                el("td", {
+                  className: "dm-mono",
+                  textContent: `${d.continuationCount ?? 0} ## (${((d.continuationRatio ?? 0) * 100).toFixed(0)}%) · ${d.unkCount ?? 0} UNK`,
+                }),
+                el("td", {
+                  className: "dm-mono",
+                  textContent: `${res.entropyBits.toFixed(2)} b · ${res.ms} ms`,
+                }),
+              ]),
+            );
+            await yieldToMain();
+            if (seq !== fertSeq) return;
+          }
+
+          if (seq !== fertSeq) return;
+          const agg = analyzeScriptFertility(rows);
+          fCount.textContent = `${agg.count} / 6`;
+          fLatin.textContent = `${agg.latinMeanFertility.toFixed(2)} tok/w`;
+          fNonLatin.textContent = `${agg.nonLatinMeanFertility.toFixed(2)} tok/w`;
+          fCont.textContent = `${(agg.meanContinuationRatio * 100).toFixed(1)}%`;
+          fUnkNan.textContent = `${agg.totalUnk} UNK · ${agg.totalNan} NaN`;
+          fUnkNan.className = agg.totalNan === 0 ? "good" : "bad";
+          fMs.textContent = `${agg.totalMs} ms`;
+          fertSnapshot = { summary: agg, rows };
+          setStatus(
+            `6-script fertility probe complete in ${agg.totalMs} ms — Latin ${agg.latinMeanFertility.toFixed(2)} vs Non-Latin ${agg.nonLatinMeanFertility.toFixed(2)} tok/word (${agg.totalNan} NaN).`,
+            agg.totalNan > 0,
+          );
+        } catch (err) {
+          if (seq !== fertSeq || err?.isDisposed) return;
+          setStatus(`Fertility probe failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === fertSeq) {
+            fertBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runSplitCompare() {
+        if (!modelReady || splitBusy) return;
+        const wText = wholeInput.value;
+        const sText = splitInput.value;
+        const wCheck = validateClozeText(wText, { requireSingle: true });
+        const sCheck = validateClozeText(sText, { requireSingle: true });
+        if (!wCheck.ok || !sCheck.ok) {
+          setStatus(!wCheck.ok ? wCheck.error : sCheck.error, true);
+          return;
+        }
+        const seq = ++splitSeq;
+        splitBusy = true;
+        setStatus("Comparing whole-word vs ## subword-split [MASK] sensitivity…");
+        syncControls();
+
+        try {
+          const wRes = await engine.fill(wText, { topk: 5, includeRawLogits: true });
+          if (seq !== splitSeq) return;
+          const sRes = await engine.fill(sText, { topk: 5, includeRawLogits: true });
+          if (seq !== splitSeq) return;
+
+          spWholeMeta.textContent = `${wRes.topToken} · ${wRes.entropyBits.toFixed(2)} b`;
+          spSplitMeta.textContent = `${sRes.topToken} · ${sRes.entropyBits.toFixed(2)} b`;
+          renderPredictionBars(wholePreds, wRes.predictions);
+          renderPredictionBars(splitPreds, sRes.predictions);
+          renderWordPieceChips(wholeChips, wRes.wordPieceChips);
+          renderWordPieceChips(splitChipsOut, sRes.wordPieceChips);
+
+          splitSnapshot = { whole: wRes, split: sRes };
+          setStatus(
+            `Subword split comparison done (${wRes.ms + sRes.ms} ms) — whole #1 "${wRes.topToken}" vs split #1 "${sRes.topToken}".`,
+          );
+        } catch (err) {
+          if (seq !== splitSeq || err?.isDisposed) return;
+          setStatus(`Subword split comparison failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === splitSeq) {
+            splitBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      casedInput.value = BASICS_CASE_DIACRITIC_PAIRS[0].casedText;
+      strippedInput.value = BASICS_CASE_DIACRITIC_PAIRS[0].strippedLowerText;
+      wholeInput.value = BASICS_SPLIT_PROBES[1].wholePrompt;
+      splitInput.value = BASICS_SPLIT_PROBES[1].splitPrompt;
+      renderCaseChips();
+      renderSplitChips();
+      syncControls();
+
+      casedInput.addEventListener("input", clearInputError);
+      strippedInput.addEventListener("input", clearInputError);
+      wholeInput.addEventListener("input", clearInputError);
+      splitInput.addEventListener("input", clearInputError);
+
+      runCaseBtn.addEventListener("click", () => void runCaseCompare());
+      runAllCaseBtn.addEventListener("click", () => void runAllCaseSweep());
+      runFertBtn.addEventListener("click", () => void runFertilityProbe());
+      runSplitBtn.addEventListener("click", () => void runSplitCompare());
+
+      exportBasicsBtn.addEventListener("click", () => {
+        if (!caseSnapshot && !sweepSnapshot && !fertSnapshot && !splitSnapshot) return;
+        triggerBlobDownload(
+          "distilbert-base-multilingual-cased-basics.json",
+          formatExportJson({
+            upstreamModel: "distilbert/distilbert-base-multilingual-cased",
+            onnxRepo: "onnx-community/distilbert-base-multilingual-cased-ONNX",
+            license: "Apache-2.0",
+            dtype: WASM_DTYPE,
+            casePair: caseSnapshot,
+            caseSweep: sweepSnapshot,
+            fertilityProbe: fertSnapshot,
+            splitCompare: splitSnapshot,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "onnx-community/distilbert-base-multilingual-cased-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          void runCaseCompare();
+        },
+        dispose: async () => {
+          caseSeq += 1;
+          fertSeq += 1;
+          splitSeq += 1;
+          modelReady = false;
+          caseBusy = false;
+          fertBusy = false;
+          splitBusy = false;
+          engine.dispose("DistilmBERT Cased released from memory");
+        },
+        onDispose: () => {
+          caseSeq += 1;
+          fertSeq += 1;
+          splitSeq += 1;
+          modelReady = false;
+          caseBusy = false;
+          fertBusy = false;
+          splitBusy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        caseSeq += 1;
+        fertSeq += 1;
+        splitSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
