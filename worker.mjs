@@ -234,6 +234,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
     fileHandlers: AUDIO_FILE_HANDLERS,
   }),
+  "vault.webai.show": Object.freeze({
+    host: "vault.webai.show",
+    slug: "photo-vault",
+    mount: "/showcases/photo-vault",
+    name: "Smart Photo Vault — Local Visual Search & Duplicate Finder",
+    shortName: "Photo Vault",
+    description:
+      "Search local photo libraries by natural language with MobileCLIP-S0, explore 2D DINOv3 visual clusters and near-duplicates, and auto-tag 365 objects with D-FINE offline.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🗂️",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([

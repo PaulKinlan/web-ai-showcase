@@ -640,6 +640,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
     sampleLocalFile: "meeting-scribe.js",
   },
+  "vault.webai.show": {
+    mount: "/showcases/photo-vault",
+    name: "Smart Photo Vault — Local Visual Search & Duplicate Finder",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/png", "image/jpeg", "image/webp"],
+    sampleLocalFile: "photo-vault.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -746,7 +753,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["3d.webai.show", "darkroom.webai.show", "lens.webai.show"],
+    ["3d.webai.show", "darkroom.webai.show", "lens.webai.show", "vault.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(
