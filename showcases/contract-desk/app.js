@@ -593,6 +593,8 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
 
   const inspectorHeadingEl = $("inspectorHeading");
   const inspectorScorePill = $("inspectorScorePill");
+  const clauseOutlineStrip = $("clauseOutlineStrip");
+  const clauseFolioEl = $("clauseFolio");
   const highlightModeToggle = $("highlightModeToggle");
   const highlightModePill = $("highlightModePill");
   const clauseHighlightSurface = $("clauseHighlightSurface");
@@ -733,9 +735,34 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
   function syncControls() {
     const validDoc = !state.hasInputError && !state.readingFile && state.clauses.length > 0;
     const busyNow = anyBusy();
+    const auditReady = state.ready.stage1 || state.ready.stage2;
+    const packSnap = packBar?.getSnapshot?.() || null;
+    const packState = packSnap?.state || "idle";
 
-    auditBtn.disabled = !validDoc || (!state.ready.stage1 && !state.ready.stage2) || busyNow;
+    if (auditReady) {
+      auditBtn.textContent = state.busy.batch ? "Auditing…" : "Audit Clauses";
+      auditBtn.disabled = !validDoc || busyNow;
+    } else if (packState === "busy" || state.packing) {
+      const pct = packSnap?.progress?.percent;
+      auditBtn.textContent = Number.isFinite(pct) ? `Downloading… ${pct}%` : "Loading models…";
+      auditBtn.disabled = true;
+    } else if (packState === "unsupported") {
+      auditBtn.textContent = "Unsupported device";
+      auditBtn.disabled = true;
+    } else {
+      const kind = packSnap?.primaryAction?.kind;
+      if (kind === "load") auditBtn.textContent = "Load & Audit";
+      else if (kind === "retry") auditBtn.textContent = "Retry & Audit";
+      else {
+        auditBtn.textContent = `Download & Audit (~${
+          Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB + STAGE3_SIZE_MB)
+        } MB)`;
+      }
+      auditBtn.disabled = !validDoc || busyNow;
+    }
+
     cancelBtn.disabled = !busyNow;
+    cancelBtn.hidden = !busyNow;
 
     const hasQ = Boolean(qaInput.value.trim());
     qaAskSelectedBtn.disabled = !validDoc || !state.ready.stage3 || busyNow || !hasQ;
@@ -991,24 +1018,68 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     );
   }
 
+  function renderClauseOutline() {
+    if (!clauseOutlineStrip) return;
+    if (state.hasInputError || !state.clauses.length) {
+      clauseOutlineStrip.replaceChildren();
+      return;
+    }
+    clauseOutlineStrip.replaceChildren(
+      ...state.clauses.map((c) => {
+        const posture = c.risk?.scored
+          ? computeClausePosture(c.risk.scored, state.threshold)
+          : null;
+        const tier = posture ? posture.tier : "pending";
+        const isSelected = c.id === state.selectedClauseId;
+        const btn = el(
+          "button",
+          {
+            type: "button",
+            class: "cd-outline-btn",
+            "data-tier": tier,
+            "aria-pressed": String(isSelected),
+            title: `${c.clauseNumber} ${c.heading}`,
+          },
+          el("span", { class: "cd-outline-num", textContent: c.clauseNumber }),
+          el("span", {
+            class: "cd-outline-title",
+            textContent: c.heading.length > 20 ? `${c.heading.slice(0, 19)}…` : c.heading,
+          }),
+        );
+        btn.addEventListener("click", () => {
+          state.selectedClauseId = c.id;
+          renderMatrix();
+          renderInspector();
+        });
+        return btn;
+      }),
+    );
+  }
+
   function renderInspector() {
+    renderClauseOutline();
     const clause = getSelectedClause();
     if (!clause || state.hasInputError) {
-      inspectorHeadingEl.textContent = "Live Clause Inspector";
+      if (clauseFolioEl) clauseFolioEl.dataset.tier = "pending";
+      inspectorHeadingEl.textContent = "Clause Reader & Redline Sheet";
       inspectorScorePill.textContent = "No clause selected";
       highlightModePill.textContent = "Highlight: idle";
       clauseHighlightSurface.textContent = state.hasInputError
         ? state.inputErrorMsg || "Invalid contract input."
-        : "Select a contract preset or upload a file to inspect clauses.";
+        : "Select an agreement or upload a file to inspect clauses.";
       inspectorNliBars.replaceChildren();
       inspectorRedlines.replaceChildren();
       return;
     }
 
-    inspectorHeadingEl.textContent = `Clause ${clause.clauseNumber} · ${clause.heading}`;
+    inspectorHeadingEl.textContent = `${clause.clauseNumber} · ${clause.heading}`;
     const posture = clause.risk?.scored
       ? computeClausePosture(clause.risk.scored, state.threshold)
       : null;
+
+    if (clauseFolioEl) {
+      clauseFolioEl.dataset.tier = posture ? posture.tier : "pending";
+    }
 
     if (posture) {
       inspectorScorePill.textContent =
@@ -1028,7 +1099,9 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     const hlRes = applyClauseHighlights(clauseHighlightSurface, clause.text, highlightSpans, {
       preferCustomHighlights: state.preferCustomHighlights,
     });
-    highlightModePill.textContent = `${hlRes.rangeCount} highlight${hlRes.rangeCount === 1 ? "" : "s"}`;
+    highlightModePill.textContent = `${hlRes.rangeCount} highlight${
+      hlRes.rangeCount === 1 ? "" : "s"
+    }`;
 
     if (posture) {
       const sorted = [...posture.entries].sort((a, b) => b.score - a.score);
@@ -1081,7 +1154,7 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
           class: "cd-empty-msg",
           textContent: clause.riskStatus === "cancelled"
             ? "Cancelled — partial audit."
-            : "Load local models below and click Audit Clauses to score clause risks.",
+            : "Click Download & Audit above to score clause risks locally.",
         }),
       );
       inspectorRedlines.replaceChildren();
@@ -1093,8 +1166,8 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     if (!res) {
       qaVerdictCard.dataset.state = "idle";
       qaAnswerText.textContent = state.ready.stage3
-        ? "Pick a common legal question or type your own to extract an exact answer."
-        : "Load local models in Engine & Local Models below to extract answers from the contract.";
+        ? "Pick a common legal question or type your own to extract an exact citation."
+        : "Click Download & Audit above to extract exact citations from the agreement.";
       qaMetricsMeta.textContent = "Extractive answer span and confidence score";
     } else {
       qaVerdictCard.dataset.state = res.logitMargin >= 1 ? "answered" : "low-margin";
@@ -1226,7 +1299,7 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
       void runContractAudit();
     } else {
       setStatus(
-        `${title} loaded (${state.clauses.length} clauses). Load the local models in Engine & Local Models below to audit clauses.`,
+        `${title} loaded (${state.clauses.length} clauses). Click Download & Audit above to map parties, score risk, and run due-diligence Q&A locally.`,
       );
     }
   }
@@ -1858,9 +1931,22 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !anyBusy()) {
+          const pct = packSnap.progress?.percent;
+          batchProgressEl.hidden = false;
+          if (packSnap.progress?.indeterminate || pct == null) {
+            batchProgressEl.removeAttribute("value");
+          } else {
+            batchProgressEl.max = 100;
+            batchProgressEl.value = pct;
+          }
+          setStatus(packSnap.activeStageText || packSnap.statusText || "Loading local models…");
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        if (!anyBusy()) setBatchProgress(0, 0);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
         if (wasTeardown) return;
@@ -1887,14 +1973,10 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
           class: "cd-preset-btn",
           "data-preset-id": p.id,
           "aria-pressed": String(p.id === state.presetId),
+          title: `${p.label} — ${p.summary}`,
         },
-        el(
-          "span",
-          { class: "cd-preset-head" },
-          el("strong", { textContent: p.label }),
-          el("span", { class: "cd-preset-badge", textContent: p.badge }),
-        ),
-        el("span", { class: "cd-preset-sub", textContent: p.summary }),
+        el("span", { class: "cd-preset-title", textContent: p.label }),
+        el("span", { class: "cd-preset-badge", textContent: p.badge }),
       );
       btn.addEventListener("click", () => {
         void selectPreset(p.id);
@@ -1944,8 +2026,34 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     renderInspector();
   });
 
-  auditBtn.addEventListener("click", () => {
-    void runContractAudit();
+  auditBtn.addEventListener("click", async () => {
+    if (state.ready.stage1 || state.ready.stage2) {
+      void runContractAudit();
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      if (packBar.getSnapshot?.().state === "checking") {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            unsub();
+            resolve();
+          }, 3000);
+          const unsub = packBar.subscribe((s) => {
+            if (s.state !== "checking") {
+              clearTimeout(timer);
+              unsub();
+              resolve();
+            }
+          });
+        });
+      }
+      if (state.ready.stage1 || state.ready.stage2) {
+        void runContractAudit();
+        return;
+      }
+      setStatus("Starting local model download (~220 MB, cached for offline reuse)…");
+      await packBar.triggerPrimaryAction();
+    }
   });
   cancelBtn.addEventListener("click", cancelActiveRun);
 

@@ -427,7 +427,9 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
   const noteFileInput = $("noteFileInput");
   const workspaceFrame = $("workspaceFrame");
   const statusEl = $("vaultStatus");
+  const vaultProgressEl = $("vaultProgress");
   const sourceMetaPill = $("sourceMetaPill");
+  const workbenchTitleEl = $("workbench-h");
 
   const modeGroup = $("modeGroup");
   const hipaaToggles = $("hipaaToggles");
@@ -544,8 +546,27 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
       state.sourceText.trim().length > 0;
     const hasStage1 = Boolean(state.stage1Snapshot);
     const hasCleanText = Boolean(state.redaction?.stage2ContextText?.trim());
+    const packSnap = packBar?.getSnapshot?.() || null;
+    const packState = packSnap?.state || "idle";
 
-    deidBtn.disabled = !state.ready.stage1 || state.stage1Busy || !validSource;
+    if (state.ready.stage1) {
+      deidBtn.textContent = state.stage1Busy ? "Scanning…" : "Scan Note";
+      deidBtn.disabled = state.stage1Busy || !validSource;
+    } else if (packState === "busy" || state.packing) {
+      const pct = packSnap?.progress?.percent;
+      deidBtn.textContent = Number.isFinite(pct) ? `Downloading… ${pct}%` : "Loading models…";
+      deidBtn.disabled = true;
+    } else if (packState === "unsupported") {
+      deidBtn.textContent = "Unsupported device";
+      deidBtn.disabled = true;
+    } else {
+      const kind = packSnap?.primaryAction?.kind;
+      if (kind === "load") deidBtn.textContent = "Load & Scan";
+      else if (kind === "retry") deidBtn.textContent = "Retry & Scan";
+      else deidBtn.textContent = `Download & Scan (~${Math.round(TOTAL_PACK_SIZE_MB)} MB)`;
+      deidBtn.disabled = state.stage1Busy || !validSource;
+    }
+
     resetOverridesBtn.disabled = state.spanOverrides.size === 0 || !hasStage1;
     qaAskBtn.disabled = !state.ready.stage2 || state.stage2Busy || !hasStage1 || !hasCleanText ||
       !qaInput.value.trim();
@@ -595,6 +616,10 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
   }
 
   function renderWorkbench() {
+    workbenchEl.dataset.redactionMode = state.redactionMode;
+    if (workbenchTitleEl) {
+      workbenchTitleEl.textContent = state.sourceTitle || "Clinical Note Redaction";
+    }
     if (state.hasInputError) {
       workbenchEl.replaceChildren(
         el("p", {
@@ -729,7 +754,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
       zeroPhiBadge.className = "cv-zero-pill";
       qaVerdictCard.dataset.verdict = "idle";
       qaAnswerText.textContent =
-        "Scan the note first so chart Q&A only ever reads de-identified clinical text.";
+        "Click Download & Scan above so chart Q&A only ever reads de-identified clinical text.";
       qaMetricsMeta.textContent = "Zero-PHI barrier active";
       qaContextEl.replaceChildren(
         el("span", {
@@ -890,7 +915,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
       void runStage1Deid({ chainStage2: true });
     } else {
       setStatus(
-        `${title} loaded locally. Enable local models below to de-identify and query.`,
+        `${title} loaded locally. Click Download & Scan above to de-identify PHI and query the sanitized chart.`,
       );
     }
   }
@@ -1353,9 +1378,25 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && vaultProgressEl) {
+          const pct = packSnap.progress?.percent;
+          vaultProgressEl.hidden = false;
+          if (packSnap.progress?.indeterminate || pct == null) {
+            vaultProgressEl.removeAttribute("value");
+          } else {
+            vaultProgressEl.max = 100;
+            vaultProgressEl.value = pct;
+          }
+          setStatus(packSnap.activeStageText || packSnap.statusText || "Loading local models…");
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        if (vaultProgressEl) {
+          vaultProgressEl.hidden = true;
+          vaultProgressEl.value = 0;
+        }
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
         if (wasTeardown) return;
@@ -1389,14 +1430,10 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
           class: "cv-preset-btn",
           "data-preset-id": p.id,
           "aria-pressed": String(p.id === state.presetId),
+          title: `${p.label} — ${p.summary}`,
         },
-        el(
-          "span",
-          { class: "cv-preset-head" },
-          el("strong", { textContent: p.label }),
-          el("span", { class: "cv-preset-badge", textContent: p.badge }),
-        ),
-        el("span", { class: "cv-preset-sub", textContent: p.summary }),
+        el("span", { class: "cv-preset-title", textContent: p.label }),
+        el("span", { class: "cv-preset-badge", textContent: p.badge }),
       );
       btn.addEventListener("click", () => {
         void selectPreset(p.id);
@@ -1497,8 +1534,34 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     void runStage2Qa(qaInput.value);
   });
 
-  deidBtn.addEventListener("click", () => {
-    void runStage1Deid({ chainStage2: true });
+  deidBtn.addEventListener("click", async () => {
+    if (state.ready.stage1) {
+      void runStage1Deid({ chainStage2: true });
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      if (packBar.getSnapshot?.().state === "checking") {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            unsub();
+            resolve();
+          }, 3000);
+          const unsub = packBar.subscribe((s) => {
+            if (s.state !== "checking") {
+              clearTimeout(timer);
+              unsub();
+              resolve();
+            }
+          });
+        });
+      }
+      if (state.ready.stage1) {
+        void runStage1Deid({ chainStage2: true });
+        return;
+      }
+      setStatus("Starting local model download (~135 MB, cached for offline reuse)…");
+      await packBar.triggerPrimaryAction();
+    }
   });
 
   resetOverridesBtn.addEventListener("click", () => {

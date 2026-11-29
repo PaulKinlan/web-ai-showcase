@@ -692,6 +692,15 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
   const diagDivergenceEl = $("diagDivergence");
   const diagTimingEl = $("diagTiming");
 
+  const heroSocialScore = $("heroSocialScore");
+  const heroSocialBar = $("heroSocialBar");
+  const heroSocialSub = $("heroSocialSub");
+  const heroFinancialScore = $("heroFinancialScore");
+  const heroFinancialBar = $("heroFinancialBar");
+  const heroFinancialSub = $("heroFinancialSub");
+  const heroDivergenceDelta = $("heroDivergenceDelta");
+  const heroDivergenceCount = $("heroDivergenceCount");
+
   const pulseCanvas = $("pulseCanvas");
   const heatmapBody = $("heatmapBody");
   const heatmapSummary = $("heatmapSummary");
@@ -818,9 +827,33 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
   function syncControls() {
     const validFeed = !state.hasInputError && !state.readingFile && state.rows.length > 0;
     const readyAny = anyStageReady();
+    const packSnap = packBar?.getSnapshot?.() || null;
+    const packState = packSnap?.state || "idle";
 
-    analyzeBtn.disabled = !validFeed || !readyAny || state.busy.batch;
+    if (readyAny) {
+      analyzeBtn.textContent = state.busy.batch ? "Analyzing…" : "Analyze Feed";
+      analyzeBtn.disabled = !validFeed || state.busy.batch;
+    } else if (packState === "busy" || state.packing) {
+      const pct = packSnap?.progress?.percent;
+      analyzeBtn.textContent = Number.isFinite(pct) ? `Downloading… ${pct}%` : "Loading models…";
+      analyzeBtn.disabled = true;
+    } else if (packState === "unsupported") {
+      analyzeBtn.textContent = "Unsupported device";
+      analyzeBtn.disabled = true;
+    } else {
+      const kind = packSnap?.primaryAction?.kind;
+      if (kind === "load") analyzeBtn.textContent = "Load & Analyze";
+      else if (kind === "retry") analyzeBtn.textContent = "Retry & Analyze";
+      else {
+        analyzeBtn.textContent = `Download & Analyze (~${
+          Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB + STAGE3_SIZE_MB)
+        } MB)`;
+      }
+      analyzeBtn.disabled = !validFeed || state.busy.batch;
+    }
+
     cancelBtn.disabled = !state.busy.batch;
+    cancelBtn.hidden = !state.busy.batch;
     simRunBtn.disabled = !readyAny || state.busy.sim || !simInput.value.trim();
 
     const canExport = validFeed;
@@ -878,6 +911,27 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
     );
   }
 
+  function setBipolarBar(barEl, polarity) {
+    if (!barEl) return;
+    if (polarity == null || !Number.isFinite(polarity)) {
+      barEl.style.insetInlineStart = "50%";
+      barEl.style.inlineSize = "0%";
+      barEl.dataset.tone = "neutral";
+      return;
+    }
+    const clamped = Math.max(-1, Math.min(1, polarity));
+    const widthPct = Math.round(Math.abs(clamped) * 50);
+    if (clamped >= 0) {
+      barEl.style.insetInlineStart = "50%";
+      barEl.style.inlineSize = `${widthPct}%`;
+      barEl.dataset.tone = clamped > 0.1 ? "good" : "neutral";
+    } else {
+      barEl.style.insetInlineStart = `${50 - widthPct}%`;
+      barEl.style.inlineSize = `${widthPct}%`;
+      barEl.dataset.tone = clamped < -0.1 ? "bad" : "neutral";
+    }
+  }
+
   function renderDiagnostics() {
     const valid = !state.hasInputError && state.rows.length > 0;
     diagFeedEl.textContent = valid ? `${state.rows.length} · ${state.format.toUpperCase()}` : "0";
@@ -885,28 +939,88 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
 
     if (summary.meanSocialPolarity != null) {
       const s = summary.meanSocialPolarity;
-      diagSocialEl.textContent = `${s >= 0 ? "+" : ""}${(s * 100).toFixed(1)} pts`;
+      const sTxt = `${s >= 0 ? "+" : ""}${(s * 100).toFixed(1)} pts`;
+      diagSocialEl.textContent = sTxt;
       diagSocialEl.className = s > 0.1 ? "good" : s < -0.1 ? "bad" : "";
+      if (heroSocialScore) {
+        heroSocialScore.textContent = sTxt;
+        heroSocialScore.className = `bp-meter-val ${s > 0.1 ? "good" : s < -0.1 ? "bad" : ""}`;
+      }
+      if (heroSocialSub) {
+        heroSocialSub.textContent = `${summary.socialCount}/${state.rows.length} signals scored`;
+      }
+      setBipolarBar(heroSocialBar, s);
     } else {
       diagSocialEl.textContent = "–";
       diagSocialEl.className = "";
+      if (heroSocialScore) {
+        heroSocialScore.textContent = "–";
+        heroSocialScore.className = "bp-meter-val";
+      }
+      if (heroSocialSub) {
+        heroSocialSub.textContent = valid
+          ? `${state.rows.length} headlines queued`
+          : "Awaiting feed analysis";
+      }
+      setBipolarBar(heroSocialBar, null);
     }
 
     if (summary.meanFinancialPolarity != null) {
       const f = summary.meanFinancialPolarity;
-      diagFinancialEl.textContent = `${f >= 0 ? "+" : ""}${(f * 100).toFixed(1)} pts`;
+      const fTxt = `${f >= 0 ? "+" : ""}${(f * 100).toFixed(1)} pts`;
+      diagFinancialEl.textContent = fTxt;
       diagFinancialEl.className = f > 0.1 ? "good" : f < -0.1 ? "bad" : "";
+      if (heroFinancialScore) {
+        heroFinancialScore.textContent = fTxt;
+        heroFinancialScore.className = `bp-meter-val ${f > 0.1 ? "good" : f < -0.1 ? "bad" : ""}`;
+      }
+      if (heroFinancialSub) {
+        heroFinancialSub.textContent = `${summary.finCount}/${state.rows.length} signals scored`;
+      }
+      setBipolarBar(heroFinancialBar, f);
     } else {
       diagFinancialEl.textContent = "–";
       diagFinancialEl.className = "";
+      if (heroFinancialScore) {
+        heroFinancialScore.textContent = "–";
+        heroFinancialScore.className = "bp-meter-val";
+      }
+      if (heroFinancialSub) {
+        heroFinancialSub.textContent = valid
+          ? `${state.rows.length} headlines queued`
+          : "Awaiting feed analysis";
+      }
+      setBipolarBar(heroFinancialBar, null);
     }
 
     if (summary.socialCount > 0 && summary.finCount > 0) {
       diagDivergenceEl.textContent = `${summary.divergentCount} high · ${summary.shiftCount} shift`;
       diagDivergenceEl.className = summary.divergentCount > 0 ? "warn" : "good";
+      const delta = (summary.meanFinancialPolarity ?? 0) - (summary.meanSocialPolarity ?? 0);
+      if (heroDivergenceDelta) {
+        heroDivergenceDelta.textContent = `Δ ${delta >= 0 ? "+" : ""}${
+          (delta * 100).toFixed(1)
+        } pts`;
+        heroDivergenceDelta.className = `bp-spread-val ${
+          summary.divergentCount > 0 ? "bad" : "good"
+        }`;
+      }
+      if (heroDivergenceCount) {
+        heroDivergenceCount.textContent =
+          `${summary.divergentCount} divergent · ${summary.shiftCount} shift across ${state.rows.length} headlines`;
+      }
     } else {
       diagDivergenceEl.textContent = "–";
       diagDivergenceEl.className = "";
+      if (heroDivergenceDelta) {
+        heroDivergenceDelta.textContent = "Awaiting analysis";
+        heroDivergenceDelta.className = "bp-spread-val";
+      }
+      if (heroDivergenceCount) {
+        heroDivergenceCount.textContent = valid
+          ? `Click Download & Analyze to score ${state.rows.length} headlines`
+          : "0 divergent headlines detected";
+      }
     }
 
     const tParts = [];
@@ -1070,7 +1184,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
       const inspectBtn = el("button", {
         type: "button",
         class: "secondary bp-row-inspect-btn",
-        textContent: "Inspect in Simulator",
+        textContent: "Inspect",
       });
       inspectBtn.addEventListener("click", () => {
         state.selectedRowId = row.id;
@@ -1120,12 +1234,8 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
   function renderSimulator() {
     const sim = state.simResult;
     if (!sim) {
-      simSocialScore.textContent = state.ready.stage1
-        ? "Click Simulate"
-        : "Model not loaded";
-      simFinancialScore.textContent = state.ready.stage2
-        ? "Click Simulate"
-        : "Model not loaded";
+      simSocialScore.textContent = state.ready.stage1 ? "Click Simulate" : "Model not loaded";
+      simFinancialScore.textContent = state.ready.stage2 ? "Click Simulate" : "Model not loaded";
       simDivergenceCard.dataset.tier = "idle";
       simDivergenceHeadline.textContent = "Awaiting simulation";
       simDivergenceDetail.textContent =
@@ -1138,7 +1248,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
           el("td", {
             colspan: "5",
             class: "muted",
-            textContent: "Load local models below to score topic confidence.",
+            textContent: "Click Download & Analyze above to score topic confidence.",
           }),
         ),
       );
@@ -1282,7 +1392,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
       void runSignalPipeline();
     } else {
       setStatus(
-        `${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} signals). Load the local models in Engine & Local Models below to score sentiment & divergence.`,
+        `${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} signals). Click Download & Analyze above to compare Social Buzz vs. Financial Signal.`,
       );
     }
   }
@@ -1773,9 +1883,22 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !state.busy.batch) {
+          const pct = packSnap.progress?.percent;
+          batchProgressEl.hidden = false;
+          if (packSnap.progress?.indeterminate || pct == null) {
+            batchProgressEl.removeAttribute("value");
+          } else {
+            batchProgressEl.max = 100;
+            batchProgressEl.value = pct;
+          }
+          setStatus(packSnap.activeStageText || packSnap.statusText || "Loading local models…");
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        if (!state.busy.batch) setBatchProgress(0, 0);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
         if (wasTeardown) return;
@@ -1800,14 +1923,10 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
           class: "bp-preset-btn",
           "data-preset-id": p.id,
           "aria-pressed": String(p.id === state.presetId),
+          title: `${p.label} — ${p.summary}`,
         },
-        el(
-          "span",
-          { class: "bp-preset-head" },
-          el("strong", { textContent: p.label }),
-          el("span", { class: "bp-preset-badge", textContent: p.badge }),
-        ),
-        el("span", { class: "bp-preset-sub", textContent: p.summary }),
+        el("span", { class: "bp-preset-title", textContent: p.label }),
+        el("span", { class: "bp-preset-badge", textContent: p.badge }),
       );
       btn.addEventListener("click", () => {
         void selectPreset(p.id);
@@ -1841,8 +1960,34 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
     }
   });
 
-  analyzeBtn.addEventListener("click", () => {
-    void runSignalPipeline();
+  analyzeBtn.addEventListener("click", async () => {
+    if (anyStageReady()) {
+      void runSignalPipeline();
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      if (packBar.getSnapshot?.().state === "checking") {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            unsub();
+            resolve();
+          }, 3000);
+          const unsub = packBar.subscribe((s) => {
+            if (s.state !== "checking") {
+              clearTimeout(timer);
+              unsub();
+              resolve();
+            }
+          });
+        });
+      }
+      if (anyStageReady()) {
+        void runSignalPipeline();
+        return;
+      }
+      setStatus("Starting local model download (~296 MB, cached for offline reuse)…");
+      await packBar.triggerPrimaryAction();
+    }
   });
   cancelBtn.addEventListener("click", cancelBatchRun);
 

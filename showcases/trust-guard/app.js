@@ -638,6 +638,10 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
   const applyMessageBtn = $("applyMessageBtn");
 
   const headerAlignmentList = $("headerAlignmentList");
+  const envelopeHeadersEl = $("envelopeHeaders");
+  const mailSheetEl = $("mailSheet");
+  const emailSubjectEl = $("radar-h");
+  const inboxCountLabel = $("inboxCountLabel");
   const indicatorList = $("indicatorList");
   const urlForensicsBody = $("urlForensicsBody");
   const forensicsSummaryPill = $("forensicsSummaryPill");
@@ -784,15 +788,39 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
     const validDoc = !state.hasInputError && !state.readingFile && Boolean(state.rawText.trim());
     const busyNow = anyBusy();
     const anyReady = state.ready.stage1 || state.ready.stage2 || state.ready.stage3;
+    const packSnap = packBar?.getSnapshot?.() || null;
+    const packState = packSnap?.state || "idle";
 
-    scanBtn.disabled = !validDoc || !anyReady || busyNow;
+    if (anyReady) {
+      scanBtn.textContent = busyNow ? "Scanning…" : "Scan Message";
+      scanBtn.disabled = !validDoc || busyNow;
+    } else if (packState === "busy" || state.packing) {
+      const pct = packSnap?.progress?.percent;
+      scanBtn.textContent = Number.isFinite(pct) ? `Downloading… ${pct}%` : "Loading models…";
+      scanBtn.disabled = true;
+    } else if (packState === "unsupported") {
+      scanBtn.textContent = "Unsupported device";
+      scanBtn.disabled = true;
+    } else {
+      const kind = packSnap?.primaryAction?.kind;
+      if (kind === "load") scanBtn.textContent = "Load & Scan";
+      else if (kind === "retry") scanBtn.textContent = "Retry & Scan";
+      else {
+        scanBtn.textContent = `Download & Scan (~${
+          Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB + STAGE3_SIZE_MB)
+        } MB)`;
+      }
+      scanBtn.disabled = !validDoc || busyNow;
+    }
+
     attrBtn.disabled = !validDoc || !state.ready.stage1 || busyNow;
     redactToggleBtn.disabled = !validDoc;
     redactToggleBtn.setAttribute("aria-pressed", String(state.redactedMode));
     redactToggleBtn.textContent = state.redactedMode
-      ? "Show Original Clauses"
+      ? "Show Original"
       : `Redact Sensitive (${state.redaction?.counts?.total ?? 0})`;
     cancelBtn.disabled = !busyNow;
+    cancelBtn.hidden = !busyNow;
 
     copyRedactedBtn.disabled = !validDoc;
     copyTicketBtn.disabled = !validDoc;
@@ -823,6 +851,7 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
 
     riskDialRing.style.setProperty("--dial-pct", String(summary.score));
     riskDialRing.dataset.tier = summary.tier;
+    if (mailSheetEl) mailSheetEl.dataset.tier = summary.tier;
     riskDialScore.textContent = state.hasInputError ? "–" : String(summary.score);
     riskDialVerdict.textContent = state.hasInputError ? "INVALID" : summary.verdict;
     riskDialVerdict.className = `tg-dial-verdict ${
@@ -859,7 +888,7 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
         el("p", {
           class: "tg-empty-msg",
           textContent:
-            "Enable local models below to score phishing and malicious-link probabilities.",
+            "Click Download & Scan above to score phishing and malicious-link probabilities locally.",
         }),
       );
     }
@@ -959,8 +988,8 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
         el("p", {
           class: "tg-empty-msg",
           textContent: state.ready.stage1
-            ? 'Run "Explain Words (Occlusion)" to compute real log-odds threat pull per word.'
-            : "Enable local models below to inspect phrase-level risk explanations.",
+            ? 'Run "Explain Risk" to compute real log-odds threat pull per phrase.'
+            : "Click Download & Scan above to inspect phrase-level risk explanations.",
         }),
       );
       return;
@@ -995,13 +1024,56 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
     if (!f || state.hasInputError) {
       forensicsSummaryPill.textContent = "No message";
       headerAlignmentList.replaceChildren();
+      if (envelopeHeadersEl) envelopeHeadersEl.replaceChildren();
+      if (emailSubjectEl) emailSubjectEl.textContent = "Email Message Reader";
       indicatorList.replaceChildren();
       urlForensicsBody.replaceChildren();
       return;
     }
 
     const detPct = Math.round(f.deterministicScore * 100);
-    forensicsSummaryPill.textContent = `${f.indicators.length} alerts · ${detPct}/100 heuristic`;
+    forensicsSummaryPill.textContent = `${f.indicators.length} alert${
+      f.indicators.length === 1 ? "" : "s"
+    } · ${detPct}/100 pre-scan`;
+
+    if (emailSubjectEl) {
+      emailSubjectEl.textContent = f.headers.subject || state.title || "Email Message";
+    }
+    const hasMismatch = f.indicators.some((ind) =>
+      /reply-to|return-path|mismatch|spoof|auth/i.test(`${ind.title} ${ind.detail}`)
+    );
+    if (envelopeHeadersEl) {
+      const envRows = [
+        ["From", f.headers.from || "(no From header)", false],
+        [
+          "Reply-To",
+          f.headers.replyTo || "(matches From)",
+          Boolean(f.headers.replyTo && hasMismatch),
+        ],
+        [
+          "Return-Path",
+          f.headers.returnPath || "(not supplied)",
+          Boolean(f.headers.returnPath && hasMismatch),
+        ],
+      ];
+      if (f.headers.authResults) {
+        envRows.push([
+          "Auth",
+          f.headers.authResults,
+          /fail|softfail|none/i.test(f.headers.authResults),
+        ]);
+      }
+      envelopeHeadersEl.replaceChildren(
+        ...envRows.map(([k, v, warn]) =>
+          el(
+            "div",
+            { class: `tg-env-row${warn ? " is-alert" : ""}` },
+            el("dt", { textContent: k }),
+            el("dd", { textContent: v }),
+          )
+        ),
+      );
+    }
 
     const headerRows = [
       ["From", f.headers.from || "(no From header)"],
@@ -1155,7 +1227,7 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
         el("p", {
           class: "tg-empty-msg",
           textContent:
-            "Enable local models below to evaluate social-engineering persuasion tactics.",
+            "Click Download & Scan above to evaluate social-engineering persuasion tactics.",
         }),
       );
       return;
@@ -1260,7 +1332,9 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
       void runSecurityPipeline();
     } else {
       setStatus(
-        `${title} checked locally (${forensics.indicators.length} header/link alerts). Enable local models below for full AI triage.`,
+        `${title} checked locally (${forensics.indicators.length} header & link alert${
+          forensics.indicators.length === 1 ? "" : "s"
+        }). Click Download & Scan above for full 3-model AI triage.`,
       );
     }
   }
@@ -1687,9 +1761,23 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !anyBusy()) {
+          const pct = packSnap.progress?.percent;
+          scanProgressEl.hidden = false;
+          if (packSnap.progress?.indeterminate || pct == null) {
+            scanProgressEl.removeAttribute("value");
+          } else {
+            scanProgressEl.max = 100;
+            scanProgressEl.value = pct;
+          }
+          const stageTxt = packSnap.activeStageText || packSnap.statusText || "Loading models…";
+          setStatus(stageTxt);
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        if (!anyBusy()) setScanProgress(0, 0);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
         if (wasTeardown) return;
@@ -1707,6 +1795,10 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
 
   // ── UI Event Bindings ──────────────────────────────────────────────────────
 
+  if (inboxCountLabel) {
+    inboxCountLabel.textContent = `Inbox (${MESSAGE_PRESETS.length})`;
+  }
+
   presetRow.replaceChildren(
     ...MESSAGE_PRESETS.map((p) => {
       const btn = el(
@@ -1716,14 +1808,10 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
           class: "tg-preset-btn",
           "data-preset-id": p.id,
           "aria-pressed": String(p.id === state.presetId),
+          title: `${p.label} — ${p.summary}`,
         },
-        el(
-          "span",
-          { class: "tg-preset-head" },
-          el("strong", { textContent: p.label }),
-          el("span", { class: "tg-preset-badge", textContent: p.badge }),
-        ),
-        el("span", { class: "tg-preset-sub", textContent: p.summary }),
+        el("span", { class: "tg-preset-title", textContent: p.label }),
+        el("span", { class: "tg-preset-badge", textContent: p.badge }),
       );
       btn.addEventListener("click", () => {
         clearInputError();
@@ -1770,8 +1858,35 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
     syncControls();
   });
 
-  scanBtn.addEventListener("click", () => {
-    void runSecurityPipeline();
+  scanBtn.addEventListener("click", async () => {
+    const anyReady = state.ready.stage1 || state.ready.stage2 || state.ready.stage3;
+    if (anyReady) {
+      void runSecurityPipeline();
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      if (packBar.getSnapshot?.().state === "checking") {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            unsub();
+            resolve();
+          }, 3000);
+          const unsub = packBar.subscribe((s) => {
+            if (s.state !== "checking") {
+              clearTimeout(timer);
+              unsub();
+              resolve();
+            }
+          });
+        });
+      }
+      if (state.ready.stage1 || state.ready.stage2 || state.ready.stage3) {
+        void runSecurityPipeline();
+        return;
+      }
+      setStatus("Starting local model download (~117 MB, cached for offline reuse)…");
+      await packBar.triggerPrimaryAction();
+    }
   });
   attrBtn.addEventListener("click", () => {
     void runWordOcclusion();
