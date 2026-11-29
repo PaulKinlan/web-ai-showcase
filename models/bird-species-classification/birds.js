@@ -840,9 +840,11 @@ export const BIRD_CSS = `
 .bird-sample:hover:not(:disabled), .bird-sample:focus-visible { border-color: var(--accent); }
 .bird-sample[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
 .bird-wrap { display: flex; flex-wrap: wrap; gap: 1.2rem; align-items: flex-start; margin-top: .85rem; }
+.bird-wrap[hidden] { display: none; }
 .bird-preview { flex: none; max-inline-size: 100%; }
 .bird-preview img { max-inline-size: min(100%, 280px); max-block-size: 320px; block-size: auto; inline-size: auto;
   border-radius: var(--radius-sm); border: 1px solid var(--border); display: block; }
+.bird-preview img[hidden] { display: none; }
 .bird-results { flex: 1 1 15rem; min-inline-size: 0; }
 .bird-guess { font-size: 1.25rem; font-weight: 700; margin: 0 0 .5rem; min-block-size: 1.6rem; }
 .bird-bars { display: flex; flex-direction: column; gap: .38rem; max-inline-size: 30rem; }

@@ -271,4 +271,6 @@ export const NOMIC_CSS = `
 .seg button { border:0; border-radius:0; background:var(--bg-raised); color:var(--color); }
 .seg button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
 .pill { display:inline-block; font-family:var(--font-mono); font-size:.7rem; padding:.1rem .45rem; border-radius:999px; border:1px solid var(--border); color:var(--muted); }
+.prefix-toggle { display:inline-flex; align-items:center; gap:.5rem; min-block-size:44px; min-inline-size:44px; font-size:.82rem; cursor:pointer; }
+.prefix-toggle input[type="checkbox"] { flex:none; inline-size:1.5rem; block-size:1.5rem; min-inline-size:24px; min-block-size:24px; margin:0; cursor:pointer; }
 `;

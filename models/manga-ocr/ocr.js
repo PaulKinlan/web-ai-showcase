@@ -282,6 +282,7 @@ export const OCR_CSS = `
 .dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sample-strip { display: flex; gap: .5rem; flex-wrap: wrap; margin: .5rem 0; justify-content: center; }
 .sample-thumb {
+  min-inline-size: 44px; min-block-size: 44px;
   block-size: 52px; max-inline-size: 160px; object-fit: contain; border-radius: 6px;
   border: 2px solid transparent; cursor: pointer; padding: 2px; background: #fff;
 }

@@ -245,9 +245,16 @@ export const SMOL2_CSS = `
 .frame-thumb img { inline-size:100%; block-size:100%; object-fit:cover; display:block; }
 .frame-thumb .fnum { position:absolute; inset-block-start:2px; inset-inline-start:2px; font-size:.6rem;
   background:var(--accent); color:var(--accent-ink); border-radius:3px; padding:0 .25rem; font-family:var(--font-mono); }
-.frame-thumb .fdel { position:absolute; inset-block-start:2px; inset-inline-end:2px; inline-size:20px; block-size:20px;
-  border:0; border-radius:4px; background:rgba(0,0,0,.55); color:#fff; font-size:.85rem; line-height:1; cursor:pointer; padding:0; }
-.frame-thumb .fdel:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.frame-thumb .fdel { position:absolute; inset-block-start:0; inset-inline-end:0;
+  inline-size:44px; block-size:44px; min-inline-size:44px; min-block-size:44px;
+  display:inline-flex; align-items:center; justify-content:center; padding:2px 2px 20px 20px;
+  border:0; border-radius:4px; background:transparent; color:#fff; font-size:.9rem; line-height:1;
+  cursor:pointer; isolation:isolate; box-shadow:none; }
+.frame-thumb .fdel::before { content:""; position:absolute; inset-block-start:2px; inset-inline-end:2px;
+  inline-size:22px; block-size:22px; border-radius:4px; background:rgba(0,0,0,.68); z-index:-1; }
+.frame-thumb .fdel:hover, .frame-thumb .fdel:focus-visible { background:transparent; transform:none; box-shadow:none; }
+.frame-thumb .fdel:hover::before, .frame-thumb .fdel:focus-visible::before { background:rgba(0,0,0,.88); }
+.frame-thumb .fdel:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .sample-strip { display:flex; gap:.5rem; flex-wrap:wrap; margin:.5rem 0; }
 .sample-thumb { inline-size:76px; block-size:56px; object-fit:cover; border-radius:6px;
   border:2px solid transparent; cursor:pointer; padding:0; background:var(--bg-raised); }

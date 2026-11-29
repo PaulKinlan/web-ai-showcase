@@ -107,7 +107,9 @@ export const SIGNATURE_CSS = `
 .sig-sample img { display: block; height: 56px; width: auto; }
 .sig-sample:hover, .sig-sample:focus-visible { border-color: var(--accent); }
 .sig-stage { position: relative; display: inline-block; margin-top: .8rem; max-width: 100%; }
+.sig-stage[hidden] { display: none; }
 .sig-stage img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+.sig-stage img[hidden] { display: none; }
 .sig-overlay { position: absolute; inset: 0; pointer-events: none; }
 .sig-box { position: absolute; border: 2px solid #e0348b; border-radius: 4px; box-shadow: 0 0 0 1px rgba(255,255,255,.5) inset; }
 .sig-tag { position: absolute; top: -1.35rem; left: -2px; font-family: var(--font-mono, monospace); font-size: .68rem;

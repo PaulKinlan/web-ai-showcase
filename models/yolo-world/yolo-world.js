@@ -278,16 +278,21 @@ export const YW_CSS = `
 .chip-editor:focus-within { border-color: var(--accent); }
 .chip-list { display: flex; flex-wrap: wrap; gap: .35rem; }
 .chip {
-  display: inline-flex; align-items: center; gap: .3rem; font-size: .84rem; line-height: 1.4;
-  padding: .1rem .2rem .1rem .5rem; border-radius: 999px; color: #fff; background: var(--chip, #37474f);
+  display: inline-flex; align-items: center; gap: 0; font-size: .84rem; line-height: 1.4;
+  min-block-size: 44px; max-inline-size: 100%; padding: 0 0 0 .75rem; border-radius: 999px; color: #fff; background: var(--chip, #37474f);
 }
-.chip-label { white-space: nowrap; }
+.chip-label { white-space: nowrap; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip-x {
-  display: inline-flex; align-items: center; justify-content: center;
-  inline-size: 1.35rem; block-size: 1.35rem; border: 0; border-radius: 999px; cursor: pointer;
-  background: rgba(255,255,255,.22); color: #fff; font-size: 1rem; line-height: 1; padding: 0;
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  min-inline-size: 44px; min-block-size: 44px; inline-size: 44px; block-size: 44px; border: 0; border-radius: 999px; cursor: pointer;
+  background: transparent; box-shadow: none; color: #fff; font-size: 1rem; line-height: 1; padding: 0;
 }
-.chip-x:hover, .chip-x:focus-visible { background: rgba(255,255,255,.4); outline: 2px solid #fff; outline-offset: -2px; }
+.chip-x::before {
+  content: ""; position: absolute; inset: 0; margin: auto; inline-size: 1.45rem; block-size: 1.45rem;
+  border-radius: 999px; background: rgba(255,255,255,.22); z-index: -1;
+}
+.chip-x:hover, .chip-x:focus-visible { background: transparent; transform: none; outline: 2px solid #fff; outline-offset: -4px; }
+.chip-x:hover::before, .chip-x:focus-visible::before { background: rgba(255,255,255,.4); }
 .chip-input {
   flex: 1 1 8rem; min-inline-size: 6rem; border: 0; background: transparent; color: var(--color);
   font: inherit; padding: .25rem; outline: none;

@@ -251,6 +251,7 @@ export const VISION_CSS = `
 .pg-cell { inline-size: 100%; block-size: 100%; }
 .pg-wrap { position: relative; inline-size: 224px; max-inline-size: 100%; }
 .pg-wrap > img { inline-size: 100%; block-size: auto; border-radius: 8px; display: block; }
+.pg-wrap > img[hidden] { display: none; }
 .pg-wrap > .pg-over { position: absolute; inset: 0; opacity: .68; }
 .sent-list { display: flex; flex-direction: column; gap: .5rem; margin-top: .5rem; }
 .result-row { border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); padding: .55rem .7rem; }

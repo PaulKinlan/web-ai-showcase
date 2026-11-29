@@ -323,6 +323,7 @@ export const IJEPA_CSS = `
 .pg-cell { inline-size: 100%; block-size: 100%; }
 .pg-wrap { position: relative; inline-size: 224px; max-inline-size: 100%; }
 .pg-wrap > img { inline-size: 100%; block-size: auto; border-radius: 8px; display: block; }
+.pg-wrap > img[hidden] { display: none; }
 .pg-wrap > .pg-over { position: absolute; inset: 0; opacity: .68; }
 .pg-wrap > .pg-over.corr { opacity: .82; mix-blend-mode: normal; }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);

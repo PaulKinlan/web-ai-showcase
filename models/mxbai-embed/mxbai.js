@@ -298,4 +298,6 @@ export const MXBAI_CSS = `
 .ab-table th:first-child, .ab-table td:first-child, .mat-table th:first-child, .mat-table td:first-child { text-align: start; }
 .ab-table thead th, .mat-table thead th { background: var(--bg-raised); color: var(--muted); }
 .win { color: var(--good); font-weight: 600; }
+.prefix-toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .8rem; cursor: pointer; }
+.prefix-toggle input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
 `;
