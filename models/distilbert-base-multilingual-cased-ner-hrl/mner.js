@@ -244,7 +244,7 @@ export class MultiEmbedClient extends FifoWorkerClient {
 
   embedBatch(texts, { onProgress = null } = {}) {
     const clean = (Array.isArray(texts) ? texts : []).map((t) => String(t ?? ""));
-    if (!clean.length) return Promise.reject(new Error("Provide at least one entity context to embed."));
+    if (!clean.length) return Promise.reject(new Error("Provide at least one entity mention to embed."));
     return this._request({ type: "embedBatch", texts: clean }, { onProgress });
   }
 }

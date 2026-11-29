@@ -441,8 +441,10 @@ function buildNormMap(src) {
     } else {
       for (const c of stripped) {
         norm += c;
-        starts.push(i);
-        ends.push(i + len);
+        for (let u = 0; u < c.length; u++) {
+          starts.push(i);
+          ends.push(i + len);
+        }
       }
     }
     i += len;
@@ -507,23 +509,24 @@ export function alignTokensToText(rawTokens, text) {
         at = src.indexOf(piece, cursor);
       }
 
-      if (at >= 0) {
+      const normPiece = stripDiacritics(piece);
+      let normCursor = norm.starts.findIndex((s) => s >= cursor);
+      if (normCursor < 0) normCursor = norm.norm.length;
+      const nAt = normPiece.length ? norm.norm.indexOf(normPiece, normCursor) : -1;
+      const normStart = nAt >= 0 ? norm.starts[nAt] : -1;
+      const normEnd = nAt >= 0 ? norm.ends[nAt + normPiece.length - 1] : -1;
+
+      if (at >= 0 && (normStart < 0 || at <= normStart)) {
         start = at;
         end = at + piece.length;
+      } else if (normStart >= 0) {
+        start = normStart;
+        end = normEnd;
       } else {
-        const normPiece = stripDiacritics(piece);
-        let normCursor = norm.starts.findIndex((s) => s >= cursor);
-        if (normCursor < 0) normCursor = norm.norm.length;
-        const nAt = norm.norm.indexOf(normPiece, normCursor);
-        if (nAt >= 0 && normPiece.length) {
-          start = norm.starts[nAt];
-          end = norm.ends[nAt + normPiece.length - 1];
-        } else {
-          const lAt = lowerSrc.indexOf(piece.toLowerCase(), cursor);
-          if (lAt >= 0) {
-            start = lAt;
-            end = lAt + piece.length;
-          }
+        const lAt = lowerSrc.indexOf(piece.toLowerCase(), cursor);
+        if (lAt >= 0) {
+          start = lAt;
+          end = lAt + piece.length;
         }
       }
       if (end != null) cursor = end;
@@ -1505,8 +1508,8 @@ export function redactEntities(text, spans, { types = ENTITY_TYPES, mode = "tag"
 // ── 14. Stage 2 (multi-model) — Cross-Lingual Entity Linking & Clustering ────
 
 /**
- * Deduplicate identical surface forms within the same type and pair each mention with its
- * context sentence (`"${entity} — ${sentence}"`) for multilingual embedding.
+ * Deduplicate identical surface forms within the same type and retain each mention's source
+ * sentence for inspection/export while setting `embedInput` to the entity surface text (`s.text`).
  */
 export function buildEntityContexts(text, spans, { maxMentions = 32 } = {}) {
   const sentences = splitSentences(text);

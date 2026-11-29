@@ -216,10 +216,26 @@ test("alignTokensToText and bioMerge handle CJK non-spacing boundaries, Arabic R
   const arWord = ar.words.find((w) => w.text === "وجنيف");
   assert.equal(arWord.disagreement, true);
 
-  // Vocalized Arabic tashkeel fallback aligns cleanly
+  // Vocalized Arabic tashkeel fallback aligns to the immediate vocalized token, not a later unvocalized occurrence
   const voc = alignTokensToText([T("باريس", "B-LOC", 0.99, 1)], "فِي بَارِيسَ");
   assert.equal(voc.tokens[0].start, 4);
   assert.equal(voc.tokens[0].end, 12);
+
+  const vocOrder = alignTokensToText(
+    [T("باريس", "B-LOC", 0.99, 1), T("ثم", "O", 1.0, 2), T("باريس", "B-LOC", 0.99, 3)],
+    "فِي بَارِيسَ ثم باريس",
+  );
+  assert.deepEqual(
+    vocOrder.tokens.map((t) => [t.start, t.end]),
+    [[4, 12], [13, 15], [16, 21]],
+  );
+
+  // Astral UTF-16 surrogate pairs (e.g. 🌍) keep exact downstream offsets
+  const astral = alignTokensToText([T("🌍", "O", 1.0, 1), T("Paris", "B-LOC", 0.99, 2)], "🌍 Paris");
+  assert.deepEqual(
+    astral.tokens.map((t) => [t.start, t.end]),
+    [[0, 2], [3, 8]],
+  );
 
   const lv = mergeEntities(LV_RAW, LV_TEXT, { strategy: "first" });
   assert.equal(lv.unaligned, 0);
@@ -263,6 +279,8 @@ test("parseBatchInput (ragged CSV, TSV, JSON, MD) + formula-safe CSV + upstreamM
   assert.match(outCsv, /,' =1\+1,/);
   const idxCsv = toIndexCsv(buildEntityIndex([{ id: "d1", lang: "zh", spans: [{ type: "LOC", text: "巴黎", score: 0.99 }] }]));
   assert.match(idxCsv, /zh/);
+  const emptyLinksCsv = toCsv([], ["type_a", "entity_a", "scripts_a", "type_b", "entity_b", "scripts_b", "cosine_similarity", "cross_script"]);
+  assert.equal(emptyLinksCsv, "type_a,entity_a,scripts_a,type_b,entity_b,scripts_b,cosine_similarity,cross_script\r\n");
 
   const json = JSON.parse(formatExportJson({ stage2Model: STAGE2_MODEL_ID }));
   assert.equal(json.upstreamModel, UPSTREAM_MODEL);

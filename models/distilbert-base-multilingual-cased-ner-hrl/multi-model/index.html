@@ -9,7 +9,7 @@
     <title>Multi-model: Multilingual NER → Cross-Lingual Entity Linking · Web AI Showcase</title>
     <meta
       name="description"
-      content="Two on-device multilingual models chained in Web Workers (~253.7 MB): Stage 1 Xenova/distilbert-base-multilingual-cased-ner-hrl (AFL-3.0, 135.36 MB q8) extracts PER/ORG/LOC entities across Latin, Arabic RTL and Chinese CJK; Stage 2 Xenova/paraphrase-multilingual-MiniLM-L12-v2 (Apache-2.0, 118.31 MB q8) embeds entity+context to cluster cross-lingual mentions."
+      content="Two on-device multilingual models chained in Web Workers (~253.7 MB): Stage 1 Xenova/distilbert-base-multilingual-cased-ner-hrl (AFL-3.0, 135.36 MB q8) extracts PER/ORG/LOC entities across Latin, Arabic RTL and Chinese CJK; Stage 2 Xenova/paraphrase-multilingual-MiniLM-L12-v2 (Apache-2.0, 118.31 MB q8) embeds each deduplicated entity mention to cluster cross-lingual equivalents."
     />
     <link rel="stylesheet" href="../../../public/styles.css" />
     <link rel="stylesheet" href="../mner.css" />
@@ -60,10 +60,10 @@
       <p class="lede">
         <strong>Stage 1</strong> (<code>Xenova/distilbert-base-multilingual-cased-ner-hrl</code>) extracts entities across
         English, French, German, Spanish, Arabic RTL and Chinese CJK. <strong>Stage 2</strong>
-        (<code>Xenova/paraphrase-multilingual-MiniLM-L12-v2</code>) then embeds each entity with its sentence context
-        into a shared 384-dimensional vector space to link <code>Paris</code> ↔ <code>باريس</code> ↔ <code>巴黎</code>
-        and <code>United Nations</code> ↔ <code>Nations Unies</code> ↔ <code>الأمم المتحدة</code> ↔ <code>联合国</code>
-        completely on-device.
+        (<code>Xenova/paraphrase-multilingual-MiniLM-L12-v2</code>) then embeds each deduplicated entity mention
+        (retaining its source sentence for inspection and export) into a shared 384-dimensional vector space to link
+        <code>Paris</code> ↔ <code>باريس</code> ↔ <code>巴黎</code> and <code>United Nations</code> ↔
+        <code>Nations Unies</code> ↔ <code>الأمم المتحدة</code> ↔ <code>联合国</code> completely on-device.
       </p>
     </header>
 
@@ -184,7 +184,7 @@
           sentence attached for inspection). Adjusting the cosine slider or type-matching toggle re-clusters the cached
           vectors immediately without re-running inference.
         </div>
-        <details class="show-code" data-src="../mner-core.mjs" data-lines="1562-1629">
+        <details class="show-code" data-src="../mner-core.mjs" data-lines="1565-1632">
           <summary>Show the code — mner-core.mjs: clusterCrossLingualEntities() (cosine similarity clustering)</summary>
         </details>
         <details class="show-code" data-src="../embed-worker.js" data-lines="119-163">
@@ -411,7 +411,7 @@
             {
               onProgress: (done, total) => {
                 if (seq !== s2Seq) return;
-                setStatus(stage2Status, `Stage 2 · Embedding ${done}/${total} entity contexts…`);
+                setStatus(stage2Status, `Stage 2 · Embedding ${done}/${total} entity mentions…`);
               },
             },
           );
@@ -525,6 +525,8 @@
           clearStage1();
           clearStage2();
           shouldAutoRun = Boolean(mmText.value.trim());
+          if (!shouldAutoRun) setStatus(stage1Status, `Loaded ${file.name}, but it contained no non-whitespace text.`, true);
+          else if (!s1Ready) setStatus(stage1Status, `Loaded ${file.name} (${text.length} chars). Initialise Stage 1 to extract entities.`);
         } catch (err) {
           if (myUpload !== uploadSeq || myS1Seq !== s1Seq) return;
           setStatus(stage1Status, `Could not read file: ${err?.message ?? err}`, true);
@@ -554,7 +556,11 @@
           cosine_similarity: p.sim.toFixed(4),
           cross_script: p.crossScript ? "true" : "false",
         }));
-        triggerBlobDownload("mbert-ner-hrl-crosslingual-links.csv", toCsv(rows), "text/csv;charset=utf-8");
+        triggerBlobDownload(
+          "mbert-ner-hrl-crosslingual-links.csv",
+          toCsv(rows, ["type_a", "entity_a", "scripts_a", "type_b", "entity_b", "scripts_b", "cosine_similarity", "cross_script"]),
+          "text/csv;charset=utf-8",
+        );
       });
 
       $("exportJsonBtn").addEventListener("click", () => {

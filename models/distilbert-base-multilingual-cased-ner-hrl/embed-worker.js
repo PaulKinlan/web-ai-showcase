@@ -125,7 +125,7 @@ async function embedBatch(data, reqDisposeEpoch = disposeEpoch) {
     throw makeCancelError("Embed cancelled by dispose or reload");
   }
   const texts = (Array.isArray(data.texts) ? data.texts : []).map((t) => String(t ?? ""));
-  if (!texts.length) throw new Error("Stage 2 needs at least one entity context to embed.");
+  if (!texts.length) throw new Error("Stage 2 needs at least one entity mention to embed.");
 
   const vectors = [];
   let nanCount = 0;

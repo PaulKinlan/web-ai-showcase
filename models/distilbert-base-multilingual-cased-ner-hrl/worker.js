@@ -278,6 +278,9 @@ async function extractBatch(data, reqDisposeEpoch = disposeEpoch) {
     }
     const d = docs[i] || {};
     const out = await runOne(d.text, { withProbs: data.withProbs !== false, strategy: data.strategy || DEFAULT_STRATEGY });
+    if (myDisposeEpoch !== disposeEpoch || myLoadEpoch !== loadEpoch || !pipe) {
+      throw makeCancelError("Batch cancelled mid-run by dispose or reload");
+    }
     totalNan += out.nanCount;
     results.push({
       id: d.id,
