@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/bert-large-uncased-whole-word-masking-squad2/basics/" />
+    <meta property="og:url" content="https://webai.show/models/bert-large-uncased-whole-word-masking-squad2/basics/" />
+    <title>Basics · 24-Layer Start/End Logits, WWM Sharpness &amp; Calibration · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect BERT-Large WWM SQuAD 2.0 internals (onnx-community/bert-large-uncased-whole-word-masking-squad2-ONNX, 337.67 MB q8 WASM, CC-BY-4.0): 24-layer start/end span logits, Shannon entropy sharpness vs 6-layer DistilBERT architecture, token_type_ids WordPiece ribbon, and max_answer_len / top_k calibration."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../bert-large-wwm.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">BERT-Large WWM SQuAD 2.0</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="BERT-Large WWM SQuAD 2.0 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">basics · see inside · 24L/16H/1024-d logits · WWM boundary sharpness · CC-BY-4.0</p>
+      <h1>24-Layer Start/End Logits, WWM Sharpness &amp; Span Calibration</h1>
+      <p class="lede">
+        Look inside <code>deepset/bert-large-uncased-whole-word-masking-squad2</code>
+        (<code>onnx-community/bert-large-uncased-whole-word-masking-squad2-ONNX</code>, 337.67 MB
+        <code>q8</code> WASM): measure per-token start/end Shannon entropy (24-layer / 1024-d WWM vs
+        6-layer / 768-d DistilBERT depth), tune <code>max_answer_len</code> and <code>top_k</code>,
+        and inspect <code>token_type_ids</code> + <code>[CLS]</code> null calibration.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="init-h">
+        <h2 id="init-h" style="margin-top:0;border:0;padding:0">1 · Initialise BERT-Large WWM SQuAD 2.0</h2>
+        <div id="model-loader"></div>
+
+        <h2 style="margin-top:1.15rem;border:0;padding:0">2 · Start/End Span Logits &amp; <code>max_answer_len</code> / <code>top_k</code> Calibration</h2>
+        <div class="bw-chip-strip" id="probeStrip" role="group" aria-label="Basics inspection probes"></div>
+
+        <div class="bw-field">
+          <label for="contextInput">Passage</label>
+          <textarea id="contextInput" rows="4"></textarea>
+        </div>
+        <div class="bw-field">
+          <label for="questionInput">Question</label>
+          <input id="questionInput" type="text" autocomplete="off" />
+        </div>
+
+        <div class="bw-toolbar">
+          <button type="button" id="inspectBtn" disabled>Inspect Start/End Logits</button>
+          <button type="button" class="secondary" id="strideBtn" disabled>Run Sliding-Window Stride</button>
+          <label for="topkInput">
+            top_k: <strong id="topkVal">5</strong>
+            <input type="range" id="topkInput" min="1" max="5" step="1" value="5" />
+          </label>
+          <label for="maxLenInput">
+            max_answer_len: <strong id="maxLenVal">16</strong> tok
+            <input type="range" id="maxLenInput" min="2" max="36" step="1" value="16" />
+          </label>
+          <label for="thresholdInput">
+            Abstention τ: <strong id="thresholdVal">0.25</strong>
+            <input type="range" id="thresholdInput" min="0.00" max="1.00" step="0.05" value="0.25" />
+          </label>
+          <label for="strideCharsInput">
+            doc_stride: <strong id="strideCharsVal">350</strong> ch
+            <input type="range" id="strideCharsInput" min="150" max="600" step="50" value="350" />
+          </label>
+        </div>
+
+        <p class="status" id="inspectStatus" role="status" aria-live="polite">
+          Initialise BERT-Large WWM SQuAD 2.0 above to inspect 24-layer start/end logits, entropy sharpness, and sliding-window stride.
+        </p>
+
+        <div class="bw-metrics" aria-label="24-layer WWM boundary sharpness and logit telemetry">
+          <div class="bw-metric"><span>Top Span Score</span><strong id="mSpanScore">—</strong></div>
+          <div class="bw-metric"><span>[CLS] Null Prob</span><strong id="mNullProb">—</strong></div>
+          <div class="bw-metric"><span>Span − [CLS] Gap</span><strong id="mNullGap">—</strong></div>
+          <div class="bw-metric"><span>Margin vs #2</span><strong id="mMargin">—</strong></div>
+          <div class="bw-metric"><span>H(start) / H(end)</span><strong id="mEntropy">—</strong></div>
+          <div class="bw-metric"><span>Sharpness Band</span><strong id="mSharpness">—</strong></div>
+          <div class="bw-metric"><span>Depth Comparison</span><strong id="mArch">24L/1024d vs 6L/768d</strong></div>
+          <div class="bw-metric"><span>Sliding Stride</span><strong id="mStride">—</strong></div>
+          <div class="bw-metric"><span>Finite Check</span><strong id="mNan">—</strong></div>
+        </div>
+
+        <div class="bw-canvas-wrap">
+          <canvas
+            id="tokenCanvas"
+            class="bw-chart"
+            role="img"
+            aria-label="Bar chart of BERT-Large WWM per-token WordPiece start and end probabilities across the context"
+          ></canvas>
+        </div>
+        <p class="muted" id="tokenDomMirror" style="font-size:0.82rem;margin:0.35rem 0 0">
+          DOM mirror: run logit inspection to inspect peak start/end WordPiece tokens, Shannon entropy in bits, and [CLS] null logits.
+        </p>
+
+        <div class="bw-split">
+          <div class="bw-box">
+            <h3>Highlighted Span &amp; Offsets (<code>CSS.highlights</code>)</h3>
+            <p class="muted" id="offsetNote" style="font-size:0.82rem;margin-top:0">
+              Click any candidate span on the right to move the <code>CSS.highlights</code> range and inspect its UTF-16 offsets.
+            </p>
+            <div class="bw-passage-view" id="passageView" role="region" aria-label="Highlighted passage span"></div>
+          </div>
+          <div class="bw-box">
+            <h3><code>top_k</code> Candidate Spans (≤ <code>max_answer_len</code>)</h3>
+            <div class="bw-cand-list" id="candList"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ribbon-h">
+        <h2 id="ribbon-h" style="margin-top:0;border:0;padding:0">3 · Uncased WordPiece + <code>token_type_ids</code> Sequence Ribbon</h2>
+        <p class="muted" style="margin-top:0.2rem">
+          BERT-Large uses <code>type_vocab_size: 2</code> (<code>s0</code> = <code>[CLS] question [SEP]</code>,
+          <code>s1</code> = <code>context [SEP]</code>) over a 30,522-token uncased WordPiece vocabulary.
+          Dashed badges mark Whole-Word-Masked <code>##</code> subword continuations; green badges mark the active <code>[seqStart..seqEnd]</code> span.
+        </p>
+        <div class="bw-metrics" aria-label="Sequence layout summary">
+          <div class="bw-metric"><span>Total Seq Tokens</span><strong id="mSeqLen">—</strong></div>
+          <div class="bw-metric"><span>Context Tokens</span><strong id="mCtxCount">—</strong></div>
+          <div class="bw-metric"><span>WWM ## Subwords</span><strong id="mSubwords">—</strong></div>
+          <div class="bw-metric"><span>Active Token Span</span><strong id="mActiveTokRange">—</strong></div>
+        </div>
+        <div class="bw-token-ribbon" id="tokenRibbon" role="region" aria-label="WordPiece and token_type_ids sequence tokens"></div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">4 · Show the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="207-397" data-label="worker.js — runLogitPass()">
+          <summary>Show the code — worker.js raw 24-layer BERT-Large start/end logit &amp; token_type_ids pass</summary>
+        </details>
+        <details class="show-code" data-src="../bert-large-wwm-core.mjs" data-lines="312-420" data-label="bert-large-wwm-core.mjs — computeBoundarySharpness()">
+          <summary>Show the code — bert-large-wwm-core.mjs Shannon entropy &amp; 24-layer WWM sharpness diagnostics</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        BERT-Large WWM SQuAD 2.0 Basics · <code>deepset/bert-large-uncased-whole-word-masking-squad2</code> via
+        <code>onnx-community/bert-large-uncased-whole-word-masking-squad2-ONNX</code> · CC-BY-4.0 ·
+        <a href="../">Back to overview</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        BASICS_PROBES,
+        clampNumber,
+        DEFAULT_ABSTENTION_THRESHOLD,
+        DEFAULT_MAX_ANSWER_LEN,
+        DEFAULT_TOPK,
+        FIRST_VISIT_SIZE_MB,
+      } from "../bert-large-wwm-core.mjs";
+      import {
+        BertLargeWwmQaEngine,
+        clearChildren,
+        drawLogitHeatmapCanvas,
+        isDisposedError,
+        renderCandidateSpans,
+        renderHighlightedPassage,
+        renderWordPieceRibbon,
+      } from "../bert-large-wwm.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new BertLargeWwmQaEngine();
+
+      let activeProbeId = BASICS_PROBES[0].id;
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastInspect = null;
+      let selectedCandIndex = 0;
+
+      function setStatus(text, cls = "") {
+        const el = $("inspectStatus");
+        el.textContent = text;
+        el.className = cls ? `status ${cls}` : "status";
+      }
+
+      function clearInputError(
+        message = modelReady
+          ? "Input updated — click Inspect Start/End Logits."
+          : "Initialise BERT-Large WWM SQuAD 2.0 above to inspect 24-layer start/end logits, entropy sharpness, and sliding-window stride.",
+      ) {
+        const el = $("inspectStatus");
+        const hadErr = hasInputError || el.classList.contains("err");
+        hasInputError = false;
+        if (hadErr) setStatus(message);
+      }
+
+      function getTopK() {
+        return Math.round(clampNumber($("topkInput").value, 1, 5, DEFAULT_TOPK));
+      }
+
+      function getMaxLen() {
+        return Math.round(clampNumber($("maxLenInput").value, 2, 36, DEFAULT_MAX_ANSWER_LEN));
+      }
+
+      function getThreshold() {
+        return clampNumber($("thresholdInput").value, 0, 1, DEFAULT_ABSTENTION_THRESHOLD);
+      }
+
+      function getStrideChars() {
+        return Math.round(clampNumber($("strideCharsInput").value, 150, 600, 350));
+      }
+
+      function syncControls() {
+        $("inspectBtn").disabled = !modelReady || busy;
+        $("strideBtn").disabled = !modelReady || busy;
+        for (const b of $("probeStrip").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function renderProbes() {
+        const strip = $("probeStrip");
+        clearChildren(strip);
+        for (const p of BASICS_PROBES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "bw-chip";
+          btn.setAttribute("aria-pressed", p.id === activeProbeId ? "true" : "false");
+          btn.textContent = p.label;
+          btn.addEventListener("click", () => selectProbe(p.id));
+          strip.appendChild(btn);
+        }
+      }
+
+      function selectProbe(id) {
+        if (busy) return;
+        const p = BASICS_PROBES.find((x) => x.id === id) || BASICS_PROBES[0];
+        activeProbeId = p.id;
+        clearInputError(`Selected probe “${p.label}”.`);
+        $("contextInput").value = p.context;
+        $("questionInput").value = p.question;
+        renderProbes();
+        clearVisuals();
+        if (modelReady) void runInspect();
+      }
+
+      function clearVisuals() {
+        lastInspect = null;
+        selectedCandIndex = 0;
+        $("mSpanScore").textContent = "—";
+        $("mNullProb").textContent = "—";
+        $("mNullGap").textContent = "—";
+        $("mMargin").textContent = "—";
+        $("mEntropy").textContent = "—";
+        $("mSharpness").textContent = "—";
+        $("mStride").textContent = "—";
+        $("mNan").textContent = "—";
+        $("mNan").className = "";
+        $("mSeqLen").textContent = "—";
+        $("mCtxCount").textContent = "—";
+        $("mSubwords").textContent = "—";
+        $("mActiveTokRange").textContent = "—";
+        $("tokenDomMirror").textContent =
+          "DOM mirror: run logit inspection to inspect peak start/end WordPiece tokens, Shannon entropy in bits, and [CLS] null logits.";
+        drawLogitHeatmapCanvas($("tokenCanvas"), null);
+        renderHighlightedPassage($("passageView"), $("contextInput").value, -1, -1, {
+          highlightName: "bw-basics-span",
+        });
+        renderCandidateSpans($("candList"), []);
+        renderWordPieceRibbon($("tokenRibbon"), null);
+      }
+
+      function paintInspect(res) {
+        lastInspect = res;
+        const cands = res.answers || [];
+        const active = cands[selectedCandIndex] || cands[0] || null;
+        const s = res.sharpness;
+
+        $("mSpanScore").textContent = `${(res.topScore * 100).toFixed(2)}%`;
+        $("mNullProb").textContent = `${(res.nullProb * 100).toFixed(2)}%`;
+        $("mNullGap").textContent = `${res.spanMinusClsLogit >= 0 ? "+" : ""}${res.spanMinusClsLogit.toFixed(2)}`;
+        $("mMargin").textContent = `${s.logitMargin >= 0 ? "+" : ""}${s.logitMargin.toFixed(2)}`;
+        $("mEntropy").textContent = `${s.startEntropyBits.toFixed(2)} / ${s.endEntropyBits.toFixed(2)} bits`;
+        $("mSharpness").textContent = s.sharpnessBand;
+        $("mNan").textContent = res.nanCount === 0 ? "0 NaNs" : `${res.nanCount} NaN`;
+        $("mNan").className = res.nanCount === 0 ? "is-good" : "is-bad";
+
+        const internals = res.internals;
+        const ctxToks = internals?.contextTokens || [];
+        const peakStartTok = ctxToks[internals?.argStart ?? 0] ?? "—";
+        const peakEndTok = ctxToks[internals?.argEnd ?? 0] ?? "—";
+        $("tokenDomMirror").textContent =
+          `DOM mirror: peak P(start)="${peakStartTok}" (${((internals?.startPeak ?? 0) * 100).toFixed(1)}%, H=${s.startEntropyBits.toFixed(2)}b) · peak P(end)="${peakEndTok}" (${((internals?.endPeak ?? 0) * 100).toFixed(1)}%, H=${s.endEntropyBits.toFixed(2)}b) · [CLS] logits=${res.clsStartLogit.toFixed(2)}/${res.clsEndLogit.toFixed(2)} · verdict=${res.verdict}.`;
+
+        $("mSeqLen").textContent = `${res.tokenCount} / ${res.maxSeqLength}`;
+        $("mCtxCount").textContent = `${res.ctxTokenCount} tok`;
+        $("mSubwords").textContent = `${s.subwordTokens} ## pieces`;
+        $("mActiveTokRange").textContent = active
+          ? `seq[${active.seqStart}..${active.seqEnd}] (${active.tokenLen} tok, ${active.subwordCount} ##)`
+          : "—";
+
+        drawLogitHeatmapCanvas($("tokenCanvas"), internals);
+        const hlStart = res.abstained && selectedCandIndex === 0 ? -1 : (active?.start ?? -1);
+        const hlEnd = res.abstained && selectedCandIndex === 0 ? -1 : (active?.end ?? -1);
+        const hlRes = renderHighlightedPassage($("passageView"), res.context, hlStart, hlEnd, {
+          highlightName: "bw-basics-span",
+        });
+        $("offsetNote").textContent = hlStart >= 0
+          ? `Highlighted [${hlStart}..${hlEnd}] via ${hlRes.mode} · seq[${active.seqStart}..${active.seqEnd}] · Σ=${active.logitSum.toFixed(2)}`
+          : `Model abstained (P([CLS])=${(res.nullProb * 100).toFixed(1)}%) — click any candidate span to preview its offsets.`;
+
+        renderCandidateSpans($("candList"), cands, {
+          activeIndex: selectedCandIndex,
+          onSelect: (_cand, idx) => {
+            selectedCandIndex = idx;
+            paintInspect(lastInspect);
+          },
+        });
+        renderWordPieceRibbon($("tokenRibbon"), internals, active);
+      }
+
+      async function runInspect() {
+        if (!modelReady || busy) return;
+        const context = $("contextInput").value.trim();
+        const question = $("questionInput").value.trim();
+        if (!context || !question) {
+          hasInputError = true;
+          setStatus("Enter both a passage and a question before inspecting logits.", "err");
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        busy = true;
+        selectedCandIndex = 0;
+        syncControls();
+        setStatus("Computing 24-layer BERT-Large WWM start/end logits & Shannon entropy off-thread…");
+
+        try {
+          const res = await engine.probeSharpness({
+            question,
+            context,
+            topK: getTopK(),
+            maxAnswerLen: getMaxLen(),
+            threshold: getThreshold(),
+          });
+          if (seq !== runSeq || !modelReady) return;
+          paintInspect(res);
+          setStatus(
+            `${res.verdict} · top=“${res.answers?.[0]?.answer ?? ""}” (${(res.topScore * 100).toFixed(2)}%) · sharpness=${res.sharpness.sharpnessBand} (H=${res.sharpness.meanEntropyBits.toFixed(2)}b · ${res.ms} ms · ${res.nanCount} NaNs).`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Logit inspection failed: ${err?.message || err}`, "err");
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStrideProbe() {
+        if (!modelReady || busy) return;
+        const context = $("contextInput").value.trim();
+        const question = $("questionInput").value.trim();
+        if (!context || !question) {
+          hasInputError = true;
+          setStatus("Enter both a passage and a question before running sliding-window stride.", "err");
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Comparing single-pass 512-tok truncation vs overlapping doc_stride windows…");
+
+        try {
+          const res = await engine.probeWindows({
+            question,
+            context,
+            maxChars: 1150,
+            strideChars: getStrideChars(),
+            threshold: getThreshold(),
+          });
+          if (seq !== runSeq || !modelReady) return;
+          const sw = res.slidingWindow;
+          $("mStride").textContent = sw.abstained
+            ? `Abstained (${res.windowCount}w)`
+            : `${sw.answer} (${(sw.score * 100).toFixed(1)}%, w#${sw.windowIndex + 1}/${res.windowCount})`;
+          $("mNan").textContent = res.nanCount === 0 ? "0 NaNs" : `${res.nanCount} NaN`;
+          $("mNan").className = res.nanCount === 0 ? "is-good" : "is-bad";
+          if (sw.located && !sw.abstained) {
+            renderHighlightedPassage($("passageView"), context, sw.start, sw.end, {
+              highlightName: "bw-basics-span",
+            });
+          }
+          setStatus(
+            `Stride probe (${res.windowCount} windows, raw ${res.singlePass.rawTokenCount} tok): single-pass=“${res.singlePass.answer}” (${(res.singlePass.score * 100).toFixed(1)}%) vs sliding-window=“${sw.answer}” (${(sw.score * 100).toFixed(1)}%, ${res.ms} ms).`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Sliding-window stride failed: ${err?.message || err}`, "err");
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      const onEdit = () => {
+        clearInputError();
+        if (lastInspect) clearVisuals();
+      };
+      $("contextInput").addEventListener("input", onEdit);
+      $("questionInput").addEventListener("input", onEdit);
+      $("questionInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing && modelReady && !busy) {
+          e.preventDefault();
+          void runInspect();
+        }
+      });
+
+      $("topkInput").addEventListener("input", () => {
+        $("topkVal").textContent = String(getTopK());
+      });
+      $("topkInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runInspect();
+      });
+      $("maxLenInput").addEventListener("input", () => {
+        $("maxLenVal").textContent = String(getMaxLen());
+      });
+      $("maxLenInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runInspect();
+      });
+      $("thresholdInput").addEventListener("input", () => {
+        $("thresholdVal").textContent = getThreshold().toFixed(2);
+      });
+      $("thresholdInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runInspect();
+      });
+      $("strideCharsInput").addEventListener("input", () => {
+        $("strideCharsVal").textContent = String(getStrideChars());
+      });
+
+      $("inspectBtn").addEventListener("click", () => void runInspect());
+      $("strideBtn").addEventListener("click", () => void runStrideProbe());
+
+      window.addEventListener("resize", () => {
+        if (lastInspect?.internals) drawLogitHeatmapCanvas($("tokenCanvas"), lastInspect.internals);
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/bert-large-uncased-whole-word-masking-squad2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: FIRST_VISIT_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy) void runInspect();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("BERT-Large WWM SQuAD 2.0 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(reason ? `${reason}.` : "Model released from memory.");
+        },
+        onError: (err) => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}`, "err");
+          }
+        },
+      });
+
+      selectProbe(BASICS_PROBES[0].id);
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
