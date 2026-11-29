@@ -22,6 +22,7 @@ import {
   inspectCsvTable,
   LABEL_ORDER,
   mapNliClassProbabilities,
+  MAX_SEQ_LEN,
   MODEL_LICENSE,
   MULTI_MODEL_PRESETS,
   normalizeCsvRow,
@@ -31,6 +32,7 @@ import {
   parseBatchInput,
   parseCsvRows,
   POLARITY_INVERSION_PAIRS,
+  STAGE2_LICENSE,
   STAGE2_MODEL_ID,
   STAGE2_SIZE_MB,
   summarizeSentimentIndex,
@@ -70,7 +72,9 @@ test("model metadata and 3-class id2label schema match Hugging Face config.json"
   assert.equal(WASM_DTYPE, "q8");
   assert.equal(WASM_SIZE_BYTES, 82_763_251);
   assert.equal(WASM_SIZE_MB, 82.76);
+  assert.equal(MAX_SEQ_LEN, 512);
   assert.equal(STAGE2_MODEL_ID, "Xenova/nli-deberta-v3-xsmall");
+  assert.equal(STAGE2_LICENSE, "Apache-2.0");
   assert.equal(STAGE2_SIZE_MB, 87.3);
   assert.equal(COMBINED_SIZE_MB, 170.06);
   assert.deepEqual(ID2LABEL, { 0: "negative", 1: "neutral", 2: "positive" });
@@ -554,7 +558,11 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy static contracts an
   assert.match(ovHtml, /if \(!hasUploadError && !readingFile\) runClassify\(\);/);
   assert.match(ovHtml, /if \(!dropzone\.contains\(e\.relatedTarget\)\)/);
   assert.match(ovHtml, /window\.addEventListener\("drop", clearDragHover, true\)/);
-  assert.match(ovHtml, /if \(!hasUploadError\) setStatus\(""\);/);
+  assert.match(ovHtml, /window\.addEventListener\("dragend", clearDragHover, true\)/);
+  assert.match(
+    ovHtml,
+    /dispose:\s*async\s*\(\)\s*=>\s*\{[\s\S]*?hasUploadError = false;[\s\S]*?onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?hasUploadError = false;[\s\S]*?setStatus\(""\);/,
+  );
 
   // Practical cancel + uploadSeq + renderSeq + readingFile + capture cleanup checks
   const prHtml = fs.readFileSync(path.join(MODEL_DIR, "practical", "index.html"), "utf8");
@@ -564,6 +572,11 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy static contracts an
   assert.match(prHtml, /cancelBtn/);
   assert.match(prHtml, /csvColSelect/);
   assert.match(prHtml, /window\.addEventListener\("drop", clearBatchDragHover, true\)/);
+  assert.match(prHtml, /window\.addEventListener\("dragend", clearBatchDragHover, true\)/);
+  assert.match(
+    prHtml,
+    /dispose:\s*async\s*\(\)\s*=>\s*\{[\s\S]*?hasUploadError = false;[\s\S]*?onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?hasUploadError = false;[\s\S]*?setStatus\(""\);/,
+  );
   assert.match(prHtml, /if \(!hasUploadError && !readingFile\) runSequentialBatch\(\);/);
 
   // Multi-model pack + group: false + label + Stage 2 literal modelId + race/release checks

@@ -10,13 +10,13 @@ export const MODEL_LICENSE = "Apache-2.0";
 export const WASM_DTYPE = "q8";
 export const WASM_SIZE_BYTES = 82_763_251;
 export const WASM_SIZE_MB = 82.76;
-export const MAX_SEQ_LEN = 514;
+export const MAX_SEQ_LEN = 512;
 export const MAX_BATCH_ROWS = 60;
 
 export const STAGE2_MODEL_ID = "Xenova/nli-deberta-v3-xsmall";
 export const STAGE2_DTYPE = "q8";
 export const STAGE2_SIZE_MB = 87.3;
-export const STAGE2_LICENSE = "MIT";
+export const STAGE2_LICENSE = "Apache-2.0";
 export const COMBINED_SIZE_MB = 170.06;
 
 export const ID2LABEL = Object.freeze({
@@ -54,7 +54,7 @@ export const DISCLAIMER_TEXT =
 export const ARCHITECTURE_STAGES = Object.freeze([
   {
     label: "RoBERTa BPE Tokenizer",
-    detail: "Byte-level BPE (50,265 vocab, max 514 positions = 512 content tokens + <s>/</s>).",
+    detail: "Byte-level BPE (50,265 vocab, model_max_length 512, max_position_embeddings 514).",
   },
   {
     label: "6-Layer DistilRoBERTa",
