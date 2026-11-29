@@ -1,0 +1,870 @@
+// Unit, SRT/CSV/TMX/Markdown/i18n export sanitization, glossary & Italian morphology diagnostics,
+// false-friend trap grading, dynamic NLI mapping, numeric parity, BLEU/chrF, worker FIFO/lifecycle,
+// drop/paste wiring, STAGE_PATTERNS / NON_LITERAL_STAGE_PATTERNS, and static-contract tests for
+// models/opus-mt-it-en/. Browser-free, network-free.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  analyzeItalianMorphology,
+  BASICS_PRESETS,
+  BENCHMARKS,
+  clampLengthPenalty,
+  clampMaxNewTokens,
+  clampNumBeams,
+  COMBINED_MULTI_MB,
+  computeBleuChrfMetrics,
+  computeNumericParity,
+  computeTranslationMetrics,
+  computeWordDiff,
+  CONFIG_BYTES,
+  DECODER_BYTES,
+  DEVICE,
+  DTYPE,
+  ENCLITIC_WORD_PROBES,
+  ENCODER_BYTES,
+  escapeCsvCell,
+  escapeMarkdownCell,
+  escapeXml,
+  evaluateFalseFriend,
+  evaluateGlossaryHits,
+  FALSE_FRIENDS,
+  FIRST_VISIT_BYTES,
+  FIRST_VISIT_MB,
+  formatAuditCsv,
+  formatAuditJson,
+  formatAuditMarkdown,
+  formatBatchCsv,
+  formatBatchMarkdown,
+  formatBatchTmx,
+  formatI18nJson,
+  formatSrt,
+  formatTranslationJson,
+  formatTranslationTxt,
+  groupPiecesIntoWords,
+  LICENSE_NAME,
+  mapNliClassProbabilities,
+  MODEL_MAX_LENGTH,
+  MODEL_SIZE_MB,
+  MODEL_TOTAL_BYTES,
+  MODEL_VOCAB_SIZE,
+  MORPHOLOGY_PAIRS,
+  MULTI_MODEL_PRESETS,
+  ONNX_REPO,
+  OVERVIEW_PRESETS,
+  PAD_TOKEN_ID,
+  parseCsv,
+  parseGlossaryText,
+  parsePlainBatch,
+  parseSrt,
+  PRACTICAL_CSV_SAMPLE,
+  PRACTICAL_GLOSSARY_SAMPLE,
+  PRACTICAL_SRT_SAMPLE,
+  PRACTICAL_TXT_SAMPLE,
+  RUNTIME,
+  sanitizeSrtBody,
+  SLUG,
+  splitItalianSentences,
+  STAGE2_DTYPE,
+  STAGE2_LICENSE,
+  STAGE2_ONNX_BYTES,
+  STAGE2_ONNX_REPO,
+  STAGE2_SIZE_MB,
+  STAGE2_UPSTREAM_MODEL,
+  TASK,
+  TOKENIZER_BYTES,
+  UPSTREAM_MODEL,
+  WILD_STRESS_PROBES,
+} from "../models/opus-mt-it-en/opus-it-en-core.mjs";
+import {
+  OpusItEnEngine,
+  wireDropZone,
+  wirePasteTextOrFile,
+  ZeroShotAuditClient,
+} from "../models/opus-mt-it-en/opus-it-en.js";
+import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const MODEL_DIR = path.join(ROOT, "models/opus-mt-it-en");
+
+const STAGE_PATTERNS = [
+  /\bmodelId\s*:\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/g,
+  /\bmodel\s*:\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/g,
+  /\bpipeline\(\s*["'`][^"'`]*["'`]\s*,\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/g,
+  /\bfrom_?pretrained\(\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/gi,
+];
+
+const NON_LITERAL_STAGE_PATTERNS = [
+  /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+  /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+  /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+  /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+];
+
+function blankNonScript(src) {
+  const keep = new Uint8Array(src.length);
+  const re = /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    if (m[1].length === 0) continue;
+    const start = m.index + m[0].indexOf(m[1]);
+    for (let i = start; i < start + m[1].length; i++) keep[i] = 1;
+  }
+  return src.split("").map((ch, i) => (keep[i] || ch === "\n" ? ch : " ")).join("");
+}
+
+function blankStringsAndComments(src) {
+  const out = src.split("");
+  const n = src.length;
+  let i = 0;
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "/" && src[i + 1] === "/") {
+      while (i < n && src[i] !== "\n") out[i++] = " ";
+    } else if (ch === "/" && src[i + 1] === "*") {
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (src[i] !== "\n") out[i] = " ";
+        i++;
+      }
+      for (let k = 0; k < 2 && i < n; k++, i++) if (src[i] !== "\n") out[i] = " ";
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      i++;
+      while (i < n && src[i] !== quote) {
+        if (quote !== "`" && src[i] === "\n") break;
+        if (src[i] !== "\n") out[i] = " ";
+        i++;
+        if (src[i - 1] === "\\" && i < n) {
+          if (src[i] !== "\n") out[i] = " ";
+          i++;
+        }
+      }
+      i++;
+    } else {
+      i++;
+    }
+  }
+  return out.join("");
+}
+
+test("model metadata constants, exact ?blobs=true byte sizes, clamps, and curated 5-route presets", () => {
+  assert.equal(SLUG, "opus-mt-it-en");
+  assert.equal(UPSTREAM_MODEL, "Helsinki-NLP/opus-mt-it-en");
+  assert.equal(ONNX_REPO, "Xenova/opus-mt-it-en");
+  assert.equal(TASK, "translation");
+  assert.equal(DTYPE, "q8");
+  assert.equal(DEVICE, "wasm");
+  assert.equal(RUNTIME, "transformers.js");
+  assert.equal(LICENSE_NAME, "Apache-2.0");
+
+  assert.equal(ENCODER_BYTES, 60773278);
+  assert.equal(DECODER_BYTES, 68147852);
+  assert.equal(MODEL_TOTAL_BYTES, 128921130);
+  assert.equal(MODEL_SIZE_MB, 128.92);
+  assert.equal(TOKENIZER_BYTES, 7942314);
+  assert.equal(CONFIG_BYTES, 2023);
+  assert.equal(FIRST_VISIT_BYTES, 136865467);
+  assert.equal(FIRST_VISIT_MB, 136.87);
+  assert.equal(MODEL_VOCAB_SIZE, 80379);
+  assert.equal(PAD_TOKEN_ID, 80378);
+  assert.equal(MODEL_MAX_LENGTH, 512);
+  assert.equal(BENCHMARKS.tatoebaBleu, 70.9);
+
+  assert.equal(STAGE2_UPSTREAM_MODEL, "Xenova/nli-deberta-v3-xsmall");
+  assert.equal(STAGE2_ONNX_REPO, "Xenova/nli-deberta-v3-xsmall");
+  assert.equal(STAGE2_DTYPE, "q8");
+  assert.equal(STAGE2_ONNX_BYTES, 87246587);
+  assert.equal(STAGE2_SIZE_MB, 87.25);
+  assert.equal(STAGE2_LICENSE, "MIT");
+  assert.equal(COMBINED_MULTI_MB, 216.17);
+
+  assert.equal(clampNumBeams(99), 4);
+  assert.equal(clampNumBeams(0), 1);
+  assert.equal(clampLengthPenalty(3.5), 2.0);
+  assert.equal(clampLengthPenalty(0.1), 0.5);
+  assert.equal(clampMaxNewTokens(1024), 512);
+
+  assert.equal(OVERVIEW_PRESETS.length, 5);
+  assert.equal(BASICS_PRESETS.length, 4);
+  assert.equal(ENCLITIC_WORD_PROBES.length, 10);
+  assert.equal(MORPHOLOGY_PAIRS.length, 4);
+  assert.equal(FALSE_FRIENDS.length, 8);
+  assert.equal(WILD_STRESS_PROBES.length, 6);
+  assert.equal(MULTI_MODEL_PRESETS.length, 5);
+});
+
+test("splitItalianSentences, analyzeItalianMorphology, glossary hits, groupPiecesIntoWords, and computeTranslationMetrics", () => {
+  const segs = splitItalianSentences(
+    "La Dott.ssa G. B. Conti ha testato la v3.7.5 (p.es. cache locale, ecc.) e ha chiesto: «Pronto?» Sì! Funziona offline.",
+    { maxChars: 260 },
+  );
+  assert.equal(segs.length, 3);
+  assert.match(segs[0], /^La Dott\.ssa G\. B\. Conti.*«Pronto\?»$/);
+  assert.equal(segs[1], "Sì!");
+  assert.equal(segs[2], "Funziona offline.");
+
+  const morph = analyzeItalianMorphology(
+    "Gentile Dott.ssa, nell'ufficio dell'azienda dammelo subito e non dirglielo perché è riservato.",
+  );
+  assert.ok(morph.enclitics.includes("dammelo"));
+  assert.ok(morph.enclitics.includes("dirglielo"));
+  assert.equal(morph.encliticCount, 2);
+  assert.ok(morph.elisionCount >= 2);
+  assert.ok(morph.accentCount >= 2);
+  assert.equal(morph.registerLabel, "Lei (formal)");
+
+  const rules = parseGlossaryText(PRACTICAL_GLOSSARY_SAMPLE);
+  assert.equal(rules.length, 5);
+  const hits = evaluateGlossaryHits(
+    "Il Web Worker mantiene i sottotitoli e la privacy sul dispositivo.",
+    "The Web Worker keeps subtitles and privacy on the browser.",
+    rules,
+  );
+  assert.equal(hits.applicableCount, 4);
+  assert.equal(hits.matchedCount, 3);
+  assert.equal(hits.missedCount, 1);
+  assert.equal(hits.missed[0].sourceTerm, "dispositivo");
+
+  const groups = groupPiecesIntoWords([
+    { piece: "▁Gli" },
+    { piece: "elo" },
+    { piece: "▁porto" },
+    { piece: "</s>" },
+  ]);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].text, "Glielo");
+  assert.equal(groups[0].count, 2);
+  assert.equal(groups[1].text, "porto");
+  assert.equal(groups[1].count, 1);
+
+  const metrics = computeTranslationMetrics({
+    source: "Nell'ufficio glielo porto",
+    translation: "I will bring it to him in the office",
+    inTokens: 6,
+    outTokens: 9,
+    ms: 100,
+  });
+  assert.equal(metrics.srcWords, 3);
+  assert.equal(metrics.fertility, 2);
+  assert.equal(metrics.tokensPerSec, 90);
+  assert.equal(metrics.italian.elisionCount, 1);
+
+  const diff = computeWordDiff(
+    "Give it to me right now",
+    "Give me it immediately now",
+  );
+  assert.equal(diff.identical, false);
+  assert.ok(diff.aTokens.some((t) => t.kind === "changed" && t.text === "right"));
+  assert.ok(diff.bTokens.some((t) => t.kind === "changed" && t.text === "immediately"));
+});
+
+test("evaluateFalseFriend, computeNumericParity, computeBleuChrfMetrics, and mapNliClassProbabilities", () => {
+  const ffOk = evaluateFalseFriend(
+    "I currently work in a research lab in Bologna.",
+    FALSE_FRIENDS.find((f) => f.id === "attualmente"),
+  );
+  assert.equal(ffOk.verdict, "avoided");
+  assert.equal(ffOk.trapHit, false);
+  assert.equal(ffOk.correctHit, true);
+
+  const ffTrap = evaluateFalseFriend(
+    "My uncle lives in a factory near Siena.",
+    FALSE_FRIENDS.find((f) => f.id === "fattoria"),
+  );
+  assert.equal(ffTrap.verdict, "trapped");
+
+  const numOk = computeNumericParity(
+    "Il 29/11/2026 il prezzo è sceso del 37,5% a €19,99.",
+    "On 29/11/2026 the price fell by 37.5% to €19.99.",
+  );
+  assert.equal(numOk.expectedCount, 5);
+  assert.equal(numOk.matchedCount, 5);
+  assert.equal(numOk.preservedPct, 100);
+
+  const exact = computeBleuChrfMetrics(
+    "I currently work on a farm near Florence.",
+    "I currently work on a farm near Florence.",
+  );
+  assert.equal(exact.wordOverlapPct, 100);
+  assert.equal(exact.bleuPct, 100);
+  assert.equal(exact.chrfPct, 100);
+
+  const mapped = mapNliClassProbabilities(
+    [{ label: "billing dispute and refund", logits: [-2, 4, -1], probs: [0.02, 0.91, 0.07] }],
+    ["contradiction", "entailment", "neutral"],
+  );
+  assert.deepEqual(mapped.classNames, ["contradiction", "entailment", "neutral"]);
+  assert.equal(mapped.rows[0].entailment, 0.91);
+  assert.equal(mapped.rows[0].neutral, 0.07);
+  assert.equal(mapped.rows[0].contradiction, 0.02);
+});
+
+test("lossless sanitized SRT, ragged-safe RFC 4180 CSV, TMX 1.4, Markdown, TXT, i18n JSON, and NLI audit exports", () => {
+  const cues = parseSrt(PRACTICAL_SRT_SAMPLE);
+  assert.equal(cues.length, 5);
+  assert.equal(cues[0].timingLine, "00:00:01,000 --> 00:00:04,200");
+
+  assert.equal(
+    sanitizeSrtBody("Passo 1 --> Passo 2\n   \t  \n\nRiga ---> successiva"),
+    "Passo 1 → Passo 2\nRiga → successiva",
+  );
+  assert.equal(formatSrt([]), "");
+
+  const dirtyCues = [
+    {
+      index: "1",
+      timingLine: "00:00:01,000 --> 00:00:03,000",
+      sourceText: "Ciao --> mondo",
+      translation: "Hello --> world\n\nSecond line ---> ok",
+    },
+  ];
+  const srtOut = formatSrt(dirtyCues, { bilingual: false });
+  assert.match(srtOut, /^1\n00:00:01,000 --> 00:00:03,000\nHello → world\nSecond line → ok\n$/);
+  const srtBi = formatSrt(dirtyCues, { bilingual: true });
+  assert.match(srtBi, /Hello → world\nSecond line → ok\nCiao → mondo/);
+
+  assert.throws(() => parseSrt(""), /empty/i);
+  assert.throws(() => parseSrt("invalid"), /No valid SRT cues/i);
+
+  const plainItems = parsePlainBatch(PRACTICAL_TXT_SAMPLE);
+  assert.equal(plainItems.length, 3);
+
+  const raggedCsv = `id,it_string,limit\n1,"Salva modifiche",20,nota_extra\n2,"Annulla"\n`;
+  const parsedRagged = parseCsv(raggedCsv);
+  assert.equal(parsedRagged.defaultTextCol, "it_string");
+  assert.equal(parsedRagged.rows[0].col_4, "nota_extra");
+  assert.equal(parsedRagged.rows[1].limit, "");
+
+  const parsedSampleCsv = parseCsv(PRACTICAL_CSV_SAMPLE);
+  assert.equal(parsedSampleCsv.rows.length, 5);
+  assert.equal(parsedSampleCsv.defaultTextCol, "it_string");
+
+  // OWASP formula-injection defense: /^[ \t\r\n]*[=+\-@\t\r]/
+  assert.equal(escapeCsvCell("=SUM(A1:A2)"), "'=SUM(A1:A2)");
+  assert.equal(escapeCsvCell("  +cmd"), "'  +cmd");
+  assert.equal(escapeCsvCell("\n-1+1"), '"\'\n-1+1"');
+  assert.equal(escapeCsvCell('@HYPERLINK("x")'), '"\'@HYPERLINK(""x"")"');
+  assert.equal(escapeCsvCell("\t=1"), "'\t=1");
+  assert.equal(escapeCsvCell("\r=1"), '"\'\r=1"');
+
+  // Explicit headers on 0 rows
+  assert.equal(
+    formatBatchCsv("csv", [], ["key", "it_string"]),
+    "key,it_string,en_translation,in_tokens,out_tokens,ms\r\n",
+  );
+  assert.equal(
+    formatBatchCsv("srt", []),
+    "file,cue_index,timing,it_source,en_translation,in_tokens,out_tokens,ms\r\n",
+  );
+  assert.equal(
+    formatAuditCsv([]),
+    "preset_id,it_source,en_translation,top_topic,top_topic_score,top_tone,top_tone_score,entailment_prob,contradiction_prob,numeric_parity_pct,stage1_ms,stage2_ms\r\n",
+  );
+
+  // TMX 1.4 XML escaping & control-char stripping
+  assert.equal(escapeXml("A & B <tag>\u0001"), "A &amp; B &lt;tag&gt;");
+  const tmx = formatBatchTmx([{
+    index: "1",
+    sourceText: "Salva & esci",
+    translation: "Save & exit",
+  }]);
+  assert.match(tmx, /<tmx version="1\.4">/);
+  assert.match(tmx, /<tuv xml:lang="it"><seg>Salva &amp; esci<\/seg><\/tuv>/);
+  assert.match(tmx, /<tuv xml:lang="en"><seg>Save &amp; exit<\/seg><\/tuv>/);
+
+  // Markdown escaping
+  assert.equal(escapeMarkdownCell("A | B\nC"), "A \\| B C");
+  const md = formatBatchMarkdown("csv", [{
+    index: "1",
+    metaSummary: "nav.save",
+    sourceText: "Salva | Esci",
+    translation: "Save",
+    ms: 42,
+  }]);
+  assert.match(md, /\| 1 \| nav\.save \| Salva \\\| Esci \| Save \| 42 \|/);
+
+  // JSON & i18n JSON exports use upstreamModel:, never bare model:
+  const jsonStr = formatTranslationJson({
+    route: "models/opus-mt-it-en/",
+    mode: "overview",
+    items: [{ source: "Ciao", translation: "Hello" }],
+    stats: { ms: 100, nanCount: 0 },
+    numBeams: 1,
+    lengthPenalty: 1.0,
+    maxNewTokens: 256,
+  });
+  const parsedJson = JSON.parse(jsonStr);
+  assert.equal(parsedJson.upstreamModel, UPSTREAM_MODEL);
+  assert.equal("model" in parsedJson, false);
+
+  const i18nObj = JSON.parse(
+    formatI18nJson({
+      route: "models/opus-mt-it-en/practical/",
+      mode: "csv",
+      items: [{
+        index: "1",
+        row: { key: "nav.save" },
+        sourceText: "Salva",
+        translation: "Save",
+      }],
+      stats: { completed: 1, total: 1 },
+      numBeams: 1,
+    }),
+  );
+  assert.equal(i18nObj.upstreamModel, UPSTREAM_MODEL);
+  assert.equal(i18nObj.locales.it["nav.save"], "Salva");
+  assert.equal(i18nObj.locales.en["nav.save"], "Save");
+
+  const txtOut = formatTranslationTxt([{ source: "Ciao", translation: "Hello" }], {
+    bilingual: true,
+  });
+  assert.equal(txtOut, "[IT] Ciao\n[EN] Hello\n");
+
+  const auditJson = JSON.parse(
+    formatAuditJson({
+      presetId: "billing-refund",
+      sourceText: "Rimborso €149,00",
+      translation: "Refund €149.00",
+      topicScored: [{ label: "billing dispute and refund", score: 0.94 }],
+      toneScored: [{ label: "formal polite request", score: 0.88 }],
+      topicNli: [],
+      toneNli: [],
+      classNames: ["contradiction", "neutral", "entailment"],
+      numericParity: { expectedCount: 1, matchedCount: 1, preservedPct: 100 },
+      stage1Stats: { ms: 120, nanCount: 0 },
+      stage2Stats: { ms: 110, nanCount: 0 },
+    }),
+  );
+  assert.equal(auditJson.stage1Translation.upstreamModel, UPSTREAM_MODEL);
+  assert.equal(auditJson.stage2ZeroShotNli.upstreamModel, STAGE2_UPSTREAM_MODEL);
+
+  const auditMd = formatAuditMarkdown([{
+    presetId: "billing-refund",
+    sourceText: "Rimborso",
+    translation: "Refund",
+    topTopic: "billing dispute and refund",
+    topTopicScore: 0.94,
+    topTone: "formal polite request",
+    topToneScore: 0.88,
+    stage1Ms: 120,
+    stage2Ms: 110,
+  }]);
+  assert.match(
+    auditMd,
+    /\| billing-refund \| Rimborso \| Refund \| billing dispute and refund \(94\.0%\) \| formal polite request \(88\.0%\) \| 230 ms \|/,
+  );
+});
+
+test("OpusItEnEngine & ZeroShotAuditClient enforce coalesced load, FIFO, cancelBatch, and dispose(isDisposed)", async () => {
+  const workers = [];
+  class FakeWorker {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      this.posted = [];
+      this.terminated = false;
+      workers.push(this);
+    }
+    addEventListener(ev, fn) {
+      this.listeners.set(ev, fn);
+    }
+    emit(ev, payload) {
+      this.listeners.get(ev)?.(payload);
+    }
+    postMessage(msg) {
+      this.posted.push(msg);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  const engine = new OpusItEnEngine({ workerFactory: (url) => new FakeWorker(url) });
+  const l1 = engine.load();
+  const l2 = engine.load();
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].posted.filter((m) => m.type === "load").length, 1);
+
+  workers[0].emit("message", { data: { type: "error", loadId: 999, message: "stale" } });
+  assert.equal(workers[0].terminated, false);
+  workers[0].emit("message", { data: { type: "error", loadId: 1, message: "HTTP 503" } });
+  await assert.rejects(l1, /HTTP 503/);
+  await assert.rejects(l2, /HTTP 503/);
+  assert.equal(workers[0].terminated, true);
+
+  const l3 = engine.load();
+  assert.equal(workers.length, 2);
+  workers[1].emit("message", { data: { type: "ready", loadId: 2, device: "wasm" } });
+  await l3;
+  assert.equal(engine.ready, true);
+
+  const p1 = engine.translate({ text: "Uno." });
+  const p2 = engine.translate({ text: "Due." });
+  assert.equal(workers[1].posted.filter((m) => m.type === "translate").length, 1);
+  const firstId = workers[1].posted.find((m) => m.type === "translate").id;
+  workers[1].emit("message", {
+    data: {
+      type: "result",
+      id: firstId,
+      translation: "One.",
+      segments: [],
+      metrics: {},
+      nanCount: 0,
+    },
+  });
+  assert.equal((await p1).translation, "One.");
+
+  engine.dispose("user release");
+  assert.equal(workers[1].terminated, true);
+  assert.ok(workers[1].posted.some((m) => m.type === "dispose"));
+  await assert.rejects(p2, (err) => err?.isDisposed === true);
+
+  // ZeroShotAuditClient reuses ../zero-shot-text/worker.js protocol with dynamic classNames
+  const zsWorkers = [];
+  const zs = new ZeroShotAuditClient({
+    workerFactory: (url) => {
+      const w = new FakeWorker(url);
+      zsWorkers.push(w);
+      return w;
+    },
+  });
+  const zl = zs.load();
+  zsWorkers[0].emit("message", { data: { type: "ready", device: "wasm" } });
+  await zl;
+  const zp1 = zs.classify("Please refund my card.", [
+    "billing dispute and refund",
+    "positive customer feedback",
+  ], {
+    multiLabel: true,
+  });
+  const zsReq = zsWorkers[0].posted.find((m) => m.type === "run");
+  assert.equal(zsReq.text, "Please refund my card.");
+  zsWorkers[0].emit("message", {
+    data: {
+      type: "result",
+      id: zsReq.id,
+      text: "Please refund my card.",
+      multiLabel: true,
+      scored: [
+        { label: "billing dispute and refund", score: 0.93 },
+        { label: "positive customer feedback", score: 0.04 },
+      ],
+      nli: [
+        { label: "billing dispute and refund", logits: [-2, 3, -1], probs: [0.02, 0.93, 0.05] },
+      ],
+      classNames: ["contradiction", "entailment", "neutral"],
+      ms: 75,
+      device: "wasm",
+    },
+  });
+  const zsOut = await zp1;
+  assert.equal(zsOut.nli[0].entailment, 0.93);
+  assert.equal(zsOut.nli[0].neutral, 0.05);
+
+  const zp2 = zs.classify("Second text.", ["a", "b"]);
+  zs.dispose("Stage 2 released");
+  assert.equal(zsWorkers[0].terminated, true);
+  await assert.rejects(zp2, (err) => err?.isDisposed === true);
+});
+
+test("wireDropZone (no stopPropagation + capture cleanup) and wirePasteTextOrFile (defaultPrevented guard)", () => {
+  const makeTarget = () => {
+    const map = new Map();
+    return {
+      disabled: false,
+      value: "",
+      files: [],
+      classList: {
+        set: new Set(),
+        add(c) {
+          this.set.add(c);
+        },
+        remove(c) {
+          this.set.delete(c);
+        },
+        contains(c) {
+          return this.set.has(c);
+        },
+      },
+      contains() {
+        return false;
+      },
+      addEventListener(ev, fn, cap = false) {
+        map.set(`${ev}:${Boolean(cap)}`, fn);
+      },
+      removeEventListener(ev, fn, cap = false) {
+        map.delete(`${ev}:${Boolean(cap)}`);
+      },
+      emit(ev, payload, cap = false) {
+        map.get(`${ev}:${Boolean(cap)}`)?.(payload);
+      },
+    };
+  };
+
+  const zone = makeTarget();
+  const input = makeTarget();
+  const win = makeTarget();
+  const accepted = [];
+  const rejected = [];
+
+  const unsub = wireDropZone(zone, input, (files) => accepted.push(files), {
+    multiple: true,
+    onReject: (m) => rejected.push(m),
+    win,
+  });
+
+  let prevented = false;
+  let stopped = false;
+  zone.emit("dragover", {
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, false);
+  assert.equal(zone.classList.contains("is-dragover"), true);
+
+  win.emit("drop", {}, true);
+  assert.equal(zone.classList.contains("is-dragover"), false);
+
+  zone.emit("drop", {
+    preventDefault() {},
+    stopPropagation() {
+      stopped = true;
+    },
+    dataTransfer: {
+      files: [
+        { name: "a.srt", type: "text/plain" },
+        { name: "b.csv", type: "text/csv" },
+      ],
+    },
+  });
+  assert.equal(stopped, false);
+  assert.equal(accepted.length, 1);
+  assert.equal(accepted[0].length, 2);
+
+  zone.emit("drop", {
+    preventDefault() {},
+    dataTransfer: { files: [{ name: "bad.png", type: "image/png" }] },
+  });
+  assert.equal(rejected.length, 1);
+  unsub();
+
+  const pastedTexts = [];
+  const doc = { activeElement: { tagName: "BODY" } };
+  const unsubPaste = wirePasteTextOrFile({
+    onText: (t) => pastedTexts.push(t),
+    win,
+    doc,
+  });
+  win.emit("paste", {
+    defaultPrevented: true,
+    clipboardData: { files: [], getData: () => "ignored" },
+  });
+  assert.equal(pastedTexts.length, 0);
+
+  win.emit("paste", {
+    defaultPrevented: false,
+    preventDefault() {},
+    clipboardData: { files: [], getData: () => "Buongiorno a tutti" },
+  });
+  assert.deepEqual(pastedTexts, ["Buongiorno a tutti"]);
+  unsubPaste();
+});
+
+test("all 5 routes, worker, client, CSS, and schemas pass static contracts, STAGE_PATTERNS, and pin hygiene", () => {
+  const routes = [
+    "index.html",
+    "basics/index.html",
+    "practical/index.html",
+    "wild/index.html",
+    "multi-model/index.html",
+  ];
+  const jsFiles = ["worker.js", "opus-it-en.js", "opus-it-en-core.mjs"];
+
+  assert.equal(fs.existsSync(path.join(MODEL_DIR, "acceptance.json")), false);
+
+  const css = fs.readFileSync(path.join(MODEL_DIR, "opus-it-en.css"), "utf8");
+  assert.equal(
+    /#[0-9a-fA-F]{3,8}\b/.test(css),
+    false,
+    "opus-it-en.css must not contain raw hex colors",
+  );
+  assert.equal(
+    /--(?:ok|err)\b/.test(css),
+    false,
+    "opus-it-en.css must use --good/--bad, not --ok/--err",
+  );
+
+  const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
+  assert.match(workerSrc, /from\s+["']\.\.\/\.\.\/lib\/webai\.js["']/);
+  assert.equal(
+    /@huggingface\/transformers@/.test(workerSrc),
+    false,
+    "worker.js must use shared lib/webai.js pin",
+  );
+  assert.match(workerSrc, /const\s+reqDisposeEpoch\s*=\s*disposeEpoch\s*;/);
+  assert.equal((workerSrc.match(/disposeEpoch\s*\+=\s*1/g) || []).length, 1);
+
+  const detectedStages = new Set();
+
+  const jsonFiles = ["_questions.json", "conformance.json"];
+  const TJS_VERSION_TOKEN_RE =
+    /@huggingface\/transformers@([0-9]+\.[0-9]+\.[0-9]+[^/ \t"'<>`\n]*)/g;
+  const checkTjsPinHygiene = (content, rel) => {
+    TJS_VERSION_TOKEN_RE.lastIndex = 0;
+    let m;
+    while ((m = TJS_VERSION_TOKEN_RE.exec(content))) {
+      assert.equal(
+        m[1],
+        "3.7.5",
+        `${rel} has unauthorized or punctuation-suffixed transformers version token "${m[1]}"`,
+      );
+    }
+  };
+
+  for (const rel of jsonFiles) {
+    checkTjsPinHygiene(fs.readFileSync(path.join(MODEL_DIR, rel), "utf8"), rel);
+  }
+
+  for (const rel of routes) {
+    const htmlPath = path.join(MODEL_DIR, rel);
+    const html = fs.readFileSync(htmlPath, "utf8");
+
+    assert.match(html, /<main\s+id="content"\s+tabindex="-1">/);
+    assert.match(html, /<nav\s+class="crumbs"/);
+    assert.match(html, /<nav\s+class="ladder-nav"/);
+    assert.match(html, /role="status"/);
+    assert.match(html, /createModelLoader\(/);
+    assert.equal(html.includes(".innerHTML"), false, `${rel} must not use .innerHTML`);
+    assert.equal(/--(?:ok|err)\b/.test(html), false, `${rel} must not use --ok/--err`);
+    checkTjsPinHygiene(html, rel);
+
+    assert.match(html, /\bfunction\s+clearInputError\s*\(/, `${rel} missing clearInputError()`);
+
+    if (rel === "basics/index.html") {
+      assert.match(html, /\bbeamBusy\b/);
+      assert.match(html, /\bcliticBusy\b/);
+      assert.match(html, /\bablationBusy\b/);
+      assert.match(html, /ablationBeamSelect[\s\S]{0,120}clearInputError\(/);
+    }
+
+    if (rel === "practical/index.html") {
+      assert.match(html, /\$\("runBtn"\)\.disabled\s*=.*\bhasInputError\b/);
+      assert.match(html, /glossaryInput[\s\S]{0,120}clearInputError\(/);
+      assert.match(html, /beamSelect[\s\S]{0,120}clearInputError\(/);
+    }
+
+    if (rel === "wild/index.html") {
+      assert.match(html, /probeBeamSelect[\s\S]{0,120}clearInputError\(/);
+      assert.match(html, /selectFalseFriend[\s\S]{0,120}clearInputError\(/);
+    }
+
+    if (rel === "multi-model/index.html") {
+      assert.match(html, /<div\s+data-model-pack><\/div>/);
+      assert.match(html, /createModelPack\(/);
+      assert.equal((html.match(/group:\s*false/g) || []).length, 2);
+      assert.equal((html.match(/label:\s*["']Stage /g) || []).length, 2);
+      assert.match(html, /getSnapshot/);
+      assert.match(html, /s1ReleasedAt\s*=\s*-Infinity/);
+      assert.match(html, /s2ReleasedAt\s*=\s*-Infinity/);
+      assert.match(html, /snap\?\.operation/);
+      assert.match(html, /op\s*===\s*["']releasing["']/);
+      assert.match(html, /op\s*===\s*["']clearing["']/);
+      assert.match(html, /snap\?\.isReleased\s*\|\|\s*st\s*===\s*["']released["']/);
+      assert.match(
+        html,
+        /s1ReleasedAt\s*=\s*\/clear\/i\.test\(s1DisposeReason\)\s*\?\s*-Infinity\s*:\s*performance\.now\(\)/,
+      );
+      assert.match(
+        html,
+        /s2ReleasedAt\s*=\s*\/clear\/i\.test\(s2DisposeReason\)\s*\?\s*-Infinity\s*:\s*performance\.now\(\)/,
+      );
+      assert.match(html, /topicLabelsInput[\s\S]{0,200}clearInputError\(/);
+    }
+
+    const showCodeRe = /<details\b([^>]*\bclass="show-code"[^>]*)>([\s\S]*?)<\/details>/g;
+    let m;
+    while ((m = showCodeRe.exec(html))) {
+      assert.match(
+        m[2],
+        /<summary>[\s\S]+<\/summary>/,
+        `${rel} show-code missing explicit <summary>`,
+      );
+      const srcMatch = m[1].match(/data-src="([^"]+)"/);
+      const linesMatch = m[1].match(/data-lines="(\d+)-(\d+)"/);
+      assert.ok(srcMatch && linesMatch, `${rel} show-code missing data-src or data-lines`);
+      const targetAbs = path.resolve(path.dirname(htmlPath), srcMatch[1]);
+      assert.ok(fs.existsSync(targetAbs), `${rel} show-code target missing: ${targetAbs}`);
+      const targetLines = fs.readFileSync(targetAbs, "utf8").split("\n");
+      const startLine = Number(linesMatch[1]);
+      const endLine = Number(linesMatch[2]);
+      assert.ok(
+        startLine >= 1 && endLine <= targetLines.length,
+        `${rel} show-code data-lines ${startLine}-${endLine} out of bounds (${targetLines.length}) for ${
+          srcMatch[1]
+        }`,
+      );
+      assert.equal(
+        targetLines[endLine - 1].trim(),
+        "}",
+        `${rel} show-code data-lines ${startLine}-${endLine} must end on closing brace`,
+      );
+    }
+
+    const scriptScan = blankStringsAndComments(blankNonScript(html));
+    for (const re of NON_LITERAL_STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      const hit = re.exec(scriptScan);
+      assert.equal(hit, null, `NON_LITERAL_STAGE_PATTERNS hit in ${rel}: ${hit?.[0]}`);
+    }
+    for (const re of STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      let sm;
+      while ((sm = re.exec(html))) detectedStages.add(sm[1]);
+    }
+  }
+
+  for (const rel of jsFiles) {
+    const src = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
+    assert.equal(src.includes(".innerHTML"), false, `${rel} must not use .innerHTML`);
+    assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(src), false, `${rel} must not contain raw hex colors`);
+    checkTjsPinHygiene(src, rel);
+    const scan = blankStringsAndComments(src);
+    for (const re of NON_LITERAL_STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      const hit = re.exec(scan);
+      assert.equal(hit, null, `NON_LITERAL_STAGE_PATTERNS hit in ${rel}: ${hit?.[0]}`);
+    }
+    for (const re of STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      let sm;
+      while ((sm = re.exec(src))) detectedStages.add(sm[1]);
+    }
+  }
+
+  assert.deepEqual([...detectedStages].sort(), [
+    "Xenova/nli-deberta-v3-xsmall",
+    "Xenova/opus-mt-it-en",
+  ]);
+
+  const suite = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
+  assert.deepEqual(validateSuite(suite), []);
+  assert.deepEqual(suite.identity, {
+    hfId: "Helsinki-NLP/opus-mt-it-en",
+    task: "translation",
+    backend: "wasm",
+  });
+
+  const critique = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "_questions.json"), "utf8"));
+  assert.deepEqual(validateCritique(critique), []);
+  for (const g of critique.followUpGoals) {
+    assert.ok(["additive-demo", "targeted-fix"].includes(g.kind));
+  }
+});
