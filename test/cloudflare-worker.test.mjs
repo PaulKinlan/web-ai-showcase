@@ -720,6 +720,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/*"],
     sampleLocalFile: "app.js",
   },
+  "stems.webai.show": {
+    mount: "/showcases/stem-deck",
+    name: "Stem Deck — Stem Splitter & Karaoke Remix Deck · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/ogg", "audio/webm", "audio/flac"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -831,7 +838,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   );
   assert.deepEqual(
     micSelfHosts.sort(),
-    ["foley.webai.show", "melody.webai.show", "radio.webai.show", "scribe.webai.show", "studio.webai.show", "voice.webai.show"],
+    ["foley.webai.show", "melody.webai.show", "radio.webai.show", "scribe.webai.show", "stems.webai.show", "studio.webai.show", "voice.webai.show"],
     "microphone=(self) granted only to audio apps",
   );
 

@@ -477,6 +477,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
     fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
   }),
+  "stems.webai.show": Object.freeze({
+    host: "stems.webai.show",
+    slug: "stem-deck",
+    mount: "/showcases/stem-deck",
+    name: "Stem Deck — Stem Splitter & Karaoke Remix Deck · Web AI Showcase",
+    shortName: "Stem Deck",
+    description:
+      "Zero-upload 4-stem music splitter, karaoke remix console, and polyphonic audio-to-MIDI studio chaining Hybrid Transformer Demucs (303 MB) and Spotify Basic Pitch (0.3 MB) in CPU WebAssembly.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎛️",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: SOUND_LAB_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
