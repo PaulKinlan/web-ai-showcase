@@ -350,4 +350,28 @@ describe("u-2-netp static route, design-system, and conformance invariants", () 
     const critique = JSON.parse(readFileSync(qPath, "utf8"));
     assert.deepEqual(validateCritique(critique), []);
   });
+
+  it("ensures every show-code data-lines range maps to balanced complete function/class boundaries", () => {
+    let checked = 0;
+    for (const rel of ROUTE_FILES) {
+      const routePath = join(MODEL_DIR, rel);
+      const html = readFileSync(routePath, "utf8");
+      const re = /data-src="([^"]+)"\s+data-lines="(\d+)-(\d+)"/g;
+      for (const m of html.matchAll(re)) {
+        const [, srcRel, startStr, endStr] = m;
+        const start = Number(startStr);
+        const end = Number(endStr);
+        const resolved = join(routePath, "..", srcRel);
+        const lines = readFileSync(resolved, "utf8").split("\n");
+        assert.ok(start >= 1 && end <= lines.length && end > start, `${rel} invalid range ${start}-${end}`);
+        const slice = lines.slice(start - 1, end).join("\n");
+        const opens = (slice.match(/\{/g) || []).length;
+        const closes = (slice.match(/\}/g) || []).length;
+        assert.equal(opens, closes, `${rel} ${srcRel}:${start}-${end} has unbalanced braces (${opens} vs ${closes})`);
+        assert.equal(lines[end - 1].trim(), "}", `${rel} ${srcRel}:${start}-${end} must end on exact closing brace`);
+        checked += 1;
+      }
+    }
+    assert.equal(checked, 6, "expected 6 show-code blocks across all 5 routes");
+  });
 });
