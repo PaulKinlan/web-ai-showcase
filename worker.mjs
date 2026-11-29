@@ -550,6 +550,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
     fileHandlers: VOICE_COPILOT_FILE_HANDLERS,
   }),
+  "stickers.webai.show": Object.freeze({
+    host: "stickers.webai.show",
+    slug: "sticker-forge",
+    mount: "/showcases/sticker-forge",
+    name: "Sticker Forge — Tactile Die-Cut Vinyl Sticker & Poster Studio · Web AI Showcase",
+    shortName: "Sticker Forge",
+    description:
+      "Zero-egress die-cut vinyl sticker studio chaining RT-DETRv2 (~21 MB q8) object proposals and SAM ViT-Base (105.99 MB q8) point segmentation locally in your browser with Marching Squares vector contours, tactile collage board, and PNG/SVG/Print Sheet exports.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🏷️",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([

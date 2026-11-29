@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T14:06:45.432Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T14:11:56.594Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **481** · scanned: **481** · unique HF repos health-checked: **619**
-  (477 cited · 456 weight-serving · 50 config/tokenizer-only)
+- Built routes: **482** · scanned: **482** · unique HF repos health-checked: **621**
+  (478 cited · 457 weight-serving · 50 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -550,3 +550,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `document-moire-detector` (transformers.js, q8): `onnx-community/document-moire-detector-ONNX`
 - `ai-anime-image-detector` (transformers.js, q8): `onnx-community/AI-Anime-Image-Detector-ViT-ONNX`
 - `modernbert-large` (transformers.js, q8): `onnx-community/ModernBERT-large-ONNX` · config-only: `onnx-community/ModernBERT-large-ONNX`
+- `opus-mt-en-nl` (transformers.js, q8): `Xenova/opus-mt-en-nl`

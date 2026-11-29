@@ -755,6 +755,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/webm", "audio/ogg"],
     sampleLocalFile: "app.js",
   },
+  "stickers.webai.show": {
+    mount: "/showcases/sticker-forge",
+    name: "Sticker Forge — Tactile Die-Cut Vinyl Sticker & Poster Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -861,7 +868,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["3d.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "narrator.webai.show", "vault.webai.show"],
+    ["3d.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "narrator.webai.show", "stickers.webai.show", "vault.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(
