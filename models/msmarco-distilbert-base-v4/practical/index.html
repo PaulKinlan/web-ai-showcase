@@ -1,0 +1,838 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/msmarco-distilbert-base-v4/practical/" />
+    <meta property="og:url" content="https://webai.show/models/msmarco-distilbert-base-v4/practical/" />
+    <title>Practical: MS MARCO Corpus Search &amp; MRR@5 Evaluation Bench — msmarco-distilbert-base-v4 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Evaluate Xenova/msmarco-distilbert-base-v4 (67.66 MB q8 WASM) on multi-query MS MARCO passage retrieval: live MRR@5, nDCG@5, Top-1 Recall, RFC 4180 CSV/JSON corpus upload, mid-batch Cancel, and formula-safe exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../msmarco.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">msmarco-distilbert-base-v4</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · MS MARCO Multi-Query Retrieval Evaluation &amp; Private Corpus Search</p>
+      <h1>MS MARCO Corpus Search &amp; <em>MRR@5</em> Evaluation Bench</h1>
+      <p class="lede">
+        Run a cancellable sequential retrieval benchmark across MS MARCO-style queries or upload your own
+        <code>.csv</code> / <code>.json</code> / <code>.md</code> / <code>.txt</code> corpus. Measures live
+        <strong>MRR@5</strong>, <strong>nDCG@5</strong>, <strong>Top-1 Recall</strong>, 768-d index footprint,
+        and allows instant live search across every indexed passage.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="msmarco-distilbert-base-v4 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Asymmetry &amp; Norm</a>
+      <a href="./" aria-current="page">Practical: Corpus Search &amp; MRR@5</a>
+      <a href="../wild/">Wild: Vocab &amp; Length Probes</a>
+      <a href="../multi-model/">Multi-model: Bi-Encoder → Reranker</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="bench-h">
+        <h2 id="bench-h" style="margin-top:0">1. Load Model &amp; Select Evaluation Benchmark or Upload Corpus</h2>
+        <div id="loaderMount"></div>
+
+        <div class="ms-chips" id="presetChips" role="group" aria-label="Benchmark presets"></div>
+
+        <div class="ms-dropzone" id="dropzone">
+          <span class="muted" style="font-size:0.84rem">
+            Drop, paste, or upload a <code>.csv</code> (<code>query,passage,relevant</code> or <code>text</code>),
+            <code>.json</code> (<code>[{query, candidates}]</code> or passages), <code>.md</code>, or <code>.txt</code>.
+          </span>
+          <label class="ms-upload-label" id="uploadLabel" for="fileInput">
+            Upload .csv / .json / .md / .txt
+            <input type="file" id="fileInput" accept=".csv,.json,.md,.markdown,.txt,text/plain" />
+          </label>
+        </div>
+
+        <div class="ms-toolbar">
+          <button id="runBenchBtn" type="button" disabled>Run Selected MRR@5 Benchmark</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="selectAllBtn" type="button" class="secondary">Toggle All Queries</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div class="ms-progress-row">
+          <progress id="batchProgress" value="0" max="1" aria-label="Benchmark evaluation progress"></progress>
+          <span class="ms-mono muted" id="batchProgLabel">idle</span>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+
+        <ul class="ms-query-list" id="queryList" aria-label="Benchmark query queue"></ul>
+
+        <details style="margin-top:0.75rem">
+          <summary>Add custom evaluation query to queue</summary>
+          <div class="ms-field">
+            <label for="newQuery">Query</label>
+            <input id="newQuery" type="text" placeholder="e.g. how does HTTP/2 multiplexing work" />
+          </div>
+          <div class="ms-field">
+            <label for="newGold">Gold relevant passage</label>
+            <input id="newGold" type="text" placeholder="HTTP/2 interleaves multiple logical streams over a single TCP connection." />
+          </div>
+          <div class="ms-field">
+            <label for="newDistractor">Hard distractor passage</label>
+            <input id="newDistractor" type="text" placeholder="HTTP/1.1 keep-alive reuses sequential TCP sockets for assets." />
+          </div>
+          <button id="addQueryBtn" type="button" class="secondary">Add Query to Benchmark</button>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h" style="margin-top:0">2. Live IR Metrics, Index Footprint &amp; Corpus Search</h2>
+
+        <div class="ms-metrics" id="summaryMetrics" hidden>
+          <div class="ms-metric"><span>Queries Run</span><b id="mCount">–</b></div>
+          <div class="ms-metric"><span>MRR@5</span><b id="mMrr">–</b></div>
+          <div class="ms-metric"><span>nDCG@5</span><b id="mNdcg">–</b></div>
+          <div class="ms-metric"><span>Top-1 Recall</span><b id="mRecall">–</b></div>
+          <div class="ms-metric"><span>Mean Latency</span><b id="mMeanMs">–</b></div>
+          <div class="ms-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="ms-table-wrap">
+          <table class="ms-table">
+            <caption class="ms-sr-only">Per-query MS MARCO bi-encoder MRR@5, nDCG@5, gold rank, and latency results</caption>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Query</th>
+                <th scope="col">Top-1</th>
+                <th scope="col">Gold Rank</th>
+                <th scope="col">Top Cosine</th>
+                <th scope="col">MRR@5</th>
+                <th scope="col">nDCG@5</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="benchTbody">
+              <tr><td colspan="8" class="muted">Run the benchmark above to measure live MRR@5 and nDCG@5.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="ms-card" style="margin-top:0.95rem">
+          <h3>Live Search Across Pooled Corpus Passages</h3>
+          <p class="muted ms-mono" id="footprintText">
+            Run the benchmark or index passages to measure 768-d Float32 / Float16 / Int8 / Binary footprint.
+          </p>
+          <div class="ms-field">
+            <label for="searchInput">Query Pooled Corpus (embeds your query live against all indexed passages)</label>
+            <input id="searchInput" type="search" placeholder="e.g. rescue orphan git commits without branch" />
+          </div>
+          <button id="searchBtn" type="button" class="secondary" disabled>Search Indexed Corpus</button>
+          <ol class="ms-rank-list" id="searchResults"></ol>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../msmarco-core.mjs" data-lines="234-274">
+          <summary>Show the code: MRR@5, nDCG@5 &amp; Top-1 Recall computation (msmarco-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../msmarco-core.mjs" data-lines="575-717">
+          <summary>Show the code: RFC 4180 ragged-safe CSV, JSON, MD &amp; TXT upload parser (msmarco-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../wild/">Next: Wild (Vocab &amp; Length Probes) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        aggregateBenchmarkMetrics,
+        computeQueryMetrics,
+        EMBEDDING_DIM,
+        estimateVectorStorage,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        MAX_POSITION_EMBEDDINGS,
+        parseUploadedCorpus,
+        PRACTICAL_BENCHMARK_PRESETS,
+        rankPassages,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../msmarco-core.mjs";
+      import {
+        clearChildren,
+        isDisposedError,
+        MsmarcoEngine,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../msmarco.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MsmarcoEngine();
+
+      let activePreset = PRACTICAL_BENCHMARK_PRESETS[0];
+      let queueQueries = [];
+      let corpusPool = []; // { id, text, vector }
+      let modelReady = false;
+      let evaluating = false;
+      let searching = false;
+      let readingFile = false;
+      let cancelRequested = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let snapshot = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function isLocked() {
+        return evaluating || searching || readingFile;
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        $("runBenchBtn").disabled = !modelReady || locked;
+        $("cancelBtn").disabled = !evaluating;
+        $("selectAllBtn").disabled = locked || queueQueries.length === 0;
+        $("addQueryBtn").disabled = locked;
+        $("newQuery").disabled = locked;
+        $("newGold").disabled = locked;
+        $("newDistractor").disabled = locked;
+        $("fileInput").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("searchInput").disabled = !modelReady || locked || corpusPool.length === 0;
+        $("searchBtn").disabled = !modelReady || locked || corpusPool.length === 0;
+        $("exportCsvBtn").disabled = locked || !snapshot;
+        $("exportJsonBtn").disabled = locked || !snapshot;
+        $("exportMdBtn").disabled = locked || !snapshot;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+        for (const cb of $("queryList").querySelectorAll('input[type="checkbox"]')) {
+          cb.disabled = locked;
+        }
+      }
+
+      function clearInputError(msg = "") {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(msg || (modelReady ? "Ready." : ""));
+        }
+        syncControls();
+      }
+
+      function clearBenchVisuals() {
+        snapshot = null;
+        corpusPool = [];
+        $("summaryMetrics").hidden = true;
+        $("batchProgress").value = 0;
+        $("batchProgress").max = Math.max(1, queueQueries.length);
+        $("batchProgLabel").textContent = "idle";
+        $("footprintText").textContent =
+          "Run the benchmark or index passages to measure 768-d Float32 / Float16 / Int8 / Binary footprint.";
+        clearChildren($("searchResults"));
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 8;
+        td.className = "muted";
+        td.textContent = "Run the benchmark above to measure live MRR@5 and nDCG@5.";
+        tr.append(td);
+        $("benchTbody").replaceChildren(tr);
+        syncControls();
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_BENCHMARK_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ms-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset?.id));
+          btn.addEventListener("click", () => {
+            if (isLocked()) return;
+            loadPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function renderQueue() {
+        const frag = document.createDocumentFragment();
+        queueQueries.forEach((item, idx) => {
+          const li = document.createElement("li");
+          li.className = "ms-query-row";
+
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.id = `qchk-${idx}`;
+          cb.checked = Boolean(item.selected);
+          cb.disabled = isLocked();
+          cb.setAttribute("aria-label", `Include ${item.id}`);
+          cb.addEventListener("change", () => {
+            item.selected = cb.checked;
+          });
+
+          const body = document.createElement("div");
+          body.className = "ms-query-body";
+          const lbl = document.createElement("label");
+          lbl.className = "ms-query-title";
+          lbl.htmlFor = cb.id;
+          lbl.textContent = `${item.id} · ${item.query}`;
+          const meta = document.createElement("div");
+          meta.className = "ms-query-meta";
+          const relCount = item.candidates.filter((c) => c.relevant).length;
+          meta.textContent = `${item.candidates.length} candidates (${relCount} relevant)`;
+          body.append(lbl, meta);
+
+          li.append(cb, body);
+          frag.append(li);
+        });
+        $("queryList").replaceChildren(frag);
+      }
+
+      function loadPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        clearInputError();
+        queueQueries = preset.queries.map((q) => ({
+          id: q.id,
+          query: q.query,
+          selected: q.selected !== false,
+          candidates: q.candidates.map((c) => ({ ...c })),
+        }));
+        renderPresetChips();
+        renderQueue();
+        clearBenchVisuals();
+        if (autoRun && modelReady) void runBenchmark();
+      }
+
+      function updateFootprintText(count) {
+        const st = estimateVectorStorage(count, EMBEDDING_DIM);
+        const st10k = estimateVectorStorage(10_000, EMBEDDING_DIM);
+        $("footprintText").textContent =
+          `Indexed ${count} passages (${EMBEDDING_DIM}-d): ${(st.fp32Bytes / 1024).toFixed(1)} KB FP32 · ${(st.int8Bytes / 1024).toFixed(1)} KB Int8 | At 10k docs: ${(st10k.fp32Bytes / 1e6).toFixed(1)} MB FP32, ${(st10k.int8Bytes / 1e6).toFixed(1)} MB Int8, ${(st10k.binaryBytes / 1e6).toFixed(2)} MB Binary`;
+      }
+
+      function renderSnapshot() {
+        if (!snapshot) return;
+        const { agg, runs } = snapshot;
+        $("summaryMetrics").hidden = false;
+        $("mCount").textContent = String(agg.queries);
+        $("mMrr").textContent = agg.mrrAt5.toFixed(3);
+        $("mMrr").className = agg.mrrAt5 >= 0.8 ? "is-good" : "";
+        $("mNdcg").textContent = agg.ndcgAt5.toFixed(3);
+        $("mNdcg").className = agg.ndcgAt5 >= 0.8 ? "is-good" : "";
+        $("mRecall").textContent = `${Math.round(agg.top1Recall * 100)}%`;
+        $("mRecall").className = agg.top1Recall >= 0.8 ? "is-good" : "";
+        $("mMeanMs").textContent = `${Math.round(agg.meanMs)} ms`;
+        $("mNan").textContent = `${agg.nanCount} NaN`;
+        $("mNan").className = agg.nanCount === 0 ? "is-good" : "is-bad";
+
+        const frag = document.createDocumentFragment();
+        for (const r of runs) {
+          const m = computeQueryMetrics(r.ranked, 5);
+          const top = r.ranked[0];
+          const tr = document.createElement("tr");
+          const cells = [
+            { text: r.id, cls: "ms-mono" },
+            { text: r.query, cls: "" },
+            { text: m.top1Hit ? "HIT" : "MISS", cls: `ms-mono ${m.top1Hit ? "is-good" : "is-bad"}` },
+            { text: m.bestRelevantRank ? `#${m.bestRelevantRank}` : "—", cls: "ms-mono" },
+            { text: top ? top.score.toFixed(4) : "–", cls: "ms-mono" },
+            { text: m.mrrAtK.toFixed(3), cls: "ms-mono" },
+            { text: m.ndcgAtK.toFixed(3), cls: "ms-mono" },
+            { text: `${r.ms} ms`, cls: "ms-mono" },
+          ];
+          for (const c of cells) {
+            const td = document.createElement("td");
+            td.className = c.cls;
+            td.textContent = c.text;
+            tr.append(td);
+          }
+          frag.append(tr);
+        }
+        $("benchTbody").replaceChildren(frag);
+        updateFootprintText(corpusPool.length);
+      }
+
+      async function runBenchmark() {
+        if (!modelReady || isLocked()) return;
+        const selected = queueQueries.filter((q) => q.selected && q.candidates.length >= 2);
+        if (selected.length === 0) {
+          hasInputError = true;
+          setStatus("Select at least 1 query with >= 2 candidates to evaluate.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        cancelRequested = false;
+        const mySeq = ++runSeq;
+        evaluating = true;
+        syncControls();
+        $("batchProgress").value = 0;
+        $("batchProgress").max = selected.length;
+        $("batchProgLabel").textContent = `0/${selected.length}`;
+        setStatus(`Evaluating 1/${selected.length}: ${selected[0].id}…`);
+
+        const runs = [];
+        const pool = [];
+        try {
+          for (let i = 0; i < selected.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            if (cancelRequested) {
+              $("batchProgress").value = 0;
+              $("batchProgLabel").textContent = "cancelled";
+              setStatus(`Cancelled after ${runs.length}/${selected.length} queries.`, { isOk: false });
+              return;
+            }
+            const item = selected[i];
+            setStatus(`Evaluating ${i + 1}/${selected.length}: ${item.id}…`);
+            const texts = [item.query, ...item.candidates.map((c) => c.text)];
+            const out = await engine.embed(texts, {
+              pooling: "mean",
+              normalize: true,
+              seqLimit: MAX_POSITION_EMBEDDINGS,
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+            if (cancelRequested) {
+              $("batchProgress").value = 0;
+              $("batchProgLabel").textContent = "cancelled";
+              setStatus(`Cancelled during query ${i + 1}/${selected.length}.`, { isOk: false });
+              return;
+            }
+
+            const qVec = out.embeddings[0];
+            const pVecs = out.embeddings.slice(1);
+            const ranked = rankPassages(qVec, pVecs, item.candidates, { metric: "cosine" });
+            runs.push({
+              id: item.id,
+              query: item.query,
+              ranked,
+              ms: out.ms,
+              nanCount: out.nanCount ?? 0,
+            });
+            item.candidates.forEach((c, ci) => {
+              pool.push({
+                id: `${item.id}-${c.id}`,
+                queryId: item.id,
+                text: c.text,
+                vector: pVecs[ci],
+              });
+            });
+
+            $("batchProgress").value = i + 1;
+            $("batchProgLabel").textContent = `${i + 1}/${selected.length}`;
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          corpusPool = pool;
+          const agg = aggregateBenchmarkMetrics(runs, 5);
+          snapshot = { agg, runs };
+          renderSnapshot();
+          if (!$("searchInput").value.trim() && runs[0]) {
+            $("searchInput").value = runs[0].query;
+          }
+          setStatus(
+            `Evaluated ${agg.queries} queries: MRR@5 ${agg.mrrAt5.toFixed(3)}, nDCG@5 ${agg.ndcgAt5.toFixed(3)}, Top-1 Recall ${Math.round(agg.top1Recall * 100)}% (${agg.nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Benchmark failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            evaluating = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCorpusSearch() {
+        if (!modelReady || isLocked() || corpusPool.length === 0) return;
+        const q = $("searchInput").value.trim();
+        if (!q) {
+          hasInputError = true;
+          setStatus("Enter a search query to run against the pooled corpus.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        searching = true;
+        syncControls();
+        setStatus(`Searching ${corpusPool.length} indexed 768-d passages…`);
+        try {
+          const out = await engine.embed([q], { pooling: "mean", normalize: true });
+          if (mySeq !== runSeq || !modelReady) return;
+          const ranked = rankPassages(
+            out.embeddings[0],
+            corpusPool.map((p) => p.vector),
+            corpusPool,
+            { metric: "cosine" },
+          ).slice(0, 6);
+
+          const frag = document.createDocumentFragment();
+          for (const r of ranked) {
+            const li = document.createElement("li");
+            li.className = r.rank === 1 ? "ms-rank-item is-rel" : "ms-rank-item";
+            const head = document.createElement("div");
+            head.className = "ms-rank-head";
+            const b = document.createElement("strong");
+            b.textContent = `#${r.rank} · ${r.item.id}`;
+            const s = document.createElement("span");
+            s.className = "ms-mono";
+            s.textContent = `cos ${r.score.toFixed(4)}`;
+            head.append(b, s);
+            const p = document.createElement("p");
+            p.style.margin = "0.28rem 0 0";
+            p.style.fontSize = "0.84rem";
+            p.textContent = r.item.text;
+            li.append(head, p);
+            frag.append(li);
+          }
+          $("searchResults").replaceChildren(frag);
+          setStatus(`Retrieved top-${ranked.length} of ${corpusPool.length} passages in ${out.ms} ms.`, {
+            isOk: true,
+          });
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Corpus search failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            searching = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        if (isLocked()) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        let shouldRunBench = false;
+        let passagesToIndex = null;
+        try {
+          const file = files?.[0];
+          const text = await readTextFile(file);
+          if (myUpload !== uploadSeq) return;
+          const parsed = parseUploadedCorpus(file.name, text);
+          clearInputError();
+          if (parsed.mode === "benchmark") {
+            activePreset = null;
+            queueQueries = parsed.queries.slice(0, 25);
+            renderPresetChips();
+            renderQueue();
+            clearBenchVisuals();
+            setStatus(`Loaded ${queueQueries.length} benchmark query(ies) from "${file.name}".`, {
+              isOk: true,
+            });
+            shouldRunBench = modelReady;
+          } else {
+            passagesToIndex = parsed.passages.slice(0, 40);
+            clearBenchVisuals();
+            setStatus(`Loaded ${passagesToIndex.length} passages from "${file.name}".`, {
+              isOk: true,
+            });
+          }
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(err?.message || "Failed to read uploaded file.", { isError: true });
+          }
+          return;
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+        if (shouldRunBench && !isLocked()) {
+          void runBenchmark();
+        } else if (passagesToIndex && modelReady && !isLocked()) {
+          const mySeq = ++runSeq;
+          searching = true;
+          syncControls();
+          try {
+            const out = await engine.embed(
+              passagesToIndex.map((p) => p.text),
+              { pooling: "mean", normalize: true },
+            );
+            if (mySeq !== runSeq || !modelReady) return;
+            corpusPool = passagesToIndex.map((p, idx) => ({
+              id: p.id,
+              text: p.text,
+              vector: out.embeddings[idx],
+            }));
+            updateFootprintText(corpusPool.length);
+            setStatus(
+              `Indexed ${corpusPool.length} uploaded passages in ${out.ms} ms — enter a search query below.`,
+              { isOk: true },
+            );
+          } catch (err) {
+            if (mySeq === runSeq && !isDisposedError(err)) {
+              setStatus(`Indexing failed: ${err?.message || err}`, { isError: true });
+            }
+          } finally {
+            if (mySeq === runSeq) {
+              searching = false;
+              syncControls();
+            }
+          }
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileInput"),
+        dropZone: $("dropzone"),
+        onFiles: handleFiles,
+        onTextPaste: async (txt) => {
+          if (isLocked()) return;
+          const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (lines.length < 2) return;
+          clearInputError();
+          const newQ = {
+            id: `Q${queueQueries.length + 1}`,
+            query: lines[0],
+            selected: true,
+            candidates: lines.slice(1, 10).map((t, idx) => ({
+              id: `P${idx + 1}`,
+              text: t,
+              relevant: idx === 0,
+            })),
+          };
+          queueQueries.push(newQ);
+          renderQueue();
+          setStatus(`Added pasted query "${newQ.id}" with ${newQ.candidates.length} candidates.`, {
+            isOk: true,
+          });
+        },
+        isLocked,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      $("searchInput").addEventListener("input", () => clearInputError());
+      $("newQuery").addEventListener("input", () => clearInputError());
+      $("newGold").addEventListener("input", () => clearInputError());
+      $("newDistractor").addEventListener("input", () => clearInputError());
+
+      $("searchInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !isLocked() && corpusPool.length > 0) {
+          e.preventDefault();
+          void runCorpusSearch();
+        }
+      });
+
+      $("runBenchBtn").addEventListener("click", () => void runBenchmark());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!evaluating) return;
+        cancelRequested = true;
+        $("batchProgLabel").textContent = "cancelling…";
+      });
+      $("selectAllBtn").addEventListener("click", () => {
+        if (isLocked() || !queueQueries.length) return;
+        const allOn = queueQueries.every((q) => q.selected);
+        for (const q of queueQueries) q.selected = !allOn;
+        renderQueue();
+      });
+      $("addQueryBtn").addEventListener("click", () => {
+        if (isLocked()) return;
+        const q = $("newQuery").value.trim();
+        const gold = $("newGold").value.trim();
+        const dist = $("newDistractor").value.trim();
+        if (!q || !gold || !dist) {
+          hasInputError = true;
+          setStatus("Enter a query, gold passage, and distractor passage to add.", { isError: true });
+          return;
+        }
+        clearInputError();
+        queueQueries.push({
+          id: `Q${queueQueries.length + 1}`,
+          query: q,
+          selected: true,
+          candidates: [
+            { id: "P1", text: gold, relevant: true },
+            { id: "P2", text: dist, relevant: false },
+          ],
+        });
+        $("newQuery").value = "";
+        $("newGold").value = "";
+        $("newDistractor").value = "";
+        renderQueue();
+        syncControls();
+      });
+      $("searchBtn").addEventListener("click", () => void runCorpusSearch());
+
+      function buildExportRows() {
+        if (!snapshot) return [];
+        return snapshot.runs.map((r) => {
+          const m = computeQueryMetrics(r.ranked, 5);
+          const top = r.ranked[0];
+          return {
+            id: r.id,
+            query: r.query,
+            top1_hit: m.top1Hit ? "HIT" : "MISS",
+            gold_rank: m.bestRelevantRank ?? "",
+            top_cosine: top ? top.score.toFixed(6) : "",
+            mrr_at_5: m.mrrAtK.toFixed(4),
+            ndcg_at_5: m.ndcgAtK.toFixed(4),
+            latency_ms: r.ms,
+          };
+        });
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "msmarco-distilbert-base-v4-mrr5.csv",
+          formatExportCsv(rows, [
+            "id",
+            "query",
+            "top1_hit",
+            "gold_rank",
+            "top_cosine",
+            "mrr_at_5",
+            "ndcg_at_5",
+            "latency_ms",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!snapshot) return;
+        triggerBlobDownload(
+          "msmarco-distilbert-base-v4-mrr5.json",
+          formatExportJson({
+            route: "practical",
+            metrics: snapshot.agg,
+            rows: buildExportRows(),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "msmarco-distilbert-base-v4-mrr5.md",
+          formatExportMarkdown(
+            "msmarco-distilbert-base-v4 MS MARCO MRR@5 Benchmark",
+            [
+              `Queries: ${snapshot.agg.queries}`,
+              `MRR@5: ${snapshot.agg.mrrAt5.toFixed(3)}`,
+              `nDCG@5: ${snapshot.agg.ndcgAt5.toFixed(3)}`,
+              `Top-1 Recall: ${Math.round(snapshot.agg.top1Recall * 100)}%`,
+            ],
+            ["id", "top1_hit", "gold_rank", "top_cosine", "mrr_at_5", "ndcg_at_5", "query"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      loadPreset(PRACTICAL_BENCHMARK_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "msmarco-distilbert-base-v4 (67.66 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/msmarco-distilbert-base-v4",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !snapshot && !isLocked()) {
+            void runBenchmark();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          evaluating = false;
+          searching = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          evaluating = false;
+          searching = false;
+          engine.dispose("msmarco-distilbert-base-v4 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          cancelRequested = false;
+          modelReady = false;
+          evaluating = false;
+          searching = false;
+          clearBenchVisuals();
+          setStatus(
+            reason
+              ? `msmarco-distilbert-base-v4 released (${reason}).`
+              : "msmarco-distilbert-base-v4 released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        cancelRequested = true;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

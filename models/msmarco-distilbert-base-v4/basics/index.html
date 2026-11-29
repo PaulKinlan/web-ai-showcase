@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/msmarco-distilbert-base-v4/basics/" />
+    <meta property="og:url" content="https://webai.show/models/msmarco-distilbert-base-v4/basics/" />
+    <title>Basics: Asymmetric Query-Passage Similarity, Pooling &amp; Norm Sensitivity — msmarco-distilbert-base-v4 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Live on-device ablation for Xenova/msmarco-distilbert-base-v4 (67.66 MB q8 WASM): asymmetric Query->Passage vs Query->Query similarity, Mean+L2 Norm vs unnormalized raw dot product vs CLS pooling."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../msmarco.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">msmarco-distilbert-base-v4</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Asymmetric Query–Passage Geometry, Mean vs CLS Pooling &amp; L2 Norm Sensitivity</p>
+      <h1>Asymmetric Retrieval, <em>Pooling</em> &amp; <em>Norm</em> Sensitivity</h1>
+      <p class="lede">
+        <code>sentence-transformers/msmarco-distilbert-base-v4</code> maps short queries near long relevant
+        passages using <strong>mean pooling</strong> (<code>1_Pooling/config.json</code>) and <strong>L2 normalization</strong>
+        across 768 dimensions. Run the 3-condition ablation below to see why unnormalized dot products skew across
+        passage lengths and why un-tuned <code>[CLS]</code> embeddings lose retrieval margin.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="msmarco-distilbert-base-v4 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Asymmetry &amp; Norm</a>
+      <a href="../practical/">Practical: Corpus Search &amp; MRR@5</a>
+      <a href="../wild/">Wild: Vocab &amp; Length Probes</a>
+      <a href="../multi-model/">Multi-model: Bi-Encoder → Reranker</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h" style="margin-top:0">1. Load Model &amp; Asymmetric Ablation Pack</h2>
+        <div id="loaderMount"></div>
+
+        <div class="ms-chips" id="presetChips" role="group" aria-label="Asymmetry and pooling ablation presets"></div>
+
+        <div class="ms-field">
+          <label for="queryInput">Primary Search Query (Q1)</label>
+          <input id="queryInput" type="text" autocomplete="off" />
+        </div>
+
+        <div class="ms-field">
+          <label for="peerQueryInput">Paraphrased Peer Query (Q2 — checks Query ↔ Query vs Query ↔ Passage asymmetry)</label>
+          <input id="peerQueryInput" type="text" autocomplete="off" />
+        </div>
+
+        <div class="ms-field">
+          <label for="candInput">Candidate Passages (prefix <code>[R]</code> relevant or <code>[D]</code> distractor, one per line)</label>
+          <textarea id="candInput" rows="6"></textarea>
+        </div>
+
+        <div class="ms-toolbar">
+          <button id="runBtn" type="button" disabled>Run 3-Condition Ablation (Mean+L2 / Mean-Raw / CLS+L2)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h" style="margin-top:0">2. Live Pooling, Norm &amp; Asymmetry Telemetry</h2>
+
+        <div class="ms-metrics" id="metricsRow" hidden>
+          <div class="ms-metric"><span>Mean+L2 Margin</span><b id="mMeanCos">–</b></div>
+          <div class="ms-metric"><span>Mean-Raw Margin</span><b id="mMeanRaw">–</b></div>
+          <div class="ms-metric"><span>CLS+L2 Margin</span><b id="mClsCos">–</b></div>
+          <div class="ms-metric"><span>cos(Q1, Q2)</span><b id="mQQ">–</b></div>
+          <div class="ms-metric"><span>cos(Q1, Top P)</span><b id="mQP">–</b></div>
+          <div class="ms-metric"><span>Kendall τ (M vs C)</span><b id="mTau">–</b></div>
+          <div class="ms-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="ms-split">
+          <div class="ms-card is-win">
+            <h3>Official: Mean Pooling + L2 Norm (Cosine)</h3>
+            <p class="muted ms-mono" id="meanMeta">Run ablation to score with Mean pooling + L2 norm.</p>
+            <ol class="ms-rank-list" id="meanList"></ol>
+          </div>
+          <div class="ms-card">
+            <h3>Ablation: Unnormalized Mean (Raw Dot) vs [CLS]</h3>
+            <p class="muted ms-mono" id="clsMeta">Run ablation to compare unnormalized dot product and [CLS] pooling.</p>
+            <ol class="ms-rank-list" id="clsList"></ol>
+          </div>
+        </div>
+
+        <div class="ms-card" style="margin-top:0.9rem">
+          <h3>3-Condition Separation Margin Chart</h3>
+          <canvas
+            id="ablationCanvas"
+            class="ms-canvas"
+            role="img"
+            aria-label="Bar chart comparing relevant-vs-distractor separation margins across Mean+L2, Mean-Raw, and CLS+L2"
+          ></canvas>
+        </div>
+
+        <div class="ms-card" style="margin-top:0.9rem">
+          <h3>Per-Passage Norm, Length &amp; Drift Table</h3>
+          <div class="ms-table-wrap">
+            <table class="ms-table">
+              <caption class="ms-sr-only">Per-passage token count, unnormalized L2 norm, Mean+L2 cosine, Mean-Raw dot, and CLS+L2 cosine</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">Raw ‖v‖</th>
+                  <th scope="col">Mean+L2 cos</th>
+                  <th scope="col">Mean-Raw dot</th>
+                  <th scope="col">CLS+L2 cos</th>
+                </tr>
+              </thead>
+              <tbody id="ablationTbody">
+                <tr><td colspan="7" class="muted">Run ablation above to compare pooling and norm sensitivity live.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="254-362">
+          <summary>Show the code: Worker embed() supporting Mean/CLS pooling and normalize toggle (worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../msmarco-core.mjs" data-lines="313-330">
+          <summary>Show the code: Relevant vs distractor separation margin math (msmarco-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../practical/">Next: Practical (Corpus Search &amp; MRR@5) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        BASICS_PRESETS,
+        computeQueryMetrics,
+        computeSeparationMargin,
+        cosineSimilarity,
+        formatExportCsv,
+        formatExportJson,
+        kendallTauBetweenRankings,
+        MAX_POSITION_EMBEDDINGS,
+        rankPassages,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../msmarco-core.mjs";
+      import {
+        clearChildren,
+        isDisposedError,
+        MsmarcoEngine,
+        renderPoolingNormAblationCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../msmarco.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MsmarcoEngine();
+
+      let activePreset = BASICS_PRESETS[0];
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastAblation = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        $("runBtn").disabled = !modelReady || busy;
+        $("queryInput").disabled = busy;
+        $("peerQueryInput").disabled = busy;
+        $("candInput").disabled = busy;
+        $("exportCsvBtn").disabled = busy || !lastAblation;
+        $("exportJsonBtn").disabled = busy || !lastAblation;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function clearInputError(msg = "") {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(msg || (modelReady ? "Ready." : ""));
+        }
+        syncControls();
+      }
+
+      function clearResults() {
+        lastAblation = null;
+        $("metricsRow").hidden = true;
+        $("meanMeta").textContent = "Run ablation to score with Mean pooling + L2 norm.";
+        $("clsMeta").textContent = "Run ablation to compare unnormalized dot product and [CLS] pooling.";
+        clearChildren($("meanList"));
+        clearChildren($("clsList"));
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "muted";
+        td.textContent = "Run ablation above to compare pooling and norm sensitivity live.";
+        tr.append(td);
+        $("ablationTbody").replaceChildren(tr);
+        const c = $("ablationCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of BASICS_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ms-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset?.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        clearInputError();
+        $("queryInput").value = preset.query;
+        $("peerQueryInput").value = preset.peerQuery;
+        $("candInput").value = preset.passages.map((p) => p.text).join("\n");
+        clearResults();
+        renderPresetChips();
+        if (autoRun && modelReady) void runAblation();
+      }
+
+      function parsePassages() {
+        const lines = $("candInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        return lines.map((line, idx) => {
+          const isRel = /^\[R\]\s*/i.test(line);
+          const text = line.replace(/^\[[RD]\]\s*/i, "").trim();
+          return {
+            id: `P${idx + 1}`,
+            relevant: isRel,
+            role: isRel ? "Relevant" : "Distractor",
+            text,
+          };
+        }).filter((p) => p.text.length > 0);
+      }
+
+      function renderRankList(container, ranked, metricLabel) {
+        const frag = document.createDocumentFragment();
+        for (const r of ranked) {
+          const li = document.createElement("li");
+          li.className = r.item.relevant ? "ms-rank-item is-rel" : "ms-rank-item";
+          const head = document.createElement("div");
+          head.className = "ms-rank-head";
+          const b = document.createElement("strong");
+          b.textContent = `#${r.rank} · ${r.item.id} (${r.item.role})`;
+          const sc = document.createElement("span");
+          sc.className = "ms-mono";
+          sc.textContent = `${metricLabel} ${r.score.toFixed(4)}`;
+          head.append(b, sc);
+          const p = document.createElement("p");
+          p.style.margin = "0.28rem 0 0";
+          p.style.fontSize = "0.84rem";
+          p.textContent = r.item.text;
+          li.append(head, p);
+          frag.append(li);
+        }
+        container.replaceChildren(frag);
+      }
+
+      function renderAblation(data) {
+        lastAblation = data;
+        $("metricsRow").hidden = false;
+        $("mMeanCos").textContent = `${data.meanCosMargin.margin >= 0 ? "+" : ""}${data.meanCosMargin.margin.toFixed(4)}`;
+        $("mMeanCos").className = data.meanCosMargin.margin > 0 ? "is-good" : "is-bad";
+        $("mMeanRaw").textContent = `${data.meanRawMargin.margin >= 0 ? "+" : ""}${data.meanRawMargin.margin.toFixed(3)}`;
+        $("mClsCos").textContent = `${data.clsCosMargin.margin >= 0 ? "+" : ""}${data.clsCosMargin.margin.toFixed(4)}`;
+        $("mQQ").textContent = data.qqCos.toFixed(4);
+        $("mQP").textContent = data.qpTopCos.toFixed(4);
+        $("mTau").textContent = data.tauMeanVsCls.toFixed(2);
+        $("mNan").textContent = `${data.nanCount} NaN`;
+        $("mNan").className = data.nanCount === 0 ? "is-good" : "is-bad";
+
+        $("meanMeta").textContent =
+          `MRR@5 ${data.meanCosStats.mrrAtK.toFixed(3)} · Mean margin ${data.meanCosMargin.margin >= 0 ? "+" : ""}${data.meanCosMargin.margin.toFixed(4)} (${data.msMeanNorm} ms)`;
+        $("clsMeta").textContent =
+          `CLS MRR@5 ${data.clsCosStats.mrrAtK.toFixed(3)} · cos(Mean, CLS) = ${data.vecCosMeanVsCls.toFixed(4)} (${data.msClsNorm} ms)`;
+
+        renderRankList($("meanList"), data.rankedMeanCos, "cos");
+        renderRankList($("clsList"), data.rankedClsCos, "cls cos");
+
+        renderPoolingNormAblationCanvas($("ablationCanvas"), [
+          {
+            shortLabel: "Mean + L2",
+            subLabel: "Official v4",
+            margin: data.meanCosMargin.margin,
+            isRecommended: true,
+          },
+          {
+            shortLabel: "Mean Raw",
+            subLabel: "Unnorm dot",
+            margin: data.meanRawMargin.margin / Math.max(1, data.meanRawScale),
+            isRecommended: false,
+          },
+          {
+            shortLabel: "CLS + L2",
+            subLabel: "Un-tuned",
+            margin: data.clsCosMargin.margin,
+            isRecommended: false,
+          },
+        ]);
+
+        const tbodyFrag = document.createDocumentFragment();
+        data.rows.forEach((r) => {
+          const tr = document.createElement("tr");
+          const vals = [
+            r.id,
+            r.role,
+            String(r.tokens),
+            r.rawNorm.toFixed(2),
+            r.meanCos.toFixed(4),
+            r.meanRawDot.toFixed(2),
+            r.clsCos.toFixed(4),
+          ];
+          for (const v of vals) {
+            const td = document.createElement("td");
+            td.className = "ms-mono";
+            td.textContent = v;
+            tr.append(td);
+          }
+          tbodyFrag.append(tr);
+        });
+        $("ablationTbody").replaceChildren(tbodyFrag);
+        syncControls();
+      }
+
+      async function runAblation() {
+        if (!modelReady || busy) return;
+        const query = $("queryInput").value.trim();
+        const peerQuery = $("peerQueryInput").value.trim() || query;
+        const passages = parsePassages();
+        if (!query || passages.length < 2) {
+          hasInputError = true;
+          setStatus("Provide a search query and at least two candidate passages.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running 3-condition ablation (Mean+L2, Mean unnormalized, CLS+L2)…");
+
+        try {
+          const texts = [query, peerQuery, ...passages.map((p) => p.text)];
+          const meanNorm = await engine.embed(texts, {
+            pooling: "mean",
+            normalize: true,
+            seqLimit: MAX_POSITION_EMBEDDINGS,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const meanRaw = await engine.embed(texts, {
+            pooling: "mean",
+            normalize: false,
+            seqLimit: MAX_POSITION_EMBEDDINGS,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const clsNorm = await engine.embed(texts, {
+            pooling: "cls",
+            normalize: true,
+            seqLimit: MAX_POSITION_EMBEDDINGS,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const rankedMeanCos = rankPassages(
+            meanNorm.embeddings[0],
+            meanNorm.embeddings.slice(2),
+            passages,
+            { metric: "cosine" },
+          );
+          const rankedMeanRaw = rankPassages(
+            meanRaw.embeddings[0],
+            meanRaw.embeddings.slice(2),
+            passages,
+            { metric: "dot" },
+          );
+          const rankedClsCos = rankPassages(
+            clsNorm.embeddings[0],
+            clsNorm.embeddings.slice(2),
+            passages,
+            { metric: "cosine" },
+          );
+
+          const meanCosMargin = computeSeparationMargin(rankedMeanCos);
+          const meanRawMargin = computeSeparationMargin(rankedMeanRaw);
+          const clsCosMargin = computeSeparationMargin(rankedClsCos);
+          const meanCosStats = computeQueryMetrics(rankedMeanCos, 5);
+          const clsCosStats = computeQueryMetrics(rankedClsCos, 5);
+
+          const qqCos = cosineSimilarity(meanNorm.embeddings[0], meanNorm.embeddings[1]);
+          const qpTopCos = rankedMeanCos[0]?.score ?? 0;
+          const vecCosMeanVsCls = cosineSimilarity(meanNorm.embeddings[0], clsNorm.embeddings[0]);
+          const tauMeanVsCls = kendallTauBetweenRankings(
+            rankedMeanCos.map((r) => r.idx),
+            rankedClsCos.map((r) => r.idx),
+          );
+
+          const rawScale = Math.max(
+            1,
+            ...rankedMeanRaw.map((r) => Math.abs(r.score)),
+          );
+
+          const meanByIdx = new Map(rankedMeanCos.map((r) => [r.idx, r]));
+          const rawByIdx = new Map(rankedMeanRaw.map((r) => [r.idx, r]));
+          const clsByIdx = new Map(rankedClsCos.map((r) => [r.idx, r]));
+          const rows = passages.map((p, idx) => ({
+            id: p.id,
+            role: p.role,
+            tokens: meanNorm.tokenCounts[idx + 2] ?? 0,
+            rawNorm: meanRaw.postNorms[idx + 2] ?? 0,
+            meanCos: meanByIdx.get(idx)?.score ?? 0,
+            meanRawDot: rawByIdx.get(idx)?.score ?? 0,
+            clsCos: clsByIdx.get(idx)?.score ?? 0,
+            text: p.text,
+          }));
+
+          const nanCount =
+            (meanNorm.nanCount ?? 0) + (meanRaw.nanCount ?? 0) + (clsNorm.nanCount ?? 0);
+
+          renderAblation({
+            query,
+            peerQuery,
+            rows,
+            rankedMeanCos,
+            rankedMeanRaw,
+            rankedClsCos,
+            meanCosMargin,
+            meanRawMargin,
+            meanRawScale: rawScale,
+            clsCosMargin,
+            meanCosStats,
+            clsCosStats,
+            qqCos,
+            qpTopCos,
+            vecCosMeanVsCls,
+            tauMeanVsCls,
+            msMeanNorm: meanNorm.ms,
+            msClsNorm: clsNorm.ms,
+            nanCount,
+          });
+          setStatus(
+            `Ablation complete: Mean+L2 margin ${meanCosMargin.margin >= 0 ? "+" : ""}${meanCosMargin.margin.toFixed(4)} vs CLS+L2 ${clsCosMargin.margin >= 0 ? "+" : ""}${clsCosMargin.margin.toFixed(4)} (${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Ablation failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("queryInput").addEventListener("input", () => clearInputError());
+      $("peerQueryInput").addEventListener("input", () => clearInputError());
+      $("candInput").addEventListener("input", () => clearInputError());
+      $("runBtn").addEventListener("click", () => void runAblation());
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        const rows = lastAblation.rows.map((r) => ({
+          id: r.id,
+          role: r.role,
+          tokens: r.tokens,
+          raw_norm: r.rawNorm.toFixed(4),
+          mean_cos: r.meanCos.toFixed(6),
+          mean_raw_dot: r.meanRawDot.toFixed(6),
+          cls_cos: r.clsCos.toFixed(6),
+          text: r.text,
+        }));
+        triggerBlobDownload(
+          "msmarco-distilbert-base-v4-basics.csv",
+          formatExportCsv(rows, [
+            "id",
+            "role",
+            "tokens",
+            "raw_norm",
+            "mean_cos",
+            "mean_raw_dot",
+            "cls_cos",
+            "text",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        triggerBlobDownload(
+          "msmarco-distilbert-base-v4-basics.json",
+          formatExportJson({
+            route: "basics",
+            query: lastAblation.query,
+            peerQuery: lastAblation.peerQuery,
+            qqCos: Number(lastAblation.qqCos.toFixed(6)),
+            qpTopCos: Number(lastAblation.qpTopCos.toFixed(6)),
+            meanCosMargin: Number(lastAblation.meanCosMargin.margin.toFixed(6)),
+            clsCosMargin: Number(lastAblation.clsCosMargin.margin.toFixed(6)),
+            vecCosMeanVsCls: Number(lastAblation.vecCosMeanVsCls.toFixed(6)),
+            tauMeanVsCls: Number(lastAblation.tauMeanVsCls.toFixed(4)),
+            rows: lastAblation.rows,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastAblation) renderAblation(lastAblation);
+      });
+
+      applyPreset(BASICS_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "msmarco-distilbert-base-v4 (67.66 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/msmarco-distilbert-base-v4",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !lastAblation && !busy) {
+            void runAblation();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("msmarco-distilbert-base-v4 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearResults();
+          setStatus(
+            reason
+              ? `msmarco-distilbert-base-v4 released (${reason}).`
+              : "msmarco-distilbert-base-v4 released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

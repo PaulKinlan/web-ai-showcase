@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:55:13.039Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:56:46.649Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **451** · scanned: **451** · unique HF repos health-checked: **559**
-  (447 cited · 426 weight-serving · 46 config/tokenizer-only)
+- Built routes: **452** · scanned: **452** · unique HF repos health-checked: **561**
+  (448 cited · 427 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -329,6 +329,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mms-tts-russian` (transformers.js, q8): `Xenova/mms-tts-rus`
 - `mms-tts-yoruba` (transformers.js, q8): `Xenova/mms-tts-yor`
 - `pp-ocrv5-mobile` (raw-ort, fp32): `PaddlePaddle/PP-OCRv5_mobile_det_onnx`
+- `msmarco-distilbert-base-v4` (transformers.js, q8): `Xenova/msmarco-distilbert-base-v4`
 - `distilbart-xsum-12-6` (transformers.js, q8): `Xenova/distilbart-xsum-12-6`
 - `dinov2-registers` (transformers.js, q8): `onnx-community/dinov2-with-registers-small`
 - `opus-mt-mul-en` (transformers.js, q8): `Xenova/opus-mt-mul-en`
