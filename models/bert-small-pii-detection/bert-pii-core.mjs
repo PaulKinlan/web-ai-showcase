@@ -22,7 +22,7 @@ export const NUM_LABELS = 49;
 export const NUM_ENTITY_TYPES = 24;
 export const DEFAULT_CONFIDENCE_THRESHOLD = 0.5;
 
-// Stage 2 Multi-Model metadata (reuses ../../models/snowflake-arctic-embed-xs/worker.js)
+// Stage 2 Multi-Model metadata (reuses ../snowflake-arctic-embed-xs/worker.js)
 export const STAGE2_MODEL_ID = "Snowflake/snowflake-arctic-embed-xs";
 export const STAGE2_DTYPE = "q8";
 export const STAGE2_SIZE_MB = 22.97;

@@ -594,19 +594,27 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy static contracts an
     assert.match(html, /isDisposed/, `${rel} must suppress err.isDisposed`);
   }
 
-  // Overview drag/drop + paste checks
+  // Overview drag/drop + paste + readingFile + onDispose preservation checks
   const ovHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
   assert.match(ovHtml, /e\.preventDefault\(\)/);
   assert.doesNotMatch(ovHtml, /stopPropagation/);
-  assert.match(ovHtml, /if \(e\.defaultPrevented\) return;/);
+  assert.match(ovHtml, /if \(e\.defaultPrevented \|\| busy\) return;/);
+  assert.match(ovHtml, /let readingFile = false;/);
+  assert.match(ovHtml, /if \(!hasUploadError && !readingFile\) runScan\(\);/);
+  assert.match(ovHtml, /if \(!dropzone\.contains\(e\.relatedTarget\)\)/);
+  assert.match(ovHtml, /window\.addEventListener\("drop", clearDragHover, true\)/);
+  assert.match(ovHtml, /if \(!hasUploadError\) setStatus\(""\);/);
 
-  // Practical cancel + uploadSeq + renderSeq checks
+  // Practical cancel + uploadSeq + renderSeq + readingFile + capture cleanup checks
   const prHtml = fs.readFileSync(path.join(MODEL_DIR, "practical", "index.html"), "utf8");
   assert.match(prHtml, /let uploadSeq = 0;/);
   assert.match(prHtml, /let renderSeq = 0;/);
+  assert.match(prHtml, /let readingFile = false;/);
   assert.match(prHtml, /cancelBtn/);
+  assert.match(prHtml, /window\.addEventListener\("drop", clearBatchDragHover, true\)/);
+  assert.match(prHtml, /if \(!hasUploadError && !readingFile\) runSequentialBatch\(\);/);
 
-  // Multi-model pack + group: false + label + Stage 2 literal modelId
+  // Multi-model pack + group: false + label + Stage 2 literal modelId + race/release checks
   const mmHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model", "index.html"), "utf8");
   assert.match(mmHtml, /<div data-model-pack><\/div>/);
   assert.equal((mmHtml.match(/group:\s*false/g) || []).length, 2);
@@ -614,6 +622,10 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy static contracts an
   assert.match(mmHtml, /modelId:\s*"Snowflake\/snowflake-arctic-embed-xs"/);
   assert.match(mmHtml, /createModelPack\(/);
   assert.match(mmHtml, /verifyZeroPiiHandoff\(/);
+  assert.match(mmHtml, /let stage1Released = false;/);
+  assert.match(mmHtml, /let stage2Released = false;/);
+  assert.match(mmHtml, /pendingStage2Run/);
+  assert.match(mmHtml, /ticketsInputEl\.value !== rawTicketsText/);
 
   // Exact Show the code data-lines boundaries
   let totalShowCode = 0;

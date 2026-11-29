@@ -151,7 +151,10 @@ async function ensureLoaded({ emitReady = true, reqDisposeEpoch = disposeEpoch }
   loadingPromise = task;
   try {
     const resolved = await task;
-    if (emitReady && myLoadEpoch === loadEpoch && myDisposeEpoch === disposeEpoch && pipe) {
+    if (myLoadEpoch !== loadEpoch || myDisposeEpoch !== disposeEpoch || !pipe) {
+      throw makeCancelError("Model load invalidated right after completion");
+    }
+    if (emitReady) {
       post({
         type: "ready",
         device,

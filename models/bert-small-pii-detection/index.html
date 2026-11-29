@@ -223,7 +223,7 @@ const classifier = await pipeline(
 );
 const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
 
-        <details class="show-code" data-src="./worker.js" data-lines="172-245">
+        <details class="show-code" data-src="./worker.js" data-lines="175-248">
           <summary>
             <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>worker.js</code> — <code>runSingleAnalysis()</code> &amp; <code>analyze()</code> (WASM q8 worker)</span>
@@ -323,6 +323,7 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
 
       let modelReady = false;
       let busy = false;
+      let readingFile = false;
       let hasUploadError = false;
       let runSeq = 0;
       let uploadSeq = 0;
@@ -363,6 +364,10 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
           });
           btn.addEventListener("click", () => {
             if (busy) return;
+            clearTimeout(debounceTimer);
+            uploadSeq += 1;
+            readingFile = false;
+            hasUploadError = false;
             activePresetId = preset.id;
             inputText.value = preset.text;
             for (const b of presetChipsEl.querySelectorAll("button")) {
@@ -502,6 +507,10 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
       }
 
       async function loadDroppedOrUploadedFile(file) {
+        if (busy) return;
+        clearTimeout(debounceTimer);
+        runSeq += 1;
+        readingFile = true;
         const myUpload = ++uploadSeq;
         try {
           const text = await readTextFile(file);
@@ -519,6 +528,8 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
           if (myUpload !== uploadSeq) return;
           hasUploadError = true;
           setStatus(`Could not read file: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) readingFile = false;
         }
       }
 
@@ -527,6 +538,9 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
       syncControls();
 
       inputText.addEventListener("input", () => {
+        clearTimeout(debounceTimer);
+        uploadSeq += 1;
+        readingFile = false;
         hasUploadError = false;
         activePresetId = "";
         for (const b of presetChipsEl.querySelectorAll("button")) {
@@ -538,12 +552,18 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
 
       scanBtn.addEventListener("click", () => {
         clearTimeout(debounceTimer);
+        uploadSeq += 1;
+        readingFile = false;
+        hasUploadError = false;
         runScan();
       });
 
       clearBtn.addEventListener("click", () => {
         if (busy) return;
         clearTimeout(debounceTimer);
+        uploadSeq += 1;
+        readingFile = false;
+        hasUploadError = false;
         inputText.value = "";
         activePresetId = "";
         lastRawResult = null;
@@ -589,17 +609,25 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
         await loadDroppedOrUploadedFile(file);
       });
 
+      function clearDragHover() {
+        dropzone.classList.remove("is-dragover");
+      }
+
+      window.addEventListener("drop", clearDragHover, true);
+      window.addEventListener("dragend", clearDragHover);
+
       // Drag-and-drop (preserves bubbling; preventDefault only)
       dropzone.addEventListener("dragover", (e) => {
         e.preventDefault();
         dropzone.classList.add("is-dragover");
       });
-      dropzone.addEventListener("dragleave", () => {
-        dropzone.classList.remove("is-dragover");
+      dropzone.addEventListener("dragleave", (e) => {
+        if (!dropzone.contains(e.relatedTarget)) clearDragHover();
       });
       dropzone.addEventListener("drop", async (e) => {
         e.preventDefault();
-        dropzone.classList.remove("is-dragover");
+        clearDragHover();
+        if (busy) return;
         const file = e.dataTransfer?.files?.[0];
         if (file) {
           await loadDroppedOrUploadedFile(file);
@@ -607,16 +635,23 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
         }
         const droppedText = e.dataTransfer?.getData("text/plain");
         if (droppedText) {
+          clearTimeout(debounceTimer);
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
           inputText.value = droppedText.slice(0, 8000);
           activePresetId = "";
+          for (const b of presetChipsEl.querySelectorAll("button")) {
+            b.setAttribute("aria-pressed", "false");
+          }
           syncControls();
           if (modelReady) await runScan();
         }
       });
 
       // Ctrl/Cmd+V paste support (respecting e.defaultPrevented)
-      document.addEventListener("paste", async (e) => {
-        if (e.defaultPrevented) return;
+      window.addEventListener("paste", async (e) => {
+        if (e.defaultPrevented || busy) return;
         const pastedFile = e.clipboardData?.files?.[0];
         if (pastedFile) {
           e.preventDefault();
@@ -626,6 +661,10 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
         const pastedText = e.clipboardData?.getData("text/plain");
         if (pastedText && document.activeElement !== inputText) {
           e.preventDefault();
+          clearTimeout(debounceTimer);
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
           inputText.value = pastedText.slice(0, 8000);
           activePresetId = "";
           for (const b of presetChipsEl.querySelectorAll("button")) {
@@ -672,11 +711,13 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
         onReady: () => {
           modelReady = true;
           syncControls();
-          if (!hasUploadError) runScan();
+          if (!hasUploadError && !readingFile) runScan();
         },
         dispose: async () => {
           clearTimeout(debounceTimer);
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           engine.dispose("BERT-Small PII released from memory");
@@ -684,9 +725,11 @@ const rawTokens = await classifier(payload, { ignore_labels: [] });</pre>
         onDispose: () => {
           clearTimeout(debounceTimer);
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
-          setStatus("");
+          if (!hasUploadError) setStatus("");
           syncControls();
         },
       });

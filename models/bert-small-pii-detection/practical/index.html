@@ -258,18 +258,32 @@
 
       let modelReady = false;
       let busy = false;
+      let readingFile = false;
       let hasUploadError = false;
       let runSeq = 0;
       let renderSeq = 0;
       let uploadSeq = 0;
       let threshold = DEFAULT_CONFIDENCE_THRESHOLD;
-      let lastBatchRaw = null; // { format, header, cellGrid, results, ms, totalNanCount, cancelled }
+      let lastBatchRaw = null; // { format, header, cellGrid, results, ms, totalNanCount }
       let exportSnapshot = null;
 
       function setStatus(text, isErr = false) {
         practicalStatus.textContent = text;
         practicalStatus.hidden = !text;
         practicalStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function resetBatchMetricsAndTable(msg = "Run the sequential batch scrubber above to inspect records.") {
+        pRows.textContent = "–";
+        pAffected.textContent = "–";
+        pRedacted.textContent = "–";
+        pRetained.textContent = "–";
+        pAudit.textContent = "–";
+        pAudit.className = "";
+        pLatency.textContent = "–";
+        batchTbody.replaceChildren(
+          el("tr", {}, [el("td", { colSpan: 5, className: "muted", textContent: msg })]),
+        );
       }
 
       function getAllowedTypesSet() {
@@ -315,9 +329,9 @@
         }
       }
 
-      async function renderBatchFromRaw() {
+      async function renderBatchFromRaw(batchRaw = lastBatchRaw) {
         const myRender = ++renderSeq;
-        if (!lastBatchRaw) {
+        if (!batchRaw) {
           exportSnapshot = null;
           syncControls();
           return;
@@ -325,7 +339,7 @@
 
         const allowedTypes = getAllowedTypesSet();
         const mode = redactionMode.value;
-        const { format, header, cellGrid, results, ms, totalNanCount } = lastBatchRaw;
+        const { format, header, cellGrid, results, ms, totalNanCount } = batchRaw;
 
         let affectedRows = 0;
         let totalRedacted = 0;
@@ -479,6 +493,7 @@
         }
 
         if (myRender !== renderSeq) return;
+        lastBatchRaw = batchRaw;
         batchTbody.replaceChildren(
           frag.childNodes.length
             ? frag
@@ -519,15 +534,13 @@
 
       async function runSequentialBatch() {
         if (!modelReady || busy) return;
+        lastBatchRaw = null;
+        exportSnapshot = null;
         let parsed;
         try {
           parsed = parseBatchRecords(bulkInput.value, inputFormat.value, MAX_BATCH_ROWS);
         } catch (err) {
-          lastBatchRaw = null;
-          exportSnapshot = null;
-          batchTbody.replaceChildren(
-            el("tr", {}, [el("td", { colSpan: 5, className: "muted", textContent: "Fix input syntax above to scrub records." })]),
-          );
+          resetBatchMetricsAndTable("Fix input syntax above to scrub records.");
           setStatus(`Input parse error: ${err?.message ?? err}`, true);
           syncControls();
           return;
@@ -555,7 +568,7 @@
             if (seq !== runSeq) return;
           }
 
-          lastBatchRaw = {
+          const batchRaw = {
             format: parsed.format,
             header: parsed.header,
             cellGrid: parsed.cellGrid,
@@ -563,10 +576,12 @@
             ms: totalMs,
             totalNanCount,
           };
-          await renderBatchFromRaw();
+          await renderBatchFromRaw(batchRaw);
           if (seq !== runSeq || !exportSnapshot) return;
+          const hasRisk = exportSnapshot.totalLeaked > 0 || totalNanCount > 0;
           setStatus(
-            `Scrubbed ${exportSnapshot.rowCount} record(s) in ${totalMs} ms — redacted ${exportSnapshot.totalRedacted} span(s), retained ${exportSnapshot.totalRetained} per policy (${totalNanCount} NaN).`,
+            `Scrubbed ${exportSnapshot.rowCount} record(s) in ${totalMs} ms — redacted ${exportSnapshot.totalRedacted} span(s), retained ${exportSnapshot.totalRetained} per policy (${exportSnapshot.totalLeaked} leaked, ${totalNanCount} NaN).`,
+            hasRisk,
           );
         } catch (err) {
           if (seq !== runSeq || err?.isDisposed) return;
@@ -580,17 +595,26 @@
       }
 
       function applyDatasetPreset(id) {
+        uploadSeq += 1;
+        readingFile = false;
         hasUploadError = false;
+        lastBatchRaw = null;
+        exportSnapshot = null;
         const preset = PRACTICAL_PRESETS[id] || PRACTICAL_PRESETS.logs;
         bulkInput.value = preset.content;
         inputFormat.value = preset.format;
         for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
           btn.setAttribute("aria-pressed", String(btn.dataset.dataset === preset.id));
         }
+        resetBatchMetricsAndTable();
         syncControls();
       }
 
       async function handleBatchFile(file) {
+        if (busy) return;
+        runSeq += 1;
+        renderSeq += 1;
+        readingFile = true;
         const myUpload = ++uploadSeq;
         try {
           const text = await readTextFile(file);
@@ -606,6 +630,8 @@
           // Validate BEFORE mutating queue or auto-running so malformed uploads preserve .status.err and never run stale queue.
           parseBatchRecords(text, detectedFmt, MAX_BATCH_ROWS);
           hasUploadError = false;
+          lastBatchRaw = null;
+          exportSnapshot = null;
           bulkInput.value = text;
           inputFormat.value = detectedFmt;
           for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
@@ -616,11 +642,17 @@
           else setStatus(`Loaded ${file.name} locally (${detectedFmt}). Initialize model to scrub.`);
         } catch (err) {
           if (myUpload !== uploadSeq) return;
+          runSeq += 1;
+          renderSeq += 1;
+          busy = false;
           hasUploadError = true;
           lastBatchRaw = null;
           exportSnapshot = null;
+          resetBatchMetricsAndTable("Upload error — fix or select another queue above.");
           syncControls();
           setStatus(`Upload failed (${file.name}): ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) readingFile = false;
         }
       }
 
@@ -674,10 +706,17 @@
       });
 
       bulkInput.addEventListener("input", () => {
+        uploadSeq += 1;
+        readingFile = false;
         hasUploadError = false;
+        for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+          btn.setAttribute("aria-pressed", "false");
+        }
         syncControls();
       });
       scrubBtn.addEventListener("click", () => {
+        uploadSeq += 1;
+        readingFile = false;
         hasUploadError = false;
         runSequentialBatch();
       });
@@ -689,18 +728,64 @@
         await handleBatchFile(file);
       });
 
+      function clearBatchDragHover() {
+        batchDropzone.classList.remove("is-dragover");
+      }
+
+      window.addEventListener("drop", clearBatchDragHover, true);
+      window.addEventListener("dragend", clearBatchDragHover);
+
       batchDropzone.addEventListener("dragover", (e) => {
         e.preventDefault();
         batchDropzone.classList.add("is-dragover");
       });
-      batchDropzone.addEventListener("dragleave", () => {
-        batchDropzone.classList.remove("is-dragover");
+      batchDropzone.addEventListener("dragleave", (e) => {
+        if (!batchDropzone.contains(e.relatedTarget)) clearBatchDragHover();
       });
       batchDropzone.addEventListener("drop", async (e) => {
         e.preventDefault();
-        batchDropzone.classList.remove("is-dragover");
+        clearBatchDragHover();
+        if (busy) return;
         const file = e.dataTransfer?.files?.[0];
-        if (file) await handleBatchFile(file);
+        if (file) {
+          await handleBatchFile(file);
+          return;
+        }
+        const droppedText = e.dataTransfer?.getData("text/plain");
+        if (droppedText) {
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          bulkInput.value = droppedText;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+        }
+      });
+
+      window.addEventListener("paste", async (e) => {
+        if (e.defaultPrevented || busy) return;
+        const pastedFile = e.clipboardData?.files?.[0];
+        if (pastedFile) {
+          e.preventDefault();
+          await handleBatchFile(pastedFile);
+          return;
+        }
+        const pastedText = e.clipboardData?.getData("text/plain");
+        if (pastedText && document.activeElement !== bulkInput) {
+          e.preventDefault();
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          bulkInput.value = pastedText;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+        }
       });
 
       exportCsvBtn.addEventListener("click", () => {
@@ -740,11 +825,13 @@
         onReady: () => {
           modelReady = true;
           syncControls();
-          if (!hasUploadError) runSequentialBatch();
+          if (!hasUploadError && !readingFile) runSequentialBatch();
         },
         dispose: async () => {
           runSeq += 1;
           renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           engine.dispose("BERT-Small PII released from memory");
@@ -752,9 +839,11 @@
         onDispose: () => {
           runSeq += 1;
           renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
-          setStatus("");
+          if (!hasUploadError) setStatus("");
           syncControls();
         },
       });

@@ -36,7 +36,7 @@
         (<code>onnx-community/bert-small-pii-detection-ONNX</code>, 28.75 MB) scrubs every PII span from incoming
         support tickets first and runs a live zero-PII leak audit; <strong>Stage 2</strong>
         (<code>Snowflake/snowflake-arctic-embed-xs</code>, 22.97 MB, reusing
-        <code>../../models/snowflake-arctic-embed-xs/worker.js</code>) embeds and searches <em>only the sanitized payloads</em>.
+        <code>../snowflake-arctic-embed-xs/worker.js</code>) embeds and searches <em>only the sanitized payloads</em>.
       </p>
     </header>
 
@@ -212,6 +212,8 @@
 
       let stage1Ready = false;
       let stage2Ready = false;
+      let stage1Released = false;
+      let stage2Released = false;
       let stage1Busy = false;
       let stage2Busy = false;
       let pendingStage2Run = false;
@@ -371,7 +373,8 @@
 
       async function runStage1() {
         if (!stage1Ready || stage1Busy) return null;
-        const lines = splitNonEmptyLines(ticketsInputEl.value);
+        const rawTicketsText = ticketsInputEl.value;
+        const lines = splitNonEmptyLines(rawTicketsText);
         if (!lines.length) return null;
 
         const mySeq = ++stage1Seq;
@@ -390,7 +393,7 @@
 
           for (let i = 0; i < lines.length; i++) {
             const res = await piiEngine.analyze(lines[i], { minScore: DEFAULT_CONFIDENCE_THRESHOLD });
-            if (mySeq !== stage1Seq) return null;
+            if (mySeq !== stage1Seq || ticketsInputEl.value !== rawTicketsText) return null;
             const red = redactText(res.text, res.spans || [], { mode: "tag" });
             const proof = verifyZeroPiiHandoff(red.redactedText, red.replacements);
             items.push({ original: res.text, spans: res.spans || [], redacted: red, proof });
@@ -400,11 +403,11 @@
             totalMs += Number(res.ms ?? 0);
             nanCount += Number(res.nanCount ?? 0);
             await yieldToMain();
-            if (mySeq !== stage1Seq) return null;
+            if (mySeq !== stage1Seq || ticketsInputEl.value !== rawTicketsText) return null;
           }
 
           stage1Snapshot = {
-            rawTicketsText: ticketsInputEl.value,
+            rawTicketsText,
             items,
             totalRedacted,
             totalLeaked,
@@ -413,8 +416,10 @@
             nanCount,
           };
           renderStage1TableOnly();
+          const hasRisk = totalLeaked > 0 || nanCount > 0;
           setPipeStatus(
-            `Stage 1 scrubbed ${totalRedacted} PII span(s) in ${totalMs} ms (${totalLeaked} leaked across ${totalChecked} verified tokens).`,
+            `Stage 1 scrubbed ${totalRedacted} PII span(s) in ${totalMs} ms (${totalLeaked} leaked across ${totalChecked} verified tokens, ${nanCount} NaN).`,
+            hasRisk,
           );
           return stage1Snapshot;
         } catch (err) {
@@ -463,8 +468,10 @@
             nanCount: res.nanCount ?? 0,
           };
           renderFullRankedResults();
+          const hasRisk = snap.totalLeaked > 0 || snap.nanCount > 0 || (res.nanCount ?? 0) > 0;
           setPipeStatus(
-            `Completed 51.7 MB pipeline: Stage 1 scrubbed ${snap.totalRedacted} span(s) (${snap.ms} ms) → Stage 2 ranked ${ranked.length} sanitized tickets (${res.ms} ms, ${res.nanCount} NaN).`,
+            `Completed 51.7 MB pipeline: Stage 1 scrubbed ${snap.totalRedacted} span(s) (${snap.ms} ms, ${snap.totalLeaked} leaked, ${snap.nanCount} NaN) → Stage 2 ranked ${ranked.length} sanitized tickets (${res.ms} ms, ${res.nanCount} NaN).`,
+            hasRisk,
           );
           return stage2Snapshot;
         } catch (err) {
@@ -492,6 +499,13 @@
       syncControls();
 
       ticketsInputEl.addEventListener("input", () => {
+        stage1Seq += 1;
+        stage2Seq += 1;
+        pendingStage2Run = false;
+        activePresetId = "";
+        for (const b of corpusPresetsEl.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
         stage1Snapshot = null;
         stage2Snapshot = null;
         resetStageViews();
@@ -499,6 +513,11 @@
       });
 
       searchQueryEl.addEventListener("input", () => {
+        stage2Seq += 1;
+        activePresetId = "";
+        for (const b of corpusPresetsEl.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
         stage2Snapshot = null;
         syncControls();
       });
@@ -569,6 +588,7 @@
         },
         onReady: () => {
           stage1Ready = true;
+          stage1Released = false;
           setStage1Err("");
           onBothStagesUpdate();
         },
@@ -578,10 +598,17 @@
           if (!err?.isDisposed) setStage1Err(`Stage 1 failed: ${err?.message || err}`);
           syncControls();
         },
-        dispose: (inst, reason) => inst.dispose(reason),
+        dispose: (inst, reason) => {
+          stage1Seq += 1;
+          stage1Ready = false;
+          stage1Busy = false;
+          pendingStage2Run = false;
+          inst.dispose(reason);
+        },
         onDispose: () => {
           stage1Seq += 1;
           stage1Ready = false;
+          stage1Released = true;
           stage1Busy = false;
           pendingStage2Run = false;
           stage1Snapshot = null;
@@ -592,7 +619,9 @@
           setPipeStatus(
             stage2Ready
               ? "Stage 1 (BERT-Small PII) released from memory. Stage 2 (Arctic Embed XS) stays loaded independently."
-              : "Both stages released from memory. Reload from cache above anytime.",
+              : stage2Released
+                ? "Both stages released from memory. Reload from cache above anytime."
+                : "Stage 1 (BERT-Small PII) released from memory. Prepare Stage 2 or reload Stage 1 above.",
           );
         },
       });
@@ -614,6 +643,7 @@
         },
         onReady: () => {
           stage2Ready = true;
+          stage2Released = false;
           setStage2Err("");
           syncControls();
           if (stage1Busy) {
@@ -631,10 +661,17 @@
           if (!err?.isDisposed) setStage2Err(`Stage 2 failed: ${err?.message || err}`);
           syncControls();
         },
-        dispose: (inst, reason) => inst.dispose(reason),
+        dispose: (inst, reason) => {
+          stage2Seq += 1;
+          stage2Ready = false;
+          stage2Busy = false;
+          pendingStage2Run = false;
+          inst.dispose(reason);
+        },
         onDispose: () => {
           stage2Seq += 1;
           stage2Ready = false;
+          stage2Released = true;
           stage2Busy = false;
           pendingStage2Run = false;
           stage2Snapshot = null;
@@ -645,7 +682,9 @@
           setPipeStatus(
             stage1Ready
               ? "Stage 2 (Arctic Embed XS) released from memory. Stage 1 (BERT-Small PII) stays loaded independently."
-              : "Both stages released from memory. Reload from cache above anytime.",
+              : stage1Released
+                ? "Both stages released from memory. Reload from cache above anytime."
+                : "Stage 2 (Arctic Embed XS) released from memory. Prepare Stage 1 or reload Stage 2 above.",
           );
         },
       });
