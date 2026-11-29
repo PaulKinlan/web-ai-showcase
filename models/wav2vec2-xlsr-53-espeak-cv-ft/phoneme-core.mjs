@@ -981,7 +981,7 @@ export function formatPhonemeJson(payload) {
   return (
     JSON.stringify(
       {
-        model: MODEL_ID,
+        model: "air-air/xlsr-53-espeak-student-ONNX",
         upstream: UPSTREAM_ID,
         dtype: MODEL_DTYPE,
         backend: MODEL_DEVICE,

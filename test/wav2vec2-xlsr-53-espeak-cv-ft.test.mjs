@@ -251,3 +251,39 @@ test("Static security, design-system, audio-provenance & multi-model contracts a
     assert.deepEqual(validateCritique(critique), []);
   }
 });
+
+test("Every show-code data-lines range aligns to exact function/class boundaries with balanced braces", () => {
+  const showCodeRe = /<details\s+class="show-code"\s+data-src="([^"]+)"\s+data-lines="(\d+)-(\d+)">/g;
+  let checked = 0;
+  for (const rel of ROUTES) {
+    const routePath = join(MODEL_DIR, rel);
+    const html = readFileSync(routePath, "utf8");
+    const routeDir = join(routePath, "..");
+    for (const m of html.matchAll(showCodeRe)) {
+      const [, srcRel, startStr, endStr] = m;
+      const start = Number(startStr);
+      const end = Number(endStr);
+      const srcPath = join(routeDir, srcRel);
+      const lines = readFileSync(srcPath, "utf8").split("\n");
+      assert.ok(start >= 1 && end <= lines.length && start < end, `${rel}: invalid range ${start}-${end} on ${srcRel}`);
+      const firstLine = lines[start - 1];
+      const lastLine = lines[end - 1];
+      assert.match(
+        firstLine,
+        /^(?:export\s+)?(?:async\s+)?(?:function|class)\s+/,
+        `${rel}: ${srcRel}:${start} must start on a function/class declaration (got "${firstLine}")`,
+      );
+      assert.equal(
+        lastLine.trim(),
+        "}",
+        `${rel}: ${srcRel}:${end} must end on an exact closing brace "}" (got "${lastLine}")`,
+      );
+      const snippet = lines.slice(start - 1, end).join("\n");
+      const openCount = (snippet.match(/\{/g) || []).length;
+      const closeCount = (snippet.match(/\}/g) || []).length;
+      assert.equal(openCount, closeCount, `${rel}: ${srcRel}:${start}-${end} must have balanced braces`);
+      checked += 1;
+    }
+  }
+  assert.equal(checked, 10, "Expected 10 show-code panels across all 5 routes");
+});
