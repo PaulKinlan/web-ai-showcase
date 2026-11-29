@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/tmr-ai-text-detector/practical/" />
+    <meta property="og:url" content="https://webai.show/models/tmr-ai-text-detector/practical/" />
+    <title>
+      Practical: Multi-Submission Corpus Triage &amp; Review Flagging Desk · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Batch score multiple .txt/.md/.csv/.json submissions locally using onnx-community/tmr-ai-text-detector-ONNX (125.86 MB WASM q8): RFC 4180 ragged CSV column picker, cancellable FIFO queue, tunable triage bands, OWASP formula-safe CSV, and Markdown audit reports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../tmr-detector.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">tmr-ai-text-detector</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Practical · Multi-Submission Corpus Triage &amp; Review Flagging Desk · 125.86 MB WASM q8 · MIT
+      </p>
+      <h1>
+        Multi-Submission Corpus Triage &amp; <em>Non-Punitive Review Flagging</em>
+      </h1>
+      <p class="lede">
+        Upload one or multiple <code>.txt</code> / <code>.md</code> / <code>.csv</code> (RFC 4180 ragged-safe
+        with column auto-detection) / <code>.json</code> submissions. <code>Oxidane/tmr-ai-text-detector</code>
+        scores the queue sequentially off-main-thread, sorts drafts into tunable non-punitive review bands, and
+        exports OWASP formula-safe CSV, Markdown reports, and JSON audits.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="TMR AI-Text Detector use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Length &amp; Paragraph Calibration</a>
+      <a href="./" aria-current="page">Practical · Multi-Submission Triage</a>
+      <a href="../wild/">Wild · Adversarial &amp; ESL Lab</a>
+      <a href="../multi-model/">Multi-model · AI × Register Workbench</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <div class="tmr-callout warn" role="note">
+        <strong>Non-Punitive Triage Policy:</strong> High <code>P(AI)</code> scores indicate stylometric
+        similarity to RAID LLM samples, <strong>never standalone proof of misconduct</strong>. Use the
+        <em>Check Draft History</em> and <em>Human Review</em> bands strictly to prioritize human editorial
+        conversations or revision-history checks.
+      </div>
+
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0">1. Multi-Submission Ingestion, CSV Column Picker &amp; Thresholds</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="tmr-chips" id="datasetChips" role="group" aria-label="Starter submission datasets"></div>
+
+        <div class="tmr-dropzone" id="batchDropzone">
+          <div class="tmr-field">
+            <label for="bulkInput">Submission queue (lines, RFC 4180 CSV with header, or JSON array — up to 60 items)</label>
+            <textarea id="bulkInput" class="tmr-textarea mono" rows="6" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <div class="tmr-toolbar">
+          <label class="tmr-upload-label" id="bulkUploadLabel" for="bulkFile">
+            <span>Upload .txt / .md / .csv / .json (multiple)</span>
+            <input
+              id="bulkFile"
+              type="file"
+              multiple
+              accept=".txt,.md,.csv,.json,text/plain,text/csv,application/json"
+            />
+          </label>
+          <div class="tmr-field" style="flex:0 1 13rem">
+            <label for="inputFormat">Input format</label>
+            <select id="inputFormat" class="tmr-input">
+              <option value="lines" selected>Line-by-line (.txt / .md)</option>
+              <option value="csv">RFC 4180 CSV (Auto-Column Picker)</option>
+              <option value="json">JSON Array / Multi-File Batch</option>
+            </select>
+          </div>
+          <div class="tmr-field" id="csvColWrap" style="flex:1 1 13rem" hidden>
+            <label for="csvColSelect">CSV submission column</label>
+            <select id="csvColSelect" class="tmr-input"></select>
+          </div>
+        </div>
+
+        <div class="tmr-toolbar">
+          <div class="tmr-field" style="flex:1 1 13rem">
+            <label for="reviewSlider">Check Draft History band (&ge; <strong id="reviewVal">65%</strong> P(AI))</label>
+            <input id="reviewSlider" type="range" min="40" max="85" step="1" value="65" />
+          </div>
+          <div class="tmr-field" style="flex:1 1 13rem">
+            <label for="flagSlider">Human Review band (&ge; <strong id="flagVal">85%</strong> P(AI))</label>
+            <input id="flagSlider" type="range" min="55" max="98" step="1" value="85" />
+          </div>
+        </div>
+
+        <div class="tmr-toolbar">
+          <button id="scoreBatchBtn" type="button" disabled>Score Queue Sequentially</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Formula-Safe CSV</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown Report</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Audit JSON</button>
+        </div>
+
+        <p class="status" id="practicalStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="summary-h">
+        <h2 id="summary-h" style="margin-top:0">2. Triage Summary &amp; Submission Review Queue</h2>
+
+        <div class="tmr-metrics" aria-label="Corpus triage aggregates">
+          <div class="tmr-metric"><span>Submissions scored</span><b id="pRows">–</b></div>
+          <div class="tmr-metric"><span>Auto-Pass / Check / Review</span><b id="pSplit">–</b></div>
+          <div class="tmr-metric"><span>Mean P(AI)</span><b id="pMeanAi">–</b></div>
+          <div class="tmr-metric"><span>Mean Shannon entropy</span><b id="pEntropy">–</b></div>
+          <div class="tmr-metric"><span>NaN score check</span><b id="pNan">–</b></div>
+          <div class="tmr-metric"><span>Batch latency</span><b id="pLatency">–</b></div>
+        </div>
+
+        <div class="tmr-callout good">
+          <strong>OWASP Formula-Safe RFC 4180 CSV Export:</strong> Cells matching
+          <code>/^[\t\r\n ]*[=+\-@\t\r]/</code> are prefixed with a leading single quote before RFC 4180 quoting,
+          and explicit column headers are always emitted even on 0 rows.
+        </div>
+
+        <div class="tmr-table-wrap">
+          <table class="tmr-table">
+            <caption class="tmr-sr-only">Per-submission triage band, P(AI), P(Human), entropy, word count, and excerpt</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Source / Author</th>
+                <th scope="col">Triage Band</th>
+                <th scope="col">P(AI) / P(Human)</th>
+                <th scope="col">Entropy / Words</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Submission</th>
+              </tr>
+            </thead>
+            <tbody id="batchTbody">
+              <tr><td colspan="7" class="muted">Run the sequential triage scorer above to inspect submissions.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Formula-Safe CSV Export Helpers</h2>
+
+        <details class="show-code" data-src="../tmr-detector-core.mjs" data-lines="910-919">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>tmr-detector-core.mjs</code> — <code>csvCell()</code> (OWASP formula neutralization)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../tmr-detector-core.mjs" data-lines="924-930">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>tmr-detector-core.mjs</code> — <code>formatExportCsv()</code> (explicit-header RFC 4180 CSV)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>MIT</strong> (
+      <a
+        href="https://huggingface.co/Oxidane/tmr-ai-text-detector"
+        target="_blank"
+        rel="noopener"
+      >Oxidane/tmr-ai-text-detector</a>
+      /
+      <a
+        href="https://huggingface.co/onnx-community/tmr-ai-text-detector-ONNX"
+        target="_blank"
+        rel="noopener"
+      >onnx-community ONNX</a>).
+      <a href="../wild/">Next: Wild Adversarial &amp; ESL Lab →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        classifyTriageBand,
+        formatExportCsv,
+        formatExportJson,
+        formatTriageMarkdownReport,
+        inspectCsvTable,
+        MAX_BATCH_ROWS,
+        parseBatchInput,
+        PRACTICAL_PRESETS,
+        summarizeBatchTriage,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../tmr-detector-core.mjs";
+      import {
+        el,
+        readTextFile,
+        revokePendingDownloads,
+        TmrDetectorEngine,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../tmr-detector.js";
+
+      const engine = new TmrDetectorEngine();
+
+      const datasetChips = document.getElementById("datasetChips");
+      const batchDropzone = document.getElementById("batchDropzone");
+      const bulkInput = document.getElementById("bulkInput");
+      const bulkFile = document.getElementById("bulkFile");
+      const bulkUploadLabel = document.getElementById("bulkUploadLabel");
+      const inputFormat = document.getElementById("inputFormat");
+      const csvColWrap = document.getElementById("csvColWrap");
+      const csvColSelect = document.getElementById("csvColSelect");
+      const reviewSlider = document.getElementById("reviewSlider");
+      const flagSlider = document.getElementById("flagSlider");
+      const reviewVal = document.getElementById("reviewVal");
+      const flagVal = document.getElementById("flagVal");
+      const scoreBatchBtn = document.getElementById("scoreBatchBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportMdBtn = document.getElementById("exportMdBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const practicalStatus = document.getElementById("practicalStatus");
+      const batchTbody = document.getElementById("batchTbody");
+
+      const pRows = document.getElementById("pRows");
+      const pSplit = document.getElementById("pSplit");
+      const pMeanAi = document.getElementById("pMeanAi");
+      const pEntropy = document.getElementById("pEntropy");
+      const pNan = document.getElementById("pNan");
+      const pLatency = document.getElementById("pLatency");
+
+      const CSV_EXPORT_COLUMNS = [
+        "rowNumber",
+        "sourceLabel",
+        "triageBand",
+        "topLabel",
+        "aiProb",
+        "humanProb",
+        "entropyBits",
+        "wordCount",
+        "ms",
+        "nanCount",
+        "text",
+      ];
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasUploadError = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let uploadSeq = 0;
+      let exportSnapshot = null;
+
+      function currentThresholds() {
+        const rev = Number(reviewSlider.value) / 100;
+        const flg = Math.max(rev, Number(flagSlider.value) / 100);
+        return { reviewThreshold: rev, flagThreshold: flg };
+      }
+
+      function syncThresholdLabels() {
+        if (Number(flagSlider.value) < Number(reviewSlider.value)) {
+          flagSlider.value = reviewSlider.value;
+        }
+        reviewVal.textContent = `${reviewSlider.value}%`;
+        flagVal.textContent = `${flagSlider.value}%`;
+      }
+
+      function setStatus(text, isErr = false) {
+        practicalStatus.textContent = text;
+        practicalStatus.hidden = !text;
+        practicalStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function resetBatchDisplay(msg = "Run the sequential triage scorer above to inspect submissions.") {
+        pRows.textContent = "–";
+        pSplit.textContent = "–";
+        pMeanAi.textContent = "–";
+        pMeanAi.className = "";
+        pEntropy.textContent = "–";
+        pNan.textContent = "–";
+        pNan.className = "";
+        pLatency.textContent = "–";
+        batchTbody.replaceChildren(
+          el("tr", {}, [el("td", { colSpan: 7, className: "muted", textContent: msg })]),
+        );
+      }
+
+      function syncCsvColumnPicker() {
+        if (inputFormat.value !== "csv") {
+          csvColWrap.hidden = true;
+          csvColSelect.replaceChildren();
+          return;
+        }
+        try {
+          const table = inspectCsvTable(bulkInput.value);
+          const prev = Number(csvColSelect.value);
+          csvColSelect.replaceChildren();
+          table.headers.forEach((h, idx) => {
+            csvColSelect.append(
+              el("option", {
+                value: String(idx),
+                textContent: `${h}${idx === table.suggestedColIndex ? " (auto)" : ""}`,
+              }),
+            );
+          });
+          if (
+            Number.isInteger(prev) &&
+            prev >= 0 &&
+            prev < table.headers.length &&
+            csvColSelect.dataset.userPicked === "true"
+          ) {
+            csvColSelect.value = String(prev);
+          } else {
+            csvColSelect.value = String(table.suggestedColIndex);
+          }
+          csvColWrap.hidden = false;
+        } catch {
+          csvColWrap.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        scoreBatchBtn.disabled = !modelReady || busy || readingFile || !bulkInput.value.trim();
+        cancelBtn.disabled = !busy;
+        bulkFile.disabled = busy;
+        bulkUploadLabel.classList.toggle("is-disabled", busy);
+        inputFormat.disabled = busy;
+        csvColSelect.disabled = busy;
+        const hasSnap = Boolean(exportSnapshot);
+        exportCsvBtn.disabled = !hasSnap || busy;
+        exportMdBtn.disabled = !hasSnap || busy;
+        exportJsonBtn.disabled = !hasSnap || busy;
+      }
+
+      function renderDatasetChips() {
+        datasetChips.replaceChildren();
+        for (const preset of Object.values(PRACTICAL_PRESETS)) {
+          const btn = el("button", {
+            type: "button",
+            className: "tmr-chip",
+            dataset: { dataset: preset.id },
+            "aria-pressed": String(preset.id === "submissions"),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyDatasetPreset(preset.id);
+            if (modelReady) void runSequentialBatch();
+          });
+          datasetChips.append(btn);
+        }
+      }
+
+      function applyDatasetPreset(id) {
+        uploadSeq += 1;
+        runSeq += 1;
+        renderSeq += 1;
+        readingFile = false;
+        hasUploadError = false;
+        exportSnapshot = null;
+        csvColSelect.dataset.userPicked = "false";
+        const preset = PRACTICAL_PRESETS[id] || PRACTICAL_PRESETS.submissions;
+        bulkInput.value = preset.content;
+        inputFormat.value = preset.format;
+        for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.dataset === preset.id));
+        }
+        syncCsvColumnPicker();
+        resetBatchDisplay();
+        syncControls();
+      }
+
+      async function renderScoredRows(parsed, scoredItems, totalMs) {
+        const myRender = ++renderSeq;
+        const thresholds = currentThresholds();
+        const summary = summarizeBatchTriage(scoredItems, thresholds);
+        const frag = document.createDocumentFragment();
+        let deadline = performance.now() + 45;
+
+        for (let i = 0; i < scoredItems.length; i++) {
+          const item = scoredItems[i];
+          const band = classifyTriageBand(item.byLabel.ai, thresholds);
+          const wc = item.stylometry?.wordCount ?? 0;
+          frag.append(
+            el("tr", {}, [
+              el("td", { className: "tmr-mono", textContent: `#${item.rowNumber}` }),
+              el("td", { className: "tmr-mono muted", textContent: item.sourceLabel }),
+              el("td", {}, [
+                el("span", {
+                  className: `tmr-badge ${band.badgeClass}`,
+                  textContent: band.shortLabel,
+                }),
+              ]),
+              el("td", {
+                className: "tmr-mono",
+                textContent: `${(item.byLabel.ai * 100).toFixed(1)}% / ${(item.byLabel.human * 100).toFixed(1)}%`,
+              }),
+              el("td", {
+                className: "tmr-mono",
+                textContent: `${item.entropyBits.toFixed(3)} b · ${wc}w`,
+              }),
+              el("td", { className: "tmr-mono", textContent: `${item.ms} ms` }),
+              el("td", { textContent: item.text }),
+            ]),
+          );
+          if (performance.now() >= deadline) {
+            await yieldToMain();
+            if (myRender !== renderSeq) return;
+            deadline = performance.now() + 45;
+          }
+        }
+
+        if (myRender !== renderSeq) return;
+        batchTbody.replaceChildren(frag);
+
+        pRows.textContent = String(summary.count);
+        pSplit.textContent = `${summary.passCount} / ${summary.midReviewCount} / ${summary.highReviewCount}`;
+        pMeanAi.textContent = `${(summary.meanAiProb * 100).toFixed(1)}%`;
+        pMeanAi.className = summary.meanAiProb >= thresholds.flagThreshold
+          ? "bad"
+          : summary.meanAiProb >= thresholds.reviewThreshold
+            ? "warn"
+            : "good";
+        pEntropy.textContent = `${summary.meanEntropyBits.toFixed(3)} bits`;
+        pNan.textContent = summary.totalNanCount === 0 ? "0 NaN" : `${summary.totalNanCount} NaN`;
+        pNan.className = summary.totalNanCount === 0 ? "good" : "bad";
+        pLatency.textContent = `${totalMs} ms`;
+
+        exportSnapshot = {
+          upstreamModel: "Oxidane/tmr-ai-text-detector",
+          onnxRepo: "onnx-community/tmr-ai-text-detector-ONNX",
+          license: "MIT",
+          dtype: WASM_DTYPE,
+          format: parsed.format,
+          thresholds,
+          ms: totalMs,
+          summary,
+          rawItems: scoredItems,
+          rows: scoredItems.map((r) => {
+            const band = classifyTriageBand(r.byLabel.ai, thresholds);
+            return {
+              rowNumber: r.rowNumber,
+              sourceLabel: r.sourceLabel,
+              triageBand: band.shortLabel,
+              topLabel: r.topLabel,
+              aiProb: Number(r.byLabel.ai.toFixed(6)),
+              humanProb: Number(r.byLabel.human.toFixed(6)),
+              entropyBits: Number(r.entropyBits.toFixed(6)),
+              wordCount: r.stylometry?.wordCount ?? 0,
+              ms: r.ms,
+              nanCount: r.nanCount,
+              text: r.text,
+            };
+          }),
+        };
+        syncControls();
+      }
+
+      async function runSequentialBatch() {
+        if (!modelReady || busy) return;
+        exportSnapshot = null;
+        let parsed;
+        try {
+          const pickedCol =
+            inputFormat.value === "csv" && csvColSelect.value !== "" ? Number(csvColSelect.value) : null;
+          parsed = parseBatchInput(bulkInput.value, inputFormat.value, {
+            textColIndex: pickedCol,
+            maxRows: MAX_BATCH_ROWS,
+          });
+        } catch (err) {
+          resetBatchDisplay("Fix input syntax above to score submissions.");
+          setStatus(`Input parse error: ${err?.message ?? err}`, true);
+          syncControls();
+          return;
+        }
+
+        const seq = ++runSeq;
+        busy = true;
+        const scoredItems = [];
+        let totalMs = 0;
+
+        setStatus(`Scoring submission 1 of ${parsed.items.length} sequentially (FIFO)…`);
+        syncControls();
+
+        try {
+          for (let i = 0; i < parsed.items.length; i++) {
+            if (seq !== runSeq) return;
+            const entry = parsed.items[i];
+            setStatus(`Scoring ${i + 1} / ${parsed.items.length} off-main-thread…`);
+            const res = await engine.classify(entry.text);
+            if (seq !== runSeq) return;
+            scoredItems.push({
+              rowNumber: entry.rowNumber,
+              sourceLabel: entry.sourceLabel,
+              ...res,
+            });
+            totalMs += Number(res.ms ?? 0);
+            await yieldToMain();
+            if (seq !== runSeq) return;
+          }
+
+          await renderScoredRows(parsed, scoredItems, totalMs);
+          if (seq !== runSeq || !exportSnapshot) return;
+          const s = exportSnapshot.summary;
+          setStatus(
+            `Scored ${s.count} submission(s) in ${totalMs} ms — ${s.passCount} Auto-Pass / ${s.midReviewCount} Check History / ${s.highReviewCount} Human Review (${s.totalNanCount} NaN).`,
+            s.totalNanCount > 0,
+          );
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setStatus(`Batch scoring failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleBatchFiles(fileList) {
+        if (busy) return;
+        const files = Array.from(fileList || []).filter(Boolean);
+        if (!files.length) return;
+
+        runSeq += 1;
+        renderSeq += 1;
+        readingFile = true;
+        syncControls();
+        const myUpload = ++uploadSeq;
+
+        try {
+          let nextValue = "";
+          let detectedFmt = "lines";
+
+          if (files.length > 1) {
+            const records = [];
+            for (let i = 0; i < files.length && records.length < MAX_BATCH_ROWS; i++) {
+              const f = files[i];
+              const text = await readTextFile(f);
+              if (myUpload !== uploadSeq) return;
+              const trimmed = text.trim();
+              if (!trimmed) throw new Error(`${f.name} is empty.`);
+              records.push({
+                id: `FILE-${i + 1}`,
+                author: f.name,
+                text: trimmed.slice(0, 8000),
+              });
+            }
+            nextValue = JSON.stringify(records, null, 2);
+            detectedFmt = "json";
+          } else {
+            const file = files[0];
+            const text = await readTextFile(file);
+            if (myUpload !== uploadSeq) return;
+            const name = file.name.toLowerCase();
+            detectedFmt = name.endsWith(".csv")
+              ? "csv"
+              : name.endsWith(".json")
+                ? "json"
+                : "lines";
+            nextValue = text;
+          }
+
+          // Validate BEFORE mutating queue or auto-running so malformed uploads preserve .status.err.
+          parseBatchInput(nextValue, detectedFmt, { maxRows: MAX_BATCH_ROWS });
+          hasUploadError = false;
+          exportSnapshot = null;
+          csvColSelect.dataset.userPicked = "false";
+          bulkInput.value = nextValue;
+          inputFormat.value = detectedFmt;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncCsvColumnPicker();
+          readingFile = false;
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+          else setStatus(`Loaded ${files.length} file(s) (${detectedFmt}). Initialize model to score.`);
+        } catch (err) {
+          if (myUpload !== uploadSeq) return;
+          runSeq += 1;
+          renderSeq += 1;
+          busy = false;
+          hasUploadError = true;
+          exportSnapshot = null;
+          resetBatchDisplay("Upload error — fix or choose another preset above.");
+          setStatus(`Upload failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      syncThresholdLabels();
+      renderDatasetChips();
+      applyDatasetPreset("submissions");
+
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        exportSnapshot = null;
+        resetBatchDisplay("Batch triage cancelled cleanly — no partial results kept.");
+        syncControls();
+        setStatus("Batch triage cancelled cleanly — partial queue discarded.", false);
+      });
+
+      reviewSlider.addEventListener("input", () => {
+        syncThresholdLabels();
+        if (exportSnapshot && !busy) {
+          void renderScoredRows({ format: exportSnapshot.format }, exportSnapshot.rawItems, exportSnapshot.ms);
+        }
+      });
+
+      flagSlider.addEventListener("input", () => {
+        if (Number(flagSlider.value) < Number(reviewSlider.value)) {
+          reviewSlider.value = flagSlider.value;
+        }
+        syncThresholdLabels();
+        if (exportSnapshot && !busy) {
+          void renderScoredRows({ format: exportSnapshot.format }, exportSnapshot.rawItems, exportSnapshot.ms);
+        }
+      });
+
+      inputFormat.addEventListener("change", () => {
+        csvColSelect.dataset.userPicked = "false";
+        syncCsvColumnPicker();
+        syncControls();
+      });
+
+      csvColSelect.addEventListener("change", () => {
+        csvColSelect.dataset.userPicked = "true";
+        if (modelReady && !busy) void runSequentialBatch();
+      });
+
+      bulkInput.addEventListener("input", () => {
+        uploadSeq += 1;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        readingFile = false;
+        hasUploadError = false;
+        for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+          btn.setAttribute("aria-pressed", "false");
+        }
+        syncCsvColumnPicker();
+        syncControls();
+      });
+
+      scoreBatchBtn.addEventListener("click", () => {
+        uploadSeq += 1;
+        readingFile = false;
+        hasUploadError = false;
+        void runSequentialBatch();
+      });
+
+      bulkFile.addEventListener("change", async () => {
+        const files = Array.from(bulkFile.files || []);
+        bulkFile.value = "";
+        if (!files.length) return;
+        await handleBatchFiles(files);
+      });
+
+      function clearBatchDragHover() {
+        batchDropzone.classList.remove("is-dragover");
+      }
+
+      window.addEventListener("drop", clearBatchDragHover, true);
+      window.addEventListener("dragend", clearBatchDragHover, true);
+
+      batchDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        batchDropzone.classList.add("is-dragover");
+      });
+      batchDropzone.addEventListener("dragleave", (e) => {
+        if (!batchDropzone.contains(e.relatedTarget)) clearBatchDragHover();
+      });
+      batchDropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        clearBatchDragHover();
+        if (busy) return;
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (files.length) {
+          await handleBatchFiles(files);
+          return;
+        }
+        const droppedText = e.dataTransfer?.getData("text/plain");
+        if (droppedText) {
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          bulkInput.value = droppedText;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncCsvColumnPicker();
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+        }
+      });
+
+      window.addEventListener("paste", async (e) => {
+        if (e.defaultPrevented || busy) return;
+        const ae = document.activeElement;
+        const isEditable = Boolean(
+          ae && (ae === bulkInput || ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable),
+        );
+        const pastedFiles = Array.from(e.clipboardData?.files || []);
+        if (pastedFiles.length) {
+          e.preventDefault();
+          await handleBatchFiles(pastedFiles);
+          return;
+        }
+        const pastedText = e.clipboardData?.getData("text/plain");
+        if (pastedText && !isEditable) {
+          e.preventDefault();
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          bulkInput.value = pastedText;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncCsvColumnPicker();
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+        }
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        const csv = formatExportCsv(exportSnapshot.rows, CSV_EXPORT_COLUMNS);
+        triggerBlobDownload("tmr-ai-detector-triage.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      exportMdBtn.addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        const md = formatTriageMarkdownReport(
+          exportSnapshot.summary,
+          exportSnapshot.rows,
+          exportSnapshot.thresholds,
+        );
+        triggerBlobDownload("tmr-ai-detector-triage.md", md, "text/markdown;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        const { rawItems: _omit, ...serializable } = exportSnapshot;
+        triggerBlobDownload(
+          "tmr-ai-detector-triage.json",
+          formatExportJson(serializable),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "onnx-community/tmr-ai-text-detector-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasUploadError && !readingFile) void runSequentialBatch();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          modelReady = false;
+          busy = false;
+          engine.dispose("TMR AI-Text Detector released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          modelReady = false;
+          busy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
