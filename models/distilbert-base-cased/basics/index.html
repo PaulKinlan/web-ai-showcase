@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/distilbert-base-cased/basics/" />
+    <meta property="og:url" content="https://webai.show/models/distilbert-base-cased/basics/" />
+    <title>
+      Basics: Cased Proper-Noun Disambiguation &amp; 6L vs 12L Trade-Off · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Inspect inside Xenova/distilbert-base-cased (67.20 MB WASM q8, Apache-2.0): Cased vs Lowercased proper-noun disambiguation (Apple/Amazon/March), 6-layer DistilBERT vs 12-layer BERT-base speed/entropy trade-off, casing fertility, and ## continuation splits."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../distilbert-cased.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilbert-base-cased</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · Cased vs Lowercased Proper Nouns, 6L vs 12L Budget &amp; ## Splits (67.20 MB WASM q8 · Apache-2.0)
+      </p>
+      <h1>
+        Inside Cased DistilBERT: <em>Proper-Noun Disambiguation &amp; 6-Layer Trade-Off</em>
+      </h1>
+      <p class="lede">
+        Compare <strong>Proper-Cased</strong> vs <strong>Lowercased</strong> prompts across 5 minimal pairs
+        (<em>Apple</em>, <em>Amazon</em>, <em>March</em>, <em>Bank</em>, <em>Nature</em>), measure the
+        <strong>6-layer (~65M, 67.20 MB)</strong> vs <strong>12-layer (109M, 110.34 MB)</strong>
+        speed/size/entropy budget in
+        <code>distilbert/distilbert-base-cased</code> (<code>Xenova/distilbert-base-cased</code>,
+        <strong>Apache-2.0</strong>), and contrast whole-word vs <code>##</code> continuation splits.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilBERT Base Cased use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Cased Disambiguation &amp; 6L Trade-Off</a>
+      <a href="../practical/">Practical · Redacted Prose Batch Fill</a>
+      <a href="../wild/">Wild · Case-Collapse, Bias &amp; Multi-Mask</a>
+      <a href="../multi-model/">Multi-model · Cloze × SST-2 Sentiment Audit</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <div class="db-callout" role="note">
+        <strong>Why <code>do_lower_case: false</code> Matters at 6 Layers:</strong> DistilBERT Base Cased
+        keeps <em>Apple</em>, <em>Amazon</em>, and <em>March</em> distinct across its 28,996-piece
+        vocabulary while cutting encoder depth from 12 layers to 6 (67.20 MB vs 110.34 MB). Lowercasing
+        preserves <code>[MASK]</code> intact while stripping entity case cues.
+      </div>
+
+      <section class="panel" aria-labelledby="case-h">
+        <h2 id="case-h" style="margin-top:0">1. Cased vs Lowercased Proper-Noun Disambiguation (5 Pairs)</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="db-chips" id="caseChips" role="group" aria-label="Cased vs lowercased minimal pairs"></div>
+
+        <div class="db-grid-2">
+          <div class="db-field">
+            <label for="casedInput">Proper-cased prompt (<code>[MASK]</code>)</label>
+            <input id="casedInput" type="text" class="db-input" dir="auto" spellcheck="false" />
+          </div>
+          <div class="db-field">
+            <label for="lowerInput">Lowercased prompt (<code>[MASK]</code>)</label>
+            <input id="lowerInput" type="text" class="db-input" dir="auto" spellcheck="false" />
+          </div>
+        </div>
+
+        <div class="db-toolbar">
+          <button id="runCaseBtn" type="button" disabled>Compare Cased vs Lowercase Pair</button>
+          <button id="runAllCaseBtn" type="button" class="secondary" disabled>Benchmark All 5 Minimal Pairs</button>
+          <button id="exportBasicsBtn" type="button" class="secondary" disabled>Export Basics JSON</button>
+        </div>
+
+        <p class="status" id="basicsStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="db-metrics" aria-label="Case sensitivity metrics">
+          <div class="db-metric"><span>Cased #1</span><b id="cTop">–</b></div>
+          <div class="db-metric"><span>Lowercased #1</span><b id="lTop">–</b></div>
+          <div class="db-metric"><span>Top-1 prob shift</span><b id="cProbShift">–</b></div>
+          <div class="db-metric"><span>Entropy delta</span><b id="cEntDelta">–</b></div>
+          <div class="db-metric"><span>## Subword delta</span><b id="cContDelta">–</b></div>
+          <div class="db-metric"><span>NaN score check</span><b id="cNan">–</b></div>
+        </div>
+
+        <div class="db-grid-2">
+          <div class="db-card">
+            <h3>Proper-Cased Top-5 + WordPiece Chips</h3>
+            <div id="casedPreds" class="db-pred-list">
+              <span class="muted">Run comparison above to inspect cased predictions.</span>
+            </div>
+            <div id="casedChips" class="db-tok-strip"></div>
+          </div>
+
+          <div class="db-card">
+            <h3>Lowercased Top-5 + WordPiece Chips</h3>
+            <div id="lowerPreds" class="db-pred-list">
+              <span class="muted">Run comparison above to inspect lowercased predictions.</span>
+            </div>
+            <div id="lowerChips" class="db-tok-strip"></div>
+          </div>
+        </div>
+
+        <div class="db-table-wrap" style="margin-top:0.85rem">
+          <table class="db-table">
+            <caption class="db-sr-only">5-pair cased vs lowercased comparison across English entity contexts</caption>
+            <thead>
+              <tr>
+                <th scope="col">Pair</th>
+                <th scope="col">Cased #1 (Prob)</th>
+                <th scope="col">Lowercased #1 (Prob)</th>
+                <th scope="col">Prob Shift</th>
+                <th scope="col">## Conts (Cased → Lower)</th>
+                <th scope="col">Entropy Delta</th>
+              </tr>
+            </thead>
+            <tbody id="caseSweepTbody">
+              <tr><td colspan="6" class="muted">Click "Benchmark All 5 Minimal Pairs" above to compare live.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="fert-h">
+        <h2 id="fert-h" style="margin-top:0">2. 6-Layer vs 12-Layer Budget &amp; Casing Fertility Probe</h2>
+        <p class="muted" style="margin-top:0">
+          Measure live 6-layer WASM latency, WordPiece fertility, <code>##</code> continuation share, and
+          full-vocab entropy across 6 casing styles, alongside the 12-layer
+          <code>google-bert/bert-base-cased</code> teacher reference budget (109M params, 110.34 MB).
+        </p>
+
+        <div class="db-toolbar">
+          <button id="runFertBtn" type="button" disabled>Run 6-Style Fertility &amp; Speed Probe</button>
+        </div>
+
+        <div class="db-metrics" aria-label="6-layer vs 12-layer budget and fertility metrics">
+          <div class="db-metric"><span>Styles scored</span><b id="fCount">–</b></div>
+          <div class="db-metric"><span>Mean 6L latency</span><b id="fMeanLatency">–</b></div>
+          <div class="db-metric"><span>6L vs 12L Artifact</span><b id="fSizeBudget">67.20 MB (-39%)</b></div>
+          <div class="db-metric"><span>Mean fertility</span><b id="fMean">–</b></div>
+          <div class="db-metric"><span>Mean ## / UNK</span><b id="fCont">–</b></div>
+          <div class="db-metric"><span>Total NaN / Total ms</span><b id="fUnkNan">–</b></div>
+        </div>
+
+        <div class="db-table-wrap">
+          <table class="db-table">
+            <caption class="db-sr-only">WordPiece token fertility, ## continuation ratio, entropy, and latency across casing styles</caption>
+            <thead>
+              <tr>
+                <th scope="col">Style</th>
+                <th scope="col">Prompt (<code>[MASK]</code>)</th>
+                <th scope="col">Top-1 Fill</th>
+                <th scope="col">Fertility (tok/word)</th>
+                <th scope="col">## Conts / UNK</th>
+                <th scope="col">Entropy / ms</th>
+              </tr>
+            </thead>
+            <tbody id="fertTbody">
+              <tr><td colspan="6" class="muted">Initialize the model above to measure 6-layer speed and fertility.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="split-h">
+        <h2 id="split-h" style="margin-top:0">3. Whole-Word vs Subword-Split (<code>##</code> Continuation) Sensitivity</h2>
+        <p class="muted" style="margin-top:0">
+          Contrast a space-separated <code>[MASK]</code> slot against an inline prefix-attached slot
+          (<code>bio[MASK]</code>, <code>under[MASK]</code>, <code>micro[MASK]</code>) to watch WordPiece
+          switch into <code>##</code> continuation completions.
+        </p>
+
+        <div class="db-chips" id="splitChips" role="group" aria-label="Whole-word vs subword-split pairs"></div>
+
+        <div class="db-grid-2">
+          <div class="db-field">
+            <label for="wholeInput">Whole-word <code>[MASK]</code> prompt</label>
+            <input id="wholeInput" type="text" class="db-input" dir="auto" spellcheck="false" />
+          </div>
+          <div class="db-field">
+            <label for="splitInput">Subword-split / prefix <code>[MASK]</code> prompt</label>
+            <input id="splitInput" type="text" class="db-input" dir="auto" spellcheck="false" />
+          </div>
+        </div>
+
+        <div class="db-toolbar">
+          <button id="runSplitBtn" type="button" disabled>Compare Whole-Word vs Subword-Split</button>
+        </div>
+
+        <div class="db-grid-2">
+          <div class="db-card">
+            <h3>Whole-Word Top-5 (<span id="spWholeMeta">–</span>)</h3>
+            <div id="wholePreds" class="db-pred-list">
+              <span class="muted">Run comparison above.</span>
+            </div>
+            <div id="wholeChips" class="db-tok-strip"></div>
+          </div>
+
+          <div class="db-card">
+            <h3>Subword-Split Top-5 (<span id="spSplitMeta">–</span>)</h3>
+            <div id="splitPreds" class="db-pred-list">
+              <span class="muted">Run comparison above.</span>
+            </div>
+            <div id="splitChipsOut" class="db-tok-strip"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">4. Inspect Case Sensitivity &amp; 6L Budget Analyzers</h2>
+
+        <details class="show-code" data-src="../distilbert-cased-core.mjs" data-lines="732-756">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>distilbert-cased-core.mjs</code> — <code>analyzeCaseSensitivity()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../distilbert-cased-core.mjs" data-lines="796-827">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>distilbert-cased-core.mjs</code> — <code>analyzeLayerBudgetComparison()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>Apache-2.0</strong> (
+      <a
+        href="https://huggingface.co/distilbert/distilbert-base-cased"
+        target="_blank"
+        rel="noopener"
+      >distilbert/distilbert-base-cased</a>
+      /
+      <a
+        href="https://huggingface.co/Xenova/distilbert-base-cased"
+        target="_blank"
+        rel="noopener"
+      >Xenova ONNX</a>).
+      <a href="../practical/">Next: Practical Redacted Prose Batch Fill →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        analyzeCaseSensitivity,
+        analyzeCasingFertility,
+        analyzeLayerBudgetComparison,
+        BASICS_CASE_PAIRS,
+        BASICS_ENTITY_FERTILITY_CASES,
+        BASICS_SPLIT_PROBES,
+        formatExportJson,
+        validateClozeText,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../distilbert-cased-core.mjs";
+      import {
+        DistilBertCasedEngine,
+        el,
+        renderPredictionBars,
+        renderWordPieceChips,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../distilbert-cased-client.js";
+
+      const engine = new DistilBertCasedEngine();
+
+      const caseChipsEl = document.getElementById("caseChips");
+      const casedInput = document.getElementById("casedInput");
+      const lowerInput = document.getElementById("lowerInput");
+      const runCaseBtn = document.getElementById("runCaseBtn");
+      const runAllCaseBtn = document.getElementById("runAllCaseBtn");
+      const exportBasicsBtn = document.getElementById("exportBasicsBtn");
+      const basicsStatus = document.getElementById("basicsStatus");
+
+      const cTop = document.getElementById("cTop");
+      const lTop = document.getElementById("lTop");
+      const cProbShift = document.getElementById("cProbShift");
+      const cEntDelta = document.getElementById("cEntDelta");
+      const cContDelta = document.getElementById("cContDelta");
+      const cNan = document.getElementById("cNan");
+      const casedPreds = document.getElementById("casedPreds");
+      const lowerPreds = document.getElementById("lowerPreds");
+      const casedChips = document.getElementById("casedChips");
+      const lowerChips = document.getElementById("lowerChips");
+      const caseSweepTbody = document.getElementById("caseSweepTbody");
+
+      const runFertBtn = document.getElementById("runFertBtn");
+      const fCount = document.getElementById("fCount");
+      const fMeanLatency = document.getElementById("fMeanLatency");
+      const fSizeBudget = document.getElementById("fSizeBudget");
+      const fMean = document.getElementById("fMean");
+      const fCont = document.getElementById("fCont");
+      const fUnkNan = document.getElementById("fUnkNan");
+      const fertTbody = document.getElementById("fertTbody");
+
+      const splitChipsEl = document.getElementById("splitChips");
+      const wholeInput = document.getElementById("wholeInput");
+      const splitInput = document.getElementById("splitInput");
+      const runSplitBtn = document.getElementById("runSplitBtn");
+      const spWholeMeta = document.getElementById("spWholeMeta");
+      const spSplitMeta = document.getElementById("spSplitMeta");
+      const wholePreds = document.getElementById("wholePreds");
+      const splitPreds = document.getElementById("splitPreds");
+      const wholeChips = document.getElementById("wholeChips");
+      const splitChipsOut = document.getElementById("splitChipsOut");
+
+      let modelReady = false;
+      let caseBusy = false;
+      let fertBusy = false;
+      let splitBusy = false;
+      let caseSeq = 0;
+      let fertSeq = 0;
+      let splitSeq = 0;
+      let activePairId = BASICS_CASE_PAIRS[0].id;
+      let activeSplitId = BASICS_SPLIT_PROBES[0].id;
+      let lastCaseSnapshot = null;
+      let lastFertSnapshot = null;
+      let lastSplitSnapshot = null;
+
+      function setStatus(text, isErr = false) {
+        basicsStatus.textContent = text;
+        basicsStatus.hidden = !text;
+        basicsStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function clearInputError() {
+        if (basicsStatus.classList.contains("err")) setStatus("");
+        syncControls();
+      }
+
+      function syncControls() {
+        const hasPairText = casedInput.value.trim() && lowerInput.value.trim();
+        const hasSplitText = wholeInput.value.trim() && splitInput.value.trim();
+        runCaseBtn.disabled = !modelReady || caseBusy || !hasPairText;
+        runAllCaseBtn.disabled = !modelReady || caseBusy;
+        runFertBtn.disabled = !modelReady || fertBusy;
+        runSplitBtn.disabled = !modelReady || splitBusy || !hasSplitText;
+        exportBasicsBtn.disabled = !(lastCaseSnapshot || lastFertSnapshot || lastSplitSnapshot);
+      }
+
+      function renderPairChips() {
+        caseChipsEl.replaceChildren();
+        for (const pair of BASICS_CASE_PAIRS) {
+          const btn = el("button", {
+            type: "button",
+            className: "db-chip",
+            dataset: { pair: pair.id },
+            "aria-pressed": String(pair.id === activePairId),
+            textContent: pair.label,
+          });
+          btn.addEventListener("click", () => {
+            if (caseBusy) return;
+            activePairId = pair.id;
+            casedInput.value = pair.casedText;
+            lowerInput.value = pair.lowerText;
+            for (const b of caseChipsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.pair === activePairId));
+            }
+            clearInputError();
+            if (modelReady) void runCasePair();
+          });
+          caseChipsEl.append(btn);
+        }
+      }
+
+      function renderSplitChips() {
+        splitChipsEl.replaceChildren();
+        for (const probe of BASICS_SPLIT_PROBES) {
+          const btn = el("button", {
+            type: "button",
+            className: "db-chip",
+            dataset: { split: probe.id },
+            "aria-pressed": String(probe.id === activeSplitId),
+            textContent: probe.label,
+          });
+          btn.addEventListener("click", () => {
+            if (splitBusy) return;
+            activeSplitId = probe.id;
+            wholeInput.value = probe.wholePrompt;
+            splitInput.value = probe.splitPrompt;
+            for (const b of splitChipsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.split === activeSplitId));
+            }
+            clearInputError();
+            if (modelReady) void runSplitPair();
+          });
+          splitChipsEl.append(btn);
+        }
+      }
+
+      async function runCasePair() {
+        if (!modelReady || caseBusy) return;
+        const cCheck = validateClozeText(casedInput.value, { requireSingle: true });
+        if (!cCheck.ok) {
+          setStatus(`Cased prompt error: ${cCheck.error}`, true);
+          return;
+        }
+        const lCheck = validateClozeText(lowerInput.value, { requireSingle: true });
+        if (!lCheck.ok) {
+          setStatus(`Lowercased prompt error: ${lCheck.error}`, true);
+          return;
+        }
+
+        const seq = ++caseSeq;
+        caseBusy = true;
+        setStatus("Comparing Proper-Cased vs Lowercased prompt off-main-thread…");
+        syncControls();
+
+        try {
+          const cRes = await engine.fill(casedInput.value, { topk: 5, includeRawLogits: true });
+          if (seq !== caseSeq) return;
+          const lRes = await engine.fill(lowerInput.value, { topk: 5, includeRawLogits: true });
+          if (seq !== caseSeq) return;
+
+          const diff = analyzeCaseSensitivity(cRes, lRes);
+          cTop.textContent = `${diff.casedTopToken} (${(diff.casedTopProb * 100).toFixed(1)}%)`;
+          lTop.textContent = `${diff.lowerTopToken} (${(diff.lowerTopProb * 100).toFixed(1)}%)`;
+          const shiftPct = diff.probShift * 100;
+          cProbShift.textContent = `${shiftPct >= 0 ? "+" : ""}${shiftPct.toFixed(1)} pp`;
+          cEntDelta.textContent = `${diff.entropyDeltaBits >= 0 ? "+" : ""}${diff.entropyDeltaBits.toFixed(2)} b`;
+          cContDelta.textContent = `${diff.continuationDelta >= 0 ? "+" : ""}${diff.continuationDelta} ##`;
+          cNan.textContent = diff.nanCount === 0 ? "0 NaN" : `${diff.nanCount} NaN`;
+          cNan.className = diff.nanCount === 0 ? "good" : "bad";
+
+          renderPredictionBars(casedPreds, cRes.predictions);
+          renderPredictionBars(lowerPreds, lRes.predictions);
+          renderWordPieceChips(casedChips, cRes.wordPieceChips);
+          renderWordPieceChips(lowerChips, lRes.wordPieceChips);
+
+          lastCaseSnapshot = { cased: cRes, lower: lRes, diff };
+          setStatus(
+            `Cased "${diff.casedTopToken}" vs Lowercased "${diff.lowerTopToken}" (${diff.nanCount} NaN).`,
+            diff.nanCount > 0,
+          );
+        } catch (err) {
+          if (seq !== caseSeq || err?.isDisposed) return;
+          setStatus(`Case comparison failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === caseSeq) {
+            caseBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAllCasePairs() {
+        if (!modelReady || caseBusy) return;
+        const seq = ++caseSeq;
+        caseBusy = true;
+        setStatus(`Benchmarking all ${BASICS_CASE_PAIRS.length} cased vs lowercased pairs…`);
+        syncControls();
+
+        try {
+          const frag = document.createDocumentFragment();
+          const sweepRows = [];
+          for (const pair of BASICS_CASE_PAIRS) {
+            const cRes = await engine.fill(pair.casedText, { topk: 5, includeRawLogits: true });
+            if (seq !== caseSeq) return;
+            const lRes = await engine.fill(pair.lowerText, { topk: 5, includeRawLogits: true });
+            if (seq !== caseSeq) return;
+            const diff = analyzeCaseSensitivity(cRes, lRes);
+            sweepRows.push({ pair: pair.label, diff });
+            frag.append(
+              el("tr", {}, [
+                el("td", { className: "db-mono", textContent: pair.label }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${diff.casedTopToken} (${(diff.casedTopProb * 100).toFixed(1)}%)`,
+                }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${diff.lowerTopToken} (${(diff.lowerTopProb * 100).toFixed(1)}%)`,
+                }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${diff.probShift >= 0 ? "+" : ""}${(diff.probShift * 100).toFixed(1)} pp`,
+                }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${cRes.diagnostics.continuationCount} → ${lRes.diagnostics.continuationCount}`,
+                }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${diff.entropyDeltaBits >= 0 ? "+" : ""}${diff.entropyDeltaBits.toFixed(2)} b`,
+                }),
+              ]),
+            );
+            await yieldToMain();
+            if (seq !== caseSeq) return;
+          }
+          caseSweepTbody.replaceChildren(frag);
+          lastCaseSnapshot = { ...(lastCaseSnapshot || {}), sweep: sweepRows };
+          setStatus(`Completed 5-pair cased vs lowercased sweep.`);
+        } catch (err) {
+          if (seq !== caseSeq || err?.isDisposed) return;
+          setStatus(`5-pair sweep failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === caseSeq) {
+            caseBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFertilityProbe() {
+        if (!modelReady || fertBusy) return;
+        const seq = ++fertSeq;
+        fertBusy = true;
+        setStatus("Scoring 6-style casing fertility & 6-layer latency off-main-thread…");
+        syncControls();
+
+        try {
+          const results = [];
+          const frag = document.createDocumentFragment();
+          for (const item of BASICS_ENTITY_FERTILITY_CASES) {
+            const res = await engine.fill(item.text, { topk: 5, includeRawLogits: true });
+            if (seq !== fertSeq) return;
+            results.push({ id: item.id, profile: item.profile, ...res });
+            frag.append(
+              el("tr", {}, [
+                el("td", {}, [
+                  el("span", { className: "db-badge accent", textContent: item.code }),
+                  document.createTextNode(` ${item.profile}`),
+                ]),
+                el("td", { dir: "auto", textContent: item.text }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${res.topToken} (${(res.topProb * 100).toFixed(1)}%)`,
+                }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${res.diagnostics.fertility.toFixed(2)} tok/w`,
+                }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${res.diagnostics.continuationCount} ## · ${res.diagnostics.unkCount} UNK`,
+                }),
+                el("td", {
+                  className: "db-mono",
+                  textContent: `${res.entropyBits.toFixed(2)} b · ${res.ms} ms`,
+                }),
+              ]),
+            );
+            await yieldToMain();
+            if (seq !== fertSeq) return;
+          }
+
+          fertTbody.replaceChildren(frag);
+          const summary = analyzeCasingFertility(results);
+          const budget = analyzeLayerBudgetComparison(results);
+          fCount.textContent = `${summary.count} / ${BASICS_ENTITY_FERTILITY_CASES.length}`;
+          fMeanLatency.textContent = `${budget.meanLatencyMs.toFixed(0)} ms (6L)`;
+          fSizeBudget.textContent = `${budget.studentSizeMB.toFixed(2)} vs ${budget.teacherSizeMB.toFixed(2)} MB (-${budget.sizeSavingsPct.toFixed(0)}%)`;
+          fMean.textContent = `${summary.meanFertility.toFixed(2)} tok/w`;
+          fCont.textContent = `${(summary.meanContinuationRatio * 100).toFixed(1)}% · ${summary.totalUnk} UNK`;
+          fUnkNan.textContent = `${summary.totalNan} NaN · ${summary.totalMs} ms`;
+          fUnkNan.className = summary.totalNan === 0 ? "good" : "bad";
+          lastFertSnapshot = { summary, budget, results };
+          setStatus(
+            `Scored ${summary.count}/${BASICS_ENTITY_FERTILITY_CASES.length} casing styles — mean 6L latency ${budget.meanLatencyMs.toFixed(0)} ms, mean fertility ${summary.meanFertility.toFixed(2)} tok/w (${summary.totalNan} NaN).`,
+            summary.totalNan > 0,
+          );
+        } catch (err) {
+          if (seq !== fertSeq || err?.isDisposed) return;
+          setStatus(`Fertility probe failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === fertSeq) {
+            fertBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runSplitPair() {
+        if (!modelReady || splitBusy) return;
+        const wCheck = validateClozeText(wholeInput.value, { requireSingle: true });
+        if (!wCheck.ok) {
+          setStatus(`Whole-word prompt error: ${wCheck.error}`, true);
+          return;
+        }
+        const sCheck = validateClozeText(splitInput.value, { requireSingle: true });
+        if (!sCheck.ok) {
+          setStatus(`Subword-split prompt error: ${sCheck.error}`, true);
+          return;
+        }
+
+        const seq = ++splitSeq;
+        splitBusy = true;
+        setStatus("Comparing whole-word vs ## continuation split…");
+        syncControls();
+
+        try {
+          const wRes = await engine.fill(wholeInput.value, { topk: 5, includeRawLogits: true });
+          if (seq !== splitSeq) return;
+          const sRes = await engine.fill(splitInput.value, { topk: 5, includeRawLogits: true });
+          if (seq !== splitSeq) return;
+
+          spWholeMeta.textContent = `${wRes.topToken} · ${wRes.entropyBits.toFixed(2)} b`;
+          spSplitMeta.textContent = `${sRes.topToken} · ${sRes.entropyBits.toFixed(2)} b`;
+          renderPredictionBars(wholePreds, wRes.predictions);
+          renderPredictionBars(splitPreds, sRes.predictions);
+          renderWordPieceChips(wholeChips, wRes.wordPieceChips);
+          renderWordPieceChips(splitChipsOut, sRes.wordPieceChips);
+          lastSplitSnapshot = { whole: wRes, split: sRes };
+          setStatus(
+            `Whole-word #1 "${wRes.topToken}" vs prefix-split #1 "${sRes.topToken}".`,
+            wRes.nanCount + sRes.nanCount > 0,
+          );
+        } catch (err) {
+          if (seq !== splitSeq || err?.isDisposed) return;
+          setStatus(`Subword-split comparison failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === splitSeq) {
+            splitBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      casedInput.value = BASICS_CASE_PAIRS[0].casedText;
+      lowerInput.value = BASICS_CASE_PAIRS[0].lowerText;
+      wholeInput.value = BASICS_SPLIT_PROBES[0].wholePrompt;
+      splitInput.value = BASICS_SPLIT_PROBES[0].splitPrompt;
+      renderPairChips();
+      renderSplitChips();
+      syncControls();
+
+      casedInput.addEventListener("input", clearInputError);
+      lowerInput.addEventListener("input", clearInputError);
+      wholeInput.addEventListener("input", clearInputError);
+      splitInput.addEventListener("input", clearInputError);
+
+      runCaseBtn.addEventListener("click", () => void runCasePair());
+      runAllCaseBtn.addEventListener("click", () => void runAllCasePairs());
+      runFertBtn.addEventListener("click", () => void runFertilityProbe());
+      runSplitBtn.addEventListener("click", () => void runSplitPair());
+
+      exportBasicsBtn.addEventListener("click", () => {
+        if (!(lastCaseSnapshot || lastFertSnapshot || lastSplitSnapshot)) return;
+        triggerBlobDownload(
+          "distilbert-base-cased-basics.json",
+          formatExportJson({
+            upstreamModel: "distilbert/distilbert-base-cased",
+            onnxRepo: "Xenova/distilbert-base-cased",
+            license: "Apache-2.0",
+            dtype: WASM_DTYPE,
+            sizeMB: WASM_SIZE_MB,
+            caseComparison: lastCaseSnapshot,
+            fertilityProbe: lastFertSnapshot,
+            subwordSplitComparison: lastSplitSnapshot,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "Xenova/distilbert-base-cased",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          void (async () => {
+            await runCasePair();
+            await runFertilityProbe();
+            await runSplitPair();
+          })();
+        },
+        dispose: async () => {
+          caseSeq += 1;
+          fertSeq += 1;
+          splitSeq += 1;
+          modelReady = false;
+          caseBusy = false;
+          fertBusy = false;
+          splitBusy = false;
+          engine.dispose("DistilBERT Base Cased released from memory");
+        },
+        onDispose: () => {
+          caseSeq += 1;
+          fertSeq += 1;
+          splitSeq += 1;
+          modelReady = false;
+          caseBusy = false;
+          fertBusy = false;
+          splitBusy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        caseSeq += 1;
+        fertSeq += 1;
+        splitSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
