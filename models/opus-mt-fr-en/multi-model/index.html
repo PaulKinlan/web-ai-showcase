@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/opus-mt-fr-en/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/opus-mt-fr-en/multi-model/" />
+    <title>Multi-model: French Support Ticket Translator + Zero-Shot Triage Router · OPUS-MT FR→EN — Web AI Showcase</title>
+    <meta
+      name="description"
+      content="2-stage on-device pipeline (~195 MB): Stage 1 OPUS-MT FR→EN (Xenova/opus-mt-fr-en, 107.47 MB q8, Apache-2.0) translates French, Québécois and Belgian support tickets; Stage 2 DeBERTa-v3 zero-shot NLI (Xenova/nli-deberta-v3-xsmall, 87.25 MB q8, MIT) routes them to a queue and scores customer tone."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../opus-fr.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧩</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">opus-mt-fr-en</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">multi-model</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Multi-model · OPUS-MT FR→EN (107.47 MB q8 · Apache-2.0) → DeBERTa-v3 zero-shot NLI (87.25 MB q8 · MIT)
+      </p>
+      <h1>French Support Triage: <em>Translate Locally, Then Zero-Shot Route</em></h1>
+      <p class="lede">
+        <strong>Stage 1</strong> (<code>Xenova/opus-mt-fr-en</code>, 107.47 MB WASM <code>q8</code>,
+        <strong>Apache-2.0</strong>) translates incoming tickets written in European, Québécois or Belgian
+        French. <strong>Stage 2</strong> (<code>Xenova/nli-deberta-v3-xsmall</code>, 87.25 MB WASM <code>q8</code>,
+        <strong>MIT</strong>, reusing the shared <code>../zero-shot-text/worker.js</code>) scores the English
+        against your own queue labels <em>and</em> a customer-tone axis — giving an English-only NLI classifier
+        a bilingual front door, entirely on-device (~195 MB total).
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="OPUS-MT FR→EN use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Beams &amp; Elision</a>
+      <a href="../practical/">Practical · .SRT, CSV &amp; TXT</a>
+      <a href="../wild/">Wild · Faux Amis &amp; Register</a>
+      <a href="./" aria-current="page">Multi-model · FR→EN → Triage</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="models-h">
+        <h2 id="models-h" style="margin-top:0">1. Two Independent On-Device Models (~195 MB Combined)</h2>
+
+        <div class="of-callout good">
+          <strong>Isolated stages:</strong> each model runs in its own Web Worker with independent Cache
+          Storage auto-init and Release controls. Releasing Stage 1 frees MarianMT but keeps the last English
+          handoff and every Stage 2 score on screen — Stage 2 can even re-score it.
+        </div>
+
+        <div class="of-loaders">
+          <div class="of-loader-box">
+            <p class="of-loader-label">Stage 1 · OPUS-MT FR→EN (107.47 MB WASM q8 · Apache-2.0)</p>
+            <div id="loader-opus"></div>
+          </div>
+          <div class="of-loader-box">
+            <p class="of-loader-label">Stage 2 · DeBERTa-v3 Zero-Shot NLI (87.25 MB WASM q8 · MIT)</p>
+            <div id="loader-nli"></div>
+          </div>
+        </div>
+
+        <p class="muted" style="margin:0.75rem 0 0.35rem;font-size:0.84rem">French-language ticket presets (regional variety noted):</p>
+        <div class="of-chips" id="mmPresets" role="group" aria-label="French support ticket presets"></div>
+        <p class="muted" id="presetVariety" style="margin:0 0 0.5rem;font-size:0.82rem"></p>
+
+        <div class="of-field">
+          <label for="mmInput">Incoming French support ticket</label>
+          <textarea id="mmInput" class="of-textarea" rows="4" lang="fr" spellcheck="false"></textarea>
+        </div>
+
+        <div class="of-toolbar">
+          <div class="of-field" style="flex:1 1 20rem">
+            <label for="mmLabels">Stage 2 routing queues (English, comma-separated)</label>
+            <input id="mmLabels" type="text" class="of-input" />
+          </div>
+          <label class="of-check-label" for="mmMultiLabel">
+            <input id="mmMultiLabel" type="checkbox" class="of-check-input" checked />
+            <span>Multi-label queue scoring</span>
+          </label>
+        </div>
+        <div class="of-field">
+          <label for="mmToneLabels">Stage 2 customer-tone axis (single-label softmax)</label>
+          <input id="mmToneLabels" type="text" class="of-input" />
+        </div>
+
+        <div class="of-toolbar">
+          <button id="runFullBtn" type="button" disabled>Run Full Pipeline (Stage 1 → Stage 2)</button>
+          <button id="runStage1Btn" type="button" class="secondary" disabled>Stage 1 Only (FR→EN)</button>
+          <button id="runStage2Btn" type="button" class="secondary" disabled>Stage 2 Only (Zero-Shot)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Triage CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Audit JSON</button>
+        </div>
+
+        <p class="status" id="stage1Status" role="status" aria-live="polite" hidden></p>
+        <p class="status" id="stage2Status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="flow-h">
+        <h2 id="flow-h" style="margin-top:0">2. Cross-Lingual Handoff, Queue &amp; Tone Scores</h2>
+
+        <div class="of-metrics" aria-label="Pipeline diagnostics">
+          <div class="of-metric"><span>Top routed queue</span><b id="mmTopLabel">–</b></div>
+          <div class="of-metric"><span>Top queue score</span><b id="mmTopScore">–</b></div>
+          <div class="of-metric"><span>Customer tone</span><b id="mmToneLabel">–</b></div>
+          <div class="of-metric"><span>Stage 1 / Stage 2 ms</span><b id="mmLatency">–</b></div>
+          <div class="of-metric"><span>Stage 1 NaN check</span><b id="mmStage1Nan">–</b></div>
+          <div class="of-metric"><span>Stage 2 id2label order</span><b id="mmClassOrder">–</b></div>
+        </div>
+
+        <div class="of-grid-2">
+          <div class="of-card">
+            <h3>Stage 1 Input · French Ticket</h3>
+            <div id="mmFrenchBox" class="of-output-box" lang="fr">
+              <span class="muted">Select a French ticket preset above.</span>
+            </div>
+          </div>
+          <div class="of-card">
+            <h3>Stage 1 → Stage 2 Handoff · English</h3>
+            <div id="mmEnglishBox" class="of-output-box" lang="en" aria-live="polite">
+              <span class="muted">Stage 1 (OPUS-MT FR→EN) output will appear here and feed Stage 2.</span>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1.15rem">Stage 2 · Queue Routing (3-way NLI mapped from <code>res.classNames</code>)</h3>
+        <div class="of-table-wrap">
+          <table class="of-table">
+            <caption class="of-sr-only">Zero-shot queue routing scores with dynamically mapped entailment, neutral and contradiction probabilities</caption>
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Queue</th>
+                <th scope="col">Score</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Entailment</th>
+                <th scope="col">Neutral</th>
+                <th scope="col">Contradiction</th>
+              </tr>
+            </thead>
+            <tbody id="nliTbody">
+              <tr><td colspan="7" class="muted">Run the full pipeline above to route the translated English.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin-top:1.15rem">Stage 2 · Customer Tone (softmax across tone hypotheses)</h3>
+        <div class="of-table-wrap">
+          <table class="of-table">
+            <caption class="of-sr-only">Zero-shot customer tone scores</caption>
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Tone</th>
+                <th scope="col">Score</th>
+                <th scope="col">Confidence</th>
+              </tr>
+            </thead>
+            <tbody id="toneTbody">
+              <tr><td colspan="4" class="muted">Tone scores appear after Stage 2.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect the Stage 2 Client &amp; Dynamic NLI Mapping</h2>
+
+        <details class="show-code" data-src="../opus-fr.js" data-lines="367-529">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code — <code>opus-fr.js</code> <code>ZeroShotRoutingClient</code>: FIFO client reusing <code>../zero-shot-text/worker.js</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../opus-fr-core.mjs" data-lines="884-924">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code — <code>opus-fr-core.mjs</code> <code>mapNliClassProbabilities()</code>: index lookup from worker-reported <code>res.classNames</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Stage 1 <strong>Apache-2.0</strong> (<a href="https://huggingface.co/Xenova/opus-mt-fr-en" target="_blank" rel="noopener">OPUS-MT FR→EN</a>) +
+      Stage 2 <strong>MIT</strong> (<a href="https://huggingface.co/Xenova/nli-deberta-v3-xsmall" target="_blank" rel="noopener">DeBERTa-v3 NLI</a>).
+      <a href="../">← Back to OPUS-MT FR→EN Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        DEFAULT_ROUTING_LABELS,
+        DEFAULT_TONE_LABELS,
+        formatDurationMs,
+        formatExportCsv,
+        formatExportJson,
+        mapNliClassProbabilities,
+        MULTI_MODEL_PRESETS,
+        STAGE2_DTYPE,
+        STAGE2_SIZE_MB,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../opus-fr-core.mjs";
+      import { el, OpusFrEngine, revokePendingDownloads, triggerBlobDownload, ZeroShotRoutingClient } from "../opus-fr.js";
+
+      const opusEngine = new OpusFrEngine();
+      const nliClient = new ZeroShotRoutingClient();
+      const $ = (id) => document.getElementById(id);
+
+      const mmPresetsEl = $("mmPresets");
+      const presetVariety = $("presetVariety");
+      const mmInput = $("mmInput");
+      const mmLabels = $("mmLabels");
+      const mmToneLabels = $("mmToneLabels");
+      const mmMultiLabel = $("mmMultiLabel");
+      const runFullBtn = $("runFullBtn");
+      const runStage1Btn = $("runStage1Btn");
+      const runStage2Btn = $("runStage2Btn");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+      const stage1Status = $("stage1Status");
+      const stage2Status = $("stage2Status");
+      const mmTopLabel = $("mmTopLabel");
+      const mmTopScore = $("mmTopScore");
+      const mmToneLabel = $("mmToneLabel");
+      const mmLatency = $("mmLatency");
+      const mmStage1Nan = $("mmStage1Nan");
+      const mmClassOrder = $("mmClassOrder");
+      const mmFrenchBox = $("mmFrenchBox");
+      const mmEnglishBox = $("mmEnglishBox");
+      const nliTbody = $("nliTbody");
+      const toneTbody = $("toneTbody");
+
+      let stage1Ready = false;
+      let stage2Ready = false;
+      let stage1Busy = false;
+      let stage2Busy = false;
+      let stage1Seq = 0;
+      let stage2Seq = 0;
+      let activePreset = MULTI_MODEL_PRESETS[0];
+      let stage1Snapshot = null; // { sourceText, translation, ms, nanCount }
+      let stage2Snapshot = null; // { payloadText, labelsKey, toneKey, multiLabel, scored, mappedNli, tone, classNames, ms }
+
+      function setStatus(node, text, isErr = false) {
+        node.textContent = text;
+        node.hidden = !text;
+        node.classList.toggle("err", Boolean(isErr));
+      }
+
+      const parseLabels = (input) => input.value.split(",").map((s) => s.trim()).filter(Boolean);
+
+      function isStage1Aligned() {
+        return Boolean(stage1Snapshot && stage1Snapshot.sourceText === mmInput.value.trim());
+      }
+
+      function isStage2Aligned() {
+        return Boolean(
+          stage1Snapshot &&
+            stage2Snapshot &&
+            stage2Snapshot.payloadText === stage1Snapshot.translation &&
+            stage2Snapshot.labelsKey === parseLabels(mmLabels).join("|") &&
+            stage2Snapshot.toneKey === parseLabels(mmToneLabels).join("|") &&
+            stage2Snapshot.multiLabel === Boolean(mmMultiLabel.checked),
+        );
+      }
+
+      function syncControls() {
+        const hasText = mmInput.value.trim().length > 0;
+        const hasLabels = parseLabels(mmLabels).length > 0 && parseLabels(mmToneLabels).length > 0;
+        runStage1Btn.disabled = !stage1Ready || stage1Busy || !hasText;
+        runStage2Btn.disabled = !stage2Ready || stage2Busy || !stage1Snapshot || !hasLabels || !isStage1Aligned();
+        runFullBtn.disabled = !stage1Ready || !stage2Ready || stage1Busy || stage2Busy || !hasText || !hasLabels;
+        const aligned = isStage2Aligned();
+        exportCsvBtn.disabled = !aligned;
+        exportJsonBtn.disabled = !aligned;
+      }
+
+      // Never leave Stage 2 scores on screen that were computed from a different Stage 1 handoff.
+      function clearStage2View(message = "Stage 2 scores cleared — run the pipeline again.") {
+        stage2Snapshot = null;
+        mmTopLabel.textContent = "–";
+        mmTopLabel.className = "";
+        mmTopScore.textContent = "–";
+        mmToneLabel.textContent = "–";
+        mmClassOrder.textContent = "–";
+        nliTbody.replaceChildren(el("tr", {}, el("td", { colspan: "7", className: "muted", textContent: message })));
+        toneTbody.replaceChildren(el("tr", {}, el("td", { colspan: "4", className: "muted", textContent: message })));
+      }
+
+      function clearStage1View() {
+        stage1Snapshot = null;
+        mmEnglishBox.replaceChildren(el("span", { className: "muted", textContent: "Input changed — run Stage 1 to translate the new ticket." }));
+        mmStage1Nan.textContent = "–";
+        mmStage1Nan.className = "";
+        mmLatency.textContent = "–";
+      }
+
+      function abortActiveRun() {
+        stage1Seq += 1;
+        stage2Seq += 1;
+        stage1Busy = false;
+        stage2Busy = false;
+        setStatus(stage1Status, "");
+        setStatus(stage2Status, "");
+        syncControls();
+      }
+
+      function setPreset(preset) {
+        activePreset = preset;
+        mmInput.value = preset ? preset.text : mmInput.value;
+        mmFrenchBox.textContent = mmInput.value || "(empty input)";
+        presetVariety.textContent = preset ? `Variety: ${preset.variety}${preset.expectedTopic ? ` · expected queue: ${preset.expectedTopic}` : ""}` : "Custom French ticket.";
+        for (const b of mmPresetsEl.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", String(Boolean(preset) && b.dataset.preset === preset.id));
+        }
+      }
+
+      function renderPresets() {
+        for (const preset of MULTI_MODEL_PRESETS) {
+          const btn = el("button", { type: "button", className: "of-chip", dataset: { preset: preset.id }, "aria-pressed": "false", textContent: preset.label });
+          btn.addEventListener("click", () => {
+            abortActiveRun();
+            setPreset(preset);
+            clearStage1View();
+            clearStage2View("Preset changed — Stage 2 will re-score the new translation.");
+            syncControls();
+            if (stage1Ready && stage2Ready) runFullPipeline();
+            else if (stage1Ready) runStage1();
+          });
+          mmPresetsEl.append(btn);
+        }
+      }
+
+      function scoreRow(cells) {
+        return el("tr", {}, ...cells);
+      }
+
+      function bar(pct, top) {
+        return el(
+          "td",
+          {},
+          el("div", { className: "of-bar-track", role: "presentation" }, el("div", { className: `of-bar-fill${top ? " good" : ""}`, style: { width: `${pct.toFixed(1)}%` } })),
+        );
+      }
+
+      function renderStage1View() {
+        if (!stage1Snapshot) return;
+        mmFrenchBox.textContent = stage1Snapshot.sourceText;
+        mmEnglishBox.textContent = stage1Snapshot.translation;
+        mmStage1Nan.textContent = stage1Snapshot.nanCount === 0 ? "0 NaN ✓" : `${stage1Snapshot.nanCount} NaN`;
+        mmStage1Nan.className = stage1Snapshot.nanCount === 0 ? "good" : "bad";
+        mmLatency.textContent = `${formatDurationMs(stage1Snapshot.ms)} / ${stage2Snapshot ? formatDurationMs(stage2Snapshot.ms) : "–"}`;
+      }
+
+      function renderStage2View() {
+        if (!stage2Snapshot) return;
+        const top = stage2Snapshot.scored[0];
+        const tone = stage2Snapshot.tone[0];
+        mmTopLabel.textContent = top ? top.label : "–";
+        mmTopLabel.className = "good";
+        mmTopScore.textContent = top ? `${(top.score * 100).toFixed(1)}%` : "–";
+        mmToneLabel.textContent = tone ? `${tone.label} (${(tone.score * 100).toFixed(0)}%)` : "–";
+        mmClassOrder.textContent = stage2Snapshot.classNames.join(" / ");
+        mmLatency.textContent = `${stage1Snapshot ? formatDurationMs(stage1Snapshot.ms) : "–"} / ${formatDurationMs(stage2Snapshot.ms)}`;
+
+        const nliByLabel = new Map(stage2Snapshot.mappedNli.rows.map((r) => [r.label, r]));
+        nliTbody.replaceChildren();
+        stage2Snapshot.scored.forEach((item, idx) => {
+          const nr = nliByLabel.get(item.label) || { entailment: 0, neutral: 0, contradiction: 0 };
+          const pct = Math.max(0, Math.min(100, item.score * 100));
+          nliTbody.append(
+            scoreRow([
+              el("td", { className: "mono", textContent: `#${idx + 1}` }),
+              el("td", { textContent: item.label }),
+              el("td", { className: "mono", textContent: `${pct.toFixed(1)}%` }),
+              bar(pct, idx === 0),
+              el("td", { className: "mono", textContent: `${(nr.entailment * 100).toFixed(1)}%` }),
+              el("td", { className: "mono", textContent: `${(nr.neutral * 100).toFixed(1)}%` }),
+              el("td", { className: "mono", textContent: `${(nr.contradiction * 100).toFixed(1)}%` }),
+            ]),
+          );
+        });
+        toneTbody.replaceChildren();
+        stage2Snapshot.tone.forEach((item, idx) => {
+          const pct = Math.max(0, Math.min(100, item.score * 100));
+          toneTbody.append(
+            scoreRow([
+              el("td", { className: "mono", textContent: `#${idx + 1}` }),
+              el("td", { textContent: item.label }),
+              el("td", { className: "mono", textContent: `${pct.toFixed(1)}%` }),
+              bar(pct, idx === 0),
+            ]),
+          );
+        });
+      }
+
+      async function runStage1({ autoChain = false } = {}) {
+        const text = mmInput.value.trim();
+        if (!stage1Ready || !text) return null;
+        const mySeq = ++stage1Seq;
+        stage1Busy = true;
+        syncControls();
+        setStatus(stage1Status, "Stage 1 · translating the French ticket to English via OPUS-MT FR→EN…");
+        try {
+          const res = await opusEngine.translate(text, { numBeams: 1, maxNewTokens: 256, sentenceAlign: true });
+          if (mySeq !== stage1Seq) return null;
+          stage1Snapshot = { sourceText: text, translation: res.translation, ms: res.ms, nanCount: res.nanCount };
+          if (stage2Snapshot && stage2Snapshot.payloadText !== res.translation) clearStage2View();
+          renderStage1View();
+          setStatus(stage1Status, `Stage 1 complete in ${formatDurationMs(res.ms)} (${res.inTokens} → ${res.outTokens} tokens across ${res.sentences.length} sentences, ${res.nanCount} NaN).`);
+          if (autoChain && stage2Ready && !stage2Busy) await runStage2(stage1Snapshot);
+          return stage1Snapshot;
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== stage1Seq) return null;
+          setStatus(stage1Status, `Stage 1 failed: ${err?.message ?? err}`, true);
+          return null;
+        } finally {
+          if (mySeq === stage1Seq) {
+            stage1Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStage2(snapshot) {
+        const snap = snapshot || stage1Snapshot;
+        const labels = parseLabels(mmLabels);
+        const toneLabels = parseLabels(mmToneLabels);
+        if (!stage2Ready || !snap || !labels.length || !toneLabels.length) return null;
+        const mySeq = ++stage2Seq;
+        stage2Busy = true;
+        syncControls();
+        setStatus(stage2Status, `Stage 2 · scoring ${labels.length} queues + ${toneLabels.length} tone hypotheses via DeBERTa-v3 NLI…`);
+        try {
+          const multiLabel = Boolean(mmMultiLabel.checked);
+          const queueRes = await nliClient.classify(snap.translation, labels, multiLabel);
+          if (mySeq !== stage2Seq) return null;
+          const toneRes = await nliClient.classify(snap.translation, toneLabels, false);
+          if (mySeq !== stage2Seq) return null;
+          const mappedNli = mapNliClassProbabilities(queueRes.nli, queueRes.classNames);
+          stage2Snapshot = {
+            payloadText: snap.translation,
+            labelsKey: labels.join("|"),
+            toneKey: toneLabels.join("|"),
+            multiLabel,
+            scored: queueRes.scored || [],
+            mappedNli,
+            tone: toneRes.scored || [],
+            classNames: mappedNli.classNames,
+            ms: (queueRes.ms || 0) + (toneRes.ms || 0),
+          };
+          renderStage2View();
+          const top = stage2Snapshot.scored[0];
+          const tone = stage2Snapshot.tone[0];
+          setStatus(
+            stage2Status,
+            `Stage 2 complete in ${formatDurationMs(stage2Snapshot.ms)} — queue: ${top?.label ?? "–"} (${top ? `${(top.score * 100).toFixed(1)}%` : "–"}) · tone: ${tone?.label ?? "–"}.`,
+          );
+          return stage2Snapshot;
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== stage2Seq) return null;
+          setStatus(stage2Status, `Stage 2 failed: ${err?.message ?? err}`, true);
+          return null;
+        } finally {
+          if (mySeq === stage2Seq) {
+            stage2Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFullPipeline() {
+        const s1 = await runStage1();
+        if (s1 && stage2Ready) await runStage2(s1);
+      }
+
+      setPreset(MULTI_MODEL_PRESETS[0]);
+      mmLabels.value = DEFAULT_ROUTING_LABELS;
+      mmToneLabels.value = DEFAULT_TONE_LABELS;
+      renderPresets();
+      setPreset(MULTI_MODEL_PRESETS[0]);
+      syncControls();
+
+      mmInput.addEventListener("input", () => {
+        abortActiveRun();
+        setPreset(null);
+        clearStage1View();
+        clearStage2View("Input changed — stale Stage 2 scores cleared.");
+        syncControls();
+      });
+      for (const field of [mmLabels, mmToneLabels]) {
+        field.addEventListener("input", () => {
+          stage2Seq += 1;
+          stage2Busy = false;
+          setStatus(stage2Status, "");
+          if (stage2Snapshot) clearStage2View("Labels changed — run Stage 2 again to re-score.");
+          syncControls();
+        });
+      }
+      mmMultiLabel.addEventListener("change", () => {
+        if (stage2Snapshot) clearStage2View("Scoring mode changed — run Stage 2 again.");
+        syncControls();
+      });
+
+      runFullBtn.addEventListener("click", () => runFullPipeline());
+      runStage1Btn.addEventListener("click", () => runStage1());
+      runStage2Btn.addEventListener("click", () => runStage2(stage1Snapshot));
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!isStage2Aligned()) return;
+        const nliMap = new Map(stage2Snapshot.mappedNli.rows.map((r) => [r.label, r]));
+        const base = { frenchSource: stage1Snapshot.sourceText, englishTranslation: stage2Snapshot.payloadText };
+        const rows = [
+          ...stage2Snapshot.scored.map((s, idx) => {
+            const nr = nliMap.get(s.label) || { entailment: 0, neutral: 0, contradiction: 0 };
+            return {
+              axis: "queue",
+              rank: idx + 1,
+              label: s.label,
+              score: s.score.toFixed(6),
+              entailment: nr.entailment.toFixed(6),
+              neutral: nr.neutral.toFixed(6),
+              contradiction: nr.contradiction.toFixed(6),
+              ...base,
+            };
+          }),
+          ...stage2Snapshot.tone.map((s, idx) => ({ axis: "tone", rank: idx + 1, label: s.label, score: s.score.toFixed(6), ...base })),
+        ];
+        const csv = formatExportCsv(rows, ["axis", "rank", "label", "score", "entailment", "neutral", "contradiction", "frenchSource", "englishTranslation"]);
+        triggerBlobDownload("opus-mt-fr-en-ticket-triage.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!isStage2Aligned()) return;
+        const json = formatExportJson({
+          stage1Model: "Xenova/opus-mt-fr-en",
+          stage1Upstream: "Helsinki-NLP/opus-mt-fr-en",
+          stage1License: "Apache-2.0",
+          stage2Model: "Xenova/nli-deberta-v3-xsmall",
+          stage2License: "MIT",
+          stage1Ms: stage1Snapshot.ms,
+          stage2Ms: stage2Snapshot.ms,
+          stage1NanCount: stage1Snapshot.nanCount,
+          frenchSource: stage1Snapshot.sourceText,
+          englishTranslation: stage2Snapshot.payloadText,
+          stage2ClassNames: stage2Snapshot.classNames,
+          queueMultiLabel: stage2Snapshot.multiLabel,
+          queueScores: stage2Snapshot.scored,
+          queueNli: stage2Snapshot.mappedNli.rows,
+          toneScores: stage2Snapshot.tone,
+        });
+        triggerBlobDownload("opus-mt-fr-en-ticket-triage.json", json, "application/json;charset=utf-8");
+      });
+
+      createModelLoader({
+        mount: $("loader-opus"),
+        label: "OPUS-MT FR→EN",
+        model: {
+          modelId: "Xenova/opus-mt-fr-en",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await opusEngine.load(onProgress);
+          return opusEngine;
+        },
+        onReady: () => {
+          stage1Ready = true;
+          syncControls();
+          if (isStage1Aligned()) {
+            if (stage2Ready && !stage2Snapshot && !stage2Busy) runStage2(stage1Snapshot);
+          } else if (stage2Ready && !stage2Busy) runFullPipeline();
+          else runStage1({ autoChain: true });
+        },
+        dispose: async () => {
+          stage1Seq += 1;
+          stage1Ready = false;
+          stage1Busy = false;
+          opusEngine.dispose("OPUS-MT FR→EN Stage 1 released from memory");
+        },
+        onDispose: () => {
+          // Stage 1 release keeps stage1Snapshot + every Stage 2 output: they remain valid for this input.
+          stage1Seq += 1;
+          stage1Ready = false;
+          stage1Busy = false;
+          setStatus(stage1Status, "");
+          syncControls();
+        },
+      });
+
+      createModelLoader({
+        mount: $("loader-nli"),
+        label: "DeBERTa-v3 Zero-Shot NLI",
+        model: {
+          modelId: "Xenova/nli-deberta-v3-xsmall",
+          runtime: "transformers.js",
+          dtype: STAGE2_DTYPE,
+          sizeMB: STAGE2_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await nliClient.load(onProgress);
+          return nliClient;
+        },
+        onReady: () => {
+          stage2Ready = true;
+          syncControls();
+          if (isStage1Aligned()) {
+            if (!stage2Snapshot) runStage2(stage1Snapshot);
+          } else if (stage1Ready && !stage1Busy) runFullPipeline();
+        },
+        dispose: async () => {
+          stage2Seq += 1;
+          stage2Ready = false;
+          stage2Busy = false;
+          nliClient.dispose("Zero-Shot NLI Stage 2 released from memory");
+        },
+        onDispose: () => {
+          stage2Seq += 1;
+          stage2Ready = false;
+          stage2Busy = false;
+          setStatus(stage2Status, "");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        opusEngine.dispose("Page unloading");
+        nliClient.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
