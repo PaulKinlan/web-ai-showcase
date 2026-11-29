@@ -321,7 +321,7 @@ export class SileroVadStageClient extends FifoWorkerClient {
       url: SILERO_VAD_WORKER_URL,
       name: "Silero VAD v5 (onnx-community/silero-vad)",
     });
-    this.device = "wasm (onnxruntime-web)";
+    this.device = "wasm (ORT)";
     this.dtype = STAGE1_DTYPE;
     this.sizeMB = STAGE1_SIZE_MB;
   }
@@ -335,7 +335,7 @@ export class SileroVadStageClient extends FifoWorkerClient {
     if (msg.type === "progress") {
       this.onProgress?.(msg.p);
     } else if (msg.type === "ready") {
-      this.device = msg.device || "wasm (onnxruntime-web)";
+      this.device = msg.device || "wasm (ORT)";
       this._resolveReady(this._info());
     } else if (msg.type === "result") {
       if (msg.id == null) return;

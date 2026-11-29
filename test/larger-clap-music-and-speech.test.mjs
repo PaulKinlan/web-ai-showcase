@@ -613,6 +613,7 @@ test("all 5 routes, worker, client, design tokens, Show-the-code, NON_LITERAL_ST
     assert.match(html, /hasInputError\s*=\s*false/);
     assert.match(html, /function clearInputError\(/);
     assert.match(html, /pagehide/);
+    assert.doesNotMatch(html, /\(0 NaN\)/, `${rel} must not hardcode (0 NaN) in status banners`);
 
     const panels = [
       ...html.matchAll(
