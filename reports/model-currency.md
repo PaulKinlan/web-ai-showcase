@@ -1,23 +1,23 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T13:55:42.163Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T14:03:22.327Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **479** · scanned: **479** · unique HF repos health-checked: **615**
-  (475 cited · 454 weight-serving · 50 config/tokenizer-only)
+- Built routes: **480** · scanned: **480** · unique HF repos health-checked: **617**
+  (476 cited · 455 weight-serving · 50 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
 
-### Recorded vocabulary equivalences (39 routes)
+### Recorded vocabulary equivalences (40 routes)
 
 The transformers.js task a demo drives and the Hub `pipeline_tag` on the card are two vocabularies for the same work. These pairs are recorded in `scripts/model-task-vocabulary.mjs` as equivalent, with the reason, so they are reported as neither drift nor a defect — and an unrecorded mismatch is still reported:
 
 - `text-to-speech -> text-to-audio` × 10 — same behaviour — TJS task name vs card tag
 - `feature-extraction -> sentence-similarity` × 8 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
 - `text-classification -> text-ranking` × 7 — reranker driven as a classification pipeline (TJS has no text-ranking task)
+- `zero-shot-audio-classification -> feature-extraction` × 3 — demo runs the zero-shot audio pipeline over the encoder
 - `audio-feature-extraction -> feature-extraction` × 2 — same behaviour — TJS audio task name vs card tag
 - `sentence-similarity -> feature-extraction` × 2 — same behaviour — TJS pipeline name vs card tag; the embedding is the retrieval model
-- `zero-shot-audio-classification -> feature-extraction` × 2 — demo runs the zero-shot audio pipeline over the encoder
 - `fill-mask -> text-generation` × 1 — spell-correction checkpoint driven as fill-mask over masked spans
 - `image-text-to-text -> text-generation` × 1 — card tag is a poor fit for this VLM; demo uses image-text-to-text
 - `image-to-image -> image-to-text` × 1 — card tag is a poor fit for this unwarping model; demo uses image-to-image
@@ -308,6 +308,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `segformer-b2-clothes` (transformers.js, q8): `Xenova/segformer_b2_clothes`
 - `opus-mt-ru-en` (transformers.js, q8): `Xenova/opus-mt-ru-en`
 - `distilbert-base-multilingual-cased-ner-hrl` (unknown, q8): `Xenova/distilbert-base-multilingual-cased-ner-hrl`
+- `larger-clap-general` (transformers.js, q8): `Xenova/larger_clap_general`
 - `opus-mt-tc-big-en-tr` (transformers.js, q8): no explicit model id in source
 - `opus-mt-tc-big-tr-en` (transformers.js, q8): `onnx-community/opus-mt-tc-big-tr-en`
 - `esm2-t30-150m-ur50d` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/esm2_t30_150M_UR50D`
