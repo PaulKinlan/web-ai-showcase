@@ -474,6 +474,7 @@ export function createMicRecorder({
   maxDurationSec = 20,
   mediaDevices = null,
   MediaRecorderCtor = null,
+  decodeAudio = decodeAudioToMono16k,
 } = {}) {
   let stream = null;
   let mediaRecorder = null;
@@ -614,21 +615,27 @@ export function createMicRecorder({
           return;
         }
         decoding = true;
+        let pcm = null;
+        let decodeErr = null;
         try {
           const blob = new Blob(captured, { type: captured[0]?.type || "audio/webm" });
-          const pcm = await decodeAudioToMono16k(blob);
-          if (myGen !== sessionGen) {
-            resolveStop(null);
-            return;
-          }
-          onFinish?.(pcm);
-          resolveStop(pcm);
+          pcm = await decodeAudio(blob);
         } catch (err) {
-          if (myGen === sessionGen) onError?.(err);
-          resolveStop(null);
+          decodeErr = err;
         } finally {
           decoding = false;
         }
+        if (myGen !== sessionGen) {
+          resolveStop(null);
+          return;
+        }
+        if (decodeErr) {
+          onError?.(decodeErr);
+          resolveStop(null);
+          return;
+        }
+        onFinish?.(pcm);
+        resolveStop(pcm);
       });
 
       rec.start(100);

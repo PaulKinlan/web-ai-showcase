@@ -569,6 +569,70 @@ test("createMicRecorder stops tracks on stop/error/abort and invokes onFinish(nu
   assert.equal(abortFinishCalls, 0);
   assert.equal(rec.isPending, false);
 
+  // Non-empty stop: rec.isPending === false inside BOTH onFinish and onError, and onFinish skipped on decode error
+  let decodeShouldFail = false;
+  const fakeDecodedPcm = new Float32Array([0.1, -0.1, 0.2]);
+  const chunkRec = createMicRecorder({
+    maxDurationSec: 10,
+    mediaDevices: {
+      getUserMedia: async () => ({
+        getTracks: () => [{
+          stop: () => {
+            tracksStopped += 1;
+          },
+        }],
+      }),
+    },
+    MediaRecorderCtor: class extends FakeMediaRecorder {
+      stop() {
+        this.emit("dataavailable", { data: new Blob(["abc"], { type: "audio/webm" }) });
+        super.stop();
+      }
+    },
+    decodeAudio: async () => {
+      if (decodeShouldFail) throw new Error("Simulated decode failure");
+      return fakeDecodedPcm;
+    },
+  });
+
+  let pendingDuringFinish = null;
+  let finishPcm = null;
+  assert.equal(
+    await chunkRec.start({
+      onFinish: (pcm) => {
+        pendingDuringFinish = chunkRec.isPending;
+        finishPcm = pcm;
+      },
+    }),
+    true,
+  );
+  await chunkRec.stop();
+  assert.equal(pendingDuringFinish, false);
+  assert.equal(finishPcm, fakeDecodedPcm);
+  assert.equal(chunkRec.isPending, false);
+
+  decodeShouldFail = true;
+  let pendingDuringError = null;
+  let errFinishCalls = 0;
+  let errMsg = "";
+  assert.equal(
+    await chunkRec.start({
+      onFinish: () => {
+        errFinishCalls += 1;
+      },
+      onError: (err) => {
+        pendingDuringError = chunkRec.isPending;
+        errMsg = err.message;
+      },
+    }),
+    true,
+  );
+  await chunkRec.stop();
+  assert.equal(pendingDuringError, false);
+  assert.equal(errFinishCalls, 0);
+  assert.equal(errMsg, "Simulated decode failure");
+  assert.equal(chunkRec.isPending, false);
+
   // formatDisposeStatus branches honestly on failed / clear / update / release
   assert.equal(formatDisposeStatus("Moonshine Tiny", "Model load failed"), null);
   assert.match(formatDisposeStatus("Moonshine Tiny", "Cache cleared"), /cached files cleared/i);
