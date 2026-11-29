@@ -117,6 +117,11 @@ test("grounded metadata, backbone depths, paper benchmarks, and zero-person ledg
     const entry = ledger.entries.find((e) => e.paths.includes(s.path));
     assert.ok(entry, `${s.path} must be in image-provenance/ledger.json`);
     assert.equal(entry.rightsCleared, true, `${s.path} must be rightsCleared`);
+    assert.equal(
+      s.creator,
+      entry.provenance.creator,
+      `${s.path} creator must match image-provenance/ledger.json`,
+    );
     assert.doesNotMatch(
       s.id,
       /^(portrait|face|people|hand|market-crowd)/,
