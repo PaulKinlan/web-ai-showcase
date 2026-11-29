@@ -335,7 +335,7 @@ if (typeof self !== "undefined" && typeof self.addEventListener === "function") 
         await enqueueOp(() => disposeLoaded());
         post({ type: "disposed", id });
       } else if (type === "load") {
-        const reqDtype = data.dtype || DTYPE;
+        const reqDtype = getDtypeOption(data.dtype || DTYPE).id;
         if (loadingPromise && loadingDtype !== reqDtype) loadEpoch += 1;
         const reqDisposeEpoch = disposeEpoch;
         await enqueueOp(() => ensureLoaded(reqDtype, { emitReady: true, loadId, reqDisposeEpoch }));
