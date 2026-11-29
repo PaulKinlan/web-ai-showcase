@@ -221,9 +221,9 @@ test("clusterByCosine, rankByQuery, computeNeedleMetrics, buildNeedleDocument, a
 test("parseRfc4180Csv, parseUploadedDocuments, formula-safe escapeCsvCell, explicit 0-row CSV headers, and JSON export", () => {
   // Ragged-safe RFC 4180 CSV with quoted commas, escaped quotes, embedded newlines, and short row
   const raggedCsv = [
-    'id,title,text',
+    "id,title,text",
     'R1,"Policy, ""Alpha""","Line one\nLine two"',
-    'R2,Short', // ragged row missing 3rd col -> falls back cleanly
+    "R2,Short", // ragged row missing 3rd col -> falls back cleanly
     'R3,Third,"Final clause, with comma",extraCol',
   ].join("\r\n");
 
@@ -241,9 +241,15 @@ test("parseRfc4180Csv, parseUploadedDocuments, formula-safe escapeCsvCell, expli
   assert.equal(csvDocs[2].text, "Final clause, with comma");
 
   // JSON, Markdown, and TXT uploads
-  const jsonDocs = parseUploadedDocuments(JSON.stringify([{ title: "J1", text: "Body 1" }, "Body 2"]), "notes.json");
+  const jsonDocs = parseUploadedDocuments(
+    JSON.stringify([{ title: "J1", text: "Body 1" }, "Body 2"]),
+    "notes.json",
+  );
   assert.equal(jsonDocs.length, 2);
-  const mdDocs = parseUploadedDocuments("# Heading A\nAlpha text\n## Heading B\nBeta text", "guide.md");
+  const mdDocs = parseUploadedDocuments(
+    "# Heading A\nAlpha text\n## Heading B\nBeta text",
+    "guide.md",
+  );
   assert.equal(mdDocs.length, 2);
   assert.equal(mdDocs[0].title, "Heading A");
   assert.throws(() => parseUploadedDocuments("", "empty.csv"), /no rows/i);
@@ -254,13 +260,16 @@ test("parseRfc4180Csv, parseUploadedDocuments, formula-safe escapeCsvCell, expli
   assert.equal(escapeCsvCell("\t+1"), "'\t+1");
   assert.equal(escapeCsvCell(" -2"), "' -2");
   assert.equal(escapeCsvCell("@evil"), "'@evil");
-  assert.equal(escapeCsvCell("\nhello"), "\"\nhello\"");
-  assert.equal(escapeCsvCell("\rhello"), "\"'\rhello\"");
+  assert.equal(escapeCsvCell("\nhello"), '"\nhello"');
+  assert.equal(escapeCsvCell("\rhello"), '"\'\rhello"');
   assert.equal(escapeCsvCell('a, "b"'), '"a, ""b"""');
 
   // Explicit headers even on 0 rows
   assert.equal(formatExportCsv([], ["rank", "id", "cosine"]), "rank,id,cosine\r\n");
-  assert.match(formatExportCsv([{ a: " =1+2", b: "ok, fine" }], ["a", "b"]), /^a,b\r\n' =1\+2,"ok, fine"\r\n$/);
+  assert.match(
+    formatExportCsv([{ a: " =1+2", b: "ok, fine" }], ["a", "b"]),
+    /^a,b\r\n' =1\+2,"ok, fine"\r\n$/,
+  );
 
   // Export JSON uses upstreamModel (never unquoted/bare `model:` key)
   const jsonStr = formatExportJson({ count: 3 });
@@ -329,7 +338,8 @@ test("metadata constants, presets (~1,200-tok basics & ~1,000-tok wild), and 360
     assert.ok(a.y >= 8 && a.y + a.h <= 247);
     for (let j = i + 1; j < boxes.length; j++) {
       const b = boxes[j];
-      const overlaps = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      const overlaps =
+        !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
       assert.equal(overlaps, false, `Boxes ${i} and ${j} overlap on 360px canvas`);
     }
   }
@@ -341,13 +351,19 @@ function createFakeWorker() {
   let terminated = false;
   return {
     posted,
-    get terminated() { return terminated; },
+    get terminated() {
+      return terminated;
+    },
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
-    postMessage(msg) { posted.push(msg); },
-    terminate() { terminated = true; },
+    postMessage(msg) {
+      posted.push(msg);
+    },
+    terminate() {
+      terminated = true;
+    },
     emit(type, payload) {
       for (const fn of listeners.get(type) || []) fn(payload);
     },
@@ -377,7 +393,16 @@ test("JinaEngine and RerankerStageClient enforce FIFO, coalesced load(), identit
   const retry = jina.load();
   assert.equal(jSpawned.length, 2);
   jSpawned[1].emit("message", {
-    data: { type: "ready", device: "wasm", dtype: "q8", sizeMB: 32.77, pooling: "mean", dim: 512, maxContextTokens: 8192, wasmCeiling: 4096 },
+    data: {
+      type: "ready",
+      device: "wasm",
+      dtype: "q8",
+      sizeMB: 32.77,
+      pooling: "mean",
+      dim: 512,
+      maxContextTokens: 8192,
+      wasmCeiling: 4096,
+    },
   });
   const info = await retry;
   assert.equal(info.dim, 512);
@@ -394,7 +419,15 @@ test("JinaEngine and RerankerStageClient enforce FIFO, coalesced load(), identit
   assert.equal(sent1.length, 1);
 
   jSpawned[1].emit("message", {
-    data: { type: "result", id: sent1[0].id, texts: ["one"], embeddings: [[1, 0]], postNorms: [1], nanCount: 0, ms: 12 },
+    data: {
+      type: "result",
+      id: sent1[0].id,
+      texts: ["one"],
+      embeddings: [[1, 0]],
+      postNorms: [1],
+      nanCount: 0,
+      ms: 12,
+    },
   });
   const r1 = await e1;
   assert.equal(r1.ms, 12);
@@ -425,7 +458,9 @@ test("JinaEngine and RerankerStageClient enforce FIFO, coalesced load(), identit
     },
   });
   const rl = reranker.load();
-  rSpawned[0].emit("message", { data: { type: "ready", device: "wasm", dtype: "q8", sizeMB: 22.7 } });
+  rSpawned[0].emit("message", {
+    data: { type: "ready", device: "wasm", dtype: "q8", sizeMB: 22.7 },
+  });
   await rl;
   const rk1 = reranker.rerank("query", ["p1", "p2"]);
   const rk2 = reranker.rerank("query", ["p3"]);
@@ -464,14 +499,19 @@ test("all 5 routes, workers, client, design tokens, Show-the-code, NON_LITERAL_S
 
   // Zero .innerHTML, zero --ok/--err tokens, zero punctuation right after @huggingface/transformers@3.7.5,
   // and exact NON_LITERAL_STAGE_PATTERNS compliance
-  const pinRe = /(?:@huggingface\/transformers|onnxruntime-web)@([0-9]+\.[0-9]+\.[0-9]+[^\s"'<>`]*)/g;
+  const pinRe =
+    /(?:@huggingface\/transformers|onnxruntime-web)@([0-9]+\.[0-9]+\.[0-9]+[^\s"'<>`]*)/g;
   const extractedStages = new Set();
 
   for (const f of allFiles) {
     const rel = path.relative(ROOT, f);
     const src = fs.readFileSync(f, "utf8");
     assert.doesNotMatch(src, /\.innerHTML\b/, `${rel} must not use .innerHTML`);
-    assert.doesNotMatch(src, /var\(--(?:ok|err)\b/, `${rel} must use --good/--bad, never --ok/--err`);
+    assert.doesNotMatch(
+      src,
+      /var\(--(?:ok|err)\b/,
+      `${rel} must use --good/--bad, never --ok/--err`,
+    );
     for (const m of src.matchAll(pinRe)) {
       assert.match(m[1], /^[0-9]+\.[0-9]+\.[0-9]+$/, `Invalid runtime pin "${m[0]}" in ${rel}`);
     }
@@ -496,16 +536,28 @@ test("all 5 routes, workers, client, design tokens, Show-the-code, NON_LITERAL_S
   );
 
   // Zero raw hex in jina.js and jina-core.mjs
-  assert.doesNotMatch(fs.readFileSync(path.join(MODEL_DIR, "jina.js"), "utf8"), /#[0-9a-fA-F]{3,8}\b/);
-  assert.doesNotMatch(fs.readFileSync(path.join(MODEL_DIR, "jina-core.mjs"), "utf8"), /#[0-9a-fA-F]{3,8}\b/);
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(MODEL_DIR, "jina.js"), "utf8"),
+    /#[0-9a-fA-F]{3,8}\b/,
+  );
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(MODEL_DIR, "jina-core.mjs"), "utf8"),
+    /#[0-9a-fA-F]{3,8}\b/,
+  );
 
   // Worker invariants
-  for (const [wName, literalModel] of [
-    ["worker.js", "Xenova/jina-embeddings-v2-small-en"],
-    ["reranker-worker.js", "Xenova/ms-marco-MiniLM-L-6-v2"],
-  ]) {
+  for (
+    const [wName, literalModel] of [
+      ["worker.js", "Xenova/jina-embeddings-v2-small-en"],
+      ["reranker-worker.js", "Xenova/ms-marco-MiniLM-L-6-v2"],
+    ]
+  ) {
     const wSrc = fs.readFileSync(path.join(MODEL_DIR, wName), "utf8");
-    assert.match(wSrc, /from\s+"\.\.\/\.\.\/lib\/webai\.js"/, `${wName} must import shared ../../lib/webai.js`);
+    assert.match(
+      wSrc,
+      /from\s+"\.\.\/\.\.\/lib\/webai\.js"/,
+      `${wName} must import shared ../../lib/webai.js`,
+    );
     assert.ok(wSrc.includes(`"${literalModel}"`), `${wName} must quote literal ${literalModel}`);
     assert.match(wSrc, /let opQueue = Promise\.resolve\(\)/);
     assert.match(wSrc, /const reqDispose = disposeEpoch/);
@@ -513,7 +565,11 @@ test("all 5 routes, workers, client, design tokens, Show-the-code, NON_LITERAL_S
     assert.match(wSrc, /dispose\?\.\(\)/);
     // Ensure disposeLoaded() does not double-bump disposeEpoch
     const disposeBody = wSrc.match(/async function disposeLoaded\(\)\s*\{[\s\S]*?\n\}/)?.[0] || "";
-    assert.doesNotMatch(disposeBody, /disposeEpoch\s*\+=/, `${wName} disposeLoaded must not double-bump disposeEpoch`);
+    assert.doesNotMatch(
+      disposeBody,
+      /disposeEpoch\s*\+=/,
+      `${wName} disposeLoaded must not double-bump disposeEpoch`,
+    );
   }
 
   const jinaWorkerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
@@ -523,15 +579,32 @@ test("all 5 routes, workers, client, design tokens, Show-the-code, NON_LITERAL_S
 
   // All 5 HTML routes checks + Show the code exact line boundary checks
   const workerLines = jinaWorkerSrc.split("\n");
-  const rerankerLines = fs.readFileSync(path.join(MODEL_DIR, "reranker-worker.js"), "utf8").split("\n");
+  const rerankerLines = fs.readFileSync(path.join(MODEL_DIR, "reranker-worker.js"), "utf8").split(
+    "\n",
+  );
   const coreLines = fs.readFileSync(path.join(MODEL_DIR, "jina-core.mjs"), "utf8").split("\n");
 
   const routes = [
-    { rel: "models/jina-embeddings-v2-small-en/index.html", canonical: "https://webai.show/models/jina-embeddings-v2-small-en/" },
-    { rel: "models/jina-embeddings-v2-small-en/basics/index.html", canonical: "https://webai.show/models/jina-embeddings-v2-small-en/basics/" },
-    { rel: "models/jina-embeddings-v2-small-en/practical/index.html", canonical: "https://webai.show/models/jina-embeddings-v2-small-en/practical/" },
-    { rel: "models/jina-embeddings-v2-small-en/wild/index.html", canonical: "https://webai.show/models/jina-embeddings-v2-small-en/wild/" },
-    { rel: "models/jina-embeddings-v2-small-en/multi-model/index.html", canonical: "https://webai.show/models/jina-embeddings-v2-small-en/multi-model/" },
+    {
+      rel: "models/jina-embeddings-v2-small-en/index.html",
+      canonical: "https://webai.show/models/jina-embeddings-v2-small-en/",
+    },
+    {
+      rel: "models/jina-embeddings-v2-small-en/basics/index.html",
+      canonical: "https://webai.show/models/jina-embeddings-v2-small-en/basics/",
+    },
+    {
+      rel: "models/jina-embeddings-v2-small-en/practical/index.html",
+      canonical: "https://webai.show/models/jina-embeddings-v2-small-en/practical/",
+    },
+    {
+      rel: "models/jina-embeddings-v2-small-en/wild/index.html",
+      canonical: "https://webai.show/models/jina-embeddings-v2-small-en/wild/",
+    },
+    {
+      rel: "models/jina-embeddings-v2-small-en/multi-model/index.html",
+      canonical: "https://webai.show/models/jina-embeddings-v2-small-en/multi-model/",
+    },
   ];
 
   for (const { rel, canonical } of routes) {
@@ -553,18 +626,29 @@ test("all 5 routes, workers, client, design tokens, Show-the-code, NON_LITERAL_S
       assert.doesNotMatch(m[1], /#[0-9a-fA-F]{3,8}\b/, `${rel} <style> has raw hex`);
     }
 
-    const panels = [...html.matchAll(/<details[\s\S]*?class="show-code"[\s\S]*?data-src="([^"]+)"[\s\S]*?data-lines="(\d+)-(\d+)"[\s\S]*?>\s*<summary>/g)];
-    assert.ok(panels.length >= 2, `${rel} must expose >=2 Show-the-code panels with explicit <summary>`);
+    const panels = [
+      ...html.matchAll(
+        /<details[\s\S]*?class="show-code"[\s\S]*?data-src="([^"]+)"[\s\S]*?data-lines="(\d+)-(\d+)"[\s\S]*?>\s*<summary>/g,
+      ),
+    ];
+    assert.ok(
+      panels.length >= 2,
+      `${rel} must expose >=2 Show-the-code panels with explicit <summary>`,
+    );
     for (const m of panels) {
       const target = path.resolve(dir, m[1]);
       const lines = target.endsWith("reranker-worker.js")
         ? rerankerLines
         : target.endsWith("worker.js")
-          ? workerLines
-          : coreLines;
+        ? workerLines
+        : coreLines;
       const start = Number(m[2]);
       const end = Number(m[3]);
-      assert.match(lines[start - 1], /^(?:export\s+)?(?:async\s+)?function\s+\w+\(/, `${rel} ${m[1]}:${start} must open a function`);
+      assert.match(
+        lines[start - 1],
+        /^(?:export\s+)?(?:async\s+)?function\s+\w+\(/,
+        `${rel} ${m[1]}:${start} must open a function`,
+      );
       assert.equal(lines[end - 1].trim(), "}", `${rel} ${m[1]}:${end} must close with '}'`);
     }
   }
@@ -581,7 +665,10 @@ test("all 5 routes, workers, client, design tokens, Show-the-code, NON_LITERAL_S
   const multiHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   const packPos = multiHtml.indexOf("<div data-model-pack></div>");
   const loadersPos = multiHtml.indexOf('class="mm-loaders"');
-  assert.ok(packPos > 0 && loadersPos > packPos, "<div data-model-pack></div> must mount above stage cards");
+  assert.ok(
+    packPos > 0 && loadersPos > packPos,
+    "<div data-model-pack></div> must mount above stage cards",
+  );
   assert.equal([...multiHtml.matchAll(/createModelLoader\(/g)].length, 2);
   assert.equal([...multiHtml.matchAll(/group:\s*false/g)].length, 2);
   assert.match(multiHtml, /label:\s*"Jina v2 Small EN"/);

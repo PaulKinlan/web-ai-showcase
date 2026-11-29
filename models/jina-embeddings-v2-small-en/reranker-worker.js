@@ -6,11 +6,7 @@
 // and epoch-safe disposal so Release never flashes stale errors.
 
 import { TRANSFORMERS_URL } from "../../lib/webai.js";
-import {
-  countNonFinite,
-  RERANKER_DTYPE,
-  RERANKER_SIZE_MB,
-} from "./jina-core.mjs";
+import { countNonFinite, RERANKER_DTYPE, RERANKER_SIZE_MB } from "./jina-core.mjs";
 
 let pipe = null;
 let device = "wasm";
@@ -176,7 +172,15 @@ async function rerank({ id, query = "", passages = [], reqDispose = disposeEpoch
 
   const list = Array.isArray(passages) ? passages.map((p) => String(p ?? "")) : [];
   if (list.length === 0) {
-    post({ type: "result", id, query: String(query ?? ""), results: [], nanCount: 0, ms: 0, device });
+    post({
+      type: "result",
+      id,
+      query: String(query ?? ""),
+      results: [],
+      nanCount: 0,
+      ms: 0,
+      device,
+    });
     return;
   }
 

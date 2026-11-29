@@ -484,7 +484,13 @@ export function computeRankShifts(stage1Shortlist, stage2Results) {
   }
   const spearman = n > 1 ? 1 - (6 * sumSq) / (n * (n * n - 1)) : 1;
   const top1Changed = rows.length > 0 && rows[0].stage1Rank !== 1;
-  return { rows, spearman: Math.max(-1, Math.min(1, spearman)), top1Changed, maxPromotion, maxDemotion };
+  return {
+    rows,
+    spearman: Math.max(-1, Math.min(1, spearman)),
+    top1Changed,
+    maxPromotion,
+    maxDemotion,
+  };
 }
 
 /** Quick heuristic token estimate (~1.33x word count) when tokenizer is not yet loaded. */
@@ -499,7 +505,9 @@ export function buildNeedleDocument(fillerSentences, needle, positionFrac = 0.65
   const cleanNeedle = String(needle ?? "").trim();
   const frac = Math.max(0, Math.min(1, Number(positionFrac)));
   const insertAt = Math.max(0, Math.min(filler.length, Math.round(frac * filler.length)));
-  const sentences = [...filler.slice(0, insertAt), cleanNeedle, ...filler.slice(insertAt)].filter(Boolean);
+  const sentences = [...filler.slice(0, insertAt), cleanNeedle, ...filler.slice(insertAt)].filter(
+    Boolean,
+  );
   const before = filler.slice(0, insertAt).join(" ");
   const charOffset = before ? before.length + 1 : 0;
   return {
@@ -569,7 +577,11 @@ export function parseRfc4180Csv(rawText) {
  * Parse uploaded .csv (RFC 4180 ragged-safe), .json, .md, or .txt text into normalized
  * `{ id, title, text }` records. Throws an explicit error on empty or invalid structured uploads.
  */
-export function parseUploadedDocuments(rawText, filename = "upload.txt", { splitBlocks = true } = {}) {
+export function parseUploadedDocuments(
+  rawText,
+  filename = "upload.txt",
+  { splitBlocks = true } = {},
+) {
   const name = String(filename || "upload.txt");
   const lower = name.toLowerCase();
   const baseName = name.replace(/\.[^.]+$/, "") || "upload";
@@ -579,22 +591,28 @@ export function parseUploadedDocuments(rawText, filename = "upload.txt", { split
     const arr = Array.isArray(parsed)
       ? parsed
       : Array.isArray(parsed?.documents)
-        ? parsed.documents
-        : Array.isArray(parsed?.passages)
-          ? parsed.passages
-          : Array.isArray(parsed?.items)
-            ? parsed.items
-            : null;
+      ? parsed.documents
+      : Array.isArray(parsed?.passages)
+      ? parsed.passages
+      : Array.isArray(parsed?.items)
+      ? parsed.items
+      : null;
     if (!arr) {
-      throw new Error("JSON must be an array of strings/objects or contain a documents/passages/items array.");
+      throw new Error(
+        "JSON must be an array of strings/objects or contain a documents/passages/items array.",
+      );
     }
     const items = [];
     arr.forEach((entry, idx) => {
       if (typeof entry === "string") {
         const clean = entry.trim();
-        if (clean) items.push({ id: `JSON-${idx + 1}`, title: `${baseName} #${idx + 1}`, text: clean });
+        if (clean) {
+          items.push({ id: `JSON-${idx + 1}`, title: `${baseName} #${idx + 1}`, text: clean });
+        }
       } else if (entry && typeof entry === "object") {
-        const body = String(entry.text ?? entry.body ?? entry.content ?? entry.passage ?? entry.document ?? "").trim();
+        const body = String(
+          entry.text ?? entry.body ?? entry.content ?? entry.passage ?? entry.document ?? "",
+        ).trim();
         if (body) {
           items.push({
             id: String(entry.id || `JSON-${idx + 1}`),
@@ -612,13 +630,25 @@ export function parseUploadedDocuments(rawText, filename = "upload.txt", { split
     const rows = parseRfc4180Csv(rawText);
     if (rows.length === 0) throw new Error(`CSV file ${name} has no rows.`);
     const first = rows[0].map((c) => c.trim().toLowerCase());
-    const textColNames = new Set(["text", "body", "content", "passage", "document", "clause", "description"]);
+    const textColNames = new Set([
+      "text",
+      "body",
+      "content",
+      "passage",
+      "document",
+      "clause",
+      "description",
+    ]);
     const titleColNames = new Set(["title", "name", "heading", "subject", "label"]);
     const idColNames = new Set(["id", "key", "doc_id"]);
 
-    const hasHeader = first.some((h) => textColNames.has(h) || titleColNames.has(h) || idColNames.has(h));
+    const hasHeader = first.some((h) =>
+      textColNames.has(h) || titleColNames.has(h) || idColNames.has(h)
+    );
     const dataRows = hasHeader ? rows.slice(1) : rows;
-    if (dataRows.length === 0) throw new Error(`CSV file ${name} has a header row but zero data rows.`);
+    if (dataRows.length === 0) {
+      throw new Error(`CSV file ${name} has a header row but zero data rows.`);
+    }
 
     const textIdx = hasHeader ? first.findIndex((h) => textColNames.has(h)) : -1;
     const titleIdx = hasHeader ? first.findIndex((h) => titleColNames.has(h)) : -1;
@@ -666,7 +696,11 @@ export function parseUploadedDocuments(rawText, filename = "upload.txt", { split
   if (!splitBlocks) return [{ id: "TXT-1", title: baseName, text }];
   const blocks = text.split(/\n{2,}(?=\S)/).map((b) => b.trim()).filter(Boolean);
   if (blocks.length <= 1) return [{ id: "TXT-1", title: baseName, text }];
-  return blocks.map((block, idx) => ({ id: `TXT-${idx + 1}`, title: `${baseName} §${idx + 1}`, text: block }));
+  return blocks.map((block, idx) => ({
+    id: `TXT-${idx + 1}`,
+    title: `${baseName} §${idx + 1}`,
+    text: block,
+  }));
 }
 
 /**
@@ -724,31 +758,36 @@ export const OVERVIEW_PRESETS = [
   {
     id: "rfc-alibi",
     label: "Long technical RFC",
-    query: "How does ALiBi let a 33M-parameter encoder score long RFCs without positional embeddings?",
+    query:
+      "How does ALiBi let a 33M-parameter encoder score long RFCs without positional embeddings?",
     documents: [
       {
         id: "RFC-1",
         title: "RFC-9481 · ALiBi attention slopes",
         relevant: true,
-        text: "Section 4.2 — Position Extrapolation via Linear Attention Biases (ALiBi). Standard BERT models allocate a fixed lookup table of 512 learned absolute position vectors, which fails past token 512. Jina Embeddings v2 Small EN drops positional embeddings altogether and adds a static, head-specific negative linear bias (-m * |i - j|) directly to query-key attention logits before softmax. Because each attention head receives a geometric slope m, short-range heads focus on adjacent tokens while long-range heads aggregate clauses thousands of tokens apart with zero new position parameters.",
+        text:
+          "Section 4.2 — Position Extrapolation via Linear Attention Biases (ALiBi). Standard BERT models allocate a fixed lookup table of 512 learned absolute position vectors, which fails past token 512. Jina Embeddings v2 Small EN drops positional embeddings altogether and adds a static, head-specific negative linear bias (-m * |i - j|) directly to query-key attention logits before softmax. Because each attention head receives a geometric slope m, short-range heads focus on adjacent tokens while long-range heads aggregate clauses thousands of tokens apart with zero new position parameters.",
       },
       {
         id: "RFC-2",
         title: "RFC-9481 · Symmetric GEGLU blocks",
         relevant: true,
-        text: "Section 5.1 — Bidirectional Gated Linear Units (GEGLU). Across its 4 transformer layers (8 heads, 512 hidden dim), JinaBERT replaces the two-layer GELU MLP with a 2,048-wide gated linear projection split into value and GELU-activated gate branches. Mean pooling over non-padding token activations followed by L2 normalization yields a 512-dimensional unit vector in ~10–35 ms in WebAssembly without requiring task prefixes.",
+        text:
+          "Section 5.1 — Bidirectional Gated Linear Units (GEGLU). Across its 4 transformer layers (8 heads, 512 hidden dim), JinaBERT replaces the two-layer GELU MLP with a 2,048-wide gated linear projection split into value and GELU-activated gate branches. Mean pooling over non-padding token activations followed by L2 normalization yields a 512-dimensional unit vector in ~10–35 ms in WebAssembly without requiring task prefixes.",
       },
       {
         id: "RFC-3",
         title: "QUIC 0-RTT handshake replay",
         relevant: false,
-        text: "QUIC allows clients with a cached session ticket to transmit 0-RTT application data in the first flight, though servers must reject non-idempotent requests unless replay protection tokens are verified.",
+        text:
+          "QUIC allows clients with a cached session ticket to transmit 0-RTT application data in the first flight, though servers must reject non-idempotent requests unless replay protection tokens are verified.",
       },
       {
         id: "RFC-4",
         title: "BGP route flap dampening",
         relevant: false,
-        text: "Border Gateway Protocol speakers suppress unstable prefixes when withdrawal and re-announcement penalties cross a suppress-limit threshold.",
+        text:
+          "Border Gateway Protocol speakers suppress unstable prefixes when withdrawal and re-announcement penalties cross a suppress-limit threshold.",
       },
     ],
   },
@@ -761,25 +800,29 @@ export const OVERVIEW_PRESETS = [
         id: "LEG-1",
         title: "MSA §11.2 · Super-cap for security breach",
         relevant: true,
-        text: "Section 11.2 (Limitation of Liability & Enhanced Security Cap). Except for breaches of Section 8 (Confidentiality) or Section 14 (Data Protection Addendum), either party's aggregate liability under this Master Services Agreement shall not exceed the total subscription fees paid by Customer in the twelve (12) months immediately preceding the event giving rise to the claim. For unauthorized disclosure of Customer Personal Data caused by Vendor's failure to maintain SOC 2 Type II encryption controls, Vendor's enhanced liability cap shall equal three times (3x) the annual fees paid or $1,500,000, whichever is greater.",
+        text:
+          "Section 11.2 (Limitation of Liability & Enhanced Security Cap). Except for breaches of Section 8 (Confidentiality) or Section 14 (Data Protection Addendum), either party's aggregate liability under this Master Services Agreement shall not exceed the total subscription fees paid by Customer in the twelve (12) months immediately preceding the event giving rise to the claim. For unauthorized disclosure of Customer Personal Data caused by Vendor's failure to maintain SOC 2 Type II encryption controls, Vendor's enhanced liability cap shall equal three times (3x) the annual fees paid or $1,500,000, whichever is greater.",
       },
       {
         id: "LEG-2",
         title: "MSA §9.4 · Auto-renewal notice",
         relevant: false,
-        text: "Unless either party delivers written notice of non-renewal at least sixty (60) days before the end of the then-current subscription term, this Agreement automatically renews for successive twelve-month periods.",
+        text:
+          "Unless either party delivers written notice of non-renewal at least sixty (60) days before the end of the then-current subscription term, this Agreement automatically renews for successive twelve-month periods.",
       },
       {
         id: "LEG-3",
         title: "MSA §6.1 · Escrow source release",
         relevant: false,
-        text: "Upon Provider's filing for bankruptcy or cessation of maintenance for more than thirty consecutive business days, the escrow agent shall release the deposited build scripts and source archives to Licensee.",
+        text:
+          "Upon Provider's filing for bankruptcy or cessation of maintenance for more than thirty consecutive business days, the escrow agent shall release the deposited build scripts and source archives to Licensee.",
       },
       {
         id: "LEG-4",
         title: "Commercial lease force majeure",
         relevant: false,
-        text: "Neither landlord nor tenant shall be liable for delays caused by flood, earthquake, or utility grid interruption, provided rent obligations continue unabated unless the premises are untenantable.",
+        text:
+          "Neither landlord nor tenant shall be liable for delays caused by flood, earthquake, or utility grid interruption, provided rent obligations continue unabated unless the premises are untenantable.",
       },
     ],
   },
@@ -792,25 +835,29 @@ export const OVERVIEW_PRESETS = [
         id: "API-1",
         title: "Webhooks v3 · Signature & idempotency",
         relevant: true,
-        text: "POST /v3/webhooks delivery contract. Every outbound webhook includes `X-Webhook-Signature: t=<unix_sec>,v1=<hex_hmac_sha256>` computed over `${t}.${rawBody}` using your endpoint signing secret, plus a stable `X-Idempotency-Key` UUID. Reject timestamps older than 300 seconds using constant-time digest comparison, return HTTP 200 within 5 seconds before running background work, and deduplicate retried deliveries by storing `X-Idempotency-Key` for 24 hours.",
+        text:
+          "POST /v3/webhooks delivery contract. Every outbound webhook includes `X-Webhook-Signature: t=<unix_sec>,v1=<hex_hmac_sha256>` computed over `${t}.${rawBody}` using your endpoint signing secret, plus a stable `X-Idempotency-Key` UUID. Reject timestamps older than 300 seconds using constant-time digest comparison, return HTTP 200 within 5 seconds before running background work, and deduplicate retried deliveries by storing `X-Idempotency-Key` for 24 hours.",
       },
       {
         id: "API-2",
         title: "GraphQL cursor pagination",
         relevant: false,
-        text: "Relay-style connections accept `first` and `after` opaque base64 cursors, returning `edges` and `pageInfo { hasNextPage, endCursor }` sorted deterministically by `(created_at, id)`.",
+        text:
+          "Relay-style connections accept `first` and `after` opaque base64 cursors, returning `edges` and `pageInfo { hasNextPage, endCursor }` sorted deterministically by `(created_at, id)`.",
       },
       {
         id: "API-3",
         title: "OAuth 2.1 PKCE token exchange",
         relevant: false,
-        text: "Public browser clients must generate a high-entropy `code_verifier` and transmit its SHA-256 `code_challenge` (`S256`) during the authorization request before exchanging the authorization code.",
+        text:
+          "Public browser clients must generate a high-entropy `code_verifier` and transmit its SHA-256 `code_challenge` (`S256`) during the authorization request before exchanging the authorization code.",
       },
       {
         id: "API-4",
         title: "gRPC deadline propagation",
         relevant: false,
-        text: "Clients set `grpc-timeout` metadata headers so downstream microservices abort orphaned RPCs once the caller's overall latency budget expires.",
+        text:
+          "Clients set `grpc-timeout` metadata headers so downstream microservices abort orphaned RPCs once the caller's overall latency budget expires.",
       },
     ],
   },
@@ -823,25 +870,29 @@ export const OVERVIEW_PRESETS = [
         id: "PAR-A",
         title: "Return policy (formal)",
         relevant: true,
-        text: "Customers may return any undamaged household appliance within thirty calendar days of delivery for a 100% reimbursement to the original payment method, provided all factory seals and accessories are intact.",
+        text:
+          "Customers may return any undamaged household appliance within thirty calendar days of delivery for a 100% reimbursement to the original payment method, provided all factory seals and accessories are intact.",
       },
       {
         id: "PAR-B",
         title: "Return policy (paraphrase)",
         relevant: true,
-        text: "If you send back an unopened kitchen or home device inside a one-month window after arrival with its box and parts complete, we will refund the full purchase price back to your card.",
+        text:
+          "If you send back an unopened kitchen or home device inside a one-month window after arrival with its box and parts complete, we will refund the full purchase price back to your card.",
       },
       {
         id: "PAR-C",
         title: "Extended warranty exclusion",
         relevant: false,
-        text: "Manufacturer protection plans exclude cosmetic scratches, commercial restaurant usage, and power surges caused by ungrounded extension cords.",
+        text:
+          "Manufacturer protection plans exclude cosmetic scratches, commercial restaurant usage, and power surges caused by ungrounded extension cords.",
       },
       {
         id: "PAR-D",
         title: "Cold-chain freight manifest",
         relevant: false,
-        text: "Refrigerated pharmaceutical pallets must maintain telemetry logs between 2 °C and 8 °C across every customs handoff.",
+        text:
+          "Refrigerated pharmaceutical pallets must maintain telemetry logs between 2 °C and 8 °C across every customs handoff.",
       },
     ],
   },
@@ -874,22 +925,26 @@ export const BASICS_PRESETS = [
       {
         id: "DOC-A",
         shortLabel: "Cluster A · Standard Maintenance",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Routine Thermal Scheduling. Rack cooling fans in Zone A follow seasonal ambient curve adjustments. Preventive filter swaps occur on the first Tuesday of each month during low-traffic maintenance windows without interrupting compute workloads.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Routine Thermal Scheduling. Rack cooling fans in Zone A follow seasonal ambient curve adjustments. Preventive filter swaps occur on the first Tuesday of each month during low-traffic maintenance windows without interrupting compute workloads.`,
       },
       {
         id: "DOC-B",
         shortLabel: "Cluster B · Emergency Helium Purge (Needle)",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Emergency Helium Coolant Purge Protocol. If superconducting magnet pressure exceeds 18.4 bar, an emergency helium coolant purge requires simultaneous dual hardware-key authorization from the Cryogenics Duty Officer and Facility Safety Lead within 90 seconds before venting through stack valve V-14.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Emergency Helium Coolant Purge Protocol. If superconducting magnet pressure exceeds 18.4 bar, an emergency helium coolant purge requires simultaneous dual hardware-key authorization from the Cryogenics Duty Officer and Facility Safety Lead within 90 seconds before venting through stack valve V-14.`,
       },
       {
         id: "DOC-C",
         shortLabel: "Cluster C · Generator Fuel Reserve",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Diesel Backup Autonomy. On-site underground tanks store 72 hours of ultra-low-sulfur diesel for N+2 standby generators. Fuel polishing runs biweekly and automated load-bank tests verify transfer switches every quarter.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Diesel Backup Autonomy. On-site underground tanks store 72 hours of ultra-low-sulfur diesel for N+2 standby generators. Fuel polishing runs biweekly and automated load-bank tests verify transfer switches every quarter.`,
       },
       {
         id: "DOC-D",
         shortLabel: "Cluster D · Optical Fiber Diversity",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Metro Dark Fiber Paths. Dual 400G DWDM carrier circuits exit the building through physically separated north and south concrete conduits so a single street trench cut cannot isolate both WAN uplinks.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Metro Dark Fiber Paths. Dual 400G DWDM carrier circuits exit the building through physically separated north and south concrete conduits so a single street trench cut cannot isolate both WAN uplinks.`,
       },
     ],
     targetIndex: 1,
@@ -903,22 +958,26 @@ export const BASICS_PRESETS = [
       {
         id: "AUD-1",
         shortLabel: "Audit §A · Badge Access Audit",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Physical Badge Reconciliation. Quarterly badge audits confirmed 100% deactivation of departed contractor credentials within four hours of HR termination notice across all three regional offices.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Physical Badge Reconciliation. Quarterly badge audits confirmed 100% deactivation of departed contractor credentials within four hours of HR termination notice across all three regional offices.`,
       },
       {
         id: "AUD-2",
         shortLabel: "Audit §B · Payroll KMS Restore Failure (Needle)",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Restore Drill Exception Finding. During Tuesday's disaster recovery exercise, the payroll database backup failed to restore because the envelope KMS encryption key had been rotated without updating the offline recovery runbook manifest.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Restore Drill Exception Finding. During Tuesday's disaster recovery exercise, the payroll database backup failed to restore because the envelope KMS encryption key had been rotated without updating the offline recovery runbook manifest.`,
       },
       {
         id: "AUD-3",
         shortLabel: "Audit §C · Laptop Disk Encryption",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Endpoint MDM Posture. Device management telemetry verified FileVault and BitLocker full-disk encryption across 100% of corporate laptops with escrow recovery keys stored in the security vault.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Endpoint MDM Posture. Device management telemetry verified FileVault and BitLocker full-disk encryption across 100% of corporate laptops with escrow recovery keys stored in the security vault.`,
       },
       {
         id: "AUD-4",
         shortLabel: "Audit §D · Billing Webhook Latency",
-        text: `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Payment Webhook SLA. Invoice settlement callbacks achieved 99.98% delivery within 1.2 seconds p95 across the fiscal quarter with zero unacknowledged dead-letter messages.`,
+        text:
+          `${SHARED_HANDBOOK_PREAMBLE}\n\nSection 10 — Payment Webhook SLA. Invoice settlement callbacks achieved 99.98% delivery within 1.2 seconds p95 across the fiscal quarter with zero unacknowledged dead-letter messages.`,
       },
     ],
     targetIndex: 1,
@@ -935,42 +994,52 @@ export const CORPUS_PRESETS = [
       {
         id: "HB-01",
         title: "Database Backup & KMS Key Recovery Runbook",
-        text: `${SHARED_HANDBOOK_PREAMBLE.slice(0, 950)}\n\nRunbook DB-402: When a PostgreSQL snapshot fails decryption after KMS key rotation, fetch the historical key ARN from the immutable recovery ledger, bind the read-only restore role, and replay WAL segments up to the target timestamp.`,
+        text: `${
+          SHARED_HANDBOOK_PREAMBLE.slice(0, 950)
+        }\n\nRunbook DB-402: When a PostgreSQL snapshot fails decryption after KMS key rotation, fetch the historical key ARN from the immutable recovery ledger, bind the read-only restore role, and replay WAL segments up to the target timestamp.`,
       },
       {
         id: "HB-02",
         title: "Database Backup & KMS Recovery (Legacy Wiki Copy)",
-        text: `${SHARED_HANDBOOK_PREAMBLE.slice(0, 950)}\n\nLegacy Mirror DB-402: If a PostgreSQL snapshot fails decryption following KMS rotation, retrieve the prior key ARN from the recovery ledger, attach the restore IAM role, and replay WAL logs to the target point in time.`,
+        text: `${
+          SHARED_HANDBOOK_PREAMBLE.slice(0, 950)
+        }\n\nLegacy Mirror DB-402: If a PostgreSQL snapshot fails decryption following KMS rotation, retrieve the prior key ARN from the recovery ledger, attach the restore IAM role, and replay WAL logs to the target point in time.`,
       },
       {
         id: "HB-03",
         title: "Zero-Downtime TLS Certificate Rotation",
-        text: "Edge ingress proxies reload X.509 leaf certificates atomically via SDS gRPC streams every 12 hours without dropping active HTTP/2 or QUIC connections. OCSP stapling responses are refreshed 4 hours prior to expiry.",
+        text:
+          "Edge ingress proxies reload X.509 leaf certificates atomically via SDS gRPC streams every 12 hours without dropping active HTTP/2 or QUIC connections. OCSP stapling responses are refreshed 4 hours prior to expiry.",
       },
       {
         id: "HB-04",
         title: "TLS Rotation Procedure (Ops Mirror)",
-        text: "Edge load balancers hot-swap X.509 certificates over SDS streams twice daily with zero connection resets on active HTTP/2 or QUIC clients, refreshing stapled OCSP proofs four hours ahead of expiration.",
+        text:
+          "Edge load balancers hot-swap X.509 certificates over SDS streams twice daily with zero connection resets on active HTTP/2 or QUIC clients, refreshing stapled OCSP proofs four hours ahead of expiration.",
       },
       {
         id: "HB-05",
         title: "Kubernetes Pod Disruption Budgets",
-        text: "Stateless API deployments declare minAvailable: 80% PodDisruptionBudgets and topologySpreadConstraints across three availability zones so voluntary node drains never drop regional capacity below SLA.",
+        text:
+          "Stateless API deployments declare minAvailable: 80% PodDisruptionBudgets and topologySpreadConstraints across three availability zones so voluntary node drains never drop regional capacity below SLA.",
       },
       {
         id: "HB-06",
         title: "Browser ONNX Cache Storage Hygiene",
-        text: "Transformers.js caches downloaded ONNX weights in the transformers-cache Cache Storage bucket. Service workers should match existing cache entries directly rather than duplicating multi-megabyte blobs into a second cache.",
+        text:
+          "Transformers.js caches downloaded ONNX weights in the transformers-cache Cache Storage bucket. Service workers should match existing cache entries directly rather than duplicating multi-megabyte blobs into a second cache.",
       },
       {
         id: "HB-07",
         title: "Webhook HMAC Replay Protection",
-        text: "Consumers validate X-Webhook-Signature using constant-time SHA-256 HMAC verification and reject requests whose Unix timestamp skews by more than 300 seconds, persisting idempotency keys for 24 hours.",
+        text:
+          "Consumers validate X-Webhook-Signature using constant-time SHA-256 HMAC verification and reject requests whose Unix timestamp skews by more than 300 seconds, persisting idempotency keys for 24 hours.",
       },
       {
         id: "HB-08",
         title: "Incident Commander Escalation Checklist",
-        text: "Within 10 minutes of a Sev-1 page, declare an incident channel, assign communications and engineering leads, freeze non-essential deploys, and publish customer status updates every 30 minutes.",
+        text:
+          "Within 10 minutes of a Sev-1 page, declare an incident channel, assign communications and engineering leads, freeze non-essential deploys, and publish customer status updates every 30 minutes.",
       },
     ],
   },
@@ -983,32 +1052,38 @@ export const CORPUS_PRESETS = [
       {
         id: "FAQ-1",
         title: "Off-main-thread Web Worker embeddings",
-        text: "Instantiate a module Web Worker that imports Transformers.js and queues embed calls in strict FIFO order. The UI stays responsive under 50 ms INP while WASM executes forward passes in the background.",
+        text:
+          "Instantiate a module Web Worker that imports Transformers.js and queues embed calls in strict FIFO order. The UI stays responsive under 50 ms INP while WASM executes forward passes in the background.",
       },
       {
         id: "FAQ-2",
         title: "Keeping UI responsive during local WASM inference",
-        text: "Move ONNX Runtime Web sessions into a dedicated module Web Worker with sequential request queuing so user typing, scrolling, and button clicks never block on synchronous WASM tensor compute.",
+        text:
+          "Move ONNX Runtime Web sessions into a dedicated module Web Worker with sequential request queuing so user typing, scrolling, and button clicks never block on synchronous WASM tensor compute.",
       },
       {
         id: "FAQ-3",
         title: "ALiBi 8,192-token context vs 512-token BERT",
-        text: "Unlike BERT's fixed 512 learned position vectors, ALiBi applies linear attention distance penalties so Jina Embeddings v2 Small EN handles long documents up to 8,192 trained tokens (4,096 safe in browser WASM).",
+        text:
+          "Unlike BERT's fixed 512 learned position vectors, ALiBi applies linear attention distance penalties so Jina Embeddings v2 Small EN handles long documents up to 8,192 trained tokens (4,096 safe in browser WASM).",
       },
       {
         id: "FAQ-4",
         title: "Formula-safe CSV exports",
-        text: "Prefix cells matching leading spreadsheet formula triggers (=, +, -, @, tab, CR) with an apostrophe before RFC 4180 quoting so Excel and Google Sheets never evaluate untrusted formulas.",
+        text:
+          "Prefix cells matching leading spreadsheet formula triggers (=, +, -, @, tab, CR) with an apostrophe before RFC 4180 quoting so Excel and Google Sheets never evaluate untrusted formulas.",
       },
       {
         id: "FAQ-5",
         title: "Cross-encoder reranking stage",
-        text: "Retrieve top-K candidate documents quickly with 512-d bi-encoder vectors, then pass (query, passage) pairs through MS MARCO MiniLM Cross-Encoder to refine ranking via full cross-attention.",
+        text:
+          "Retrieve top-K candidate documents quickly with 512-d bi-encoder vectors, then pass (query, passage) pairs through MS MARCO MiniLM Cross-Encoder to refine ranking via full cross-attention.",
       },
       {
         id: "FAQ-6",
         title: "Postgres HOT update optimization",
-        text: "Avoid creating secondary B-tree indexes on frequently mutated status columns so PostgreSQL can perform Heap-Only Tuple updates within the same page without index write amplification.",
+        text:
+          "Avoid creating secondary B-tree indexes on frequently mutated status columns so PostgreSQL can perform Heap-Only Tuple updates within the same page without index write amplification.",
       },
     ],
   },
@@ -1019,7 +1094,8 @@ export const WILD_NEEDLE_PRESETS = [
     id: "substation-trip",
     label: "Substation Telemetry Report (~1,050 tok)",
     query: "What caused transformer T-4B to trip offline during the storm?",
-    needle: "ROOT CAUSE EVENT: Differential relay tripped transformer T-4B offline at 02:14 UTC after moisture ingress corroded the nitrogen-blanket pressure transducer on bushing C.",
+    needle:
+      "ROOT CAUSE EVENT: Differential relay tripped transformer T-4B offline at 02:14 UTC after moisture ingress corroded the nitrogen-blanket pressure transducer on bushing C.",
     filler: [
       "Regional Grid Operations — Autumn Substation Inspection & Telemetry Summary.",
       "Line crews completed infrared thermography scans across all twelve 138 kV bays before sunset.",
@@ -1088,12 +1164,14 @@ export const WILD_NEEDLE_PRESETS = [
       {
         id: "DIST-SOLAR",
         title: "Utility Solar Inverter Firmware Notes",
-        text: "Grid-forming solar inverters update droop frequency parameters over Modbus TCP so microgrids stabilize voltage within 40 milliseconds of islanding events.",
+        text:
+          "Grid-forming solar inverters update droop frequency parameters over Modbus TCP so microgrids stabilize voltage within 40 milliseconds of islanding events.",
       },
       {
         id: "DIST-HYDRO",
         title: "Hydroelectric Spillway Gate Calibration",
-        text: "Spring snowmelt schedules adjust radial spillway gate openings in 5-centimeter increments to protect downstream salmon spawning beds.",
+        text:
+          "Spring snowmelt schedules adjust radial spillway gate openings in 5-centimeter increments to protect downstream salmon spawning beds.",
       },
     ],
   },
@@ -1101,7 +1179,8 @@ export const WILD_NEEDLE_PRESETS = [
     id: "maritime-log",
     label: "Cargo Vessel Engineering Log (~1,050 tok)",
     query: "Why did auxiliary starboard generator #2 shut down mid-voyage?",
-    needle: "MACHINERY INCIDENT: Auxiliary starboard generator #2 tripped on high jacket-water temperature after a cracked rubber impeller starved its seawater plate cooler.",
+    needle:
+      "MACHINERY INCIDENT: Auxiliary starboard generator #2 tripped on high jacket-water temperature after a cracked rubber impeller starved its seawater plate cooler.",
     filler: [
       "MV Pacific Horizon — Daily Engine Room & Deck Operations Logbook.",
       "Vessel departed berth 14 at 05:30 local time under calm harbor swell and light easterly wind.",
@@ -1170,12 +1249,14 @@ export const WILD_NEEDLE_PRESETS = [
       {
         id: "DIST-PORT",
         title: "Container Crane Optical Alignment",
-        text: "Ship-to-shore gantry cranes rely on laser anti-collision sensors and spreader twistlock interlocks when hoisting 40-foot containers in crosswinds.",
+        text:
+          "Ship-to-shore gantry cranes rely on laser anti-collision sensors and spreader twistlock interlocks when hoisting 40-foot containers in crosswinds.",
       },
       {
         id: "DIST-WEATHER",
         title: "North Atlantic Route Weather Brief",
-        text: "Barometric troughs deepening east of Newfoundland shift great-circle shipping lanes southward by 180 nautical miles to avoid 7-meter beam seas.",
+        text:
+          "Barometric troughs deepening east of Newfoundland shift great-circle shipping lanes southward by 180 nautical miles to avoid 7-meter beam seas.",
       },
     ],
   },
@@ -1194,49 +1275,57 @@ export const MULTIMODEL_PRESETS = [
         id: "ARC-1",
         title: "ADR-19 · Fencing Tokens & Epoch Leases",
         relevant: true,
-        text: `${MULTIMODEL_SHARED_INTRO}\n\nWhen a primary database region loses Raft quorum during a network partition, the storage engine rejects stale writes using monotonically increasing fencing tokens issued by the lease coordinator. Before committing any page mutation, the storage node verifies that the writer's fencing epoch is >= the highest seen epoch, guaranteeing old isolated primaries cannot corrupt state after healing.`,
+        text:
+          `${MULTIMODEL_SHARED_INTRO}\n\nWhen a primary database region loses Raft quorum during a network partition, the storage engine rejects stale writes using monotonically increasing fencing tokens issued by the lease coordinator. Before committing any page mutation, the storage node verifies that the writer's fencing epoch is >= the highest seen epoch, guaranteeing old isolated primaries cannot corrupt state after healing.`,
       },
       {
         id: "ARC-2",
         title: "ADR-14 · Multi-Region Read Replica Routing",
         relevant: false,
-        text: `${MULTIMODEL_SHARED_INTRO}\n\nCross-ocean asynchronous read replicas lag by 80–220 ms behind the primary region during high write bursts. Sticky session cookies carrying the client's last committed log sequence number (LSN) route immediate post-update reads back to the regional primary while letting dashboard analytics read from replicas.`,
+        text:
+          `${MULTIMODEL_SHARED_INTRO}\n\nCross-ocean asynchronous read replicas lag by 80–220 ms behind the primary region during high write bursts. Sticky session cookies carrying the client's last committed log sequence number (LSN) route immediate post-update reads back to the regional primary while letting dashboard analytics read from replicas.`,
       },
       {
         id: "ARC-3",
         title: "ADR-22 · Quorum Loss & Partition Recovery",
         relevant: true,
-        text: `${MULTIMODEL_SHARED_INTRO}\n\nDuring a regional fiber cut, surviving nodes in the majority partition elect a new Raft term leader within 1.5 seconds. Clients retry idempotent mutations against the new leader while partitioned minority nodes enter read-only fencing mode until log catch-up completes.`,
+        text:
+          `${MULTIMODEL_SHARED_INTRO}\n\nDuring a regional fiber cut, surviving nodes in the majority partition elect a new Raft term leader within 1.5 seconds. Clients retry idempotent mutations against the new leader while partitioned minority nodes enter read-only fencing mode until log catch-up completes.`,
       },
       {
         id: "ARC-4",
         title: "ADR-08 · Salted Partition Keys",
         relevant: false,
-        text: `${MULTIMODEL_SHARED_INTRO}\n\nHigh-cardinality write hotspots on single tenant IDs are mitigated by appending a deterministic 4-bit hash salt (0..15) to partition keys and merging scatter-gather reads at the query router without altering primary consensus behavior.`,
+        text:
+          `${MULTIMODEL_SHARED_INTRO}\n\nHigh-cardinality write hotspots on single tenant IDs are mitigated by appending a deterministic 4-bit hash salt (0..15) to partition keys and merging scatter-gather reads at the query router without altering primary consensus behavior.`,
       },
       {
         id: "ARC-5",
         title: "ADR-11 · PgBouncer Transaction Pooling",
         relevant: false,
-        text: "PgBouncer in transaction pooling mode multiplexes 10,000 client sockets across 120 backend PostgreSQL connections, forbidding session-level prepared statements unless protocol-level named statement caching is enabled.",
+        text:
+          "PgBouncer in transaction pooling mode multiplexes 10,000 client sockets across 120 backend PostgreSQL connections, forbidding session-level prepared statements unless protocol-level named statement caching is enabled.",
       },
       {
         id: "ARC-6",
         title: "ADR-16 · Arrow Flight Columnar Export",
         relevant: false,
-        text: "Analytical Parquet exports stream columnar Apache Arrow record batches over gRPC Flight streams without row-wise serialization overhead.",
+        text:
+          "Analytical Parquet exports stream columnar Apache Arrow record batches over gRPC Flight streams without row-wise serialization overhead.",
       },
       {
         id: "ARC-7",
         title: "ADR-25 · Browser OPFS Worker Persistence",
         relevant: false,
-        text: "Web Workers persist local SQLite WAL databases inside the Origin Private File System using createSyncAccessHandle() for synchronous non-blocking disk writes.",
+        text:
+          "Web Workers persist local SQLite WAL databases inside the Origin Private File System using createSyncAccessHandle() for synchronous non-blocking disk writes.",
       },
       {
         id: "ARC-8",
         title: "ADR-27 · CSS View Transitions Opt-in",
         relevant: false,
-        text: "Adding @view-transition { navigation: auto } inside prefers-reduced-motion: no-preference enables smooth cross-document page transitions in supporting browsers.",
+        text:
+          "Adding @view-transition { navigation: auto } inside prefers-reduced-motion: no-preference enables smooth cross-document page transitions in supporting browsers.",
       },
     ],
   },
@@ -1249,49 +1338,57 @@ export const MULTIMODEL_PRESETS = [
         id: "WEB-1",
         title: "WA-07 · Single-Copy Model Caching",
         relevant: true,
-        text: `${MULTIMODEL_SHARED_INTRO}\n\nTransformers.js stores downloaded ONNX files inside the transformers-cache Cache Storage bucket. A service worker must serve model requests via caches.match() across all caches and only cache the app shell and library JS itself—double-storing multi-megabyte ONNX weights pushes the origin past its storage quota and causes the browser to evict everything.`,
+        text:
+          `${MULTIMODEL_SHARED_INTRO}\n\nTransformers.js stores downloaded ONNX files inside the transformers-cache Cache Storage bucket. A service worker must serve model requests via caches.match() across all caches and only cache the app shell and library JS itself—double-storing multi-megabyte ONNX weights pushes the origin past its storage quota and causes the browser to evict everything.`,
       },
       {
         id: "WEB-2",
         title: "WA-11 · Resumable Range & SHA-256 Verification",
         relevant: true,
-        text: `${MULTIMODEL_SHARED_INTRO}\n\nLarge model weights use HTTP Range requests with strong ETag If-Range checks, persist chunks in IndexedDB, and verify WebCrypto SHA-256 digests against the Git-LFS OID before marking a model ready.`,
+        text:
+          `${MULTIMODEL_SHARED_INTRO}\n\nLarge model weights use HTTP Range requests with strong ETag If-Range checks, persist chunks in IndexedDB, and verify WebCrypto SHA-256 digests against the Git-LFS OID before marking a model ready.`,
       },
       {
         id: "WEB-3",
         title: "WA-03 · WebGPU Adapter Probe Fallback",
         relevant: false,
-        text: `${MULTIMODEL_SHARED_INTRO}\n\nNever infer WebGPU availability from navigator.gpu alone; always await navigator.gpu.requestAdapter() and fall back cleanly to WASM or render an explicit needs-WebGPU message.`,
+        text:
+          `${MULTIMODEL_SHARED_INTRO}\n\nNever infer WebGPU availability from navigator.gpu alone; always await navigator.gpu.requestAdapter() and fall back cleanly to WASM or render an explicit needs-WebGPU message.`,
       },
       {
         id: "WEB-4",
         title: "WA-09 · Worker FIFO Serialization",
         relevant: false,
-        text: "Web Workers serialize ONNX Runtime Web calls through a strict FIFO promise queue with monotonic disposeEpoch guards so releasing a model never flashes stale errors.",
+        text:
+          "Web Workers serialize ONNX Runtime Web calls through a strict FIFO promise queue with monotonic disposeEpoch guards so releasing a model never flashes stale errors.",
       },
       {
         id: "WEB-5",
         title: "WA-12 · COOP/COEP Cross-Origin Isolation",
         relevant: false,
-        text: "Serving Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp unlocks SharedArrayBuffer for multi-threaded WASM SIMD pools.",
+        text:
+          "Serving Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp unlocks SharedArrayBuffer for multi-threaded WASM SIMD pools.",
       },
       {
         id: "WEB-6",
         title: "WA-15 · HiDPI Canvas Backing Store",
         relevant: false,
-        text: "Multiply CSS layout width and height by devicePixelRatio and call ctx.setTransform(dpr, 0, 0, dpr, 0, 0) so scatter plots remain crisp on Retina displays.",
+        text:
+          "Multiply CSS layout width and height by devicePixelRatio and call ctx.setTransform(dpr, 0, 0, dpr, 0, 0) so scatter plots remain crisp on Retina displays.",
       },
       {
         id: "WEB-7",
         title: "WA-18 · Keyboard Focus Ring Contrast",
         relevant: false,
-        text: "Ensure focus-visible outlines meet 3:1 non-text contrast and interactive buttons satisfy >=44x44px hit targets across desktop and mobile viewports.",
+        text:
+          "Ensure focus-visible outlines meet 3:1 non-text contrast and interactive buttons satisfy >=44x44px hit targets across desktop and mobile viewports.",
       },
       {
         id: "WEB-8",
         title: "WA-21 · Formula-Safe CSV Escaping",
         relevant: false,
-        text: "Neutralize leading =, +, -, @, tab, and carriage return triggers in exported CSV cells before applying RFC 4180 double-quote escaping.",
+        text:
+          "Neutralize leading =, +, -, @, tab, and carriage return triggers in exported CSV cells before applying RFC 4180 double-quote escaping.",
       },
     ],
   },

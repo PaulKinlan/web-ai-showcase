@@ -283,7 +283,9 @@ export class RerankerStageClient {
       this._onMessage(e.data);
     });
     worker.addEventListener("error", (e) => {
-      onFatal(new Error(e?.message || "MS MARCO MiniLM reranker worker crashed or failed to start"));
+      onFatal(
+        new Error(e?.message || "MS MARCO MiniLM reranker worker crashed or failed to start"),
+      );
     });
     worker.addEventListener("messageerror", () => {
       onFatal(new Error("MS MARCO MiniLM reranker worker sent an unreadable message"));
@@ -470,7 +472,10 @@ function setupHiDpiCanvas(canvas, cssHeight) {
   const rect = canvas.getBoundingClientRect();
   const width = Math.max(260, Math.round(rect.width || canvas.clientWidth || 640));
   const height = Math.max(130, Math.round(cssHeight || rect.height || 240));
-  const dpr = Math.min(2.5, Math.max(1, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1));
+  const dpr = Math.min(
+    2.5,
+    Math.max(1, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1),
+  );
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
   canvas.style.blockSize = `${height}px`;
@@ -518,7 +523,10 @@ export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
 
   const overlapsAny = (box) => {
     for (const p of placed) {
-      if (!(box.x + box.w + 2 <= p.x || p.x + p.w + 2 <= box.x || box.y + box.h + 2 <= p.y || p.y + p.h + 2 <= box.y)) {
+      if (
+        !(box.x + box.w + 2 <= p.x || p.x + p.w + 2 <= box.x || box.y + box.h + 2 <= p.y ||
+          p.y + p.h + 2 <= box.y)
+      ) {
         return true;
       }
     }
@@ -543,7 +551,11 @@ export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
     }
 
     if (!chosen) {
-      outer: for (let stepY = 0; stepY <= height - pad * 2 - h; stepY += Math.max(6, Math.floor(h * 0.75))) {
+      outer: for (
+        let stepY = 0;
+        stepY <= height - pad * 2 - h;
+        stepY += Math.max(6, Math.floor(h * 0.75))
+      ) {
         for (const dirY of [1, -1]) {
           const y = Math.max(pad, Math.min(height - pad - h, item.py - h / 2 + dirY * stepY));
           for (let stepX = 0; stepX <= width - pad * 2 - w; stepX += 18) {
@@ -576,7 +588,12 @@ export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
 
 // ── 5. 512-d Vector Sparkline + Histogram Canvas ─────────────────────────────
 
-export function renderVectorSparklineHistogram(canvas, vec, stats, { title = "512-d Vector Sparkline & Value Histogram" } = {}) {
+export function renderVectorSparklineHistogram(
+  canvas,
+  vec,
+  stats,
+  { title = "512-d Vector Sparkline & Value Histogram" } = {},
+) {
   if (!canvas || !vec || !vec.length) return;
   const tokens = readThemeTokens();
   const { ctx, width, height } = setupHiDpiCanvas(canvas, 210);
@@ -633,7 +650,9 @@ export function renderVectorSparklineHistogram(canvas, vec, stats, { title = "51
   ctx.fillStyle = tokens.muted;
   ctx.textBaseline = "top";
   const histRange = stats
-    ? `Distribution (${stats.histogram.length} bins · [${stats.histMin.toFixed(3)}, ${stats.histMax.toFixed(3)}])`
+    ? `Distribution (${stats.histogram.length} bins · [${stats.histMin.toFixed(3)}, ${
+      stats.histMax.toFixed(3)
+    }])`
     : "Value distribution";
   ctx.fillText(truncateTextToFit(ctx, histRange, plotW), padL, histLabelY);
 
@@ -682,7 +701,11 @@ export function renderTokenScalingCanvas(canvas, rows) {
   ctx.font = `600 11px ${tokens.fontMono}`;
   ctx.fillStyle = tokens.muted;
   ctx.textBaseline = "top";
-  ctx.fillText(truncateTextToFit(ctx, "Live WASM latency across sequence lengths (ms)", plotW), padL, 7);
+  ctx.fillText(
+    truncateTextToFit(ctx, "Live WASM latency across sequence lengths (ms)", plotW),
+    padL,
+    7,
+  );
 
   const maxMs = Math.max(50, ...rows.map((r) => r.ms || 0));
   const slotW = plotW / rows.length;
@@ -788,7 +811,9 @@ export function renderPcaCanvas(
   const palette = [tokens.accent, tokens.good, tokens.warn, tokens.bad, tokens.borderStrong];
 
   if (connectChain) {
-    const chain = points.filter((p) => p.chainOrder != null).sort((a, b) => a.chainOrder - b.chainOrder);
+    const chain = points.filter((p) => p.chainOrder != null).sort((a, b) =>
+      a.chainOrder - b.chainOrder
+    );
     if (chain.length >= 2) {
       ctx.strokeStyle = tokens.accent;
       ctx.lineWidth = 2;
@@ -812,10 +837,10 @@ export function renderPcaCanvas(
     const col = pt.colorRole === "good"
       ? tokens.good
       : pt.colorRole === "warn"
-        ? tokens.warn
-        : pt.colorRole === "bad"
-          ? tokens.bad
-          : palette[(pt.clusterId ? pt.clusterId - 1 : i) % palette.length];
+      ? tokens.warn
+      : pt.colorRole === "bad"
+      ? tokens.bad
+      : palette[(pt.clusterId ? pt.clusterId - 1 : i) % palette.length];
     const r = pt.radius ?? (isNarrow ? 6 : 7);
 
     ctx.fillStyle = col;
@@ -845,7 +870,15 @@ export function renderPcaCanvas(
 
     const qLbl = truncateTextToFit(ctx, queryPoint.label || "Query", maxLabelW);
     const qw = Math.ceil(ctx.measureText(qLbl).width) + 10;
-    anchorItems.push({ px: q.px, py: q.py, w: qw, h: 18, lbl: qLbl, col: tokens.bad, isQuery: true });
+    anchorItems.push({
+      px: q.px,
+      py: q.py,
+      w: qw,
+      h: 18,
+      lbl: qLbl,
+      col: tokens.bad,
+      isQuery: true,
+    });
   }
 
   const boxes = computeLabelBoxes(anchorItems, width, height, { pad: 8 });
@@ -888,7 +921,11 @@ export function renderNeedleDepthCanvas(canvas, depthRows) {
   ctx.font = `600 11px ${tokens.fontMono}`;
   ctx.fillStyle = tokens.muted;
   ctx.textBaseline = "top";
-  ctx.fillText(truncateTextToFit(ctx, "Query cosine vs needle depth: Full ALiBi vs 512-tok clip", width - 20), 10, 8);
+  ctx.fillText(
+    truncateTextToFit(ctx, "Query cosine vs needle depth: Full ALiBi vs 512-tok clip", width - 20),
+    10,
+    8,
+  );
 
   const vals = depthRows.flatMap((r) => [r.fullCos, r.clipCos]);
   const minV = Math.max(0, Math.min(...vals) - 0.05);
@@ -1069,8 +1106,7 @@ export function wireDocumentDropAndPaste({
 
       // Only intercept plain-text paste at window level when focus is NOT inside an editable control.
       const target = e.target;
-      const isEditable =
-        target instanceof HTMLElement &&
+      const isEditable = target instanceof HTMLElement &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
