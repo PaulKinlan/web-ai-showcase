@@ -56,9 +56,10 @@ export const LANGUAGES = [
   },
   {
     code: "kor",
-    name: "Korean",
+    name: "Korean (romanized)",
     modelId: "Xenova/mms-tts-kor",
-    sample: "이 목소리는 전적으로 브라우저 안에서 생성됩니다.",
+    uroman: true,
+    sample: "i moksorineun jeonjeogeuro beuraujeo aneseo saengseongdoemnida.",
   },
   {
     code: "vie",
@@ -218,8 +219,9 @@ export const MMS_CSS = `
 @media (max-width: 560px){ .tts-grid { grid-template-columns: 1fr; } }
 textarea.tts { inline-size: 100%; min-block-size: 4.5rem; resize: vertical; font: inherit;
   padding: .6rem .7rem; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); }
+.panel :is(button, .button, select) { min-block-size: 44px; min-inline-size: 44px; }
 .sample-row { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px; min-block-size: 44px; min-inline-size: 44px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .audio-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .7rem; }

@@ -219,7 +219,9 @@ export const WAV2VEC_CSS = `
 .readout { display:flex; flex-wrap:wrap; gap:1rem; font-family:var(--font-mono); font-size:.78rem;
   color:var(--muted); margin-top:.6rem; }
 .readout b { color:var(--color); font-weight:600; }
-.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px;
+.panel :is(button, .button, select, input[type="range"]) { min-block-size:44px; }
+.panel :is(button, .button, select) { min-inline-size:44px; }
+.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; min-block-size:44px; min-inline-size:44px;
   border:1px solid var(--border); background:var(--bg-raised); color:var(--color); cursor:pointer; }
 .chip:hover { border-color:var(--accent); }
 .sample-row { display:flex; flex-wrap:wrap; gap:.4rem; margin:.4rem 0; align-items:center; }
@@ -240,7 +242,7 @@ export const WAV2VEC_CSS = `
 .ctc-legend { display:flex; flex-wrap:wrap; gap:1rem; font-size:.76rem; color:var(--muted); margin:.4rem 0; }
 .ctc-legend span { display:inline-flex; align-items:center; gap:.3rem; }
 .ctc-swatch { inline-size:.9em; block-size:.9em; border-radius:3px; display:inline-block; }
-.align-word { display:inline-block; padding:.15rem .5rem; margin:.15rem; border-radius:999px;
-  border:1px solid var(--border); background:var(--bg-raised); font-family:var(--font-mono); font-size:.82rem; }
+.align-word { display:inline-flex; align-items:center; gap:.3rem; padding:.25rem .65rem; margin:.15rem; border-radius:999px; min-block-size:44px; min-inline-size:44px;
+  border:1px solid var(--border); background:var(--bg-raised); color:var(--color); font-family:var(--font-mono); font-size:.82rem; }
 .align-word .t { color:var(--muted); font-size:.72rem; }
 `;

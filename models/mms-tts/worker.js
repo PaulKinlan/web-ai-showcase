@@ -36,6 +36,16 @@ async function getPipeline(modelId, notifyProgress) {
 
 async function synth(id, modelId, text) {
   const tts = await getPipeline(modelId, false);
+  const enc = tts.tokenizer?.(text);
+  const nIds = enc?.input_ids?.data?.length ?? enc?.input_ids?.size ?? 1;
+  if (nIds === 0) {
+    const uroman = tts.tokenizer?.config?.is_uroman || /mms-tts-kor$/i.test(modelId);
+    throw new Error(
+      uroman
+        ? "This checkpoint requires romanized Latin characters (is_uroman: true; native script produced 0 tokens)."
+        : "Input produced 0 supported tokens for this checkpoint's vocabulary.",
+    );
+  }
   const t0 = performance.now();
   const out = await tts(text);
   const ms = Math.round(performance.now() - t0);

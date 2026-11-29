@@ -339,7 +339,14 @@ export function renderProjection(container, points, { groups = null } = {}) {
   const boxesOverlap = (a, b, gap = 2) =>
     a.left < b.right + gap && a.right + gap > b.left &&
     a.top < b.bottom + gap && a.bottom + gap > b.top;
-  const dots = points.map((p, i) => {
+  const NS = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  const dotGroups = points.map((p, i) => {
     const cx = sx(p.x), cy = sy(p.y);
     const fill = groups ? palette[groups[i] % palette.length] : "var(--accent)";
     const candidates = offsets.map(([dx, dy]) => {
@@ -369,22 +376,36 @@ export function renderProjection(container, points, { groups = null } = {}) {
       return clearsLabels && clearsMarkers;
     }) || candidates[candidates.length - 1];
     placedLabels.push(chosen);
-    return `<g><circle cx="${cx.toFixed(1)}" cy="${
-      cy.toFixed(1)
-    }" r="6" fill="${fill}"></circle><text x="${chosen.x.toFixed(1)}" y="${
-      chosen.y.toFixed(1)
-    }" text-anchor="${chosen.anchor}" class="proj-label">S${i + 1}</text></g>`;
-  }).join("");
-  container.innerHTML =
-    `<svg viewBox="0 0 ${W} ${H}" class="proj-svg" role="img" aria-label="2D PCA projection of the sentence embeddings (numbered points; see legend)">
-      <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" class="proj-axis"></line>
-      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" class="proj-axis"></line>
-      <text x="${W - pad}" y="${
-      H - pad + 20
-    }" text-anchor="end" class="proj-axis-label">PC1 →</text>
-      <text x="${pad - 6}" y="${pad - 10}" class="proj-axis-label">PC2 ↑</text>
-      ${dots}
-    </svg>`;
+    const g = svgEl("g", {});
+    g.append(
+      svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 6, fill }),
+      svgEl("text", {
+        x: chosen.x.toFixed(1),
+        y: chosen.y.toFixed(1),
+        "text-anchor": chosen.anchor,
+        class: "proj-label",
+      }, `S${i + 1}`),
+    );
+    return g;
+  });
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "proj-svg",
+    role: "img",
+    "aria-label": "2D PCA projection of the sentence embeddings (numbered points; see legend)",
+  });
+  svg.append(
+    svgEl("line", { x1: pad, y1: H - pad, x2: W - pad, y2: H - pad, class: "proj-axis" }),
+    svgEl("line", { x1: pad, y1: pad, x2: pad, y2: H - pad, class: "proj-axis" }),
+    svgEl(
+      "text",
+      { x: W - pad, y: H - pad + 20, "text-anchor": "end", class: "proj-axis-label" },
+      "PC1 →",
+    ),
+    svgEl("text", { x: pad - 6, y: pad - 10, class: "proj-axis-label" }, "PC2 ↑"),
+    ...dotGroups,
+  );
+  container.replaceChildren(svg);
 }
 
 /** Render the numbered legend that accompanies the PCA scatter (S1… → full text). */
@@ -467,7 +488,7 @@ export function escapeHTML(s) {
 export const EMBEDDING_CSS = `
 .sim-matrix { border-collapse: collapse; font-family: var(--font-mono); font-size: .8rem; margin-top: .5rem; }
 .sim-matrix th, .sim-matrix td {
-  border: 1px solid var(--border); padding: .3rem .45rem; text-align: center; min-inline-size: 3rem;
+  border: 1px solid var(--border); padding: .3rem .45rem; text-align: center; min-inline-size: 3rem; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .sim-matrix thead th, .sim-matrix tbody th { color: var(--muted); background: var(--bg-raised); font-weight: 600; }
 .sim-matrix td.diag { outline: 2px solid var(--border-strong); outline-offset: -2px; }
@@ -499,20 +520,20 @@ export const EMBEDDING_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; align-items: start; }
 .cmp-table { border-collapse: collapse; font-family: var(--font-mono); font-size: .82rem; margin-top: .6rem; inline-size: 100%; }
 .cmp-table th, .cmp-table td { border: 1px solid var(--border); padding: .35rem .55rem; text-align: center; }
 .cmp-table th:first-child, .cmp-table td:first-child { text-align: start; }
 .cmp-table thead th { background: var(--bg-raised); color: var(--muted); }
 .cmp-pair { color: var(--color); }
-/* Coarse-pointer-friendly tap targets. */
+/* Touch- and desktop-friendly >=44px tap targets. */
 .chip { font: inherit; font-size: .8rem; padding: .45rem .7rem; border-radius: 999px; border: 1px solid var(--border);
-  background: var(--bg-raised); color: var(--color); cursor: pointer; min-block-size: 40px; display: inline-flex;
+  background: var(--bg-raised); color: var(--color); cursor: pointer; min-block-size: 44px; min-inline-size: 44px; display: inline-flex;
   align-items: center; }
-@media (pointer: coarse) {
-  .chip, button, input, textarea, select { min-block-size: 44px; }
-  input[type="checkbox"], input[type="radio"] { min-inline-size: 24px; }
-}
+.panel :is(button, .button, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; box-sizing: border-box; }
+.panel :is(button, .button, select, input[type="number"]) { min-inline-size: 44px; }
+.check-toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .82rem; cursor: pointer; }
+.check-toggle input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
 .chip:hover { border-color: var(--accent); }
 .corpus-area { inline-size: 100%; box-sizing: border-box; }
 .cluster { border:1px solid var(--border); border-inline-start:4px solid var(--accent); border-radius:8px;

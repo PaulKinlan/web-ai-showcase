@@ -171,8 +171,15 @@ export function renderRanked(container, items, { max = 999 } = {}) {
     const head = document.createElement("div");
     head.className = "result-head";
     const label = document.createElement("span");
-    label.innerHTML = `<strong>#${r + 1}</strong> ${escapeHTML(it.text)}` +
-      (it.tag ? ` <span class="tone">${escapeHTML(it.tag)}</span>` : "");
+    const st = document.createElement("strong");
+    st.textContent = `#${r + 1}`;
+    label.append(st, ` ${it.text}`);
+    if (it.tag) {
+      const tone = document.createElement("span");
+      tone.className = "tone";
+      tone.textContent = it.tag;
+      label.append(" ", tone);
+    }
     const score = document.createElement("span");
     score.className = "result-score";
     score.textContent = it.score.toFixed(3);
@@ -266,11 +273,13 @@ export const NOMIC_CSS = `
 .tone { display: inline-block; font-family: var(--font-mono); font-size: .68rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid var(--border); margin-inline-start: .4rem; color: var(--muted); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; align-items: start; }
 .seg { display:inline-flex; border:1px solid var(--border-strong); border-radius:8px; overflow:hidden; }
 .seg button { border:0; border-radius:0; background:var(--bg-raised); color:var(--color); }
 .seg button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
 .pill { display:inline-block; font-family:var(--font-mono); font-size:.7rem; padding:.1rem .45rem; border-radius:999px; border:1px solid var(--border); color:var(--muted); }
 .prefix-toggle { display:inline-flex; align-items:center; gap:.5rem; min-block-size:44px; min-inline-size:44px; font-size:.82rem; cursor:pointer; }
 .prefix-toggle input[type="checkbox"] { flex:none; inline-size:1.5rem; block-size:1.5rem; min-inline-size:24px; min-block-size:24px; margin:0; cursor:pointer; }
+.panel :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size:44px; box-sizing:border-box; }
+.panel :is(button, .button, .chip, select, input[type="number"]) { min-inline-size:44px; }
 `;

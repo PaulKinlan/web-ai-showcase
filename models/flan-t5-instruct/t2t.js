@@ -137,7 +137,7 @@ export function renderStats(els, r) {
 }
 
 export const FLAN_CSS = `
-.flan-io { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); }
+.flan-io { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 .flan-io textarea, .flan-io input[type=text] { inline-size:100%; font-family:var(--font-body); }
 .flan-out { border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-raised);
   padding:.8rem 1rem; min-block-size:64px; white-space:pre-wrap; }
@@ -155,7 +155,9 @@ export const FLAN_CSS = `
 .stat { border:1px solid var(--border); border-radius:8px; background:var(--bg-secondary); padding:.5rem .7rem; }
 .stat .k { font-family:var(--font-mono); font-size:.68rem; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
 .stat .v { font-family:var(--font-display); font-size:1.4rem; }
-.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; border:1px solid var(--border);
+.panel :is(button, .button, select, input[type="range"]) { min-block-size:44px; }
+.panel :is(button, .button, select) { min-inline-size:44px; }
+.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; border:1px solid var(--border); min-block-size:44px; min-inline-size:44px;
   background:var(--bg-raised); color:var(--color); cursor:pointer; }
 .chip:hover { border-color:var(--accent); }
 .chip[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
@@ -164,9 +166,10 @@ export const FLAN_CSS = `
   border:1px solid var(--border); background:var(--bg-raised); }
 .tok-special { color:var(--muted); border-style:dashed; }
 .timeline { inline-size:100%; block-size:90px; display:block; }
-.preset-grid { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); margin:.6rem 0; }
-.preset { text-align:start; border:1px solid var(--border); border-radius:8px; background:var(--bg-raised);
+.preset-grid { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr)); margin:.6rem 0; }
+.preset { display:flex; flex-direction:column; align-items:flex-start; gap:.2rem; text-align:start; border:1px solid var(--border); border-radius:8px; background:var(--bg-raised); color:var(--color); min-block-size:44px; min-inline-size:44px;
   padding:.55rem .7rem; cursor:pointer; font:inherit; }
+.preset br { display:none; }
 .preset:hover { border-color:var(--accent); }
 .preset .t { font-weight:600; font-size:.9rem; } .preset .d { color:var(--muted); font-size:.78rem; font-family:var(--font-mono); }
 .controls-grid label.check-toggle, .check-toggle { display:inline-flex; flex-direction:row; align-items:center; gap:.5rem; min-block-size:44px; min-inline-size:44px; font-size:.82rem; cursor:pointer; }

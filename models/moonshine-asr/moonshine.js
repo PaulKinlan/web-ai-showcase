@@ -200,7 +200,8 @@ export const MOONSHINE_CSS = `
 .readout b { color:var(--color); font-weight:600; }
 .speed-badge { display:inline-block; font-family:var(--font-mono); font-size:.8rem; font-weight:600;
   color:var(--accent-ink); background:var(--accent); padding:.15rem .55rem; border-radius:999px; }
-.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px;
+.panel :is(button, .button, select) { min-block-size:44px; min-inline-size:44px; }
+.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; min-block-size:44px; min-inline-size:44px;
   border:1px solid var(--border); background:var(--bg-raised); color:var(--color); cursor:pointer; }
 .chip:hover { border-color:var(--accent); }
 .sample-row { display:flex; flex-wrap:wrap; gap:.4rem; margin:.4rem 0; align-items:center; }
@@ -210,7 +211,7 @@ export const MOONSHINE_CSS = `
 .cmd-list li { padding:.4rem .6rem; border:1px solid var(--border); border-radius:var(--radius);
   background:var(--bg-raised); display:flex; gap:.5rem; align-items:center; }
 .cmd-list li.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
-.cmd-key { font-family:var(--font-mono); font-size:.78rem; color:var(--muted); }
+.cmd-key { font-family:var(--font-mono); font-size:.78rem; color:var(--muted); flex-shrink:0; white-space:nowrap; }
 .caption-box { min-block-size:3rem; font-family:var(--font-body); font-size:1.15rem; line-height:1.6;
   padding:.8rem; background:var(--bg-raised); border:1px solid var(--border); border-radius:var(--radius); }
 `;

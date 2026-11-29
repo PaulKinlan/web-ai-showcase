@@ -130,9 +130,11 @@ export function renderTimeline(el, segments, speakerIds, durationSec) {
   // A time axis under the lanes.
   const axis = document.createElement("div");
   axis.className = "spk-axis";
-  axis.innerHTML = `<span>0:00.0</span><span>${fmtTime(dur / 2)}</span><span>${
-    fmtTime(dur)
-  }</span>`;
+  for (const label of ["0:00.0", fmtTime(dur / 2), fmtTime(dur)]) {
+    const s = document.createElement("span");
+    s.textContent = label;
+    axis.append(s);
+  }
   el.append(axis);
 }
 
@@ -152,9 +154,9 @@ export function renderActivity(canvas, activity) {
 
 export const DIARIZE_CSS = `
 .diar-controls { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.6rem 0; }
-.diar-controls button, .diar-controls label.upload { min-block-size:38px; }
+.diar-controls button, .diar-controls label.upload, .panel :is(button, .button, label.upload) { min-block-size:44px; min-inline-size:44px; }
 .sample-strip { display:flex; gap:.4rem; flex-wrap:wrap; margin:.5rem 0; }
-.chip { font:inherit; font-size:.8rem; padding:.3rem .7rem; border-radius:999px; min-block-size:34px;
+.chip { font:inherit; font-size:.8rem; padding:.3rem .7rem; border-radius:999px; min-block-size:44px; min-inline-size:44px;
   border:1px solid var(--border); background:var(--bg-raised); color:var(--color); cursor:pointer; }
 .chip:hover { border-color:var(--accent); }
 .chip:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }

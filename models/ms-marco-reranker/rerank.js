@@ -93,15 +93,30 @@ export function renderResults(container, results) {
     const row = document.createElement("div");
     row.className = "rr-row" + (rank === 0 ? " top" : "");
     const w = ((r.logit - lo) / span) * 100;
-    row.innerHTML = `<div class="rr-head"><span class="rr-rank">#${rank + 1}</span>` +
-      `<span class="rr-logit">logit ${r.logit.toFixed(2)}</span></div>` +
-      `<div class="rr-text">${escapeHTML(r.passage)}</div>` +
-      `<div class="rr-bar"><span class="rr-fill" style="inline-size:${
-        w.toFixed(1)
-      }%"></span></div>` +
-      `<div class="rr-meta">relative relevance (rank-scaled) · sigmoid ${
-        (r.prob * 100).toFixed(1)
-      }% · lexical overlap ${(r.lexical * 100).toFixed(0)}%</div>`;
+    const head = document.createElement("div");
+    head.className = "rr-head";
+    const rk = document.createElement("span");
+    rk.className = "rr-rank";
+    rk.textContent = `#${rank + 1}`;
+    const lg = document.createElement("span");
+    lg.className = "rr-logit";
+    lg.textContent = `logit ${r.logit.toFixed(2)}`;
+    head.append(rk, lg);
+    const tx = document.createElement("div");
+    tx.className = "rr-text";
+    tx.textContent = r.passage;
+    const bar = document.createElement("div");
+    bar.className = "rr-bar";
+    const fill = document.createElement("span");
+    fill.className = "rr-fill";
+    fill.style.inlineSize = `${w.toFixed(1)}%`;
+    bar.append(fill);
+    const meta = document.createElement("div");
+    meta.className = "rr-meta";
+    meta.textContent = `relative relevance (rank-scaled) · sigmoid ${
+      (r.prob * 100).toFixed(1)
+    }% · lexical overlap ${(r.lexical * 100).toFixed(0)}%`;
+    row.replaceChildren(head, tx, bar, meta);
     return row;
   }));
 }
@@ -113,15 +128,35 @@ export function renderResults(container, results) {
 export function renderContrast(container, results) {
   const byLex = [...results].sort((a, b) => b.lexical - a.lexical || b.logit - a.logit);
   const shorten = (s) => (s.length > 46 ? s.slice(0, 45) + "…" : s);
-  const col = (title, list, scoreFn) =>
-    `<div class="ct-col"><h4>${title}</h4>` +
-    list.map((r, i) =>
-      `<div class="ct-item"><span class="ct-rank">${i + 1}</span>` +
-      `<span class="ct-text">${escapeHTML(shorten(r.passage))}</span>` +
-      `<span class="ct-score">${scoreFn(r)}</span></div>`
-    ).join("") + `</div>`;
-  container.innerHTML = col("Cross-encoder rank", results, (r) => r.logit.toFixed(1)) +
-    col("Lexical-overlap rank", byLex, (r) => (r.lexical * 100).toFixed(0) + "%");
+  const col = (title, list, scoreFn) => {
+    const wrap = document.createElement("div");
+    wrap.className = "ct-col";
+    const h = document.createElement("h4");
+    h.textContent = title;
+    wrap.append(
+      h,
+      ...list.map((r, i) => {
+        const item = document.createElement("div");
+        item.className = "ct-item";
+        const rk = document.createElement("span");
+        rk.className = "ct-rank";
+        rk.textContent = String(i + 1);
+        const tx = document.createElement("span");
+        tx.className = "ct-text";
+        tx.textContent = shorten(r.passage);
+        const sc = document.createElement("span");
+        sc.className = "ct-score";
+        sc.textContent = scoreFn(r);
+        item.append(rk, tx, sc);
+        return item;
+      }),
+    );
+    return wrap;
+  };
+  container.replaceChildren(
+    col("Cross-encoder rank", results, (r) => r.logit.toFixed(1)),
+    col("Lexical-overlap rank", byLex, (r) => (r.lexical * 100).toFixed(0) + "%"),
+  );
 }
 
 export const RERANK_CSS = `
@@ -146,7 +181,9 @@ export const RERANK_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.panel :is(button, .button, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; box-sizing: border-box; }
+.panel :is(button, .button, select, input[type="number"]) { min-inline-size: 44px; }
+.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px; min-block-size: 44px; min-inline-size: 44px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
 .chip:hover { border-color: var(--accent); }
 `;

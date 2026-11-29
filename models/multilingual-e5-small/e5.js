@@ -1,9 +1,11 @@
 // Shared engine + rendering helpers for the multilingual-e5-small family pages.
 
 export const E5_CSS = `
+.panel :is(button, .button, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; box-sizing: border-box; }
+.panel :is(button, .button, select) { min-inline-size: 44px; }
 .e5-input { width: 100%; box-sizing: border-box; }
 .e5-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-.e5-chip { min-height: 32px; }
+.e5-chip { min-block-size: 44px; min-inline-size: 44px; }
 .e5-sims { display: flex; flex-direction: column; gap: .45rem; margin-top: .6rem; }
 .e5-sim-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .35rem .6rem; align-items: center; }
 .e5-sim-row .txt { overflow-wrap: anywhere; }

@@ -298,12 +298,19 @@ export function renderScoreBars(container, labels, max = 8) {
       const row = document.createElement("div");
       row.className = "score-row" + (i === 0 ? " top" : "");
       const pct = (score * 100).toFixed(1);
-      row.innerHTML =
-        `<span class="score-label">${escapeHTML(label)}</span>` +
-        `<span class="score-track"><span class="score-fill" style="inline-size:${
-          Math.max(2, score * 100)
-        }%"></span></span>` +
-        `<span class="score-val">${pct}%</span>`;
+      const lbl = document.createElement("span");
+      lbl.className = "score-label";
+      lbl.textContent = label;
+      const track = document.createElement("span");
+      track.className = "score-track";
+      const fill = document.createElement("span");
+      fill.className = "score-fill";
+      fill.style.inlineSize = `${Math.max(2, score * 100)}%`;
+      track.append(fill);
+      const val = document.createElement("span");
+      val.className = "score-val";
+      val.textContent = `${pct}%`;
+      row.replaceChildren(lbl, track, val);
       return row;
     }),
   );
@@ -327,17 +334,22 @@ export const AST_CSS = `
   padding:1rem; text-align:center; cursor:pointer; transition:border-color .15s, background .15s; }
 .dropzone.drag { border-color:var(--accent); background:var(--bg-secondary); }
 .dropzone:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.panel :is(button, .button, select, input[type="range"]) { min-block-size:44px; }
+.panel :is(button, .button, select) { min-inline-size:44px; }
 .sample-row { display:flex; flex-wrap:wrap; gap:.4rem; margin:.5rem 0; }
-.chip { min-block-size:44px; }
+.chip { font:inherit; font-size:.8rem; padding:.25rem .7rem; border-radius:999px; min-block-size:44px; min-inline-size:44px;
+  border:1px solid var(--border); background:var(--bg-raised); color:var(--color); cursor:pointer; }
+.chip:hover, .chip:focus-visible { border-color:var(--accent); }
+.chip[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); }
 .scores { display:flex; flex-direction:column; gap:.35rem; margin:.5rem 0; }
-.score-row { display:grid; grid-template-columns:minmax(8ch,10rem) 1fr 4.5ch; align-items:center; gap:.5rem;
+.score-row { display:grid; grid-template-columns:minmax(8ch,10rem) 1fr 5.5ch; align-items:center; gap:.5rem;
   font-size:.85rem; }
 .score-row.top .score-label { font-weight:700; color:var(--accent); }
 .score-label { text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .score-track { block-size:.85rem; background:var(--bg-secondary); border-radius:999px; overflow:hidden;
   border:1px solid var(--border); }
 .score-fill { display:block; block-size:100%; background:var(--accent); border-radius:999px; }
-.score-val { font-family:var(--font-mono); font-size:.78rem; color:var(--muted); text-align:right; }
+.score-val { font-family:var(--font-mono); font-size:.78rem; color:var(--muted); text-align:right; white-space:nowrap; }
 .readout { display:flex; flex-wrap:wrap; gap:1rem; font-family:var(--font-mono); font-size:.78rem;
   color:var(--muted); margin-top:.6rem; }
 .readout b { color:var(--color); font-weight:600; }
