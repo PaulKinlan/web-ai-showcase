@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/object-detector/practical/" />
+    <meta property="og:url" content="https://webai.show/models/object-detector/practical/" />
+    <title>Practical: Batch Catalog Indexer &amp; Privacy Cropper — MediaPipe ObjectDetector · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Index multi-image photo catalogs locally with mid-batch Cancel, crop individual detected objects or blur chosen classes (e.g. person) for privacy, and export OWASP-safe CSV or COCO JSON."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../object-detector.css" />
+    <link rel="icon" href="../../../favicon.ico" />
+  </head>
+  <body>
+    <a href="#content" class="od-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ObjectDetector (MediaPipe)</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header class="od-head">
+      <p class="eyebrow">practical · batch indexer · privacy redaction &amp; cropper · OWASP CSV / COCO JSON</p>
+      <h1>Batch Catalog Indexer &amp; Privacy Cropper</h1>
+      <p class="lede">
+        Queue multiple local photos, index every COCO object off the main thread with mid-batch
+        <strong>Cancel</strong>, blur sensitive classes (such as <code>person</code>) or download tight
+        per-object PNG crops, and export an OWASP-safe CSV or COCO JSON manifest.
+      </p>
+      <nav class="ladder-nav" aria-label="MediaPipe ObjectDetector use-case ladder">
+        <a href="../">Overview</a>
+        <a href="../basics/">Basics: Filter &amp; Telemetry</a>
+        <a href="./" aria-current="page">Practical: Batch &amp; Privacy</a>
+        <a href="../wild/">Wild: Webcam &amp; Robustness</a>
+        <a href="../multi-model/">Multi-model: Crop Classifier</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel od-workspace" aria-labelledby="batch-h">
+        <h2 id="batch-h" class="visually-hidden">Batch catalog and privacy cropper workspace</h2>
+        <div id="webgl-alert" hidden></div>
+
+        <div class="od-toolbar">
+          <button id="run-batch" type="button" class="primary" disabled>Index batch</button>
+          <button id="cancel-batch" type="button" class="secondary" disabled>Cancel</button>
+          <label class="od-file-trigger" for="batch-files">
+            <span>Add photos</span>
+            <input
+              id="batch-files"
+              type="file"
+              accept="image/*"
+              multiple
+              data-no-media-enhance
+              aria-label="Add one or more local photos to the batch queue"
+            />
+          </label>
+          <button id="load-preset" type="button" class="secondary">Reset 6-photo sample set</button>
+          <button id="exp-csv" type="button" class="secondary" disabled>Export OWASP CSV</button>
+          <button id="exp-coco" type="button" class="secondary" disabled>Export COCO JSON</button>
+        </div>
+
+        <div class="od-controls">
+          <div class="od-field">
+            <label for="thresh">Score threshold: <output id="thresh-out" for="thresh">0.28</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.85" step="0.01" value="0.28" />
+          </div>
+          <div class="od-field">
+            <label for="redact-class">Privacy blur class</label>
+            <select id="redact-class" aria-label="Choose a detected class to blur for privacy">
+              <option value="none">None (show unredacted boxes)</option>
+              <option value="person">Blur person detections</option>
+              <option value="backpack">Blur backpack detections</option>
+              <option value="cat">Blur cat detections</option>
+              <option value="dog">Blur dog detections</option>
+              <option value="all">Blur all detected boxes</option>
+            </select>
+          </div>
+          <div class="od-field">
+            <label for="crop-pad">Crop padding: <output id="pad-out" for="crop-pad">8%</output></label>
+            <input id="crop-pad" type="range" min="0" max="25" step="1" value="8" />
+          </div>
+        </div>
+
+        <progress id="batch-progress" value="0" max="1" aria-label="Batch indexing progress" hidden></progress>
+        <div id="model-loader"></div>
+        <p id="status" class="status" role="status" aria-live="polite">Preparing 6 curated catalog photos…</p>
+
+        <div class="od-split">
+          <div class="od-card" id="drop-stage">
+            <h3 id="preview-title">Active photo preview &amp; privacy cropper</h3>
+            <canvas id="preview" role="img" aria-label="Active batch photo preview with detections or privacy blur"></canvas>
+            <div class="od-toolbar">
+              <button id="dl-preview" type="button" class="secondary" disabled>Download rendered PNG</button>
+              <button id="dl-crop" type="button" class="secondary" disabled>Download selected crop PNG</button>
+            </div>
+            <div class="od-box-list" id="crop-chips" role="group" aria-label="Select a detected object to crop"></div>
+            <p id="crop-status" class="muted" role="status" aria-live="polite">
+              Index a photo and select any detection chip to export a padded crop PNG.
+            </p>
+          </div>
+
+          <div class="od-card">
+            <h3>Batch queue</h3>
+            <div id="batch-list" class="od-batch-list" role="list" aria-label="Queued photos for indexing"></div>
+          </div>
+        </div>
+
+        <div class="od-metrics" aria-label="Batch catalog summary">
+          <div class="od-metric"><span>Indexed / total</span><strong id="m-done">0 / 0</strong></div>
+          <div class="od-metric"><span>Total objects</span><strong id="m-objs">0</strong></div>
+          <div class="od-metric"><span>Unique classes</span><strong id="m-classes">0</strong></div>
+          <div class="od-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+          <div class="od-metric"><span>Cancelled</span><strong id="m-cancel">0</strong></div>
+        </div>
+
+        <div class="od-table-wrap">
+          <table class="od-table">
+            <caption>Aggregated catalog class frequency</caption>
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col">Group</th>
+                <th scope="col">Detections across batch</th>
+              </tr>
+            </thead>
+            <tbody id="agg-tbody">
+              <tr><td colspan="3" class="muted">Run Index batch to build the catalog index.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">Inspect the export &amp; cropper code</h2>
+        <details class="show-code" data-src="../object-detector-core.mjs" data-label="OWASP CSV escaping, COCO JSON formatter & padded crop math">
+          <summary>
+            <span class="sc-badge">&lt;/&gt;</span>
+            <span>OWASP CSV, COCO JSON &amp; crop math (object-detector-core.mjs)</span>
+            <span class="sc-hint">View source</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/">Paul Kinlan</a>. On-device inference powered by
+      <a href="https://ai.google.dev/edge/mediapipe">MediaPipe Tasks</a>.
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        DEFAULT_VARIANT_ID,
+        filterDetections,
+        formatCocoJson,
+        formatDetectionsCsv,
+        SAMPLE_PHOTOS,
+        summarizeBatch,
+        WORKER_DETECTION_FLOOR,
+      } from "../object-detector-core.mjs";
+      import {
+        cropBoxToDataUrl,
+        decodeImage,
+        downloadCanvasPng,
+        downloadTextFile,
+        drawDetectionsCanvas,
+        ObjectDetectorEngine,
+        probeWebGL,
+        renderBoxChips,
+        renderWebGLNotice,
+        resolveAssetUrl,
+        wireImageInput,
+        yieldToMain,
+      } from "../object-detector-client.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const glProbe = probeWebGL();
+      renderWebGLNotice($("webgl-alert"), glProbe);
+
+      const PRESET_SAMPLES = SAMPLE_PHOTOS.slice(0, 6);
+      let engine = null;
+      let queue = [];
+      let activeItemId = null;
+      let selectedBoxId = null;
+      let nextItemSeq = 1;
+      let running = false;
+      let cancelRequested = false;
+      let batchEpoch = 0;
+
+      function setStatus(msg, kind = "") {
+        const el = $("status");
+        el.textContent = msg;
+        el.classList.remove("ok", "err");
+        if (kind) el.classList.add(kind);
+      }
+
+      function getThreshold() {
+        return Number($("thresh").value) || 0.28;
+      }
+
+      function itemVisibleBoxes(item) {
+        if (!item?.rawDetections) return [];
+        return filterDetections(item.rawDetections, {
+          scoreThreshold: getThreshold(),
+          maxResults: 40,
+        });
+      }
+
+      function activeRedactSet(boxes) {
+        const mode = $("redact-class").value;
+        if (mode === "none") return null;
+        if (mode === "all") return new Set(boxes.map((b) => b.label));
+        return new Set([mode]);
+      }
+
+      function renderPreview() {
+        const item = queue.find((x) => x.id === activeItemId) || queue[0] || null;
+        if (!item) {
+          $("preview-title").textContent = "Active photo preview & privacy cropper";
+          $("dl-preview").disabled = true;
+          $("dl-crop").disabled = true;
+          $("crop-chips").replaceChildren();
+          return;
+        }
+        activeItemId = item.id;
+        $("preview-title").textContent = `Preview: ${item.name}`;
+        const boxes = itemVisibleBoxes(item);
+        if (selectedBoxId && !boxes.some((b) => b.id === selectedBoxId)) {
+          selectedBoxId = boxes[0]?.id || null;
+        }
+        if (item.image) {
+          drawDetectionsCanvas($("preview"), item.image, boxes, {
+            selectedId: selectedBoxId,
+            redactLabels: activeRedactSet(boxes),
+          });
+          $("dl-preview").disabled = false;
+        } else {
+          $("dl-preview").disabled = true;
+        }
+        renderBoxChips($("crop-chips"), boxes, selectedBoxId, (box) => {
+          selectedBoxId = box.id;
+          renderPreview();
+        });
+        const sel = boxes.find((b) => b.id === selectedBoxId) || null;
+        $("dl-crop").disabled = !sel || !item.image;
+        $("crop-status").textContent = sel
+          ? `Selected #${sel.rank} ${sel.label} (${(sel.score * 100).toFixed(1)}%) — ${sel.width}×${sel.height} px ready to crop with ${$("crop-pad").value}% padding.`
+          : item.status === "done"
+            ? "No objects above threshold in this photo."
+            : "Run Index batch to detect objects in this photo.";
+      }
+
+      function renderQueue() {
+        const listEl = $("batch-list");
+        const frag = document.createDocumentFragment();
+        for (const item of queue) {
+          const row = document.createElement("div");
+          row.className = "od-batch-row";
+          row.setAttribute("role", "listitem");
+          row.dataset.active = String(item.id === activeItemId);
+
+          const thumb = document.createElement("img");
+          thumb.src = item.src;
+          thumb.alt = "";
+          thumb.width = 48;
+          thumb.height = 48;
+
+          const meta = document.createElement("div");
+          meta.className = "od-batch-meta";
+          const title = document.createElement("strong");
+          title.textContent = item.name;
+          const sub = document.createElement("span");
+          const shownCount = itemVisibleBoxes(item).length;
+          if (item.status === "done") {
+            sub.textContent = `${shownCount} box${shownCount === 1 ? "" : "es"} · ${item.inferenceMs} ms`;
+          } else if (item.status === "running") {
+            sub.textContent = "Running…";
+          } else if (item.status === "cancelled") {
+            sub.textContent = "Cancelled";
+          } else if (item.status === "error") {
+            sub.textContent = `Error: ${item.error || "failed"}`;
+          } else {
+            sub.textContent = "Queued";
+          }
+          meta.append(title, sub);
+
+          const actions = document.createElement("div");
+          actions.className = "od-batch-actions";
+
+          const viewBtn = document.createElement("button");
+          viewBtn.type = "button";
+          viewBtn.className = "secondary";
+          viewBtn.textContent = "Inspect";
+          viewBtn.addEventListener("click", () => {
+            activeItemId = item.id;
+            selectedBoxId = null;
+            renderQueue();
+            renderPreview();
+          });
+
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.className = "secondary";
+          removeBtn.textContent = "Remove";
+          removeBtn.disabled = running;
+          removeBtn.addEventListener("click", () => {
+            if (running) return;
+            if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+            queue = queue.filter((x) => x.id !== item.id);
+            if (activeItemId === item.id) activeItemId = queue[0]?.id || null;
+            renderAll();
+          });
+
+          actions.append(viewBtn, removeBtn);
+          row.append(thumb, meta, actions);
+          frag.append(row);
+        }
+        listEl.replaceChildren(frag);
+      }
+
+      function renderSummary() {
+        const normalizedItems = queue.map((item) => ({
+          ...item,
+          detections: itemVisibleBoxes(item),
+        }));
+        const sum = summarizeBatch(normalizedItems);
+        $("m-done").textContent = `${sum.completed} / ${sum.totalImages}`;
+        $("m-objs").textContent = String(sum.totalDetections);
+        $("m-classes").textContent = String(sum.uniqueClasses);
+        $("m-ms").textContent = sum.completed ? `${sum.meanInferenceMs} ms` : "–";
+        $("m-cancel").textContent = String(sum.cancelled);
+
+        const canExport = !running && sum.completed > 0;
+        $("exp-csv").disabled = !canExport;
+        $("exp-coco").disabled = !canExport;
+        $("run-batch").disabled = running || !engine || !queue.length || !glProbe.available;
+        $("cancel-batch").disabled = !running;
+
+        const tbody = $("agg-tbody");
+        if (!sum.topClasses.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 3;
+          td.className = "muted";
+          td.textContent = sum.completed
+            ? "No objects above the current score threshold."
+            : "Run Index batch to build the catalog index.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const c of sum.topClasses) {
+          const tr = document.createElement("tr");
+          [c.label, c.group, String(c.count)].forEach((txt, idx) => {
+            const td = document.createElement("td");
+            if (idx === 2) td.className = "od-mono";
+            td.textContent = txt;
+            tr.append(td);
+          });
+          frag.append(tr);
+        }
+        tbody.replaceChildren(frag);
+      }
+
+      function renderAll() {
+        renderQueue();
+        renderPreview();
+        renderSummary();
+      }
+
+      async function seedPresetQueue() {
+        if (running) return;
+        for (const item of queue) {
+          if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+        }
+        queue = [];
+        for (const sample of PRESET_SAMPLES) {
+          const src = resolveAssetUrl(sample.path, "../../../");
+          const img = await decodeImage(src);
+          queue.push({
+            id: `item-${nextItemSeq++}`,
+            name: `${sample.id}.webp`,
+            src,
+            objectUrl: null,
+            image: img,
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+            status: "pending",
+            rawDetections: null,
+            inferenceMs: null,
+            error: null,
+          });
+        }
+        activeItemId = queue[0]?.id || null;
+        selectedBoxId = null;
+        renderAll();
+        if (engine) {
+          setStatus(`Loaded ${queue.length} curated photos. Click Index batch to run.`);
+        }
+      }
+
+      async function runBatch() {
+        if (!glProbe.available) {
+          setStatus(glProbe.reason, "err");
+          return;
+        }
+        if (!engine || !queue.length || running) return;
+        const myEpoch = ++batchEpoch;
+        running = true;
+        cancelRequested = false;
+        const prog = $("batch-progress");
+        prog.hidden = false;
+        prog.max = queue.length;
+        prog.value = 0;
+
+        for (const item of queue) {
+          item.status = "pending";
+          item.rawDetections = null;
+          item.inferenceMs = null;
+          item.error = null;
+        }
+        renderAll();
+
+        let processed = 0;
+        for (const item of queue) {
+          if (cancelRequested || !engine || myEpoch !== batchEpoch) {
+            item.status = "cancelled";
+            continue;
+          }
+          item.status = "running";
+          activeItemId = item.id;
+          renderAll();
+          setStatus(`Indexing ${processed + 1} / ${queue.length}: ${item.name}…`);
+          await yieldToMain();
+          try {
+            const res = await engine.detect(item.image, {
+              scoreThreshold: WORKER_DETECTION_FLOOR,
+              maxResults: 40,
+            });
+            if (!res || cancelRequested || !engine || myEpoch !== batchEpoch) {
+              item.status = "cancelled";
+              continue;
+            }
+            item.rawDetections = res.detections;
+            item.width = res.width;
+            item.height = res.height;
+            item.inferenceMs = res.inferenceMs;
+            item.status = "done";
+            processed++;
+            prog.value = processed;
+          } catch (err) {
+            item.status = "error";
+            item.error = err?.message || String(err);
+          }
+          renderAll();
+        }
+
+        const wasCancelled = cancelRequested || !engine || myEpoch !== batchEpoch;
+        running = false;
+        cancelRequested = false;
+        prog.hidden = true;
+        renderAll();
+        if (wasCancelled) {
+          setStatus(`Batch stopped after ${processed} of ${queue.length} photo(s). Remaining rows marked cancelled.`);
+        } else {
+          setStatus(`Indexed ${processed} photo(s) locally on-device.`, "ok");
+        }
+      }
+
+      $("run-batch").addEventListener("click", () => void runBatch());
+      $("cancel-batch").addEventListener("click", () => {
+        if (!running) return;
+        cancelRequested = true;
+        $("cancel-batch").disabled = true;
+        setStatus("Cancelling after the current image finishes…");
+      });
+      $("load-preset").addEventListener("click", () => void seedPresetQueue());
+
+      $("thresh").addEventListener("input", () => {
+        $("thresh-out").value = Number($("thresh").value).toFixed(2);
+        renderAll();
+      });
+      $("redact-class").addEventListener("change", () => renderPreview());
+      $("crop-pad").addEventListener("input", () => {
+        $("pad-out").value = `${$("crop-pad").value}%`;
+        renderPreview();
+      });
+
+      $("dl-preview").addEventListener("click", () => {
+        const item = queue.find((x) => x.id === activeItemId);
+        if (!item) return;
+        void downloadCanvasPng($("preview"), `redacted-${item.name.replace(/\.[^.]+$/, "")}.png`);
+      });
+
+      $("dl-crop").addEventListener("click", () => {
+        const item = queue.find((x) => x.id === activeItemId);
+        if (!item?.image) return;
+        const box = itemVisibleBoxes(item).find((b) => b.id === selectedBoxId);
+        if (!box) return;
+        const pad = Number($("crop-pad").value) / 100;
+        const { dataUrl } = cropBoxToDataUrl(item.image, box, pad);
+        const a = document.createElement("a");
+        a.href = dataUrl;
+        a.download = `crop-${box.label.replace(/\s+/g, "-")}-${item.name.replace(/\.[^.]+$/, "")}.png`;
+        a.click();
+      });
+
+      $("exp-csv").addEventListener("click", () => {
+        const rows = [];
+        for (const item of queue) {
+          if (item.status !== "done") continue;
+          for (const d of itemVisibleBoxes(item)) {
+            rows.push({ ...d, image: item.name, variant: DEFAULT_VARIANT_ID });
+          }
+        }
+        downloadTextFile(formatDetectionsCsv(rows), "mediapipe-object-catalog.csv", "text/csv;charset=utf-8");
+      });
+
+      $("exp-coco").addEventListener("click", () => {
+        const done = queue
+          .filter((item) => item.status === "done")
+          .map((item) => ({
+            name: item.name,
+            width: item.width,
+            height: item.height,
+            detections: itemVisibleBoxes(item),
+          }));
+        downloadTextFile(
+          formatCocoJson(done, { variantId: DEFAULT_VARIANT_ID }),
+          "mediapipe-object-catalog.coco.json",
+          "application/json;charset=utf-8",
+        );
+      });
+
+      wireImageInput({
+        fileInput: $("batch-files"),
+        dropZone: $("drop-stage"),
+        multiple: true,
+        onFiles: async (files) => {
+          if (running) return;
+          for (const file of files) {
+            const url = URL.createObjectURL(file);
+            const img = await decodeImage(url);
+            queue.push({
+              id: `item-${nextItemSeq++}`,
+              name: file.name || `photo-${nextItemSeq}.png`,
+              src: url,
+              objectUrl: url,
+              image: img,
+              width: img.naturalWidth,
+              height: img.naturalHeight,
+              status: "pending",
+              rawDetections: null,
+              inferenceMs: null,
+              error: null,
+            });
+          }
+          activeItemId = queue[queue.length - 1]?.id || activeItemId;
+          renderAll();
+          setStatus(`Added ${files.length} local photo(s) to the queue.`);
+        },
+        onError: (msg) => setStatus(msg, "err"),
+      });
+
+      if (glProbe.available) {
+        createModelLoader({
+          mount: $("model-loader"),
+          model: {
+            modelId: "object_detector/efficientdet_lite0/int8/1",
+            name: "EfficientDet-Lite0 INT8",
+            runtime: "mediapipe",
+            dtype: "int8",
+            sizeMB: 4.6,
+            revision: "1682636013497226",
+            requiresWebGPU: false,
+          },
+          load: (onProgress) => ObjectDetectorEngine.create({ variantId: "lite0_int8", onProgress }),
+          onReady: (instance) => {
+            engine = instance;
+            renderSummary();
+            setStatus("EfficientDet-Lite0 INT8 ready — click Index batch to run.", "ok");
+          },
+          onError: (err) => setStatus(`Model load failed: ${err?.message || String(err)}`, "err"),
+          dispose: (instance) => instance?.terminate?.(),
+          onDispose: () => {
+            batchEpoch++;
+            cancelRequested = true;
+            running = false;
+            engine = null;
+            for (const item of queue) {
+              if (item.status === "running") item.status = "cancelled";
+            }
+            $("batch-progress").hidden = true;
+            renderAll();
+            setStatus("Model released from memory.");
+          },
+        });
+      } else {
+        setStatus(glProbe.reason, "err");
+      }
+
+      void seedPresetQueue();
+
+      globalThis.addEventListener(
+        "pagehide",
+        () => {
+          engine?.terminate?.();
+          for (const item of queue) {
+            if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+          }
+        },
+        { once: true },
+      );
+    </script>
+  </body>
+</html>

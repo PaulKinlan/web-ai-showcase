@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/object-detector/basics/" />
+    <meta property="og:url" content="https://webai.show/models/object-detector/basics/" />
+    <title>Basics: Threshold, Max Results &amp; Category Filter Studio — MediaPipe ObjectDetector · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore MediaPipe ObjectDetector scoreThreshold, maxResults, native categoryAllowlist and categoryDenylist filtering, confidence histograms, and pixel/normalized box telemetry on-device."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../object-detector.css" />
+    <link rel="icon" href="../../../favicon.ico" />
+  </head>
+  <body>
+    <a href="#content" class="od-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ObjectDetector (MediaPipe)</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header class="od-head">
+      <p class="eyebrow">basics · MediaPipe ObjectDetector · scoreThreshold · maxResults · allowlist / denylist</p>
+      <h1>Filter &amp; Box Telemetry Studio</h1>
+      <p class="lede">
+        Pass real <code>scoreThreshold</code>, <code>maxResults</code>, <code>categoryAllowlist</code>, and
+        <code>categoryDenylist</code> options directly to MediaPipe's <code>ObjectDetector.setOptions()</code>
+        in the worker and inspect every returned box in pixel and normalized coordinates.
+      </p>
+      <nav class="ladder-nav" aria-label="MediaPipe ObjectDetector use-case ladder">
+        <a href="../">Overview</a>
+        <a href="./" aria-current="page">Basics: Filter &amp; Telemetry</a>
+        <a href="../practical/">Practical: Batch &amp; Privacy</a>
+        <a href="../wild/">Wild: Webcam &amp; Robustness</a>
+        <a href="../multi-model/">Multi-model: Crop Classifier</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel od-workspace" aria-labelledby="studio-h">
+        <h2 id="studio-h" class="visually-hidden">Category filter and telemetry studio</h2>
+        <div id="webgl-alert" hidden></div>
+
+        <div class="od-toolbar">
+          <div class="od-segmented" id="preset-bar" role="group" aria-label="Category filter presets">
+            <button type="button" data-preset="all" aria-pressed="true">All 80 classes</button>
+            <button type="button" data-preset="people-gear" aria-pressed="false">Allow: person, backpack, handbag</button>
+            <button type="button" data-preset="animals" aria-pressed="false">Allow: cat, dog, bird</button>
+            <button type="button" data-preset="no-person" aria-pressed="false">Deny: person</button>
+          </div>
+          <label class="od-file-trigger" for="file-input">
+            <span>Choose photo</span>
+            <input id="file-input" type="file" accept="image/*" data-no-media-enhance aria-label="Upload photo for filter studio" />
+          </label>
+        </div>
+
+        <div class="od-samples" id="samples" role="group" aria-label="Curated sample images"></div>
+
+        <div class="od-controls">
+          <div class="od-field">
+            <label for="score-thresh">Score threshold: <output id="score-out" for="score-thresh">0.25</output></label>
+            <input id="score-thresh" type="range" min="0.10" max="0.90" step="0.01" value="0.25" />
+          </div>
+          <div class="od-field">
+            <label for="max-results">Max results: <output id="max-out" for="max-results">12</output></label>
+            <input id="max-results" type="range" min="1" max="25" step="1" value="12" />
+          </div>
+          <div class="od-field">
+            <label for="filter-mode">List mode</label>
+            <select id="filter-mode">
+              <option value="none">No list filter</option>
+              <option value="allow">categoryAllowlist (keep only)</option>
+              <option value="deny">categoryDenylist (exclude)</option>
+            </select>
+          </div>
+          <div class="od-field">
+            <label for="category-input">COCO labels (comma-separated)</label>
+            <input
+              id="category-input"
+              type="text"
+              placeholder="e.g. person, backpack, cat"
+              autocomplete="off"
+            />
+          </div>
+        </div>
+
+        <div class="od-toolbar">
+          <button id="apply-btn" type="button" class="primary" disabled>Apply options &amp; detect</button>
+          <button id="reset-btn" type="button" class="secondary">Reset filters</button>
+        </div>
+
+        <div class="od-stage" id="stage-wrap">
+          <div class="od-frame">
+            <canvas id="stage" role="img" aria-label="Filtered MediaPipe ObjectDetector output"></canvas>
+            <div id="box-layer" class="od-box-layer" role="group" aria-label="Filtered object boxes"></div>
+          </div>
+        </div>
+        <p id="photo-credit" class="od-credit"></p>
+
+        <div id="model-loader"></div>
+        <p id="status" class="status" role="status" aria-live="polite">Loading sample image…</p>
+        <p id="list-warn" class="muted" role="status" aria-live="polite"></p>
+
+        <div class="od-metrics" aria-label="Filter telemetry">
+          <div class="od-metric"><span>Returned boxes</span><strong id="m-shown">–</strong></div>
+          <div class="od-metric"><span>Inference</span><strong id="m-ms">–</strong></div>
+          <div class="od-metric"><span>Mean score</span><strong id="m-mean">–</strong></div>
+          <div class="od-metric"><span>Small / Med / Large</span><strong id="m-scale">–</strong></div>
+          <div class="od-metric"><span>Non-finite dropped</span><strong id="m-nan">–</strong></div>
+          <div class="od-metric"><span>Active filter</span><strong id="m-filter">None</strong></div>
+        </div>
+
+        <h3>Confidence score distribution</h3>
+        <div id="hist"></div>
+
+        <div class="od-table-wrap">
+          <table class="od-table">
+            <caption>Raw box telemetry (pixel bounds, normalized coordinates, scale bucket)</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Category</th>
+                <th scope="col">COCO ID</th>
+                <th scope="col">Score</th>
+                <th scope="col">Pixels (x, y, w×h)</th>
+                <th scope="col">Normalized (x, y, w, h)</th>
+                <th scope="col">Scale</th>
+              </tr>
+            </thead>
+            <tbody id="box-tbody">
+              <tr><td colspan="7" class="muted">Run detection to populate box telemetry.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">Inspect the filter logic</h2>
+        <details class="show-code" data-src="../worker.js" data-label="Native MediaPipe setOptions(scoreThreshold, maxResults, categoryAllowlist, categoryDenylist)">
+          <summary>
+            <span class="sc-badge">&lt;/&gt;</span>
+            <span>MediaPipe Worker options path (worker.js)</span>
+            <span class="sc-hint">View source</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/">Paul Kinlan</a>. On-device inference powered by
+      <a href="https://ai.google.dev/edge/mediapipe">MediaPipe Tasks</a>.
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        parseCategoryList,
+        SAMPLE_PHOTOS,
+        summarizeDetections,
+      } from "../object-detector-core.mjs";
+      import {
+        decodeImage,
+        drawDetectionsCanvas,
+        ObjectDetectorEngine,
+        probeWebGL,
+        renderBoxOverlayButtons,
+        renderHistogram,
+        renderSampleStrip,
+        renderWebGLNotice,
+        resolveAssetUrl,
+        updateCreditLine,
+        wireImageInput,
+      } from "../object-detector-client.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const glProbe = probeWebGL();
+      renderWebGLNotice($("webgl-alert"), glProbe);
+
+      const BASICS_SAMPLES = [
+        SAMPLE_PHOTOS[1], // people-group-hike (rich multi-class: person, backpack, handbag)
+        SAMPLE_PHOTOS[0], // obj-cat
+        SAMPLE_PHOTOS[4], // food-pizza
+        SAMPLE_PHOTOS[5], // obj-room
+        SAMPLE_PHOTOS[2], // bicycle-object
+      ];
+
+      let engine = null;
+      let activeSource = null;
+      let selectedBoxId = null;
+      let lastDetections = [];
+      let lastWidth = 0;
+      let lastHeight = 0;
+      let objectUrl = null;
+      let busy = false;
+      let seq = 0;
+
+      function setStatus(msg, kind = "") {
+        const el = $("status");
+        el.textContent = msg;
+        el.classList.remove("ok", "err");
+        if (kind) el.classList.add(kind);
+      }
+
+      function readWorkerOptions() {
+        const scoreThreshold = Number($("score-thresh").value) || 0.25;
+        const maxResults = Math.max(1, Math.min(25, Number($("max-results").value) || 12));
+        const mode = $("filter-mode").value;
+        const parsed = parseCategoryList($("category-input").value);
+        if (mode !== "none" && parsed.unknown.length) {
+          $("list-warn").textContent = `Note: not standard COCO labels (${parsed.unknown.join(", ")}) — MediaPipe will still receive your exact list.`;
+        } else {
+          $("list-warn").textContent = "";
+        }
+        return {
+          applyOptions: true,
+          scoreThreshold,
+          maxResults,
+          categoryAllowlist: mode === "allow" ? parsed.all : [],
+          categoryDenylist: mode === "deny" ? parsed.all : [],
+          mode,
+          parsed,
+        };
+      }
+
+      function renderTelemetry(detections, res) {
+        const summary = summarizeDetections(detections, res.width, res.height);
+        $("m-shown").textContent = String(detections.length);
+        $("m-ms").textContent = `${res.inferenceMs} ms`;
+        $("m-mean").textContent = detections.length ? `${(summary.meanScore * 100).toFixed(1)}%` : "–";
+        $("m-scale").textContent = `${summary.buckets.small} / ${summary.buckets.medium} / ${summary.buckets.large}`;
+        $("m-nan").textContent = String(res.nanCount ?? 0);
+
+        const opts = readWorkerOptions();
+        $("m-filter").textContent =
+          opts.mode === "allow" && opts.categoryAllowlist.length
+            ? `Allow (${opts.categoryAllowlist.length})`
+            : opts.mode === "deny" && opts.categoryDenylist.length
+              ? `Deny (${opts.categoryDenylist.length})`
+              : "None";
+
+        renderHistogram($("hist"), summary.bins);
+
+        const tbody = $("box-tbody");
+        if (!detections.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = "No objects matched these MediaPipe options.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const d of detections) {
+          const tr = document.createElement("tr");
+          const cells = [
+            String(d.rank),
+            d.label,
+            String(d.categoryId),
+            `${(d.score * 100).toFixed(1)}%`,
+            `${d.xmin}, ${d.ymin}, ${d.width}×${d.height}`,
+            `${d.normX.toFixed(3)}, ${d.normY.toFixed(3)}, ${d.normW.toFixed(3)}, ${d.normH.toFixed(3)}`,
+            d.sizeBucket,
+          ];
+          cells.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i !== 1 && i !== 6) td.className = "od-mono";
+            td.textContent = txt;
+            tr.append(td);
+          });
+          frag.append(tr);
+        }
+        tbody.replaceChildren(frag);
+      }
+
+      function redrawStage() {
+        if (!activeSource) return;
+        drawDetectionsCanvas($("stage"), activeSource, lastDetections, { selectedId: selectedBoxId });
+        renderBoxOverlayButtons(
+          $("box-layer"),
+          lastDetections,
+          lastWidth || activeSource.naturalWidth || activeSource.width,
+          lastHeight || activeSource.naturalHeight || activeSource.height,
+          selectedBoxId,
+          (box) => {
+            selectedBoxId = selectedBoxId === box.id ? null : box.id;
+            redrawStage();
+          },
+        );
+      }
+
+      async function runStudio() {
+        if (!glProbe.available) {
+          setStatus(glProbe.reason, "err");
+          return;
+        }
+        if (!engine || !activeSource || busy) return;
+        const mySeq = ++seq;
+        busy = true;
+        $("apply-btn").disabled = true;
+        const opts = readWorkerOptions();
+        setStatus("Applying native MediaPipe options and running inference…");
+        try {
+          const res = await engine.detect(activeSource, opts);
+          if (!res || mySeq !== seq) return;
+          lastDetections = res.detections;
+          lastWidth = res.width;
+          lastHeight = res.height;
+          selectedBoxId = res.detections[0]?.id || null;
+          redrawStage();
+          renderTelemetry(res.detections, res);
+          setStatus(
+            `Returned ${res.detections.length} box${res.detections.length === 1 ? "" : "es"} ` +
+              `(score ≥ ${opts.scoreThreshold.toFixed(2)}, maxResults=${opts.maxResults}) in ${res.inferenceMs} ms.`,
+            "ok",
+          );
+        } catch (error) {
+          if (mySeq !== seq) return;
+          setStatus(`Detection failed: ${error?.message || String(error)}`, "err");
+        } finally {
+          busy = false;
+          $("apply-btn").disabled = !engine || !activeSource || !glProbe.available;
+        }
+      }
+
+      async function setImage(src, sample) {
+        try {
+          const img = await decodeImage(src);
+          activeSource = img;
+          lastDetections = [];
+          lastWidth = img.naturalWidth;
+          lastHeight = img.naturalHeight;
+          selectedBoxId = null;
+          updateCreditLine($("photo-credit"), sample);
+          drawDetectionsCanvas($("stage"), img, []);
+          $("box-layer").replaceChildren();
+          if (engine && glProbe.available) {
+            await runStudio();
+          } else if (glProbe.available) {
+            setStatus("Image ready — download or wait for the model to run.");
+          }
+        } catch (error) {
+          setStatus(`Could not decode image: ${error?.message || String(error)}`, "err");
+        }
+      }
+
+      const PRESETS = {
+        all: { mode: "none", list: "", thresh: 0.25, max: 12 },
+        "people-gear": { mode: "allow", list: "person, backpack, handbag", thresh: 0.20, max: 15 },
+        animals: { mode: "allow", list: "cat, dog, bird", thresh: 0.20, max: 10 },
+        "no-person": { mode: "deny", list: "person", thresh: 0.20, max: 15 },
+      };
+
+      for (const btn of $("preset-bar").querySelectorAll("button[data-preset]")) {
+        btn.addEventListener("click", () => {
+          const p = PRESETS[btn.dataset.preset];
+          if (!p) return;
+          for (const peer of $("preset-bar").querySelectorAll("button[data-preset]")) {
+            peer.setAttribute("aria-pressed", String(peer === btn));
+          }
+          $("filter-mode").value = p.mode;
+          $("category-input").value = p.list;
+          $("score-thresh").value = String(p.thresh);
+          $("score-out").value = p.thresh.toFixed(2);
+          $("max-results").value = String(p.max);
+          $("max-out").value = String(p.max);
+          if (engine) void runStudio();
+        });
+      }
+
+      $("score-thresh").addEventListener("input", () => {
+        $("score-out").value = Number($("score-thresh").value).toFixed(2);
+      });
+      $("max-results").addEventListener("input", () => {
+        $("max-out").value = $("max-results").value;
+      });
+      $("apply-btn").addEventListener("click", () => void runStudio());
+      $("reset-btn").addEventListener("click", () => {
+        $("preset-bar").querySelector('button[data-preset="all"]')?.click();
+      });
+
+      renderSampleStrip(
+        $("samples"),
+        BASICS_SAMPLES,
+        BASICS_SAMPLES[0].id,
+        (sample) => void setImage(resolveAssetUrl(sample.path, "../../../"), sample),
+        { prefix: "../../../" },
+      );
+
+      wireImageInput({
+        fileInput: $("file-input"),
+        dropZone: $("stage-wrap"),
+        onFiles: async ([file]) => {
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+          objectUrl = URL.createObjectURL(file);
+          for (const peer of $("samples").querySelectorAll("button[data-sample-id]")) {
+            peer.setAttribute("aria-pressed", "false");
+          }
+          await setImage(objectUrl, null);
+        },
+        onError: (msg) => setStatus(msg, "err"),
+      });
+
+      if (glProbe.available) {
+        createModelLoader({
+          mount: $("model-loader"),
+          model: {
+            modelId: "object_detector/efficientdet_lite0/int8/1",
+            name: "EfficientDet-Lite0 INT8",
+            runtime: "mediapipe",
+            dtype: "int8",
+            sizeMB: 4.6,
+            revision: "1682636013497226",
+            requiresWebGPU: false,
+          },
+          load: (onProgress) => ObjectDetectorEngine.create({ variantId: "lite0_int8", onProgress }),
+          onReady: (instance) => {
+            engine = instance;
+            $("apply-btn").disabled = !activeSource;
+            setStatus("EfficientDet-Lite0 INT8 ready.", "ok");
+            if (activeSource) void runStudio();
+          },
+          onError: (err) => setStatus(`Model load failed: ${err?.message || String(err)}`, "err"),
+          dispose: (instance) => instance?.terminate?.(),
+          onDispose: () => {
+            engine = null;
+            $("apply-btn").disabled = true;
+            setStatus("Model released from memory.");
+          },
+        });
+      } else {
+        setStatus(glProbe.reason, "err");
+      }
+
+      void setImage(resolveAssetUrl(BASICS_SAMPLES[0].path, "../../../"), BASICS_SAMPLES[0]);
+
+      globalThis.addEventListener(
+        "pagehide",
+        () => {
+          engine?.terminate?.();
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+        },
+        { once: true },
+      );
+    </script>
+  </body>
+</html>

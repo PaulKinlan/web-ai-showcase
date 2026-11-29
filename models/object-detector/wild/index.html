@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/object-detector/wild/" />
+    <meta property="og:url" content="https://webai.show/models/object-detector/wild/" />
+    <title>Wild: Webcam, Lighting, Contrast &amp; Resolution Robustness — MediaPipe ObjectDetector · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test MediaPipe ObjectDetector across downscaling, low light, harsh contrast, and blur with real IoU recall metrics, or switch to live VIDEO-mode webcam detection locally."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../object-detector.css" />
+    <link rel="icon" href="../../../favicon.ico" />
+  </head>
+  <body>
+    <a href="#content" class="od-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ObjectDetector (MediaPipe)</a>
+      <span aria-hidden="true">/</span>
+      <span>Wild</span>
+    </nav>
+
+    <header class="od-head">
+      <p class="eyebrow">wild · live VIDEO-mode webcam · lighting · contrast · resolution robustness</p>
+      <h1>Live Webcam &amp; Robustness Explorer</h1>
+      <p class="lede">
+        Measure how real lighting, contrast, defocus blur, and spatial downscaling shift EfficientDet-Lite0
+        bounding boxes (IoU, recall, and confidence drift), or run live <code>VIDEO</code>-mode webcam
+        detection on-device.
+      </p>
+      <nav class="ladder-nav" aria-label="MediaPipe ObjectDetector use-case ladder">
+        <a href="../">Overview</a>
+        <a href="../basics/">Basics: Filter &amp; Telemetry</a>
+        <a href="../practical/">Practical: Batch &amp; Privacy</a>
+        <a href="./" aria-current="page">Wild: Webcam &amp; Robustness</a>
+        <a href="../multi-model/">Multi-model: Crop Classifier</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel od-workspace" aria-labelledby="wild-h">
+        <h2 id="wild-h" class="visually-hidden">Webcam and visual robustness workspace</h2>
+        <div id="webgl-alert" hidden></div>
+
+        <div class="od-toolbar">
+          <div class="od-segmented" id="mode-bar" role="group" aria-label="Choose Wild lab mode">
+            <button type="button" data-mode="stress" aria-pressed="true">Lighting &amp; Resolution Stress</button>
+            <button type="button" data-mode="webcam" aria-pressed="false">Live Webcam (VIDEO mode)</button>
+          </div>
+          <label class="od-file-trigger" for="file-input">
+            <span>Choose photo</span>
+            <input id="file-input" type="file" accept="image/*" data-no-media-enhance aria-label="Upload photo for robustness testing" />
+          </label>
+          <button id="run-suite" type="button" class="primary" disabled>Run 6-probe suite</button>
+        </div>
+
+        <div id="stress-pane" class="od-workspace">
+          <div class="od-samples" id="samples" role="group" aria-label="Curated sample images"></div>
+
+          <div class="od-controls">
+            <div class="od-field">
+              <label for="brightness">Brightness: <output id="bright-out" for="brightness">100%</output></label>
+              <input id="brightness" type="range" min="35" max="175" step="5" value="100" />
+            </div>
+            <div class="od-field">
+              <label for="contrast">Contrast: <output id="contrast-out" for="contrast">100%</output></label>
+              <input id="contrast" type="range" min="50" max="200" step="5" value="100" />
+            </div>
+            <div class="od-field">
+              <label for="blur">Blur: <output id="blur-out" for="blur">0.0 px</output></label>
+              <input id="blur" type="range" min="0" max="5" step="0.5" value="0" />
+            </div>
+            <div class="od-field">
+              <label for="scale">Resolution scale: <output id="scale-out" for="scale">1.00×</output></label>
+              <input id="scale" type="range" min="0.25" max="1.00" step="0.05" value="1.00" />
+            </div>
+            <div class="od-field">
+              <button id="run-custom" type="button" class="secondary" disabled>Test custom degradation</button>
+            </div>
+          </div>
+
+          <div class="od-split" id="drop-stage">
+            <div class="od-card">
+              <h3>Baseline reference</h3>
+              <canvas id="base-canvas" role="img" aria-label="Baseline unmodified photo detections"></canvas>
+              <p id="base-meta" class="od-mono muted">Awaiting baseline detection…</p>
+            </div>
+            <div class="od-card">
+              <h3 id="probe-title">Degraded probe</h3>
+              <canvas id="probe-canvas" role="img" aria-label="Degraded lighting/resolution photo detections"></canvas>
+              <p id="probe-meta" class="od-mono muted">Run a custom degradation or 6-probe suite.</p>
+            </div>
+          </div>
+          <p id="photo-credit" class="od-credit"></p>
+
+          <div class="od-metrics" aria-label="Probe drift telemetry">
+            <div class="od-metric"><span>Recall vs baseline</span><strong id="m-recall">–</strong></div>
+            <div class="od-metric"><span>Precision</span><strong id="m-prec">–</strong></div>
+            <div class="od-metric"><span>Mean matched IoU</span><strong id="m-iou">–</strong></div>
+            <div class="od-metric"><span>Mean conf Δ</span><strong id="m-delta">–</strong></div>
+            <div class="od-metric"><span>Missed / extra</span><strong id="m-diff">–</strong></div>
+          </div>
+
+          <div class="od-table-wrap">
+            <table class="od-table">
+              <caption>6-probe robustness benchmark (matched at IoU ≥ 0.45)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Probe</th>
+                  <th scope="col">Resolution</th>
+                  <th scope="col">Detections</th>
+                  <th scope="col">Recall</th>
+                  <th scope="col">Mean IoU</th>
+                  <th scope="col">Conf Δ</th>
+                  <th scope="col">Latency</th>
+                </tr>
+              </thead>
+              <tbody id="suite-tbody">
+                <tr><td colspan="7" class="muted">Run the 6-probe suite to measure lighting, blur, and downscale drift.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="webcam-pane" class="od-cam-panel" hidden>
+          <div class="od-toolbar">
+            <button id="cam-start" type="button" class="primary" disabled>Start live webcam</button>
+            <button id="cam-stop" type="button" class="secondary" disabled>Stop webcam</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">
+            Live VIDEO mode uses MediaPipe detectForVideo(bitmap, timestampMs). Camera frames never leave this device.
+          </p>
+          <div class="od-split">
+            <div class="od-card">
+              <h3>Camera feed</h3>
+              <video id="cam-video" playsinline muted aria-label="Live webcam video feed"></video>
+            </div>
+            <div class="od-card">
+              <h3>Live detections</h3>
+              <canvas id="cam-canvas" role="img" aria-label="Live webcam detections canvas"></canvas>
+              <p id="cam-metrics" class="od-mono muted">Idle.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="model-loader"></div>
+        <p id="status" class="status" role="status" aria-live="polite">Loading sample image…</p>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">Inspect the robustness &amp; VIDEO-mode code</h2>
+        <details class="show-code" data-src="../object-detector-core.mjs" data-label="IoU matching, recall/precision drift & degradation probe definitions">
+          <summary>
+            <span class="sc-badge">&lt;/&gt;</span>
+            <span>IoU matching &amp; robustness probes (object-detector-core.mjs)</span>
+            <span class="sc-hint">View source</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/">Paul Kinlan</a>. On-device inference powered by
+      <a href="https://ai.google.dev/edge/mediapipe">MediaPipe Tasks</a>.
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        filterDetections,
+        matchDetections,
+        SAMPLE_PHOTOS,
+        WILD_PROBES,
+      } from "../object-detector-core.mjs";
+      import {
+        createCameraController,
+        decodeImage,
+        drawDetectionsCanvas,
+        ObjectDetectorEngine,
+        probeWebGL,
+        renderSampleStrip,
+        renderTransformedCanvas,
+        renderWebGLNotice,
+        resolveAssetUrl,
+        updateCreditLine,
+        wireImageInput,
+        yieldToMain,
+      } from "../object-detector-client.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const glProbe = probeWebGL();
+      renderWebGLNotice($("webgl-alert"), glProbe);
+
+      const WILD_SAMPLES = [
+        SAMPLE_PHOTOS[0], // obj-cat
+        SAMPLE_PHOTOS[1], // people-group-hike
+        SAMPLE_PHOTOS[2], // bicycle-object
+        SAMPLE_PHOTOS[4], // food-pizza
+        SAMPLE_PHOTOS[6], // city-street
+      ];
+
+      let engine = null;
+      let activeSource = null;
+      let baselineBoxes = [];
+      let baselineW = 0;
+      let baselineH = 0;
+      let objectUrl = null;
+      let busy = false;
+      let liveRunning = false;
+      let rafId = 0;
+      const SCORE_CUTOFF = 0.25;
+
+      function setStatus(msg, kind = "") {
+        const el = $("status");
+        el.textContent = msg;
+        el.classList.remove("ok", "err");
+        if (kind) el.classList.add(kind);
+      }
+
+      function scaleBoxesToRef(boxes, fromW, fromH, toW, toH) {
+        const sx = toW / Math.max(1, fromW);
+        const sy = toH / Math.max(1, fromH);
+        return boxes.map((b) => ({
+          ...b,
+          xmin: b.xmin * sx,
+          ymin: b.ymin * sy,
+          xmax: b.xmax * sx,
+          ymax: b.ymax * sy,
+        }));
+      }
+
+      function resetProbeMetrics() {
+        $("m-recall").textContent = "–";
+        $("m-prec").textContent = "–";
+        $("m-iou").textContent = "–";
+        $("m-delta").textContent = "–";
+        $("m-diff").textContent = "–";
+      }
+
+      function setSlidersDisabled(disabled) {
+        for (const id of ["brightness", "contrast", "blur", "scale"]) {
+          $(id).disabled = disabled;
+        }
+      }
+
+      async function ensureBaseline() {
+        if (!engine || !activeSource) return null;
+        const res = await engine.detect(activeSource, {
+          runningMode: "IMAGE",
+          scoreThreshold: SCORE_CUTOFF,
+          maxResults: 25,
+          applyOptions: true,
+        });
+        if (!res) return null;
+        baselineBoxes = filterDetections(res.detections, { scoreThreshold: SCORE_CUTOFF, maxResults: 25 });
+        baselineW = res.width;
+        baselineH = res.height;
+        drawDetectionsCanvas($("base-canvas"), activeSource, baselineBoxes);
+        $("base-meta").textContent = `${baselineW}×${baselineH} · ${baselineBoxes.length} boxes · ${res.inferenceMs} ms`;
+        return res;
+      }
+
+      async function runSingleProbe(probe) {
+        if (!engine || !activeSource) return null;
+        const transformed = renderTransformedCanvas(activeSource, probe);
+        const res = await engine.detect(transformed, {
+          runningMode: "IMAGE",
+          scoreThreshold: SCORE_CUTOFF,
+          maxResults: 25,
+          applyOptions: true,
+        });
+        if (!res) return null;
+        const probeBoxes = filterDetections(res.detections, { scoreThreshold: SCORE_CUTOFF, maxResults: 25 });
+        const scaledForMatch = scaleBoxesToRef(probeBoxes, res.width, res.height, baselineW, baselineH);
+        const diff = matchDetections(baselineBoxes, scaledForMatch, 0.45);
+        drawDetectionsCanvas($("probe-canvas"), transformed, probeBoxes);
+        $("probe-title").textContent = `Degraded probe: ${probe.label}`;
+        $("probe-meta").textContent = `${res.width}×${res.height} · ${probeBoxes.length} boxes · ${res.inferenceMs} ms`;
+        $("m-recall").textContent = `${(diff.recall * 100).toFixed(1)}%`;
+        $("m-prec").textContent = `${(diff.precision * 100).toFixed(1)}%`;
+        $("m-iou").textContent = diff.matchedCount ? diff.meanIoU.toFixed(3) : "–";
+        $("m-delta").textContent = diff.matchedCount
+          ? `${diff.meanConfDelta >= 0 ? "+" : ""}${(diff.meanConfDelta * 100).toFixed(1)}%`
+          : "–";
+        $("m-diff").textContent = `${diff.missedCount} / ${diff.extraCount}`;
+        return { probe, res, probeBoxes, diff };
+      }
+
+      async function runCustomProbe() {
+        if (!glProbe.available) {
+          setStatus(glProbe.reason, "err");
+          return;
+        }
+        if (!engine || !activeSource || busy) return;
+        busy = true;
+        setSlidersDisabled(true);
+        $("run-custom").disabled = true;
+        $("run-suite").disabled = true;
+        try {
+          if (!baselineBoxes.length && !baselineW) await ensureBaseline();
+          const probe = {
+            id: "custom",
+            label: `Custom (B${$("brightness").value}% C${$("contrast").value}% blur ${$("blur").value}px ${$("scale").value}×)`,
+            brightness: Number($("brightness").value),
+            contrast: Number($("contrast").value),
+            blurPx: Number($("blur").value),
+            scale: Number($("scale").value),
+          };
+          setStatus(`Running ${probe.label}…`);
+          const out = await runSingleProbe(probe);
+          if (out) {
+            setStatus(
+              `${probe.label}: ${(out.diff.recall * 100).toFixed(1)}% recall (${out.diff.matchedCount}/${baselineBoxes.length} matched) in ${out.res.inferenceMs} ms.`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          setStatus(`Probe failed: ${err?.message || String(err)}`, "err");
+        } finally {
+          busy = false;
+          setSlidersDisabled(false);
+          $("run-custom").disabled = !engine || !activeSource;
+          $("run-suite").disabled = !engine || !activeSource;
+        }
+      }
+
+      async function runSixProbeSuite() {
+        if (!glProbe.available) {
+          setStatus(glProbe.reason, "err");
+          return;
+        }
+        if (!engine || !activeSource || busy) return;
+        busy = true;
+        setSlidersDisabled(true);
+        $("run-custom").disabled = true;
+        $("run-suite").disabled = true;
+        const tbody = $("suite-tbody");
+        tbody.replaceChildren();
+        try {
+          setStatus("Running baseline reference…");
+          await ensureBaseline();
+          for (const probe of WILD_PROBES) {
+            if (!engine) break;
+            setStatus(`Running probe: ${probe.label}…`);
+            await yieldToMain();
+            const out = await runSingleProbe(probe);
+            if (!out) break;
+            const tr = document.createElement("tr");
+            const cells = [
+              probe.label,
+              `${out.res.width}×${out.res.height}`,
+              String(out.probeBoxes.length),
+              `${(out.diff.recall * 100).toFixed(1)}%`,
+              out.diff.matchedCount ? out.diff.meanIoU.toFixed(3) : "–",
+              out.diff.matchedCount
+                ? `${out.diff.meanConfDelta >= 0 ? "+" : ""}${(out.diff.meanConfDelta * 100).toFixed(1)}%`
+                : "–",
+              `${out.res.inferenceMs} ms`,
+            ];
+            cells.forEach((txt, idx) => {
+              const td = document.createElement("td");
+              if (idx > 0) td.className = "od-mono";
+              td.textContent = txt;
+              tr.append(td);
+            });
+            tbody.append(tr);
+          }
+          setStatus("Completed 6-probe lighting, contrast, blur & resolution suite.", "ok");
+        } catch (err) {
+          setStatus(`Suite failed: ${err?.message || String(err)}`, "err");
+        } finally {
+          busy = false;
+          setSlidersDisabled(false);
+          $("run-custom").disabled = !engine || !activeSource;
+          $("run-suite").disabled = !engine || !activeSource;
+        }
+      }
+
+      async function loadPhoto(src, sample) {
+        try {
+          const img = await decodeImage(src);
+          activeSource = img;
+          baselineBoxes = [];
+          baselineW = 0;
+          baselineH = 0;
+          resetProbeMetrics();
+          updateCreditLine($("photo-credit"), sample);
+          drawDetectionsCanvas($("base-canvas"), img, []);
+          drawDetectionsCanvas($("probe-canvas"), img, []);
+          $("base-meta").textContent = `${img.naturalWidth}×${img.naturalHeight} · ready`;
+          $("probe-meta").textContent = "Run custom degradation or 6-probe suite.";
+          if (engine && glProbe.available) {
+            await ensureBaseline();
+          }
+        } catch (err) {
+          setStatus(`Could not decode photo: ${err?.message || String(err)}`, "err");
+        }
+      }
+
+      // Live webcam (VIDEO mode)
+      const cam = createCameraController({
+        videoEl: $("cam-video"),
+        statusEl: $("cam-status"),
+        onStateChange: (open) => {
+          $("cam-stop").disabled = !open;
+          if (!open) stopWebcamLoop();
+        },
+      });
+
+      function stopWebcamLoop() {
+        liveRunning = false;
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+
+      async function webcamTick() {
+        if (!liveRunning || !engine || !cam.isOpen()) return;
+        const video = $("cam-video");
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          try {
+            const res = await engine.detect(video, {
+              runningMode: "VIDEO",
+              timestampMs: performance.now(),
+              scoreThreshold: 0.30,
+              maxResults: 12,
+              channel: "video",
+            });
+            if (res && liveRunning) {
+              drawDetectionsCanvas($("cam-canvas"), video, res.detections);
+              $("cam-metrics").textContent =
+                `VIDEO mode · ${res.detections.length} boxes · ${res.inferenceMs} ms/frame`;
+            }
+          } catch (err) {
+            setStatus(`Webcam detection error: ${err?.message || String(err)}`, "err");
+            stopWebcamLoop();
+            return;
+          }
+        }
+        if (liveRunning) rafId = requestAnimationFrame(() => void webcamTick());
+      }
+
+      $("cam-start").addEventListener("click", async () => {
+        if (!glProbe.available) {
+          setStatus(glProbe.reason, "err");
+          return;
+        }
+        if (!engine) return;
+        const ok = await cam.open();
+        if (!ok) return;
+        liveRunning = true;
+        void webcamTick();
+      });
+
+      $("cam-stop").addEventListener("click", () => {
+        stopWebcamLoop();
+        cam.close();
+        $("cam-metrics").textContent = "Webcam stopped.";
+      });
+
+      for (const btn of $("mode-bar").querySelectorAll("button[data-mode]")) {
+        btn.addEventListener("click", () => {
+          const mode = btn.dataset.mode;
+          for (const peer of $("mode-bar").querySelectorAll("button[data-mode]")) {
+            peer.setAttribute("aria-pressed", String(peer === btn));
+          }
+          const isWebcam = mode === "webcam";
+          $("stress-pane").hidden = isWebcam;
+          $("webcam-pane").hidden = !isWebcam;
+          $("run-suite").hidden = isWebcam;
+          if (!isWebcam) {
+            stopWebcamLoop();
+            cam.close();
+          }
+        });
+      }
+
+      $("brightness").addEventListener("input", () => {
+        $("bright-out").value = `${$("brightness").value}%`;
+        resetProbeMetrics();
+      });
+      $("contrast").addEventListener("input", () => {
+        $("contrast-out").value = `${$("contrast").value}%`;
+        resetProbeMetrics();
+      });
+      $("blur").addEventListener("input", () => {
+        $("blur-out").value = `${Number($("blur").value).toFixed(1)} px`;
+        resetProbeMetrics();
+      });
+      $("scale").addEventListener("input", () => {
+        $("scale-out").value = `${Number($("scale").value).toFixed(2)}×`;
+        resetProbeMetrics();
+      });
+
+      $("run-custom").addEventListener("click", () => void runCustomProbe());
+      $("run-suite").addEventListener("click", () => void runSixProbeSuite());
+
+      renderSampleStrip(
+        $("samples"),
+        WILD_SAMPLES,
+        WILD_SAMPLES[0].id,
+        (sample) => void loadPhoto(resolveAssetUrl(sample.path, "../../../"), sample),
+        { prefix: "../../../" },
+      );
+
+      wireImageInput({
+        fileInput: $("file-input"),
+        dropZone: $("drop-stage"),
+        onFiles: async ([file]) => {
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+          objectUrl = URL.createObjectURL(file);
+          for (const peer of $("samples").querySelectorAll("button[data-sample-id]")) {
+            peer.setAttribute("aria-pressed", "false");
+          }
+          await loadPhoto(objectUrl, null);
+        },
+        onError: (msg) => setStatus(msg, "err"),
+      });
+
+      if (glProbe.available) {
+        createModelLoader({
+          mount: $("model-loader"),
+          model: {
+            modelId: "object_detector/efficientdet_lite0/int8/1",
+            name: "EfficientDet-Lite0 INT8",
+            runtime: "mediapipe",
+            dtype: "int8",
+            sizeMB: 4.6,
+            revision: "1682636013497226",
+            requiresWebGPU: false,
+          },
+          load: (onProgress) => ObjectDetectorEngine.create({ variantId: "lite0_int8", onProgress }),
+          onReady: (instance) => {
+            engine = instance;
+            $("run-custom").disabled = !activeSource;
+            $("run-suite").disabled = !activeSource;
+            $("cam-start").disabled = false;
+            setStatus("EfficientDet-Lite0 INT8 ready.", "ok");
+            if (activeSource) void ensureBaseline();
+          },
+          onError: (err) => setStatus(`Model load failed: ${err?.message || String(err)}`, "err"),
+          dispose: (instance) => instance?.terminate?.(),
+          onDispose: () => {
+            stopWebcamLoop();
+            cam.close();
+            engine = null;
+            $("run-custom").disabled = true;
+            $("run-suite").disabled = true;
+            $("cam-start").disabled = true;
+            setStatus("Model released from memory.");
+          },
+        });
+      } else {
+        setStatus(glProbe.reason, "err");
+      }
+
+      void loadPhoto(resolveAssetUrl(WILD_SAMPLES[0].path, "../../../"), WILD_SAMPLES[0]);
+
+      globalThis.addEventListener(
+        "pagehide",
+        () => {
+          stopWebcamLoop();
+          cam.close();
+          engine?.terminate?.();
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+        },
+        { once: true },
+      );
+    </script>
+  </body>
+</html>
