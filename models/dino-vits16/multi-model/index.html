@@ -901,7 +901,7 @@
         syncControls();
       }
 
-      async function runStage1Detect() {
+      async function runStage1Detect({ autoChain = false } = {}) {
         if (!detReady || detBusy || !currentImg || hasInputError) return false;
         const mySeq = ++detSeq;
         const snapKey = currentImageKey;
@@ -949,7 +949,13 @@
           renderAll();
           setStatus(
             `Stage 1 found ${sceneCrops.length} object(s) in ${res.ms} ms.` +
-              (dinoReady ? " Running Stage 2 (DINO v1) crop embeddings…" : " Prepare Stage 2 (DINO v1) to embed crops."),
+              (autoChain && dinoReady && sceneCrops.length > 0
+                ? " Running Stage 2 (DINO v1) crop embeddings…"
+                : dinoReady && sceneCrops.length > 0
+                ? " Stage 2 (DINO v1) ready — click Stage 2 Only or Run Full Pipeline to embed crops."
+                : !dinoReady
+                ? " Prepare Stage 2 (DINO v1) to embed crops."
+                : ""),
           );
           return true;
         } catch (err) {
@@ -965,7 +971,7 @@
       }
 
       async function runStage2EmbedCrops() {
-        if (!dinoReady || dinoBusy || !currentImg || hasInputError) return false;
+        if (!dinoReady || dinoBusy || !currentImg || !lastDetRaw || hasInputError) return false;
         if (!sceneCrops.length) {
           setStatus("No Stage 1 object boxes above confidence threshold to embed.");
           return false;
@@ -979,7 +985,9 @@
         let totalMs = 0;
         try {
           for (let i = 0; i < sceneCrops.length; i++) {
-            if (mySeq !== dinoSeq || !dinoReady || snapKey !== currentImageKey || hasInputError) return false;
+            if (mySeq !== dinoSeq || !dinoReady || !lastDetRaw || sceneCrops.length === 0 || snapKey !== currentImageKey || hasInputError) {
+              return false;
+            }
             const c = sceneCrops[i];
             setStatus(`Stage 2: Embedding crop ${i + 1}/${sceneCrops.length} (${c.label}) with DINO v1…`);
 
@@ -989,15 +997,22 @@
               height: c.cropH,
               includePatches: false,
             });
-            if (mySeq !== dinoSeq || !dinoReady || snapKey !== currentImageKey || hasInputError) return false;
+            if (mySeq !== dinoSeq || !dinoReady || !lastDetRaw || sceneCrops.length === 0 || snapKey !== currentImageKey || hasInputError) {
+              return false;
+            }
 
             c.embedding = res.clsUnit;
             c.nanCount = res.nanCount;
             totalMs += res.ms;
             await yieldToMain();
+            if (mySeq !== dinoSeq || !dinoReady || !lastDetRaw || sceneCrops.length === 0 || snapKey !== currentImageKey || hasInputError) {
+              return false;
+            }
           }
 
-          if (mySeq !== dinoSeq || !dinoReady || snapKey !== currentImageKey) return false;
+          if (mySeq !== dinoSeq || !dinoReady || !lastDetRaw || sceneCrops.length === 0 || snapKey !== currentImageKey || hasInputError) {
+            return false;
+          }
           lastDinoMs = totalMs;
 
           if (crossPhotoCheck.checked) {
@@ -1027,7 +1042,7 @@
       }
 
       async function runFullPipeline() {
-        const ok1 = await runStage1Detect();
+        const ok1 = await runStage1Detect({ autoChain: true });
         if (ok1 && dinoReady && sceneCrops.length > 0) {
           await runStage2EmbedCrops();
         }
@@ -1118,14 +1133,24 @@
         }
       });
 
-      runFullBtn.addEventListener("click", () => void runFullPipeline());
-      runDetBtn.addEventListener("click", () => void runStage1Detect());
-      runDinoBtn.addEventListener("click", () => void runStage2EmbedCrops());
+      runFullBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void runFullPipeline();
+      });
+      runDetBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void runStage1Detect();
+      });
+      runDinoBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void runStage2EmbedCrops();
+      });
       confRange.addEventListener("input", () => {
         confOut.textContent = Number(confRange.value).toFixed(2);
       });
       confRange.addEventListener("change", () => {
         if (!lastDetRaw || anyBusy()) return;
+        lastDinoMs = null;
         const boxes = getFilteredBoxes();
         sceneCrops = boxes.map((b, i) => {
           const prepCrop = extractCropForDino(currentImg, b.normBox);
@@ -1168,7 +1193,11 @@
         dropZone,
         fileInput,
         onFiles: (files) => void handleFiles(files),
-        onReject: (msg) => {
+        onReject: (msg, info) => {
+          if (info?.locked) {
+            setStatus(msg, false);
+            return;
+          }
           hasInputError = true;
           setStatus(msg, true);
         },
@@ -1177,7 +1206,11 @@
 
       wireWindowPaste({
         onFiles: (files) => void handleFiles(files),
-        onReject: (msg) => {
+        onReject: (msg, info) => {
+          if (info?.locked) {
+            setStatus(msg, false);
+            return;
+          }
           hasInputError = true;
           setStatus(msg, true);
         },
@@ -1271,7 +1304,7 @@
               setStatus(
                 `Stage 1 (D-FINE 365) ${cleared ? "cleared from cache" : "released from memory"} — Stage 2 (DINO v1) stays ready.`,
               );
-            } else if (sibSnap.isReleased || sibSnap.operation === "releasing") {
+            } else if (sibSnap.isReleased || sibSnap.operation === "releasing" || sibSnap.operation === "clearing") {
               setStatus(
                 `Both stages ${cleared ? "cleared from cache" : "released from memory"} — reload above to re-run D-FINE 365 → DINO v1.`,
               );
@@ -1342,7 +1375,7 @@
               setStatus(
                 `Stage 2 (DINO v1) ${cleared ? "cleared from cache" : "released from memory"} — Stage 1 (D-FINE 365) stays ready.`,
               );
-            } else if (sibSnap.isReleased || sibSnap.operation === "releasing") {
+            } else if (sibSnap.isReleased || sibSnap.operation === "releasing" || sibSnap.operation === "clearing") {
               setStatus(
                 `Both stages ${cleared ? "cleared from cache" : "released from memory"} — reload above to re-run D-FINE 365 → DINO v1.`,
               );

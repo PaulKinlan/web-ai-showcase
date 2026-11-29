@@ -120,6 +120,35 @@
         cursor: pointer;
         margin: 0;
       }
+      .sample-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 6.2rem), 1fr));
+        gap: 0.45rem;
+        margin: 0.6rem 0 0;
+      }
+      .w-thumb-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+        padding: 0.25rem;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bg-raised);
+        font-size: 0.7rem;
+        color: var(--muted);
+      }
+      .w-thumb-card img {
+        inline-size: 100%;
+        block-size: 3.3rem;
+        object-fit: cover;
+        border-radius: 4px;
+        display: block;
+      }
+      .w-thumb-card span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .w-stage-shell {
         position: relative;
         margin-top: 0.8rem;
@@ -309,6 +338,8 @@
         <p class="status" id="status" role="status" aria-live="polite">
           Initialise DINO v1 ViT-S/16 above, then click any 14×14 cell on Photo A to find its top-K matches in Photo B.
         </p>
+
+        <div class="sample-strip" id="pairCreditStrip" aria-label="Active sample pair photos"></div>
       </section>
 
       <section class="panel" aria-labelledby="canvas-h">
@@ -464,6 +495,7 @@
       const uploadA = $("uploadA");
       const uploadB = $("uploadB");
       const statusEl = $("status");
+      const pairCreditStrip = $("pairCreditStrip");
       const stageShell = $("stageShell");
       const arcSvg = $("arcSvg");
       const dropCardA = $("dropCardA");
@@ -495,6 +527,8 @@
       let labelB = "";
       let urlA = null;
       let urlB = null;
+      let creditUrlA = "";
+      let creditUrlB = "";
       let featA = null;
       let featB = null;
       let mutualData = null;
@@ -559,6 +593,37 @@
         }
       }
 
+      function renderCreditStrip() {
+        const frag = document.createDocumentFragment();
+        const active = [
+          { label: `A: ${labelA}`, url: creditUrlA },
+          { label: `B: ${labelB}`, url: creditUrlB },
+        ].filter((x) => x.url);
+        for (const item of active) {
+          const card = document.createElement("div");
+          card.className = "w-thumb-card";
+          const img = document.createElement("img");
+          img.src = item.url;
+          img.alt = item.label;
+          img.decoding = "async";
+          const sp = document.createElement("span");
+          sp.textContent = item.label;
+          card.append(img, sp);
+          frag.append(card);
+        }
+        pairCreditStrip.replaceChildren(frag);
+      }
+
+      function resetInvarianceTable() {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.className = "muted";
+        td.textContent = 'Click "Run 6-Transform Invariance Suite on Photo A" to measure live retention.';
+        tr.append(td);
+        invTbody.replaceChildren(tr);
+      }
+
       function drawArcs(arcs) {
         arcSvg.replaceChildren();
         if (!arcs.length || !canvasA.width || !canvasB.width) return;
@@ -605,6 +670,19 @@
           $("titleA").textContent = `Photo A · ${labelA}`;
           $("titleB").textContent = `Photo B · ${labelB}`;
           matchCaption.textContent = "Initialise DINO v1 above to extract both 14×14 patch grids.";
+          $("mSrc").textContent = "–";
+          $("mDst").textContent = "–";
+          $("mCos").textContent = "–";
+          $("mCycle").textContent = "–";
+          $("mMutual").textContent = "–";
+          $("mClsPair").textContent = "–";
+          const phTr = document.createElement("tr");
+          const phTd = document.createElement("td");
+          phTd.colSpan = 4;
+          phTd.className = "muted";
+          phTd.textContent = "Extract pair features above to list top-K matching patches.";
+          phTr.append(phTd);
+          topKTbody.replaceChildren(phTr);
           return;
         }
 
@@ -819,12 +897,12 @@
             });
             invTbody.replaceChildren(...trEls);
             await yieldToMain();
+            if (mySeq !== runSeq || !modelReady || hasInputError) return;
           }
 
+          if (mySeq !== runSeq || !modelReady || hasInputError) return;
           invRows = builtRows;
-          if (mySeq === runSeq) {
-            setStatus(`Invariance suite complete across ${builtRows.length} transforms for "${labelA}".`);
-          }
+          setStatus(`Invariance suite complete across ${builtRows.length} transforms for "${labelA}".`);
         } catch (err) {
           if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
           setStatus(`Invariance suite error: ${err?.message || err}`, true);
@@ -849,16 +927,21 @@
         featA = null;
         featB = null;
         mutualData = null;
+        mutualMode = false;
+        lastCorr = null;
         invRows = [];
+        resetInvarianceTable();
         markPairChip(pair.id);
         setStatus(`Loading pair "${pair.label}"…`);
 
         const src = PRESET_MAP.get(pair.sourceId);
         const dst = PRESET_MAP.get(pair.targetId);
         try {
+          const srcUrl = resolveMediaUrl(src.repoPath);
+          const dstUrl = resolveMediaUrl(dst.repoPath);
           const [a, b] = await Promise.all([
-            loadImageElement(resolveMediaUrl(src.repoPath)),
-            loadImageElement(resolveMediaUrl(dst.repoPath)),
+            loadImageElement(srcUrl),
+            loadImageElement(dstUrl),
           ]);
           if (myPairSeq !== pairSeq || myUploadSeq !== uploadSeq) return;
           revokeSideUrl("A");
@@ -867,6 +950,9 @@
           imgB = b;
           labelA = src.label;
           labelB = dst.label;
+          creditUrlA = srcUrl;
+          creditUrlB = dstUrl;
+          renderCreditStrip();
           renderCorrespondence();
           syncControls();
           if (modelReady) await extractPair();
@@ -900,17 +986,23 @@
           revokeSideUrl(side);
           if (side === "A") {
             urlA = objectUrl;
+            creditUrlA = objectUrl;
             imgA = img;
             labelA = name;
             featA = null;
             invRows = [];
+            resetInvarianceTable();
           } else {
             urlB = objectUrl;
+            creditUrlB = objectUrl;
             imgB = img;
             labelB = name;
             featB = null;
           }
           mutualData = null;
+          mutualMode = false;
+          lastCorr = null;
+          renderCreditStrip();
           renderCorrespondence();
           syncControls();
           if (modelReady && imgA && imgB) await extractPair();
@@ -966,8 +1058,14 @@
       leftBtn.addEventListener("click", () => moveQuery(0, -1));
       rightBtn.addEventListener("click", () => moveQuery(0, 1));
       topKSelect.addEventListener("change", renderCorrespondence);
-      computePairBtn.addEventListener("click", () => void extractPair());
-      runInvBtn.addEventListener("click", () => void runInvarianceSuite());
+      computePairBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void extractPair();
+      });
+      runInvBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void runInvarianceSuite();
+      });
       mutualModeBtn.addEventListener("click", () => {
         mutualMode = !mutualMode;
         renderCorrespondence();
@@ -977,7 +1075,11 @@
         dropZone: dropCardA,
         fileInput: uploadA,
         onFiles: (files) => void handleSideUpload(files, "A"),
-        onReject: (msg) => {
+        onReject: (msg, info) => {
+          if (info?.locked) {
+            setStatus(msg, false);
+            return;
+          }
           hasInputError = true;
           setStatus(msg, true);
         },
@@ -988,7 +1090,11 @@
         dropZone: dropCardB,
         fileInput: uploadB,
         onFiles: (files) => void handleSideUpload(files, "B"),
-        onReject: (msg) => {
+        onReject: (msg, info) => {
+          if (info?.locked) {
+            setStatus(msg, false);
+            return;
+          }
           hasInputError = true;
           setStatus(msg, true);
         },
@@ -1058,7 +1164,10 @@
           featA = null;
           featB = null;
           mutualData = null;
+          mutualMode = false;
           lastCorr = null;
+          invRows = [];
+          resetInvarianceTable();
           renderCorrespondence();
           syncControls();
           setStatus("DINO v1 ViT-S/16 released from memory. Reload to recompute correspondences.");

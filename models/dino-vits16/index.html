@@ -818,6 +818,7 @@
         fileInput.disabled = busy;
         camBtn.disabled = camStarting;
         camBtn.textContent = camOpen ? "Stop Camera" : "Take Photo";
+        snapBtn.disabled = busy || !camOpen;
         exportJsonBtn.disabled = !hasFeatures;
         exportCsvBtn.disabled = !hasFeatures;
         patchUpBtn.disabled = !hasFeatures;
@@ -874,6 +875,16 @@
           });
           canvasImageMeta.textContent = `Photo: ${currentLabel} (${currentImg.naturalWidth}×${currentImg.naturalHeight})`;
           canvasPatchMeta.textContent = "Run DINO v1 above to probe all 196 spatial patches";
+          $("mBackend").textContent = "–";
+          $("mShape").textContent = "–";
+          $("mLatency").textContent = "–";
+          $("mClsNorm").textContent = "–";
+          $("mNormSpread").textContent = "–";
+          $("mPatchCell").textContent = `(${selectedRow}, ${selectedCol})`;
+          $("mHighCos").textContent = "–";
+          $("mNanCount").textContent = "–";
+          normBars.replaceChildren();
+          outlierNote.textContent = "Patch norm spread & top cosine matches will appear here after the forward pass.";
           return;
         }
 
@@ -1094,12 +1105,16 @@
       }
 
       async function captureSnapshot() {
+        if (busy) return;
         if (!camOpen || !camVideo.videoWidth || !camVideo.videoHeight) {
           setStatus("Camera video frame is not ready yet.", true);
           return;
         }
         const myImgSeq = ++imgSeq;
         const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = true;
         hasInputError = false;
         const snapCanvas = document.createElement("canvas");
         snapCanvas.width = camVideo.videoWidth;
@@ -1113,6 +1128,7 @@
         try {
           const img = await loadImageElement(dataUrl);
           if (myImgSeq !== imgSeq || myUploadSeq !== uploadSeq) return;
+          readingFile = false;
           revokeCurrentObjectUrl();
           currentImg = img;
           currentLabel = "Camera snapshot";
@@ -1125,8 +1141,12 @@
           if (modelReady) await runInference();
           else setStatus("Snapshot captured. Initialise DINO v1 ViT-S/16 above to extract patch features.");
         } catch (err) {
+          if (myImgSeq !== imgSeq || myUploadSeq !== uploadSeq) return;
           hasInputError = true;
           setStatus(`Snapshot error: ${err?.message || err}`, true);
+          syncControls();
+        } finally {
+          if (myImgSeq === imgSeq && myUploadSeq === uploadSeq) readingFile = false;
         }
       }
 
@@ -1177,7 +1197,10 @@
       opacityRange.addEventListener("input", renderStage);
       smoothCheck.addEventListener("change", renderStage);
       gridLinesCheck.addEventListener("change", renderStage);
-      extractBtn.addEventListener("click", () => void runInference());
+      extractBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void runInference();
+      });
       camBtn.addEventListener("click", () => void toggleCamera());
       snapBtn.addEventListener("click", () => void captureSnapshot());
       camCloseBtn.addEventListener("click", stopCamera);
@@ -1186,7 +1209,11 @@
         dropZone,
         fileInput,
         onFiles: (files, how) => void handleUploadFiles(files, how),
-        onReject: (msg) => {
+        onReject: (msg, info) => {
+          if (info?.locked) {
+            setStatus(msg, false);
+            return;
+          }
           hasInputError = true;
           setStatus(msg, true);
         },
@@ -1195,7 +1222,11 @@
 
       wireWindowPaste({
         onFiles: (files, how) => void handleUploadFiles(files, how),
-        onReject: (msg) => {
+        onReject: (msg, info) => {
+          if (info?.locked) {
+            setStatus(msg, false);
+            return;
+          }
           hasInputError = true;
           setStatus(msg, true);
         },

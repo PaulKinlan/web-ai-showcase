@@ -428,7 +428,7 @@ export function wireDropZone({
     const arr = Array.from(fileList || []).filter(Boolean);
     if (!arr.length) return;
     if (isLocked()) {
-      onReject?.("Wait for the active step to finish before switching photos.");
+      onReject?.("Wait for the active step to finish before switching photos.", { locked: true });
       return;
     }
     const imgs = arr.filter((f) => !f.type || f.type.startsWith("image/"));
@@ -437,6 +437,7 @@ export function wireDropZone({
         `Unsupported file type "${
           arr[0].type || "unknown"
         }". Please choose a PNG, JPEG, or WebP image.`,
+        { locked: false },
       );
       return;
     }
@@ -449,7 +450,7 @@ export function wireDropZone({
       fileInput.value = "";
       if (!picked.length) return;
       if (isLocked()) {
-        onReject?.("Wait for the active step to finish before switching photos.");
+        onReject?.("Wait for the active step to finish before switching photos.", { locked: true });
         return;
       }
       onFiles?.(multiple ? picked : [picked[0]], "file");
@@ -489,8 +490,20 @@ export function wireDropZone({
   };
 }
 
+function isEditableTarget(el) {
+  if (!el || typeof el !== "object") return false;
+  const tag = String(el.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return el.type !== "file" && el.type !== "button" && el.type !== "checkbox" &&
+      el.type !== "radio";
+  }
+  if (el.isContentEditable) return true;
+  if (typeof el.getAttribute === "function" && el.getAttribute("role") === "textbox") return true;
+  return false;
+}
+
 /**
- * Wire window paste with `if (e.defaultPrevented) return;` guard.
+ * Wire window paste with `if (e.defaultPrevented) return;` and editable-target guards.
  */
 export function wireWindowPaste({
   onFiles,
@@ -502,6 +515,8 @@ export function wireWindowPaste({
   if (!win || typeof win.addEventListener !== "function") return () => {};
   const handler = (e) => {
     if (e.defaultPrevented) return;
+    const activeEl = win.document?.activeElement;
+    if (isEditableTarget(e.target) || isEditableTarget(activeEl)) return;
     const files = [];
     for (const item of Array.from(e.clipboardData?.items || [])) {
       if (item.kind === "file" && (!item.type || item.type.startsWith("image/"))) {
@@ -517,7 +532,9 @@ export function wireWindowPaste({
     if (!files.length) return;
     e.preventDefault();
     if (isLocked()) {
-      onReject?.("Wait for the active step to finish before pasting a new photo.");
+      onReject?.("Wait for the active step to finish before pasting a new photo.", {
+        locked: true,
+      });
       return;
     }
     onFiles?.(multiple ? files : [files[0]], "paste");

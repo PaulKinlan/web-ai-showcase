@@ -514,18 +514,27 @@ test("all 5 routes, worker, and metadata satisfy static invariants, literal mode
   // No acceptance.json
   assert.equal(fs.existsSync(path.join(MODEL_DIR, "acceptance.json")), false);
 
-  // Zero .innerHTML, zero --ok/--err, zero non-literal stage loads
+  // Zero .innerHTML, zero --ok/--err, exact pin (incl. .json), zero non-literal stage loads
   for (const f of allFiles) {
-    if (!/\.(js|mjs|html)$/.test(f)) continue;
+    if (!/\.(js|mjs|html|json)$/.test(f)) continue;
     const src = fs.readFileSync(f, "utf8");
     const rel = path.relative(ROOT, f);
-    assert.doesNotMatch(src, /\.innerHTML\b/, `${rel} must not use .innerHTML`);
-    assert.doesNotMatch(src, /--(?:ok|err)\b/, `${rel} must not use --ok or --err tokens`);
     assert.doesNotMatch(
       src,
-      /@huggingface\/transformers@3\.7\.5[.,;:!?]/,
+      /@huggingface\/transformers@3\.7\.5[.,;:!?)]/,
       `${rel} must have no punctuation after pin`,
     );
+    const pinRe = /@huggingface\/transformers@([0-9]+\.[0-9]+\.[0-9]+[^/ \t"'<>`\n]*)/g;
+    for (const pm of src.matchAll(pinRe)) {
+      assert.equal(
+        pm[1],
+        "3.7.5",
+        `${rel} must pin @huggingface/transformers@3.7.5 (got ${pm[1]})`,
+      );
+    }
+    if (!/\.(js|mjs|html)$/.test(f)) continue;
+    assert.doesNotMatch(src, /\.innerHTML\b/, `${rel} must not use .innerHTML`);
+    assert.doesNotMatch(src, /--(?:ok|err)\b/, `${rel} must not use --ok or --err tokens`);
 
     const scan = blankStringsAndComments(f.endsWith(".html") ? blankNonScript(src) : src);
     for (const re of NON_LITERAL_STAGE_PATTERNS) {
