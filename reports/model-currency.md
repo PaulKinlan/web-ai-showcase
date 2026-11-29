@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T12:39:17.860Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T12:47:17.696Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **468** · scanned: **468** · unique HF repos health-checked: **593**
-  (464 cited · 443 weight-serving · 47 config/tokenizer-only)
+- Built routes: **472** · scanned: **472** · unique HF repos health-checked: **601**
+  (468 cited · 447 weight-serving · 48 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -176,6 +176,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `janus-pro` (transformers.js, q4f16): `onnx-community/Janus-Pro-1B-ONNX`
 - `paligemma` (transformers.js, q4f16): `onnx-community/paligemma2-3b-pt-224`
 - `nanollava-vlm` (transformers.js, q4f16): `Xenova/nanoLLaVA` · config-only: `Xenova/nanoLLaVA`
+- `sam-vit-base` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/sam-vit-base`
 - `bge-reranker-large` (transformers.js, q8): `Xenova/bge-reranker-large`
 - `moonshine-asr` (transformers.js, q8): `onnx-community/moonshine-base-ONNX`
 - `musicgen-text-to-audio` (transformers.js, q8): `Xenova/musicgen-small`
@@ -282,6 +283,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `phishing-email-detection` (transformers.js, q8): `onnx-community/phishing-email-detection-distilbert_v2.4.1-ONNX`
 - `bert-small-pii-detection` (transformers.js, q8): `onnx-community/bert-small-pii-detection-ONNX`
 - `tinyclip-vit-8m-16-text-3m-yfcc15m` (transformers.js, q8): `onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX`
+- `rtdetr-r101vd-coco-o365` (unknown, q8): `onnx-community/rtdetr_r101vd_coco_o365`
 - `granite-embedding-multilingual` (transformers.js, q8): `onnx-community/granite-embedding-97m-multilingual-r2-ONNX`
 - `opus-mt-en-fr` (transformers.js, q8): `Xenova/opus-mt-en-fr`
 - `distilbert-ner` (unknown, q8): `onnx-community/distilbert-NER-ONNX`
@@ -304,6 +306,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `segformer-b2-clothes` (transformers.js, q8): `Xenova/segformer_b2_clothes`
 - `opus-mt-ru-en` (transformers.js, q8): `Xenova/opus-mt-ru-en`
 - `distilbert-base-multilingual-cased-ner-hrl` (unknown, q8): `Xenova/distilbert-base-multilingual-cased-ner-hrl`
+- `opus-mt-tc-big-tr-en` (transformers.js, q8): `onnx-community/opus-mt-tc-big-tr-en`
 - `esm2-t30-150m-ur50d` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/esm2_t30_150M_UR50D`
 - `deberta-v3-base-mnli-fever-anli` (transformers.js, q8): `Xenova/DeBERTa-v3-base-mnli-fever-anli`
 - `opus-mt-zh-en` (transformers.js, q8): `Xenova/opus-mt-zh-en`
@@ -346,6 +349,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mdeberta-v3-base-squad2` (transformers.js, q8): `onnx-community/mdeberta-v3-base-squad2-ONNX`
 - `autonlp-gibberish-detector-492513457` (unknown, fp32): `Xenova/distilbert-base-uncased-finetuned-sst-2-english`, `madhurjindal/autonlp-Gibberish-Detector-492513457` · config-only: `madhurjindal/autonlp-Gibberish-Detector-492513457`
 - `opus-mt-en-zh` (transformers.js, q8): `Xenova/opus-mt-en-zh`
+- `unbiased-toxic-roberta` (transformers.js, q8): `onnx-community/unbiased-toxic-roberta-ONNX`
 - `granite-docling-258m` (transformers.js, fp32): `onnx-community/granite-docling-258M-ONNX`
 - `bert-base-turkish-cased-ner` (transformers.js, fp32): no explicit model id in source · config-only: `akdeniz27/bert-base-turkish-cased-ner`
 - `pii-detection-redaction` (transformers.js, q8): `phatvo/deberta_finetuned_pii-ONNX`
