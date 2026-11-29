@@ -401,7 +401,7 @@
     <header>
       <p class="eyebrow">Sentence Similarity · Retrieval Embeddings · 22.97 MB q8 WASM</p>
       <h1>Snowflake Arctic Embed XS</h1>
-      <p class="lead">
+      <p class="lede">
         Ultra-fast 22M-parameter retrieval embeddings (<code>Snowflake/snowflake-arctic-embed-xs</code>,
         Apache-2.0) running locally in your browser — a single query embeds in tens of milliseconds on CPU WASM, and the live latency readout below shows your device's real number. Built on a 6-layer MiniLM-sized BERT
         backbone tuned with hard-negative triplets for <strong>50.15 MTEB Retrieval NDCG@10</strong>, using
@@ -501,7 +501,7 @@
           </label>
 
           <button id="runBtn" type="button" class="primary" disabled>Rank Passages</button>
-          <button id="exportJsonBtn" type="button" disabled>Export JSON</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
         </div>
 
         <div class="ax-metrics" aria-label="Inference diagnostics">
@@ -616,6 +616,8 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let inputEpoch = 0; // bumped on every query/corpus edit so pre-edit runs never repopulate lastSnapshot
+      let uploading = false;
       let activePresetId = OVERVIEW_PRESETS[0].id;
       let activePooling = POOLING;
       let lastSnapshot = null;
@@ -636,22 +638,24 @@
       }
 
       function syncControls() {
-        runBtn.disabled = !modelReady || busy;
-        poolClsBtn.disabled = busy;
-        poolMeanBtn.disabled = busy;
-        prefixToggle.disabled = busy;
-        fileUpload.disabled = busy;
-        exportJsonBtn.disabled = !lastSnapshot || busy;
+        const locked = busy || uploading;
+        runBtn.disabled = !modelReady || locked;
+        poolClsBtn.disabled = locked;
+        poolMeanBtn.disabled = locked;
+        prefixToggle.disabled = locked;
+        fileUpload.disabled = locked;
+        exportJsonBtn.disabled = !lastSnapshot || locked;
         for (const btn of presetBar.querySelectorAll(".ax-chip")) {
-          btn.disabled = busy;
+          btn.disabled = locked;
         }
       }
 
       function applyPreset(preset) {
-        if (busy) return;
+        if (busy || uploading) return;
         activePresetId = preset.id;
         queryInput.value = preset.query;
         corpusInput.value = preset.passages.join("\n\n");
+        inputEpoch += 1;
         lastSnapshot = null;
         for (const btn of presetBar.querySelectorAll(".ax-chip")) {
           btn.setAttribute("aria-pressed", String(btn.dataset.presetId === preset.id));
@@ -724,7 +728,7 @@
       }
 
       async function runSearch() {
-        if (!modelReady || busy) return;
+        if (!modelReady || busy || uploading) return;
         const rawQuery = queryInput.value.trim();
         const passages = parseCorpusText(corpusInput.value, { mode: "paragraphs", maxItems: 40 });
         if (!rawQuery) {
@@ -737,6 +741,7 @@
         }
 
         const seq = ++runSeq;
+        const myInputEpoch = inputEpoch;
         busy = true;
         syncControls();
         const usePrefix = prefixToggle.checked;
@@ -748,6 +753,10 @@
             pooling: activePooling,
           });
           if (seq !== runSeq || !modelReady) return;
+          if (myInputEpoch !== inputEpoch) {
+            setStatus("Query or passages changed while embedding — press Rank Passages to re-run.", false);
+            return;
+          }
 
           const queryVec = res.embeddings[0];
           const passageVecs = res.embeddings.slice(1);
@@ -826,43 +835,53 @@
       });
 
       queryInput.addEventListener("input", () => {
+        inputEpoch += 1;
         lastSnapshot = null;
         updatePrefixPreview();
         syncControls();
       });
 
       queryInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.isComposing && modelReady && !busy) {
+        if (e.key === "Enter" && !e.isComposing && modelReady && !busy && !uploading) {
           e.preventDefault();
           runSearch();
         }
       });
 
       corpusInput.addEventListener("input", () => {
+        inputEpoch += 1;
         lastSnapshot = null;
         syncControls();
       });
 
       fileUpload.addEventListener("change", async () => {
         const file = fileUpload.files?.[0];
-        if (!file || busy) return;
+        if (!file || busy || uploading) return;
+        // Lock every input-mutating control across the async file read.
+        uploading = true;
+        syncControls();
+        let text = null;
         try {
-          const text = await file.text();
-          const parsed = parseCorpusText(text, { mode: "paragraphs", maxItems: 40 });
-          if (parsed.length === 0) {
-            setStatus(`Uploaded file "${file.name}" contained no readable passages.`, true);
-            return;
-          }
-          corpusInput.value = parsed.map((p) => p.text).join("\n\n");
-          lastSnapshot = null;
-          setStatus(`Loaded ${parsed.length} passages from "${file.name}".`, false);
-          syncControls();
-          if (modelReady) runSearch();
+          text = await file.text();
         } catch (err) {
           setStatus(`Could not read "${file.name}": ${err?.message || err}`, true);
         } finally {
+          uploading = false;
           fileUpload.value = "";
+          syncControls();
         }
+        if (text == null) return;
+        const parsed = parseCorpusText(text, { mode: "paragraphs", maxItems: 40 });
+        if (parsed.length === 0) {
+          setStatus(`Uploaded file "${file.name}" contained no readable passages.`, true);
+          return;
+        }
+        corpusInput.value = parsed.map((p) => p.text).join("\n\n");
+        inputEpoch += 1;
+        lastSnapshot = null;
+        setStatus(`Loaded ${parsed.length} passages from "${file.name}".`, false);
+        syncControls();
+        if (modelReady) runSearch();
       });
 
       runBtn.addEventListener("click", () => runSearch());
@@ -913,7 +932,7 @@
           modelReady = false;
           busy = false;
           engine.dispose("Model released by user");
-          setStatus("Model released from memory. Cache preserved — click Initialise to reload instantly.", false);
+          setStatus("Model released from memory. Cache preserved — click Load model into memory to reload instantly.", false);
           syncControls();
         },
         onDispose: () => syncControls(),

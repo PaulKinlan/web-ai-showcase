@@ -510,9 +510,11 @@ export function truncateTextToFit(ctx, text, maxWidth) {
  * Greedy collision-free label box placement within [pad, width - pad] x [pad, height - pad].
  * Guarantees zero overlapping label boxes even on narrow 360px mobile canvases.
  */
-export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
+export function computeLabelBoxes(items, width, height, { pad = 8, topPad = null } = {}) {
   const placed = [];
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  // topPad reserves a header band (e.g. a chart title) that labels must never overlap.
+  const minY = Number.isFinite(topPad) ? Math.max(pad, topPad) : pad;
 
   const intersects = (a, b) =>
     !(a.x + a.w + 2 <= b.x || b.x + b.w + 2 <= a.x || a.y + a.h + 2 <= b.y || b.y + b.h + 2 <= a.y);
@@ -538,7 +540,7 @@ export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
     const w = Math.min(item.w, Math.max(24, width - pad * 2));
     const h = item.h;
     const maxX = Math.max(pad, width - pad - w);
-    const maxY = Math.max(pad, height - pad - h);
+    const maxY = Math.max(minY, height - pad - h);
 
     let chosen = null;
     for (const [dx, dy] of offsets) {
@@ -546,7 +548,7 @@ export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
       const ry = item.py + dy - h / 2;
       const cand = {
         x: clamp(rx, pad, maxX),
-        y: clamp(ry, pad, maxY),
+        y: clamp(ry, minY, maxY),
         w,
         h,
       };
@@ -561,7 +563,7 @@ export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
       let found = null;
       const stepY = h + 4;
       const stepX = Math.max(24, Math.floor(w / 2));
-      for (let y = pad; y <= maxY && !found; y += stepY) {
+      for (let y = minY; y <= maxY && !found; y += stepY) {
         for (let x = pad; x <= maxX; x += stepX) {
           const cand = { x, y, w, h };
           if (!placed.some((p) => intersects(cand, p))) {
@@ -572,7 +574,7 @@ export function computeLabelBoxes(items, width, height, { pad = 8 } = {}) {
       }
       chosen = found || {
         x: clamp(item.px - w / 2, pad, maxX),
-        y: clamp(item.py - h / 2, pad, maxY),
+        y: clamp(item.py - h / 2, minY, maxY),
         w,
         h,
       };
@@ -676,7 +678,7 @@ export function drawVectorSparkline(canvas, vec, { label = "Query 384-d [CLS] un
     ctx.font = `12px ${t.bodyFont}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("Run semantic search to plot all 384 [CLS] dimensions.", cssW / 2, midY);
+    ctx.fillText(truncateTextToFit(ctx, "Run semantic search to plot all 384 [CLS] dimensions.", cssW - 24), cssW / 2, midY);
     return;
   }
 
@@ -699,15 +701,40 @@ export function drawVectorSparkline(canvas, vec, { label = "Query 384-d [CLS] un
     }
   }
 
+  drawSparklineAxisLegend(ctx, t, { cssW, cssH, padX, lastIndex: vec.length - 1, maxAbs });
+}
+
+/**
+ * Bottom axis legend for the sparkline: `d[0]` left, `d[N]` right, and a centred legend that is
+ * guaranteed to fit between them (compact wording + truncateTextToFit on narrow 326-356px canvases).
+ * Returns the drawn boxes so tests can assert zero overlap.
+ */
+export function drawSparklineAxisLegend(ctx, t, { cssW, cssH, padX, lastIndex, maxAbs }) {
   ctx.fillStyle = t.muted;
   ctx.font = `10px ${t.monoFont}`;
-  ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
-  ctx.fillText(`d[0]`, padX, cssH - 4);
-  ctx.textAlign = "center";
-  ctx.fillText(`positive (accent) · negative (warn) · max |v| = ${maxAbs.toFixed(3)}`, cssW / 2, cssH - 4);
+  const leftTxt = "d[0]";
+  const rightTxt = `d[${lastIndex}]`;
+  const leftW = ctx.measureText(leftTxt).width;
+  const rightW = ctx.measureText(rightTxt).width;
+  const gap = 10;
+  const avail = Math.max(0, cssW - padX * 2 - leftW - rightW - gap * 2);
+  const full = `positive (accent) · negative (warn) · max |v| = ${maxAbs.toFixed(3)}`;
+  const compact = `+ accent · − warn · max ${maxAbs.toFixed(3)}`;
+  const legend = truncateTextToFit(ctx, ctx.measureText(full).width <= avail ? full : compact, avail);
+  const legendW = ctx.measureText(legend).width;
+  const legendX = padX + leftW + gap + (avail - legendW) / 2;
+
+  ctx.textAlign = "left";
+  ctx.fillText(leftTxt, padX, cssH - 4);
+  if (legend) ctx.fillText(legend, legendX, cssH - 4);
   ctx.textAlign = "right";
-  ctx.fillText(`d[${vec.length - 1}]`, cssW - padX, cssH - 4);
+  ctx.fillText(rightTxt, cssW - padX, cssH - 4);
+  return {
+    left: { x: padX, w: leftW },
+    legend: { x: legendX, w: legendW, text: legend },
+    right: { x: cssW - padX - rightW, w: rightW },
+  };
 }
 
 // ── 2. Basics Interactive N x N Cosine Heatmap Canvas ────────────────────────
@@ -719,8 +746,11 @@ export function drawCosineHeatmapCanvas(
   { selectedCell = null, title = "Cosine similarity heatmap (Q + Passages)" } = {},
 ) {
   const n = Array.isArray(matrix) ? matrix.length : 0;
-  const compact = (canvas.clientWidth || 500) < 420;
-  const cssH = Math.max(230, Math.min(380, n * (compact ? 42 : 48) + 64));
+  const estW = Math.max(260, Math.round(canvas.getBoundingClientRect().width || canvas.clientWidth || 500));
+  const compact = estW < 420;
+  // Height follows the grid that will actually fit the width, so narrow canvases have no dead band.
+  const estCell = n > 0 ? Math.min((estW - (compact ? 42 : 58) - 14) / n, compact ? 42 : 48) : 0;
+  const cssH = Math.max(230, Math.min(420, Math.round(n * estCell + 64)));
   const { ctx, cssW } = setupHiDpiCanvas(canvas, cssH);
   const t = readThemeTokens();
 
@@ -738,7 +768,7 @@ export function drawCosineHeatmapCanvas(
     ctx.font = `12px ${t.bodyFont}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("Run the 2×2 ablation to render the N×N cosine heatmap.", cssW / 2, cssH / 2);
+    ctx.fillText(truncateTextToFit(ctx, "Run the 2×2 ablation to render the N×N cosine heatmap.", cssW - 24), cssW / 2, cssH / 2);
     return { cells: [] };
   }
 
@@ -748,7 +778,9 @@ export function drawCosineHeatmapCanvas(
   const botPad = 14;
   const availW = cssW - leftPad - rightPad;
   const availH = cssH - topPad - botPad;
-  const cellSize = Math.max(28, Math.min(availW / n, availH / n));
+  // Never exceed the canvas: the grid always fits availW x availH (no hard minimum cell size).
+  const cellSize = Math.max(1, Math.min(availW / n, availH / n));
+  const showValues = cellSize >= 24;
   const gridW = cellSize * n;
   const startX = leftPad + Math.max(0, (availW - gridW) / 2);
   const startY = topPad;
@@ -791,10 +823,12 @@ export function drawCosineHeatmapCanvas(
       ctx.lineWidth = isSelected ? 2.4 : 1;
       ctx.strokeRect(x + 1, y + 1, cellSize - 2, cellSize - 2);
 
-      ctx.fillStyle = normVal > 0.56 ? t.accentInk : t.color;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(val.toFixed(2), x + cellSize / 2, y + cellSize / 2);
+      if (showValues) {
+        ctx.fillStyle = normVal > 0.56 ? t.accentInk : t.color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(val.toFixed(2), x + cellSize / 2, y + cellSize / 2);
+      }
 
       cells.push({ row: i, col: j, val, x, y, w: cellSize, h: cellSize });
     }
@@ -846,7 +880,7 @@ export function drawConstellationCanvas(
     ctx.font = `13px ${t.bodyFont}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("Initialise Snowflake Arctic Embed XS to map all 18 passages.", cssW / 2, cssH / 2);
+    ctx.fillText(truncateTextToFit(ctx, "Load Snowflake Arctic Embed XS to map all 18 passages.", cssW - 24), cssW / 2, cssH / 2);
     return { nodePositions: [] };
   }
 
@@ -892,6 +926,7 @@ export function drawConstellationCanvas(
   ctx.setLineDash([]);
 
   // Attraction rays from live query compass to nearest neighbors
+  let rayBadge = null;
   if (queryPoint && topNeighbors.length > 0) {
     const qx = toPx(queryPoint.x);
     const qy = toPy(queryPoint.y);
@@ -913,21 +948,9 @@ export function drawConstellationCanvas(
       ctx.stroke();
       ctx.restore();
 
-      // Cosine label on the #1 attraction ray
+      // Cosine badge on the #1 attraction ray — placed later with the collision-free label pass.
       if (rankIdx === 0) {
-        const mx = (qx + px) / 2;
-        const my = (qy + py) / 2;
-        const badge = `cos ${sim.toFixed(3)}`;
-        ctx.save();
-        ctx.font = `600 10px ${t.monoFont}`;
-        const bw = Math.ceil(ctx.measureText(badge).width) + 8;
-        ctx.fillStyle = t.good;
-        ctx.fillRect(mx - bw / 2, my - 9, bw, 17);
-        ctx.fillStyle = t.accentInk;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(badge, mx, my);
-        ctx.restore();
+        rayBadge = { px: (qx + px) / 2, py: (qy + py) / 2, text: `cos ${sim.toFixed(3)}` };
       }
     });
   }
@@ -993,7 +1016,17 @@ export function drawConstellationCanvas(
     labelSpecs.push({ px: qx, py: qy, text: qTxt, w: qw, h: 18, kind: "query" });
   }
 
-  const boxes = computeLabelBoxes(labelSpecs, cssW, cssH, { pad: 6 });
+  if (rayBadge) {
+    ctx.font = `600 10px ${t.monoFont}`;
+    const bw = Math.ceil(ctx.measureText(rayBadge.text).width) + 10;
+    labelSpecs.push({ px: rayBadge.px, py: rayBadge.py, text: rayBadge.text, w: bw, h: 17, kind: "badge" });
+    ctx.font = `10px ${t.monoFont}`;
+  }
+  // Place the most important pills first so they keep their preferred spots on narrow canvases.
+  const priority = { query: 0, badge: 1, selected: 2, node: 3 };
+  labelSpecs.sort((a, b) => (priority[a.kind] ?? 9) - (priority[b.kind] ?? 9));
+
+  const boxes = computeLabelBoxes(labelSpecs, cssW, cssH, { pad: 6, topPad: topHeader + 4 });
   ctx.font = `10px ${t.monoFont}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
@@ -1014,12 +1047,9 @@ export function drawConstellationCanvas(
       ctx.restore();
     }
     ctx.save();
-    ctx.fillStyle = spec.kind === "query"
-      ? t.bad
-      : (spec.kind === "selected" ? t.accent : t.bgSecondary);
-    ctx.strokeStyle = spec.kind === "query"
-      ? t.bad
-      : (spec.kind === "selected" ? t.accent : t.border);
+    const solid = spec.kind === "query" ? t.bad : (spec.kind === "badge" ? t.good : (spec.kind === "selected" ? t.accent : null));
+    ctx.fillStyle = solid || t.bgSecondary;
+    ctx.strokeStyle = solid || t.border;
     ctx.lineWidth = 1;
     ctx.beginPath();
     if (typeof ctx.roundRect === "function") {
@@ -1029,7 +1059,8 @@ export function drawConstellationCanvas(
     }
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = (spec.kind === "query" || spec.kind === "selected") ? t.accentInk : t.color;
+    ctx.fillStyle = solid ? t.accentInk : t.color;
+    ctx.font = spec.kind === "badge" ? `600 10px ${t.monoFont}` : `10px ${t.monoFont}`;
     ctx.fillText(spec.text, b.x + 5, b.y + b.h / 2 + 0.5);
     ctx.restore();
   });
@@ -1084,7 +1115,7 @@ export function drawRankShiftBumpChart(canvas, rows = []) {
     ctx.font = `12px ${t.bodyFont}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("Run Stage 1 + Stage 2 to visualize cross-encoder rank shifts.", cssW / 2, cssH / 2 + 8);
+    ctx.fillText(truncateTextToFit(ctx, "Run Stage 1 + Stage 2 to visualize cross-encoder rank shifts.", cssW - 24), cssW / 2, cssH / 2 + 8);
     return;
   }
 

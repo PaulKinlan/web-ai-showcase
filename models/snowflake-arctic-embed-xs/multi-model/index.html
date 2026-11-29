@@ -238,7 +238,7 @@
     <header>
       <p class="eyebrow">Multi-Model · Ultra-Snappy 46 MB 2-Stage Hybrid Search · WASM q8</p>
       <h1>Arctic XS Bi-Encoder Recall → MS MARCO MiniLM Cross-Encoder Rerank</h1>
-      <p class="lead">
+      <p class="lede">
         Combine two ultra-compact on-device neural search models totaling ~46&nbsp;MB:
         <strong>Stage 1</strong> embeds the query and passages independently with
         <code>Snowflake/snowflake-arctic-embed-xs</code> (22.97&nbsp;MB CLS bi-encoder) for fast recall, then
@@ -291,16 +291,16 @@
 
         <div class="ax-toolbar">
           <button id="runBothBtn" type="button" class="primary" disabled>Run Stage 1 + Stage 2</button>
-          <button id="runStage1Btn" type="button" disabled>Run Stage 1 Only</button>
-          <button id="runStage2Btn" type="button" disabled>Rerank Stage 1 Shortlist</button>
+          <button id="runStage1Btn" type="button" class="secondary" disabled>Run Stage 1 Only</button>
+          <button id="runStage2Btn" type="button" class="secondary" disabled>Rerank Stage 1 Shortlist</button>
           <label for="shortlistSelect">Shortlist K:</label>
           <select id="shortlistSelect" aria-label="Number of Stage 1 candidates to pass to Stage 2">
             <option value="5">Top 5</option>
             <option value="6" selected>Top 6</option>
             <option value="8">All (up to 8)</option>
           </select>
-          <button id="exportCsvBtn" type="button" disabled>Export CSV</button>
-          <button id="exportJsonBtn" type="button" disabled>Export JSON</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
         </div>
 
         <div class="ax-metrics" aria-label="2-stage latency and rank-shift metrics">
@@ -463,7 +463,7 @@
         const anyBusy = isBusyAny();
         runBothBtn.disabled = !(stage1Ready && stage2Ready) || anyBusy;
         runStage1Btn.disabled = !stage1Ready || anyBusy;
-        runStage2Btn.disabled = !stage2Ready || stage2Busy || !isS1Aligned();
+        runStage2Btn.disabled = !stage2Ready || anyBusy || !isS1Aligned();
         shortlistSelect.disabled = anyBusy;
         exportCsvBtn.disabled = anyBusy || (!isS1Aligned() && !isS2Aligned());
         exportJsonBtn.disabled = anyBusy || (!isS1Aligned() && !isS2Aligned());
@@ -483,19 +483,34 @@
         return parseCorpusText(corpusInput.value, { mode: "paragraphs", maxItems: 24 });
       }
 
+      /** Reset every Stage 2 surface so a stale rerank can never sit beside a newer Stage 1 shortlist. */
+      function clearStage2View() {
+        stage2Snapshot = null;
+        stage2List.replaceChildren();
+        mS2Ms.textContent = "–";
+        mS2Top.textContent = "–";
+        mS2Top.className = "";
+        mMaxPromo.textContent = "–";
+        mMaxPromo.className = "";
+        mRelTop2.textContent = "–";
+        mRelTop2.className = "";
+        drawRankShiftBumpChart(bumpCanvas, []);
+      }
+
+      function clearStage1View() {
+        stage1Snapshot = null;
+        stage1List.replaceChildren();
+        mS1Ms.textContent = "–";
+        mS1Top.textContent = "–";
+      }
+
       function applyPreset(preset) {
         if (isBusyAny()) return;
         activePresetId = preset.id;
         queryInput.value = preset.query;
         corpusInput.value = preset.passages.map((p) => `${p.id} — ${p.title}\n${p.text}`).join("\n\n");
-        stage1Snapshot = null;
-        stage2Snapshot = null;
-        mS1Top.textContent = "–";
-        mS2Top.textContent = "–";
-        mMaxPromo.textContent = "–";
-        mRelTop2.textContent = "–";
-        mRelTop2.className = "";
-        drawRankShiftBumpChart(bumpCanvas, []);
+        clearStage1View();
+        clearStage2View();
         for (const btn of presetBar.querySelectorAll(".ax-chip")) {
           btn.setAttribute("aria-pressed", String(btn.dataset.presetId === preset.id));
         }
@@ -606,6 +621,8 @@
             shortlist,
             ms: res.ms,
           };
+          // A new Stage 1 shortlist invalidates any previous Stage 2 rerank.
+          clearStage2View();
           mS1Ms.textContent = `${res.ms} ms`;
           mS1Top.textContent = `${shortlist[0].item.id} (${shortlist[0].score.toFixed(3)})`;
           renderStage1List(shortlist);
@@ -627,7 +644,8 @@
       }
 
       async function runStage2(s1Snap = stage1Snapshot) {
-        if (!stage2Ready || stage2Busy || !s1Snap) return null;
+        if (!stage2Ready || stage2Busy || stage1Busy || !s1Snap) return null;
+        if (!stage1Snapshot || s1Snap.id !== stage1Snapshot.id) return null;
         const seq = ++stage2Seq;
         stage2Busy = true;
         syncControls();
@@ -638,7 +656,7 @@
             s1Snap.query,
             s1Snap.shortlist.map((r) => r.item.text),
           );
-          if (seq !== stage2Seq || !stage2Ready) return null;
+          if (seq !== stage2Seq || !stage2Ready || stage1Snapshot?.id !== s1Snap.id) return null;
 
           const rows = computeRankShifts(s1Snap.shortlist, res.results);
           stage2Snapshot = {
@@ -691,7 +709,7 @@
 
       async function runBothStages() {
         const s1 = await runStage1();
-        if (s1 && stage2Ready) {
+        if (s1 && stage2Ready && isS1Aligned() && stage1Snapshot?.id === s1.id) {
           await runStage2(s1);
         }
       }
@@ -803,7 +821,7 @@
           stage1Ready = false;
           stage1Busy = false;
           arcticEngine.dispose("Stage 1 released by user");
-          setStatus("Stage 1 released from memory (Stage 2 unaffected).", false);
+          setStatus("Stage 1 released from memory (Stage 2 unaffected). Click Load model into memory to reload.", false);
           syncControls();
         },
         onDispose: () => syncControls(),
@@ -843,7 +861,7 @@
           stage2Ready = false;
           stage2Busy = false;
           rerankClient.dispose("Stage 2 released by user");
-          setStatus("Stage 2 released from memory (Stage 1 unaffected).", false);
+          setStatus("Stage 2 released from memory (Stage 1 unaffected). Click Load model into memory to reload.", false);
           syncControls();
         },
         onDispose: () => syncControls(),

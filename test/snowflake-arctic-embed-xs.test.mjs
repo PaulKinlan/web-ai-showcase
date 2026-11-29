@@ -51,6 +51,7 @@ import {
 import {
   ArcticEngine,
   computeLabelBoxes,
+  drawSparklineAxisLegend,
   isDisposedError,
   RerankStageClient,
   truncateTextToFit,
@@ -264,6 +265,93 @@ test("computeLabelBoxes and truncateTextToFit keep 360px narrow canvases collisi
   const clipped = truncateTextToFit(fakeCtx, "STAGE 1: ARCTIC XS VERY LONG HEADER", 70);
   assert.ok(clipped.endsWith("…"));
   assert.ok(clipped.length * 7 <= 70);
+});
+
+test("computeLabelBoxes honours topPad so constellation pills never overlap the chart header", () => {
+  const topPad = 32; // topHeader (28) + 4
+  const items = [
+    { px: 40, py: 6, w: 80, h: 17 },
+    { px: 120, py: 10, w: 80, h: 17 },
+    { px: 200, py: 30, w: 80, h: 17 },
+    { px: 60, py: 34, w: 80, h: 17 },
+    { px: 300, py: 2, w: 60, h: 18 },
+  ];
+  const boxes = computeLabelBoxes(items, 326, 340, { pad: 6, topPad });
+  for (let i = 0; i < boxes.length; i++) {
+    const a = boxes[i];
+    assert.ok(a.y >= topPad, `Box ${i} y=${a.y} intrudes into the ${topPad}px header band`);
+    assert.ok(a.x >= 6 && a.x + a.w <= 320, `Box ${i} clipped horizontally`);
+    for (let j = i + 1; j < boxes.length; j++) {
+      const b = boxes[j];
+      const overlaps = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      assert.equal(overlaps, false, `Boxes ${i} and ${j} overlap`);
+    }
+  }
+  // Without topPad the same items are allowed up to the plain pad.
+  const loose = computeLabelBoxes(items, 326, 340, { pad: 6 });
+  assert.ok(loose.some((b) => b.y < topPad));
+});
+
+test("drawSparklineAxisLegend fits between d[0] and d[383] on 326-356px mobile canvases", () => {
+  const theme = { muted: "x", monoFont: "monospace" };
+  const fakeCtx = {
+    font: "",
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    fillStyle: "",
+    measureText: (str) => ({ width: String(str).length * 6.2 }),
+    fillText() {},
+  };
+  for (const cssW of [326, 340, 356, 1100]) {
+    const r = drawSparklineAxisLegend(fakeCtx, theme, { cssW, cssH: 148, padX: 14, lastIndex: 383, maxAbs: 0.1234 });
+    assert.ok(r.legend.text.length > 0, `legend empty at ${cssW}px`);
+    assert.ok(r.left.x + r.left.w < r.legend.x, `legend collides with d[0] at ${cssW}px`);
+    assert.ok(r.legend.x + r.legend.w < r.right.x, `legend collides with d[383] at ${cssW}px`);
+    assert.ok(r.right.x + r.right.w <= cssW - 14 + 1e-9, `d[383] clipped at ${cssW}px`);
+  }
+  const wide = drawSparklineAxisLegend(fakeCtx, theme, { cssW: 1100, cssH: 148, padX: 14, lastIndex: 383, maxAbs: 0.1234 });
+  assert.match(wide.legend.text, /^positive \(accent\)/);
+  const narrow = drawSparklineAxisLegend(fakeCtx, theme, { cssW: 326, cssH: 148, padX: 14, lastIndex: 383, maxAbs: 0.1234 });
+  assert.doesNotMatch(narrow.legend.text, /^positive \(accent\)/);
+});
+
+test("route concurrency contracts: Stage 1/Stage 2 clearing, stage1Busy guard, upload locks, input epochs, eval clearing", () => {
+  const multi = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
+  assert.match(multi, /function clearStage2View\(\) \{\s*stage2Snapshot = null;\s*stage2List\.replaceChildren\(\);/);
+  assert.match(multi, /mRelTop2\.textContent = "–";[\s\S]*?drawRankShiftBumpChart\(bumpCanvas, \[\]\);/);
+  assert.match(multi, /stage1Snapshot = \{[\s\S]*?\};\s*\/\/ A new Stage 1 shortlist invalidates any previous Stage 2 rerank\.\s*clearStage2View\(\);/);
+  assert.match(multi, /function applyPreset\(preset\) \{[\s\S]*?clearStage1View\(\);\s*clearStage2View\(\);/);
+  assert.match(multi, /runStage2Btn\.disabled = !stage2Ready \|\| anyBusy \|\| !isS1Aligned\(\);/);
+  assert.match(multi, /if \(!stage2Ready \|\| stage2Busy \|\| stage1Busy \|\| !s1Snap\) return null;/);
+  assert.match(multi, /if \(!stage1Ready \|\| stage1Busy \|\| stage2Busy\) return null;/);
+  assert.match(multi, /if \(s1 && stage2Ready && isS1Aligned\(\) && stage1Snapshot\?\.id === s1\.id\)/);
+  assert.match(multi, /stage2Snapshot\.s1Id === stage1Snapshot\.id/);
+  // Independent per-stage dispose must NOT clear the other stage's rendered lists.
+  const stage1Dispose = multi.match(/dispose: async \(\) => \{\s*stage1Seq \+= 1;[\s\S]*?\n        \},/)[0];
+  assert.doesNotMatch(stage1Dispose, /clearStage2View|stage2List/);
+
+  for (const rel of ["index.html", "practical/index.html"]) {
+    const html = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
+    assert.match(html, /let uploading = false;/, `${rel} must track uploading`);
+    assert.match(html, /uploading = true;\s*syncControls\(\);\s*let text = null;\s*try \{\s*text = await file\.text\(\);/, `${rel} must lock across await file.text()`);
+    assert.match(html, /const locked = busy \|\| uploading;/, `${rel} must disable controls while uploading`);
+  }
+  for (const rel of ["index.html", "basics/index.html"]) {
+    const html = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
+    assert.match(html, /const myInputEpoch = inputEpoch;/, `${rel} must capture inputEpoch per run`);
+    assert.match(html, /if \(myInputEpoch !== inputEpoch\) \{/, `${rel} must drop pre-edit results`);
+    assert.equal((html.match(/inputEpoch \+= 1;/g) || []).length >= 3, true, `${rel} must bump inputEpoch on preset + both inputs`);
+  }
+  const practical = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(practical, /function clearEvalView\(\) \{\s*evalSnapshot = null;\s*evalTableBody\.replaceChildren\(\);/);
+  assert.match(practical, /if \(isDefaultPresetCorpus\) clearEvalView\(\);/);
+  assert.match(practical, /Enter a search query first/);
+  assert.match(practical, /const rawText = corpusInput\.value;/);
+  for (const rel of ["index.html", "basics/index.html", "practical/index.html", "wild/index.html", "multi-model/index.html"]) {
+    const html = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
+    assert.match(html, /<p class="lede">/, `${rel} must use .lede`);
+    assert.doesNotMatch(html, /Initialise/, `${rel} must reference the real loader button text`);
+  }
 });
 
 // ── Fake worker helper for FIFO + lifecycle tests ────────────────────────────

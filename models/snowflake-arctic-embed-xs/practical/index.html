@@ -293,7 +293,7 @@
     <header>
       <p class="eyebrow">Practical · Private Knowledge Base Search &amp; Recall Benchmark · 22.97 MB q8 WASM</p>
       <h1>Instant Local Docs / Ticket Semantic Search &amp; Recall Evaluator</h1>
-      <p class="lead">
+      <p class="lede">
         Index a custom knowledge base or support ticket dump in-browser with
         <code>Snowflake/snowflake-arctic-embed-xs</code>, embed each query in tens of milliseconds on CPU WASM (measured live in the telemetry below), apply live
         <strong>Maximal Marginal Relevance (MMR)</strong> diversity re-ranking without re-embedding, and
@@ -321,7 +321,7 @@
       <section aria-labelledby="corpus-h">
         <h2 id="corpus-h">2. Corpus index &amp; live semantic search</h2>
         <div class="ax-toolbar">
-          <button id="loadPresetBtn" type="button">Reset 10-Doc Support KB</button>
+          <button id="loadPresetBtn" type="button" class="secondary">Reset 10-Doc Support KB</button>
           <label class="ax-upload-label" for="fileUpload">
             <span>Upload .txt / .md / .json corpus</span>
             <input id="fileUpload" type="file" accept=".txt,.md,.json,text/plain,text/markdown,application/json" />
@@ -349,8 +349,8 @@
             <span>λ relevance: <strong id="lambdaVal">0.65</strong></span>
             <input id="lambdaRange" type="range" min="0.2" max="1.0" step="0.05" value="0.65" />
           </label>
-          <button id="exportSearchCsvBtn" type="button" disabled>Export Search CSV</button>
-          <button id="exportJsonBtn" type="button" disabled>Export JSON</button>
+          <button id="exportSearchCsvBtn" type="button" class="secondary" disabled>Export Search CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
         </div>
 
         <div class="ax-metrics" aria-label="Index and query telemetry">
@@ -391,7 +391,7 @@
         </p>
         <div class="ax-toolbar">
           <button id="runEvalBtn" type="button" class="primary" disabled>Run Batch Recall Eval</button>
-          <button id="exportEvalCsvBtn" type="button" disabled>Export Eval CSV</button>
+          <button id="exportEvalCsvBtn" type="button" class="secondary" disabled>Export Eval CSV</button>
         </div>
         <div class="ax-table-scroll">
           <table class="ax-table">
@@ -481,6 +481,7 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let uploading = false;
       let isDefaultPresetCorpus = true;
       let indexSnapshot = null; // { rawText, docs, embeddings, ms }
       let searchSnapshot = null; // { query, queryVec, ms, ranked, mmrEnabled, lambda }
@@ -512,20 +513,31 @@
       }
 
       function syncControls() {
-        loadPresetBtn.disabled = busy;
-        fileUpload.disabled = busy;
-        indexBtn.disabled = !modelReady || busy;
-        searchBtn.disabled = !modelReady || busy;
-        mmrToggle.disabled = busy;
-        lambdaRange.disabled = busy || !mmrToggle.checked;
-        runEvalBtn.disabled = !modelReady || busy || !isDefaultPresetCorpus;
-        exportSearchCsvBtn.disabled = busy || !isSearchAligned();
-        exportEvalCsvBtn.disabled = busy || !isEvalAligned();
-        exportJsonBtn.disabled = busy || (!isSearchAligned() && !isEvalAligned());
+        const locked = busy || uploading;
+        loadPresetBtn.disabled = locked;
+        fileUpload.disabled = locked;
+        indexBtn.disabled = !modelReady || locked;
+        searchBtn.disabled = !modelReady || locked;
+        mmrToggle.disabled = locked;
+        lambdaRange.disabled = locked || !mmrToggle.checked;
+        runEvalBtn.disabled = !modelReady || locked || !isDefaultPresetCorpus;
+        exportSearchCsvBtn.disabled = locked || !isSearchAligned();
+        exportEvalCsvBtn.disabled = locked || !isEvalAligned();
+        exportJsonBtn.disabled = locked || (!isSearchAligned() && !isEvalAligned());
+      }
+
+      /** The 6-query benchmark only applies to the default 10-doc KB — clear it when switching away. */
+      function clearEvalView() {
+        evalSnapshot = null;
+        evalTableBody.replaceChildren();
+        mRecall1.textContent = "–";
+        mRecall1.className = "";
+        mMrr.textContent = "–";
+        mMrr.className = "";
       }
 
       function loadDefaultCorpus() {
-        if (busy) return;
+        if (busy || uploading) return;
         isDefaultPresetCorpus = true;
         corpusInput.value = PRACTICAL_PRESET.docs.map((d) => `${d.id} — ${d.title}\n${d.text}`).join("\n\n");
         indexSnapshot = null;
@@ -641,7 +653,7 @@
       }
 
       async function runIndexAndSearch({ alsoEval = false } = {}) {
-        if (!modelReady || busy) return;
+        if (!modelReady || busy || uploading) return;
         const seq = ++runSeq;
         busy = true;
         syncControls();
@@ -705,7 +717,7 @@
       }
 
       async function runBatchEvalOnly() {
-        if (!modelReady || busy || !isDefaultPresetCorpus) return;
+        if (!modelReady || busy || uploading || !isDefaultPresetCorpus) return;
         const seq = ++runSeq;
         busy = true;
         syncControls();
@@ -750,44 +762,61 @@
 
       fileUpload.addEventListener("change", async () => {
         const file = fileUpload.files?.[0];
-        if (!file || busy) return;
+        if (!file || busy || uploading) return;
+        // Lock every input-mutating control across the async file read.
+        uploading = true;
+        syncControls();
+        let text = null;
         try {
-          const text = await file.text();
-          const parsed = parseCorpusText(text, { mode: "paragraphs", maxItems: 60 });
-          if (!parsed.length) {
-            setStatus(`Uploaded file "${file.name}" contained no readable passages.`, true);
-            return;
-          }
-          isDefaultPresetCorpus = false;
-          corpusInput.value = parsed.map((p) => p.text).join("\n\n");
-          indexSnapshot = null;
-          searchSnapshot = null;
-          evalSnapshot = null;
-          setStatus(`Loaded ${parsed.length} passages from "${file.name}".`, false);
-          syncControls();
-          if (modelReady) runIndexAndSearch({ alsoEval: false });
+          text = await file.text();
         } catch (err) {
           setStatus(`Failed reading "${file.name}": ${err?.message || err}`, true);
         } finally {
+          uploading = false;
           fileUpload.value = "";
+          syncControls();
         }
+        if (text == null) return;
+        const parsed = parseCorpusText(text, { mode: "paragraphs", maxItems: 60 });
+        if (!parsed.length) {
+          setStatus(`Uploaded file "${file.name}" contained no readable passages.`, true);
+          return;
+        }
+        isDefaultPresetCorpus = false;
+        corpusInput.value = parsed.map((p) => p.text).join("\n\n");
+        indexSnapshot = null;
+        searchSnapshot = null;
+        clearEvalView();
+        setStatus(`Loaded ${parsed.length} passages from "${file.name}".`, false);
+        syncControls();
+        if (modelReady) runIndexAndSearch({ alsoEval: false });
       });
 
       corpusInput.addEventListener("input", () => {
+        if (isDefaultPresetCorpus) clearEvalView();
         isDefaultPresetCorpus = false;
         syncControls();
       });
 
       queryInput.addEventListener("input", () => syncControls());
+      function searchFromInput() {
+        if (!queryInput.value.trim()) {
+          setStatus("Enter a search query first — the index is ready to search.", true);
+          queryInput.focus();
+          return;
+        }
+        runIndexAndSearch({ alsoEval: false });
+      }
+
       queryInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.isComposing && modelReady && !busy) {
+        if (e.key === "Enter" && !e.isComposing && modelReady && !busy && !uploading) {
           e.preventDefault();
-          runIndexAndSearch({ alsoEval: false });
+          searchFromInput();
         }
       });
 
       indexBtn.addEventListener("click", () => runIndexAndSearch({ alsoEval: false }));
-      searchBtn.addEventListener("click", () => runIndexAndSearch({ alsoEval: false }));
+      searchBtn.addEventListener("click", () => searchFromInput());
       runEvalBtn.addEventListener("click", () => runBatchEvalOnly());
 
       mmrToggle.addEventListener("change", () => {
@@ -901,7 +930,7 @@
           modelReady = false;
           busy = false;
           engine.dispose("Model released by user");
-          setStatus("Model released from memory. Cache preserved — click Initialise to reload.", false);
+          setStatus("Model released from memory. Cache preserved — click Load model into memory to reload.", false);
           syncControls();
         },
         onDispose: () => syncControls(),
