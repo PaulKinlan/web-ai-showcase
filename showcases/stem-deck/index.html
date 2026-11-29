@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/showcases/stem-deck/" />
+    <meta property="og:url" content="https://webai.show/showcases/stem-deck/" />
+    <title>Stem Deck — Stem Splitter &amp; Karaoke Remix Deck · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Split any song into 4 stereo stems (Drums, Bass, Other, Vocals) with Hybrid Transformer Demucs v4 (303 MB fp32 WASM), remix live with per-stem Solo/Mute/Gain/Pan/3-band EQ, bounce custom WAVs offline, and extract polyphonic MIDI via Spotify Basic Pitch (0.3 MB) 100% on-device."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='rgb(63 53 232)'/><rect x='3' y='3' width='10' height='2' rx='1' fill='rgb(242 196 100)'/><rect x='3' y='6' width='10' height='2' rx='1' fill='rgb(249 248 244)'/><rect x='3' y='9' width='10' height='2' rx='1' fill='rgb(110 231 156)'/><rect x='3' y='12' width='10' height='2' rx='1' fill='rgb(248 138 144)'/></svg>"
+    />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic landmarks, >= 44x44px tap targets incl. <audio controls> & file input, polite role="status", aria-valuetext dB/pan sliders, no headings in <summary>),
+        css-layout (@container studio 2-col desktop vs stacked mobile layout, min-inline-size: 0, 0px horizontal overflow),
+        declarative-dialog-popover-control (Standalone App PWA popover via commandfor/command + initStudioBar fallback),
+        break-up-long-tasks (FIFO module Web Workers with transferable Float32Array buffers + yieldToMain()),
+        expose-canvas-content-to-browser-features (keyboard-operable role="slider" waveform deck + DOM channel strips + semantic MIDI note table),
+        agentic-javascript-tools (registerTool(def, { signal }) WebMCP registration with AbortController cleanup).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Stem Deck</a>
+
+    <header class="studio-bar" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Stem Deck</h1>
+      </nav>
+      <div class="studio-pills" aria-label="On-device 2-model audio pipeline">
+        <span class="tag tag-run">~303.3 MB CPU WASM</span>
+        <span class="tag">Demucs v4 + Basic Pitch</span>
+        <span class="tag">0 Bytes Uploaded</span>
+      </div>
+      <div class="studio-actions" role="group" aria-label="Documentation and standalone app options">
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/stem-deck/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Launch <strong>Stem Deck</strong> on its dedicated origin to install it as an offline PWA with
+        <code>audio/*</code> file handlers (<code>.mp3</code>, <code>.wav</code>, <code>.ogg</code>,
+        <code>.webm</code>, <code>.flac</code>).
+      </p>
+      <a class="button studio-popover-cta" href="https://stems.webai.show/" rel="noopener">
+        Open stems.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>stems.webai.show</code> stores
+        its own local ONNX weights (~303.3 MB). Staying on <strong>webai.show</strong> shares cached weights with the
+        Demucs and Basic Pitch model pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <section class="sd-top-deck" aria-label="Audio source selection, attribution, and 2-stage model loaders">
+        <div class="sd-source-bar">
+          <div class="sd-sample-row" id="sampleRow" role="group" aria-label="Bundled song and procedural multitrack samples"></div>
+          <div class="sd-input-actions" role="group" aria-label="Record microphone or upload local audio">
+            <button type="button" class="secondary mic-btn" id="micBtn" aria-pressed="false">
+              🎙 Record Mic
+            </button>
+            <label class="file-btn" id="audioFileLabel" for="audioFileInput">
+              <span>Upload / Drop Audio (.MP3 · .WAV · .FLAC)</span>
+              <input
+                type="file"
+                id="audioFileInput"
+                accept="audio/*,.wav,.mp3,.ogg,.webm,.flac,.m4a"
+                aria-label="Upload a local audio file (.mp3, .wav, .ogg, .webm, .flac, or .m4a)"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div class="sd-song-bar" id="songOffsetWrap">
+          <p class="sd-song-credit">
+            Sample audio: <a href="https://ccmixter.org/files/Loveshadow/29635" target="_blank" rel="noopener">“The CC BY Song”</a>
+            by <strong>loveshadow</strong> &amp; <strong>Victor Stone</strong> —
+            <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, via ccMixter.
+          </p>
+          <div class="sd-offset-ctl">
+            <label for="songOffsetRange">
+              <span>7.8s Window Offset</span>
+              <input
+                type="range"
+                id="songOffsetRange"
+                min="0"
+                max="133.8"
+                step="0.5"
+                value="15.5"
+                aria-label="Select 7.8-second start offset within The CC BY Song"
+              />
+            </label>
+            <span class="sd-mono-pill is-accent" id="songOffsetPill">15.5s – 23.3s</span>
+            <button type="button" class="secondary" id="extractWindowBtn">Load Window</button>
+          </div>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip sd-stage-cards" aria-label="Two CPU WASM audio model workers">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · Demucs v4 Splitter (303 MB fp32 · CC-BY-NC-4.0)</p>
+            <div id="loader-stage1"></div>
+            <p class="sd-stage-sub"><code>MrCitron/demucs-v4-onnx</code> · Drums · Bass · Other · Vocals</p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · Spotify Basic Pitch (0.3 MB fp32 · Apache-2.0)</p>
+            <div id="loader-stage2"></div>
+            <p class="sd-stage-sub"><code>spotify/basic-pitch</code> · 22.05 kHz Polyphonic Audio-to-MIDI</p>
+          </div>
+        </div>
+
+        <div class="sd-status-bar">
+          <p class="status" id="deckStatus" role="status" aria-live="polite">
+            0 bytes uploaded. Load the 2 local WASM workers above to split stems and transcribe MIDI on-device.
+          </p>
+          <span class="sd-mono-pill" id="sourceMetaPill">7.80s · 44.1 kHz stereo · 0 bytes uploaded</span>
+          <progress id="batchProgress" class="sd-progress" max="100" value="0" hidden></progress>
+        </div>
+
+        <div class="sd-diag-strip" aria-label="Live stem separation and MIDI telemetry">
+          <div class="sd-diag-tile"><span>Source Window</span><strong id="diagSource">–</strong></div>
+          <div class="sd-diag-tile"><span>Sum Reconstruction</span><strong id="diagRecon">Awaiting Demucs</strong></div>
+          <div class="sd-diag-tile"><span>Vocals Energy</span><strong id="diagVocals">–</strong></div>
+          <div class="sd-diag-tile"><span>Basic Pitch MIDI</span><strong id="diagMidi">Awaiting Basic Pitch</strong></div>
+          <div class="sd-diag-tile"><span>Worker Latency</span><strong id="diagTiming">–</strong></div>
+        </div>
+      </section>
+
+      <section class="studio-workspace" id="workspaceFrame" aria-label="4-Channel Stem Remix Console and Basic Pitch Piano Roll Studio">
+        <div class="sd-panes">
+          <!-- Left Column: Stacked 4-Stem Waveform Deck, Presets, Transport, 4 Channel Strips, Master EQ & Bounce -->
+          <section class="panel sd-pane" aria-labelledby="deck-h">
+            <div class="sd-pane-head">
+              <h2 id="deck-h">Stage 1 · 4-Channel Stem Remix Deck</h2>
+              <button type="button" id="separateBtn" disabled>Split 4 Stems (Demucs)</button>
+            </div>
+
+            <div class="sd-canvas-frame">
+              <canvas
+                id="deckCanvas"
+                class="sd-deck-canvas"
+                width="680"
+                height="320"
+                tabindex="0"
+                role="slider"
+                aria-label="4-stem stacked waveform timeline. Click to seek playhead, drag to loop an A-B section, Arrow keys scrub, Space plays or pauses."
+                aria-valuemin="0"
+                aria-valuemax="7.8"
+                aria-valuenow="0"
+              ></canvas>
+            </div>
+
+            <div class="sd-transport-bar">
+              <button type="button" id="playDeckBtn" disabled>▶ Play Mix</button>
+              <button type="button" class="secondary" id="stopDeckBtn" disabled>■ Stop</button>
+              <label class="sd-check-label" for="loopAbToggle">
+                <input id="loopAbToggle" type="checkbox" class="sd-check-input" />
+                <span>Loop A–B</span>
+              </label>
+              <button type="button" class="secondary" id="clearLoopBtn">Reset Loop</button>
+              <span class="sd-mono-pill is-accent" id="playheadPill">00:00.00 / 00:07.80</span>
+              <span class="sd-mono-pill" id="loopPill">Full Window</span>
+            </div>
+
+            <div class="sd-transport-bar" aria-label="Practice playback speed">
+              <span class="sd-mono-val">Practice Speed:</span>
+              <div class="sd-rate-group" id="rateGroup" role="group" aria-label="Playback rate presets">
+                <button type="button" class="secondary sd-rate-btn" data-rate="0.5" aria-pressed="false">0.5×</button>
+                <button type="button" class="secondary sd-rate-btn" data-rate="0.75" aria-pressed="false">0.75×</button>
+                <button type="button" class="secondary sd-rate-btn" data-rate="1" aria-pressed="true">1.0×</button>
+                <button type="button" class="secondary sd-rate-btn" data-rate="1.25" aria-pressed="false">1.25×</button>
+              </div>
+            </div>
+
+            <div class="sd-card">
+              <h3>1-Click Console Presets</h3>
+              <div class="sd-preset-bar" id="presetGroup" role="group" aria-label="One-click stem mixer presets"></div>
+            </div>
+
+            <div class="sd-channels-grid" id="channelsGrid" aria-label="Individual stem channel strips"></div>
+
+            <div class="sd-card">
+              <h3>Master 3-Band EQ &amp; Offline Mixdown Bounce</h3>
+              <div class="sd-eq-grid">
+                <label class="sd-slider-block" for="eqLowRange">
+                  <span class="sd-slider-meta"><span>Low (200 Hz)</span><output id="eqLowOut" class="sd-mono-val" for="eqLowRange">0 dB</output></span>
+                  <input type="range" id="eqLowRange" min="-12" max="12" step="1" value="0" />
+                </label>
+                <label class="sd-slider-block" for="eqMidRange">
+                  <span class="sd-slider-meta"><span>Mid (1.2 kHz)</span><output id="eqMidOut" class="sd-mono-val" for="eqMidRange">0 dB</output></span>
+                  <input type="range" id="eqMidRange" min="-12" max="12" step="1" value="0" />
+                </label>
+                <label class="sd-slider-block" for="eqHighRange">
+                  <span class="sd-slider-meta"><span>High (4.5 kHz)</span><output id="eqHighOut" class="sd-mono-val" for="eqHighRange">0 dB</output></span>
+                  <input type="range" id="eqHighRange" min="-12" max="12" step="1" value="0" />
+                </label>
+                <label class="sd-slider-block" for="masterGainRange">
+                  <span class="sd-slider-meta"><span>Master Trim</span><output id="masterGainOut" class="sd-mono-val" for="masterGainRange">100%</output></span>
+                  <input type="range" id="masterGainRange" min="0" max="1.5" step="0.05" value="1" />
+                </label>
+              </div>
+              <div class="sd-bounce-row">
+                <button type="button" id="bounceMixBtn" disabled>Bounce Custom Mix (.WAV)</button>
+                <audio id="mixPreviewPlayer" controls preload="metadata" aria-label="Bounced custom stem mixdown audio preview"></audio>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right Column: Stage 2 Basic Pitch Piano Roll, Note Thresholds, Synth Audition & MIDI/CSV/JSON Exports -->
+          <section class="panel sd-pane" aria-labelledby="midi-h">
+            <div class="sd-pane-head">
+              <h2 id="midi-h">Stage 2 · Stem-to-MIDI (Basic Pitch)</h2>
+              <button type="button" id="transcribeBtn" disabled>Transcribe Stem</button>
+            </div>
+
+            <div class="sd-card">
+              <div class="sd-midi-toolbar">
+                <label for="midiStemSelect" class="sd-mono-val">Target Stem:</label>
+                <select id="midiStemSelect" aria-label="Choose which separated stem to transcribe to MIDI">
+                  <option value="vocals">Vocals Stem</option>
+                  <option value="other">Other (Guitar / Keys)</option>
+                  <option value="bass">Bass Stem</option>
+                  <option value="drums">Drums Stem</option>
+                  <option value="mix">Full Mix</option>
+                </select>
+                <button type="button" class="secondary" id="auditionMidiBtn" disabled>▶ Audition MIDI Notes</button>
+              </div>
+
+              <div class="sd-midi-sliders">
+                <label class="sd-slider-block" for="noteThreshRange">
+                  <span class="sd-slider-meta"><span>Note Threshold</span><output id="noteThreshOut" class="sd-mono-val" for="noteThreshRange">0.24</output></span>
+                  <input type="range" id="noteThreshRange" min="0.15" max="0.70" step="0.01" value="0.24" />
+                </label>
+                <label class="sd-slider-block" for="onsetThreshRange">
+                  <span class="sd-slider-meta"><span>Onset Gate</span><output id="onsetThreshOut" class="sd-mono-val" for="onsetThreshRange">0.36</output></span>
+                  <input type="range" id="onsetThreshRange" min="0.20" max="0.80" step="0.01" value="0.36" />
+                </label>
+                <label class="sd-slider-block" for="quantizeSelect">
+                  <span>Beat Quantize</span>
+                  <select id="quantizeSelect" aria-label="Snap extracted MIDI notes to beat grid">
+                    <option value="off">Off (Raw Timing)</option>
+                    <option value="1/4">1/4 Note Grid</option>
+                    <option value="1/8">1/8 Note Grid</option>
+                    <option value="1/16">1/16 Note Grid</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="sd-canvas-frame">
+                <canvas
+                  id="pianoRollCanvas"
+                  class="sd-roll-canvas"
+                  width="620"
+                  height="220"
+                  role="img"
+                  aria-label="Spotify Basic Pitch polyphonic piano roll visualization across MIDI pitches 21 to 108"
+                ></canvas>
+              </div>
+
+              <div class="sd-transport-bar">
+                <span class="sd-mono-pill is-accent" id="midiKeyPill">Key: –</span>
+                <span class="sd-mono-pill" id="midiTempoPill">Tempo: –</span>
+                <span class="sd-mono-pill" id="midiCountPill">0 notes</span>
+              </div>
+            </div>
+
+            <div class="sd-card">
+              <h3>Extracted MIDI Note Events</h3>
+              <div class="sd-table-wrap">
+                <table class="sd-table" aria-label="Extracted polyphonic MIDI note events">
+                  <thead>
+                    <tr>
+                      <th scope="col">#</th>
+                      <th scope="col">Note (MIDI)</th>
+                      <th scope="col">Start</th>
+                      <th scope="col">Duration</th>
+                      <th scope="col">Conf</th>
+                    </tr>
+                  </thead>
+                  <tbody id="noteTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="sd-card">
+              <h3>Real Local Exports (SMF Type-0 .MID · OWASP-Safe .CSV · .JSON)</h3>
+              <div class="sd-export-grid" role="group" aria-label="Download or copy Stem Deck MIDI and telemetry exports">
+                <button type="button" id="dlMidBtn" disabled>Download .MID</button>
+                <button type="button" class="secondary" id="dlCsvBtn" disabled>Notes (.CSV)</button>
+                <button type="button" class="secondary" id="copyCsvBtn" disabled>Copy CSV</button>
+                <button type="button" class="secondary" id="dlJsonBtn" disabled>Session (.JSON)</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Stem Deck Works</h2>
+          <p class="lede">
+            Two audited WebAssembly audio workers chained strictly off the main thread —
+            <a href="../../models/music-source-separation/">Hybrid Transformer Demucs v4</a> (<code>MrCitron/demucs-v4-onnx</code>,
+            303 MB fp32 · CC-BY-NC-4.0) and
+            <a href="../../models/basic-pitch-transcription/">Spotify Basic Pitch</a> (<code>spotify/basic-pitch</code>,
+            0.3 MB fp32 · Apache-2.0) — sharing Cache Storage with zero bytes uploaded.
+          </p>
+        </div>
+
+        <aside class="question-box" aria-labelledby="question-h">
+          <strong id="question-h">The Engineering Question</strong>
+          <p>
+            Can a zero-server browser audio workstation run 4-stem music unmixing at 44.1 kHz stereo, drive
+            click-free Web Audio per-stem mixing with 3-band EQ and OfflineAudioContext WAV bounce, and feed isolated
+            stems into polyphonic Basic Pitch audio-to-MIDI transcription — all inside worker-isolated WASM?
+          </p>
+        </aside>
+
+        <div class="findings-grid">
+          <article class="finding-card">
+            <h3>44.1 kHz Stereo Graph</h3>
+            <p>
+              Demucs embeds its own STFT inside <code>htdemucs.onnx</code>, transforming raw <code>[1, 2, 343980]</code>
+              stereo frames directly into 4 phase-coherent waveforms whose sum closely reconstructs the original mix.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Live Console + Offline Bounce</h3>
+            <p>
+              Each stem routes through synchronized <code>GainNode</code>, <code>StereoPannerNode</code>, and
+              <code>AnalyserNode</code> meters, while <code>OfflineAudioContext</code> bounces the exact custom mixdown
+              to 16-bit RIFF PCM <code>.wav</code>.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Stem-to-MIDI Binary SMF</h3>
+            <p>
+              Isolating vocals or guitar before resampling to 22.05 kHz mono eliminates drum bleed, letting Basic Pitch
+              extract cleaner polyphonic note matrices exported directly as standards-compliant Type-0 <code>.mid</code>.
+            </p>
+          </article>
+        </div>
+
+        <details
+          class="show-code"
+          data-src="./deck-core.mjs"
+          data-lines="243-296"
+          data-label="deck-core.mjs — computeStemAnalytics()"
+        >
+          <summary>Show the code — computeStemAnalytics() per-stem RMS share and reconstruction correlation</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./deck-core.mjs"
+          data-lines="351-372"
+          data-label="deck-core.mjs — resampleStereoToMono22k()"
+        >
+          <summary>Show the code — resampleStereoToMono22k() 44.1 kHz stereo stem to 22.05 kHz Basic Pitch input</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./deck-core.mjs"
+          data-lines="619-676"
+          data-label="deck-core.mjs — pickMidiNotes()"
+        >
+          <summary>Show the code — pickMidiNotes() polyphonic note and onset matrix peak-picking</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./deck-core.mjs"
+          data-lines="791-867"
+          data-label="deck-core.mjs — encodeSmfType0Midi()"
+        >
+          <summary>Show the code — encodeSmfType0Midi() binary Standard MIDI File Format 0 encoder</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./deck-core.mjs"
+          data-lines="881-890"
+          data-label="deck-core.mjs — escapeCsvCell()"
+        >
+          <summary>Show the code — escapeCsvCell() OWASP formula-injection neutralization for RFC 4180 CSV</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./app.js"
+          data-lines="86-279"
+          data-label="app.js — StageWorkerClient()"
+        >
+          <summary>Show the code — StageWorkerClient coalesced load, FIFO queue, and terminate-safe disposal</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./app.js"
+          data-lines="294-445"
+          data-label="app.js — createMicGuard()"
+        >
+          <summary>Show the code — createMicGuard() startGen abort guard and deterministic MediaStream cleanup</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./app.js"
+          data-lines="489-600"
+          data-label="app.js — registerStemDeckWebMcpTools()"
+        >
+          <summary>Show the code — registerStemDeckWebMcpTools() 2-arg WebMCP registration with AbortController</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Part of <a href="../../">Web AI Showcase</a> ·
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="../../models/music-source-separation/">Demucs v4 (CC-BY-NC-4.0)</a> ·
+      <a href="../../models/basic-pitch-transcription/">Basic Pitch (Apache-2.0)</a> ·
+      <a href="https://ccmixter.org/files/Loveshadow/29635" target="_blank" rel="noopener">Sample: “The CC BY Song” by loveshadow &amp; Victor Stone (CC BY 3.0)</a> ·
+      <a href="../">← All Visual Showcases</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import "../../lib/show-code.js";
+      import { initStemDeck } from "./app.js";
+
+      initStemDeck({ createModelLoader, createModelPack, initStudioBar });
+    </script>
+  </body>
+</html>
