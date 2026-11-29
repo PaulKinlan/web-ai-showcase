@@ -14,6 +14,7 @@ import {
   clamp,
   CODEBOOK_SIZE,
   CODEBOOK_TIERS,
+  CODEC_ONLY_MB,
   computeAudioRms,
   computePostcardBudget,
   computeSnrAndEnvelope,
@@ -28,6 +29,7 @@ import {
   formatByteSize,
   formatPostcardTelemetryCsv,
   formatPostcardTelemetryJson,
+  FULL_STACK_MB,
   getPresetById,
   normalizeCodeTiers,
   parsePostcardHash,
@@ -290,7 +292,9 @@ export class SnacStageClient extends FifoWorkerClient {
 
   encode(pcm24k) {
     return this._enqueue((id) => {
-      const copy = pcm24k instanceof Float32Array ? pcm24k.slice() : Float32Array.from(pcm24k || []);
+      const copy = pcm24k instanceof Float32Array
+        ? pcm24k.slice()
+        : Float32Array.from(pcm24k || []);
       return { payload: { type: "encode", id, audio: copy }, transfer: [copy.buffer] };
     });
   }
@@ -307,7 +311,9 @@ export class SnacStageClient extends FifoWorkerClient {
 
   roundtrip(pcm24k) {
     return this._enqueue((id) => {
-      const copy = pcm24k instanceof Float32Array ? pcm24k.slice() : Float32Array.from(pcm24k || []);
+      const copy = pcm24k instanceof Float32Array
+        ? pcm24k.slice()
+        : Float32Array.from(pcm24k || []);
       return { payload: { type: "roundtrip", id, audio: copy }, transfer: [copy.buffer] };
     });
   }
@@ -326,7 +332,9 @@ export class SmartTurnStageClient extends FifoWorkerClient {
 
   predict(pcm16k, { threshold = DEFAULT_TURN_THRESHOLD, paddingMode = "left" } = {}) {
     return this._enqueue((id) => {
-      const copy = pcm16k instanceof Float32Array ? pcm16k.slice() : Float32Array.from(pcm16k || []);
+      const copy = pcm16k instanceof Float32Array
+        ? pcm16k.slice()
+        : Float32Array.from(pcm16k || []);
       return {
         payload: {
           type: "predict",
@@ -355,7 +363,9 @@ export class WeSpeakerStageClient extends FifoWorkerClient {
     return this._enqueue((id) => {
       const list = (Array.isArray(clips) ? clips : [clips]).map((c, idx) => ({
         key: c?.key ?? `clip-${idx + 1}`,
-        audio: c?.audio instanceof Float32Array ? new Float32Array(c.audio) : Float32Array.from(c?.audio || []),
+        audio: c?.audio instanceof Float32Array
+          ? new Float32Array(c.audio)
+          : Float32Array.from(c?.audio || []),
       }));
       return { payload: { type: "embed", id, clips: list }, transfer: [] };
     });
@@ -488,7 +498,8 @@ export class RadioMicRecorder {
       err.code = "UNSUPPORTED";
       throw err;
     }
-    const RecCtor = this._MediaRecorderCtor || (typeof MediaRecorder !== "undefined" ? MediaRecorder : null);
+    const RecCtor = this._MediaRecorderCtor ||
+      (typeof MediaRecorder !== "undefined" ? MediaRecorder : null);
     if (typeof RecCtor !== "function") {
       const err = new Error("MediaRecorder is unavailable in this browser.");
       err.code = "UNSUPPORTED";
@@ -524,7 +535,9 @@ export class RadioMicRecorder {
 
     // Optional AudioContext + AnalyserNode for live animated oscilloscope/VU meter
     const AudioCtx = this._AudioContextCtor ||
-      (typeof globalThis !== "undefined" ? globalThis.AudioContext || globalThis.webkitAudioContext : null);
+      (typeof globalThis !== "undefined"
+        ? globalThis.AudioContext || globalThis.webkitAudioContext
+        : null);
     if (typeof AudioCtx === "function") {
       try {
         const ctx = new AudioCtx();
@@ -585,7 +598,8 @@ export class RadioMicRecorder {
         try {
           const mime = rec.mimeType || captured[0]?.type || "audio/webm";
           const blob = new Blob(captured, { type: mime });
-          const decoder = this._decodeBlob || ((b) => decodeAudioBlobTo24k(b, { maxSeconds: this.maxSeconds }));
+          const decoder = this._decodeBlob ||
+            ((b) => decodeAudioBlobTo24k(b, { maxSeconds: this.maxSeconds }));
           const decoded = await decoder(blob);
           if (myGen !== this._startGen) {
             resolveStop(null);
@@ -965,7 +979,7 @@ function drawRadioStageCanvas(canvas, {
   ctx.fillStyle = pal.bgRaised;
   ctx.fillRect(0, 0, w, h);
 
-  const labelW = w < 460 ? 68 : 108;
+  const labelW = w < 460 ? 78 : 108;
   const padX = 10;
   const padY = 10;
   const plotX = labelW;
@@ -995,7 +1009,11 @@ function drawRadioStageCanvas(canvas, {
   ctx.fillStyle = liveMicWave ? pal.bad : pal.muted;
   ctx.font = `500 ${w < 460 ? 9 : 10}px ${pal.fontMono}`;
   ctx.fillText(
-    liveMicWave ? `VU ${Math.round(clamp(liveMicWave.rms * 350, 0, 100))}%` : reconPcm ? "Orig / 1k" : "24 kHz PCM",
+    liveMicWave
+      ? `VU ${Math.round(clamp(liveMicWave.rms * 350, 0, 100))}%`
+      : reconPcm
+      ? "Orig / 1k"
+      : "24 kHz PCM",
     8,
     waveY + waveH * 0.68,
   );
@@ -1044,7 +1062,11 @@ function drawRadioStageCanvas(canvas, {
     if (!origPcm && !reconPcm) {
       ctx.fillStyle = pal.muted;
       ctx.font = `500 11px ${pal.fontMono}`;
-      ctx.fillText("Postcard tokens ready — load SNAC 24kHz to reconstruct audio", plotX + 12, midY);
+      ctx.fillText(
+        "Postcard tokens ready — load SNAC 24kHz to reconstruct audio",
+        plotX + 12,
+        midY,
+      );
     }
   }
 
@@ -1068,7 +1090,9 @@ function drawRadioStageCanvas(canvas, {
     ctx.fillStyle = isOn ? pal.color : pal.muted;
     ctx.font = `600 ${w < 460 ? 10 : 11}px ${pal.fontMono}`;
     ctx.fillText(
-      w < 460 ? `${tierInfo.key} ${tierInfo.hzLabel}` : `${tierInfo.key} ${tierInfo.hzLabel.padStart(5)}`,
+      w < 460
+        ? `${tierInfo.key} ${tierInfo.hzLabel}`
+        : `${tierInfo.key} ${tierInfo.hzLabel.padStart(5)}`,
       8,
       y0 + tierH * 0.36,
     );
@@ -1079,7 +1103,7 @@ function drawRadioStageCanvas(canvas, {
     if (!arr || !arr.length) {
       ctx.fillStyle = pal.muted;
       ctx.font = `400 10px ${pal.fontMono}`;
-      ctx.fillText("Awaiting SNAC 12-bit codebooks…", plotX + 10, y0 + tierH / 2);
+      ctx.fillText("Awaiting SNAC 12-bit codebooks…", plotX + 10, y0 + tierH / 2, plotW - 20);
       continue;
     }
 
@@ -1145,7 +1169,11 @@ function drawRadioStageCanvas(canvas, {
   } else {
     ctx.fillStyle = pal.muted;
     ctx.font = `400 10px ${pal.fontMono}`;
-    ctx.fillText("Load WeSpeaker ResNet34-LM to embed 16-byte voiceprint seal", plotX + 10, sealY + sealH / 2);
+    ctx.fillText(
+      "Load WeSpeaker ResNet34-LM to embed 16-byte voiceprint seal",
+      plotX + 10,
+      sealY + sealH / 2,
+    );
   }
 
   // ── Playhead Scrubber Overlay ──
@@ -1167,6 +1195,201 @@ function drawRadioStageCanvas(canvas, {
     ctx.lineTo(px, waveY + 7);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
+  }
+}
+
+/**
+ * Compute real log-magnitude STFT spectrogram columns from 24 kHz PCM via radix-2 FFT.
+ * Returns { cols, bins, data: Float32Array(cols * bins) } normalized to [0, 1].
+ */
+function computeSpectrogramGrid(pcm, { cols = 72, fftSize = 256 } = {}) {
+  if (!pcm || pcm.length < fftSize) return null;
+  const bins = fftSize >> 1;
+  const out = new Float32Array(cols * bins);
+  const re = new Float32Array(fftSize);
+  const im = new Float32Array(fftSize);
+  const win = new Float32Array(fftSize);
+  for (let i = 0; i < fftSize; i++) {
+    win[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (fftSize - 1)));
+  }
+
+  const maxStart = Math.max(0, pcm.length - fftSize);
+  let maxDb = -80;
+  const minDb = -74;
+
+  for (let c = 0; c < cols; c++) {
+    const start = cols > 1 ? Math.floor((c / (cols - 1)) * maxStart) : 0;
+    for (let i = 0; i < fftSize; i++) {
+      re[i] = (pcm[start + i] || 0) * win[i];
+      im[i] = 0;
+    }
+
+    // In-place bit-reversal permutation
+    for (let i = 1, j = 0; i < fftSize; i++) {
+      let bit = fftSize >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        const tr = re[i];
+        re[i] = re[j];
+        re[j] = tr;
+      }
+    }
+
+    // Cooley-Tukey radix-2 butterfly
+    for (let len = 2; len <= fftSize; len <<= 1) {
+      const ang = (-2 * Math.PI) / len;
+      const wlenR = Math.cos(ang);
+      const wlenI = Math.sin(ang);
+      for (let i = 0; i < fftSize; i += len) {
+        let wR = 1;
+        let wI = 0;
+        const half = len >> 1;
+        for (let j = 0; j < half; j++) {
+          const uR = re[i + j];
+          const uI = im[i + j];
+          const vR = re[i + j + half] * wR - im[i + j + half] * wI;
+          const vI = re[i + j + half] * wI + im[i + j + half] * wR;
+          re[i + j] = uR + vR;
+          im[i + j] = uI + vI;
+          re[i + j + half] = uR - vR;
+          im[i + j + half] = uI - vI;
+          const nextWR = wR * wlenR - wI * wlenI;
+          wI = wR * wlenI + wI * wlenR;
+          wR = nextWR;
+        }
+      }
+    }
+
+    for (let b = 0; b < bins; b++) {
+      const mag = Math.hypot(re[b], im[b]) / (fftSize * 0.25);
+      const db = 20 * Math.log10(Math.max(1e-5, mag));
+      if (db > maxDb) maxDb = db;
+      out[c * bins + b] = db;
+    }
+  }
+
+  const span = Math.max(18, maxDb - minDb);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = clamp((out[i] - minDb) / span, 0, 1, 0);
+  }
+  return { cols, bins, data: out };
+}
+
+/**
+ * Draw the Dual Original vs Reconstructed Neural Spectrogram (0–12 kHz @ 24 kHz)
+ * using strictly computed CSS design-system tokens (zero raw hex).
+ */
+function drawSpectrogramCanvas(
+  canvas,
+  { origSpec, reconSpec, playheadFrac, durationSec, activeTiers },
+) {
+  if (!canvas) return;
+  const pal = readThemePalette();
+  const { ctx, w, h } = sizeCanvasHiDpi(canvas, 760, 196);
+
+  ctx.fillStyle = pal.bgRaised;
+  ctx.fillRect(0, 0, w, h);
+
+  const labelW = w < 460 ? 78 : 108;
+  const padX = 10;
+  const padY = 8;
+  const gap = 8;
+  const plotX = labelW;
+  const plotW = Math.max(80, w - plotX - padX);
+  const bandH = Math.max(54, Math.floor((h - padY * 2 - gap) / 2));
+
+  const drawBand = (spec, y0, title, subtitle, tint, emptyMsg) => {
+    ctx.fillStyle = pal.bgSecondary;
+    ctx.fillRect(plotX, y0, plotW, bandH);
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(plotX + 0.5, y0 + 0.5, plotW - 1, bandH - 1);
+
+    ctx.fillStyle = pal.color;
+    ctx.font = `600 ${w < 460 ? 9 : 10}px ${pal.fontMono}`;
+    ctx.textBaseline = "middle";
+    ctx.fillText(title, 8, y0 + bandH * 0.32);
+    ctx.fillStyle = tint;
+    ctx.font = `500 ${w < 460 ? 8 : 9}px ${pal.fontMono}`;
+    ctx.fillText(subtitle, 8, y0 + bandH * 0.68);
+
+    // Subtle 4 kHz / 8 kHz frequency guide lines
+    ctx.strokeStyle = pal.border;
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    for (const frac of [1 / 3, 2 / 3]) {
+      const gy = y0 + bandH * frac;
+      ctx.beginPath();
+      ctx.moveTo(plotX, gy);
+      ctx.lineTo(plotX + plotW, gy);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (!spec) {
+      ctx.fillStyle = pal.muted;
+      ctx.font = `500 10px ${pal.fontMono}`;
+      ctx.fillText(emptyMsg, plotX + 10, y0 + bandH / 2, plotW - 20);
+      return;
+    }
+
+    const displayBins = Math.min(48, spec.bins);
+    const cellW = plotW / spec.cols;
+    const cellH = bandH / displayBins;
+    for (let c = 0; c < spec.cols; c++) {
+      const x = plotX + c * cellW;
+      for (let b = 0; b < displayBins; b++) {
+        // Log-ish frequency mapping so speech formants (0–6 kHz) get rich vertical resolution
+        const srcBin = Math.min(
+          spec.bins - 1,
+          Math.floor(Math.pow(b / displayBins, 1.35) * spec.bins),
+        );
+        const energy = spec.data[c * spec.bins + srcBin];
+        if (energy < 0.08) continue;
+        const y = y0 + bandH - (b + 1) * cellH;
+        ctx.save();
+        ctx.fillStyle = energy > 0.72 ? pal.warn : tint;
+        ctx.globalAlpha = clamp(energy * 0.92, 0.1, 0.95, 0.1);
+        ctx.fillRect(x, y, Math.max(1.2, cellW + 0.35), Math.max(1.1, cellH + 0.25));
+        ctx.restore();
+      }
+    }
+  };
+
+  const tierLabel = CODEBOOK_TIERS.filter((_, i) => activeTiers[i] !== false)
+    .map((t) => t.key)
+    .join("+") || "L0";
+
+  drawBand(
+    origSpec,
+    padY,
+    w < 460 ? "ORIG FFT" : "ORIGINAL",
+    w < 460 ? "384k PCM" : "384 kbps · 12kHz",
+    pal.accent,
+    "Recipient mode — no uncompressed original WAV",
+  );
+  drawBand(
+    reconSpec,
+    padY + bandH + gap,
+    w < 460 ? "SNAC FFT" : "NEURAL",
+    w < 460 ? `${tierLabel} · ~1k` : `${tierLabel} · ~1 kbps`,
+    pal.good,
+    "Click Download & Encode to inspect reconstructed neural harmonics",
+  );
+
+  // Synchronized Playhead Needle
+  const frac = clamp(playheadFrac, 0, 1, 0);
+  if (durationSec > 0) {
+    const px = plotX + frac * plotW;
+    ctx.save();
+    ctx.strokeStyle = pal.bad;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, padY);
+    ctx.lineTo(px, padY + bandH * 2 + gap);
+    ctx.stroke();
     ctx.restore();
   }
 }
@@ -1272,7 +1495,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   const $ = (id) => document.getElementById(id);
 
   // Wire progressive fallback for declarative Standalone App [popover] Invoker Commands
-  const cleanupInvokers = typeof setupInvokerFallback === "function" ? setupInvokerFallback(document) : () => {};
+  const cleanupInvokers = typeof setupInvokerFallback === "function"
+    ? setupInvokerFallback(document)
+    : () => {};
 
   // Adapt studio chrome & Cache Storage note when served on standalone radio.webai.show
   applyStandaloneHostMode(document);
@@ -1288,9 +1513,19 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   // DOM refs
   const stageFrame = $("stageFrame");
   const radioCanvas = $("radioCanvas");
+  const spectrogramCanvas = $("spectrogramCanvas");
   const tokenHoverReadout = $("tokenHoverReadout");
   const packetStampCanvas = $("packetStampCanvas");
   const packetMetaText = $("packetMetaText");
+
+  const abPlayBtn = $("abPlayBtn");
+  const abSwitchA = $("abSwitchA");
+  const abSwitchB = $("abSwitchB");
+  const dialSvg = $("bitrateDialSvg");
+  const dialRateReadout = $("dialRateReadout");
+  const dialBandName = $("dialBandName");
+  const bandButtons = [...document.querySelectorAll("[data-band-tiers]")];
+  const radioProgress = $("radioProgress");
 
   const turnLed = $("turnLed");
   const turnLedText = $("turnLedText");
@@ -1346,8 +1581,12 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
   const state = {
     ready: { snac: false, turn: false, speaker: false },
+    stageProgress: { snac: 0, turn: 0, speaker: 0 },
     packing: false,
     busy: false,
+    abSource: "A", // "A" (original 384 kbps) | "B" (reconstructed neural)
+    origSpec: null,
+    reconSpec: null,
     runSeq: 0,
     sourceLoadSeq: 0,
     autoRanCacheInit: false,
@@ -1398,7 +1637,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
   function setStatus(msg, tone = "") {
     radioStatus.textContent = msg;
-    radioStatus.className = tone === "err" ? "status radio-status err" : tone === "ok" ? "status radio-status ok" : "status radio-status";
+    radioStatus.className = tone === "err"
+      ? "status radio-status err"
+      : tone === "ok"
+      ? "status radio-status ok"
+      : "status radio-status";
   }
 
   function setLinkStatus(msg, tone = "") {
@@ -1423,7 +1666,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   }
 
   function readTierCheckboxes() {
-    return [Boolean(tierCheckL0.checked), Boolean(tierCheckL1.checked), Boolean(tierCheckL2.checked)];
+    return [
+      Boolean(tierCheckL0.checked),
+      Boolean(tierCheckL1.checked),
+      Boolean(tierCheckL2.checked),
+    ];
   }
 
   function writeTierCheckboxes(tiers) {
@@ -1433,6 +1680,13 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   }
 
   function scheduleCanvasDraw() {
+    drawSpectrogramCanvas(spectrogramCanvas, {
+      origSpec: state.origSpec,
+      reconSpec: state.reconSpec,
+      playheadFrac: state.playheadFrac,
+      durationSec: state.durationSec,
+      activeTiers: state.activeTiers,
+    });
     drawRadioStageCanvas(radioCanvas, {
       origPcm: state.origPcm24k,
       reconPcm: state.reconPcm24k,
@@ -1446,7 +1700,120 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     drawPacketStampCanvas(packetStampCanvas, state.postcardPacket);
   }
 
+  function syncBitrateDial() {
+    const selected = readTierCheckboxes();
+    const approxKbps = (selected[0] ? 0.14 : 0) + (selected[1] ? 0.28 : 0) +
+      (selected[2] ? 0.56 : 0);
+    const displayKbps = state.budget &&
+        selected[0] === state.activeTiers[0] &&
+        selected[1] === state.activeTiers[1] &&
+        selected[2] === state.activeTiers[2]
+      ? state.budget.realizedKbps
+      : approxKbps;
+    const tierNames = CODEBOOK_TIERS.filter((_, i) => selected[i])
+      .map((t) => t.key)
+      .join("+");
+    const angle = clamp(-120 + (approxKbps / 0.98) * 240, -120, 120, 120);
+    if (dialSvg) dialSvg.style.setProperty("--dial-angle", `${angle.toFixed(1)}deg`);
+    if (dialRateReadout) dialRateReadout.textContent = `${displayKbps.toFixed(2)} kbps`;
+    if (dialBandName) {
+      const bandLabel = approxKbps >= 0.9
+        ? "Full Band"
+        : approxKbps >= 0.65
+        ? "Detail Band"
+        : approxKbps >= 0.35
+        ? "Voiceband"
+        : approxKbps > 0
+        ? "Ultra-Low"
+        : "Muted";
+      dialBandName.textContent = tierNames ? `${bandLabel} · ${tierNames}` : "Select a layer";
+    }
+    const selKey = selected.map((v) => (v ? "1" : "0")).join("");
+    for (const btn of bandButtons) {
+      const match = btn.dataset.bandTiers === selKey;
+      btn.setAttribute("aria-pressed", match ? "true" : "false");
+      btn.classList.toggle("is-active", match);
+    }
+  }
+
+  function syncAbSwitch() {
+    const hasOrig = Boolean(state.origUrl);
+    const hasRecon = Boolean(state.reconUrl);
+    if (state.abSource === "B" && !hasRecon && hasOrig) state.abSource = "A";
+    if (state.abSource === "A" && !hasOrig && hasRecon) state.abSource = "B";
+    if (abSwitchA) {
+      abSwitchA.disabled = !hasOrig;
+      abSwitchA.setAttribute("aria-pressed", state.abSource === "A" ? "true" : "false");
+      abSwitchA.classList.toggle("is-active", state.abSource === "A");
+    }
+    if (abSwitchB) {
+      abSwitchB.disabled = !hasRecon;
+      abSwitchB.setAttribute("aria-pressed", state.abSource === "B" ? "true" : "false");
+      abSwitchB.classList.toggle("is-active", state.abSource === "B");
+    }
+    if (abPlayBtn) {
+      const activeAudio = state.abSource === "B" && hasRecon ? reconAudio : origAudio;
+      const anyPlaying = Boolean(
+        (hasOrig && !origAudio.paused) || (hasRecon && !reconAudio.paused),
+      );
+      abPlayBtn.disabled = !hasOrig && !hasRecon;
+      abPlayBtn.textContent = anyPlaying
+        ? `Pause (${state.abSource})`
+        : `Listen (${state.abSource === "B" ? "B · Neural" : "A · Original"})`;
+      void activeAudio;
+    }
+  }
+
+  function switchAbMonitor(targetSource, { forcePlay = false } = {}) {
+    const next = targetSource === "B" && state.reconUrl ? "B" : state.origUrl ? "A" : "B";
+    const fromEl = state.abSource === "B" ? reconAudio : origAudio;
+    const toEl = next === "B" ? reconAudio : origAudio;
+    const wasPlaying = !fromEl.paused;
+    const curTime = Number.isFinite(fromEl.currentTime) ? fromEl.currentTime : 0;
+
+    if (fromEl !== toEl && !fromEl.paused) {
+      fromEl.pause();
+    }
+    state.abSource = next;
+    if (toEl && toEl.src) {
+      if (Number.isFinite(toEl.duration) && toEl.duration > 0) {
+        toEl.currentTime = clamp(curTime, 0, Math.max(0, toEl.duration - 0.02), 0);
+      }
+      if (wasPlaying || forcePlay) {
+        void toEl.play().catch(() => {});
+      }
+    }
+    syncAbSwitch();
+  }
+
+  function syncInlineProgress() {
+    if (!radioProgress) return;
+    if (state.packing) {
+      const weights = { snac: CODEC_ONLY_MB, turn: 8.6, speaker: 6.69 };
+      let totalW = 0;
+      let doneW = 0;
+      for (const id of STAGE_IDS) {
+        const w = weights[id] || 1;
+        totalW += w;
+        doneW += state.ready[id] ? w : w * clamp(state.stageProgress[id], 0, 0.98, 0);
+      }
+      const pct = totalW > 0 ? Math.min(99, Math.round((doneW / totalW) * 100)) : 0;
+      radioProgress.hidden = false;
+      if (pct > 0) radioProgress.value = pct;
+      else radioProgress.removeAttribute("value");
+      return;
+    }
+    if (state.busy) {
+      radioProgress.hidden = false;
+      radioProgress.removeAttribute("value");
+      return;
+    }
+    radioProgress.hidden = true;
+    radioProgress.value = 0;
+  }
+
   function updateAblationPreview() {
+    syncBitrateDial();
     const selected = readTierCheckboxes();
     const anySelected = selected[0] || selected[1] || selected[2];
     const codes = state.rawCodes || state.displayCodes;
@@ -1456,9 +1823,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       return;
     }
     if (!codes) {
-      const approxKbps =
-        (selected[0] ? 0.14 : 0) + (selected[1] ? 0.28 : 0) + (selected[2] ? 0.56 : 0);
-      ablationPreview.textContent = `Projected tier rate: ~${approxKbps.toFixed(2)} kbps (encode or receive a postcard to ablate live).`;
+      const approxKbps = (selected[0] ? 0.14 : 0) + (selected[1] ? 0.28 : 0) +
+        (selected[2] ? 0.56 : 0);
+      ablationPreview.textContent = `Projected tier rate: ~${
+        approxKbps.toFixed(2)
+      } kbps (encode or receive a postcard to ablate live).`;
       redecodeBtn.disabled = true;
       return;
     }
@@ -1469,9 +1838,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       hasVoiceprint: Boolean(state.voiceprintDigest),
     });
     const tierNames = CODEBOOK_TIERS.filter((_, i) => selected[i]).map((t) => t.key).join("+");
-    ablationPreview.textContent =
-      `Selected ${tierNames}: ~${proj.realizedKbps.toFixed(2)} kbps · ${proj.frameBytes} B postcard (${proj.frameCompressionRatio.toFixed(0)}× vs WAV).`;
-    redecodeBtn.disabled = !state.ready.snac || state.busy || state.packing || mic.active || mic.starting || !anySelected;
+    ablationPreview.textContent = `Selected ${tierNames}: ~${
+      proj.realizedKbps.toFixed(2)
+    } kbps · ${proj.frameBytes} B postcard (${proj.frameCompressionRatio.toFixed(0)}× vs WAV).`;
+    redecodeBtn.disabled = !state.ready.snac || state.busy || state.packing || mic.active ||
+      mic.starting || !anySelected;
   }
 
   function syncLedsAndTelemetry() {
@@ -1487,9 +1858,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       mTurnGate.textContent = `${gate.shortLabel} · ${pct}%`;
     } else {
       turnLed.dataset.state = "idle";
-      turnLedText.textContent = state.ready.turn
-        ? "Turn gate ready"
-        : "Turn gate standby";
+      turnLedText.textContent = state.ready.turn ? "Turn gate ready" : "Turn gate standby";
       mTurnGate.textContent = state.ready.turn ? "Ready" : "Standby";
     }
 
@@ -1509,7 +1878,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       sealLedText.textContent = vpEval.senderMatch
         ? `Sender match (${state.enrolledSender.label}) · ${vpEval.senderCosine.toFixed(2)}`
         : `Speaker mismatch vs ${state.enrolledSender.label} · ${vpEval.senderCosine.toFixed(2)}`;
-      mVoiceprint.textContent = `${vpEval.senderCosine.toFixed(3)} cos (vs ${state.enrolledSender.label})`;
+      mVoiceprint.textContent = `${
+        vpEval.senderCosine.toFixed(3)
+      } cos (vs ${state.enrolledSender.label})`;
     } else if (vpEval.fidelityCosine != null) {
       sealLed.dataset.state = vpEval.fidelityOk ? "good" : "warn";
       const tag = vpEval.fidelitySource === "exact-256d" ? "Orig↔1k" : "16B seal";
@@ -1519,7 +1890,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       mVoiceprint.textContent = `${vpEval.fidelityCosine.toFixed(3)} cos (${tag})`;
     } else if (state.voiceprintDigest) {
       sealLed.dataset.state = "idle";
-      sealLedText.textContent = `Seal ${voiceprintDigestToHex(state.voiceprintDigest).slice(0, 9)}… (load WeSpeaker to verify)`;
+      sealLedText.textContent = `Seal ${
+        voiceprintDigestToHex(state.voiceprintDigest).slice(0, 9)
+      }… (load WeSpeaker to verify)`;
       mVoiceprint.textContent = "16 B sealed";
     } else {
       sealLed.dataset.state = "idle";
@@ -1536,20 +1909,26 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       mCompression.textContent = `${b.frameCompressionRatio.toFixed(0)}× · ${b.frameBytes} B`;
       const pct = Math.max(1.2, Math.min(100, (b.frameBytes / Math.max(1, b.wavBytes)) * 100));
       budgetBarFill.style.inlineSize = `${pct.toFixed(2)}%`;
-      budgetHeadline.textContent =
-        `${b.frameBytes} B postcard (${b.urlHashChars} URL chars) vs ${formatByteSize(b.wavBytes)} WAV = ${b.frameCompressionRatio.toFixed(0)}× smaller · ${b.realizedKbps.toFixed(2)} kbps`;
+      budgetHeadline.textContent = `${b.frameBytes} B postcard (${b.urlHashChars} URL chars) vs ${
+        formatByteSize(b.wavBytes)
+      } WAV = ${b.frameCompressionRatio.toFixed(0)}× smaller · ${b.realizedKbps.toFixed(2)} kbps`;
       budgetBreakdown.textContent =
-        `Tokens: ${b.tokenBytes} B (${b.activeTokens} × 12-bit) + Header 12 B${state.voiceprintDigest ? " + Seal 16 B" : ""} + CRC-16 2 B`;
+        `Tokens: ${b.tokenBytes} B (${b.activeTokens} × 12-bit) + Header 12 B${
+          state.voiceprintDigest ? " + Seal 16 B" : ""
+        } + CRC-16 2 B`;
     } else {
       mBitrate.textContent = "—";
       mCompression.textContent = "—";
       budgetBarFill.style.inlineSize = "0%";
       budgetHeadline.textContent = "Encode or open a #p= link to measure exact byte budget.";
-      budgetBreakdown.textContent = "12-bit multi-scale codebooks (L0 12 Hz · L1 24 Hz · L2 48 Hz) + CRC-16.";
+      budgetBreakdown.textContent =
+        "12-bit multi-scale codebooks (L0 12 Hz · L1 24 Hz · L2 48 Hz) + CRC-16.";
     }
 
     if (state.quality) {
-      mFidelity.textContent = `r=${state.quality.envelopeCorr.toFixed(3)} · ${state.quality.snrDb.toFixed(1)} dB`;
+      mFidelity.textContent = `r=${state.quality.envelopeCorr.toFixed(3)} · ${
+        state.quality.snrDb.toFixed(1)
+      } dB`;
     } else if (state.reconPcm24k) {
       const stats = computeAudioRms(state.reconPcm24k);
       mFidelity.textContent = `RMS ${stats.rms.toFixed(3)} · peak ${stats.peak.toFixed(2)}`;
@@ -1566,20 +1945,27 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
     if (state.postcardPacket) {
       const p = state.postcardPacket;
-      const sealStr = state.voiceprintDigest ? ` · Seal ${voiceprintDigestToHex(state.voiceprintDigest).slice(0, 14)}…` : "";
-      packetMetaText.textContent =
-        `CR01 · ${p.coarseFrames} frames (${p.durationSec.toFixed(2)} s) · ${p.tokenBytes} B tokens${sealStr} · CRC ${p.crc16.toString(16).toUpperCase().padStart(4, "0")}`;
+      const sealStr = state.voiceprintDigest
+        ? ` · Seal ${voiceprintDigestToHex(state.voiceprintDigest).slice(0, 14)}…`
+        : "";
+      packetMetaText.textContent = `CR01 · ${p.coarseFrames} frames (${
+        p.durationSec.toFixed(2)
+      } s) · ${p.tokenBytes} B tokens${sealStr} · CRC ${
+        p.crc16.toString(16).toUpperCase().padStart(4, "0")
+      }`;
     } else {
       packetMetaText.textContent = "No binary postcard frame yet.";
     }
 
     // Enrolled sender status
     if (state.enrolledSender) {
-      enrollStatus.textContent =
-        `Enrolled sender: ${state.enrolledSender.label} (Seal ${voiceprintDigestToHex(state.enrolledSender.digest).slice(0, 14)}…).`;
+      enrollStatus.textContent = `Enrolled sender: ${state.enrolledSender.label} (Seal ${
+        voiceprintDigestToHex(state.enrolledSender.digest).slice(0, 14)
+      }…).`;
       clearEnrollBtn.disabled = state.busy || state.packing || mic.active || mic.starting;
     } else {
-      enrollStatus.textContent = "No enrolled sender yet. Enroll a voice to verify incoming #p= postcards.";
+      enrollStatus.textContent =
+        "No enrolled sender yet. Enroll a voice to verify incoming #p= postcards.";
       clearEnrollBtn.disabled = true;
     }
   }
@@ -1590,15 +1976,27 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
     fullPackBtn.disabled = state.packing || state.busy || allReady;
     fullPackBtn.textContent = allReady
-      ? "✓ Radio Stack Ready (3/3)"
+      ? "Radio Stack Ready (3/3)"
       : state.packing
-        ? "Loading Radio Stack…"
-        : "Load Radio Stack (~95.6 MB)";
+      ? "Downloading Stack…"
+      : `Load Full Stack (~${FULL_STACK_MB} MB)`;
 
     codecOnlyBtn.disabled = state.packing || state.busy || state.ready.snac;
-    codecOnlyBtn.textContent = state.ready.snac ? "✓ SNAC Ready" : "Codec Only (80.3 MB)";
+    codecOnlyBtn.textContent = state.ready.snac
+      ? "SNAC Ready"
+      : `Codec Only (~${CODEC_ONLY_MB} MB)`;
 
-    encodeBtn.disabled = locked || !state.ready.snac || (!state.origPcm24k && !state.rawCodes);
+    // Keep primary CTA enabled on fresh visit with honest download copy
+    encodeBtn.disabled = locked || (!state.origPcm24k && !state.rawCodes);
+    if (state.packing) {
+      encodeBtn.textContent = "Downloading models…";
+    } else if (state.busy) {
+      encodeBtn.textContent = "Encoding…";
+    } else if (state.ready.snac) {
+      encodeBtn.textContent = state.origPcm24k ? "Encode & Seal Postcard" : "Decode Postcard";
+    } else {
+      encodeBtn.textContent = `Download & Encode (~${FULL_STACK_MB} MB)`;
+    }
     roundtripHashBtn.disabled = locked || !state.ready.snac || !state.postcardHash;
 
     const hasLink = Boolean(state.postcardHash);
@@ -1614,7 +2012,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     fileLabel.setAttribute("aria-disabled", locked ? "true" : "false");
     micBtn.disabled = state.busy || state.packing || !RadioMicRecorder.supported();
     if (!RadioMicRecorder.supported()) {
-      micBtn.textContent = "🎙️ Mic Unavailable";
+      micBtn.textContent = "Mic Unavailable";
+    }
+
+    for (const btn of bandButtons) {
+      btn.disabled = locked;
     }
 
     for (const btn of presetStrip.querySelectorAll("button[data-preset]")) {
@@ -1625,6 +2027,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     }
 
     updateAblationPreview();
+    syncAbSwitch();
+    syncInlineProgress();
     syncLedsAndTelemetry();
   }
 
@@ -1656,7 +2060,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     postcardUrlInput.value = fullUrl;
     postcardUrlInput.title = fullUrl;
 
-    if (updateBrowserHash && typeof history !== "undefined" && typeof history.replaceState === "function") {
+    if (
+      updateBrowserHash && typeof history !== "undefined" &&
+      typeof history.replaceState === "function"
+    ) {
       try {
         state.lastAppliedHash = encoded.hash;
         history.replaceState(null, "", encoded.hash);
@@ -1667,7 +2074,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
   function recordTelemetryRow(label) {
     if (!state.budget) return;
-    const tiersStr = CODEBOOK_TIERS.filter((_, i) => state.activeTiers[i]).map((t) => t.key).join("+");
+    const tiersStr = CODEBOOK_TIERS.filter((_, i) => state.activeTiers[i]).map((t) => t.key).join(
+      "+",
+    );
     state.telemetryLog.unshift({
       label,
       durationSec: state.budget.durationSec,
@@ -1692,6 +2101,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     state.sourceLabel = label;
     state.sourceAttribution = attribution;
     state.origPcm24k = pcm24k;
+    state.origSpec = computeSpectrogramGrid(pcm24k);
+    state.reconSpec = null;
     state.durationSec = pcm24k.length / SNAC_SAMPLE_RATE;
     state.targetSamples = pcm24k.length;
     state.playheadFrac = 0;
@@ -1721,10 +2132,14 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
     clipAttribution.textContent = attribution;
     const wavBytes = 44 + pcm24k.length * 2;
-    origMeta.textContent = `${label} · ${state.durationSec.toFixed(2)} s · ${formatByteSize(wavBytes)} WAV (384 kbps)`;
+    origMeta.textContent = `${label} · ${state.durationSec.toFixed(2)} s · ${
+      formatByteSize(wavBytes)
+    } WAV (384 kbps)`;
 
     revokeAudio("orig");
-    state.origUrl = URL.createObjectURL(new Blob([encodeMonoWav(pcm24k, SNAC_SAMPLE_RATE)], { type: "audio/wav" }));
+    state.origUrl = URL.createObjectURL(
+      new Blob([encodeMonoWav(pcm24k, SNAC_SAMPLE_RATE)], { type: "audio/wav" }),
+    );
     origAudio.src = state.origUrl;
 
     revokeAudio("recon");
@@ -1737,7 +2152,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     radioCanvas.setAttribute("aria-valuemax", state.durationSec.toFixed(2));
     radioCanvas.setAttribute("aria-valuenow", "0");
     radioCanvas.setAttribute("aria-valuetext", "0.00 s");
-    tokenHoverReadout.textContent = "Scrub or click canvas to inspect 12-bit L0/L1/L2 tokens once encoded.";
+    tokenHoverReadout.textContent =
+      "Scrub or click canvas to inspect 12-bit L0/L1/L2 tokens once encoded.";
 
     syncControls();
     scheduleCanvasDraw();
@@ -1754,7 +2170,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       return;
     }
     if (!state.ready.snac) {
-      setStatus("Load SNAC 24kHz (Codec Only or Full Radio Stack) to encode this clip into a 1 kbps postcard.");
+      setStatus(
+        "Load SNAC 24kHz (Codec Only or Full Radio Stack) to encode this clip into a 1 kbps postcard.",
+      );
       return;
     }
 
@@ -1774,7 +2192,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     state.activeTiers = [...activeTiers];
     syncControls();
     setLinkStatus("");
-    setStatus(`Stage 1/3 · Encoding "${labelSnap}" (${(origSnap.length / SNAC_SAMPLE_RATE).toFixed(2)} s) via SNAC 24kHz…`);
+    setStatus(
+      `Stage 1/3 · Encoding "${labelSnap}" (${
+        (origSnap.length / SNAC_SAMPLE_RATE).toFixed(2)
+      } s) via SNAC 24kHz…`,
+    );
 
     try {
       let codes;
@@ -1812,6 +2234,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       state.displayCodes = displayCodes;
       state.targetSamples = origSnap.length;
       state.reconPcm24k = reconPcm;
+      state.reconSpec = computeSpectrogramGrid(reconPcm);
       state.reconWavBuf = reconWav;
       state.quality = quality;
       state.timingsMs.snacEnc = encMs;
@@ -1824,8 +2247,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       // Publish initial postcard right after SNAC finishes (updated with Turn + Seal below)
       buildAndPublishPostcardHash({ updateBrowserHash: true });
       const b0 = state.budget;
-      reconMeta.textContent =
-        `${b0.realizedKbps.toFixed(2)} kbps · ${b0.frameBytes} B (${b0.frameCompressionRatio.toFixed(0)}× smaller) · SNR ${quality.snrDb.toFixed(1)} dB`;
+      reconMeta.textContent = `${b0.realizedKbps.toFixed(2)} kbps · ${b0.frameBytes} B (${
+        b0.frameCompressionRatio.toFixed(0)
+      }× smaller) · SNR ${quality.snrDb.toFixed(1)} dB`;
       syncControls();
       scheduleCanvasDraw();
 
@@ -1836,7 +2260,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       if (state.ready.turn && clients.turn.disposeSeq === turnDisposeSnap) {
         setStatus("Stage 2/3 · Evaluating semantic turn completeness via Smart-Turn v3…");
         try {
-          const turnRes = await clients.turn.predict(orig16k, { threshold: DEFAULT_TURN_THRESHOLD });
+          const turnRes = await clients.turn.predict(orig16k, {
+            threshold: DEFAULT_TURN_THRESHOLD,
+          });
           if (seq !== state.runSeq) return;
           if (clients.turn.disposeSeq === turnDisposeSnap) {
             state.turnResult = {
@@ -1857,7 +2283,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
       // Stage 3 · WeSpeaker ResNet34-LM Voiceprint Seal & Original↔Reconstructed Fidelity (if ready)
       if (state.ready.speaker && clients.speaker.disposeSeq === speakerDisposeSnap) {
-        setStatus("Stage 3/3 · Extracting 256-d WeSpeaker voiceprints & sealing 16-byte signature…");
+        setStatus(
+          "Stage 3/3 · Extracting 256-d WeSpeaker voiceprints & sealing 16-byte signature…",
+        );
         try {
           const recon16k = resampleLinear(reconPcm, SNAC_SAMPLE_RATE, SPEECH_SAMPLE_RATE);
           const vpRes = await clients.speaker.embedClips([
@@ -1883,8 +2311,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       // Re-pack final signed CR01 postcard with Turn Gate badge + 16-byte WeSpeaker Voiceprint Seal
       buildAndPublishPostcardHash({ updateBrowserHash: true });
       const b = state.budget;
-      reconMeta.textContent =
-        `${b.realizedKbps.toFixed(2)} kbps · ${b.frameBytes} B (${b.frameCompressionRatio.toFixed(0)}× smaller) · env r=${quality.envelopeCorr.toFixed(3)} · SNR ${quality.snrDb.toFixed(1)} dB`;
+      reconMeta.textContent = `${b.realizedKbps.toFixed(2)} kbps · ${b.frameBytes} B (${
+        b.frameCompressionRatio.toFixed(0)
+      }× smaller) · env r=${quality.envelopeCorr.toFixed(3)} · SNR ${quality.snrDb.toFixed(1)} dB`;
 
       syncControls();
       scheduleCanvasDraw();
@@ -1895,11 +2324,15 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
         ? ` · Voiceprint ${state.voiceprintEval.fidelityCosine.toFixed(2)} cos`
         : "";
       const turnStr = state.turnResult
-        ? ` · Turn ${evaluateTurnGate(state.turnResult.prob).shortLabel} (${Math.round(state.turnResult.prob * 100)}%)`
+        ? ` · Turn ${evaluateTurnGate(state.turnResult.prob).shortLabel} (${
+          Math.round(state.turnResult.prob * 100)
+        }%)`
         : "";
       const warnStr = warnings.length > 0 ? ` — Warnings: ${warnings.join("; ")}` : "";
       setStatus(
-        `Encoded "${labelSnap}" into ${b.frameBytes} B (${b.realizedKbps.toFixed(2)} kbps · ${b.frameCompressionRatio.toFixed(0)}× smaller than WAV)${turnStr}${vpStr}${warnStr}.`,
+        `Encoded "${labelSnap}" into ${b.frameBytes} B (${b.realizedKbps.toFixed(2)} kbps · ${
+          b.frameCompressionRatio.toFixed(0)
+        }× smaller than WAV)${turnStr}${vpStr}${warnStr}.`,
         warnings.length > 0 ? "err" : "ok",
       );
     } catch (err) {
@@ -1934,7 +2367,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       const updatedStages = [];
       let disposedMidRun = false;
 
-      if (state.ready.turn && clients.turn.disposeSeq === turnDisposeSnap && (!state.turnResult || state.turnResult.source === "header")) {
+      if (
+        state.ready.turn && clients.turn.disposeSeq === turnDisposeSnap &&
+        (!state.turnResult || state.turnResult.source === "header")
+      ) {
         setStatus("Running Smart-Turn v3 semantic turn gate…");
         try {
           const turnRes = await clients.turn.predict(ref16k, { threshold: DEFAULT_TURN_THRESHOLD });
@@ -1961,7 +2397,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
         }
       }
 
-      if (state.ready.speaker && clients.speaker.disposeSeq === speakerDisposeSnap && !state.reconEmbedding) {
+      if (
+        state.ready.speaker && clients.speaker.disposeSeq === speakerDisposeSnap &&
+        !state.reconEmbedding
+      ) {
         setStatus("Running WeSpeaker ResNet34-LM voiceprint seal…");
         try {
           const batch = [];
@@ -2004,7 +2443,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       syncControls();
       scheduleCanvasDraw();
       if (warnings.length > 0) {
-        const prefix = updatedStages.length > 0 ? `Updated ${updatedStages.join(" & ")} locally — ` : "";
+        const prefix = updatedStages.length > 0
+          ? `Updated ${updatedStages.join(" & ")} locally — `
+          : "";
         setStatus(`${prefix}Warnings: ${warnings.join("; ")}.`, "err");
       } else if (updatedStages.length > 0 && !disposedMidRun) {
         setStatus(`Updated ${updatedStages.join(" & ")} locally.`, "ok");
@@ -2074,6 +2515,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       state.activeTiers = [...selected];
       state.displayCodes = ablated.codes;
       state.reconPcm24k = reconPcm;
+      state.reconSpec = computeSpectrogramGrid(reconPcm);
       state.reconWavBuf = dec.wav;
       state.quality = nextQuality;
       state.reconEmbedding = nextReconEmbedding;
@@ -2087,10 +2529,13 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       buildAndPublishPostcardHash({ updateBrowserHash: true });
       const b = state.budget;
       const qualNote = state.quality
-        ? ` · env r=${state.quality.envelopeCorr.toFixed(3)} · SNR ${state.quality.snrDb.toFixed(1)} dB`
+        ? ` · env r=${state.quality.envelopeCorr.toFixed(3)} · SNR ${
+          state.quality.snrDb.toFixed(1)
+        } dB`
         : "";
-      reconMeta.textContent =
-        `${tierLabel} · ${b.realizedKbps.toFixed(2)} kbps · ${b.frameBytes} B (${b.frameCompressionRatio.toFixed(0)}× smaller)${qualNote}`;
+      reconMeta.textContent = `${tierLabel} · ${
+        b.realizedKbps.toFixed(2)
+      } kbps · ${b.frameBytes} B (${b.frameCompressionRatio.toFixed(0)}× smaller)${qualNote}`;
 
       syncControls();
       scheduleCanvasDraw();
@@ -2098,7 +2543,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       syncControls();
       const warnStr = warnings.length > 0 ? ` — Warnings: ${warnings.join("; ")}` : "";
       setStatus(
-        `Re-decoded ${tierLabel} (${b.realizedKbps.toFixed(2)} kbps · ${b.frameBytes} B URL postcard) in ${dec.decodeMs} ms${warnStr}.`,
+        `Re-decoded ${tierLabel} (${
+          b.realizedKbps.toFixed(2)
+        } kbps · ${b.frameBytes} B URL postcard) in ${dec.decodeMs} ms${warnStr}.`,
         warnings.length > 0 ? "err" : "ok",
       );
     } catch (err) {
@@ -2120,7 +2567,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
    * Hydrate an incoming `#p=...` URL hash or dropped `.snac` binary postcard as a pure recipient
    * (zero original audio required — reconstructs voice from tokens and verifies 16-byte seal!).
    */
-  async function hydrateIncomingPostcard(postcard, { sourceLabel = "URL #hash Voice Postcard", rawHash = "" } = {}) {
+  async function hydrateIncomingPostcard(
+    postcard,
+    { sourceLabel = "URL #hash Voice Postcard", rawHash = "" } = {},
+  ) {
     state.runSeq += 1;
     state.mode = "postcard";
     state.presetId = "";
@@ -2128,6 +2578,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     state.sourceAttribution =
       "Decoded 100% locally from neural postcard tokens (zero server fetch, zero original WAV transmitted).";
     state.origPcm24k = null;
+    state.origSpec = null;
+    state.reconSpec = null;
     state.origEmbedding = null;
     state.reconEmbedding = null;
     state.reconPcm24k = null;
@@ -2141,7 +2593,13 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     state.activeTiers = [...postcard.activeTiers];
     state.voiceprintDigest = postcard.voiceprintDigest || null;
     state.turnResult = postcard.hasTurn
-      ? { prob: postcard.turnProb, logit: null, complete: postcard.turnComplete, ms: null, source: "header" }
+      ? {
+        prob: postcard.turnProb,
+        logit: null,
+        complete: postcard.turnComplete,
+        ms: null,
+        source: "header",
+      }
       : null;
     state.timingsMs = { snacEnc: null, snacDec: null, turn: null, speaker: null };
     state.playheadFrac = 0;
@@ -2176,7 +2634,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     revokeAudio("orig");
     origAudio.removeAttribute("src");
     origAudio.load();
-    origMeta.textContent = "Postcard recipient mode — only compressed ~1 kbps tokens received (0 B WAV)";
+    origMeta.textContent =
+      "Postcard recipient mode — only compressed ~1 kbps tokens received (0 B WAV)";
 
     revokeAudio("recon");
     reconAudio.removeAttribute("src");
@@ -2191,7 +2650,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
     if (!state.ready.snac) {
       setStatus(
-        `Received ${postcard.byteLength} B voice postcard (${postcard.durationSec.toFixed(2)} s · ${state.budget.realizedKbps.toFixed(2)} kbps). Click "Load Radio Stack" or "Codec Only" to decode & listen locally.`,
+        `Received ${postcard.byteLength} B voice postcard (${postcard.durationSec.toFixed(2)} s · ${
+          state.budget.realizedKbps.toFixed(2)
+        } kbps). Click "Load Radio Stack" or "Codec Only" to decode & listen locally.`,
         "ok",
       );
       return;
@@ -2209,7 +2670,11 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
     state.busy = true;
     syncControls();
-    setStatus(`Decoding ${state.postcardPacket?.byteLength || state.budget?.frameBytes || 0} B voice postcard via SNAC 24kHz…`);
+    setStatus(
+      `Decoding ${
+        state.postcardPacket?.byteLength || state.budget?.frameBytes || 0
+      } B voice postcard via SNAC 24kHz…`,
+    );
 
     try {
       const ablated = applyTierAblation(state.rawCodes, state.activeTiers);
@@ -2218,6 +2683,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
       const reconPcm = dec.pcm instanceof Float32Array ? dec.pcm : Float32Array.from(dec.pcm || []);
       state.reconPcm24k = reconPcm;
+      state.reconSpec = computeSpectrogramGrid(reconPcm);
       state.reconWavBuf = dec.wav;
       state.timingsMs.snacDec = dec.decodeMs;
 
@@ -2230,7 +2696,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
 
       if (state.ready.turn && clients.turn.disposeSeq === turnDisposeSnap) {
         try {
-          const turnRes = await clients.turn.predict(recon16k, { threshold: DEFAULT_TURN_THRESHOLD });
+          const turnRes = await clients.turn.predict(recon16k, {
+            threshold: DEFAULT_TURN_THRESHOLD,
+          });
           if (seq !== state.runSeq) return;
           if (clients.turn.disposeSeq === turnDisposeSnap) {
             state.turnResult = {
@@ -2267,7 +2735,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       if (seq !== state.runSeq) return;
       const stats = computeAudioRms(reconPcm);
       reconMeta.textContent =
-        `Decoded ${state.budget.frameBytes} B postcard → ${reconPcm.length.toLocaleString()} samples @ 24 kHz (RMS ${stats.rms.toFixed(3)} · ${dec.decodeMs} ms)`;
+        `Decoded ${state.budget.frameBytes} B postcard → ${reconPcm.length.toLocaleString()} samples @ 24 kHz (RMS ${
+          stats.rms.toFixed(3)
+        } · ${dec.decodeMs} ms)`;
       syncControls();
       scheduleCanvasDraw();
       recordTelemetryRow(state.sourceLabel);
@@ -2278,7 +2748,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
         : "";
       const warnStr = warnings.length > 0 ? ` — Warnings: ${warnings.join("; ")}` : "";
       setStatus(
-        `Reconstructed ${dec.durationSec.toFixed(2)} s voice postcard from ${state.budget.frameBytes} B in ${dec.decodeMs} ms${sealMsg}${warnStr}.`,
+        `Reconstructed ${
+          dec.durationSec.toFixed(2)
+        } s voice postcard from ${state.budget.frameBytes} B in ${dec.decodeMs} ms${sealMsg}${warnStr}.`,
         warnings.length > 0 ? "err" : "ok",
       );
     } catch (err) {
@@ -2316,7 +2788,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
         await runFullTransmitPipeline();
       } else {
         setStatus(
-          `Loaded "${preset.title}" (${loaded.durationSec.toFixed(2)} s · ${formatByteSize(44 + loaded.pcm.length * 2)} WAV). Click "Load Radio Stack (~95.6 MB)" or "Codec Only (80.3 MB)" to compress to ~1 kbps.`,
+          `Loaded "${preset.title}" (${loaded.durationSec.toFixed(2)} s · ${
+            formatByteSize(44 + loaded.pcm.length * 2)
+          } WAV). Click "Download & Encode (~${FULL_STACK_MB} MB)" to compress to ~1 kbps.`,
         );
       }
     } catch (err) {
@@ -2355,13 +2829,18 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       setOriginalAudioState({
         mode: "upload",
         label: name,
-        attribution: `Local file (${decoded.sourceSampleRate} Hz → 24 kHz mono in browser; 0 bytes uploaded)${trimNote}.`,
+        attribution:
+          `Local file (${decoded.sourceSampleRate} Hz → 24 kHz mono in browser; 0 bytes uploaded)${trimNote}.`,
         pcm24k: decoded.pcm,
       });
       if (state.ready.snac) {
         await runFullTransmitPipeline();
       } else {
-        setStatus(`Loaded "${name}" (${decoded.durationSec.toFixed(2)} s). Load SNAC 24kHz to compress into a ~1 kbps link.`);
+        setStatus(
+          `Loaded "${name}" (${
+            decoded.durationSec.toFixed(2)
+          } s). Load SNAC 24kHz to compress into a ~1 kbps link.`,
+        );
       }
     } catch (err) {
       if (mySeq === state.sourceLoadSeq) {
@@ -2420,8 +2899,34 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     presetStrip.append(btn);
   }
 
-  function triggerLoader(stageId) {
-    if (state.ready[stageId]) return Promise.resolve("ready");
+  const stageLoaders = {};
+
+  async function triggerLoader(stageId) {
+    if (state.ready[stageId]) return "ready";
+    const ldr = stageLoaders[stageId];
+    if (ldr?.triggerPrimaryAction) {
+      if (ldr.getSnapshot?.().state === "checking") {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            unsub?.();
+            resolve();
+          }, 3000);
+          const unsub = ldr.subscribe?.((s) => {
+            if (s.state !== "checking") {
+              clearTimeout(timer);
+              unsub?.();
+              resolve();
+            }
+          });
+        });
+      }
+      const snap = ldr.getSnapshot?.();
+      if (snap?.isReady || snap?.isUnsupported) return snap.state;
+      if (snap?.actionKind) {
+        await ldr.triggerPrimaryAction();
+        return ldr.getSnapshot?.().state || "ready";
+      }
+    }
     const mount = $(`loader-${stageId}`);
     const root = mount?.querySelector(".model-loader");
     return driveLoaderElement(root);
@@ -2451,9 +2956,13 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       }
       if (failedNames.length > 0) {
         const prior = radioStatus.textContent?.trim();
-        const failNote = `${failedNames.join(" & ")} failed to load — check the model loader(s) below to retry.`;
+        const failNote = `${
+          failedNames.join(" & ")
+        } failed to load — check the model loader(s) below to retry.`;
         setStatus(
-          state.ready.snac && prior ? `${prior} Partial stack warning: ${failNote}` : `${label}: ${failNote}`,
+          state.ready.snac && prior
+            ? `${prior} Partial stack warning: ${failNote}`
+            : `${label}: ${failNote}`,
           "err",
         );
       }
@@ -2511,68 +3020,133 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     setStatus(`${spec.shortLabel} released from memory. Weights remain cached on your device.`);
   }
 
-  createModelLoader({
-    mount: $("loader-snac"),
-    group: false,
-    model: {
-      modelId: "onnx-community/snac_24khz-ONNX",
-      runtime: "transformers.js",
-      dtype: "fp32",
-      sizeMB: 80.3,
-      requiresWebGPU: false,
-    },
-    load: (onProgress) => clients.snac.load(onProgress),
-    onReady: (info) => onStageReady("snac", info),
-    dispose: () => clients.snac.dispose("SNAC 24kHz released from memory"),
-    onDispose: () => onStageDispose("snac"),
-  });
+  function attachStageLoader(stageId, loader) {
+    stageLoaders[stageId] = loader;
+    loader.subscribe?.((snap) => {
+      if (!snap) return;
+      state.ready[stageId] = Boolean(snap.isReady);
+      if (snap.isReady) {
+        state.stageProgress[stageId] = 1;
+      } else if (Number.isFinite(snap.progress?.ratio)) {
+        state.stageProgress[stageId] = snap.progress.ratio;
+      } else if (snap.state === "download-required" || snap.state === "released") {
+        state.stageProgress[stageId] = 0;
+      }
+      syncControls();
+    });
+    return loader;
+  }
 
-  createModelLoader({
-    mount: $("loader-turn"),
-    group: false,
-    model: {
-      modelId: "onnx-community/smart-turn-v3-ONNX",
-      runtime: "onnxruntime-web",
-      dtype: "q8",
-      sizeMB: 8.6,
-      requiresWebGPU: false,
-    },
-    load: (onProgress) => clients.turn.load(onProgress),
-    onReady: (info) => onStageReady("turn", info),
-    dispose: () => clients.turn.dispose("Smart-Turn v3 released from memory"),
-    onDispose: () => onStageDispose("turn"),
-  });
+  attachStageLoader(
+    "snac",
+    createModelLoader({
+      mount: $("loader-snac"),
+      group: false,
+      model: {
+        modelId: "onnx-community/snac_24khz-ONNX",
+        runtime: "transformers.js",
+        dtype: "fp32",
+        sizeMB: 80.3,
+        requiresWebGPU: false,
+      },
+      load: (onProgress) => clients.snac.load(onProgress),
+      onReady: (info) => onStageReady("snac", info),
+      dispose: () => clients.snac.dispose("SNAC 24kHz released from memory"),
+      onDispose: () => onStageDispose("snac"),
+    }),
+  );
 
-  createModelLoader({
-    mount: $("loader-speaker"),
-    group: false,
-    model: {
-      modelId: "onnx-community/wespeaker-voxceleb-resnet34-LM",
-      runtime: "transformers.js",
-      dtype: "q8",
-      sizeMB: 6.69,
-      requiresWebGPU: false,
-    },
-    load: (onProgress) => clients.speaker.load(onProgress),
-    onReady: (info) => onStageReady("speaker", info),
-    dispose: () => clients.speaker.dispose("WeSpeaker ResNet34-LM released from memory"),
-    onDispose: () => onStageDispose("speaker"),
-  });
+  attachStageLoader(
+    "turn",
+    createModelLoader({
+      mount: $("loader-turn"),
+      group: false,
+      model: {
+        modelId: "onnx-community/smart-turn-v3-ONNX",
+        runtime: "onnxruntime-web",
+        dtype: "q8",
+        sizeMB: 8.6,
+        requiresWebGPU: false,
+      },
+      load: (onProgress) => clients.turn.load(onProgress),
+      onReady: (info) => onStageReady("turn", info),
+      dispose: () => clients.turn.dispose("Smart-Turn v3 released from memory"),
+      onDispose: () => onStageDispose("turn"),
+    }),
+  );
+
+  attachStageLoader(
+    "speaker",
+    createModelLoader({
+      mount: $("loader-speaker"),
+      group: false,
+      model: {
+        modelId: "onnx-community/wespeaker-voxceleb-resnet34-LM",
+        runtime: "transformers.js",
+        dtype: "q8",
+        sizeMB: 6.69,
+        requiresWebGPU: false,
+      },
+      load: (onProgress) => clients.speaker.load(onProgress),
+      onReady: (info) => onStageReady("speaker", info),
+      dispose: () => clients.speaker.dispose("WeSpeaker ResNet34-LM released from memory"),
+      onDispose: () => onStageDispose("speaker"),
+    }),
+  );
 
   // ── 11. Interactive Event Wiring (Buttons, Mic, Upload, Drop, Canvas, Exports) ──
 
   fullPackBtn.addEventListener("click", () => {
-    void loadPack(STAGE_IDS, "Full Radio Stack (SNAC + Smart-Turn + WeSpeaker · ~95.6 MB)");
+    void loadPack(
+      STAGE_IDS,
+      `Full Radio Stack (SNAC + Smart-Turn + WeSpeaker · ~${FULL_STACK_MB} MB)`,
+    );
   });
 
   codecOnlyBtn.addEventListener("click", () => {
-    void loadPack(["snac"], "SNAC 24kHz Neural Codec (80.3 MB)");
+    void loadPack(["snac"], `SNAC 24kHz Neural Codec (${CODEC_ONLY_MB} MB)`);
   });
 
   encodeBtn.addEventListener("click", () => {
+    if (!state.ready.snac) {
+      void loadPack(
+        STAGE_IDS,
+        `Full Radio Stack (SNAC + Smart-Turn + WeSpeaker · ~${FULL_STACK_MB} MB)`,
+      );
+      return;
+    }
     if (state.origPcm24k) void runFullTransmitPipeline();
     else if (state.rawCodes) void runAblationRedecode();
   });
+
+  abSwitchA?.addEventListener("click", () => {
+    switchAbMonitor("A");
+  });
+  abSwitchB?.addEventListener("click", () => {
+    switchAbMonitor("B");
+  });
+  abPlayBtn?.addEventListener("click", () => {
+    const activeAudio = state.abSource === "B" && state.reconUrl ? reconAudio : origAudio;
+    if (!activeAudio?.src) return;
+    if (activeAudio.paused) void activeAudio.play().catch(() => {});
+    else activeAudio.pause();
+  });
+
+  for (const btn of bandButtons) {
+    btn.addEventListener("click", () => {
+      if (state.busy || state.packing) return;
+      const spec = String(btn.dataset.bandTiers || "111");
+      const next = [spec[0] === "1", spec[1] === "1", spec[2] === "1"].map(
+        (v, idx) => v && state.availableTiers[idx],
+      );
+      if (!next[0] && !next[1] && !next[2]) next[0] = state.availableTiers[0];
+      writeTierCheckboxes(next);
+      updateAblationPreview();
+      if (state.ready.snac && (state.rawCodes || state.displayCodes)) {
+        void runAblationRedecode();
+      }
+    });
+  }
 
   roundtripHashBtn.addEventListener("click", () => {
     if (!state.postcardHash || state.busy) return;
@@ -2593,7 +3167,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     try {
       await navigator.clipboard.writeText(fullUrl);
       setLinkStatus(
-        `Copied clickable ${state.budget?.frameBytes || 0} B voice link (${fullUrl.length} chars) to clipboard!`,
+        `Copied clickable ${
+          state.budget?.frameBytes || 0
+        } B voice link (${fullUrl.length} chars) to clipboard!`,
         "ok",
       );
     } catch {
@@ -2623,7 +3199,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       digest: quantizeVoiceprint16(emb),
     };
     syncControls();
-    setStatus(`Enrolled "${state.sourceLabel}" as trusted sender voiceprint. Load another speaker or #p= postcard to test verification!`, "ok");
+    setStatus(
+      `Enrolled "${state.sourceLabel}" as trusted sender voiceprint. Load another speaker or #p= postcard to test verification!`,
+      "ok",
+    );
   });
 
   clearEnrollBtn.addEventListener("click", () => {
@@ -2665,7 +3244,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       await mic.stop();
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "false");
-      micBtn.textContent = "🎙️ Record Voice Postcard";
+      micBtn.textContent = "Record Voice Postcard";
       syncControls();
       return;
     }
@@ -2675,35 +3254,45 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     try {
       const started = await mic.start({
         onTick: (sec, maxSec) => {
-          micBtn.textContent = `■ Stop (${sec.toFixed(1)} / ${maxSec}s)`;
+          micBtn.textContent = `Stop (${sec.toFixed(1)} / ${maxSec}s)`;
         },
         onFinish: async (decoded) => {
           stopMicVisualLoop();
           micBtn.classList.remove("is-recording");
           micBtn.setAttribute("aria-pressed", "false");
-          micBtn.textContent = "🎙️ Record Voice Postcard";
+          micBtn.textContent = "Record Voice Postcard";
           if (!decoded || !decoded.pcm || decoded.pcm.length < SNAC_SAMPLE_RATE * 0.25) {
-            setStatus("Recording was too short (< 0.25 s). Speak a 2–5 s message and click Stop.", "err");
+            setStatus(
+              "Recording was too short (< 0.25 s). Speak a 2–5 s message and click Stop.",
+              "err",
+            );
             syncControls();
             return;
           }
           setOriginalAudioState({
             mode: "mic",
             label: "Voice Postcard (Mic)",
-            attribution: `Live local microphone recording (${decoded.durationSec.toFixed(2)} s @ 24 kHz mono — 0 bytes uploaded).`,
+            attribution: `Live local microphone recording (${
+              decoded.durationSec.toFixed(2)
+            } s @ 24 kHz mono — 0 bytes uploaded).`,
             pcm24k: decoded.pcm,
           });
           if (state.ready.snac) {
             await runFullTransmitPipeline();
           } else {
-            setStatus(`Captured ${decoded.durationSec.toFixed(2)} s voice message. Load SNAC 24kHz to compress into a ~1 kbps link.`, "ok");
+            setStatus(
+              `Captured ${
+                decoded.durationSec.toFixed(2)
+              } s voice message. Click Download & Encode (~${FULL_STACK_MB} MB) to compress into a ~1 kbps link.`,
+              "ok",
+            );
           }
         },
         onError: (err) => {
           stopMicVisualLoop();
           micBtn.classList.remove("is-recording");
           micBtn.setAttribute("aria-pressed", "false");
-          micBtn.textContent = "🎙️ Record Voice Postcard";
+          micBtn.textContent = "Record Voice Postcard";
           syncControls();
           setStatus(RadioMicRecorder.classifyError(err), "err");
         },
@@ -2711,19 +3300,19 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       if (started) {
         micBtn.classList.add("is-recording");
         micBtn.setAttribute("aria-pressed", "true");
-        micBtn.textContent = "■ Stop (0.0 / 8s)";
+        micBtn.textContent = "Stop (0.0 / 8s)";
         micBtn.disabled = false;
         setStatus("Recording voice postcard locally (max 8 s)… speak clearly, then click Stop.");
         startMicVisualLoop();
       } else {
-        micBtn.textContent = "🎙️ Record Voice Postcard";
+        micBtn.textContent = "Record Voice Postcard";
         syncControls();
       }
     } catch (err) {
       stopMicVisualLoop();
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "false");
-      micBtn.textContent = "🎙️ Record Voice Postcard";
+      micBtn.textContent = "Record Voice Postcard";
       syncControls();
       setStatus(RadioMicRecorder.classifyError(err), "err");
     }
@@ -2780,13 +3369,21 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
         `L1[${i1}]=${state.activeTiers[1] ? codes[1][i1] : "MUTED"} · ` +
         `L2[${i2}]=${state.activeTiers[2] ? codes[2][i2] : "MUTED"} (12-bit codebooks 0..4095)`;
     } else {
-      tokenHoverReadout.textContent = `t = ${tSec.toFixed(2)} s / ${state.durationSec.toFixed(2)} s`;
+      tokenHoverReadout.textContent = `t = ${tSec.toFixed(2)} s / ${
+        state.durationSec.toFixed(2)
+      } s`;
     }
     scheduleCanvasDraw();
   }
 
   function seekActiveAudio(frac) {
-    const targetAudio = reconAudio.src ? reconAudio : origAudio.src ? origAudio : null;
+    const targetAudio = state.abSource === "B" && reconAudio.src
+      ? reconAudio
+      : origAudio.src
+      ? origAudio
+      : reconAudio.src
+      ? reconAudio
+      : null;
     if (targetAudio && Number.isFinite(targetAudio.duration) && targetAudio.duration > 0) {
       targetAudio.currentTime = clamp(frac, 0, 1, 0) * targetAudio.duration;
     }
@@ -2820,7 +3417,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       const i1 = Math.min(codes[1].length - 1, Math.floor(f * codes[1].length));
       const i2 = Math.min(codes[2].length - 1, Math.floor(f * codes[2].length));
       tokenHoverReadout.textContent =
-        `Hover t = ${(f * state.durationSec).toFixed(2)} s · L0[${i0}]=${state.activeTiers[0] ? codes[0][i0] : "MUTED"} · ` +
+        `Hover t = ${(f * state.durationSec).toFixed(2)} s · L0[${i0}]=${
+          state.activeTiers[0] ? codes[0][i0] : "MUTED"
+        } · ` +
         `L1[${i1}]=${state.activeTiers[1] ? codes[1][i1] : "MUTED"} · ` +
         `L2[${i2}]=${state.activeTiers[2] ? codes[2][i2] : "MUTED"}`;
     }
@@ -2840,7 +3439,13 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       seekActiveAudio(next);
     } else if (e.key === " ") {
       e.preventDefault();
-      const player = reconAudio.src ? reconAudio : origAudio.src ? origAudio : null;
+      const player = state.abSource === "B" && reconAudio.src
+        ? reconAudio
+        : origAudio.src
+        ? origAudio
+        : reconAudio.src
+        ? reconAudio
+        : null;
       if (player) {
         if (player.paused) void player.play().catch(() => {});
         else player.pause();
@@ -2848,18 +3453,41 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     }
   });
 
+  if (spectrogramCanvas) {
+    spectrogramCanvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      const rect = spectrogramCanvas.getBoundingClientRect();
+      const labelW = rect.width < 460 ? 68 : 108;
+      const plotW = Math.max(40, rect.width - labelW - 10);
+      const f = clamp((e.clientX - rect.left - labelW) / plotW, 0, 1, 0);
+      inspectAtFraction(f);
+      seekActiveAudio(f);
+    });
+  }
+
   for (const player of [origAudio, reconAudio]) {
     player.addEventListener("timeupdate", () => {
       if (!Number.isFinite(player.duration) || player.duration <= 0) return;
       state.playheadFrac = clamp(player.currentTime / player.duration, 0, 1, 0);
       scheduleCanvasDraw();
     });
+    player.addEventListener("play", () => {
+      state.abSource = player === reconAudio ? "B" : "A";
+      const other = player === reconAudio ? origAudio : reconAudio;
+      if (other && !other.paused) other.pause();
+      syncAbSwitch();
+    });
+    player.addEventListener("pause", () => syncAbSwitch());
+    player.addEventListener("ended", () => syncAbSwitch());
   }
 
   // Real File Exports (.wav, .snac, .json, .csv)
   dlWavBtn.addEventListener("click", () => {
     if (state.busy || state.packing || !state.reconWavBuf) return;
-    deliverBlobDownload(new Blob([state.reconWavBuf], { type: "audio/wav" }), "codec-radio-1kbps.wav");
+    deliverBlobDownload(
+      new Blob([state.reconWavBuf], { type: "audio/wav" }),
+      "codec-radio-1kbps.wav",
+    );
   });
 
   dlSnacBtn.addEventListener("click", () => {
@@ -2879,7 +3507,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       quality: state.quality,
       turnGate: state.turnResult,
       voiceprint: state.voiceprintEval,
-      voiceprintSealHex: state.voiceprintDigest ? voiceprintDigestToHex(state.voiceprintDigest) : null,
+      voiceprintSealHex: state.voiceprintDigest
+        ? voiceprintDigestToHex(state.voiceprintDigest)
+        : null,
       timingsMs: state.timingsMs,
       postcardHash: state.postcardHash,
       codes: state.displayCodes || state.rawCodes,
@@ -2893,7 +3523,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   dlCsvBtn.addEventListener("click", () => {
     if (state.busy || state.packing || !state.telemetryLog.length) return;
     const csv = formatPostcardTelemetryCsv(state.telemetryLog);
-    deliverBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "codec-radio-session.csv");
+    deliverBlobDownload(
+      new Blob([csv], { type: "text/csv;charset=utf-8" }),
+      "codec-radio-session.csv",
+    );
   });
 
   // ── 12. Progressive WebMCP Tool Registration (with AbortController cleanup) ──
@@ -2902,8 +3535,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
   const modelContext = typeof navigator !== "undefined" && navigator.modelContext?.registerTool
     ? navigator.modelContext
     : typeof document !== "undefined" && document.modelContext?.registerTool
-      ? document.modelContext
-      : null;
+    ? document.modelContext
+    : null;
 
   if (modelContext) {
     const regOpts = webmcpAbort ? { signal: webmcpAbort.signal } : undefined;
@@ -2921,7 +3554,9 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
             quality: state.quality,
             turnGate: state.turnResult,
             voiceprint: state.voiceprintEval,
-            voiceprintSealHex: state.voiceprintDigest ? voiceprintDigestToHex(state.voiceprintDigest) : null,
+            voiceprintSealHex: state.voiceprintDigest
+              ? voiceprintDigestToHex(state.voiceprintDigest)
+              : null,
             postcardHash: state.postcardHash,
             shareUrl: getFullShareUrl(state.postcardHash),
           }),
@@ -2932,7 +3567,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       modelContext.registerTool(
         {
           name: "codec_radio_select_preset",
-          description: "Select one of the 4 curated licensed speech presets (jfk-complete, libri-complete, libri-mid, jfk-mid).",
+          description:
+            "Select one of the 4 curated licensed speech presets (jfk-complete, libri-complete, libri-mid, jfk-mid).",
           inputSchema: {
             type: "object",
             properties: {
@@ -2953,7 +3589,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       modelContext.registerTool(
         {
           name: "codec_radio_set_ablation",
-          description: "Toggle SNAC codebook tiers (L0 12Hz, L1 24Hz, L2 48Hz) and re-decode the current postcard locally.",
+          description:
+            "Toggle SNAC codebook tiers (L0 12Hz, L1 24Hz, L2 48Hz) and re-decode the current postcard locally.",
           inputSchema: {
             type: "object",
             properties: {
@@ -2989,7 +3626,8 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       modelContext.registerTool(
         {
           name: "codec_radio_import_hash",
-          description: "Decode and inspect a Codec Radio #p=... URL postcard hash locally in the browser.",
+          description:
+            "Decode and inspect a Codec Radio #p=... URL postcard hash locally in the browser.",
           inputSchema: {
             type: "object",
             properties: { hash: { type: "string" } },
@@ -3002,7 +3640,10 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
               sourceLabel: "WebMCP Imported Postcard",
               rawHash: `#p=${parsed.payload}`,
             });
-            return { byteLength: parsed.postcard.byteLength, durationSec: parsed.postcard.durationSec };
+            return {
+              byteLength: parsed.postcard.byteLength,
+              durationSec: parsed.postcard.durationSec,
+            };
           },
         },
         regOpts,
@@ -3016,6 +3657,7 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     ? new ResizeObserver(() => scheduleCanvasDraw())
     : null;
   resizeObserver?.observe(radioCanvas);
+  if (spectrogramCanvas) resizeObserver?.observe(spectrogramCanvas);
   resizeObserver?.observe(packetStampCanvas);
 
   const darkMq = typeof window !== "undefined" && window.matchMedia

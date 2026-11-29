@@ -19,6 +19,7 @@ import {
   DEFAULT_PII_THRESHOLD,
   encodeMonoWav,
   ENTITY_TYPE_MAP,
+  extractMeetingActionItems,
   formatDisplayTime,
   formatMeetingJson,
   formatMeetingMarkdown,
@@ -263,7 +264,9 @@ export class StudioStageClient {
     }
     const worker = this.worker;
     const id = ++this._id;
-    const payload = typeof payloadBuilder === "function" ? payloadBuilder(id) : { ...payloadBuilder, id };
+    const payload = typeof payloadBuilder === "function"
+      ? payloadBuilder(id)
+      : { ...payloadBuilder, id };
     return new Promise((resolve, reject) => {
       this._queue.push({ id, worker, payload, transfer, resolve, reject });
       this._pumpQueue();
@@ -305,8 +308,7 @@ export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObs
     };
 
     const clickPrimary = () => {
-      const btn =
-        root.querySelector(".loader-actions button:not(.secondary)") ||
+      const btn = root.querySelector(".loader-actions button:not(.secondary)") ||
         root.querySelector(".loader-actions button");
       if (!btn) return false;
       btn.click();
@@ -450,7 +452,9 @@ export class ScribeMicRecorder {
   async start({ onTick, onFinish, onError } = {}) {
     if (this.recording || this.micPending) return false;
     if (!ScribeMicRecorder.supported(this._nav, this._MediaRecorder)) {
-      throw new Error("Microphone capture is unavailable in this browser (requires HTTPS/localhost).");
+      throw new Error(
+        "Microphone capture is unavailable in this browser (requires HTTPS/localhost).",
+      );
     }
     this.micPending = true;
     const myGen = ++this._startGen;
@@ -583,7 +587,10 @@ export class ScribeMicRecorder {
 
 // ── 4. WebMCP Progressive Registration ───────────────────────────────────────
 
-export function registerScribeWebMcpTools(api, { nav = globalThis.navigator, controller = null } = {}) {
+export function registerScribeWebMcpTools(
+  api,
+  { nav = globalThis.navigator, controller = null } = {},
+) {
   const mc = nav?.modelContext;
   if (!mc || typeof mc.registerTool !== "function") {
     return { registered: [], cleanup: () => {} };
@@ -692,7 +699,11 @@ async function decodeAnyAudioTo16k(arrayBuffer) {
     const pcm = resampleLinear(wav.pcm, wav.sampleRate, SAMPLE_RATE);
     const maxSamples = MAX_AUDIO_DURATION_SEC * SAMPLE_RATE;
     const clipped = pcm.length > maxSamples ? pcm.subarray(0, maxSamples) : pcm;
-    return { pcm: clipped, durationSec: clipped.length / SAMPLE_RATE, truncated: pcm.length > maxSamples };
+    return {
+      pcm: clipped,
+      durationSec: clipped.length / SAMPLE_RATE,
+      truncated: pcm.length > maxSamples,
+    };
   } catch { /* fall through to AudioContext for compressed formats (.mp3/.ogg/.webm/.m4a) */ }
 
   const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -735,7 +746,12 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   const loadTranscribePackBtn = $("loadTranscribePackBtn");
   const runPipelineBtn = $("runPipelineBtn");
   const studioStatus = $("studioStatus");
+  const pipelineProgress = $("pipelineProgress");
   const workspaceFrame = $("workspaceFrame");
+  const sheetTitleEl = $("transcript-h");
+  const sheetMetaEl = $("sheetMeta");
+  const actionItemsListEl = $("actionItemsList");
+  const actionCountNoteEl = $("actionCountNote");
 
   const timelineCanvas = $("timelineCanvas");
   const scrubReadout = $("scrubReadout");
@@ -817,7 +833,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     isScrubbing: false,
 
     stageStates: { moonshine: "checking", wespeaker: "checking", rampart: "checking" },
+    stageProgress: { moonshine: 0, wespeaker: 0, rampart: 0 },
     stageErrors: { moonshine: null, wespeaker: null, rampart: null },
+    checkedActions: new Set(),
     sourceError: null,
     disposing: { moonshine: false, wespeaker: false, rampart: false },
     timingsMs: { moonshine: null, wespeaker: null, rampart: null },
@@ -835,7 +853,8 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   const micRecorder = new ScribeMicRecorder({ maxDurationSec: 60 });
   if (!ScribeMicRecorder.supported()) {
     micBtn.disabled = true;
-    micBtn.title = "Microphone capture requires a secure context (HTTPS/localhost) with MediaRecorder.";
+    micBtn.title =
+      "Microphone capture requires a secure context (HTTPS/localhost) with MediaRecorder.";
   }
 
   function isIdle() {
@@ -895,6 +914,46 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     else if (resolved.tone === "warn") studioStatus.classList.add("warn");
   }
 
+  function syncInlineProgress() {
+    if (!pipelineProgress) return;
+    const anyDownloading = STAGE_IDS.some(
+      (id) => state.stageStates[id] === "downloading" || state.stageStates[id] === "initialising",
+    );
+    if (state.packing || anyDownloading) {
+      const weights = {
+        moonshine: MOONSHINE_SIZE_MB,
+        wespeaker: WESPEAKER_SIZE_MB,
+        rampart: RAMPART_SIZE_MB,
+      };
+      let totalW = 0;
+      let doneW = 0;
+      for (const id of STAGE_IDS) {
+        const w = weights[id] || 1;
+        totalW += w;
+        if (state.stageStates[id] === "ready") {
+          doneW += w;
+        } else {
+          doneW += w * clampNumber(state.stageProgress[id], 0, 0.98, 0);
+        }
+      }
+      const pct = totalW > 0 ? Math.min(99, Math.round((doneW / totalW) * 100)) : 0;
+      pipelineProgress.hidden = false;
+      if (pct > 0) {
+        pipelineProgress.value = pct;
+      } else {
+        pipelineProgress.removeAttribute("value");
+      }
+      return;
+    }
+    if (state.busy) {
+      pipelineProgress.hidden = false;
+      pipelineProgress.removeAttribute("value");
+      return;
+    }
+    pipelineProgress.hidden = true;
+    pipelineProgress.value = 0;
+  }
+
   function syncControls() {
     const micActive = micRecorder.recording || micRecorder.micPending;
     const busyOrPack = state.busy || state.packing || state.readingSource || micActive;
@@ -906,15 +965,38 @@ export function initMeetingScribeStudio({ createModelLoader }) {
 
     loadFullPackBtn.disabled = busyOrPack || allReady;
     loadTranscribePackBtn.disabled = busyOrPack || moonshineReady;
-    runPipelineBtn.disabled = busyOrPack || !moonshineReady || !state.pcm;
+    // Keep primary CTA enabled on fresh visit so users can download & transcribe in one click
+    runPipelineBtn.disabled = busyOrPack || !state.pcm;
+    if (state.packing) {
+      runPipelineBtn.textContent = "Downloading models…";
+    } else if (state.busy) {
+      runPipelineBtn.textContent = "Transcribing…";
+    } else if (moonshineReady) {
+      runPipelineBtn.textContent = "Transcribe & Redact";
+    } else {
+      runPipelineBtn.textContent = `Download & Transcribe (~${FULL_STUDIO_MB} MB)`;
+    }
+
+    if (sheetTitleEl) {
+      sheetTitleEl.textContent = state.clipTitle || "Meeting Minutes";
+    }
+    if (sheetMetaEl) {
+      const durTxt = state.durationSec > 0 ? `${state.durationSec.toFixed(1)} s` : "0.0 s";
+      const spkTxt = state.speakers.length > 0
+        ? `${state.speakers.length} speaker(s)`
+        : "16 kHz local";
+      const turnTxt = hasTurns ? `${state.scrubbedTurns.length} turn(s)` : "Zero uploads";
+      sheetMetaEl.textContent = `${durTxt} · ${spkTxt} · ${turnTxt}`;
+    }
+
+    syncInlineProgress();
 
     audioFileInput.disabled = busyOrPack;
     if (audioFileInput.disabled) audioFileLabel.setAttribute("data-disabled", "true");
     else audioFileLabel.removeAttribute("data-disabled");
 
     // Keep micBtn enabled while actively recording so Stop is never trapped.
-    micBtn.disabled =
-      state.busy ||
+    micBtn.disabled = state.busy ||
       state.packing ||
       state.readingSource ||
       micRecorder.micPending ||
@@ -926,7 +1008,8 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     playPauseBtn.disabled = !state.durationSec || micActive;
     prevTurnBtn.disabled = !hasAudioTurns || micActive;
     nextTurnBtn.disabled = !hasAudioTurns || micActive;
-    diarThreshSlider.disabled = busyOrPack || !hasAudioTurns || state.stageStates.wespeaker !== "ready";
+    diarThreshSlider.disabled = busyOrPack || !hasAudioTurns ||
+      state.stageStates.wespeaker !== "ready";
     piiThreshSlider.disabled = busyOrPack || !hasTurns || !rampartReady;
     addSamplePiiBtn.disabled = busyOrPack || !rampartReady;
     rescanPiiBtn.disabled = busyOrPack || !rampartReady || !hasTurns;
@@ -1004,6 +1087,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     state.piiNanCount = scrubbed.nanCount;
 
     renderSpeakersPanel();
+    renderActionItemsPanel();
     renderSimilarityMatrixCanvas();
     renderPiiSummary();
     if (!preserveEditors || !updateTurnCardsInPlace()) {
@@ -1015,9 +1099,15 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   }
 
   function updateTelemetryTiles() {
-    mAsrLatency.textContent = state.timingsMs.moonshine != null ? `${state.timingsMs.moonshine} ms` : "—";
-    mDiarLatency.textContent = state.timingsMs.wespeaker != null ? `${state.timingsMs.wespeaker} ms` : "—";
-    mPiiLatency.textContent = state.timingsMs.rampart != null ? `${state.timingsMs.rampart} ms` : "—";
+    mAsrLatency.textContent = state.timingsMs.moonshine != null
+      ? `${state.timingsMs.moonshine} ms`
+      : "—";
+    mDiarLatency.textContent = state.timingsMs.wespeaker != null
+      ? `${state.timingsMs.wespeaker} ms`
+      : "—";
+    mPiiLatency.textContent = state.timingsMs.rampart != null
+      ? `${state.timingsMs.rampart} ms`
+      : "—";
     mNanTotal.textContent = `${state.piiNanCount} NaNs`;
   }
 
@@ -1029,7 +1119,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
     const w = timelineCanvas.clientWidth || 680;
     const h = timelineCanvas.clientHeight || 210;
-    if (timelineCanvas.width !== Math.round(w * dpr) || timelineCanvas.height !== Math.round(h * dpr)) {
+    if (
+      timelineCanvas.width !== Math.round(w * dpr) || timelineCanvas.height !== Math.round(h * dpr)
+    ) {
       timelineCanvas.width = Math.round(w * dpr);
       timelineCanvas.height = Math.round(h * dpr);
     }
@@ -1159,7 +1251,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
 
     timelineCanvas.setAttribute("aria-valuemax", dur.toFixed(2));
     timelineCanvas.setAttribute("aria-valuenow", state.playheadSec.toFixed(2));
-    timelineCanvas.setAttribute("aria-valuetext", `${formatDisplayTime(state.playheadSec)} of ${formatDisplayTime(dur)}`);
+    timelineCanvas.setAttribute(
+      "aria-valuetext",
+      `${formatDisplayTime(state.playheadSec)} of ${formatDisplayTime(dur)}`,
+    );
     scrubReadout.textContent =
       `Playhead ${formatDisplayTime(state.playheadSec)} / ${formatDisplayTime(dur)}` +
       (state.hoverSec != null ? ` · Hover ${formatDisplayTime(state.hoverSec)}` : "");
@@ -1175,7 +1270,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     simMatrixCanvas.style.blockSize = `${targetCssH}px`;
     const w = simMatrixCanvas.clientWidth || 420;
     const h = targetCssH;
-    if (simMatrixCanvas.width !== Math.round(w * dpr) || simMatrixCanvas.height !== Math.round(h * dpr)) {
+    if (
+      simMatrixCanvas.width !== Math.round(w * dpr) ||
+      simMatrixCanvas.height !== Math.round(h * dpr)
+    ) {
       simMatrixCanvas.width = Math.round(w * dpr);
       simMatrixCanvas.height = Math.round(h * dpr);
     }
@@ -1188,7 +1286,12 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     if (n === 0) {
       ctx.fillStyle = palette.muted;
       ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
-      ctx.fillText("Download all models below and run to compute turn voiceprint similarity.", 12, h / 2 + 4, w - 24);
+      ctx.fillText(
+        "Download all models below and run to compute turn voiceprint similarity.",
+        12,
+        h / 2 + 4,
+        w - 24,
+      );
       return;
     }
 
@@ -1252,7 +1355,8 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     if (!state.speakers.length) {
       const msg = document.createElement("p");
       msg.className = "clip-caption";
-      msg.textContent = "Run the Scribe Pipeline to cluster speakers and rename Speaker A / Speaker B.";
+      msg.textContent =
+        "Run the Scribe Pipeline to cluster speakers and rename Speaker A / Speaker B.";
       speakerListEl.replaceChildren(msg);
       return;
     }
@@ -1271,7 +1375,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
 
       const stats = document.createElement("span");
       stats.className = "speaker-stats";
-      stats.textContent = `${sp.turnCount} turn(s) · ${sp.totalDurationSec.toFixed(1)} s (${sp.sharePct.toFixed(0)}%)`;
+      stats.textContent = `${sp.turnCount} turn(s) · ${sp.totalDurationSec.toFixed(1)} s (${
+        sp.sharePct.toFixed(0)
+      }%)`;
 
       head.append(dot, stats);
 
@@ -1325,14 +1431,71 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     speakerListEl.replaceChildren(...cards);
   }
 
+  function renderActionItemsPanel() {
+    if (!actionItemsListEl) return;
+    const items = extractMeetingActionItems(state.scrubbedTurns);
+    if (actionCountNoteEl) {
+      actionCountNoteEl.textContent = `${items.length} item${items.length === 1 ? "" : "s"}`;
+    }
+    if (!items.length) {
+      const msg = document.createElement("p");
+      msg.className = "ms-action-empty";
+      msg.textContent = state.scrubbedTurns.length
+        ? "No explicit follow-up cues detected in these turns. Insert a note or edit any turn to capture action items."
+        : "Action items and follow-up cues extracted from the transcript will appear here once transcribed.";
+      actionItemsListEl.replaceChildren(msg);
+      return;
+    }
+
+    const nodes = items.map((item) => {
+      const checked = state.checkedActions.has(item.id);
+      const row = document.createElement("div");
+      row.className = `ms-action-item${checked ? " is-done" : ""}`;
+      row.dataset.token = item.token || "--accent";
+
+      const label = document.createElement("label");
+      label.className = "ms-action-item-label";
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "ms-action-check";
+      checkbox.checked = checked;
+      checkbox.setAttribute("aria-label", `Mark action item from ${item.speakerLabel} complete`);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) state.checkedActions.add(item.id);
+        else state.checkedActions.delete(item.id);
+        row.classList.toggle("is-done", checkbox.checked);
+      });
+
+      const body = document.createElement("span");
+      body.className = "ms-action-body";
+
+      const textEl = document.createElement("span");
+      textEl.className = "ms-action-text";
+      textEl.textContent = item.text;
+
+      const ownerEl = document.createElement("span");
+      ownerEl.className = "ms-action-owner";
+      ownerEl.textContent = item.isManual
+        ? `${item.speakerLabel} · Manual note`
+        : `${item.speakerLabel} · ${formatDisplayTime(item.startSec)}`;
+
+      body.append(textEl, ownerEl);
+      label.append(checkbox, body);
+      row.append(label);
+      return row;
+    });
+    actionItemsListEl.replaceChildren(...nodes);
+  }
+
   function renderPiiSummary() {
-    const risk = state.piiRisk || { totalSpans: 0, regimes: [], level: "Low (No PII detected)", severity: "good" };
+    const risk = state.piiRisk ||
+      { totalSpans: 0, regimes: [], level: "Low (No PII detected)", severity: "good" };
     piiRiskPill.dataset.severity = risk.severity || "good";
     piiRiskPill.textContent = `${risk.totalSpans} PII span(s) · ${risk.level}`;
-    piiRegimeNote.textContent =
-      risk.regimes && risk.regimes.length > 0
-        ? `Triggered frameworks: ${risk.regimes.join(" · ")}`
-        : "No regulated PII flagged at current threshold.";
+    piiRegimeNote.textContent = risk.regimes && risk.regimes.length > 0
+      ? `Triggered frameworks: ${risk.regimes.join(" · ")}`
+      : "No regulated PII flagged at current threshold.";
   }
 
   function buildHighlightedPreviewNodes(turn) {
@@ -1393,7 +1556,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       const empty = document.createElement("p");
       empty.className = "empty-turns";
       empty.textContent =
-        "No transcript turns yet. Download the local models below (~86.4 MB) to transcribe, separate speakers, and redact PII locally.";
+        `No transcript turns yet. Click Download & Transcribe (~${FULL_STUDIO_MB} MB) above to transcribe, separate speakers, and redact PII locally.`;
       turnListEl.replaceChildren(empty);
       return;
     }
@@ -1486,7 +1649,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     }
   }
 
-  function applyLoadedAudio({ pcm, title, attribution, presetId = null, defaultSpeakerNames = null }) {
+  function applyLoadedAudio(
+    { pcm, title, attribution, presetId = null, defaultSpeakerNames = null },
+  ) {
     if (state.rescanTimer) {
       clearTimeout(state.rescanTimer);
       state.rescanTimer = null;
@@ -1515,8 +1680,14 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     state.activeTurnIndex = 0;
     state.playheadSec = 0;
     state.timingsMs = { moonshine: null, wespeaker: null, rampart: null };
+    state.checkedActions.clear();
     state.piiNanCount = 0;
-    state.piiRisk = { totalSpans: 0, regimes: [], level: "Low (No PII detected)", severity: "good" };
+    state.piiRisk = {
+      totalSpans: 0,
+      regimes: [],
+      level: "Low (No PII detected)",
+      severity: "good",
+    };
 
     const wavBytes = encodeMonoWav(pcm, SAMPLE_RATE);
     const blob = new Blob([wavBytes], { type: "audio/wav" });
@@ -1526,6 +1697,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     clipCaption.textContent = attribution;
     renderPresets();
     renderSpeakersPanel();
+    renderActionItemsPanel();
     renderSimilarityMatrixCanvas();
     renderPiiSummary();
     renderTurnList();
@@ -1557,7 +1729,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     syncControls();
     let loadedOk = false;
     try {
-      const neededKeys = [...new Set(preset.timeline.filter((x) => x.type === "clip").map((x) => x.source))];
+      const neededKeys = [
+        ...new Set(preset.timeline.filter((x) => x.type === "clip").map((x) => x.source)),
+      ];
       const sourceMap = {};
       await Promise.all(
         neededKeys.map(async (k) => {
@@ -1569,7 +1743,8 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       applyLoadedAudio({
         pcm: assembled.pcm,
         title: preset.title,
-        attribution: `${preset.description} Sources: JFK (Public Domain) & LibriSpeech 61-70968-0000 (CC BY 4.0).`,
+        attribution:
+          `${preset.description} Sources: JFK (Public Domain) & LibriSpeech 61-70968-0000 (CC BY 4.0).`,
         presetId: preset.id,
         defaultSpeakerNames: preset.defaultSpeakerNames,
       });
@@ -1583,7 +1758,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       }
       syncControls();
     }
-    if (loadedOk && seq === state.sourceSeq && state.stageStates.moonshine === "ready" && !state.packing) {
+    if (
+      loadedOk && seq === state.sourceSeq && state.stageStates.moonshine === "ready" &&
+      !state.packing
+    ) {
       await runFullPipeline();
     }
   }
@@ -1606,7 +1784,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       applyLoadedAudio({
         pcm: decoded.pcm,
         title: file.name || "Uploaded Audio",
-        attribution: `Local file: ${file.name} · ${decoded.durationSec.toFixed(1)} s @ 16 kHz mono${truncNote} · zero bytes uploaded.`,
+        attribution: `Local file: ${file.name} · ${
+          decoded.durationSec.toFixed(1)
+        } s @ 16 kHz mono${truncNote} · zero bytes uploaded.`,
         presetId: null,
       });
       decodedOk = true;
@@ -1638,7 +1818,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     if (turnIndex != null) {
       state.activeTurnIndex = turnIndex;
     } else {
-      const hit = state.scrubbedTurns.findIndex((t) => clamped >= t.startSec && clamped <= t.endSec);
+      const hit = state.scrubbedTurns.findIndex((t) =>
+        clamped >= t.startSec && clamped <= t.endSec
+      );
       if (hit >= 0) state.activeTurnIndex = hit;
     }
     if (audioPlayer && Number.isFinite(audioPlayer.duration)) {
@@ -1772,7 +1954,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       state.rawTurns = rawTurns;
       recomputeTimelineAndPii();
     } catch (err) {
-      if (!isDisposedError(err) && mySeq === state.runSeq && myMoonDispose === clients.moonshine.disposeSeq) {
+      if (
+        !isDisposedError(err) && mySeq === state.runSeq &&
+        myMoonDispose === clients.moonshine.disposeSeq
+      ) {
         state.stageErrors.moonshine = err?.message || "Transcription failed.";
       }
       finishActiveRun(mySeq);
@@ -1789,7 +1974,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
           recomputeTimelineAndPii();
         }
       } catch (err) {
-        if (!isDisposedError(err) && mySeq === state.runSeq && myWeDispose === clients.wespeaker.disposeSeq) {
+        if (
+          !isDisposedError(err) && mySeq === state.runSeq &&
+          myWeDispose === clients.wespeaker.disposeSeq
+        ) {
           state.stageErrors.wespeaker = err?.message || "Speaker embedding failed.";
         }
       }
@@ -1805,7 +1993,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
           recomputeTimelineAndPii({ preserveEditors: true });
         }
       } catch (err) {
-        if (!isDisposedError(err) && mySeq === state.runSeq && myRampartDispose === clients.rampart.disposeSeq) {
+        if (
+          !isDisposedError(err) && mySeq === state.runSeq &&
+          myRampartDispose === clients.rampart.disposeSeq
+        ) {
           state.stageErrors.rampart = err?.message || "Rampart PII scan failed.";
         }
       }
@@ -1836,7 +2027,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         recomputeTimelineAndPii({ preserveEditors: true });
       }
     } catch (err) {
-      if (!isDisposedError(err) && mySeq === state.runSeq && myWeDispose === clients.wespeaker.disposeSeq) {
+      if (
+        !isDisposedError(err) && mySeq === state.runSeq &&
+        myWeDispose === clients.wespeaker.disposeSeq
+      ) {
         state.stageErrors.wespeaker = err?.message || "Speaker embedding failed.";
       }
     } finally {
@@ -1865,7 +2059,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       if (mySeq !== state.runSeq || myRampartDispose !== clients.rampart.disposeSeq) return;
       recomputeTimelineAndPii({ preserveEditors: true });
     } catch (err) {
-      if (!isDisposedError(err) && mySeq === state.runSeq && myRampartDispose === clients.rampart.disposeSeq) {
+      if (
+        !isDisposedError(err) && mySeq === state.runSeq &&
+        myRampartDispose === clients.rampart.disposeSeq
+      ) {
         state.stageErrors.rampart = err?.message || "Rampart PII scan failed.";
       }
     } finally {
@@ -1888,6 +2085,8 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     wespeaker: $("loader-wespeaker"),
     rampart: $("loader-rampart"),
   };
+
+  const stageControllers = {};
 
   function wireStageLoader({ id, model, client }) {
     const controller = createModelLoader({
@@ -1914,7 +2113,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
           }
           if (id === "moonshine" && state.rawTurns.length === 0) {
             await runFullPipeline();
-          } else if (id === "wespeaker" && state.rawTurns.some((t) => !t.isManual && !t.embedding)) {
+          } else if (
+            id === "wespeaker" && state.rawTurns.some((t) => !t.isManual && !t.embedding)
+          ) {
             await runDiarizationCatchup();
           } else if (id === "rampart" && state.rawTurns.length > 0) {
             await rescanPiiOnly();
@@ -1967,11 +2168,19 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     controller.subscribe?.((snap) => {
       if (!snap?.state) return;
       state.stageStates[id] = snap.state;
+      if (snap.isReady) {
+        state.stageProgress[id] = 1;
+      } else if (Number.isFinite(snap.progress?.ratio)) {
+        state.stageProgress[id] = snap.progress.ratio;
+      } else if (snap.state === "download-required" || snap.state === "released") {
+        state.stageProgress[id] = 0;
+      }
       if (snap.state === "released" || snap.state === "checking") {
         state.stageErrors[id] = null;
       }
       syncControls();
     });
+    stageControllers[id] = controller;
     return controller;
   }
 
@@ -2011,15 +2220,41 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     },
   });
 
+  async function triggerStageController(id) {
+    const ctrl = stageControllers[id];
+    if (ctrl?.triggerPrimaryAction) {
+      if (ctrl.getSnapshot?.().state === "checking") {
+        await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            unsub?.();
+            resolve();
+          }, 3000);
+          const unsub = ctrl.subscribe?.((s) => {
+            if (s.state !== "checking") {
+              clearTimeout(timer);
+              unsub?.();
+              resolve();
+            }
+          });
+        });
+      }
+      const snap = ctrl.getSnapshot?.();
+      if (snap?.isReady || snap?.isUnsupported) return snap.state;
+      if (snap?.actionKind) {
+        await ctrl.triggerPrimaryAction();
+        return ctrl.getSnapshot?.().state || "ready";
+      }
+    }
+    return driveLoaderElement(stageMounts[id].querySelector(".model-loader") || stageMounts[id]);
+  }
+
   async function startPack(stageIds) {
     if (state.packing || state.busy) return;
     state.packing = true;
     for (const id of stageIds) state.stageErrors[id] = null;
     syncControls();
     try {
-      await Promise.all(
-        stageIds.map((id) => driveLoaderElement(stageMounts[id].querySelector(".model-loader") || stageMounts[id])),
-      );
+      await Promise.allSettled(stageIds.map((id) => triggerStageController(id)));
     } finally {
       state.packing = false;
       syncControls();
@@ -2104,7 +2339,13 @@ export function initMeetingScribeStudio({ createModelLoader }) {
 
   loadFullPackBtn.addEventListener("click", () => void startPack(FULL_STUDIO_PACK_IDS));
   loadTranscribePackBtn.addEventListener("click", () => void startPack(TRANSCRIBE_PACK_IDS));
-  runPipelineBtn.addEventListener("click", () => void runFullPipeline());
+  runPipelineBtn.addEventListener("click", () => {
+    if (state.stageStates.moonshine === "ready") {
+      void runFullPipeline();
+      return;
+    }
+    void startPack(FULL_STUDIO_PACK_IDS);
+  });
 
   audioFileInput.addEventListener("change", () => {
     const file = audioFileInput.files?.[0];
@@ -2167,7 +2408,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
             applyLoadedAudio({
               pcm: decoded.pcm,
               title: "Microphone Recording",
-              attribution: `Local microphone capture · ${decoded.durationSec.toFixed(1)} s @ 16 kHz mono · zero bytes uploaded.`,
+              attribution: `Local microphone capture · ${
+                decoded.durationSec.toFixed(1)
+              } s @ 16 kHz mono · zero bytes uploaded.`,
               presetId: null,
             });
             decodedOk = true;
@@ -2202,13 +2445,13 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         micBtn.classList.add("is-recording");
       } else {
         micBtn.setAttribute("aria-pressed", "false");
-        micBtn.textContent = "🎙 Record Meeting";
+        micBtn.textContent = "Record Meeting";
       }
       syncControls();
     } catch (err) {
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "false");
-      micBtn.textContent = "🎙 Record Meeting";
+      micBtn.textContent = "Record Meeting";
       state.sourceError = `Microphone unavailable: ${err?.message ?? err}`;
       syncControls();
     }
@@ -2343,23 +2586,39 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     if (!isIdle() || !state.scrubbedTurns.length) return;
     const snap = buildExportSnapshot();
     const base = sanitizeFileToken(state.clipTitle);
-    triggerDownload(`${base}-minutes.md`, formatMeetingMarkdown(snap, { redacted: state.redactionMode !== "original" }), "text/markdown;charset=utf-8");
+    triggerDownload(
+      `${base}-minutes.md`,
+      formatMeetingMarkdown(snap, { redacted: state.redactionMode !== "original" }),
+      "text/markdown;charset=utf-8",
+    );
   });
   exportSrtBtn.addEventListener("click", () => {
     if (!isIdle() || !state.scrubbedTurns.length) return;
     const base = sanitizeFileToken(state.clipTitle);
-    triggerDownload(`${base}-subtitles.srt`, formatMeetingSrt(state.scrubbedTurns, { redacted: state.redactionMode !== "original" }), "application/x-subrip;charset=utf-8");
+    triggerDownload(
+      `${base}-subtitles.srt`,
+      formatMeetingSrt(state.scrubbedTurns, { redacted: state.redactionMode !== "original" }),
+      "application/x-subrip;charset=utf-8",
+    );
   });
   exportVttBtn.addEventListener("click", () => {
     if (!isIdle() || !state.scrubbedTurns.length) return;
     const base = sanitizeFileToken(state.clipTitle);
-    triggerDownload(`${base}-subtitles.vtt`, formatMeetingVtt(state.scrubbedTurns, { redacted: state.redactionMode !== "original" }), "text/vtt;charset=utf-8");
+    triggerDownload(
+      `${base}-subtitles.vtt`,
+      formatMeetingVtt(state.scrubbedTurns, { redacted: state.redactionMode !== "original" }),
+      "text/vtt;charset=utf-8",
+    );
   });
   exportJsonBtn.addEventListener("click", () => {
     if (!isIdle() || !state.scrubbedTurns.length) return;
     const snap = buildExportSnapshot();
     const base = sanitizeFileToken(state.clipTitle);
-    triggerDownload(`${base}-report.json`, formatMeetingJson(snap), "application/json;charset=utf-8");
+    triggerDownload(
+      `${base}-report.json`,
+      formatMeetingJson(snap),
+      "application/json;charset=utf-8",
+    );
   });
 
   // WebMCP registration + clean teardown
@@ -2367,7 +2626,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     getSnapshot: () => buildExportSnapshot(),
     setRedactionMode: (mode) => {
       if (!isIdle()) return { busy: true };
-      if (!REDACTION_MODES.some((m) => m.id === mode)) return { ok: false, error: "Invalid redaction mode." };
+      if (!REDACTION_MODES.some((m) => m.id === mode)) {
+        return { ok: false, error: "Invalid redaction mode." };
+      }
       state.redactionMode = mode;
       recomputeTimelineAndPii();
       return { ok: true, mode };

@@ -107,12 +107,30 @@ export const STAGE_BY_ID = Object.freeze(
 
 // Strictly token-backed speaker palette (no raw hex literals anywhere).
 export const SPEAKER_SLOTS = Object.freeze([
-  Object.freeze({ index: 0, key: "spk-0", defaultName: "Speaker A", token: "--accent", letter: "A" }),
+  Object.freeze({
+    index: 0,
+    key: "spk-0",
+    defaultName: "Speaker A",
+    token: "--accent",
+    letter: "A",
+  }),
   Object.freeze({ index: 1, key: "spk-1", defaultName: "Speaker B", token: "--good", letter: "B" }),
   Object.freeze({ index: 2, key: "spk-2", defaultName: "Speaker C", token: "--warn", letter: "C" }),
   Object.freeze({ index: 3, key: "spk-3", defaultName: "Speaker D", token: "--bad", letter: "D" }),
-  Object.freeze({ index: 4, key: "spk-4", defaultName: "Speaker E", token: "--accent-hover", letter: "E" }),
-  Object.freeze({ index: 5, key: "spk-5", defaultName: "Speaker F", token: "--color", letter: "F" }),
+  Object.freeze({
+    index: 4,
+    key: "spk-4",
+    defaultName: "Speaker E",
+    token: "--accent-hover",
+    letter: "E",
+  }),
+  Object.freeze({
+    index: 5,
+    key: "spk-5",
+    defaultName: "Speaker F",
+    token: "--color",
+    letter: "F",
+  }),
 ]);
 
 // Existing ledgered audio clips ONLY (audio-provenance/ledger.json) — zero new audio files, never ted.wav.
@@ -319,7 +337,8 @@ export function parseWavToFloat32(arrayBuffer) {
     throw new Error("Invalid WAV format metadata.");
   }
 
-  const isIntPcm = audioFormat === 1 && (bitsPerSample === 8 || bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32);
+  const isIntPcm = audioFormat === 1 &&
+    (bitsPerSample === 8 || bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32);
   const isFloat32 = audioFormat === 3 && bitsPerSample === 32;
   if (!isIntPcm && !isFloat32) {
     throw new Error(`Unsupported WAV encoding (format=${audioFormat}, bits=${bitsPerSample}).`);
@@ -403,7 +422,10 @@ export function buildMeetingPresetAudio(preset, sourcePcms, { sampleRate = SAMPL
       if (!src || !src.length) {
         throw new Error(`Missing source PCM for clip "${item.source}".`);
       }
-      const startIdx = Math.max(0, Math.min(src.length, Math.round((item.startSec || 0) * sampleRate)));
+      const startIdx = Math.max(
+        0,
+        Math.min(src.length, Math.round((item.startSec || 0) * sampleRate)),
+      );
       const endIdx = Math.max(
         startIdx,
         Math.min(src.length, Math.round((item.endSec || src.length / sampleRate) * sampleRate)),
@@ -606,7 +628,10 @@ export function segmentSpeechTurns(
     const startSec = Math.max(prevEnd, rawStart - padSec);
     const endSec = Math.min(nextStart, rawEnd + padSec);
     const startSample = Math.max(0, Math.floor(startSec * sampleRate));
-    const endSample = Math.min(pcm.length, Math.max(startSample + 1, Math.ceil(endSec * sampleRate)));
+    const endSample = Math.min(
+      pcm.length,
+      Math.max(startSample + 1, Math.ceil(endSec * sampleRate)),
+    );
     turns.push({
       turnIndex: i,
       startSec: startSample / sampleRate,
@@ -691,18 +716,18 @@ export function buildDiarizedTimeline({
       turns: fallbackTurns,
       speakers: audioTurns.length
         ? [
-            {
-              clusterId: 0,
-              speakerKey: slot0.key,
-              defaultName: slot0.defaultName,
-              speakerLabel: speakerNames[slot0.key]?.trim() || slot0.defaultName,
-              token: slot0.token,
-              turnCount: audioTurns.length,
-              totalDurationSec: totalDur,
-              sharePct: totalDur > 0 ? 100 : 0,
-              meanCentroidCosine: 1,
-            },
-          ]
+          {
+            clusterId: 0,
+            speakerKey: slot0.key,
+            defaultName: slot0.defaultName,
+            speakerLabel: speakerNames[slot0.key]?.trim() || slot0.defaultName,
+            token: slot0.token,
+            turnCount: audioTurns.length,
+            totalDurationSec: totalDur,
+            sharePct: totalDur > 0 ? 100 : 0,
+            meanCentroidCosine: 1,
+          },
+        ]
         : [],
       similarityMatrix: [],
       intraClusterCosine: 1,
@@ -960,7 +985,9 @@ export function formatSrtTime(seconds) {
   const mins = Math.floor((msTotal % 3_600_000) / 60_000);
   const secs = Math.floor((msTotal % 60_000) / 1000);
   const ms = msTotal % 1000;
-  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${
+    String(secs).padStart(2, "0")
+  },${String(ms).padStart(3, "0")}`;
 }
 
 export function formatVttTime(seconds) {
@@ -969,7 +996,9 @@ export function formatVttTime(seconds) {
   const mins = Math.floor((msTotal % 3_600_000) / 60_000);
   const secs = Math.floor((msTotal % 60_000) / 1000);
   const ms = msTotal % 1000;
-  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${
+    String(secs).padStart(2, "0")
+  }.${String(ms).padStart(3, "0")}`;
 }
 
 function sanitizeSubtitleText(text) {
@@ -1039,8 +1068,12 @@ export function formatMeetingMarkdown(snapshot, { redacted = true } = {}) {
     `# Meeting Minutes — ${s.title || "Local Meeting Recording"}`,
     "",
     `- **Generated:** ${s.exportedAt || new Date().toISOString()} (100% on-device)`,
-    `- **Duration:** ${(Number(s.durationSec) || 0).toFixed(2)} s · **Turns:** ${turns.length} · **Speakers:** ${speakers.length}`,
-    `- **PII Redaction Mode:** \`${modeLabel}\` (${s.piiTotalSpans ?? 0} PII spans detected · Risk: ${s.piiRiskLevel || "Low"})`,
+    `- **Duration:** ${
+      (Number(s.durationSec) || 0).toFixed(2)
+    } s · **Turns:** ${turns.length} · **Speakers:** ${speakers.length}`,
+    `- **PII Redaction Mode:** \`${modeLabel}\` (${
+      s.piiTotalSpans ?? 0
+    } PII spans detected · Risk: ${s.piiRiskLevel || "Low"})`,
     `- **Models:** Moonshine Base (\`q8\`) · WeSpeaker ResNet34-LM (\`q8\`) · Rampart PII (\`q4\`)`,
     "",
     "## Speaker Breakdown",
@@ -1054,7 +1087,9 @@ export function formatMeetingMarkdown(snapshot, { redacted = true } = {}) {
     lines.push("| --- | ---: | ---: | ---: |");
     for (const sp of speakers) {
       lines.push(
-        `| ${sanitizeMarkdownSpeaker(sp.speakerLabel)} | ${sp.turnCount} | ${sp.totalDurationSec.toFixed(2)} s | ${sp.sharePct.toFixed(1)}% |`,
+        `| ${sanitizeMarkdownSpeaker(sp.speakerLabel)} | ${sp.turnCount} | ${
+          sp.totalDurationSec.toFixed(2)
+        } s | ${sp.sharePct.toFixed(1)}% |`,
       );
     }
   }
@@ -1123,32 +1158,73 @@ export function resolvePipelineStatus({
   if (busy) {
     return {
       tone: "muted",
-      text: `Running on-device transcription, speaker voiceprints & PII scrub on ${activeClipLabel || "audio"}…`,
+      text: `Running on-device transcription, speaker voiceprints & PII scrub on ${
+        activeClipLabel || "audio"
+      }…`,
     };
   }
   const readyCount = STAGE_IDS.filter((id) => stageStates[id] === "ready").length;
   if (readyCount === 0) {
     return {
       tone: "muted",
-      text: "Pick a sample recording, upload audio, or record with your mic — then download the local models below (~86.4 MB).",
+      text:
+        "Runs 100% locally in CPU WebAssembly with zero uploads. Click Download & Transcribe (~86.4 MB) to build speaker-attributed minutes.",
     };
   }
   if (turnCount > 0) {
     const piiSummary = piiSpanCount > 0
       ? `${piiSpanCount} PII span(s) flagged`
       : stageStates.rampart === "ready"
-        ? "0 PII spans found"
-        : "load Rampart PII to scrub";
+      ? "0 PII spans found"
+      : "load Rampart PII to scrub";
     const spkSummary = stageStates.wespeaker === "ready"
       ? `${speakerCount} speaker(s) clustered`
       : "load WeSpeaker to diarize";
     return {
       tone: "ok",
-      text: `Ready (${readyCount}/3 models) · ${turnCount} turn(s) transcribed · ${spkSummary} · ${piiSummary}.`,
+      text:
+        `Ready (${readyCount}/3 models) · ${turnCount} turn(s) transcribed · ${spkSummary} · ${piiSummary}.`,
     };
   }
   return {
     tone: "ok",
-    text: `${readyCount}/3 models ready locally — click Run Scribe Pipeline to transcribe and diarize.`,
+    text:
+      `${readyCount}/3 models ready locally — click Transcribe & Redact to generate speaker-attributed minutes.`,
   };
+}
+
+const ACTION_CUE_RE =
+  /\b(?:please|email|call|send|confirm|schedule|review|follow\s+up|update|prepare|share|assign|deliver|check|finalize|draft|ask\s+not|ask\s+what|must|need\s+to|will\s+\w+|action\s+item)\b/i;
+
+/**
+ * Extract honest candidate action items & follow-ups from real transcribed turns.
+ * Never fabricates items when no turns exist.
+ */
+export function extractMeetingActionItems(turns) {
+  const list = Array.isArray(turns) ? turns : [];
+  const items = [];
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    const body = String(t?.redactedText ?? t?.text ?? "").trim();
+    if (!body) continue;
+    const sentences = body
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 12);
+    for (const sentence of sentences) {
+      if (ACTION_CUE_RE.test(sentence)) {
+        items.push({
+          id: `act-${i}-${items.length}`,
+          turnIndex: i,
+          speakerLabel: String(t?.speakerLabel || `Speaker ${i + 1}`),
+          token: t?.token || "--accent",
+          startSec: Number(t?.startSec || 0),
+          isManual: Boolean(t?.isManual),
+          text: sentence.length > 160 ? `${sentence.slice(0, 157).trimEnd()}…` : sentence,
+        });
+        break;
+      }
+    }
+  }
+  return items;
 }

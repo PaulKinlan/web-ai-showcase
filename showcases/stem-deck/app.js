@@ -46,6 +46,7 @@ import {
   STEM_META,
   STEM_NAMES,
   synthesizeGrooveMultitrack,
+  TOTAL_PACK_SIZE_MB,
 } from "./deck-core.mjs";
 
 export const WORKER_URLS = Object.freeze({
@@ -1237,16 +1238,37 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
     const valid = !state.hasInputError && !state.readingFile && state.mixLen > 0;
     const hasStems = Boolean(state.stems && state.stems.length === 4);
     const busyNow = anyBusy();
+    const s1Busy = Boolean(state.stageSnap.stage1?.isBusy);
+    const s2Busy = Boolean(state.stageSnap.stage2?.isBusy);
 
-    separateBtn.disabled = !valid || !state.ready.stage1 || busyNow;
-    transcribeBtn.disabled = !valid || !state.ready.stage2 || busyNow;
+    // Keep primary CTAs enabled on fresh visit with honest download sizes
+    separateBtn.disabled = !valid || busyNow || state.packing || s1Busy;
+    if (state.packing || s1Busy) {
+      separateBtn.textContent = "Downloading models…";
+    } else if (state.busy.separate) {
+      separateBtn.textContent = "Splitting 4 Stems…";
+    } else if (state.ready.stage1) {
+      separateBtn.textContent = "Split 4 Stems";
+    } else {
+      separateBtn.textContent = `Download & Split Stems (~${Math.round(TOTAL_PACK_SIZE_MB)} MB)`;
+    }
+
+    transcribeBtn.disabled = !valid || busyNow || state.packing || s2Busy;
+    if (s2Busy) {
+      transcribeBtn.textContent = "Downloading Basic Pitch…";
+    } else if (state.busy.transcribe) {
+      transcribeBtn.textContent = "Transcribing…";
+    } else if (state.ready.stage2) {
+      transcribeBtn.textContent = "Transcribe Stem";
+    } else {
+      transcribeBtn.textContent = `Download & Transcribe (~${BASIC_PITCH_SIZE_MB} MB)`;
+    }
+
     auditionMidiBtn.disabled = !state.midiNotes.length || state.hasInputError;
-    auditionMidiBtn.textContent = state.playingSynth
-      ? "■ Stop MIDI Synth"
-      : "▶ Audition MIDI Notes";
+    auditionMidiBtn.textContent = state.playingSynth ? "Stop Synth" : "Audition Notes";
 
     playDeckBtn.disabled = !valid;
-    playDeckBtn.textContent = state.playing ? "⏸ Pause Deck" : "▶ Play Mix";
+    playDeckBtn.textContent = state.playing ? "Pause Mix" : "Play Mix";
     stopDeckBtn.disabled = !valid || (!state.playing && state.playheadSec === 0);
     bounceMixBtn.disabled = !valid || !hasStems || busyNow;
 
@@ -1293,7 +1315,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
     if (micGuard.recording) {
       micBtn.classList.add("is-recording");
       micBtn.setAttribute("aria-pressed", "true");
-      micBtn.textContent = "■ Stop Mic";
+      micBtn.textContent = "Stop Mic";
     } else if (micGuard.starting) {
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "true");
@@ -1301,7 +1323,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
     } else {
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "false");
-      micBtn.textContent = "🎙 Record Mic";
+      micBtn.textContent = "Record Mic";
     }
     micBtn.disabled = !micGuard.isSupported() && !micGuard.active;
   }
@@ -1385,16 +1407,18 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
         });
 
         const gainValEl = el("span", {
-          class: "sd-mono-val",
+          class: "sd-gain-readout",
           textContent: gainToDbText(ch.gain),
         });
         const gainInput = el("input", {
           type: "range",
+          class: "sd-v-fader",
+          orient: "vertical",
           min: "0",
           max: "1.5",
           step: "0.02",
           value: String(ch.gain),
-          "aria-label": `${meta.label} volume fader`,
+          "aria-label": `${meta.label} vertical volume fader`,
           "aria-valuetext": gainToDbText(ch.gain),
           disabled: !hasStems,
         });
@@ -1437,7 +1461,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
           type: "button",
           class: "secondary",
           disabled: !stemObj,
-          textContent: "⬇ .WAV",
+          textContent: "Download .WAV",
         });
         dlStemBtn.addEventListener("click", () => {
           if (!stemObj) return;
@@ -1457,6 +1481,16 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
           void runBasicPitch(name);
         });
 
+        const faderScale = el(
+          "div",
+          { class: "sd-fader-scale", "aria-hidden": "true" },
+          el("span", { textContent: "+3" }),
+          el("span", { textContent: "0" }),
+          el("span", { textContent: "-6" }),
+          el("span", { textContent: "-12" }),
+          el("span", { textContent: "-∞" }),
+        );
+
         return el(
           "article",
           {
@@ -1474,37 +1508,36 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
               el("span", { class: `sd-dot is-${meta.tokenKey}`, "aria-hidden": "true" }),
               el("strong", { textContent: meta.label }),
             ),
-            el(
-              "div",
-              {
-                class: "sd-ch-toggles",
-                role: "group",
-                "aria-label": `${meta.label} solo and mute`,
-              },
-              soloBtn,
-              muteBtn,
-            ),
+            el("p", {
+              class: "sd-ch-stats",
+              textContent: stats ? `${stats.sharePct.toFixed(1)}% · ${stats.peakDb}` : meta.role,
+            }),
           ),
-          el("p", {
-            class: "sd-ch-stats",
-            textContent: stats
-              ? `RMS ${stats.rms.toFixed(4)} (${stats.sharePct.toFixed(1)}%) · Peak ${stats.peakDb}`
-              : meta.role,
-          }),
           el(
             "div",
-            { class: "sd-meter-track", "data-meter": name, "aria-hidden": "true" },
-            el("div", { class: "sd-meter-fill" }),
+            {
+              class: "sd-ch-toggles",
+              role: "group",
+              "aria-label": `${meta.label} solo and mute`,
+            },
+            soloBtn,
+            muteBtn,
           ),
           el(
-            "label",
-            { class: "sd-slider-block" },
-            el("span", { class: "sd-slider-meta" }, el("span", { textContent: "Gain" }), gainValEl),
-            gainInput,
+            "div",
+            { class: "sd-fader-well" },
+            faderScale,
+            el("div", { class: "sd-v-fader-wrap" }, gainInput),
+            el(
+              "div",
+              { class: "sd-meter-track", "data-meter": name, "aria-hidden": "true" },
+              el("div", { class: "sd-meter-fill" }),
+            ),
           ),
+          gainValEl,
           el(
             "label",
-            { class: "sd-slider-block" },
+            { class: "sd-pan-block" },
             el("span", { class: "sd-slider-meta" }, el("span", { textContent: "Pan" }), panValEl),
             panInput,
           ),
@@ -1621,7 +1654,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
     ctx.fillStyle = tokens.muted;
     ctx.font = `600 10px ${tokens.fontMono}`;
     ctx.textBaseline = "middle";
-    const stepSec = dur <= 4 ? 0.5 : 1;
+    const stepSec = geom.plotW < 340 ? 2 : dur <= 4 ? 0.5 : 1;
     for (let t = 0; t <= dur + 0.01; t += stepSec) {
       const x = timeToX(t);
       ctx.beginPath();
@@ -1803,6 +1836,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
         "Basic Pitch Piano Roll (MIDI 21–108) — separate stems & extract any stem",
         geom.plotX + geom.plotW / 2,
         geom.plotY + geom.plotH / 2,
+        geom.plotW - 16,
       );
     }
 
@@ -1872,9 +1906,9 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
       scheduleAutoRun();
     } else {
       setStatus(
-        `Loaded "${title}" (${
-          state.durationSec.toFixed(2)
-        }s). Load the audio models in Engine & Local Models below to split into 4 stems and transcribe MIDI.`,
+        `Loaded "${title}" (${state.durationSec.toFixed(2)}s). Click Download & Split Stems (~${
+          Math.round(TOTAL_PACK_SIZE_MB)
+        } MB) above to separate into 4 stems and remix live.`,
       );
     }
   }
@@ -2313,9 +2347,21 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown) {
+          const pct = packSnap.progress?.percent;
+          if (pct != null && Number.isFinite(pct)) {
+            setBatchProgress(Math.max(1, pct), 100);
+          } else {
+            batchProgress.hidden = false;
+            batchProgress.removeAttribute("value");
+          }
+          if (packSnap.statusText) setStatus(packSnap.statusText);
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        setBatchProgress(0, 0);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
         if (wasTeardown) return;
@@ -2396,8 +2442,66 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
     void selectSample("ccby-chorus", state.songOffsetSec);
   });
 
-  separateBtn.addEventListener("click", () => void runDemucsSeparation());
-  transcribeBtn.addEventListener("click", () => void runBasicPitch(midiStemSelect.value));
+  async function waitUntilSettled(target) {
+    if (!target || target.getSnapshot?.().state !== "checking") return;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        unsub?.();
+        resolve();
+      }, 3000);
+      const unsub = target.subscribe?.((s) => {
+        if (s.state !== "checking") {
+          clearTimeout(timer);
+          unsub?.();
+          resolve();
+        }
+      });
+    });
+  }
+
+  separateBtn.addEventListener("click", async () => {
+    if (state.ready.stage1) {
+      void runDemucsSeparation();
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      await waitUntilSettled(packBar);
+      if (state.ready.stage1) {
+        void runDemucsSeparation();
+        return;
+      }
+      setStatus(
+        `Downloading local audio models (~${
+          Math.round(TOTAL_PACK_SIZE_MB)
+        } MB, cached for offline reuse)…`,
+      );
+      await packBar.triggerPrimaryAction();
+      return;
+    }
+    if (loaders.stage1?.triggerPrimaryAction) {
+      await waitUntilSettled(loaders.stage1);
+      await loaders.stage1.triggerPrimaryAction();
+    }
+  });
+
+  transcribeBtn.addEventListener("click", async () => {
+    if (state.ready.stage2) {
+      void runBasicPitch(midiStemSelect.value);
+      return;
+    }
+    if (loaders.stage2?.triggerPrimaryAction) {
+      await waitUntilSettled(loaders.stage2);
+      if (state.ready.stage2) {
+        void runBasicPitch(midiStemSelect.value);
+        return;
+      }
+      setStatus(`Downloading Spotify Basic Pitch (~${BASIC_PITCH_SIZE_MB} MB, CPU WASM)…`);
+      await loaders.stage2.triggerPrimaryAction();
+      if (state.ready.stage2 && !anyBusy()) {
+        void runBasicPitch(midiStemSelect.value);
+      }
+    }
+  });
   midiStemSelect.addEventListener("change", () => {
     state.midiTargetStem = midiStemSelect.value;
   });
