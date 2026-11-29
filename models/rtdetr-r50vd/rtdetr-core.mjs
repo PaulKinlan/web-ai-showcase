@@ -779,7 +779,7 @@ export function assessCropAgreement(cocoLabel, topK) {
   if (!hint) return { status: "unmapped", match: null, rank: -1 };
   for (let i = 0; i < list.length; i++) {
     const t = list[i];
-    const idx = Number(t?.index);
+    const idx = t?.index == null ? NaN : Number(t.index);
     const name = normalizeLabel(t?.label);
     const byRange = Number.isFinite(idx) && (hint.ranges || []).some(([lo, hi]) => idx >= lo && idx <= hi);
     const byWord = (hint.keywords || []).some((k) => hasWord(name, k));

@@ -626,9 +626,15 @@ function isEditable(el) {
  * Wire an <input type="file"> + drop zone + document paste to `onFiles(files, source)`.
  * `isLocked()` lets the page refuse input while a run is in flight.
  */
-export function wireImageInput({ input, dropZone = null, onFiles, multiple = false, isLocked = () => false, doc = document }) {
+export function wireImageInput({ input, dropZone = null, onFiles, onReject = null, multiple = false, isLocked = () => false, doc = document }) {
   const deliver = (files, source) => {
-    const list = [...(files || [])].filter((f) => !f.type || f.type.startsWith("image/"));
+    const all = [...(files || [])];
+    const list = all.filter((f) => !f.type || f.type.startsWith("image/"));
+    if (!list.length && all.length && source !== "paste") {
+      // Paste filters silently (clipboards often carry text); upload/drop of a non-image is an on-page error.
+      onReject?.(`"${all[0].name || "file"}" is ${all[0].type || "not an image"} — please choose a PNG, JPEG, or WebP photo.`);
+      return false;
+    }
     if (!list.length || isLocked()) return false;
     onFiles(multiple ? list : list.slice(0, 1), source);
     return true;
@@ -644,8 +650,9 @@ export function wireImageInput({ input, dropZone = null, onFiles, multiple = fal
   };
   const onLeave = () => dropZone?.classList.remove("is-drag");
   const onDrop = (e) => {
+    // preventDefault only: the event must still bubble to window so media-input-enhance's full-page
+    // drop overlay dismisses (its handler no-ops because defaultPrevented is already true).
     e.preventDefault();
-    e.stopPropagation();
     dropZone?.classList.remove("is-drag");
     deliver(e.dataTransfer?.files, "drop");
   };

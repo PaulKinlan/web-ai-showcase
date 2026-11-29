@@ -61,7 +61,7 @@ import {
   ZONE_PRESETS,
   zoneFromPoints,
 } from "../models/rtdetr-r50vd/rtdetr-core.mjs";
-import { createCamGuard, RtDetrEngine, VitCropClient } from "../models/rtdetr-r50vd/rtdetr.js";
+import { createCamGuard, RtDetrEngine, VitCropClient, wireImageInput } from "../models/rtdetr-r50vd/rtdetr.js";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -351,6 +351,63 @@ test("createCamGuard aborts a pending getUserMedia, catches play() failures and 
   await assert.rejects(createCamGuard({ getUserMedia: null, win }).start(null), /unavailable/);
 });
 
+function fakeTarget(extra = {}) {
+  const l = new Map();
+  return {
+    ...extra,
+    classList: { add() {}, remove() {} },
+    addEventListener(t, fn) { (l.get(t) || l.set(t, []).get(t)).push(fn); },
+    removeEventListener(t, fn) { l.set(t, (l.get(t) || []).filter((f) => f !== fn)); },
+    fire(t, ev) { for (const fn of l.get(t) || []) fn(ev); return ev; },
+  };
+}
+function fakeEvent(extra = {}) {
+  return {
+    defaultPrevented: false,
+    propagationStopped: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.propagationStopped = true; },
+    ...extra,
+  };
+}
+
+test("wireImageInput: drop prevents default but keeps bubbling (media-input-enhance overlay), rejects non-images visibly, paste filters silently", () => {
+  const input = fakeTarget({ files: [], value: "x", disabled: false });
+  const dropZone = fakeTarget();
+  const doc = fakeTarget();
+  const got = [];
+  const rejected = [];
+  let locked = false;
+  const unwire = wireImageInput({ input, dropZone, doc, onFiles: (f, how) => got.push([f.map((x) => x.name), how]), onReject: (m) => rejected.push(m), isLocked: () => locked });
+  const img = { name: "a.jpg", type: "image/jpeg" };
+  const txt = { name: "notes.txt", type: "text/plain" };
+
+  const drop = dropZone.fire("drop", fakeEvent({ dataTransfer: { files: [img] } }));
+  assert.equal(drop.defaultPrevented, true);
+  assert.equal(drop.propagationStopped, false, "drop must bubble to window so the full-page overlay dismisses");
+  assert.deepEqual(got.at(-1), [["a.jpg"], "drop"]);
+
+  dropZone.fire("drop", fakeEvent({ dataTransfer: { files: [txt] } }));
+  assert.match(rejected.at(-1), /notes\.txt.*text\/plain/);
+
+  input.files = [txt];
+  input.fire("change", {});
+  assert.equal(rejected.length, 2);
+  assert.equal(input.value, "", "input is reset after each pick");
+
+  const paste = doc.fire("paste", fakeEvent({ target: null, clipboardData: { items: [{ kind: "string", type: "text/plain" }] } }));
+  assert.equal(rejected.length, 2, "paste of non-image is silent");
+  assert.equal(paste.defaultPrevented, false);
+  const paste2 = doc.fire("paste", fakeEvent({ target: null, clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => ({ name: "p.png", type: "image/png" }) }] } }));
+  assert.equal(paste2.defaultPrevented, true);
+  assert.deepEqual(got.at(-1), [["p.png"], "paste"]);
+
+  locked = true;
+  dropZone.fire("drop", fakeEvent({ dataTransfer: { files: [img] } }));
+  assert.equal(got.length, 2, "locked while a run is in flight");
+  unwire();
+});
+
 function createFakeWorker() {
   const listeners = new Map();
   const posted = [];
@@ -535,10 +592,19 @@ test("all 5 routes satisfy static page contracts", () => {
   assert.match(wild, /if \(camInFlight\) await camInFlight\.catch/);
   assert.match(wild, /createCamGuard\(\)/);
   assert.match(wild, /evaluateAlertRules\(/);
+  // Review fixes: stale still runs never lock the UI; aborted/stale camera starts release the device.
+  assert.match(wild, /if \(my !== imgSeq\) return; \/\/ stale call must never lock the UI\s*\n\s*stillBusy = true;/);
+  assert.match(wild, /await stopLive\([^)]*\);\s*\n\s*if \(my !== imgSeq\) \{\s*\n\s*if \(url\) URL\.revokeObjectURL\(url\);/);
+  assert.match(wild, /if \(res\.aborted\) \{\s*\n\s*video\.hidden = true;/);
+  assert.equal([...wild.matchAll(/cam\.stop\(\); \/\/ abort any pending camera permission prompt/g)].length, 2);
+  for (const rel of ROUTES) assert.match(fs.readFileSync(path.join(MODEL_DIR, rel), "utf8"), /onReject: \(msg\) => setStatus\(msg, "err"\)/, `${rel} surfaces rejected uploads`);
   const basics = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
   assert.match(basics, /thresholdSweep\(/);
   assert.match(basics, /auditDuplicateOverlaps\(/);
   assert.match(basics, /areaBreakdown\(/);
+  assert.match(basics, /if \(!last\) \{\s*\n\s*for \(const id of \["a-total", "a-same", "a-cross", "a-nms", "a-max"\]\)/, "overlap audit resets while no result");
+  const practicalSrc = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(practicalSrc, /if \(failed\) setStatus\(/, "decode failures stay visible");
   const practical = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
   assert.match(practical, /multiple/);
   assert.match(practical, /formatCocoJson\(/);
