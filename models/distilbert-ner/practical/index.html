@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/distilbert-ner/practical/" />
+    <meta property="og:url" content="https://webai.show/models/distilbert-ner/practical/" />
+    <title>Local News, Briefing &amp; Document Entity Extractor — DistilBERT-NER · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Batch-extract people, organizations, locations and miscellaneous entities from news briefs or your own .txt/.md/.csv/.json files with onnx-community/distilbert-NER-ONNX (Apache-2.0, WASM q8) — build a deduplicated master entity index and export CSV, JSON or CoNLL BIO, all on-device."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../ner.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗞️</text></svg>"
+    />
+    <style>
+      main button,
+      main select,
+      main summary,
+      main input[type="range"],
+      .crumbs a,
+      .ladder-nav a {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .dn-upload input[type="file"] {
+        position: absolute;
+        inset: 0;
+      }
+      .dn-upload:focus-within,
+      .dn-upload:has(input:focus-visible) {
+        outline: 3px solid var(--accent);
+      }
+      .dn-progress {
+        inline-size: 100%;
+        block-size: 0.7rem;
+        accent-color: var(--accent);
+      }
+      .dn-doc-card .dn-output {
+        font-size: 0.92rem;
+        line-height: 1.9;
+      }
+      .dn-doc-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.4rem;
+        align-items: baseline;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilbert-ner</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · batch token-classification · WASM q8 · 65.77 MB · Apache-2.0</p>
+      <h1>Local News, Briefing &amp; Document <em>Entity Extractor</em></h1>
+      <p class="lede">
+        Drop in a stack of articles, meeting briefs or a CSV export and get a deduplicated index of every person,
+        organization, place and miscellaneous name — with per-document highlights and CSV, JSON or CoNLL-2003 BIO
+        exports. DistilBERT-NER runs in a Web Worker; your documents never leave this tab.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilBERT-NER use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Case &amp; WordPiece</a>
+      <a href="./" aria-current="page">Practical · News Extractor</a>
+      <a href="../wild/">Wild · Entity Network</a>
+      <a href="../multi-model/">Multi-model · NER → NLI roles</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="src-h">
+        <h2 id="src-h">1 · Documents</h2>
+        <div id="model-loader"></div>
+        <div class="dn-toolbar">
+          <button id="corpusBtn" type="button" class="secondary">Load grounded news corpus (6 briefs)</button>
+          <button id="clearBtn" type="button" class="secondary">Clear documents</button>
+        </div>
+        <label class="dn-upload" id="dropZone">
+          <strong>Drop or choose files</strong>
+          <span>.txt · .md · .csv · .tsv · .json — up to 2 MB each, 200 documents</span>
+          <small>CSV/TSV use a text/body/content column (RFC 4180 quoting); JSON accepts an array or {"documents": […]}; TXT splits on --- or blank lines.</small>
+          <input id="fileInput" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,text/plain,text/markdown,text/csv,application/json" aria-label="Upload documents for entity extraction" />
+        </label>
+        <p class="status" id="docStatus" role="status" aria-live="polite" hidden></p>
+        <div class="dn-table-wrap">
+          <table class="dn-table">
+            <caption class="dn-sr-only">Documents queued for extraction</caption>
+            <thead><tr><th scope="col">#</th><th scope="col">Document</th><th scope="col">Characters</th><th scope="col">Entities</th></tr></thead>
+            <tbody id="docBody"><tr><td colspan="4" class="muted">No documents yet.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h">2 · Extract &amp; filter</h2>
+        <div class="dn-toolbar">
+          <button id="runBtn" type="button" disabled>Extract entities from all documents</button>
+          <div class="dn-field" style="flex:1 1 13rem">
+            <label for="threshold">Confidence threshold: <strong id="thresholdVal">0.60</strong></label>
+            <input id="threshold" type="range" min="0.05" max="0.99" step="0.01" value="0.60" />
+          </div>
+        </div>
+        <progress id="progress" class="dn-progress" max="1" value="0" aria-label="Batch extraction progress"></progress>
+        <p class="dn-label" style="margin:0.6rem 0 0">Entity types:</p>
+        <div class="dn-chips" id="typeFilters" role="group" aria-label="Entity type filters"></div>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+        <div class="dn-metrics" aria-label="Batch diagnostics">
+          <div class="dn-metric"><span>Documents</span><b id="mDocs">–</b></div>
+          <div class="dn-metric"><span>Mentions shown</span><b id="mMentions">–</b></div>
+          <div class="dn-metric"><span>Unique entities</span><b id="mUnique">–</b></div>
+          <div class="dn-metric"><span>Batch time</span><b id="mTime">–</b></div>
+          <div class="dn-metric"><span>NaN check</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="index-h">
+        <h2 id="index-h">3 · Master entity index (deduplicated across documents)</h2>
+        <div class="dn-toolbar">
+          <button id="exportMentionsBtn" type="button" class="secondary" disabled>Export mentions CSV</button>
+          <button id="exportIndexBtn" type="button" class="secondary" disabled>Export index CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportConllBtn" type="button" class="secondary" disabled>Export CoNLL BIO</button>
+        </div>
+        <p class="muted" style="margin:0">Exports are generated from exactly what is rendered below (current threshold + type filters). CSV cells are formula-injection safe.</p>
+        <div class="dn-table-wrap">
+          <table class="dn-table">
+            <caption class="dn-sr-only">Deduplicated entities with type, mention count, documents and confidence</caption>
+            <thead>
+              <tr>
+                <th scope="col">Type</th>
+                <th scope="col">Entity</th>
+                <th scope="col">Mentions</th>
+                <th scope="col">Docs</th>
+                <th scope="col">Max conf.</th>
+                <th scope="col">Variants</th>
+              </tr>
+            </thead>
+            <tbody id="indexBody"><tr><td colspan="6" class="muted">Run the extractor to build the index.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="docs-h">
+        <h2 id="docs-h">4 · Per-document highlights</h2>
+        <div class="dn-legend" aria-label="Entity colour key">
+          <span class="dn-legend-item"><span class="dn-swatch dn-per" aria-hidden="true"></span>PER</span>
+          <span class="dn-legend-item"><span class="dn-swatch dn-org" aria-hidden="true"></span>ORG</span>
+          <span class="dn-legend-item"><span class="dn-swatch dn-loc" aria-hidden="true"></span>LOC</span>
+          <span class="dn-legend-item"><span class="dn-swatch dn-misc" aria-hidden="true"></span>MISC</span>
+        </div>
+        <div class="dn-grid-2" id="docCards"></div>
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="965-983">
+          <summary>Show the code — ner-core.mjs: parseBatchInput() (CSV / TSV / JSON / TXT / Markdown)</summary>
+        </details>
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="712-747">
+          <summary>Show the code — ner-core.mjs: buildEntityIndex() (cross-document dedup)</summary>
+        </details>
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="1052-1073">
+          <summary>Show the code — ner-core.mjs: toConllBio() (snapshot-aligned CoNLL export)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        Model weights Apache-2.0 (<a href="https://huggingface.co/dslim/distilbert-NER" target="_blank" rel="noopener">dslim/distilbert-NER</a>)
+        · <a href="../wild/">Next: Wild →</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        buildEntityIndex,
+        ENTITY_META,
+        ENTITY_TYPES,
+        filterSpans,
+        formatExportJson,
+        NEWS_CORPUS,
+        parseBatchInput,
+        toConllBio,
+        toEntityCsv,
+        toIndexCsv,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../ner-core.mjs";
+      import { el, NerEngine, readTextFile, renderHighlighted, revokePendingDownloads, triggerBlobDownload, yieldToMain } from "../ner.js";
+
+      const engine = new NerEngine();
+      const $ = (id) => document.getElementById(id);
+      const runBtn = $("runBtn");
+      const corpusBtn = $("corpusBtn");
+      const clearBtn = $("clearBtn");
+      const fileInput = $("fileInput");
+      const dropZone = $("dropZone");
+      const threshold = $("threshold");
+      const progress = $("progress");
+      const exportBtns = ["exportMentionsBtn", "exportIndexBtn", "exportJsonBtn", "exportConllBtn"].map($);
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let docs = [];
+      let batch = null; // { docsKey, results, ms, totalNan }
+      let exportSnapshot = null;
+      const activeTypes = new Set(ENTITY_TYPES);
+
+      function setStatus(node, text, isErr = false) {
+        node.textContent = text;
+        node.hidden = !text;
+        node.classList.toggle("err", Boolean(isErr));
+      }
+      const runStatus = $("runStatus");
+      const docStatus = $("docStatus");
+
+      function docsKey(list) {
+        return list.map((d) => `${d.id}:${d.text.length}`).join("|");
+      }
+
+      function syncControls() {
+        runBtn.disabled = !modelReady || busy || !docs.length;
+        corpusBtn.disabled = busy;
+        clearBtn.disabled = busy || !docs.length;
+        fileInput.disabled = busy;
+        dropZone.classList.toggle("is-disabled", busy);
+        for (const b of exportBtns) b.disabled = busy || !exportSnapshot;
+      }
+
+      function renderDocTable() {
+        const counts = new Map((exportSnapshot?.docs ?? []).map((d) => [d.id, d.spans.length]));
+        $("docBody").replaceChildren(
+          ...(docs.length
+            ? docs.map((d, i) =>
+              el("tr", {}, [
+                el("td", { className: "dn-mono", textContent: String(i + 1) }),
+                el("td", { textContent: d.title }),
+                el("td", { className: "dn-mono", textContent: d.text.length.toLocaleString() }),
+                el("td", { className: "dn-mono", textContent: counts.has(d.id) ? String(counts.get(d.id)) : "–" }),
+              ])
+            )
+            : [el("tr", {}, [el("td", { colSpan: 4, className: "muted", textContent: "No documents yet." })])]),
+        );
+      }
+
+      function setDocs(list, note) {
+        runSeq += 1; // a new corpus invalidates any in-flight batch
+        busy = false;
+        docs = list;
+        batch = null;
+        exportSnapshot = null;
+        $("indexBody").replaceChildren(el("tr", {}, [el("td", { colSpan: 6, className: "muted", textContent: "Run the extractor to build the index." })]));
+        $("docCards").replaceChildren();
+        progress.value = 0;
+        renderDocTable();
+        setStatus(docStatus, note);
+        setStatus(runStatus, "");
+        syncControls();
+        if (modelReady && docs.length) runBatch();
+      }
+
+      async function renderResults() {
+        if (!batch) return;
+        const mySeq = ++renderSeq;
+        const minScore = Number(threshold.value);
+        const snapDocs = batch.results.map((r) => ({
+          id: r.id,
+          title: r.title,
+          text: r.text,
+          spans: filterSpans(r.allSpans, { minScore, types: activeTypes }),
+        }));
+        const index = buildEntityIndex(snapDocs);
+        exportSnapshot = { threshold: minScore, types: [...activeTypes], docs: snapDocs, index, ms: batch.ms };
+        const mentions = snapDocs.reduce((a, d) => a + d.spans.length, 0);
+        $("mDocs").textContent = String(snapDocs.length);
+        $("mMentions").textContent = String(mentions);
+        $("mUnique").textContent = String(index.length);
+        $("mTime").textContent = `${batch.ms} ms`;
+        $("mNan").textContent = batch.totalNan === 0 ? "0 NaN" : `${batch.totalNan} NaN`;
+        $("mNan").className = batch.totalNan === 0 ? "good" : "bad";
+        renderDocTable();
+        syncControls();
+
+        $("indexBody").replaceChildren(
+          ...(index.length
+            ? index.map((e) =>
+              el("tr", {}, [
+                el("td", {}, [el("span", { className: `dn-bio dn-${ENTITY_META[e.type].cls}`, textContent: e.type })]),
+                el("td", { textContent: e.text }),
+                el("td", { className: "dn-mono", textContent: String(e.mentions) }),
+                el("td", { className: "dn-mono", textContent: String(e.docCount) }),
+                el("td", { className: "dn-mono", textContent: `${(e.maxScore * 100).toFixed(1)}%` }),
+                el("td", { textContent: e.variants.length > 1 ? e.variants.join(" · ") : "—" }),
+              ])
+            )
+            : [el("tr", {}, [el("td", { colSpan: 6, className: "muted", textContent: "No entities at this threshold / type filter." })])]),
+        );
+
+        // Per-document cards: render in 50 ms slices so a 200-doc upload never blocks input.
+        const cards = $("docCards");
+        cards.replaceChildren();
+        let deadline = performance.now() + 50;
+        for (const d of snapDocs) {
+          const out = el("div", { className: "dn-output" });
+          renderHighlighted(out, d.text, d.spans);
+          cards.append(
+            el("article", { className: "dn-card dn-doc-card" }, [
+              el("div", { className: "dn-doc-head" }, [
+                el("h3", { textContent: d.title }),
+                el("span", { className: "dn-badge", textContent: `${d.spans.length} entities` }),
+              ]),
+              out,
+            ]),
+          );
+          if (performance.now() >= deadline) {
+            await yieldToMain();
+            if (mySeq !== renderSeq) return;
+            deadline = performance.now() + 50;
+          }
+        }
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || !docs.length) return;
+        const seq = ++runSeq;
+        const snapshotDocs = docs.map((d) => ({ ...d }));
+        const key = docsKey(snapshotDocs);
+        busy = true;
+        progress.value = 0;
+        syncControls();
+        setStatus(runStatus, `Extracting entities from ${snapshotDocs.length} document(s) off the main thread…`);
+        try {
+          const res = await engine.extractBatch(snapshotDocs, {
+            onProgress: (done, total) => {
+              if (seq !== runSeq) return;
+              progress.value = done / Math.max(1, total);
+              setStatus(runStatus, `Extracting… ${done}/${total} documents`);
+            },
+          });
+          if (seq !== runSeq || key !== docsKey(docs)) return;
+          batch = { results: res.results, ms: res.ms, totalNan: res.totalNanCount };
+          progress.value = 1;
+          await renderResults();
+          setStatus(runStatus, `Extracted entities from ${res.results.length} document(s) in ${res.ms} ms (DistilBERT-NER, WASM q8).`);
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setStatus(runStatus, `Batch extraction failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function ingestFiles(fileList) {
+        const files = [...(fileList || [])];
+        if (!files.length || busy) return;
+        const collected = [];
+        const notes = [];
+        for (const f of files) {
+          try {
+            const text = await readTextFile(f);
+            const parsed = parseBatchInput(f.name, text);
+            collected.push(...parsed);
+            notes.push(`${f.name}: ${parsed.length} doc(s)`);
+          } catch (err) {
+            setStatus(docStatus, `Could not read ${f.name}: ${err?.message ?? err}`, true);
+            return;
+          }
+        }
+        if (!collected.length) {
+          setStatus(docStatus, "No text found in the uploaded file(s). CSV needs a text/body/content column; JSON an array of strings or objects.", true);
+          return;
+        }
+        // Keep ids unique across multiple files.
+        const seen = new Map();
+        for (const d of collected) {
+          const n = (seen.get(d.id) || 0) + 1;
+          seen.set(d.id, n);
+          if (n > 1) d.id = `${d.id}-${n}`;
+        }
+        setDocs(collected.slice(0, 200), `Loaded locally — ${notes.join(" · ")}.`);
+      }
+
+      $("typeFilters").replaceChildren(
+        ...ENTITY_TYPES.map((t) =>
+          el("button", {
+            type: "button",
+            className: `dn-chip dn-type-chip dn-${ENTITY_META[t].cls}`,
+            "aria-pressed": "true",
+            textContent: `${t} · ${ENTITY_META[t].label}`,
+            onclick: (e) => {
+              if (activeTypes.has(t)) activeTypes.delete(t);
+              else activeTypes.add(t);
+              e.currentTarget.setAttribute("aria-pressed", String(activeTypes.has(t)));
+              renderResults();
+            },
+          })
+        ),
+      );
+
+      corpusBtn.addEventListener("click", () => {
+        if (busy) return;
+        setDocs(NEWS_CORPUS.map((d) => ({ ...d })), `Loaded ${NEWS_CORPUS.length} grounded news briefs.`);
+      });
+      clearBtn.addEventListener("click", () => {
+        if (busy) return;
+        setDocs([], "");
+        for (const id of ["mDocs", "mMentions", "mUnique", "mTime", "mNan"]) {
+          $(id).textContent = "–";
+          $(id).className = "";
+        }
+      });
+      runBtn.addEventListener("click", () => runBatch());
+      threshold.addEventListener("input", () => {
+        $("thresholdVal").textContent = Number(threshold.value).toFixed(2);
+        renderResults();
+      });
+      fileInput.addEventListener("change", async () => {
+        const files = fileInput.files;
+        await ingestFiles(files);
+        fileInput.value = "";
+      });
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("is-dragover");
+      });
+      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-dragover"));
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("is-dragover");
+        ingestFiles(e.dataTransfer?.files);
+      });
+
+      const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      $("exportMentionsBtn").addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        triggerBlobDownload(`distilbert-ner-mentions-${stamp()}.csv`, toEntityCsv(exportSnapshot.docs), "text/csv;charset=utf-8");
+      });
+      $("exportIndexBtn").addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        triggerBlobDownload(`distilbert-ner-index-${stamp()}.csv`, toIndexCsv(exportSnapshot.index), "text/csv;charset=utf-8");
+      });
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        triggerBlobDownload(`distilbert-ner-${stamp()}.json`, formatExportJson(exportSnapshot), "application/json;charset=utf-8");
+      });
+      $("exportConllBtn").addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        triggerBlobDownload(`distilbert-ner-${stamp()}.conll`, toConllBio(exportSnapshot.docs), "text/plain;charset=utf-8");
+      });
+
+      docs = NEWS_CORPUS.map((d) => ({ ...d }));
+      renderDocTable();
+      syncControls();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "DistilBERT-NER",
+        model: {
+          modelId: "onnx-community/distilbert-NER-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runBatch();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("DistilBERT-NER released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setStatus(runStatus, "");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

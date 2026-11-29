@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/distilbert-ner/basics/" />
+    <meta property="og:url" content="https://webai.show/models/distilbert-ner/basics/" />
+    <title>Inside DistilBERT-NER: Cased vs Lowercase Fragility &amp; WordPiece BIO Merging · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Watch onnx-community/distilbert-NER-ONNX (dslim/distilbert-NER, Apache-2.0) tag the same sentence as written, in ALL CAPS, lowercase and Title Case, and inspect how WordPiece ## pieces are merged into BIO entity spans — live in your browser."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../ner.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+    <style>
+      main button,
+      main select,
+      main summary,
+      .crumbs a,
+      .ladder-nav a {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .dn-upload input[type="file"] {
+        position: absolute;
+        inset: 0;
+      }
+      .dn-upload:focus-within,
+      .dn-upload:has(input:focus-visible) {
+        outline: 3px solid var(--accent);
+      }
+      .dn-span-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin: 0.35rem 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilbert-ner</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · token-classification · WASM q8 · 65.77 MB · Apache-2.0</p>
+      <h1>Inside DistilBERT-NER: <em>Cased vs Lowercase Fragility &amp; WordPiece BIO Merging</em></h1>
+      <p class="lede">
+        DistilBERT-NER was fine-tuned from the <em>cased</em> <code>distilbert-base-cased</code> checkpoint on
+        CoNLL-2003 Reuters news, where names are capitalised. Run the same sentence four ways and watch what
+        capitalisation is worth — then open up the WordPiece stream to see how <code>B-</code>/<code>I-</code> tags
+        on <code>##</code> pieces become whole entities.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilBERT-NER use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Case &amp; WordPiece</a>
+      <a href="../practical/">Practical · News Extractor</a>
+      <a href="../wild/">Wild · Entity Network</a>
+      <a href="../multi-model/">Multi-model · NER → NLI roles</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="case-h">
+        <h2 id="case-h">1 · Case-fragility lab</h2>
+        <div id="model-loader"></div>
+        <div class="dn-chips" id="presets" role="group" aria-label="Case-fragility sentence presets"></div>
+        <div class="dn-field">
+          <label for="caseText">Reference sentence (written with normal capitalisation)</label>
+          <textarea id="caseText" class="dn-textarea" rows="3" spellcheck="false"></textarea>
+        </div>
+        <div class="dn-toolbar">
+          <button id="compareBtn" type="button" disabled>Compare 4 casings</button>
+          <label class="dn-upload is-compact" id="uploadLabel">
+            <span>Load a .txt sentence</span>
+            <input id="fileInput" type="file" accept=".txt,text/plain" aria-label="Load a local text file as the reference sentence" />
+          </label>
+          <div class="dn-field" style="flex:1 1 12rem">
+            <label for="threshold">Confidence threshold: <strong id="thresholdVal">0.50</strong></label>
+            <input id="threshold" type="range" min="0.05" max="0.99" step="0.01" value="0.50" />
+          </div>
+        </div>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="dn-grid-2" id="variantCards"></div>
+
+        <h3 style="margin-top:1rem">Fragility scorecard (vs the cased run)</h3>
+        <div class="dn-table-wrap">
+          <table class="dn-table">
+            <caption class="dn-sr-only">Entity recall of each casing variant compared to the cased reference run</caption>
+            <thead>
+              <tr>
+                <th scope="col">Casing</th>
+                <th scope="col">Entities</th>
+                <th scope="col">Same text + type</th>
+                <th scope="col">Type flips</th>
+                <th scope="col">Missed</th>
+                <th scope="col">Spurious</th>
+                <th scope="col">Recall vs cased</th>
+              </tr>
+            </thead>
+            <tbody id="scoreBody">
+              <tr><td colspan="7" class="muted">Run the comparison to fill the scorecard.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="dn-callout">
+          <strong>What you are seeing:</strong> the cased tokenizer keeps capital letters, so <code>Paris</code> is
+          one known vocabulary entry while <code>paris</code> splits into <code>par ##is</code> and <code>PARIS</code>
+          into <code>PA ##RI ##S</code>. CoNLL-2003 taught the model that capitalised tokens in news are usually
+          names, so lowercase text typically loses nearly every entity and ALL CAPS produces fragmented,
+          low-confidence guesses. For lowercase sources (chat, transcripts) restore case first or use an uncased NER model.
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="wp-h">
+        <h2 id="wp-h">2 · WordPiece BIO merge inspector</h2>
+        <div class="dn-grid-2" style="margin-top:0">
+          <div class="dn-field">
+            <label for="variantSel">Inspect casing run</label>
+            <select id="variantSel" class="dn-select">
+              <option value="original">As written (cased)</option>
+              <option value="upper">ALL CAPS</option>
+              <option value="lower">all lowercase</option>
+              <option value="title">Title Case Every Word</option>
+            </select>
+          </div>
+          <div class="dn-field">
+            <label for="strategy">Word strategy</label>
+            <select id="strategy" class="dn-select">
+              <option value="average" selected>average (9-way softmax mean)</option>
+              <option value="first">first sub-token</option>
+              <option value="max">max-confidence sub-token</option>
+            </select>
+          </div>
+        </div>
+        <p class="muted" style="margin:0.6rem 0 0">
+          Each dashed box is one word; inside are its WordPieces with the label the model gave each piece. A solid
+          warning border marks words whose pieces disagree on entity type — the word label underneath is what the
+          chosen strategy decides.
+        </p>
+        <div class="dn-pieces" id="wordPills" aria-live="polite"><span class="muted">Run the comparison above.</span></div>
+
+        <div class="dn-grid-2">
+          <div class="dn-card">
+            <h3>Naive token-level spans</h3>
+            <p class="muted" style="margin:0">Every WordPiece is its own unit, so a B- tag on a <code>##</code> piece starts a new fragment.</p>
+            <div class="dn-span-list" id="naiveSpans"></div>
+          </div>
+          <div class="dn-card is-ref">
+            <h3>Word-level BIO spans (what the suite uses)</h3>
+            <p class="muted" style="margin:0">Pieces fold into words first, then B-/I- runs of the same type merge.</p>
+            <div class="dn-span-list" id="wordSpans"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="bio-h">
+        <h2 id="bio-h">3 · The 9-label CoNLL BIO scheme</h2>
+        <div class="dn-table-wrap">
+          <table class="dn-table">
+            <caption class="dn-sr-only">The nine id2label entries of distilbert-NER</caption>
+            <thead><tr><th scope="col">id</th><th scope="col">Label</th><th scope="col">Meaning</th></tr></thead>
+            <tbody id="labelBody"></tbody>
+          </table>
+        </div>
+        <p class="muted">
+          The model card describes CoNLL's original IOB1 convention (B- only when an entity directly follows another
+          of the same type). In practice this checkpoint emits <code>B-</code> on the first token of most entities
+          (IOB2 style — e.g. <code>Marie/B-PER C/I-PER</code>), so the merger accepts both: B- always opens a span
+          and an orphan I- opens one too, so no entity is silently dropped.
+        </p>
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="308-399">
+          <summary>Show the code — ner-core.mjs: alignTokensToText() (recovering offsets for ## pieces)</summary>
+        </details>
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="773-810">
+          <summary>Show the code — ner-core.mjs: analyzeCaseFragility() (casefolded recall vs the cased run)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        Model weights Apache-2.0 (<a href="https://huggingface.co/dslim/distilbert-NER" target="_blank" rel="noopener">dslim/distilbert-NER</a>)
+        · browser ONNX <a href="https://huggingface.co/onnx-community/distilbert-NER-ONNX" target="_blank" rel="noopener">onnx-community</a>
+        · <a href="../practical/">Next: Practical →</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        analyzeCaseFragility,
+        CASE_PRESETS,
+        CASE_VARIANTS,
+        ENTITY_META,
+        filterSpans,
+        makeCaseVariant,
+        naiveTokenSpans,
+        regroupEntities,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../ner-core.mjs";
+      import { el, NerEngine, readTextFile, renderHighlighted } from "../ner.js";
+
+      const engine = new NerEngine();
+      const $ = (id) => document.getElementById(id);
+      const caseText = $("caseText");
+      const compareBtn = $("compareBtn");
+      const fileInput = $("fileInput");
+      const uploadLabel = $("uploadLabel");
+      const threshold = $("threshold");
+      const runStatus = $("runStatus");
+      const presetsEl = $("presets");
+      const variantSel = $("variantSel");
+      const strategySel = $("strategy");
+
+      const LABEL_MEANING = {
+        O: "Outside any named entity",
+        "B-PER": "Beginning of a person's name",
+        "I-PER": "Inside / continuation of a person's name",
+        "B-ORG": "Beginning of an organization",
+        "I-ORG": "Inside an organization name",
+        "B-LOC": "Beginning of a location",
+        "I-LOC": "Inside a location name",
+        "B-MISC": "Beginning of a miscellaneous entity (nationality, event, work …)",
+        "I-MISC": "Inside a miscellaneous entity",
+      };
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activePreset = CASE_PRESETS[0].id;
+      let runs = null; // { text, results: { variantId: { text, res } } }
+
+      function setStatus(text, isErr = false) {
+        runStatus.textContent = text;
+        runStatus.hidden = !text;
+        runStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        compareBtn.disabled = !modelReady || busy || !caseText.value.trim();
+        fileInput.disabled = busy;
+        uploadLabel.classList.toggle("is-disabled", busy);
+        for (const b of presetsEl.querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function renderLabelTable() {
+        const rows = Object.entries(engine.id2label).map(([id, label]) => {
+          const type = label.slice(2);
+          return el("tr", {}, [
+            el("td", { className: "dn-mono", textContent: id }),
+            el("td", {}, [el("span", { className: label === "O" ? "dn-bio-o" : `dn-bio dn-${ENTITY_META[type]?.cls}`, textContent: label })]),
+            el("td", { textContent: LABEL_MEANING[label] ?? "" }),
+          ]);
+        });
+        $("labelBody").replaceChildren(...rows);
+      }
+
+      function spansFor(variantId, strategy = strategySel.value) {
+        const r = runs?.results?.[variantId];
+        if (!r) return null;
+        const grouped = regroupEntities(r.res.tokens, r.text, { strategy, id2label: engine.id2label });
+        return { grouped, spans: filterSpans(grouped.allSpans, { minScore: Number(threshold.value) }) };
+      }
+
+      function chip(span) {
+        return el("span", { className: `dn-bio dn-${ENTITY_META[span.type]?.cls}`, textContent: `${span.type}: ${span.text} ${(span.score * 100).toFixed(0)}%` });
+      }
+
+      function renderComparison() {
+        if (!runs) return;
+        const cards = [];
+        const spanRuns = {};
+        for (const v of CASE_VARIANTS) {
+          const r = runs.results[v.id];
+          if (!r) continue;
+          const { spans } = spansFor(v.id);
+          spanRuns[v.id] = spans;
+          const out = el("div", { className: "dn-output" });
+          renderHighlighted(out, r.text, spans);
+          const mean = spans.length ? spans.reduce((a, s) => a + s.score, 0) / spans.length : 0;
+          cards.push(
+            el("div", { className: `dn-card${v.id === "original" ? " is-ref" : ""}` }, [
+              el("h3", { textContent: v.label }),
+              el("p", { className: "muted", style: { margin: "0 0 0.5rem", "font-size": "0.82rem" }, textContent: `${spans.length} entities · mean ${(mean * 100).toFixed(0)}% · ${r.res.tokenCount} WordPieces · ${r.res.pipelineMs} ms` }),
+              out,
+            ]),
+          );
+        }
+        $("variantCards").replaceChildren(...cards);
+        const rows = analyzeCaseFragility(spanRuns);
+        $("scoreBody").replaceChildren(
+          ...rows.map((row) =>
+            el("tr", {}, [
+              el("td", { textContent: row.label }),
+              el("td", { className: "dn-mono", textContent: String(row.count) }),
+              el("td", { className: "dn-mono", textContent: String(row.exactTypeMatches) }),
+              el("td", { className: "dn-mono", textContent: String(row.typeFlips) }),
+              el("td", { textContent: row.missed.length ? row.missed.join(", ") : "—" }),
+              el("td", { textContent: row.spurious.length ? row.spurious.join(", ") : "—" }),
+              el("td", {}, [
+                el("span", {
+                  className: `dn-badge ${row.recall >= 0.99 ? "good" : row.recall >= 0.5 ? "warn" : "bad"}`,
+                  textContent: `${Math.round(row.recall * 100)}%`,
+                }),
+              ]),
+            ])
+          ),
+        );
+        renderInspector();
+      }
+
+      function renderInspector() {
+        const r = runs?.results?.[variantSel.value];
+        if (!r) return;
+        const { grouped, spans } = spansFor(variantSel.value);
+        const pills = grouped.words.map((w) => {
+          const pieces = w.pieces.map((p) =>
+            el("span", { className: `dn-piece${p.entityType === "O" ? "" : ` dn-${ENTITY_META[p.entityType]?.cls}`}` }, [
+              el("b", { textContent: p.word }),
+              el("small", { textContent: `${p.entity} ${(p.score * 100).toFixed(0)}%` }),
+            ])
+          );
+          return el("div", { className: `dn-word${w.disagreement ? " is-disagree" : ""}`, title: w.disagreement ? "Sub-tokens disagree on entity type" : "" }, [
+            el("div", { className: "dn-word-pieces" }, pieces),
+            el("div", { className: "dn-word-label", textContent: `→ ${w.label}${w.disagreement ? " ⚠" : ""}` }),
+          ]);
+        });
+        $("wordPills").replaceChildren(...(pills.length ? pills : [el("span", { className: "muted", textContent: "No tokens." })]));
+        const naive = filterSpans(naiveTokenSpans(r.res.tokens, r.text), { minScore: Number(threshold.value) });
+        $("naiveSpans").replaceChildren(...(naive.length ? naive.map(chip) : [el("span", { className: "muted", textContent: "No spans." })]));
+        $("wordSpans").replaceChildren(...(spans.length ? spans.map(chip) : [el("span", { className: "muted", textContent: "No spans." })]));
+      }
+
+      async function runCompare() {
+        if (!modelReady || busy) return;
+        const base = caseText.value.trim();
+        if (!base) return;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        const results = {};
+        try {
+          for (const v of CASE_VARIANTS) {
+            setStatus(`Tagging “${v.label}” variant…`);
+            const text = makeCaseVariant(base, v.id);
+            const res = await engine.extract(text, { withProbs: true, strategy: strategySel.value });
+            if (seq !== runSeq) return;
+            results[v.id] = { text, res };
+          }
+          runs = { text: base, results };
+          renderComparison();
+          const total = Object.values(results).reduce((a, r) => a + r.res.pipelineMs, 0);
+          setStatus(`Ran ${CASE_VARIANTS.length} casings through DistilBERT-NER in ${total} ms total (pipeline time).`);
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setStatus(`Comparison failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      presetsEl.replaceChildren(
+        ...CASE_PRESETS.map((p) =>
+          el("button", {
+            type: "button",
+            className: "dn-chip",
+            "aria-pressed": String(p.id === activePreset),
+            dataset: { preset: p.id },
+            textContent: p.label,
+            onclick: () => {
+              if (busy) return;
+              activePreset = p.id;
+              caseText.value = p.text;
+              for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.preset === p.id));
+              syncControls();
+              if (modelReady) runCompare();
+            },
+          })
+        ),
+      );
+      caseText.value = CASE_PRESETS[0].text;
+      renderLabelTable();
+      syncControls();
+
+      caseText.addEventListener("input", () => {
+        activePreset = "";
+        for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
+        syncControls();
+      });
+      compareBtn.addEventListener("click", () => runCompare());
+      threshold.addEventListener("input", () => {
+        $("thresholdVal").textContent = Number(threshold.value).toFixed(2);
+        renderComparison();
+      });
+      variantSel.addEventListener("change", () => renderInspector());
+      strategySel.addEventListener("change", () => renderComparison());
+      fileInput.addEventListener("change", async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (!file) return;
+        try {
+          const text = await readTextFile(file, 64 * 1024);
+          caseText.value = text.trim().slice(0, 1200);
+          activePreset = "";
+          for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
+          syncControls();
+          if (modelReady) await runCompare();
+        } catch (err) {
+          setStatus(`Could not read file: ${err?.message ?? err}`, true);
+        }
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "DistilBERT-NER",
+        model: {
+          modelId: "onnx-community/distilbert-NER-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          renderLabelTable();
+          syncControls();
+          runCompare();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("DistilBERT-NER released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => engine.dispose("Page unloading"));
+    </script>
+  </body>
+</html>
