@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T02:20:11.315Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T02:33:07.753Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **379** · scanned: **379** · unique HF repos health-checked: **436**
-  (376 cited · 361 weight-serving · 43 config/tokenizer-only)
+- Built routes: **381** · scanned: **381** · unique HF repos health-checked: **440**
+  (378 cited · 363 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -117,6 +117,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `modernbert-fill-mask` (transformers.js, q8): `answerdotai/ModernBERT-base`
 - `bge-sentence-similarity` (transformers.js, q8): `Xenova/bge-small-en-v1.5`
 - `all-mpnet-base-v2` (transformers.js, q8): `Xenova/all-mpnet-base-v2`, `Xenova/ms-marco-MiniLM-L-6-v2`
+- `t5-small` (unknown, q8): `Xenova/t5-small`
 - `mobilenetv3-small-100-lamb-in1k` (transformers.js, fp32): `onnx-community/mobilenetv3_small_100.lamb_in1k`
 - `multilingual-e5-small` (transformers.js, q8): `Xenova/multilingual-e5-small`
 - `nomic-embeddings` (transformers.js, q8): `Xenova/nomic-embed-text-v1`
@@ -240,6 +241,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `trocr-base-printed` (transformers.js, q8): `Xenova/trocr-base-printed`
 - `phishing-email-detection` (transformers.js, q8): `onnx-community/phishing-email-detection-distilbert_v2.4.1-ONNX`
 - `bert-small-pii-detection` (transformers.js, q8): `onnx-community/bert-small-pii-detection-ONNX`
+- `tinyclip-vit-8m-16-text-3m-yfcc15m` (transformers.js, q8): `onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX`
 - `granite-embedding-multilingual` (transformers.js, q8): `onnx-community/granite-embedding-97m-multilingual-r2-ONNX`
 - `distilbert-ner` (unknown, q8): `onnx-community/distilbert-NER-ONNX`
 - `speaker-diarization` (transformers.js, fp32): `onnx-community/pyannote-segmentation-3.0`
