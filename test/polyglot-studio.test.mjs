@@ -461,6 +461,15 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
   assert.match(html, /<nav class="studio-brand crumbs" aria-label="Breadcrumb">/);
   assert.match(html, /<main id="main-content"/);
   assert.match(html, /<div data-model-pack><\/div>/);
+  assert.ok(
+    html.indexOf('class="studio-workspace"') < html.indexOf("<div data-model-pack></div>"),
+    "Main translation workspace must appear above Model Pack",
+  );
+  assert.ok(
+    html.indexOf("<div data-model-pack></div>") < html.indexOf("ps-loaders-strip"),
+    "Pack Bar must sit above .ps-loaders-strip",
+  );
+  assert.doesNotMatch(html, /class="studio-pills"/, "Header must stay calm without pill cluster");
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/webai\.show\/showcases\/polyglot-studio\/" \/>/);
   assert.match(html, /https:\/\/translate\.webai\.show/);
@@ -486,6 +495,8 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
   assert.match(js, /modelId: "Xenova\/opus-mt-en-ROMANCE"/);
   assert.match(js, /modelId: "Xenova\/paraphrase-multilingual-MiniLM-L12-v2"/);
   assert.match(js, /modelId: "Xenova\/opus-mt-fr-en"/);
+  assert.match(js, /tuckIndividual:\s*true/);
+  assert.doesNotMatch(js, /tuckIndividual:\s*false/);
   assert.equal((js.match(/group: false/g) || []).length, 3);
   const extractedStages = new Set();
   for (const re of STAGE_PATTERNS) {
@@ -513,6 +524,8 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage3)));
 
   const css = files.find(([n]) => n === "polyglot-studio.css")[1];
+  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/s);
+  assert.doesNotMatch(css, /\.file-btn\s*\{[^}]*border:\s*[^;]*dashed/s);
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);

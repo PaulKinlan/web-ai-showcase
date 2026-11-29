@@ -506,6 +506,15 @@ test("clinical-vault satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tok
   assert.match(html, /<nav class="studio-brand crumbs" aria-label="Breadcrumb">/);
   assert.match(html, /<main id="content" tabindex="-1">/);
   assert.match(html, /<div data-model-pack><\/div>/);
+  assert.ok(
+    html.indexOf('class="studio-workspace"') < html.indexOf("<div data-model-pack></div>"),
+    "Main clinical workspace must appear above Model Pack",
+  );
+  assert.ok(
+    html.indexOf("<div data-model-pack></div>") < html.indexOf("cv-loaders-strip"),
+    "Pack Bar must sit above .cv-loaders-strip",
+  );
+  assert.doesNotMatch(html, /class="studio-pills"/, "Header must stay calm without pill cluster");
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/);
   assert.match(
     html,
@@ -536,6 +545,8 @@ test("clinical-vault satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tok
   const js = files.find(([n]) => n === "app.js")[1];
   assert.match(js, /modelId: "onnx-community\/deid_bert_i2b2-ONNX"/);
   assert.match(js, /modelId: "onnx-community\/mobilebert-uncased-squad-v2-ONNX"/);
+  assert.match(js, /tuckIndividual:\s*true/);
+  assert.doesNotMatch(js, /tuckIndividual:\s*false/);
   assert.equal((js.match(/group: false/g) || []).length, 2);
   const extractedStages = new Set();
   for (const re of STAGE_PATTERNS) {
@@ -561,6 +572,8 @@ test("clinical-vault satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tok
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage2)));
 
   const css = files.find(([n]) => n === "styles.css")[1];
+  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/s);
+  assert.doesNotMatch(css, /\.file-btn\s*\{[^}]*border:\s*[^;]*dashed/s);
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);

@@ -607,9 +607,14 @@ test("trust-guard satisfies app-shell, workers, NON_LITERAL_STAGE_PATTERNS, desi
   assert.match(html, /<main id="content" tabindex="-1">/);
   assert.match(html, /<div data-model-pack><\/div>/);
   assert.ok(
+    html.indexOf('class="studio-workspace"') < html.indexOf("<div data-model-pack></div>"),
+    "Main triage workspace must appear above Model Pack",
+  );
+  assert.ok(
     html.indexOf("<div data-model-pack></div>") < html.indexOf("tg-stage-cards"),
     "Pack Bar must sit above .tg-stage-cards",
   );
+  assert.doesNotMatch(html, /class="studio-pills"/, "Header must stay calm without pill cluster");
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/);
   assert.match(
     html,
@@ -642,6 +647,8 @@ test("trust-guard satisfies app-shell, workers, NON_LITERAL_STAGE_PATTERNS, desi
   assert.match(js, /modelId: "onnx-community\/phishing-email-detection-distilbert_v2\.4\.1-ONNX"/);
   assert.match(js, /modelId: "onnx-community\/language_detection-ONNX"/);
   assert.match(js, /modelId: "Xenova\/mobilebert-uncased-mnli"/);
+  assert.match(js, /tuckIndividual:\s*true/);
+  assert.doesNotMatch(js, /tuckIndividual:\s*false/);
   assert.equal((js.match(/group: false/g) || []).length, 3);
   assert.match(js, /s1ReleasedAt\s*=\s*-Infinity/);
   assert.match(js, /s2ReleasedAt\s*=\s*-Infinity/);
@@ -663,6 +670,8 @@ test("trust-guard satisfies app-shell, workers, NON_LITERAL_STAGE_PATTERNS, desi
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage3)));
 
   const css = files.find(([n]) => n === "styles.css")[1];
+  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/s);
+  assert.doesNotMatch(css, /\.file-btn\s*\{[^}]*border:\s*[^;]*dashed/s);
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);

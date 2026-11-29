@@ -501,9 +501,14 @@ test("video-narrator satisfies app-shell, zero hex/innerHTML/pins, 3 reused work
   assert.match(html, /<main id="content" tabindex="-1">/);
   assert.match(html, /<div data-model-pack><\/div>/);
   assert.ok(
+    html.indexOf('class="studio-workspace"') < html.indexOf("<div data-model-pack></div>"),
+    "Main video narration workspace must appear above Model Pack",
+  );
+  assert.ok(
     html.indexOf("<div data-model-pack></div>") < html.indexOf("vn-stage-cards"),
     "Pack Bar must sit above .vn-stage-cards",
   );
+  assert.doesNotMatch(html, /class="studio-pills"/, "Header must stay calm without pill cluster");
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/);
   assert.match(
     html,
@@ -533,6 +538,8 @@ test("video-narrator satisfies app-shell, zero hex/innerHTML/pins, 3 reused work
   assert.match(js, /modelId:\s*"onnx-community\/dinov3-vits16-pretrain-lvd1689m-ONNX"/);
   assert.match(js, /modelId:\s*"Xenova\/vit-gpt2-image-captioning"/);
   assert.match(js, /modelId:\s*"KittenML\/kitten-tts-nano-0\.8-int8"/);
+  assert.match(js, /tuckIndividual:\s*true/);
+  assert.doesNotMatch(js, /tuckIndividual:\s*false/);
   assert.match(js, /\.\.\/\.\.\/models\/dinov3-vits16\/worker\.js/);
   assert.match(js, /\.\.\/\.\.\/models\/vit-gpt2-captioning\/worker\.js/);
   assert.match(js, /\.\.\/\.\.\/models\/kitten-tts-nano-0-8\/worker\.js/);
@@ -559,6 +566,8 @@ test("video-narrator satisfies app-shell, zero hex/innerHTML/pins, 3 reused work
   assert.equal(TTS_SIZE_MB, 27.65);
 
   const css = files.find(([n]) => n === "styles.css")[1];
+  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/s);
+  assert.doesNotMatch(css, /\.file-btn\s*\{[^}]*border:\s*[^;]*dashed/s);
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);

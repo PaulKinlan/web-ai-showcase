@@ -729,12 +729,12 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
       zeroPhiBadge.className = "cv-zero-pill";
       qaVerdictCard.dataset.verdict = "idle";
       qaAnswerText.textContent =
-        "Run Stage 1 DeID-BERT first so Stage 2 MobileBERT only ever receives de-identified clinical text.";
-      qaMetricsMeta.textContent = "Zero raw PHI policy enforced";
+        "Scan the note first so chart Q&A only ever reads de-identified clinical text.";
+      qaMetricsMeta.textContent = "Zero-PHI barrier active";
       qaContextEl.replaceChildren(
         el("span", {
           class: "muted",
-          textContent: "De-identified Stage 2 input preview appears after Stage 1 completes.",
+          textContent: "De-identified chart text appears here after scanning the note.",
         }),
       );
       return;
@@ -757,7 +757,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
         ? `Querying de-identified chart: "${state.activeQuestion}"…`
         : state.ready.stage2
         ? "Select a clinical quick-question or ask your own question against the de-identified chart."
-        : "Download Stage 2 (MobileBERT SQuAD2, 26.9 MB) above to query the de-identified chart.";
+        : "Enable local models below (Engine & Local Models) to query the de-identified chart.";
       qaMetricsMeta.textContent = `Context: ${cleanText.length} chars (de-identified)`;
       qaContextEl.replaceChildren(document.createTextNode(cleanText));
       return;
@@ -890,7 +890,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
       void runStage1Deid({ chainStage2: true });
     } else {
       setStatus(
-        `${title} loaded locally. Download or load Stage 1 & Stage 2 above to de-identify and query.`,
+        `${title} loaded locally. Enable local models below to de-identify and query.`,
       );
     }
   }
@@ -1339,10 +1339,10 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     packBar = createModelPack({
       mount: packMount,
       loaders: [stage1Loader, stage2Loader],
-      title: "Clinical Vault CPU WASM Stack (~135.4 MB · Zero WebGPU Required)",
+      title: "Clinical Vault Local Models (~135.4 MB)",
       description:
-        "One click downloads & initialises Stage 1 (DeID-BERT i2b2, 108.5 MB) and Stage 2 (MobileBERT SQuAD2, 26.9 MB) strictly off the main thread.",
-      tuckIndividual: false,
+        "Downloads and initialises on-device note redaction (108.5 MB) and chart Q&A (26.9 MB) off the main thread.",
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {

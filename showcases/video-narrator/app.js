@@ -1187,9 +1187,9 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     }
     const cue = idx >= 0 ? state.cues[idx] : null;
     if (!cue) {
-      adShotBadge.textContent = "Awaiting Stage 1";
+      adShotBadge.textContent = "Ready";
       adCaptionText.textContent =
-        "Load the 3 on-device workers above and run the pipeline to detect shot cuts, stream scene captions, and synthesize spoken Audio Descriptions.";
+        "Enable local models below and generate narration to detect scene cuts, write alt text, and synthesize spoken Audio Descriptions.";
       adBar.classList.remove("is-speaking");
       activeShotPill.textContent = "Shot –";
       return;
@@ -1437,7 +1437,7 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
         el("p", {
           class: "vn-empty-msg",
           textContent:
-            "Click 'Run 3-Stage Pipeline' (or Step 1 Detect Shots) to segment the video by DINOv3 visual embeddings, stream ViT-GPT2 alt-text descriptions, and synthesize KittenTTS voice narration.",
+            "Click 'Generate Narration' (or 'Detect Cuts') to segment scenes, write descriptions, and synthesize voice narration.",
         }),
       );
       return;
@@ -1991,8 +1991,8 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
       setStatus(
         `Loaded “${reel.label}” (${reel.durationSec.toFixed(1)}s · 4 scenes). ${
           state.ready.stage1
-            ? "Click 'Run 3-Stage Pipeline' or let auto-run detect shot cuts."
-            : "Load the 3 local WASM models above to detect shot cuts, caption scenes, and narrate."
+            ? "Click 'Generate Narration' or let auto-run detect scene cuts."
+            : "Enable local models below to detect scene cuts, describe scenes, and narrate."
         }`,
       );
       renderAll();
@@ -2735,11 +2735,10 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2, loaders.stage3],
-      title:
-        `Video Narrator 3-Model Pack (~${TOTAL_PACK_SIZE_MB} MB CPU WASM · Zero WebGPU Required)`,
+      title: `Video Narrator Local Models (~${TOTAL_PACK_SIZE_MB} MB)`,
       description:
-        "Downloads & initialises Meta DINOv3 ViT-S/16 (21.94 MB), ViT-GPT2 (~250 MB), and KittenTTS Nano 0.8 (27.65 MB) in isolated workers.",
-      tuckIndividual: false,
+        "Downloads and initialises scene cut detection (21.9 MB), scene captioning (~250 MB), and voice narration (27.7 MB) in isolated workers.",
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {

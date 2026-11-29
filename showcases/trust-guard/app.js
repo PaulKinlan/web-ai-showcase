@@ -858,7 +858,8 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
       phishClassBars.replaceChildren(
         el("p", {
           class: "tg-empty-msg",
-          textContent: "Load Stage 1 (DistilBERT Phishing, 64 MB) to score 4 phishing/URL logits.",
+          textContent:
+            "Enable local models below to score phishing and malicious-link probabilities.",
         }),
       );
     }
@@ -959,7 +960,7 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
           class: "tg-empty-msg",
           textContent: state.ready.stage1
             ? 'Run "Explain Words (Occlusion)" to compute real log-odds threat pull per word.'
-            : "Load Stage 1 (DistilBERT Phishing) to run real word-occlusion saliency.",
+            : "Enable local models below to inspect phrase-level risk explanations.",
         }),
       );
       return;
@@ -1149,12 +1150,12 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
 
   function renderTacticPanel() {
     if (!state.tacticResults?.length) {
-      tacticSummaryPill.textContent = state.ready.stage3 ? "Ready to score" : "Awaiting Stage 3";
+      tacticSummaryPill.textContent = state.ready.stage3 ? "Ready to score" : "Awaiting model";
       tacticBarsEl.replaceChildren(
         el("p", {
           class: "tg-empty-msg",
           textContent:
-            "Load Stage 3 (MobileBERT-MNLI, 25 MB) to evaluate 5 social-engineering persuasion tactics.",
+            "Enable local models below to evaluate social-engineering persuasion tactics.",
         }),
       );
       return;
@@ -1259,7 +1260,7 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
       void runSecurityPipeline();
     } else {
       setStatus(
-        `${title} parsed locally (${forensics.indicators.length} deterministic alerts). Load the 3 CPU WASM models above for full AI triage.`,
+        `${title} checked locally (${forensics.indicators.length} header/link alerts). Enable local models below for full AI triage.`,
       );
     }
   }
@@ -1672,10 +1673,10 @@ export function initTrustGuard({ createModelLoader, createModelPack, initStudioB
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2, loaders.stage3],
-      title: "Trust Guard 3-Model CPU WASM Firewall (~117 MB · Zero WebGPU Required)",
+      title: "Trust Guard Local Models (~117 MB)",
       description:
-        "Downloads & initialises DistilBERT Phishing (64 MB), mBERT 201-Lang (28 MB), and MobileBERT-MNLI (25 MB) strictly off the main thread.",
-      tuckIndividual: false,
+        "Downloads and initialises phishing detection (64 MB), language & script check (28 MB), and social-engineering tactics (25 MB) off the main thread.",
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {

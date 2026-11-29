@@ -726,8 +726,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     const hasFr = hasValidRows && state.rows.some((r) => Boolean(r.translations?.fr?.translation));
     backTransBtn.disabled = busyPipe || state.busy.backtrans || !hasFr;
     backTransBtn.textContent = state.ready.stage3
-      ? "Verify FR → EN Round-Trip"
-      : "Download & Verify FR → EN (~107.5 MB)";
+      ? "Verify FR → EN"
+      : "Verify FR → EN (+107 MB)";
 
     const canExport = hasValidRows && hasTrans;
     exportJsonBtn.disabled = !canExport;
@@ -1201,7 +1201,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     if (state.ready.stage1 && !state.packing) {
       void runLocalizationPipeline();
     } else {
-      setStatus(`${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} items). Download or wait for Core models above to translate locally.`);
+      setStatus(`${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} items). Enable local translation models below to translate.`);
     }
   }
 
@@ -1850,10 +1850,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     corePack = createModelPack({
       mount: packMount,
       loaders: [stage1Loader, stage2Loader],
-      title: "Core Localization & Fidelity Stack (~231.1 MB)",
+      title: "Polyglot Local Models (~231.1 MB)",
       description:
-        "One click downloads & initialises Stage 1 (EN→5 Romance) + Stage 2 (MiniLM Fidelity). Stage 3 (FR→EN Verifier) stays lazy below.",
-      tuckIndividual: false,
+        "Downloads and initialises EN→5 Romance translation (113.1 MB) and multilingual meaning QA (118 MB) off the main thread.",
+      tuckIndividual: true,
     });
     corePack.subscribe((packSnap) => {
       const wasPacking = state.packing;
@@ -1912,8 +1912,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           "data-lang": l.code,
           "aria-pressed": String(state.selectedLangs.has(l.code)),
         },
-        el("span", { textContent: l.code.toUpperCase() }),
-        el("code", { textContent: l.tag }),
+        el("span", { textContent: l.name }),
+        el("span", { class: "ps-lang-code", textContent: l.code.toUpperCase() }),
       );
       btn.addEventListener("click", () => {
         // Guard against deselecting the last language BEFORE aborting active runs!
