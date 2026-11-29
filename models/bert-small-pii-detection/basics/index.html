@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/bert-small-pii-detection/basics/" />
+    <meta property="og:url" content="https://webai.show/models/bert-small-pii-detection/basics/" />
+    <title>Basics: Inside BERT-Small 49-Label BIO Schema &amp; Threshold Sweep · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect the exact 49-label config.id2label taxonomy across 5 risk tiers, live WordPiece ## subword BIO merging, and an 8-point confidence threshold precision/recall/F1 sweep inside onnx-community/bert-small-pii-detection-ONNX (28.75 MB WASM q8)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../bert-pii.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">bert-small-pii-detection</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Inside BERT-Small PII (28.75 MB q8 · Apache-2.0) · 49 BIO Labels &amp; Threshold Sweep</p>
+      <h1>Inside BERT-Small PII: <em>49-Label Schema, BIO Merging &amp; Precision/Recall</em></h1>
+      <p class="lede">
+        Explore the exact 49-label <code>config.id2label</code> space (<code>O</code> + 24 entity types ×
+        <code>B-</code>/<code>I-</code>) across 5 risk tiers, inspect raw WordPiece <code>##</code> subword merging,
+        and sweep 8 confidence thresholds live to measure precision, recall, and F1 on real model logits.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="BERT-Small PII use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · 49-Label Schema</a>
+      <a href="../practical/">Practical · Batch Scrubber</a>
+      <a href="../wild/">Wild · Evasion Stress Lab</a>
+      <a href="../multi-model/">Multi-model · Scrub → Semantic Search</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="inspect-h">
+        <h2 id="inspect-h" style="margin-top:0">1. WordPiece <code>##</code> BIO Stream &amp; Merged Spans</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="bp-chips" id="sampleChips" role="group" aria-label="Ground-truth inspection samples"></div>
+
+        <div class="bp-field">
+          <label for="basicsInput">Text to tokenize and inspect per-token B-/I-/O scores</label>
+          <textarea id="basicsInput" class="bp-textarea mono" rows="3" spellcheck="false"></textarea>
+        </div>
+
+        <div class="bp-toolbar">
+          <button id="inspectBtn" type="button" disabled>Inspect BIO Tokens</button>
+          <div class="bp-field" style="flex:1 1 13rem">
+            <label for="confSlider">
+              Active span threshold: <strong id="confVal">0.50</strong>
+            </label>
+            <input id="confSlider" type="range" min="0.10" max="0.95" step="0.05" value="0.50" />
+          </div>
+          <label class="bp-check-label" for="showOTokens">
+            <input id="showOTokens" type="checkbox" class="bp-check-input" checked />
+            <span>Show <code>O</code> (outside) tokens</span>
+          </label>
+        </div>
+
+        <p class="status" id="basicsStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="bp-metrics">
+          <div class="bp-metric"><span>WordPiece tokens</span><b id="bRawCount">–</b></div>
+          <div class="bp-metric"><span>## Subword pieces</span><b id="bSubwords">–</b></div>
+          <div class="bp-metric"><span>Non-O BIO tokens</span><b id="bEntityToks">–</b></div>
+          <div class="bp-metric"><span>Merged spans (pass)</span><b id="bPassSpans" class="good">–</b></div>
+          <div class="bp-metric"><span>NaN logit check</span><b id="bNan">–</b></div>
+          <div class="bp-metric"><span>Inference ms</span><b id="bMs">–</b></div>
+        </div>
+
+        <div class="bp-grid-2">
+          <div class="bp-card">
+            <h3>Step A · Raw <code>B-</code> / <code>I-</code> / <code>O</code> WordPiece Stream</h3>
+            <p class="muted" style="margin:0 0 0.45rem;font-size:0.82rem">
+              Direct output of <code>pipe(text, { ignore_labels: [] })</code>. Subwords begin with <code>##</code>.
+            </p>
+            <div id="tokenStream" class="bp-token-stream" aria-live="polite">
+              <span class="muted">Awaiting BERT-Small PII inference…</span>
+            </div>
+          </div>
+
+          <div class="bp-card">
+            <h3>Step B · Merged Entity Spans (≥ <span id="spanThreshLabel">0.50</span>)</h3>
+            <p class="muted" style="margin:0 0 0.45rem;font-size:0.82rem">
+              Contiguous <code>B-TYPE</code>/<code>I-TYPE</code> runs, <code>##</code> continuations, and tight punctuation bridges collapsed to exact offsets.
+            </p>
+            <div id="mergedPreview" class="bp-output-box" aria-live="polite">
+              <span class="muted">Awaiting BERT-Small PII inference…</span>
+            </div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1.1rem">Per-Token WordPiece &amp; BIO Breakdown</h3>
+        <div class="bp-table-wrap">
+          <table class="bp-table">
+            <caption class="bp-sr-only">WordPiece token, subword flag, original slice, BIO label, confidence score, and character offsets</caption>
+            <thead>
+              <tr>
+                <th scope="col">Idx</th>
+                <th scope="col">WordPiece</th>
+                <th scope="col">Original Slice</th>
+                <th scope="col">BIO Label</th>
+                <th scope="col">Score</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Offsets</th>
+              </tr>
+            </thead>
+            <tbody id="tokTbody">
+              <tr><td colspan="7" class="muted">Run inspection above to populate per-token scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h" style="margin-top:0">2. Live 8-Point Confidence Threshold Sweep (Precision / Recall / F1)</h2>
+        <p class="muted" style="margin-top:0">
+          Evaluates real merged spans from the active ground-truth sample across thresholds <code>0.20</code>–<code>0.90</code>
+          so you can pick the right operating point for strict blocking vs low false-positive redaction.
+        </p>
+
+        <div class="bp-table-wrap">
+          <table class="bp-table">
+            <caption class="bp-sr-only">8-point confidence threshold sweep showing true positives, false positives, false negatives, precision, recall, and F1</caption>
+            <thead>
+              <tr>
+                <th scope="col">Threshold</th>
+                <th scope="col">Predicted</th>
+                <th scope="col">TP / FP / FN</th>
+                <th scope="col">Precision</th>
+                <th scope="col">Recall</th>
+                <th scope="col">F1 Score</th>
+                <th scope="col">F1 Visual</th>
+              </tr>
+            </thead>
+            <tbody id="sweepTbody">
+              <tr><td colspan="7" class="muted">Run inspection above to compute the live 8-point precision/recall sweep.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="tax-h">
+        <h2 id="tax-h" style="margin-top:0">3. Exact 49-Label <code>config.id2label</code> Schema (5 Risk Tiers)</h2>
+        <p class="muted" style="margin-top:0">
+          Grounded verbatim in live <code>onnx-community/bert-small-pii-detection-ONNX/config.json</code>
+          (<code>0: "O"</code> plus IDs <code>1–48</code> across 24 entity types). Cards highlight when detected in the active text.
+        </p>
+
+        <div class="bp-chips" id="tierFilterChips" role="group" aria-label="Filter taxonomy by risk tier">
+          <button type="button" class="bp-chip" data-tier="all" aria-pressed="true">All 24 Types (49 Labels)</button>
+          <button type="button" class="bp-chip" data-tier="identity" aria-pressed="false">Identity (5)</button>
+          <button type="button" class="bp-chip" data-tier="contact" aria-pressed="false">Contact (5)</button>
+          <button type="button" class="bp-chip" data-tier="financial" aria-pressed="false">Financial &amp; Gov ID (9)</button>
+          <button type="button" class="bp-chip" data-tier="network" aria-pressed="false">Network &amp; Auth (4)</button>
+          <button type="button" class="bp-chip" data-tier="temporal" aria-pressed="false">Temporal (1)</button>
+        </div>
+
+        <div id="taxonomyGrid" class="bp-taxonomy-grid"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">4. Inspect BIO Alignment &amp; Threshold Sweep Code</h2>
+
+        <details class="show-code" data-src="../bert-pii-core.mjs" data-lines="653-717">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>bert-pii-core.mjs</code> — <code>alignTokensToText()</code> (WordPiece offset + NaN audit)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../bert-pii-core.mjs" data-lines="1093-1147">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>bert-pii-core.mjs</code> — <code>evaluateSpansAgainstGroundTruth()</code> (Precision / Recall / F1)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../worker.js" data-lines="73-170">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>ensureLoaded()</code> (epoch-guarded 28.75 MB WASM q8 load)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>Apache-2.0</strong> (<a href="https://huggingface.co/gravitee-io/bert-small-pii-detection" target="_blank" rel="noopener">gravitee-io/bert-small-pii-detection</a>).
+      <a href="../practical/">Next: Practical Batch API Log &amp; Ticket Scrubber →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_SAMPLES,
+        DEFAULT_CONFIDENCE_THRESHOLD,
+        ENTITY_TYPE_MAP,
+        ENTITY_TYPES,
+        evaluateThresholdSweep,
+        ID2LABEL,
+        RISK_TIERS,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../bert-pii-core.mjs";
+      import {
+        BertSmallPiiEngine,
+        el,
+        renderHighlightedText,
+        revokePendingDownloads,
+      } from "../bert-pii.js";
+
+      const engine = new BertSmallPiiEngine();
+
+      const sampleChipsEl = document.getElementById("sampleChips");
+      const basicsInput = document.getElementById("basicsInput");
+      const inspectBtn = document.getElementById("inspectBtn");
+      const confSlider = document.getElementById("confSlider");
+      const confVal = document.getElementById("confVal");
+      const spanThreshLabel = document.getElementById("spanThreshLabel");
+      const showOTokens = document.getElementById("showOTokens");
+      const basicsStatus = document.getElementById("basicsStatus");
+      const tokenStream = document.getElementById("tokenStream");
+      const mergedPreview = document.getElementById("mergedPreview");
+      const tokTbody = document.getElementById("tokTbody");
+      const sweepTbody = document.getElementById("sweepTbody");
+      const tierFilterChips = document.getElementById("tierFilterChips");
+      const taxonomyGrid = document.getElementById("taxonomyGrid");
+
+      const bRawCount = document.getElementById("bRawCount");
+      const bSubwords = document.getElementById("bSubwords");
+      const bEntityToks = document.getElementById("bEntityToks");
+      const bPassSpans = document.getElementById("bPassSpans");
+      const bNan = document.getElementById("bNan");
+      const bMs = document.getElementById("bMs");
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activeSampleId = BASICS_SAMPLES[0].id;
+      let activeTierFilter = "all";
+      let threshold = DEFAULT_CONFIDENCE_THRESHOLD;
+      let lastResult = null;
+      let liveId2Label = ID2LABEL;
+
+      function setStatus(text, isErr = false) {
+        basicsStatus.textContent = text;
+        basicsStatus.hidden = !text;
+        basicsStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        inspectBtn.disabled = !modelReady || busy || !basicsInput.value.trim();
+      }
+
+      function renderSampleChips() {
+        sampleChipsEl.replaceChildren();
+        for (const s of BASICS_SAMPLES) {
+          const btn = el("button", {
+            type: "button",
+            className: "bp-chip",
+            dataset: { sample: s.id },
+            "aria-pressed": String(s.id === activeSampleId),
+            textContent: s.label,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            activeSampleId = s.id;
+            basicsInput.value = s.text;
+            for (const b of sampleChipsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.sample === activeSampleId));
+            }
+            syncControls();
+            if (modelReady) runInspect();
+          });
+          sampleChipsEl.append(btn);
+        }
+      }
+
+      function renderTaxonomy(hitCounts = {}) {
+        taxonomyGrid.replaceChildren();
+        for (const item of ENTITY_TYPES) {
+          if (activeTierFilter !== "all" && item.tier !== activeTierFilter) continue;
+          const hits = hitCounts[item.type] || 0;
+          const tierMeta = RISK_TIERS[item.tier];
+          const [bId, iId] = item.bioIds;
+          const bLabel = liveId2Label[bId] || `B-${item.type}`;
+          const iLabel = liveId2Label[iId] || `I-${item.type}`;
+          taxonomyGrid.append(
+            el("article", { className: `bp-tax-card${hits > 0 ? " is-hit" : ""}` }, [
+              el("div", { className: "bp-tax-head" }, [
+                el("code", { textContent: item.type }),
+                el("span", {
+                  className: `bp-badge ${hits > 0 ? "good" : ""}`,
+                  textContent: hits > 0 ? `${hits} hit` : tierMeta?.shortLabel || item.tier,
+                }),
+              ]),
+              el("p", { style: { margin: "0 0 0.25rem", fontSize: "0.82rem" }, textContent: item.description }),
+              el("div", {
+                className: "bp-mono muted",
+                textContent: `${bId}: ${bLabel} · ${iId}: ${iLabel}`,
+              }),
+            ]),
+          );
+        }
+      }
+
+      function renderSweep(allSpans) {
+        const sample = BASICS_SAMPLES.find((s) => s.id === activeSampleId && s.text === basicsInput.value);
+        sweepTbody.replaceChildren();
+        if (!sample) {
+          sweepTbody.append(
+            el("tr", {}, [
+              el("td", {
+                colSpan: 7,
+                className: "muted",
+                textContent: "Select one of the 3 curated ground-truth presets above to run the 8-point Precision/Recall/F1 sweep.",
+              }),
+            ]),
+          );
+          return;
+        }
+        const rows = evaluateThresholdSweep(allSpans, sample.groundTruth);
+        for (const r of rows) {
+          const isNearest = Math.abs(r.threshold - threshold) < 0.06;
+          const f1Pct = Math.round(r.f1 * 100);
+          sweepTbody.append(
+            el("tr", { style: isNearest ? { background: "var(--bg-secondary)" } : null }, [
+              el("td", { className: "bp-mono", textContent: r.threshold.toFixed(2) }),
+              el("td", { className: "bp-mono", textContent: `${r.predCount} / ${r.gtCount}` }),
+              el("td", { className: "bp-mono", textContent: `${r.tp} / ${r.fp} / ${r.fn}` }),
+              el("td", { className: "bp-mono", textContent: `${(r.precision * 100).toFixed(1)}%` }),
+              el("td", { className: "bp-mono", textContent: `${(r.recall * 100).toFixed(1)}%` }),
+              el("td", { className: "bp-mono", textContent: `${(r.f1 * 100).toFixed(1)}%` }),
+              el("td", {}, [
+                el("div", { className: "bp-bar" }, [
+                  el("span", {
+                    className: `bp-bar-fill ${r.f1 >= 0.85 ? "good" : r.f1 >= 0.6 ? "warn" : "bad"}`,
+                    style: { width: `${f1Pct}%` },
+                  }),
+                ]),
+              ]),
+            ]),
+          );
+        }
+      }
+
+      function renderInspection() {
+        if (!lastResult) return;
+        const tokens = lastResult.tokens || [];
+        const includeO = showOTokens.checked;
+        const filteredSpans = (lastResult.allSpans || []).filter((s) => s.score >= threshold);
+        const subwordCount = tokens.filter((t) => t.isSubword).length;
+        const entityTokCount = tokens.filter((t) => t.entityType !== "O").length;
+        const nanCount = Number(lastResult.nanCount ?? 0);
+
+        bRawCount.textContent = String(tokens.length);
+        bSubwords.textContent = String(subwordCount);
+        bEntityToks.textContent = String(entityTokCount);
+        bPassSpans.textContent = String(filteredSpans.length);
+        bNan.textContent = nanCount === 0 ? "0 NaN" : `${nanCount} NaN`;
+        bNan.className = nanCount === 0 ? "good" : "bad";
+        bMs.textContent = `${lastResult.ms} ms`;
+        spanThreshLabel.textContent = threshold.toFixed(2);
+
+        tokenStream.replaceChildren();
+        const visibleTokens = includeO ? tokens : tokens.filter((t) => t.entityType !== "O");
+        if (!visibleTokens.length) {
+          tokenStream.append(el("span", { className: "muted", textContent: "No tokens match current filter." }));
+        } else {
+          for (const tok of visibleTokens) {
+            const isEnt = tok.entityType !== "O";
+            tokenStream.append(
+              el("span", { className: `bp-tok${isEnt ? " is-entity" : ""}` }, [
+                el("span", { textContent: tok.word }),
+                el("span", { className: "bp-tok-tag", textContent: `${tok.entity} ${(tok.score * 100).toFixed(0)}%` }),
+              ]),
+            );
+          }
+        }
+
+        renderHighlightedText(mergedPreview, lastResult.text, filteredSpans, { showTags: true });
+
+        tokTbody.replaceChildren();
+        if (!visibleTokens.length) {
+          tokTbody.append(el("tr", {}, [el("td", { colSpan: 7, className: "muted", textContent: "No tokens to display." })]));
+        } else {
+          for (const tok of visibleTokens) {
+            const pct = Math.max(0, Math.min(100, tok.score * 100));
+            const tier = ENTITY_TYPE_MAP[tok.entityType]?.tier;
+            tokTbody.append(
+              el("tr", {}, [
+                el("td", { className: "bp-mono", textContent: String(tok.index) }),
+                el("td", { className: "bp-mono", textContent: tok.word }),
+                el("td", { className: "bp-mono", textContent: tok.surface }),
+                el("td", {}, [
+                  el("span", {
+                    className: `bp-badge ${tok.entityType === "O" ? "" : tier === "financial" ? "bad" : "identity"}`,
+                    textContent: tok.entity,
+                  }),
+                ]),
+                el("td", { className: "bp-mono", textContent: `${pct.toFixed(1)}%` }),
+                el("td", {}, [
+                  el("div", { className: "bp-bar" }, [
+                    el("span", {
+                      className: `bp-bar-fill ${tok.score >= threshold ? "good" : "warn"}`,
+                      style: { width: `${pct.toFixed(1)}%` },
+                    }),
+                  ]),
+                ]),
+                el("td", {
+                  className: "bp-mono",
+                  textContent: tok.start != null ? `[${tok.start}, ${tok.end})` : "–",
+                }),
+              ]),
+            );
+          }
+        }
+
+        const hitCounts = {};
+        for (const sp of filteredSpans) {
+          hitCounts[sp.type] = (hitCounts[sp.type] || 0) + 1;
+        }
+        renderTaxonomy(hitCounts);
+        renderSweep(lastResult.allSpans || []);
+      }
+
+      async function runInspect() {
+        if (!modelReady || busy) return;
+        const text = basicsInput.value;
+        if (!text.trim()) return;
+        const seq = ++runSeq;
+        busy = true;
+        setStatus("Running raw token classification ({ ignore_labels: [] })…");
+        syncControls();
+
+        try {
+          const res = await engine.analyze(text, { minScore: 0 });
+          if (seq !== runSeq) return;
+          lastResult = res;
+          renderInspection();
+          setStatus(`Inspected ${res.tokens.length} WordPiece tokens in ${res.ms} ms (${res.nanCount} NaN).`);
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setStatus(`Inspection failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      basicsInput.value = BASICS_SAMPLES[0].text;
+      renderSampleChips();
+      renderTaxonomy();
+      syncControls();
+
+      basicsInput.addEventListener("input", () => syncControls());
+      inspectBtn.addEventListener("click", () => runInspect());
+      showOTokens.addEventListener("change", () => {
+        if (lastResult) renderInspection();
+      });
+      confSlider.addEventListener("input", () => {
+        threshold = Number(confSlider.value);
+        confVal.textContent = threshold.toFixed(2);
+        if (lastResult) renderInspection();
+      });
+
+      for (const btn of tierFilterChips.querySelectorAll("button[data-tier]")) {
+        btn.addEventListener("click", () => {
+          activeTierFilter = btn.dataset.tier;
+          for (const b of tierFilterChips.querySelectorAll("button[data-tier]")) {
+            b.setAttribute("aria-pressed", String(b.dataset.tier === activeTierFilter));
+          }
+          const hitCounts = {};
+          if (lastResult) {
+            for (const sp of (lastResult.allSpans || []).filter((s) => s.score >= threshold)) {
+              hitCounts[sp.type] = (hitCounts[sp.type] || 0) + 1;
+            }
+          }
+          renderTaxonomy(hitCounts);
+        });
+      }
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "onnx-community/bert-small-pii-detection-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          const info = await engine.load(onProgress);
+          if (info?.id2label) liveId2Label = info.id2label;
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runInspect();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("BERT-Small PII released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

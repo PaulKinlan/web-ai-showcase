@@ -1,0 +1,769 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/bert-small-pii-detection/practical/" />
+    <meta property="og:url" content="https://webai.show/models/bert-small-pii-detection/practical/" />
+    <title>Practical: Batch API Log &amp; Support Ticket Scrubber — BERT-Small PII · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Scrub multi-record API gateway logs, support tickets, NDJSON events, and CSV exports locally with onnx-community/bert-small-pii-detection-ONNX (28.75 MB WASM q8). Includes sequential FIFO scrubbing, mid-batch Cancel, 5-tier redaction policies, and formula-safe RFC 4180 CSV export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../bert-pii.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧹</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">bert-small-pii-detection</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Batch API Log, NDJSON, CSV &amp; Support Ticket Scrubber · 28.75 MB WASM q8 · Apache-2.0</p>
+      <h1>Batch API Log &amp; <em>Support Ticket Scrubber</em></h1>
+      <p class="lede">
+        Upload or paste multi-record API gateway logs, webhook NDJSON streams, support queues, or CSV exports and
+        scrub them sequentially off-main-thread with <code>gravitee-io/bert-small-pii-detection</code>
+        (<strong>Apache-2.0</strong>). Cancel mid-batch at any time, enforce 5-tier redaction policies, and export
+        formula-safe RFC 4180 CSV or audit JSON.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="BERT-Small PII use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · 49-Label Schema</a>
+      <a href="./" aria-current="page">Practical · Batch Scrubber</a>
+      <a href="../wild/">Wild · Evasion Stress Lab</a>
+      <a href="../multi-model/">Multi-model · Scrub → Semantic Search</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="batch-h">
+        <h2 id="batch-h" style="margin-top:0">1. Load Multi-Record Queue &amp; Redaction Policy</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="bp-chips" id="datasetChips" role="group" aria-label="Curated synthetic batch datasets"></div>
+
+        <div class="bp-dropzone" id="batchDropzone">
+          <div class="bp-field">
+            <label for="bulkInput">Multi-record queue (lines, NDJSON, JSON array, or RFC 4180 CSV — up to 60 rows)</label>
+            <textarea id="bulkInput" class="bp-textarea mono" rows="6" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <div class="bp-toolbar">
+          <label class="bp-upload-label" id="bulkUploadLabel" for="bulkFile">
+            <span>Upload .csv / .json / .ndjson / .txt / .log</span>
+            <input
+              id="bulkFile"
+              type="file"
+              accept=".csv,.json,.ndjson,.jsonl,.txt,.log,text/csv,application/json,text/plain"
+            />
+          </label>
+          <div class="bp-field" style="flex:0 1 12.5rem">
+            <label for="inputFormat">Input format</label>
+            <select id="inputFormat" class="bp-input">
+              <option value="lines" selected>Line-by-line (Logs / Tickets)</option>
+              <option value="ndjson">NDJSON (1 JSON object / line)</option>
+              <option value="json">JSON Array / Records</option>
+              <option value="csv">RFC 4180 CSV (Header + Cells)</option>
+            </select>
+          </div>
+          <div class="bp-field" style="flex:0 1 12rem">
+            <label for="redactionMode">Redaction mode</label>
+            <select id="redactionMode" class="bp-input">
+              <option value="tag" selected>[TYPE_N] Tag</option>
+              <option value="block">████ Solid Block</option>
+              <option value="pseudonym">Synthetic Surrogate</option>
+            </select>
+          </div>
+          <div class="bp-field" style="flex:1 1 10.5rem">
+            <label for="policyThreshold">Confidence ≥ <strong id="policyThreshVal">0.50</strong></label>
+            <input id="policyThreshold" type="range" min="0.10" max="0.95" step="0.05" value="0.50" />
+          </div>
+        </div>
+
+        <h3 style="margin-top:0.85rem">5-Tier Redaction Policy</h3>
+        <div class="bp-chips" id="policyPresets" role="group" aria-label="Quick policy presets">
+          <button type="button" class="bp-chip" data-policy="strict" aria-pressed="true">Strict (All 5 Tiers)</button>
+          <button type="button" class="bp-chip" data-policy="support" aria-pressed="false">Support-Safe (Keep Identity/Temporal)</button>
+          <button type="button" class="bp-chip" data-policy="security" aria-pressed="false">Financial &amp; Network Secrets Only</button>
+        </div>
+
+        <div class="bp-check-grid" role="group" aria-label="PII tiers to redact">
+          <label class="bp-check-label" for="polIdentity">
+            <input id="polIdentity" type="checkbox" class="bp-check-input" checked />
+            <span>Identity (Person, Org, Title, Age, NRP)</span>
+          </label>
+          <label class="bp-check-label" for="polContact">
+            <input id="polContact" type="checkbox" class="bp-check-input" checked />
+            <span>Contact (Email, Phone, URL, Location, Coord)</span>
+          </label>
+          <label class="bp-check-label" for="polFinancial">
+            <input id="polFinancial" type="checkbox" class="bp-check-input" checked />
+            <span>Financial &amp; Gov IDs (Card, IBAN, SSN, Passport)</span>
+          </label>
+          <label class="bp-check-label" for="polNetwork">
+            <input id="polNetwork" type="checkbox" class="bp-check-input" checked />
+            <span>Network &amp; Auth (IP, MAC, IMEI, Password)</span>
+          </label>
+          <label class="bp-check-label" for="polTemporal">
+            <input id="polTemporal" type="checkbox" class="bp-check-input" checked />
+            <span>Temporal (Date / Time)</span>
+          </label>
+        </div>
+
+        <div class="bp-toolbar">
+          <button id="scrubBtn" type="button" disabled>Scrub Batch Sequentially</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Formula-Safe CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Audit JSON</button>
+        </div>
+
+        <p class="status" id="practicalStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="summary-h">
+        <h2 id="summary-h" style="margin-top:0">2. Zero-PII Audit Summary &amp; Scrubbed Records</h2>
+
+        <div class="bp-metrics">
+          <div class="bp-metric"><span>Records processed</span><b id="pRows">–</b></div>
+          <div class="bp-metric"><span>Records with PII</span><b id="pAffected">–</b></div>
+          <div class="bp-metric"><span>Spans redacted</span><b id="pRedacted" class="good">–</b></div>
+          <div class="bp-metric"><span>Retained (policy)</span><b id="pRetained">–</b></div>
+          <div class="bp-metric"><span>Zero-PII audit</span><b id="pAudit">–</b></div>
+          <div class="bp-metric"><span>Batch latency</span><b id="pLatency">–</b></div>
+        </div>
+
+        <div class="bp-callout good">
+          <strong>Formula-safe RFC 4180 CSV export:</strong> Cells matching <code>/^[\t\r\n ]*[=+\-@\t\r]/</code>
+          are prefixed with a leading single quote before RFC 4180 quoting, and exports always include explicit column headers.
+        </div>
+
+        <div class="bp-table-wrap">
+          <table class="bp-table">
+            <caption class="bp-sr-only">Per-record PII highlights, policy-filtered scrubbed output, and audit status</caption>
+            <thead>
+              <tr>
+                <th scope="col">Row</th>
+                <th scope="col">Risk</th>
+                <th scope="col">Detected Highlights</th>
+                <th scope="col">Policy-Scrubbed Output</th>
+                <th scope="col">Redacted</th>
+              </tr>
+            </thead>
+            <tbody id="batchTbody">
+              <tr><td colspan="5" class="muted">Run the sequential batch scrubber above to inspect records.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Formula-Safe CSV &amp; Batch Export Helpers</h2>
+
+        <details class="show-code" data-src="../bert-pii-core.mjs" data-lines="1165-1174">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>bert-pii-core.mjs</code> — <code>csvCell()</code> (spreadsheet formula neutralization)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../bert-pii-core.mjs" data-lines="1179-1187">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>bert-pii-core.mjs</code> — <code>formatExportCsv()</code> (explicit header RFC 4180 CSV)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>Apache-2.0</strong> (<a href="https://huggingface.co/gravitee-io/bert-small-pii-detection" target="_blank" rel="noopener">gravitee-io/bert-small-pii-detection</a>).
+      <a href="../wild/">Next: Wild Obfuscation &amp; Evasion Stress Lab →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        DEFAULT_CONFIDENCE_THRESHOLD,
+        ENTITY_TYPES,
+        formatCsvMatrix,
+        formatExportCsv,
+        formatExportJson,
+        normalizeCsvRow,
+        parseBatchRecords,
+        PRACTICAL_PRESETS,
+        redactText,
+        summarizeRiskPosture,
+        verifyZeroPiiHandoff,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../bert-pii-core.mjs";
+      import {
+        BertSmallPiiEngine,
+        el,
+        readTextFile,
+        renderHighlightedText,
+        renderRedactedPreview,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../bert-pii.js";
+
+      const engine = new BertSmallPiiEngine();
+      const MAX_BATCH_ROWS = 60;
+
+      const datasetChips = document.getElementById("datasetChips");
+      const batchDropzone = document.getElementById("batchDropzone");
+      const bulkInput = document.getElementById("bulkInput");
+      const bulkFile = document.getElementById("bulkFile");
+      const bulkUploadLabel = document.getElementById("bulkUploadLabel");
+      const inputFormat = document.getElementById("inputFormat");
+      const redactionMode = document.getElementById("redactionMode");
+      const policyThreshold = document.getElementById("policyThreshold");
+      const policyThreshVal = document.getElementById("policyThreshVal");
+      const policyPresets = document.getElementById("policyPresets");
+      const polIdentity = document.getElementById("polIdentity");
+      const polContact = document.getElementById("polContact");
+      const polFinancial = document.getElementById("polFinancial");
+      const polNetwork = document.getElementById("polNetwork");
+      const polTemporal = document.getElementById("polTemporal");
+      const scrubBtn = document.getElementById("scrubBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const practicalStatus = document.getElementById("practicalStatus");
+      const batchTbody = document.getElementById("batchTbody");
+
+      const pRows = document.getElementById("pRows");
+      const pAffected = document.getElementById("pAffected");
+      const pRedacted = document.getElementById("pRedacted");
+      const pRetained = document.getElementById("pRetained");
+      const pAudit = document.getElementById("pAudit");
+      const pLatency = document.getElementById("pLatency");
+
+      let modelReady = false;
+      let busy = false;
+      let hasUploadError = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let uploadSeq = 0;
+      let threshold = DEFAULT_CONFIDENCE_THRESHOLD;
+      let lastBatchRaw = null; // { format, header, cellGrid, results, ms, totalNanCount, cancelled }
+      let exportSnapshot = null;
+
+      function setStatus(text, isErr = false) {
+        practicalStatus.textContent = text;
+        practicalStatus.hidden = !text;
+        practicalStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function getAllowedTypesSet() {
+        const enabledTiers = new Set();
+        if (polIdentity.checked) enabledTiers.add("identity");
+        if (polContact.checked) enabledTiers.add("contact");
+        if (polFinancial.checked) enabledTiers.add("financial");
+        if (polNetwork.checked) enabledTiers.add("network");
+        if (polTemporal.checked) enabledTiers.add("temporal");
+        const allowed = new Set();
+        for (const item of ENTITY_TYPES) {
+          if (enabledTiers.has(item.tier)) allowed.add(item.type);
+        }
+        return allowed;
+      }
+
+      function syncControls() {
+        scrubBtn.disabled = !modelReady || busy || !bulkInput.value.trim();
+        cancelBtn.disabled = !busy;
+        bulkFile.disabled = busy;
+        bulkUploadLabel.classList.toggle("is-disabled", busy);
+        const hasSnap = Boolean(exportSnapshot);
+        exportCsvBtn.disabled = !hasSnap || busy;
+        exportJsonBtn.disabled = !hasSnap || busy;
+      }
+
+      function renderDatasetChips() {
+        datasetChips.replaceChildren();
+        for (const preset of Object.values(PRACTICAL_PRESETS)) {
+          const btn = el("button", {
+            type: "button",
+            className: "bp-chip",
+            dataset: { dataset: preset.id },
+            "aria-pressed": String(preset.id === "logs"),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyDatasetPreset(preset.id);
+            if (modelReady) runSequentialBatch();
+          });
+          datasetChips.append(btn);
+        }
+      }
+
+      async function renderBatchFromRaw() {
+        const myRender = ++renderSeq;
+        if (!lastBatchRaw) {
+          exportSnapshot = null;
+          syncControls();
+          return;
+        }
+
+        const allowedTypes = getAllowedTypesSet();
+        const mode = redactionMode.value;
+        const { format, header, cellGrid, results, ms, totalNanCount } = lastBatchRaw;
+
+        let affectedRows = 0;
+        let totalRedacted = 0;
+        let totalRetained = 0;
+        let totalLeaked = 0;
+        const allRedactedSpans = [];
+        const snapshotRows = [];
+        const scrubbedMatrix = header ? [header.slice()] : [];
+
+        const frag = document.createDocumentFragment();
+        let deadline = performance.now() + 45;
+
+        if (format === "csv" && header) {
+          let resultIdx = 0;
+          for (let r = 0; r < cellGrid.length; r++) {
+            const origCells = normalizeCsvRow(cellGrid[r], header.length);
+            const scrubbedCells = [];
+            let rowRedactedCount = 0;
+            let rowRetainedCount = 0;
+            const rowHighlights = [];
+            const rowSpans = [];
+
+            for (let c = 0; c < header.length; c++) {
+              const rawCell = origCells[c];
+              const cellRes = results[resultIdx++] || { text: rawCell, allSpans: [] };
+              const passSpans = (cellRes.allSpans || []).filter((s) => s.score >= threshold);
+              const targetSpans = passSpans.filter((s) => allowedTypes.has(s.type));
+              rowRetainedCount += passSpans.length - targetSpans.length;
+              const red = redactText(cellRes.text, targetSpans, { mode });
+              const proof = verifyZeroPiiHandoff(red.redactedText, red.replacements);
+              totalLeaked += proof.leakedCount;
+              scrubbedCells.push(red.redactedText);
+              rowRedactedCount += red.redactedCount;
+              for (const sp of targetSpans) {
+                rowSpans.push(sp);
+                allRedactedSpans.push(sp);
+              }
+              rowHighlights.push({ cellText: cellRes.text, spans: targetSpans, red });
+            }
+
+            scrubbedMatrix.push(scrubbedCells);
+            if (rowRedactedCount > 0) affectedRows += 1;
+            totalRedacted += rowRedactedCount;
+            totalRetained += rowRetainedCount;
+
+            const rowRisk = summarizeRiskPosture(rowSpans);
+            snapshotRows.push({
+              rowNumber: r + 1,
+              riskLevel: rowRisk.severity,
+              redactedCount: rowRedactedCount,
+              retainedCount: rowRetainedCount,
+              originalCells: origCells,
+              scrubbedCells,
+            });
+
+            const origCellTd = el("td");
+            const scrubCellTd = el("td", { className: "bp-mono" });
+            for (let c = 0; c < rowHighlights.length; c++) {
+              const h = rowHighlights[c];
+              const colName = header[c] || `col_${c + 1}`;
+              const origLine = el("div", { style: { marginBottom: "0.25rem" } }, [
+                el("strong", { className: "bp-mono muted", textContent: `${colName}: ` }),
+              ]);
+              const origSpanBox = el("span");
+              renderHighlightedText(origSpanBox, h.cellText, h.spans, { showTags: true });
+              origLine.append(origSpanBox);
+              origCellTd.append(origLine);
+
+              const scrubLine = el("div", { style: { marginBottom: "0.25rem" } }, [
+                el("strong", { className: "muted", textContent: `${colName}: ` }),
+              ]);
+              const scrubSpanBox = el("span");
+              renderRedactedPreview(scrubSpanBox, h.red);
+              scrubLine.append(scrubSpanBox);
+              scrubCellTd.append(scrubLine);
+            }
+
+            frag.append(
+              el("tr", {}, [
+                el("td", { className: "bp-mono", textContent: `#${r + 1}` }),
+                el("td", {}, [
+                  el("span", {
+                    className: `bp-badge ${rowRisk.severity}`,
+                    textContent: rowRisk.totalSpans === 0 ? "Clean" : rowRisk.severity === "bad" ? "High" : "Moderate",
+                  }),
+                ]),
+                origCellTd,
+                scrubCellTd,
+                el("td", { className: "bp-mono", textContent: `${rowRedactedCount}` }),
+              ]),
+            );
+
+            if (performance.now() >= deadline) {
+              await yieldToMain();
+              if (myRender !== renderSeq) return;
+              deadline = performance.now() + 45;
+            }
+          }
+        } else {
+          for (let r = 0; r < results.length; r++) {
+            const item = results[r];
+            const passSpans = (item.allSpans || []).filter((s) => s.score >= threshold);
+            const targetSpans = passSpans.filter((s) => allowedTypes.has(s.type));
+            const retained = passSpans.length - targetSpans.length;
+            const red = redactText(item.text, targetSpans, { mode });
+            const proof = verifyZeroPiiHandoff(red.redactedText, red.replacements);
+            totalLeaked += proof.leakedCount;
+
+            if (red.redactedCount > 0) affectedRows += 1;
+            totalRedacted += red.redactedCount;
+            totalRetained += retained;
+            for (const sp of targetSpans) allRedactedSpans.push(sp);
+
+            const rowRisk = summarizeRiskPosture(targetSpans);
+            snapshotRows.push({
+              rowNumber: r + 1,
+              riskLevel: rowRisk.severity,
+              redactedCount: red.redactedCount,
+              retainedCount: retained,
+              types: [...new Set(targetSpans.map((s) => s.type))].join("; "),
+              originalText: item.text,
+              scrubbedText: red.redactedText,
+            });
+
+            const origTd = el("td");
+            renderHighlightedText(origTd, item.text, targetSpans, { showTags: true });
+            const scrubTd = el("td", { className: "bp-mono" });
+            renderRedactedPreview(scrubTd, red);
+
+            frag.append(
+              el("tr", {}, [
+                el("td", { className: "bp-mono", textContent: `#${r + 1}` }),
+                el("td", {}, [
+                  el("span", {
+                    className: `bp-badge ${rowRisk.severity}`,
+                    textContent: rowRisk.totalSpans === 0 ? "Clean" : rowRisk.severity === "bad" ? "High" : "Moderate",
+                  }),
+                ]),
+                origTd,
+                scrubTd,
+                el("td", { className: "bp-mono", textContent: `${red.redactedCount}` }),
+              ]),
+            );
+
+            if (performance.now() >= deadline) {
+              await yieldToMain();
+              if (myRender !== renderSeq) return;
+              deadline = performance.now() + 45;
+            }
+          }
+        }
+
+        if (myRender !== renderSeq) return;
+        batchTbody.replaceChildren(
+          frag.childNodes.length
+            ? frag
+            : el("tr", {}, [el("td", { colSpan: 5, className: "muted", textContent: "Zero records processed." })]),
+        );
+
+        const overallRisk = summarizeRiskPosture(allRedactedSpans);
+        pRows.textContent = String(snapshotRows.length);
+        pAffected.textContent = String(affectedRows);
+        pRedacted.textContent = String(totalRedacted);
+        pRetained.textContent = String(totalRetained);
+        pAudit.textContent = snapshotRows.length === 0 ? "–" : totalLeaked === 0 ? "0 leaked" : `${totalLeaked} overlap`;
+        pAudit.className = totalLeaked === 0 ? "good" : "bad";
+        pLatency.textContent = `${ms} ms`;
+
+        exportSnapshot = {
+          upstreamModel: "gravitee-io/bert-small-pii-detection",
+          onnxRepo: "onnx-community/bert-small-pii-detection-ONNX",
+          license: "Apache-2.0",
+          dtype: WASM_DTYPE,
+          format,
+          mode,
+          threshold,
+          ms,
+          totalNanCount,
+          rowCount: snapshotRows.length,
+          affectedRows,
+          totalRedacted,
+          totalRetained,
+          totalLeaked,
+          overallRisk,
+          scrubbedMatrix: format === "csv" ? scrubbedMatrix : null,
+          rows: snapshotRows,
+        };
+
+        syncControls();
+      }
+
+      async function runSequentialBatch() {
+        if (!modelReady || busy) return;
+        let parsed;
+        try {
+          parsed = parseBatchRecords(bulkInput.value, inputFormat.value, MAX_BATCH_ROWS);
+        } catch (err) {
+          lastBatchRaw = null;
+          exportSnapshot = null;
+          batchTbody.replaceChildren(
+            el("tr", {}, [el("td", { colSpan: 5, className: "muted", textContent: "Fix input syntax above to scrub records." })]),
+          );
+          setStatus(`Input parse error: ${err?.message ?? err}`, true);
+          syncControls();
+          return;
+        }
+
+        const seq = ++runSeq;
+        busy = true;
+        const results = [];
+        let totalMs = 0;
+        let totalNanCount = 0;
+
+        setStatus(`Scrubbing record 1 of ${parsed.texts.length} sequentially (FIFO)…`);
+        syncControls();
+
+        try {
+          for (let i = 0; i < parsed.texts.length; i++) {
+            if (seq !== runSeq) return;
+            setStatus(`Scrubbing ${i + 1} / ${parsed.texts.length} off-main-thread…`);
+            const res = await engine.analyze(parsed.texts[i], { minScore: 0 });
+            if (seq !== runSeq) return;
+            results.push(res);
+            totalMs += Number(res.ms ?? 0);
+            totalNanCount += Number(res.nanCount ?? 0);
+            await yieldToMain();
+            if (seq !== runSeq) return;
+          }
+
+          lastBatchRaw = {
+            format: parsed.format,
+            header: parsed.header,
+            cellGrid: parsed.cellGrid,
+            results,
+            ms: totalMs,
+            totalNanCount,
+          };
+          await renderBatchFromRaw();
+          if (seq !== runSeq || !exportSnapshot) return;
+          setStatus(
+            `Scrubbed ${exportSnapshot.rowCount} record(s) in ${totalMs} ms — redacted ${exportSnapshot.totalRedacted} span(s), retained ${exportSnapshot.totalRetained} per policy (${totalNanCount} NaN).`,
+          );
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setStatus(`Batch scrub failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function applyDatasetPreset(id) {
+        hasUploadError = false;
+        const preset = PRACTICAL_PRESETS[id] || PRACTICAL_PRESETS.logs;
+        bulkInput.value = preset.content;
+        inputFormat.value = preset.format;
+        for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.dataset === preset.id));
+        }
+        syncControls();
+      }
+
+      async function handleBatchFile(file) {
+        const myUpload = ++uploadSeq;
+        try {
+          const text = await readTextFile(file);
+          if (myUpload !== uploadSeq) return;
+          const name = file.name.toLowerCase();
+          const detectedFmt = name.endsWith(".csv")
+            ? "csv"
+            : name.endsWith(".ndjson") || name.endsWith(".jsonl")
+              ? "ndjson"
+              : name.endsWith(".json")
+                ? "json"
+                : "lines";
+          // Validate BEFORE mutating queue or auto-running so malformed uploads preserve .status.err and never run stale queue.
+          parseBatchRecords(text, detectedFmt, MAX_BATCH_ROWS);
+          hasUploadError = false;
+          bulkInput.value = text;
+          inputFormat.value = detectedFmt;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+          else setStatus(`Loaded ${file.name} locally (${detectedFmt}). Initialize model to scrub.`);
+        } catch (err) {
+          if (myUpload !== uploadSeq) return;
+          hasUploadError = true;
+          lastBatchRaw = null;
+          exportSnapshot = null;
+          syncControls();
+          setStatus(`Upload failed (${file.name}): ${err?.message ?? err}`, true);
+        }
+      }
+
+      renderDatasetChips();
+      applyDatasetPreset("logs");
+
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        const prevSeq = runSeq;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        syncControls();
+        if (prevSeq) {
+          setStatus("Batch scrubbing cancelled cleanly — no partial state error.", false);
+        }
+      });
+
+      for (const btn of policyPresets.querySelectorAll("button[data-policy]")) {
+        btn.addEventListener("click", () => {
+          const p = btn.dataset.policy;
+          polIdentity.checked = p === "strict";
+          polContact.checked = p === "strict" || p === "support";
+          polFinancial.checked = true;
+          polNetwork.checked = true;
+          polTemporal.checked = p === "strict";
+          for (const b of policyPresets.querySelectorAll("button[data-policy]")) {
+            b.setAttribute("aria-pressed", String(b.dataset.policy === p));
+          }
+          if (lastBatchRaw) renderBatchFromRaw();
+        });
+      }
+
+      for (const cb of [polIdentity, polContact, polFinancial, polNetwork, polTemporal]) {
+        cb.addEventListener("change", () => {
+          for (const b of policyPresets.querySelectorAll("button[data-policy]")) {
+            b.setAttribute("aria-pressed", "false");
+          }
+          if (lastBatchRaw) renderBatchFromRaw();
+        });
+      }
+
+      redactionMode.addEventListener("change", () => {
+        if (lastBatchRaw) renderBatchFromRaw();
+      });
+
+      policyThreshold.addEventListener("input", () => {
+        threshold = Number(policyThreshold.value);
+        policyThreshVal.textContent = threshold.toFixed(2);
+        if (lastBatchRaw) renderBatchFromRaw();
+      });
+
+      bulkInput.addEventListener("input", () => {
+        hasUploadError = false;
+        syncControls();
+      });
+      scrubBtn.addEventListener("click", () => {
+        hasUploadError = false;
+        runSequentialBatch();
+      });
+
+      bulkFile.addEventListener("change", async () => {
+        const file = bulkFile.files?.[0];
+        bulkFile.value = "";
+        if (!file) return;
+        await handleBatchFile(file);
+      });
+
+      batchDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        batchDropzone.classList.add("is-dragover");
+      });
+      batchDropzone.addEventListener("dragleave", () => {
+        batchDropzone.classList.remove("is-dragover");
+      });
+      batchDropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        batchDropzone.classList.remove("is-dragover");
+        const file = e.dataTransfer?.files?.[0];
+        if (file) await handleBatchFile(file);
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        const csv =
+          exportSnapshot.format === "csv" && exportSnapshot.scrubbedMatrix
+            ? formatCsvMatrix(exportSnapshot.scrubbedMatrix)
+            : formatExportCsv(exportSnapshot.rows, [
+                "rowNumber",
+                "riskLevel",
+                "redactedCount",
+                "retainedCount",
+                "types",
+                "scrubbedText",
+              ]);
+        triggerBlobDownload("bert-small-pii-scrubbed.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        triggerBlobDownload("bert-small-pii-batch-audit.json", formatExportJson(exportSnapshot), "application/json;charset=utf-8");
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "onnx-community/bert-small-pii-detection-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasUploadError) runSequentialBatch();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          renderSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("BERT-Small PII released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          renderSeq += 1;
+          modelReady = false;
+          busy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
