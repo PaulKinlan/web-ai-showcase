@@ -136,7 +136,7 @@
         <details class="show-code" data-src="../convnext-core.mjs" data-lines="612-658">
           <summary>Show the code — convnext-core.mjs: evaluatePerturbation() &amp; summarizeStressSuite()</summary>
         </details>
-        <details class="show-code" data-src="../convnext.js" data-lines="545-601">
+        <details class="show-code" data-src="../convnext.js" data-lines="551-607">
           <summary>Show the code — convnext.js: renderPerturbedInput() (shift, rotate, and canvas filter pipeline)</summary>
         </details>
       </section>
@@ -204,6 +204,7 @@
       let currentLabel = "";
       let activeSpec = PERTURBATION_SPECS[0];
       let baselineAnalysis = null;
+      let baselineMs = 0;
       let suiteRows = [];
 
       function setStatus(text, { ok = false, err = false } = {}) {
@@ -313,6 +314,7 @@
 
       function clearResults() {
         baselineAnalysis = null;
+        baselineMs = 0;
         suiteRows = [];
         for (const id of ["m-base", "m-pert", "m-ret", "m-shift-ret", "m-shift-flips", "m-all-flips"]) {
           $(id).textContent = "–";
@@ -337,21 +339,24 @@
       }
 
       async function runSinglePerturbation(spec) {
-        if (!modelReady || busy || !currentImg) return;
+        if (busy || !currentImg) return;
         activeSpec = spec;
+        syncControls();
+        renderPreview();
+        if (!modelReady) return;
         const mySeq = ++runSeq;
         busy = true;
         syncControls();
-        renderPreview();
         setStatus(`Evaluating "${spec.label}" on "${currentLabel}"…`);
         try {
           if (!baselineAnalysis) {
             const baseRes = await classifySpec(PERTURBATION_SPECS[0]);
             if (mySeq !== runSeq || !modelReady) return;
             baselineAnalysis = baseRes.analysis;
+            baselineMs = baseRes.ms;
           }
           const res = spec.id === "clean"
-            ? { analysis: baselineAnalysis, ms: 0 }
+            ? { analysis: baselineAnalysis, ms: baselineMs }
             : await classifySpec(spec);
           if (mySeq !== runSeq || !modelReady) return;
           const ev = evaluatePerturbation(baselineAnalysis, res.analysis, spec);
@@ -390,6 +395,7 @@
             const baseRes = await classifySpec(PERTURBATION_SPECS[0]);
             if (mySeq !== runSeq || !modelReady) return;
             baselineAnalysis = baseRes.analysis;
+            baselineMs = baseRes.ms;
           }
           for (let i = 0; i < PERTURBATION_SPECS.length; i++) {
             const spec = PERTURBATION_SPECS[i];
@@ -397,9 +403,14 @@
             activeSpec = spec;
             syncControls();
             renderPreview();
-            setStatus(`Stress suite ${i + 1} / ${PERTURBATION_SPECS.length}: ${spec.label}…`);
-            const res = await classifySpec(spec);
-            if (mySeq !== runSeq || !modelReady) return;
+            let res;
+            if (i === 0 && baselineAnalysis) {
+              res = { analysis: baselineAnalysis, ms: baselineMs };
+            } else {
+              setStatus(`Stress suite ${i + 1} / ${PERTURBATION_SPECS.length}: ${spec.label}…`);
+              res = await classifySpec(spec);
+              if (mySeq !== runSeq || !modelReady) return;
+            }
             const ev = evaluatePerturbation(baselineAnalysis, res.analysis, spec);
             suiteRows.push({ ...ev, ms: res.ms });
             $("m-base").textContent = `${ev.baselineLabel} (${formatPct(ev.baselineScore)})`;
@@ -508,6 +519,7 @@
       });
       wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
         onReject: (msg) => {
+          imgSeq += 1;
           hasInputError = true;
           setStatus(msg, { err: true });
         },

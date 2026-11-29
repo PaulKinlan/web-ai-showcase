@@ -402,7 +402,13 @@ export function createCamGuard({
     }
     stop();
     const myGen = ++_startGen;
-    const stream = await getUserMedia(constraints);
+    let stream;
+    try {
+      stream = await getUserMedia(constraints);
+    } catch (err) {
+      if (myGen !== _startGen) return { aborted: true, stream: null };
+      throw err;
+    }
     if (myGen !== _startGen) {
       stopTracks(stream);
       return { aborted: true, stream: null };
@@ -815,16 +821,22 @@ export function renderPresetStrip(container, presets, onSelect, { activeId = nul
  * Calls e.preventDefault() WITHOUT e.stopPropagation() so media-input-enhance.js's
  * .mie-drop-overlay always dismisses cleanly on drop while still respecting defaultPrevented.
  */
-export function wireDropZone(zone, input, onFiles, { onReject = null } = {}) {
+export function wireDropZone(
+  zone,
+  input,
+  onFiles,
+  { onReject = null, win = typeof window !== "undefined" ? window : null } = {},
+) {
   if (!zone || !input) return () => {};
+  const onClearDrag = () => zone.classList.remove("is-drag");
   const onOver = (e) => {
     e.preventDefault();
     if (!input.disabled) zone.classList.add("is-drag");
   };
-  const onLeave = () => zone.classList.remove("is-drag");
+  const onLeave = () => onClearDrag();
   const onDrop = (e) => {
     e.preventDefault();
-    zone.classList.remove("is-drag");
+    onClearDrag();
     if (input.disabled) return;
     const raw = [...(e.dataTransfer?.files || [])];
     const files = raw.filter((f) => !f.type || f.type.startsWith("image/"));
@@ -834,6 +846,7 @@ export function wireDropZone(zone, input, onFiles, { onReject = null } = {}) {
     }
   };
   const onChange = () => {
+    onClearDrag();
     const files = [...(input.files || [])];
     input.value = "";
     if (files.length) onFiles(files);
@@ -842,11 +855,19 @@ export function wireDropZone(zone, input, onFiles, { onReject = null } = {}) {
   zone.addEventListener("dragleave", onLeave);
   zone.addEventListener("drop", onDrop);
   input.addEventListener("change", onChange);
+  if (win && typeof win.addEventListener === "function") {
+    win.addEventListener("drop", onClearDrag, true);
+    win.addEventListener("dragend", onClearDrag);
+  }
   return () => {
     zone.removeEventListener("dragover", onOver);
     zone.removeEventListener("dragleave", onLeave);
     zone.removeEventListener("drop", onDrop);
     input.removeEventListener("change", onChange);
+    if (win && typeof win.removeEventListener === "function") {
+      win.removeEventListener("drop", onClearDrag, true);
+      win.removeEventListener("dragend", onClearDrag);
+    }
   };
 }
 
@@ -854,11 +875,20 @@ export function wireDropZone(zone, input, onFiles, { onReject = null } = {}) {
  * Ctrl/Cmd+V image paste handler that respects e.defaultPrevented so it interoperates cleanly
  * with lib/media-input-enhance.js without double-firing.
  */
-export function wirePasteImage(onFiles, { isBusy = () => false, multiple = false } = {}) {
-  if (typeof document === "undefined") return () => {};
+export function wirePasteImage(
+  onFiles,
+  {
+    isBusy = () => false,
+    multiple = false,
+    win = typeof window !== "undefined" ? window : null,
+    doc = typeof document !== "undefined" ? document : null,
+  } = {},
+) {
+  const target = win && typeof win.addEventListener === "function" ? win : doc;
+  if (!target || typeof target.addEventListener !== "function") return () => {};
   const onPaste = (e) => {
     if (e.defaultPrevented || isBusy()) return;
-    const active = document.activeElement;
+    const active = doc?.activeElement;
     if (
       active &&
       (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable) &&
@@ -886,8 +916,8 @@ export function wirePasteImage(onFiles, { isBusy = () => false, multiple = false
     e.preventDefault();
     onFiles(multiple ? files : files.slice(0, 1));
   };
-  document.addEventListener("paste", onPaste);
-  return () => document.removeEventListener("paste", onPaste);
+  target.addEventListener("paste", onPaste);
+  return () => target.removeEventListener("paste", onPaste);
 }
 
 // ── Tracked downloads + cooperative yield ────────────────────────────────────

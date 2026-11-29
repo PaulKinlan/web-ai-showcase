@@ -352,6 +352,22 @@ test("createCamGuard aborts stale starts, cleans tracks on play error and pagehi
   listeners.get("pagehide")();
   assert.equal(okCam.isActive, false);
   assert.equal(stopped, 3);
+
+  // Late getUserMedia rejection after cam.stop() must resolve cleanly as aborted, never throw
+  let rejectLate;
+  const lateCam = createCamGuard({
+    win: fakeWin,
+    getUserMedia: () =>
+      new Promise((_, reject) => {
+        rejectLate = () => reject(new Error("NotAllowedError late"));
+      }),
+  });
+  const latePromise = lateCam.start({ play: async () => {} });
+  lateCam.stop();
+  rejectLate();
+  const lateRes = await latePromise;
+  assert.equal(lateRes.aborted, true);
+  assert.equal(lateRes.stream, null);
 });
 
 test("ConvNextEngine & Dfine365StageClient coalesce loads, enforce FIFO, and reject dispose with isDisposed", async () => {
@@ -479,11 +495,28 @@ test("ConvNextEngine & Dfine365StageClient coalesce loads, enforce FIFO, and rej
   det.dispose("done");
 });
 
-test("wireDropZone calls preventDefault without stopPropagation and wirePasteImage checks defaultPrevented", () => {
+test("wireDropZone clears is-drag on capture-phase window drop/dragend and wirePasteImage binds window & respects defaultPrevented", () => {
   const zoneListeners = new Map();
   const inputListeners = new Map();
+  const winListeners = new Map();
+  const classes = new Set();
+  const fakeWin = {
+    addEventListener(t, fn, cap = false) {
+      winListeners.set(`${t}:${Boolean(cap)}`, fn);
+    },
+    removeEventListener(t, _fn, cap = false) {
+      winListeners.delete(`${t}:${Boolean(cap)}`);
+    },
+  };
   const zone = {
-    classList: { add() {}, remove() {} },
+    classList: {
+      add(c) {
+        classes.add(c);
+      },
+      remove(c) {
+        classes.delete(c);
+      },
+    },
     addEventListener(t, fn) {
       zoneListeners.set(t, fn);
     },
@@ -505,7 +538,22 @@ test("wireDropZone calls preventDefault without stopPropagation and wirePasteIma
   };
   const dropped = [];
   const rejected = [];
-  wireDropZone(zone, input, (f) => dropped.push(...f), { onReject: (m) => rejected.push(m) });
+  const unwireDrop = wireDropZone(zone, input, (f) => dropped.push(...f), {
+    onReject: (m) => rejected.push(m),
+    win: fakeWin,
+  });
+
+  zoneListeners.get("dragover")({ preventDefault() {} });
+  assert.equal(classes.has("is-drag"), true);
+  assert.ok(winListeners.has("drop:true"), "must register capture-phase drop cleanup on window");
+  assert.ok(winListeners.has("dragend:false"), "must register dragend cleanup on window");
+  winListeners.get("drop:true")({});
+  assert.equal(classes.has("is-drag"), false);
+
+  zoneListeners.get("dragover")({ preventDefault() {} });
+  assert.equal(classes.has("is-drag"), true);
+  winListeners.get("dragend:false")({});
+  assert.equal(classes.has("is-drag"), false);
 
   let prevented = false;
   let stopped = false;
@@ -527,10 +575,55 @@ test("wireDropZone calls preventDefault without stopPropagation and wirePasteIma
     dataTransfer: { files: [{ name: "bad.txt", type: "text/plain" }] },
   });
   assert.equal(rejected.length, 1);
+  unwireDrop();
+  assert.equal(winListeners.size, 0);
 
-  // wirePasteImage source contract check
-  const convnextJs = fs.readFileSync(path.join(MODEL_DIR, "convnext.js"), "utf8");
-  assert.match(convnextJs, /e\.defaultPrevented/);
+  // wirePasteImage binds window, ignores defaultPrevented, and forwards image files
+  const pasted = [];
+  const pasteWinListeners = new Map();
+  const pasteWin = {
+    addEventListener(t, fn) {
+      pasteWinListeners.set(t, fn);
+    },
+    removeEventListener(t) {
+      pasteWinListeners.delete(t);
+    },
+  };
+  const unwirePaste = wirePasteImage((f) => pasted.push(...f), {
+    win: pasteWin,
+    doc: { activeElement: null },
+  });
+  assert.ok(pasteWinListeners.has("paste"));
+  pasteWinListeners.get("paste")({
+    defaultPrevented: true,
+    preventDefault() {},
+    clipboardData: {
+      items: [{
+        kind: "file",
+        type: "image/png",
+        getAsFile: () => ({ name: "ignored.png", type: "image/png" }),
+      }],
+    },
+  });
+  assert.equal(pasted.length, 0);
+  let pastePrevented = false;
+  pasteWinListeners.get("paste")({
+    defaultPrevented: false,
+    preventDefault() {
+      pastePrevented = true;
+    },
+    clipboardData: {
+      items: [{
+        kind: "file",
+        type: "image/png",
+        getAsFile: () => ({ name: "ok.png", type: "image/png" }),
+      }],
+    },
+  });
+  assert.equal(pastePrevented, true);
+  assert.equal(pasted.length, 1);
+  unwirePaste();
+  assert.equal(pasteWinListeners.size, 0);
 });
 
 test("static invariants across all 5 routes: tokens, a11y, literal modelIds, show-code lines, conformance", () => {
@@ -565,6 +658,14 @@ test("static invariants across all 5 routes: tokens, a11y, literal modelIds, sho
     /@huggingface\/transformers@/,
     "worker.js must not override shared pin",
   );
+
+  for (const modFile of ["worker.js", "convnext.js", "convnext-core.mjs"]) {
+    const src = fs.readFileSync(path.join(MODEL_DIR, modFile), "utf8");
+    for (const pat of NON_LITERAL_STAGE_PATTERNS) {
+      pat.lastIndex = 0;
+      assert.equal(pat.test(src), false, `${modFile} matched non-literal stage pattern ${pat}`);
+    }
+  }
 
   for (const routePath of routes) {
     const html = fs.readFileSync(routePath, "utf8");

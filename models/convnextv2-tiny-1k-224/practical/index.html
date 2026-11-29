@@ -200,6 +200,7 @@
       let busy = false;
       let runSeq = 0;
       let queueEpoch = 0;
+      let uploadSeq = 0;
       let uploadErrPending = false;
       let nextId = 1;
       let queue = [];
@@ -396,6 +397,7 @@
         if (busy) return;
         uploadErrPending = false;
         queueEpoch += 1;
+        uploadSeq += 1;
         for (const it of queue) releaseItem(it);
         queue = PRESET_IMAGES.slice(0, 8).map((p) => ({
           id: nextId++,
@@ -418,8 +420,10 @@
       async function addUploadedFiles(files) {
         if (busy) return;
         const myEpoch = queueEpoch;
-        const incoming = [...(files || [])].slice(0, Math.max(0, MAX_QUEUE - queue.length));
-        if (!incoming.length) {
+        const myUploadSeq = ++uploadSeq;
+        const incoming = [...(files || [])];
+        if (!incoming.length) return;
+        if (queue.length >= MAX_QUEUE) {
           uploadErrPending = true;
           setStatus(`Queue is at the ${MAX_QUEUE}-photo limit. Remove items or Clear queue first.`, { err: true });
           return;
@@ -427,15 +431,24 @@
         let added = 0;
         let lastErr = "";
         for (const file of incoming) {
+          if (queue.length >= MAX_QUEUE) {
+            lastErr = `Reached ${MAX_QUEUE}-photo queue limit; extra file(s) skipped.`;
+            break;
+          }
           if (file.type && !file.type.startsWith("image/")) {
             lastErr = `Skipped "${file.name || "file"}" (${file.type || "non-image"}) — only image files are supported.`;
             continue;
           }
           try {
             const { img, objectUrl, name } = await loadUploadedImageFile(file);
-            if (myEpoch !== queueEpoch) {
+            if (myEpoch !== queueEpoch || myUploadSeq !== uploadSeq) {
               try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
               return;
+            }
+            if (queue.length >= MAX_QUEUE) {
+              try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+              lastErr = `Reached ${MAX_QUEUE}-photo queue limit; extra file(s) skipped.`;
+              break;
             }
             queue.push({
               id: nextId++,
@@ -452,23 +465,23 @@
             });
             added += 1;
           } catch (err) {
+            if (myEpoch !== queueEpoch || myUploadSeq !== uploadSeq) return;
             lastErr = String(err?.message || err);
           }
         }
-        if (myEpoch !== queueEpoch) return;
+        if (myEpoch !== queueEpoch || myUploadSeq !== uploadSeq) return;
         renderAll();
         if (added === 0) {
-          // Preserve .status.err on failed upload and NEVER auto-run a stale queue.
           uploadErrPending = true;
           setStatus(lastErr || "No valid image files could be decoded.", { err: true });
           return;
         }
-        uploadErrPending = false;
         if (lastErr) {
+          uploadErrPending = true;
           setStatus(`Added ${added} photo(s), skipped invalid file: ${lastErr}`, { err: true });
-          if (modelReady) void runBatch();
           return;
         }
+        uploadErrPending = false;
         if (modelReady) void runBatch();
         else setStatus(`Added ${added} photo(s) to the queue. Prepare ConvNeXt V2 Tiny above to classify.`);
       }
@@ -477,6 +490,7 @@
         if (busy) return;
         uploadErrPending = false;
         queueEpoch += 1;
+        uploadSeq += 1;
         for (const it of queue) releaseItem(it);
         queue = [];
         renderAll();
@@ -507,6 +521,7 @@
 
       wireDropZone($("drop-zone"), fileInput, (files) => void addUploadedFiles(files), {
         onReject: (msg) => {
+          uploadSeq += 1;
           uploadErrPending = true;
           setStatus(msg, { err: true });
         },
@@ -562,6 +577,8 @@
 
       window.addEventListener("pagehide", () => {
         runSeq += 1;
+        queueEpoch += 1;
+        uploadSeq += 1;
         for (const it of queue) releaseItem(it);
         revokePendingDownloads();
         engine.dispose("Page unloading");

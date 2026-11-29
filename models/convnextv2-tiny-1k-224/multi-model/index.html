@@ -222,6 +222,8 @@
       let s2Ready = false;
       let s1Busy = false;
       let s2Busy = false;
+      let s1Completed = false;
+      let s1NanCount = 0;
       const isBusy = () => s1Busy || s2Busy;
 
       let imgSeq = 0;
@@ -359,19 +361,23 @@
         renderCropCards();
       }
 
-      async function runStage1() {
+      async function runStage1({ chainStage2 = false } = {}) {
         if (!s1Ready || s1Busy || !currentImg) return false;
         const myDetSeq = ++detSeq;
         clsSeq += 1;
         s1Busy = true;
         s2Busy = false;
+        s1Completed = false;
+        s1NanCount = 0;
         clearStage2({ clearDetections: true });
         syncControls();
         setStatus(`Stage 1 (D-FINE Small Obj365): detecting objects in "${currentLabel}"…`);
 
         try {
-          const threshold = Number(scoreRange.value) || 0.3;
-          const padRatio = Number(padRange.value) || 0.08;
+          const rawThresh = Number(scoreRange.value);
+          const threshold = Number.isFinite(rawThresh) ? rawThresh : 0.3;
+          const rawPad = Number(padRange.value);
+          const padRatio = Number.isFinite(rawPad) ? rawPad : 0.08;
           const maxBoxes = Number(maxBoxesSelect.value) || 8;
           const { width: natW, height: natH } = getSourceDimensions(currentImg);
           const prep = prepareDfineInput(currentImg, 640);
@@ -382,6 +388,8 @@
           if (myDetSeq !== detSeq || !s1Ready) return false;
 
           s1Ms = res.ms;
+          s1NanCount = Number(res.nanCount) || 0;
+          s1Completed = true;
           const sorted = [...(res.detections || [])]
             .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0))
             .slice(0, maxBoxes);
@@ -407,11 +415,11 @@
           $("m-count").textContent = String(detections.length);
           $("m-s1").textContent = `${s1Ms} ms`;
           $("m-total").textContent = `${s1Ms} ms`;
-          $("m-nan").textContent = String(res.nanCount || 0);
+          $("m-nan").textContent = String(s1NanCount);
           drawCanvas();
           renderCropCards();
           setStatus(
-            `Stage 1 found ${detections.length} object(s) in ${s1Ms} ms.${s2Ready && detections.length ? " Running Stage 2…" : ""}`,
+            `Stage 1 found ${detections.length} object(s) in ${s1Ms} ms.${chainStage2 && s2Ready ? " Running Stage 2…" : ""}`,
             { ok: detections.length > 0 },
           );
           return true;
@@ -430,6 +438,7 @@
       async function runStage2() {
         if (!s2Ready || s2Busy || !currentImg) return false;
         const myClsSeq = ++clsSeq;
+        const activeDetections = [...detections];
         s2Busy = true;
         fullRes = null;
         cropResults = [];
@@ -437,13 +446,12 @@
         syncControls();
 
         try {
-          setStatus(`Stage 2 (ConvNeXt V2 Tiny): classifying full frame + ${detections.length} crop(s)…`);
+          setStatus(`Stage 2 (ConvNeXt V2 Tiny): classifying full frame + ${activeDetections.length} crop(s)…`);
           const fullPrep = sourceToRgba(currentImg);
           const fRes = await classifier.classify({ ...fullPrep, topK: 3 });
           if (myClsSeq !== clsSeq || !s2Ready) return false;
           fullRes = fRes;
-          let totalNan = Number($("m-nan").textContent) || 0;
-          totalNan += fRes.nanCount || 0;
+          let totalNan = s1NanCount + (Number(fRes.nanCount) || 0);
           s2Ms += fRes.ms;
 
           const ft1 = fRes.analysis.top1;
@@ -452,17 +460,17 @@
             caption: `Full-frame ConvNeXt V2 baseline for "${currentLabel}"`,
           });
 
-          for (let i = 0; i < detections.length; i++) {
+          for (let i = 0; i < activeDetections.length; i++) {
             if (myClsSeq !== clsSeq || !s2Ready) return false;
-            const d = detections[i];
-            setStatus(`Stage 2 refining crop ${i + 1} / ${detections.length} (${d.coarseLabel})…`);
+            const d = activeDetections[i];
+            setStatus(`Stage 2 refining crop ${i + 1} / ${activeDetections.length} (${d.coarseLabel})…`);
             try {
               const cropPrep = sourceToRgba(currentImg, { crop: d.crop });
               const cRes = await classifier.classify({ ...cropPrep, topK: 3 });
               if (myClsSeq !== clsSeq || !s2Ready) return false;
               cropResults[i] = cRes;
               s2Ms += cRes.ms;
-              totalNan += cRes.nanCount || 0;
+              totalNan += Number(cRes.nanCount) || 0;
             } catch (err) {
               if (myClsSeq !== clsSeq || !s2Ready || err?.isDisposed) return false;
               cropResults[i] = { error: String(err?.message || err) };
@@ -486,7 +494,7 @@
             stage2Ms: s2Ms,
             totalMs,
             fullFrameTop3: fRes.analysis.top,
-            crops: detections.map((d, i) => ({
+            crops: activeDetections.map((d, i) => ({
               index: i + 1,
               coarseLabel: d.coarseLabel,
               coarseScore: Number(d.coarseScore.toFixed(4)),
@@ -496,7 +504,7 @@
             })),
           };
           setStatus(
-            `2-stage pipeline complete: ${detections.length} box(es) refined in ${totalMs} ms ` +
+            `2-stage pipeline complete: ${activeDetections.length} box(es) refined in ${totalMs} ms ` +
               `(D-FINE ${s1Ms} ms + ConvNeXt V2 ${s2Ms} ms).`,
             { ok: true },
           );
@@ -514,12 +522,8 @@
       }
 
       async function runPipeline() {
-        const ok1 = await runStage1();
-        if (ok1 && s2Ready && detections.length) {
-          await runStage2();
-        } else if (ok1 && s2Ready && !detections.length) {
-          await runStage2();
-        }
+        const ok1 = await runStage1({ chainStage2: true });
+        if (ok1 && s2Ready) await runStage2();
       }
 
       async function adoptImage(img, label, objectUrl = null) {
@@ -528,6 +532,8 @@
         clsSeq += 1;
         s1Busy = false;
         s2Busy = false;
+        s1Completed = false;
+        s1NanCount = 0;
         revokeCurrentObjectUrl();
         currentObjectUrl = objectUrl;
         currentImg = img;
@@ -535,8 +541,7 @@
         s1Ms = 0;
         clearStage2({ clearDetections: true });
         syncControls();
-        if (s1Ready && s2Ready) await runPipeline();
-        else if (s1Ready) await runStage1();
+        if (s1Ready) await runPipeline();
         else setStatus(`Loaded "${label}". Download or initialise both workflow models above.`);
       }
 
@@ -583,6 +588,7 @@
       });
       wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
         onReject: (msg) => {
+          imgSeq += 1;
           hasInputError = true;
           setStatus(msg, { err: true });
         },
@@ -626,9 +632,8 @@
           s1Ready = true;
           setStageError("det", "");
           syncControls();
-          if (currentImg && !isBusy() && !detections.length && !hasInputError) {
-            if (s2Ready) void runPipeline();
-            else void runStage1();
+          if (currentImg && !isBusy() && !s1Completed && !hasInputError) {
+            void runPipeline();
           }
         },
         onError: (err) => {
@@ -642,13 +647,18 @@
           detSeq += 1;
           s1Ready = false;
           s1Busy = false;
+          s1Completed = false;
           detector.dispose("Stage 1 D-FINE Small Obj365 released");
         },
         onDispose: () => {
           detSeq += 1;
           s1Ready = false;
           s1Busy = false;
+          s1Completed = false;
+          s1Ms = 0;
+          s1NanCount = 0;
           setStageError("det", "");
+          if (!s2Busy) clearStage2({ clearDetections: true });
           syncControls();
           setStatus(
             s2Ready
@@ -677,8 +687,8 @@
           s2Ready = true;
           setStageError("cls", "");
           syncControls();
-          if (currentImg && s1Ready && !isBusy() && !cropResults.length && !hasInputError) {
-            if (detections.length) void runStage2();
+          if (currentImg && s1Ready && !isBusy() && !fullRes && !cropResults.length && !hasInputError) {
+            if (s1Completed) void runStage2();
             else void runPipeline();
           }
         },
@@ -700,6 +710,7 @@
           s2Ready = false;
           s2Busy = false;
           setStageError("cls", "");
+          clearStage2({ clearDetections: false });
           syncControls();
           setStatus(
             s1Ready
