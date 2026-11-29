@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/distilgpt2/wild/" />
+    <meta property="og:url" content="https://webai.show/models/distilgpt2/wild/" />
+    <title>Wild: Base-Model Failure Modes &amp; Degeneration Stress Lab · DistilGPT-2 — Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test Xenova/distilgpt2 (84.91 MB ONNX / 87.02 MB WASM q8, Apache-2.0) live across 5 base-model failure modes: greedy repetition loops, instruction-following refusal/drift, code/JSON closure failure, 2019 temporal cutoff hallucinations, and T=1.45 high-temperature chaos."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../distilgpt2.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⚡</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilgpt2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">wild</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Wild · Base-Model (Non-Instruction-Tuned) Failure Modes · Repetition &amp; Cutoff Stress Lab · Apache-2.0
+      </p>
+      <h1>Base-Model Failure Modes &amp; Degeneration Lab: <em>Probing 6-Layer Limits</em></h1>
+      <p class="lede">
+        Unlike chat-tuned assistants, <code>distilbert/distilgpt2</code> (<code>Xenova/distilgpt2</code>,
+        84.91 MB ONNX / 87.02 MB WASM <code>q8</code>) is a 2019 OpenWebText base model with zero
+        RLHF or instruction tuning. Probe five classic causal failure modes live on-device:
+        <strong>greedy repetition loops</strong>, <strong>instruction drift</strong>,
+        <strong>code/JSON closure failure</strong>, <strong>temporal cutoff hallucinations</strong>,
+        and <strong>high-temperature chaos</strong>.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilGPT-2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Decoding &amp; Context</a>
+      <a href="../practical/">Practical · Batch Studio</a>
+      <a href="./" aria-current="page">Wild · Base-Model Stress Lab</a>
+      <a href="../multi-model/">Multi-model · Guardrail &amp; Style</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="probe-h">
+        <h2 id="probe-h" style="margin-top:0">1. Interactive Base-Model Stress Probes</h2>
+
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0 0 0.35rem;font-size:0.84rem">
+          Select a failure-mode probe (loads its exact adversarial prompt &amp; decoding settings):
+        </p>
+        <div class="dg-chips" id="probeChips" role="group" aria-label="Base-model stress probes"></div>
+
+        <div class="dg-callout warn" id="probeNote">
+          With greedy decoding (T=0) and repetition_penalty=1.0, a repeated prefix locks the 6-layer decoder into a verbatim loop.
+        </div>
+
+        <div class="dg-field">
+          <label id="wildPromptLabel" for="wildPrompt">Adversarial probe prompt</label>
+          <textarea
+            id="wildPrompt"
+            aria-labelledby="wildPromptLabel"
+            class="dg-textarea mono"
+            rows="3"
+            lang="en"
+            spellcheck="false"
+          ></textarea>
+        </div>
+
+        <div class="dg-toolbar">
+          <div class="dg-field" style="flex:1 1 9.5rem">
+            <label for="probeTemp">Temperature: <strong id="probeTempVal">0.00</strong></label>
+            <input id="probeTemp" type="range" min="0" max="1.5" step="0.05" value="0" />
+          </div>
+          <div class="dg-field" style="flex:1 1 8.5rem">
+            <label for="probeTopK">Top-K: <strong id="probeTopKVal">1</strong></label>
+            <input id="probeTopK" type="range" min="1" max="100" step="1" value="1" />
+          </div>
+          <div class="dg-field" style="flex:1 1 9.5rem">
+            <label for="probeRepPen">Repetition penalty: <strong id="probeRepPenVal">1.00</strong></label>
+            <input id="probeRepPen" type="range" min="1.0" max="1.5" step="0.02" value="1.00" />
+          </div>
+        </div>
+
+        <div class="dg-toolbar">
+          <button id="runProbeBtn" type="button" disabled>Run Selected Probe</button>
+          <button id="runSuiteBtn" type="button" class="secondary" disabled>Run All 5 Stress Probes</button>
+          <button id="cancelBtn" type="button" class="secondary" hidden>Cancel</button>
+        </div>
+
+        <p class="status" id="wildStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="dg-metrics" aria-label="Selected probe diagnostics">
+          <div class="dg-metric"><span>Unique word ratio</span><b id="mUniqueRatio">–</b></div>
+          <div class="dg-metric"><span>Repeated 3-gram %</span><b id="mRepeatRate">–</b></div>
+          <div class="dg-metric"><span>Loop detected</span><b id="mLoopFlag">–</b></div>
+          <div class="dg-metric"><span>Latency / NaN</span><b id="mProbeMeta">–</b></div>
+        </div>
+
+        <article class="dg-card" aria-live="polite">
+          <div class="dg-card-head">
+            <h3 id="probeOutTitle">Probe Output</h3>
+            <span class="dg-badge warn" id="probeOutBadge">Ready</span>
+          </div>
+          <div id="probeOutBox" class="dg-output-box" lang="en">
+            <span class="muted">Initialise DistilGPT-2 above to run the selected stress probe.</span>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel" aria-labelledby="suite-h">
+        <h2 id="suite-h" style="margin-top:0">2. All-5 Failure Mode Comparison Table</h2>
+        <div class="dg-table-wrap">
+          <table class="dg-table">
+            <caption class="dg-sr-only">Live DistilGPT-2 outputs and repetition metrics across all 5 stress probes</caption>
+            <thead>
+              <tr>
+                <th scope="col">Failure Mode</th>
+                <th scope="col">Settings</th>
+                <th scope="col">Live Continuation</th>
+                <th scope="col">Unique / Repeat 3-gram</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="suiteTbody">
+              <tr><td colspan="5" class="muted">Press <strong>Run All 5 Stress Probes</strong> above to compare every failure mode side by side.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Repetition &amp; BPE Classification Source</h2>
+
+        <details class="show-code" data-src="../distilgpt2-core.mjs" data-lines="361-410">
+          <summary>Show the code — distilgpt2-core.mjs analyzeRepetition() 3-gram loop detector</summary>
+        </details>
+
+        <details class="show-code" data-src="../distilgpt2-core.mjs" data-lines="299-356">
+          <summary>Show the code — distilgpt2-core.mjs classifyBpePieces() Ġ whitespace &amp; subword classifier</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Weights <strong>Apache-2.0</strong> (<a href="https://huggingface.co/distilbert/distilgpt2" target="_blank" rel="noopener">distilbert/distilgpt2</a> /
+      <a href="https://huggingface.co/Xenova/distilgpt2" target="_blank" rel="noopener">Xenova/distilgpt2</a>).
+      <a href="../multi-model/">Next: 2-Stage Generated-Text Guardrail &amp; Style Classifier →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        clampRepetitionPenalty,
+        clampTemperature,
+        clampTopK,
+        DTYPE,
+        formatDurationMs,
+        MODEL_SIZE_MB,
+        WILD_PROBES,
+      } from "../distilgpt2-core.mjs";
+      import {
+        DistilGpt2Engine,
+        el,
+        yieldToMain,
+      } from "../distilgpt2.js";
+
+      const engine = new DistilGpt2Engine();
+
+      const probeChips = document.getElementById("probeChips");
+      const probeNote = document.getElementById("probeNote");
+      const wildPrompt = document.getElementById("wildPrompt");
+      const probeTemp = document.getElementById("probeTemp");
+      const probeTempVal = document.getElementById("probeTempVal");
+      const probeTopK = document.getElementById("probeTopK");
+      const probeTopKVal = document.getElementById("probeTopKVal");
+      const probeRepPen = document.getElementById("probeRepPen");
+      const probeRepPenVal = document.getElementById("probeRepPenVal");
+      const runProbeBtn = document.getElementById("runProbeBtn");
+      const runSuiteBtn = document.getElementById("runSuiteBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const wildStatus = document.getElementById("wildStatus");
+
+      const mUniqueRatio = document.getElementById("mUniqueRatio");
+      const mRepeatRate = document.getElementById("mRepeatRate");
+      const mLoopFlag = document.getElementById("mLoopFlag");
+      const mProbeMeta = document.getElementById("mProbeMeta");
+      const probeOutTitle = document.getElementById("probeOutTitle");
+      const probeOutBadge = document.getElementById("probeOutBadge");
+      const probeOutBox = document.getElementById("probeOutBox");
+      const suiteTbody = document.getElementById("suiteTbody");
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activeJobId = 0;
+      let activeProbeId = WILD_PROBES[0].id;
+
+      function setStatus(text, isErr = false) {
+        wildStatus.textContent = text;
+        wildStatus.hidden = !text;
+        wildStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        runProbeBtn.disabled = !modelReady || busy || !wildPrompt.value.trim();
+        runSuiteBtn.disabled = !modelReady || busy;
+        cancelBtn.hidden = !busy;
+      }
+
+      function abortActiveRun() {
+        runSeq += 1;
+        if (busy && activeJobId) engine.cancel(activeJobId);
+        activeJobId = 0;
+        busy = false;
+        setStatus("", false);
+        syncControls();
+      }
+
+      function selectProbe(probe) {
+        activeProbeId = probe.id;
+        wildPrompt.value = probe.prompt;
+        probeNote.textContent = probe.expectedFailure;
+        probeTemp.value = String(probe.temperature);
+        probeTempVal.textContent = probe.temperature.toFixed(2);
+        probeTopK.value = String(probe.topK);
+        probeTopKVal.textContent = String(probe.topK);
+        probeRepPen.value = String(probe.repetitionPenalty);
+        probeRepPenVal.textContent = probe.repetitionPenalty.toFixed(2);
+        probeOutTitle.textContent = probe.label;
+        probeOutBadge.textContent = probe.badge;
+        for (const b of probeChips.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", String(b.dataset.probe === activeProbeId));
+        }
+      }
+
+      function renderProbeChips() {
+        probeChips.replaceChildren();
+        for (const p of WILD_PROBES) {
+          const btn = el("button", {
+            type: "button",
+            className: "dg-chip",
+            dataset: { probe: p.id },
+            "aria-pressed": String(p.id === activeProbeId),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            abortActiveRun();
+            selectProbe(p);
+            syncControls();
+            if (modelReady) void runSingleProbe();
+          });
+          probeChips.append(btn);
+        }
+      }
+
+      async function runSingleProbe() {
+        const prompt = wildPrompt.value;
+        if (!modelReady || !prompt.trim()) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        const temperature = clampTemperature(probeTemp.value);
+        const topK = clampTopK(probeTopK.value);
+        const repetitionPenalty = clampRepetitionPenalty(probeRepPen.value);
+        const probeMeta = WILD_PROBES.find((p) => p.id === activeProbeId);
+        const maxNewTokens = probeMeta?.maxNewTokens ?? 48;
+        let streamed = "";
+        probeOutBox.replaceChildren(
+          el("span", { className: "dg-prefix-span", textContent: prompt }),
+          el("span", { className: "dg-gen-span", textContent: "" }),
+        );
+        syncControls();
+        setStatus(`Running probe (T=${temperature.toFixed(2)}, top_k=${topK}, rep_pen=${repetitionPenalty.toFixed(2)})…`, false);
+
+        const { jobId, promise } = engine.generate(
+          {
+            prompt,
+            maxNewTokens,
+            temperature,
+            topK,
+            repetitionPenalty,
+            includeNextToken: false,
+          },
+          {
+            onToken: ({ chunk }) => {
+              if (mySeq !== runSeq) return;
+              streamed += chunk;
+              probeOutBox.replaceChildren(
+                el("span", { className: "dg-prefix-span", textContent: prompt }),
+                el("span", { className: "dg-gen-span", textContent: streamed }),
+              );
+            },
+          },
+        );
+        activeJobId = jobId;
+
+        try {
+          const res = await promise;
+          if (mySeq !== runSeq) return;
+          probeOutBox.replaceChildren(
+            el("span", { className: "dg-prefix-span", textContent: prompt }),
+            el("span", { className: "dg-gen-span", textContent: res.continuation || "(empty)" }),
+          );
+          const rep = res.repetition || {};
+          mUniqueRatio.textContent = rep.uniqueWordRatio != null ? `${(rep.uniqueWordRatio * 100).toFixed(0)}%` : "–";
+          mRepeatRate.textContent = rep.repeatedTrigramRatio != null ? `${(rep.repeatedTrigramRatio * 100).toFixed(1)}%` : "–";
+          mLoopFlag.textContent = rep.isDegenerateLoop ? "Yes (loop)" : "No";
+          mLoopFlag.className = rep.isDegenerateLoop ? "warn" : "good";
+          mProbeMeta.textContent = `${formatDurationMs(res.ms)} · ${res.nanCount} NaN`;
+          mProbeMeta.className = res.nanCount === 0 ? "good" : "bad";
+          setStatus(
+            `Probe completed ${res.outTokens} tokens in ${formatDurationMs(res.ms)} (${res.nanCount} NaN).`,
+            false,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Probe failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            activeJobId = 0;
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAllStressProbes() {
+        if (!modelReady) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        suiteTbody.replaceChildren();
+        syncControls();
+        setStatus("Running all 5 base-model stress probes sequentially…", false);
+
+        try {
+          let totalMs = 0;
+          let totalNan = 0;
+          for (let i = 0; i < WILD_PROBES.length; i++) {
+            if (mySeq !== runSeq) return;
+            const p = WILD_PROBES[i];
+            setStatus(`Stress suite ${i + 1}/${WILD_PROBES.length}: ${p.label}…`, false);
+            const { jobId, promise } = engine.generate({
+              prompt: p.prompt,
+              maxNewTokens: p.maxNewTokens,
+              temperature: p.temperature,
+              topK: p.topK,
+              repetitionPenalty: p.repetitionPenalty,
+              includeNextToken: false,
+            });
+            activeJobId = jobId;
+            const res = await promise;
+            if (mySeq !== runSeq) return;
+            totalMs += res.ms || 0;
+            totalNan += res.nanCount || 0;
+            const rep = res.repetition || {};
+
+            suiteTbody.append(
+              el(
+                "tr",
+                {},
+                el("td", {}, el("strong", { textContent: p.label })),
+                el("td", { className: "mono", textContent: `T=${p.temperature.toFixed(2)} · k=${p.topK} · pen=${p.repetitionPenalty.toFixed(2)}` }),
+                el("td", { lang: "en", textContent: res.continuation || "(empty)" }),
+                el(
+                  "td",
+                  { className: "mono" },
+                  `${((rep.uniqueWordRatio ?? 1) * 100).toFixed(0)}% uniq · ${((rep.repeatedTrigramRatio ?? 0) * 100).toFixed(1)}% 3-gram`,
+                ),
+                el("td", { className: "mono", textContent: `${formatDurationMs(res.ms)} · ${res.nanCount} NaN` }),
+              ),
+            );
+            await yieldToMain();
+          }
+          setStatus(
+            `Completed all 5 failure-mode stress probes in ${formatDurationMs(totalMs)} (${totalNan} NaN).`,
+            false,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Stress suite failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            activeJobId = 0;
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      selectProbe(WILD_PROBES[0]);
+      renderProbeChips();
+      syncControls();
+
+      wildPrompt.addEventListener("input", () => {
+        abortActiveRun();
+        syncControls();
+      });
+      probeTemp.addEventListener("input", () => {
+        probeTempVal.textContent = clampTemperature(probeTemp.value).toFixed(2);
+      });
+      probeTopK.addEventListener("input", () => {
+        probeTopKVal.textContent = String(clampTopK(probeTopK.value));
+      });
+      probeRepPen.addEventListener("input", () => {
+        probeRepPenVal.textContent = clampRepetitionPenalty(probeRepPen.value).toFixed(2);
+      });
+
+      runProbeBtn.addEventListener("click", () => void runSingleProbe());
+      runSuiteBtn.addEventListener("click", () => void runAllStressProbes());
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        if (activeJobId) engine.cancel(activeJobId);
+        runSeq += 1;
+        activeJobId = 0;
+        busy = false;
+        setStatus("Stress probe cancelled cleanly.", false);
+        syncControls();
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        label: "DistilGPT-2",
+        model: {
+          modelId: "Xenova/distilgpt2",
+          runtime: "transformers.js",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          void runSingleProbe();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          activeJobId = 0;
+          modelReady = false;
+          busy = false;
+          engine.dispose("DistilGPT-2 released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          activeJobId = 0;
+          modelReady = false;
+          busy = false;
+          setStatus("", false);
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
