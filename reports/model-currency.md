@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T13:22:32.530Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T13:37:45.912Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **474** · scanned: **474** · unique HF repos health-checked: **605**
-  (470 cited · 449 weight-serving · 48 config/tokenizer-only)
+- Built routes: **475** · scanned: **475** · unique HF repos health-checked: **607**
+  (471 cited · 450 weight-serving · 48 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -321,6 +321,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `camembert-ner` (transformers.js, q8): `Xenova/camembert-ner`
 - `rtdetr-v2-r18vd` (transformers.js, q8): `onnx-community/rtdetr_v2_r18vd-ONNX`
 - `opus-mt-ar-en` (transformers.js, q8): `Xenova/opus-mt-ar-en`
+- `deberta-v3-large-zeroshot-v2-0` (transformers.js, int8): `onnx-community/deberta-v3-large-zeroshot-v2.0-ONNX`
 - `chinese-roberta-wwm-fill-mask` (transformers.js, q8): `Xenova/bert-base-chinese`, `onnx-community/chinese-roberta-wwm-ext-ONNX`
 - `mms-tts` (transformers.js, q8): `Xenova/mms-tts-ara`, `Xenova/mms-tts-deu`, `Xenova/mms-tts-eng`, `Xenova/mms-tts-fra`, `Xenova/mms-tts-hin`, `Xenova/mms-tts-kor`, `Xenova/mms-tts-por`, `Xenova/mms-tts-rus`, `Xenova/mms-tts-spa`, `Xenova/mms-tts-vie`, `Xenova/mms-tts-yor`
 - `mms-tts-german` (transformers.js, q8): `Xenova/mms-tts-deu`
