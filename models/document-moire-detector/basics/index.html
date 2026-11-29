@@ -1,0 +1,841 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/document-moire-detector/basics/" />
+    <meta property="og:url" content="https://webai.show/models/document-moire-detector/basics/" />
+    <title>Basics: 2D Spatial Frequency, Moiré Sweep &amp; Patch Map · Document Moiré Detector ViT · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect Document Moiré Detector ViT (onnx-community/document-moire-detector-ONNX, Apache-2.0, 22.44 MB WASM q8): live 2D DFT spatial frequency spectrum, 0%->100% LCD moiré strength sweep, and 4x4 patch occlusion sensitivity heatmap."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../moire.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🛡️</text></svg>"
+    />
+    <style>
+      #heat-canvas {
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .dm-spec-pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+        gap: 0.85rem;
+      }
+    </style>
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Document Moiré Detector ViT</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="dm-badges">
+        <span class="dm-badge">image-classification · basics</span>
+        <span class="dm-badge dm-badge-accent">2D DFT Spectrum · 16×16 Patch Map</span>
+        <span class="dm-badge">WASM q8 · 22.44 MB</span>
+        <span class="dm-badge dm-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Inside Moiré Detection: Spatial Frequency Sweep &amp; Patch Sensitivity</h1>
+      <p class="lede">
+        LCD screen recapture injects periodic beat peaks into the <strong>2D spatial frequency spectrum</strong>.
+        Sweep synthetic moiré interference from <strong>0% → 100%</strong> to watch high-frequency DFT energy
+        climb and flip the DeiT-Small/16 logits, then run a <strong>4×4 occlusion sweep</strong> (16 real passes)
+        to locate where screen stripes drive the decision.
+      </p>
+      <nav class="ladder-nav" aria-label="Document Moiré Detector use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: 2D Spectrum &amp; Patch Map</a>
+        <a href="../practical/">Practical: Batch KYC Screening</a>
+        <a href="../wild/">Wild: JPEG, Blur &amp; Scan-Line Lab</a>
+        <a href="../multi-model/">Multi-model: Moiré Gate → PP-OCRv5</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="arch-h">
+        <h2 id="arch-h">1 · DeiT-Small/16 ViT pipeline inside the detector</h2>
+        <p class="muted">
+          Exact parameters from <code>onnx-community/document-moire-detector-ONNX/config.json</code>:
+          <code>image_size: 224</code>, <code>patch_size: 16</code> (<code>14×14 = 196</code> patches),
+          <code>num_hidden_layers: 12</code>, <code>num_attention_heads: 6</code>, <code>hidden_size: 384</code>.
+        </p>
+        <div class="dm-hier-grid" id="arch-grid"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h">2 · 2D DFT Spatial Frequency &amp; Moiré Strength Sweep (0% → 100%)</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Document starter plates"></div>
+
+        <label class="dm-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop a document, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Computes live 64×64 2D DFT spectrum + real WASM sweeps locally</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload a document image for spatial frequency and patch analysis" />
+        </label>
+
+        <div class="dm-toolbar">
+          <div class="dm-field">
+            <label for="strength-range">Preview LCD Moiré Strength: <output id="strength-out" for="strength-range">35%</output></label>
+            <input id="strength-range" type="range" min="0" max="100" step="5" value="35" />
+          </div>
+          <button id="sweep-btn" class="primary" type="button" disabled>Run 0% → 100% Moiré Sweep (6 passes)</button>
+          <button id="occ-btn" class="secondary" type="button" disabled>Run 4×4 Patch Occlusion (16 passes)</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="dm-spec-pair">
+          <div class="dm-stage">
+            <canvas
+              id="spec-input-canvas"
+              width="320"
+              height="320"
+              aria-label="Document plate with active synthetic LCD moiré interference"
+            ></canvas>
+            <p class="dm-stage-note" id="spec-input-note">Document preview with LCD interference</p>
+          </div>
+          <div class="dm-stage">
+            <canvas
+              id="spec-fft-canvas"
+              width="256"
+              height="256"
+              aria-label="Centered 2D spatial frequency log-magnitude spectrum with dashed high-frequency ring"
+            ></canvas>
+            <p class="dm-stage-note" id="spec-fft-note">
+              Centered 2D DFT magnitude (bright off-center peaks inside/outside dashed ring = periodic moiré waves)
+            </p>
+          </div>
+        </div>
+
+        <div class="dm-metrics" aria-label="Spatial frequency and sweep metrics">
+          <div class="dm-metric"><span>High-freq DFT energy</span><strong id="m-hf">–</strong></div>
+          <div class="dm-metric"><span>Mid-freq DFT energy</span><strong id="m-mf">–</strong></div>
+          <div class="dm-metric"><span>0% baseline Clean</span><strong id="m-clean0">–</strong></div>
+          <div class="dm-metric"><span>Flip threshold</span><strong id="m-flip-at">–</strong></div>
+          <div class="dm-metric"><span>Peak Moiré score</span><strong id="m-peak-moire">–</strong></div>
+          <div class="dm-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+        </div>
+
+        <div class="dm-table-wrap">
+          <table class="dm-table">
+            <caption>Live 0% → 100% LCD Moiré Strength Sweep vs 2D High-Frequency Energy</caption>
+            <thead>
+              <tr>
+                <th scope="col">Moiré strength</th>
+                <th scope="col">High-freq DFT</th>
+                <th scope="col">Clean prob</th>
+                <th scope="col">Moiré prob</th>
+                <th scope="col">Verdict</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="sweep-tbody">
+              <tr><td colspan="6" class="muted">Run the 0% → 100% sweep to measure where periodic interference flips the ViT logit.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="occ-h">
+        <h2 id="occ-h">3 · 4×4 Patch Occlusion Sensitivity Map (16×16 ViT Patches)</h2>
+        <p class="muted">
+          Masks one 56×56 region (covering ~3.5×3.5 patches of the 14×14 ViT token grid) at a time on the current
+          preview strength and measures how much the baseline Top-1 score drops.
+        </p>
+
+        <div class="dm-toolbar">
+          <div class="dm-field">
+            <label for="mask-select">Occlusion mask fill</label>
+            <select id="mask-select">
+              <option value="neutral" selected>Neutral mid-gray (128, 128, 128)</option>
+              <option value="black">Solid black (0, 0, 0)</option>
+            </select>
+          </div>
+          <button id="overlay-btn" class="dm-chip" type="button" aria-pressed="true">Heatmap overlay: On</button>
+          <button id="patch-grid-btn" class="dm-chip" type="button" aria-pressed="false">14×14 ViT patch grid: Off</button>
+        </div>
+
+        <div class="dm-grid-2">
+          <div class="dm-stage">
+            <canvas
+              id="heat-canvas"
+              width="448"
+              height="448"
+              aria-label="4 by 4 occlusion sensitivity heatmap over the 224 by 224 ViT input; click any cell to inspect"
+            ></canvas>
+            <div class="dm-heatmap-legend">
+              <span>Low impact</span>
+              <span class="dm-heat-bar" aria-hidden="true"></span>
+              <span>Critical patch region (large drop)</span>
+            </div>
+            <p class="dm-stage-note" id="heat-note">Click any cell after running the 4×4 occlusion sweep.</p>
+          </div>
+
+          <div>
+            <div class="dm-metrics" aria-label="Patch occlusion diagnostics">
+              <div class="dm-metric"><span>Baseline class</span><strong id="o-target">–</strong></div>
+              <div class="dm-metric"><span>Baseline score</span><strong id="o-base">–</strong></div>
+              <div class="dm-metric"><span>Peak cell drop</span><strong id="o-peak">–</strong></div>
+              <div class="dm-metric"><span>Label flips (of 16)</span><strong id="o-flips">–</strong></div>
+              <div class="dm-metric"><span>Mean pass ms</span><strong id="o-ms">–</strong></div>
+            </div>
+            <div class="dm-stage" id="cell-inspector">
+              <p class="dm-stage-note" id="cell-detail">Selected 56×56 cell details appear here after running.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="dm-table-wrap">
+          <table class="dm-table">
+            <caption>4×4 region occlusion sensitivity ranking (sorted by target-class probability drop)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Cell</th>
+                <th scope="col">56×56 region</th>
+                <th scope="col">Occluded score</th>
+                <th scope="col">Score drop</th>
+                <th scope="col">Occluded Top-1</th>
+                <th scope="col">Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="occ-tbody">
+              <tr><td colspan="6" class="muted">Run the 4×4 Patch Occlusion sweep above to populate cell scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../moire-core.mjs" data-lines="460-562">
+          <summary>Show the code — moire-core.mjs: computeSpatialSpectrum() (2D DFT energy ratio)</summary>
+        </details>
+        <details class="show-code" data-src="../moire-core.mjs" data-lines="564-644">
+          <summary>Show the code — moire-core.mjs: computeOcclusionGrid() &amp; computeOcclusionSaliency()</summary>
+        </details>
+        <details class="show-code" data-src="../moire.js" data-lines="806-846">
+          <summary>Show the code — moire.js: drawSpectrumCanvas() (centered 2D DFT log-magnitude plot)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/Jwalit/document-moire-detector" target="_blank" rel="noopener">Jwalit/document-moire-detector (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/onnx-community/document-moire-detector-ONNX/blob/main/config.json" target="_blank" rel="noopener">onnx-community/document-moire-detector-ONNX config.json</a></li>
+          <li><a href="https://arxiv.org/abs/2012.12877" target="_blank" rel="noopener">DeiT: Training data-efficient image transformers (arXiv:2012.12877)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Batch KYC Screening) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        clamp,
+        computeOcclusionGrid,
+        computeOcclusionSaliency,
+        computeSpatialSpectrum,
+        findLabelScore,
+        formatPct,
+        INPUT_SIZE,
+        MOIRE_SWEEP_STEPS,
+        PRESET_PLATES,
+        Q8_SIZE_MB,
+        summarizeMoireSweep,
+        VIT_ARCHITECTURE_STAGES,
+      } from "../moire-core.mjs";
+      import {
+        drawOcclusionHeatmap,
+        drawPreviewCanvas,
+        drawSpectrumCanvas,
+        loadUploadedImageFile,
+        MoireEngine,
+        prepareDocumentSource,
+        renderPlateStrip,
+        resolvePlateSource,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../moire.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const strengthRange = $("strength-range");
+      const strengthOut = $("strength-out");
+      const maskSelect = $("mask-select");
+      const overlayBtn = $("overlay-btn");
+      const patchGridBtn = $("patch-grid-btn");
+      const sweepBtn = $("sweep-btn");
+      const occBtn = $("occ-btn");
+      const stopBtn = $("stop-btn");
+      const specInputCanvas = $("spec-input-canvas");
+      const specFftCanvas = $("spec-fft-canvas");
+      const heatCanvas = $("heat-canvas");
+
+      const engine = new MoireEngine();
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let hasInputError = false;
+      let currentSource = null;
+      let currentObjectUrl = null;
+      let currentLabel = "";
+      let showOverlay = true;
+      let showPatchGrid = false;
+      let sweepRows = [];
+      let saliency = null;
+      let selectedCellIdx = -1;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function getStrength() {
+        return clamp(Number(strengthRange.value) / 100, 0, 1);
+      }
+
+      function renderArchCards() {
+        const cards = VIT_ARCHITECTURE_STAGES.map((st) => {
+          const card = document.createElement("article");
+          card.className = "dm-hier-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = `${st.stage} · ${st.name}`;
+          const meta = document.createElement("p");
+          meta.className = "mono";
+          meta.textContent = st.shape;
+          const desc = document.createElement("p");
+          desc.textContent = st.detail;
+          card.append(h3, meta, desc);
+          return card;
+        });
+        $("arch-grid").replaceChildren(...cards);
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        sweepBtn.disabled = !modelReady || locked || !currentSource;
+        occBtn.disabled = !modelReady || locked || !currentSource;
+        stopBtn.disabled = !busy;
+        strip.setDisabled(locked);
+        fileInput.disabled = locked;
+        strengthRange.disabled = locked || !currentSource;
+        maskSelect.disabled = locked;
+      }
+
+      function renderSpectrumPreview() {
+        const strength = getStrength();
+        strengthOut.textContent = `${Math.round(strength * 100)}%`;
+        if (!currentSource) {
+          $("m-hf").textContent = "–";
+          $("m-mf").textContent = "–";
+          return null;
+        }
+        const prep = prepareDocumentSource(currentSource, {
+          targetSize: INPUT_SIZE,
+          moireStrength: strength,
+        });
+        drawPreviewCanvas(specInputCanvas, prep.canvas, { maxWidth: 320, maxHeight: 320 });
+        $("spec-input-note").textContent =
+          `${currentLabel} · 224×224 ViT input · ${Math.round(strength * 100)}% LCD moiré`;
+
+        const spectrum = computeSpatialSpectrum(prep.rgba, prep.width, prep.height, { size: 64 });
+        drawSpectrumCanvas(specFftCanvas, spectrum, { displaySize: 256 });
+        $("m-hf").textContent = formatPct(spectrum.highFreqRatio);
+        $("m-mf").textContent = formatPct(spectrum.midFreqRatio);
+        renderHeatmapCanvas();
+        return { prep, spectrum };
+      }
+
+      function renderHeatmapCanvas() {
+        if (!currentSource) {
+          const ctx = heatCanvas.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
+          return;
+        }
+        const basePrep = prepareDocumentSource(currentSource, {
+          targetSize: INPUT_SIZE,
+          moireStrength: getStrength(),
+        });
+        const cells = saliency?.cells || computeOcclusionGrid(4, INPUT_SIZE, INPUT_SIZE);
+        drawOcclusionHeatmap(heatCanvas, basePrep.canvas, cells, {
+          size: 448,
+          selectedIndex: selectedCellIdx,
+          showHeat: Boolean(saliency) && showOverlay,
+          showPatchGrid,
+        });
+      }
+
+      function selectCell(idx) {
+        selectedCellIdx = idx;
+        renderHeatmapCanvas();
+        const cell = saliency?.cells?.find((c) => c.index === idx);
+        if (!cell) {
+          $("cell-detail").textContent = "Run the 4×4 Patch Occlusion sweep to inspect individual 56×56 regions.";
+          return;
+        }
+        const sign = cell.drop >= 0 ? "-" : "+";
+        $("cell-detail").textContent =
+          `Cell [${cell.row + 1}, ${cell.col + 1}] (${cell.x}..${cell.x + cell.w}, ${cell.y}..${cell.y + cell.h}): ` +
+          `target "${saliency.targetLabel}" went from ${formatPct(saliency.baselineScore)} → ${formatPct(cell.targetScore)} ` +
+          `(${sign}${formatPct(Math.abs(cell.drop))}) · Top-1: ${cell.top1Label} (${formatPct(cell.top1Score)})` +
+          (cell.labelFlipped ? " [LABEL FLIPPED]" : "");
+      }
+
+      function renderSweepTable() {
+        const tbody = $("sweep-tbody");
+        if (!sweepRows.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = "Run the 0% → 100% sweep to measure where periodic interference flips the ViT logit.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const rows = sweepRows.map((r) => {
+          const tr = document.createElement("tr");
+          const cols = [
+            `${Math.round(r.strength * 100)}%`,
+            formatPct(r.highFreqRatio),
+            formatPct(r.analysis.cleanScore),
+            formatPct(r.analysis.moireScore),
+          ];
+          cols.forEach((txt) => {
+            const td = document.createElement("td");
+            td.className = "mono";
+            td.textContent = txt;
+            tr.append(td);
+          });
+          const tagTd = document.createElement("td");
+          const tag = document.createElement("span");
+          tag.className = "dm-tag";
+          tag.dataset.tier = r.analysis.isMoire ? "bad" : "good";
+          tag.textContent = r.analysis.isMoire ? "moire" : "clean";
+          tagTd.append(tag);
+          tr.append(tagTd);
+          const msTd = document.createElement("td");
+          msTd.className = "mono";
+          msTd.textContent = `${r.ms} ms`;
+          tr.append(msTd);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+
+        const sum = summarizeMoireSweep(sweepRows);
+        $("m-clean0").textContent = sum.cleanStart == null ? "–" : formatPct(sum.cleanStart);
+        $("m-flip-at").textContent = sum.flipStrength == null ? "All clean" : `${Math.round(sum.flipStrength * 100)}%`;
+        $("m-peak-moire").textContent = sum.peakMoireScore == null ? "–" : formatPct(sum.peakMoireScore);
+      }
+
+      function renderOcclusionTable() {
+        const tbody = $("occ-tbody");
+        if (!saliency || !saliency.cells.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = "Run the 4×4 Patch Occlusion sweep above to populate cell scores.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const sorted = [...saliency.cells].sort((a, b) => b.drop - a.drop);
+        const rows = sorted.map((c) => {
+          const tr = document.createElement("tr");
+          const cells = [
+            `[${c.row + 1}, ${c.col + 1}]`,
+            `(${c.x},${c.y}) ${c.w}×${c.h}`,
+            formatPct(c.targetScore),
+            `${c.drop >= 0 ? "-" : "+"}${formatPct(Math.abs(c.drop))}`,
+            `${c.top1Label} (${formatPct(c.top1Score)})${c.labelFlipped ? " · flip" : ""}`,
+          ];
+          cells.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i > 0) td.className = "mono";
+            if (i === 3 && c.drop > 0.05) td.classList.add("is-bad");
+            if (i === 4 && c.labelFlipped) td.classList.add("is-bad");
+            td.textContent = txt;
+            tr.append(td);
+          });
+          const actTd = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary dm-row-btn";
+          btn.textContent = "Focus";
+          btn.setAttribute("aria-label", `Focus cell ${c.row + 1}, ${c.col + 1}`);
+          btn.addEventListener("click", () => selectCell(c.index));
+          actTd.append(btn);
+          tr.append(actTd);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      function clearResults() {
+        sweepRows = [];
+        saliency = null;
+        selectedCellIdx = -1;
+        for (const id of ["m-clean0", "m-flip-at", "m-peak-moire", "o-target", "o-base", "o-peak", "o-flips", "o-ms"]) {
+          $(id).textContent = "–";
+        }
+        $("m-nan").textContent = "0";
+        $("cell-detail").textContent = "Selected 56×56 cell details appear here after running.";
+        renderSweepTable();
+        renderOcclusionTable();
+      }
+
+      async function runMoireSweep() {
+        if (!modelReady || busy || readingFile || !currentSource) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        sweepRows = [];
+        let totalNan = 0;
+        syncControls();
+        renderSweepTable();
+
+        try {
+          for (let i = 0; i < MOIRE_SWEEP_STEPS.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const strength = MOIRE_SWEEP_STEPS[i];
+            setStatus(`Moiré sweep ${i + 1} / ${MOIRE_SWEEP_STEPS.length} (${Math.round(strength * 100)}% interference)…`);
+            const prep = prepareDocumentSource(currentSource, {
+              targetSize: INPUT_SIZE,
+              moireStrength: strength,
+            });
+            const spectrum = computeSpatialSpectrum(prep.rgba, prep.width, prep.height, { size: 64 });
+            const res = await engine.classify({ rgba: prep.rgba, width: prep.width, height: prep.height });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            totalNan += res.nanCount;
+            sweepRows.push({
+              strength,
+              highFreqRatio: spectrum.highFreqRatio,
+              analysis: res.analysis,
+              ms: res.ms,
+            });
+            $("m-nan").textContent = String(totalNan);
+            renderSweepTable();
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          const sum = summarizeMoireSweep(sweepRows);
+          setStatus(
+            `Moiré sweep complete (6 passes): ` +
+              (sum.flipStrength != null
+                ? `flipped to moiré at ${Math.round(sum.flipStrength * 100)}% strength (peak ${formatPct(sum.peakMoireScore)}).`
+                : `stayed clean across 0%→100% (peak moiré ${formatPct(sum.peakMoireScore || 0)}).`),
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Sweep failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runOcclusionSweep() {
+        if (!modelReady || busy || readingFile || !currentSource) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        saliency = null;
+        selectedCellIdx = -1;
+        syncControls();
+        renderHeatmapCanvas();
+
+        try {
+          const strength = getStrength();
+          setStatus(`Running baseline 224×224 pass (${Math.round(strength * 100)}% moiré)…`);
+          const basePrep = prepareDocumentSource(currentSource, {
+            targetSize: INPUT_SIZE,
+            moireStrength: strength,
+          });
+          const baseRes = await engine.classify({ rgba: basePrep.rgba, width: basePrep.width, height: basePrep.height });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const baseTop1 = baseRes.analysis.top1;
+          if (!baseTop1) throw new Error("Baseline pass returned zero valid classes.");
+          const targetLabel = baseTop1.label;
+          const baselineScore = baseTop1.score;
+          $("o-target").textContent = targetLabel;
+          $("o-base").textContent = formatPct(baselineScore);
+
+          let totalMs = baseRes.ms;
+          let totalNan = baseRes.nanCount;
+          const grid = computeOcclusionGrid(4, INPUT_SIZE, INPUT_SIZE);
+          const cellRuns = [];
+          const maskMode = maskSelect.value === "black" ? "black" : "neutral";
+
+          for (let i = 0; i < grid.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const cell = grid[i];
+            setStatus(`Patch occlusion pass ${i + 1} / ${grid.length} (cell [${cell.row + 1}, ${cell.col + 1}])…`);
+            const masked = prepareDocumentSource(currentSource, {
+              targetSize: INPUT_SIZE,
+              moireStrength: strength,
+              maskRect: cell,
+              maskMode,
+            });
+            const res = await engine.classify({ rgba: masked.rgba, width: masked.width, height: masked.height });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            totalMs += res.ms;
+            totalNan += res.nanCount;
+            const targetScore = findLabelScore(res.scores, targetLabel);
+            const occTop1 = res.analysis.top1 || { label: "", score: 0 };
+            cellRuns.push({
+              ...cell,
+              targetScore,
+              top1Label: occTop1.label,
+              top1Score: occTop1.score,
+              ms: res.ms,
+            });
+            saliency = computeOcclusionSaliency(baselineScore, targetLabel, cellRuns);
+            renderHeatmapCanvas();
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          saliency = computeOcclusionSaliency(baselineScore, targetLabel, cellRuns);
+          const meanMs = Math.round(totalMs / (grid.length + 1));
+          $("o-peak").textContent = saliency.mostCritical
+            ? `-${formatPct(Math.max(0, saliency.mostCritical.drop))} [${saliency.mostCritical.row + 1},${saliency.mostCritical.col + 1}]`
+            : "–";
+          $("o-flips").textContent = `${saliency.flipCount} / ${grid.length}`;
+          $("o-ms").textContent = `${meanMs} ms`;
+          $("m-nan").textContent = String(totalNan);
+          renderOcclusionTable();
+          selectCell(saliency.mostCritical ? saliency.mostCritical.index : 0);
+
+          setStatus(
+            `4×4 patch occlusion complete (${grid.length} passes, ${meanMs} ms/pass): ` +
+              `peak drop at [${(saliency.mostCritical?.row ?? 0) + 1}, ${(saliency.mostCritical?.col ?? 0) + 1}], ` +
+              `${saliency.flipCount} label flip(s).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Patch occlusion failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelOperation() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        if (saliency?.cells?.length) renderOcclusionTable();
+        setStatus("Sweep cancelled.");
+      }
+
+      async function adoptSource(source, label, { objectUrl = null, defaultStrength = 0.35 } = {}) {
+        hasInputError = false;
+        runSeq += 1;
+        busy = false;
+        readingFile = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentSource = source;
+        currentLabel = label;
+        strengthRange.value = String(Math.round(clamp(defaultStrength, 0, 1) * 100));
+        clearResults();
+        renderSpectrumPreview();
+        syncControls();
+        if (modelReady) await runMoireSweep();
+        else setStatus(`Loaded "${label}". Prepare Document Moiré Detector ViT above to sweep.`);
+      }
+
+      async function selectPlate(plate) {
+        if (busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        strip.markActive(plate.id);
+        setStatus(`Loading "${plate.label}"…`);
+        try {
+          const { source } = await resolvePlateSource(plate);
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          syncControls();
+          await adoptSource(source, plate.label, {
+            defaultStrength: plate.defaultMoireStrength > 0 ? plate.defaultMoireStrength : 0.35,
+          });
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "document"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          readingFile = false;
+          syncControls();
+          strip.markActive("");
+          await adoptSource(img, name, { objectUrl, defaultStrength: 0.35 });
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      heatCanvas.addEventListener("click", (evt) => {
+        if (!saliency?.cells?.length) return;
+        const rect = heatCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const col = Math.min(3, Math.max(0, Math.floor(((evt.clientX - rect.left) / rect.width) * 4)));
+        const row = Math.min(3, Math.max(0, Math.floor(((evt.clientY - rect.top) / rect.height) * 4)));
+        selectCell(row * 4 + col);
+      });
+
+      const strip = renderPlateStrip($("sample-strip"), PRESET_PLATES, (p) => void selectPlate(p), {
+        activeId: PRESET_PLATES[0].id,
+      });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked: () => busy || readingFile,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          imgSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: () => busy || readingFile });
+
+      strengthRange.addEventListener("input", () => {
+        renderSpectrumPreview();
+      });
+      overlayBtn.addEventListener("click", () => {
+        showOverlay = !showOverlay;
+        overlayBtn.setAttribute("aria-pressed", showOverlay ? "true" : "false");
+        overlayBtn.textContent = showOverlay ? "Heatmap overlay: On" : "Heatmap overlay: Off";
+        renderHeatmapCanvas();
+      });
+      patchGridBtn.addEventListener("click", () => {
+        showPatchGrid = !showPatchGrid;
+        patchGridBtn.setAttribute("aria-pressed", showPatchGrid ? "true" : "false");
+        patchGridBtn.textContent = showPatchGrid ? "14×14 ViT patch grid: On" : "14×14 ViT patch grid: Off";
+        renderHeatmapCanvas();
+      });
+      sweepBtn.addEventListener("click", () => void runMoireSweep());
+      occBtn.addEventListener("click", () => void runOcclusionSweep());
+      stopBtn.addEventListener("click", cancelOperation);
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Document Moiré Detector ViT",
+        model: {
+          modelId: "onnx-community/document-moire-detector-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentSource && !busy && !readingFile && !hasInputError) void runMoireSweep();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Document Moiré Detector ViT released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearResults();
+          renderHeatmapCanvas();
+          syncControls();
+          setStatus("Document Moiré Detector ViT released from memory. Reload above whenever you're ready.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      renderArchCards();
+      hydrateShowCode();
+      void selectPlate(PRESET_PLATES[0]);
+    </script>
+  </body>
+</html>
