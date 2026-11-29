@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T11:14:57.856Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T11:20:08.353Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **461** · scanned: **461** · unique HF repos health-checked: **579**
-  (457 cited · 436 weight-serving · 47 config/tokenizer-only)
+- Built routes: **462** · scanned: **462** · unique HF repos health-checked: **581**
+  (458 cited · 437 weight-serving · 47 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -356,6 +356,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mobilenetv4-conv-small-e2400-r224-in1k` (transformers.js, fp32): `onnx-community/mobilenetv4_conv_small.e2400_r224_in1k`
 - `depth-anything-v2-large` (transformers.js, fp16): `onnx-community/depth-anything-v2-large`
 - `pp-doclayoutv3` (raw-ort, fp32): `alex-dinh/PP-DocLayoutV3-ONNX`
+- `swin-base-patch4-window7-224` (transformers.js, q8): `Xenova/swin-base-patch4-window7-224`
 - `gliner-zero-shot-ner` (raw-ort, q8): `onnx-community/gliner_small-v2.1`
 - `neobert` (transformers.js, q8): `onnx-community/NeoBERT-ONNX`
 - `detr-panoptic` (transformers.js, q8): `Xenova/detr-resnet-50-panoptic`
