@@ -515,6 +515,16 @@ test("all 5 routes: landmarks, loaders, literal IDs, uploads, Pack Bar, and exac
     assert.match(html, /classList\.toggle\("err"/, `${rel} visible .status.err`);
     assert.match(html, /clearInputError\(/, `${rel} clearInputError()`);
     assert.match(html, /err\?\.isDisposed/, `${rel} isDisposed suppression`);
+    assert.doesNotMatch(
+      html,
+      /\binst\.dispose\s*\(/,
+      `${rel} must call engine.dispose(), not inst.dispose()`,
+    );
+    assert.match(
+      html,
+      /dispose:\s*(?:async\s*)?\([^)]*\)\s*=>\s*\{[\s\S]*?(?:engine|diseaseEngine|deidClient)\.dispose\(/,
+      `${rel} dispose hook must call worker client .dispose()`,
+    );
     assert.match(html, /onDispose:/, `${rel} onDispose`);
     assert.match(html, /pagehide/, `${rel} pagehide`);
     assert.match(html, /role="status"/, `${rel} role=status`);
