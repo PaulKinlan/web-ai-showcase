@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/opt-125m/wild/" />
+    <meta property="og:url" content="https://webai.show/models/opt-125m/wild/" />
+    <title>Wild: 7 Empirical Decoder Probes &amp; Base-Model Failure Lab · OPT-125M — Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test Xenova/opt-125m (406.08 MB ONNX / 408.19 MB WASM q4) live across 7 empirical decoder probes: greedy loop trap, repetition penalty rescue, T=1.45 entropy chaos, prompt-completion bias, few-shot pattern completion, JSON closure limits, and base-model vs instruction-tuned failure."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../opt.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⚡</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">opt-125m</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">wild</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Wild · 7 Empirical Decoder Probes · Loop Traps, Few-Shot Patterns &amp; No-RLHF Limits · Non-Commercial Research
+      </p>
+      <h1>Decoder Stress Lab &amp; Failure Modes: <em>Probing 125M Base Limits</em></h1>
+      <p class="lede">
+        <code>facebook/opt-125m</code> (<code>Xenova/opt-125m</code>, 406.08 MB ONNX / 408.19 MB
+        WASM <code>q4</code>) is a pretrained causal base model with zero RLHF or instruction
+        tuning. Run seven empirical decoder probes on-device: <strong>greedy loop traps</strong>,
+        <strong>repetition penalty rescue</strong>, <strong>T=1.45 entropy chaos</strong>,
+        <strong>prompt-completion bias</strong>, <strong>few-shot pattern completion</strong>,
+        <strong>JSON closure limits</strong>, and <strong>instruction refusal/drift</strong>.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="OPT-125M use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Decoding &amp; Context</a>
+      <a href="../practical/">Practical · Batch Studio</a>
+      <a href="./" aria-current="page">Wild · Decoder Stress Lab</a>
+      <a href="../multi-model/">Multi-model · Topic &amp; Risk Audit</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="probe-h">
+        <h2 id="probe-h" style="margin-top:0">1. Interactive Decoder Stress Probes (7 Probes)</h2>
+
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0 0 0.35rem;font-size:0.84rem">
+          Select an empirical probe (loads its prompt &amp; exact decoding hyperparameters):
+        </p>
+        <div class="opt-chips" id="probeChips" role="group" aria-label="Decoder stress probes"></div>
+
+        <div class="opt-callout warn" id="probeNote">
+          With greedy decoding (T=0) and repetition_penalty=1.0, a repeated prefix traps OPT-125M in a verbatim loop.
+        </div>
+
+        <div class="opt-field">
+          <label id="wildPromptLabel" for="wildPrompt">Empirical probe prompt</label>
+          <textarea
+            id="wildPrompt"
+            aria-labelledby="wildPromptLabel"
+            class="opt-textarea mono"
+            rows="3"
+            lang="en"
+            spellcheck="false"
+          ></textarea>
+        </div>
+
+        <div class="opt-toolbar">
+          <div class="opt-field" style="flex:1 1 9.5rem">
+            <label for="probeTemp">Temperature: <strong id="probeTempVal">0.00</strong></label>
+            <input id="probeTemp" type="range" min="0" max="1.5" step="0.05" value="0" />
+          </div>
+          <div class="opt-field" style="flex:1 1 8.5rem">
+            <label for="probeTopK">Top-K: <strong id="probeTopKVal">1</strong></label>
+            <input id="probeTopK" type="range" min="1" max="100" step="1" value="1" />
+          </div>
+          <div class="opt-field" style="flex:1 1 9.5rem">
+            <label for="probeRepPen">Repetition penalty: <strong id="probeRepPenVal">1.00</strong></label>
+            <input id="probeRepPen" type="range" min="1.0" max="1.5" step="0.02" value="1.00" />
+          </div>
+        </div>
+
+        <div class="opt-toolbar">
+          <button id="runProbeBtn" type="button" disabled>Run Selected Probe</button>
+          <button id="runSuiteBtn" type="button" class="secondary" disabled>Run All 7 Stress Probes</button>
+          <button id="cancelBtn" type="button" class="secondary" hidden>Cancel</button>
+        </div>
+
+        <p class="status" id="wildStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="opt-metrics" aria-label="Selected probe diagnostics">
+          <div class="opt-metric"><span>Unique word ratio</span><b id="mUniqueRatio">–</b></div>
+          <div class="opt-metric"><span>Repeated 3-gram %</span><b id="mRepeatRate">–</b></div>
+          <div class="opt-metric"><span>Loop detected</span><b id="mLoopFlag">–</b></div>
+          <div class="opt-metric"><span>Latency / NaN</span><b id="mProbeMeta">–</b></div>
+        </div>
+
+        <article class="opt-card" aria-live="polite">
+          <div class="opt-card-head">
+            <h3 id="probeOutTitle">Probe Output</h3>
+            <span class="opt-badge warn" id="probeOutBadge">Ready</span>
+          </div>
+          <div id="probeOutBox" class="opt-output-box" lang="en">
+            <span class="muted">Initialise OPT-125M above to run the selected empirical stress probe.</span>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel" aria-labelledby="suite-h">
+        <h2 id="suite-h" style="margin-top:0">2. All-7 Empirical Probe Comparison Table</h2>
+        <div class="opt-table-wrap">
+          <table class="opt-table">
+            <caption class="opt-sr-only">Live OPT-125M outputs and repetition metrics across all 7 empirical decoder probes</caption>
+            <thead>
+              <tr>
+                <th scope="col">Decoder Probe</th>
+                <th scope="col">Settings</th>
+                <th scope="col">Live Continuation</th>
+                <th scope="col">Unique / Repeat 3-gram</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="suiteTbody">
+              <tr><td colspan="5" class="muted">Press <strong>Run All 7 Stress Probes</strong> above to compare every decoder probe side by side.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Repetition Loop &amp; BPE Classification Source</h2>
+
+        <details class="show-code" data-src="../opt-core.mjs" data-lines="381-430">
+          <summary>Show the code — opt-core.mjs analyzeRepetition() 3-gram loop detector</summary>
+        </details>
+
+        <details class="show-code" data-src="../opt-core.mjs" data-lines="319-376">
+          <summary>Show the code — opt-core.mjs classifyBpePieces() &lt;/s&gt; &amp; Ġ BPE classifier</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Weights <strong>OPT-175B Non-Commercial Research</strong> (<a href="https://huggingface.co/facebook/opt-125m" target="_blank" rel="noopener">facebook/opt-125m</a> /
+      <a href="https://huggingface.co/Xenova/opt-125m" target="_blank" rel="noopener">Xenova/opt-125m</a>).
+      <a href="../multi-model/">Next: 2-Stage OPT-125M → DeBERTa-v3 Topic &amp; Risk NLI Audit →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        clampRepetitionPenalty,
+        clampTemperature,
+        clampTopK,
+        DTYPE,
+        formatDurationMs,
+        MODEL_SIZE_MB,
+        WILD_PROBES,
+      } from "../opt-core.mjs";
+      import {
+        el,
+        Opt125mEngine,
+        yieldToMain,
+      } from "../opt.js";
+
+      const engine = new Opt125mEngine();
+
+      const probeChips = document.getElementById("probeChips");
+      const probeNote = document.getElementById("probeNote");
+      const wildPrompt = document.getElementById("wildPrompt");
+      const probeTemp = document.getElementById("probeTemp");
+      const probeTempVal = document.getElementById("probeTempVal");
+      const probeTopK = document.getElementById("probeTopK");
+      const probeTopKVal = document.getElementById("probeTopKVal");
+      const probeRepPen = document.getElementById("probeRepPen");
+      const probeRepPenVal = document.getElementById("probeRepPenVal");
+      const runProbeBtn = document.getElementById("runProbeBtn");
+      const runSuiteBtn = document.getElementById("runSuiteBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const wildStatus = document.getElementById("wildStatus");
+
+      const mUniqueRatio = document.getElementById("mUniqueRatio");
+      const mRepeatRate = document.getElementById("mRepeatRate");
+      const mLoopFlag = document.getElementById("mLoopFlag");
+      const mProbeMeta = document.getElementById("mProbeMeta");
+      const probeOutTitle = document.getElementById("probeOutTitle");
+      const probeOutBadge = document.getElementById("probeOutBadge");
+      const probeOutBox = document.getElementById("probeOutBox");
+      const suiteTbody = document.getElementById("suiteTbody");
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activeJobId = 0;
+      let activeProbeId = WILD_PROBES[0].id;
+
+      function setStatus(text, isErr = false) {
+        wildStatus.textContent = text;
+        wildStatus.hidden = !text;
+        wildStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        runProbeBtn.disabled = !modelReady || busy || !wildPrompt.value.trim();
+        runSuiteBtn.disabled = !modelReady || busy;
+        cancelBtn.hidden = !busy;
+      }
+
+      function abortActiveRun() {
+        runSeq += 1;
+        if (busy && activeJobId) engine.cancel(activeJobId);
+        activeJobId = 0;
+        busy = false;
+        setStatus("", false);
+        syncControls();
+      }
+
+      function selectProbe(probe) {
+        activeProbeId = probe.id;
+        wildPrompt.value = probe.prompt;
+        probeNote.textContent = probe.expectedFailure;
+        probeTemp.value = String(probe.temperature);
+        probeTempVal.textContent = probe.temperature.toFixed(2);
+        probeTopK.value = String(probe.topK);
+        probeTopKVal.textContent = String(probe.topK);
+        probeRepPen.value = String(probe.repetitionPenalty);
+        probeRepPenVal.textContent = probe.repetitionPenalty.toFixed(2);
+        probeOutTitle.textContent = probe.label;
+        probeOutBadge.textContent = probe.badge;
+        for (const b of probeChips.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", String(b.dataset.probe === activeProbeId));
+        }
+      }
+
+      function renderProbeChips() {
+        probeChips.replaceChildren();
+        for (const p of WILD_PROBES) {
+          const btn = el("button", {
+            type: "button",
+            className: "opt-chip",
+            dataset: { probe: p.id },
+            "aria-pressed": String(p.id === activeProbeId),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            abortActiveRun();
+            selectProbe(p);
+            syncControls();
+            if (modelReady) void runSingleProbe();
+          });
+          probeChips.append(btn);
+        }
+      }
+
+      async function runSingleProbe() {
+        const prompt = wildPrompt.value;
+        if (!modelReady || !prompt.trim()) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        const temperature = clampTemperature(probeTemp.value);
+        const topK = clampTopK(probeTopK.value);
+        const repetitionPenalty = clampRepetitionPenalty(probeRepPen.value);
+        const probeMeta = WILD_PROBES.find((p) => p.id === activeProbeId);
+        const maxNewTokens = probeMeta?.maxNewTokens ?? 40;
+        let streamed = "";
+        probeOutBox.replaceChildren(
+          el("span", { className: "opt-prefix-span", textContent: prompt }),
+          el("span", { className: "opt-gen-span", textContent: "" }),
+        );
+        syncControls();
+        setStatus(`Running probe (T=${temperature.toFixed(2)}, top_k=${topK}, rep_pen=${repetitionPenalty.toFixed(2)})…`, false);
+
+        const { jobId, promise } = engine.generate(
+          {
+            prompt,
+            maxNewTokens,
+            temperature,
+            topK,
+            repetitionPenalty,
+            includeNextToken: false,
+          },
+          {
+            onToken: ({ chunk }) => {
+              if (mySeq !== runSeq) return;
+              streamed += chunk;
+              probeOutBox.replaceChildren(
+                el("span", { className: "opt-prefix-span", textContent: prompt }),
+                el("span", { className: "opt-gen-span", textContent: streamed }),
+              );
+            },
+          },
+        );
+        activeJobId = jobId;
+
+        try {
+          const res = await promise;
+          if (mySeq !== runSeq) return;
+          probeOutBox.replaceChildren(
+            el("span", { className: "opt-prefix-span", textContent: prompt }),
+            el("span", { className: "opt-gen-span", textContent: res.continuation || "(empty)" }),
+          );
+          const rep = res.repetition || {};
+          mUniqueRatio.textContent = rep.uniqueWordRatio != null ? `${(rep.uniqueWordRatio * 100).toFixed(0)}%` : "–";
+          mRepeatRate.textContent = rep.repeatedTrigramRatio != null ? `${(rep.repeatedTrigramRatio * 100).toFixed(1)}%` : "–";
+          mLoopFlag.textContent = rep.isDegenerateLoop ? "Yes (loop)" : "No";
+          mLoopFlag.className = rep.isDegenerateLoop ? "warn" : "good";
+          mProbeMeta.textContent = `${formatDurationMs(res.ms)} · ${res.nanCount} NaN`;
+          mProbeMeta.className = res.nanCount === 0 ? "good" : "bad";
+          setStatus(
+            `Probe completed ${res.outTokens} tokens in ${formatDurationMs(res.ms)} (${res.nanCount} NaN).`,
+            false,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Probe failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            activeJobId = 0;
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAllStressProbes() {
+        if (!modelReady) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        suiteTbody.replaceChildren();
+        syncControls();
+        setStatus(`Running all ${WILD_PROBES.length} empirical decoder probes sequentially…`, false);
+
+        try {
+          let totalMs = 0;
+          let totalNan = 0;
+          for (let i = 0; i < WILD_PROBES.length; i++) {
+            if (mySeq !== runSeq) return;
+            const p = WILD_PROBES[i];
+            setStatus(`Stress suite ${i + 1}/${WILD_PROBES.length}: ${p.label}…`, false);
+            const { jobId, promise } = engine.generate({
+              prompt: p.prompt,
+              maxNewTokens: p.maxNewTokens,
+              temperature: p.temperature,
+              topK: p.topK,
+              repetitionPenalty: p.repetitionPenalty,
+              includeNextToken: false,
+            });
+            activeJobId = jobId;
+            const res = await promise;
+            if (mySeq !== runSeq) return;
+            totalMs += res.ms || 0;
+            totalNan += res.nanCount || 0;
+            const rep = res.repetition || {};
+
+            suiteTbody.append(
+              el(
+                "tr",
+                {},
+                el("td", {}, el("strong", { textContent: p.label })),
+                el("td", { className: "mono", textContent: `T=${p.temperature.toFixed(2)} · k=${p.topK} · pen=${p.repetitionPenalty.toFixed(2)}` }),
+                el("td", { lang: "en", textContent: res.continuation || "(empty)" }),
+                el(
+                  "td",
+                  { className: "mono" },
+                  `${((rep.uniqueWordRatio ?? 1) * 100).toFixed(0)}% uniq · ${((rep.repeatedTrigramRatio ?? 0) * 100).toFixed(1)}% 3-gram`,
+                ),
+                el("td", { className: "mono", textContent: `${formatDurationMs(res.ms)} · ${res.nanCount} NaN` }),
+              ),
+            );
+            await yieldToMain();
+          }
+          setStatus(
+            `Completed all ${WILD_PROBES.length} empirical decoder probes in ${formatDurationMs(totalMs)} (${totalNan} NaN).`,
+            false,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Stress suite failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            activeJobId = 0;
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      selectProbe(WILD_PROBES[0]);
+      renderProbeChips();
+      syncControls();
+
+      wildPrompt.addEventListener("input", () => {
+        abortActiveRun();
+        syncControls();
+      });
+      probeTemp.addEventListener("input", () => {
+        probeTempVal.textContent = clampTemperature(probeTemp.value).toFixed(2);
+      });
+      probeTopK.addEventListener("input", () => {
+        probeTopKVal.textContent = String(clampTopK(probeTopK.value));
+      });
+      probeRepPen.addEventListener("input", () => {
+        probeRepPenVal.textContent = clampRepetitionPenalty(probeRepPen.value).toFixed(2);
+      });
+
+      runProbeBtn.addEventListener("click", () => void runSingleProbe());
+      runSuiteBtn.addEventListener("click", () => void runAllStressProbes());
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        if (activeJobId) engine.cancel(activeJobId);
+        runSeq += 1;
+        activeJobId = 0;
+        busy = false;
+        setStatus("Stress probe cancelled cleanly.", false);
+        syncControls();
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        label: "OPT-125M",
+        model: {
+          modelId: "Xenova/opt-125m",
+          runtime: "transformers.js",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          void runSingleProbe();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          activeJobId = 0;
+          modelReady = false;
+          busy = false;
+          engine.dispose("OPT-125M released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          activeJobId = 0;
+          modelReady = false;
+          busy = false;
+          setStatus("", false);
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

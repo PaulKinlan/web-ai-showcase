@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/opt-125m/basics/" />
+    <meta property="og:url" content="https://webai.show/models/opt-125m/basics/" />
+    <title>Basics: Greedy vs Top-K, Repetition Penalty &amp; Next-Token Entropy · OPT-125M — Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare Greedy (T=0, penalty=1.0), Greedy + Repetition Penalty, Top-K Balanced, and Creative sampling sweeps plus Next-Token Entropy & Context Sensitivity on Xenova/opt-125m (406.08 MB ONNX / 408.19 MB WASM q4)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../opt.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">opt-125m</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · 12-Layer Pre-LN ReLU Decoder · Greedy vs Top-K &amp; Repetition Penalty · Context Sensitivity · Non-Commercial Research
+      </p>
+      <h1>Inside OPT-125M: <em>Decoding Controls &amp; Context Sensitivity</em></h1>
+      <p class="lede">
+        OPT-125M (<code>facebook/opt-125m</code> → <code>Xenova/opt-125m</code>,
+        406.08 MB ONNX / 408.19 MB WASM <code>q4</code>) runs <strong>12 causal attention
+        layers</strong> (12 heads, 3,072 ReLU FFN) over up to 2,048 tokens. Compare how
+        <code>temperature</code>, <code>top_k</code>, <code>repetition_penalty</code>, and left
+        context shift real next-token candidate probabilities and branching perplexity 2<sup><em>H</em></sup>.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="OPT-125M use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Decoding &amp; Context</a>
+      <a href="../practical/">Practical · Batch Studio</a>
+      <a href="../wild/">Wild · Decoder Stress Lab</a>
+      <a href="../multi-model/">Multi-model · Topic &amp; Risk Audit</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="decode-h">
+        <h2 id="decode-h" style="margin-top:0">1. Greedy vs Repetition Penalty vs Top-K &amp; Temperature Sweep</h2>
+
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0 0 0.35rem;font-size:0.84rem">
+          Pick a decoding comparison prompt or enter your own:
+        </p>
+        <div class="opt-chips" id="decodingPresets" role="group" aria-label="Decoding comparison presets"></div>
+
+        <div class="opt-callout" id="decodingNote">
+          Greedy (T=0, penalty=1.0) locks onto the single highest-probability path while Top-K + repetition penalty explores alternatives.
+        </div>
+
+        <div class="opt-field">
+          <label for="decodingInput">Shared prompt fed to all 4 decoding configurations</label>
+          <textarea
+            id="decodingInput"
+            class="opt-textarea"
+            rows="3"
+            lang="en"
+            spellcheck="false"
+          ></textarea>
+        </div>
+
+        <div class="opt-toolbar">
+          <div class="opt-field" style="flex:0 1 11rem">
+            <label for="sweepMaxTokens">Max new tokens</label>
+            <select id="sweepMaxTokens" class="opt-select">
+              <option value="20">20 tokens</option>
+              <option value="32" selected>32 tokens</option>
+              <option value="48">48 tokens</option>
+            </select>
+          </div>
+          <div class="opt-field" style="flex:0 1 11rem">
+            <label for="sweepRepPen">Repetition penalty</label>
+            <select id="sweepRepPen" class="opt-select">
+              <option value="1.1">1.10 (Mild)</option>
+              <option value="1.2" selected>1.20 (Balanced)</option>
+              <option value="1.35">1.35 (Strong)</option>
+            </select>
+          </div>
+          <button id="runDecodingBtn" type="button" disabled>Run 4-Way Decoding Sweep</button>
+          <button id="cancelDecodingBtn" type="button" class="secondary" hidden>Cancel Sweep</button>
+        </div>
+
+        <p class="status" id="decodingStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="opt-metrics" aria-label="Decoding sweep metrics">
+          <div class="opt-metric"><span>Configs completed</span><b id="mSweepDone">–</b></div>
+          <div class="opt-metric"><span>Total sweep latency</span><b id="mSweepMs">–</b></div>
+          <div class="opt-metric"><span>Mean speed</span><b id="mSweepSpeed">–</b></div>
+          <div class="opt-metric"><span>NaN check</span><b id="mSweepNan">–</b></div>
+        </div>
+
+        <div class="opt-grid-2" id="decodingCards" aria-live="polite">
+          <article class="opt-card">
+            <h3>Awaiting decoding sweep</h3>
+            <div class="opt-output-box">
+              <span class="muted">Initialise OPT-125M above to compare Greedy, Greedy+Penalty, Top-K Balanced, and Creative sampling live.</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ctx-h">
+        <h2 id="ctx-h" style="margin-top:0">2. Next-Token Candidates &amp; Context-Window Sensitivity Lab</h2>
+        <p class="muted" style="margin-top:0">
+          Adding disambiguating words to the left prefix reshapes keys and values across all 12
+          causal layers. Compare an ambiguous prefix against a rich context-anchored prefix and
+          inspect live top-5 next-token candidates, Shannon entropy shift (Δ<em>H</em>), and
+          effective vocabulary branching factor 2<sup><em>H</em></sup>.
+        </p>
+
+        <div class="opt-chips" id="contextPresets" role="group" aria-label="Context sensitivity presets"></div>
+
+        <div class="opt-callout" id="contextNote">
+          Adding left context shifts OPT-125M's 12 causal layers away from finance/account tokens toward nature/water tokens.
+        </div>
+
+        <div class="opt-grid-2">
+          <div class="opt-field">
+            <label for="shortPromptInput">Short / ambiguous prefix (A)</label>
+            <textarea
+              id="shortPromptInput"
+              class="opt-textarea"
+              rows="3"
+              lang="en"
+              spellcheck="false"
+            ></textarea>
+          </div>
+          <div class="opt-field">
+            <label for="richPromptInput">Rich / context-anchored prefix (B)</label>
+            <textarea
+              id="richPromptInput"
+              class="opt-textarea"
+              rows="3"
+              lang="en"
+              spellcheck="false"
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="opt-toolbar">
+          <button id="runContextBtn" type="button" disabled>Compare Prompt Sensitivity (A vs B)</button>
+        </div>
+
+        <p class="status" id="contextStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="opt-metrics" aria-label="Context sensitivity metrics">
+          <div class="opt-metric"><span>Short H(P) / 2^H</span><b id="mShortEntropy">–</b></div>
+          <div class="opt-metric"><span>Rich H(P) / 2^H</span><b id="mRichEntropy">–</b></div>
+          <div class="opt-metric"><span>Entropy shift (ΔH)</span><b id="mDeltaEntropy">–</b></div>
+          <div class="opt-metric"><span>Pair latency / NaN</span><b id="mCtxMeta">–</b></div>
+        </div>
+
+        <div class="opt-grid-2" id="contextResults">
+          <article class="opt-card">
+            <div class="opt-card-head">
+              <h3>A · Short Prefix</h3>
+              <span class="opt-badge" id="shortBadge">Pending</span>
+            </div>
+            <div id="shortTopK" class="opt-topk-list">
+              <p class="muted">Run comparison above to inspect next-token candidates for Prefix A.</p>
+            </div>
+            <div id="shortOut" class="opt-output-box" style="margin-top:0.65rem" lang="en">
+              <span class="muted">Live continuation A will appear here.</span>
+            </div>
+          </article>
+
+          <article class="opt-card">
+            <div class="opt-card-head">
+              <h3>B · Rich Context Prefix</h3>
+              <span class="opt-badge" id="richBadge">Pending</span>
+            </div>
+            <div id="richTopK" class="opt-topk-list">
+              <p class="muted">Run comparison above to inspect next-token candidates for Prefix B.</p>
+            </div>
+            <div id="richOut" class="opt-output-box" style="margin-top:0.65rem" lang="en">
+              <span class="muted">Live continuation B will appear here.</span>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Decoding Sweep &amp; 50,272-Vocab Softmax Source</h2>
+
+        <details class="show-code" data-src="../worker.js" data-lines="471-580">
+          <summary>Show the code — worker.js handleCompareDecoding() 4-way decoding sweep</summary>
+        </details>
+
+        <details class="show-code" data-src="../opt-core.mjs" data-lines="182-299">
+          <summary>Show the code — opt-core.mjs computeTopKFromLogits() 50,272-vocab softmax &amp; entropy</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Weights <strong>OPT-175B Non-Commercial Research</strong> (<a href="https://huggingface.co/facebook/opt-125m" target="_blank" rel="noopener">facebook/opt-125m</a> /
+      <a href="https://huggingface.co/Xenova/opt-125m" target="_blank" rel="noopener">Xenova/opt-125m</a>).
+      <a href="../practical/">Next: Multi-Prompt Batch Continuation Studio →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_CONTEXT_PAIRS,
+        BASICS_DECODING_PRESETS,
+        clampMaxNewTokens,
+        clampRepetitionPenalty,
+        DTYPE,
+        formatDurationMs,
+        MODEL_SIZE_MB,
+      } from "../opt-core.mjs";
+      import {
+        el,
+        Opt125mEngine,
+        renderTopKList,
+      } from "../opt.js";
+
+      const engine = new Opt125mEngine();
+
+      const decodingPresets = document.getElementById("decodingPresets");
+      const decodingNote = document.getElementById("decodingNote");
+      const decodingInput = document.getElementById("decodingInput");
+      const sweepMaxTokens = document.getElementById("sweepMaxTokens");
+      const sweepRepPen = document.getElementById("sweepRepPen");
+      const runDecodingBtn = document.getElementById("runDecodingBtn");
+      const cancelDecodingBtn = document.getElementById("cancelDecodingBtn");
+      const decodingStatus = document.getElementById("decodingStatus");
+      const mSweepDone = document.getElementById("mSweepDone");
+      const mSweepMs = document.getElementById("mSweepMs");
+      const mSweepSpeed = document.getElementById("mSweepSpeed");
+      const mSweepNan = document.getElementById("mSweepNan");
+      const decodingCards = document.getElementById("decodingCards");
+
+      const contextPresets = document.getElementById("contextPresets");
+      const contextNote = document.getElementById("contextNote");
+      const shortPromptInput = document.getElementById("shortPromptInput");
+      const richPromptInput = document.getElementById("richPromptInput");
+      const runContextBtn = document.getElementById("runContextBtn");
+      const contextStatus = document.getElementById("contextStatus");
+      const mShortEntropy = document.getElementById("mShortEntropy");
+      const mRichEntropy = document.getElementById("mRichEntropy");
+      const mDeltaEntropy = document.getElementById("mDeltaEntropy");
+      const mCtxMeta = document.getElementById("mCtxMeta");
+      const shortBadge = document.getElementById("shortBadge");
+      const richBadge = document.getElementById("richBadge");
+      const shortTopK = document.getElementById("shortTopK");
+      const richTopK = document.getElementById("richTopK");
+      const shortOut = document.getElementById("shortOut");
+      const richOut = document.getElementById("richOut");
+
+      let modelReady = false;
+      let decodingBusy = false;
+      let contextBusy = false;
+      let decodingSeq = 0;
+      let contextSeq = 0;
+      let activeDecodingJobId = 0;
+      let activeDecodingPreset = BASICS_DECODING_PRESETS[0].id;
+      let activeContextPreset = BASICS_CONTEXT_PAIRS[0].id;
+
+      function setDecodingStatus(text, isErr = false) {
+        decodingStatus.textContent = text;
+        decodingStatus.hidden = !text;
+        decodingStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function setContextStatus(text, isErr = false) {
+        contextStatus.textContent = text;
+        contextStatus.hidden = !text;
+        contextStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        runDecodingBtn.disabled = !modelReady || decodingBusy || !decodingInput.value.trim();
+        cancelDecodingBtn.hidden = !decodingBusy;
+        runContextBtn.disabled =
+          !modelReady ||
+          contextBusy ||
+          !shortPromptInput.value.trim() ||
+          !richPromptInput.value.trim();
+      }
+
+      function renderDecodingPresets() {
+        decodingPresets.replaceChildren();
+        for (const p of BASICS_DECODING_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "opt-chip",
+            dataset: { preset: p.id },
+            "aria-pressed": String(p.id === activeDecodingPreset),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            if (decodingBusy && activeDecodingJobId) engine.cancel(activeDecodingJobId);
+            decodingSeq += 1;
+            decodingBusy = false;
+            activeDecodingJobId = 0;
+            activeDecodingPreset = p.id;
+            decodingInput.value = p.prompt;
+            decodingNote.textContent = p.note;
+            for (const b of decodingPresets.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.preset === activeDecodingPreset));
+            }
+            syncControls();
+            if (modelReady) void runDecodingSweep();
+          });
+          decodingPresets.append(btn);
+        }
+      }
+
+      function renderContextPresets() {
+        contextPresets.replaceChildren();
+        for (const p of BASICS_CONTEXT_PAIRS) {
+          const btn = el("button", {
+            type: "button",
+            className: "opt-chip",
+            dataset: { preset: p.id },
+            "aria-pressed": String(p.id === activeContextPreset),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            contextSeq += 1;
+            contextBusy = false;
+            activeContextPreset = p.id;
+            shortPromptInput.value = p.shortPrompt;
+            richPromptInput.value = p.richPrompt;
+            contextNote.textContent = p.note;
+            for (const b of contextPresets.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.preset === activeContextPreset));
+            }
+            syncControls();
+            if (modelReady) void runContextLab();
+          });
+          contextPresets.append(btn);
+        }
+      }
+
+      function renderDecodingResults(res) {
+        const runs = Array.isArray(res.runs) ? res.runs : [];
+        mSweepDone.textContent = `${runs.length} / 4`;
+        mSweepMs.textContent = formatDurationMs(res.ms);
+        const totalTok = runs.reduce((s, r) => s + (r.outTokens || 0), 0);
+        const totalRunMs = runs.reduce((s, r) => s + (r.ms || 0), 0);
+        mSweepSpeed.textContent = totalRunMs > 0 ? `${((totalTok * 1000) / totalRunMs).toFixed(1)} tok/s` : "–";
+        mSweepNan.textContent = res.nanCount === 0 ? "0 NaN ✓" : `${res.nanCount} NaN`;
+        mSweepNan.className = res.nanCount === 0 ? "good" : "bad";
+
+        decodingCards.replaceChildren();
+        for (const r of runs) {
+          const badgeCls = r.temperature === 0
+            ? "opt-badge"
+            : r.temperature >= 1.1
+            ? "opt-badge warn"
+            : "opt-badge accent";
+          decodingCards.append(
+            el(
+              "article",
+              { className: "opt-card" },
+              el(
+                "div",
+                { className: "opt-card-head" },
+                el("h3", { textContent: r.label }),
+                el("span", { className: badgeCls, textContent: `k=${r.topK} · ${formatDurationMs(r.ms)}` }),
+              ),
+              el(
+                "div",
+                { className: "opt-output-box", lang: "en" },
+                el("span", { className: "opt-prefix-span", textContent: res.prompt }),
+                el("span", { className: "opt-gen-span", textContent: r.continuation || "(empty)" }),
+              ),
+              el(
+                "p",
+                { className: "muted mono", style: { margin: "0.45rem 0 0", fontSize: "0.74rem" } },
+                `${r.outTokens} tok · ${r.tokensPerSec.toFixed(1)} tok/s · uniq ${r.repetition?.uniqueWordRatio ?? 1} · 3-gram ${((r.repetition?.repeatedTrigramRatio ?? 0) * 100).toFixed(0)}% · ${r.nanCount} NaN`,
+              ),
+            ),
+          );
+        }
+      }
+
+      async function runDecodingSweep() {
+        const prompt = decodingInput.value;
+        if (!modelReady || !prompt.trim()) return;
+        const mySeq = ++decodingSeq;
+        decodingBusy = true;
+        const maxNewTokens = clampMaxNewTokens(sweepMaxTokens.value);
+        const repetitionPenalty = clampRepetitionPenalty(sweepRepPen.value);
+        syncControls();
+        setDecodingStatus("Running 4-way decoding sweep (Greedy vs Penalty vs Top-K vs Creative)…", false);
+
+        const { jobId, promise } = engine.compareDecoding(
+          { prompt, maxNewTokens, repetitionPenalty },
+          {
+            onStep: (done, total, label) => {
+              if (mySeq !== decodingSeq) return;
+              mSweepDone.textContent = `${done} / ${total}`;
+              setDecodingStatus(`Decoding sweep ${done}/${total}: ${label} complete…`, false);
+            },
+          },
+        );
+        activeDecodingJobId = jobId;
+
+        try {
+          const res = await promise;
+          if (mySeq !== decodingSeq) return;
+          renderDecodingResults(res);
+          setDecodingStatus(
+            res.cancelled
+              ? `Sweep cancelled after ${res.runs.length} config(s).`
+              : `Completed 4-way decoding sweep in ${formatDurationMs(res.ms)} (${res.nanCount} NaN).`,
+            false,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== decodingSeq) return;
+          setDecodingStatus(`Decoding sweep failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === decodingSeq) {
+            activeDecodingJobId = 0;
+            decodingBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runContextLab() {
+        const shortPrompt = shortPromptInput.value;
+        const richPrompt = richPromptInput.value;
+        if (!modelReady || !shortPrompt.trim() || !richPrompt.trim()) return;
+        const mySeq = ++contextSeq;
+        contextBusy = true;
+        syncControls();
+        setContextStatus("Measuring next-token Shannon entropy, branching 2^H, and continuations for Prefix A vs Prefix B…", false);
+
+        try {
+          const res = await engine.compareContextPair(
+            { shortPrompt, richPrompt, maxNewTokens: 28, temperature: 0.6, topK: 40 },
+            {
+              onStep: (done, total, label) => {
+                if (mySeq !== contextSeq) return;
+                setContextStatus(`Context lab ${done}/${total}: ${label} complete…`, false);
+              },
+            },
+          );
+          if (mySeq !== contextSeq) return;
+
+          const s = res.shortResult;
+          const r = res.richResult;
+          const hShort = s.nextToken?.entropyBits ?? 0;
+          const hRich = r.nextToken?.entropyBits ?? 0;
+          const bfShort = s.nextToken?.branchingFactor ?? 1;
+          const bfRich = r.nextToken?.branchingFactor ?? 1;
+          const delta = hRich - hShort;
+
+          mShortEntropy.textContent = `${hShort.toFixed(2)}b · ${bfShort}×`;
+          mRichEntropy.textContent = `${hRich.toFixed(2)}b · ${bfRich}×`;
+          mDeltaEntropy.textContent = `${delta >= 0 ? "+" : ""}${delta.toFixed(2)} bits`;
+          mDeltaEntropy.className = delta < 0 ? "good" : "";
+          mCtxMeta.textContent = `${formatDurationMs(res.ms)} · ${res.nanCount} NaN`;
+          mCtxMeta.className = res.nanCount === 0 ? "good" : "bad";
+
+          shortBadge.textContent = `${s.promptTokens} in · H=${hShort.toFixed(2)}b`;
+          richBadge.textContent = `${r.promptTokens} in · H=${hRich.toFixed(2)}b`;
+          renderTopKList(shortTopK, (s.nextToken?.topK || []).slice(0, 5));
+          renderTopKList(richTopK, (r.nextToken?.topK || []).slice(0, 5));
+
+          shortOut.replaceChildren(
+            el("span", { className: "opt-prefix-span", textContent: shortPrompt }),
+            el("span", { className: "opt-gen-span", textContent: s.continuation || "(empty)" }),
+          );
+          richOut.replaceChildren(
+            el("span", { className: "opt-prefix-span", textContent: richPrompt }),
+            el("span", { className: "opt-gen-span", textContent: r.continuation || "(empty)" }),
+          );
+
+          setContextStatus(
+            `Context sensitivity complete in ${formatDurationMs(res.ms)} (ΔH = ${delta >= 0 ? "+" : ""}${delta.toFixed(2)} bits, ${res.nanCount} NaN).`,
+            false,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== contextSeq) return;
+          setContextStatus(`Context comparison failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === contextSeq) {
+            contextBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      decodingInput.value = BASICS_DECODING_PRESETS[0].prompt;
+      decodingNote.textContent = BASICS_DECODING_PRESETS[0].note;
+      shortPromptInput.value = BASICS_CONTEXT_PAIRS[0].shortPrompt;
+      richPromptInput.value = BASICS_CONTEXT_PAIRS[0].richPrompt;
+      contextNote.textContent = BASICS_CONTEXT_PAIRS[0].note;
+      renderDecodingPresets();
+      renderContextPresets();
+      syncControls();
+
+      decodingInput.addEventListener("input", () => {
+        activeDecodingPreset = "";
+        for (const b of decodingPresets.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        if (decodingStatus.classList.contains("err")) setStatus(decodingStatus, "", false);
+        syncControls();
+      });
+      shortPromptInput.addEventListener("input", () => {
+        activeContextPreset = "";
+        for (const b of contextPresets.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        if (contextStatus.classList.contains("err")) setStatus(contextStatus, "", false);
+        syncControls();
+      });
+      richPromptInput.addEventListener("input", () => {
+        activeContextPreset = "";
+        for (const b of contextPresets.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        if (contextStatus.classList.contains("err")) setStatus(contextStatus, "", false);
+        syncControls();
+      });
+
+      runDecodingBtn.addEventListener("click", () => void runDecodingSweep());
+      cancelDecodingBtn.addEventListener("click", () => {
+        if (!decodingBusy) return;
+        if (activeDecodingJobId) engine.cancel(activeDecodingJobId);
+        decodingSeq += 1;
+        activeDecodingJobId = 0;
+        decodingBusy = false;
+        setDecodingStatus("Decoding sweep cancelled cleanly.", false);
+        syncControls();
+      });
+      runContextBtn.addEventListener("click", () => void runContextLab());
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        label: "OPT-125M",
+        model: {
+          modelId: "Xenova/opt-125m",
+          runtime: "transformers.js",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          void runDecodingSweep();
+          void runContextLab();
+        },
+        dispose: async () => {
+          decodingSeq += 1;
+          contextSeq += 1;
+          activeDecodingJobId = 0;
+          modelReady = false;
+          decodingBusy = false;
+          contextBusy = false;
+          engine.dispose("OPT-125M released from memory");
+        },
+        onDispose: () => {
+          decodingSeq += 1;
+          contextSeq += 1;
+          activeDecodingJobId = 0;
+          modelReady = false;
+          decodingBusy = false;
+          contextBusy = false;
+          setDecodingStatus("", false);
+          setContextStatus("", false);
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
