@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/mobilebert-squad2/basics/" />
+    <meta property="og:url" content="https://webai.show/models/mobilebert-squad2/basics/" />
+    <title>Inside MobileBERT SQuAD v2 — Start/End Span Logits &amp; Threshold Calibration · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect MobileBERT SQuAD v2 internals (onnx-community/mobilebert-uncased-squad-v2-ONNX, 26.90 MB q8 WASM, MIT): per-token WordPiece start/end &amp; [CLS] null logits, character offset inspector, and live τ ∈ [0.00, 1.00] precision/abstention calibration curve."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../qa.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">MobileBERT-SQuAD2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="MobileBERT-SQuAD2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">basics · see inside · start/end WordPiece logits &amp; τ calibration · MIT</p>
+      <h1>Inside MobileBERT SQuAD v2</h1>
+      <p class="lede">
+        Every extractive QA pass predicts two probability distributions over the input sequence:
+        <code>P(start)</code> and <code>P(end)</code>. Because <code>csarron/mobilebert-uncased-squad-v2</code>
+        (<code>onnx-community/mobilebert-uncased-squad-v2-ONNX</code>, 26.90 MB <code>q8</code> WASM, MIT)
+        was fine-tuned on SQuAD v2.0, token index <code>0</code> (<code>[CLS]</code>) acts as the dedicated
+        <strong>no-answer sink</strong>. Compare answerable vs unanswerable start/end heatmaps and sweep
+        the abstention threshold <code>τ ∈ [0.00, 1.00]</code> at ~60 ms per question.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="init-h">
+        <h2 id="init-h" style="margin-top:0;border:0;padding:0">1 · Initialise MobileBERT-SQuAD2</h2>
+        <div id="model-loader"></div>
+
+        <h2 style="margin-top:1.15rem;border:0;padding:0">2 · WordPiece Start/End Span Logits &amp; [CLS] Sink</h2>
+        <div class="qa-q-strip" role="group" aria-label="Quick answerable and unanswerable probes">
+          <button type="button" class="qa-chip" id="probeAnswerableBtn" aria-pressed="true">
+            Answerable: What elements did Marie Curie discover?
+          </button>
+          <button type="button" class="qa-chip" id="probeUnanswerableBtn" aria-pressed="false">
+            Unanswerable trap: What university did Marie Curie graduate from?
+          </button>
+        </div>
+
+        <div class="qa-field">
+          <label for="contextInput">Passage</label>
+          <textarea id="contextInput" rows="4"></textarea>
+        </div>
+        <div class="qa-field">
+          <label for="questionInput">Question</label>
+          <input id="questionInput" type="text" autocomplete="off" />
+        </div>
+
+        <div class="qa-toolbar">
+          <button type="button" id="inspectBtn" disabled>Inspect Start/End Logits</button>
+          <label for="topkSelect">
+            Top-K
+            <select id="topkSelect">
+              <option value="3">3 spans</option>
+              <option value="5" selected>5 spans</option>
+              <option value="8">8 spans</option>
+            </select>
+          </label>
+        </div>
+
+        <p class="status" id="inspectStatus" role="status" aria-live="polite">
+          Initialise MobileBERT-SQuAD2 above to inspect start/end token logits and character offsets.
+        </p>
+
+        <div class="qa-metrics" aria-label="Raw logit and offset telemetry">
+          <div class="qa-metric"><span>Top Span Score</span><strong id="mSpanScore">—</strong></div>
+          <div class="qa-metric"><span>Null P([CLS])</span><strong id="mNullProb">—</strong></div>
+          <div class="qa-metric"><span>Null Logit Sum</span><strong id="mNullLogit">—</strong></div>
+          <div class="qa-metric"><span>Best Span Logit Sum</span><strong id="mSpanLogit">—</strong></div>
+          <div class="qa-metric"><span>Char Range [s..e]</span><strong id="mCharRange">—</strong></div>
+          <div class="qa-metric"><span>Finite Check</span><strong id="mNan">—</strong></div>
+        </div>
+
+        <div class="qa-canvas-wrap">
+          <canvas
+            id="tokenCanvas"
+            class="qa-chart"
+            role="img"
+            aria-label="Bar chart comparing MobileBERT [CLS] null token probability with per-token start and end probabilities across the context"
+          ></canvas>
+        </div>
+        <p class="muted" id="tokenDomMirror" style="font-size:0.82rem;margin:0.35rem 0 0">
+          DOM mirror: run logit inspection to read peak start/end WordPiece tokens and [CLS] null mass.
+        </p>
+
+        <div class="qa-split">
+          <div class="qa-box">
+            <h3>Character Offset Span Inspector</h3>
+            <p class="muted" id="offsetNote" style="font-size:0.82rem;margin-top:0">
+              Click any top-K candidate on the right to inspect its exact UTF-16 character range.
+            </p>
+            <div class="qa-passage-view" id="passageView"></div>
+          </div>
+          <div class="qa-box">
+            <h3>Top-K Span Probability Chart</h3>
+            <div class="qa-cand-list" id="candList"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="cal-h">
+        <h2 id="cal-h" style="margin-top:0;border:0;padding:0">3 · SQuAD v2 Abstention Threshold Calibration Curve</h2>
+        <p class="muted" style="margin-top:0.2rem">
+          Run all 6 labeled probes (3 answerable + 3 unanswerable traps) live through MobileBERT-SQuAD2,
+          then sweep <code>τ ∈ [0.00, 1.00]</code> to inspect precision vs abstention tradeoffs.
+        </p>
+
+        <div class="qa-toolbar">
+          <button type="button" id="calBtn" disabled>Run 6-Probe Calibration Sweep</button>
+          <label for="calThreshold">
+            Threshold τ: <strong id="calThresholdVal">0.25</strong>
+            <input type="range" id="calThreshold" min="0.00" max="1.00" step="0.05" value="0.25" />
+          </label>
+        </div>
+
+        <p class="status" id="calStatus" role="status" aria-live="polite">
+          Ready to calibrate once MobileBERT-SQuAD2 is initialised.
+        </p>
+
+        <div class="qa-canvas-wrap">
+          <canvas
+            id="calCanvas"
+            class="qa-chart"
+            role="img"
+            aria-label="Abstention calibration curve plotting accuracy, hallucination rate, and false abstention rate across confidence thresholds from 0.00 to 1.00"
+          ></canvas>
+        </div>
+
+        <div class="qa-metrics" aria-label="Calibration metrics at selected threshold">
+          <div class="qa-metric"><span>Accuracy at τ</span><strong id="cAcc">—</strong></div>
+          <div class="qa-metric"><span>Precision at τ</span><strong id="cPrec">—</strong></div>
+          <div class="qa-metric"><span>Hallucination (FP)</span><strong id="cFp">—</strong></div>
+          <div class="qa-metric"><span>False Abstain (FN)</span><strong id="cFn">—</strong></div>
+          <div class="qa-metric"><span>Optimal Threshold</span><strong id="cBestTau">—</strong></div>
+          <div class="qa-metric"><span>Sweep Time</span><strong id="cMs">—</strong></div>
+        </div>
+
+        <div class="qa-table-wrap">
+          <table class="qa-table">
+            <caption class="qa-sr-only">Per-probe live MobileBERT SQuAD v2 calibration outcomes</caption>
+            <thead>
+              <tr>
+                <th scope="col">Probe Question</th>
+                <th scope="col">Ground Truth</th>
+                <th scope="col">Top Span</th>
+                <th scope="col">Span Score</th>
+                <th scope="col">Null P([CLS])</th>
+                <th scope="col">Outcome at τ</th>
+              </tr>
+            </thead>
+            <tbody id="calBody">
+              <tr><td colspan="6" class="muted">Run the calibration sweep to populate live per-probe scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">4 · Show the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="123-252" data-label="worker.js — runLogitPass()">
+          <summary>Show the code — worker.js raw WordPiece start/end &amp; [CLS] logit pass</summary>
+        </details>
+        <details class="show-code" data-src="../qa-core.mjs" data-lines="640-699" data-label="qa-core.mjs — computeCalibrationCurve()">
+          <summary>Show the code — qa-core.mjs τ ∈ [0.00, 1.00] precision/abstention sweep</summary>
+        </details>
+        <details class="show-code" data-src="../qa.js" data-lines="497-614" data-label="qa.js — renderHighlightedPassage &amp; renderProbabilityBars">
+          <summary>Show the code — qa.js zero-innerHTML &lt;mark&gt; highlighter &amp; probability bars</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        MobileBERT-SQuAD2 Basics · <code>csarron/mobilebert-uncased-squad-v2</code> via
+        <code>onnx-community/mobilebert-uncased-squad-v2-ONNX</code> · MIT ·
+        <a href="../">Back to overview</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        CALIBRATION_PACK,
+        computeCalibrationCurve,
+        decideAbstention,
+        DEFAULT_ABSTENTION_THRESHOLD,
+        MODEL_SIZE_MB,
+        parseFiniteThreshold,
+      } from "../qa-core.mjs";
+      import {
+        clearChildren,
+        drawCalibrationCanvas,
+        drawTokenHeatmapCanvas,
+        isDisposedError,
+        MobileBertQaEngine,
+        renderHighlightedPassage,
+        renderProbabilityBars,
+      } from "../qa.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MobileBertQaEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let lastInspect = null;
+      let selectedCandIndex = 0;
+      let calibrationSamples = null;
+      let calibrationCurve = null;
+
+      $("contextInput").value = CALIBRATION_PACK.context;
+      $("questionInput").value = CALIBRATION_PACK.probes[0].question;
+
+      function setStatus(elId, text, cls = "") {
+        const el = $(elId);
+        el.textContent = text;
+        el.className = cls ? `status ${cls}` : "status";
+      }
+
+      function syncControls() {
+        $("inspectBtn").disabled = !modelReady || busy;
+        $("calBtn").disabled = !modelReady || busy;
+      }
+
+      function getCalThreshold() {
+        return parseFiniteThreshold($("calThreshold").value, DEFAULT_ABSTENTION_THRESHOLD);
+      }
+
+      function paintInspect() {
+        if (!lastInspect) return;
+        const threshold = getCalThreshold();
+        const answers = lastInspect.answers || [];
+        const active = answers[selectedCandIndex] || answers[0] || null;
+        const decision = decideAbstention(lastInspect.topScore, lastInspect.nullProb, threshold);
+
+        $("mSpanScore").textContent = `${(lastInspect.topScore * 100).toFixed(2)}%`;
+        $("mNullProb").textContent = `${(lastInspect.nullProb * 100).toFixed(2)}%`;
+        $("mNullLogit").textContent = lastInspect.nullLogitSum.toFixed(2);
+        $("mSpanLogit").textContent = lastInspect.bestSpanLogitSum.toFixed(2);
+        $("mCharRange").textContent =
+          active?.located ? `[${active.start}..${active.end}] (${active.end - active.start} ch)` : "unlocated";
+        $("mNan").textContent = lastInspect.nanCount === 0 ? "0 NaNs (clean)" : `${lastInspect.nanCount} NaNs`;
+
+        const internals = lastInspect.internals;
+        if (internals) {
+          const startTok = internals.tokens[internals.argStart] ?? "—";
+          const endTok = internals.tokens[internals.argEnd] ?? "—";
+          $("tokenDomMirror").textContent =
+            `DOM mirror · [CLS] P(start)=${(lastInspect.clsStartProb * 100).toFixed(1)}%, P(end)=${(lastInspect.clsEndProb * 100).toFixed(1)}% · Peak context start “${startTok}” (${(internals.startPeak * 100).toFixed(1)}%), peak end “${endTok}” (${(internals.endPeak * 100).toFixed(1)}%).`;
+        }
+
+        $("offsetNote").textContent = decision.abstained
+          ? (lastInspect.bestSpanLogitSum > lastInspect.nullLogitSum
+            ? `Abstained at user τ=${threshold.toFixed(2)} (span ${(lastInspect.topScore * 100).toFixed(2)}% < τ, though best span logit ${lastInspect.bestSpanLogitSum.toFixed(2)} > [CLS] null ${lastInspect.nullLogitSum.toFixed(2)}).`
+            : `Abstained at τ=${threshold.toFixed(2)} — [CLS] null logit sum (${lastInspect.nullLogitSum.toFixed(2)}) dominates best span (${lastInspect.bestSpanLogitSum.toFixed(2)}).`)
+          : `Highlighting candidate #${selectedCandIndex + 1} “${active?.answer ?? ""}” at chars [${active?.start ?? -1}..${active?.end ?? -1}].`;
+
+        renderHighlightedPassage(
+          $("passageView"),
+          lastInspect.context,
+          active?.start ?? -1,
+          active?.end ?? -1,
+          { abstained: decision.abstained && selectedCandIndex === 0 },
+        );
+
+        renderProbabilityBars($("candList"), answers, {
+          threshold,
+          nullProb: lastInspect.nullProb,
+          activeIndex: selectedCandIndex,
+          onSelect: (_cand, idx) => {
+            selectedCandIndex = idx;
+            paintInspect();
+          },
+        });
+
+        drawTokenHeatmapCanvas($("tokenCanvas"), lastInspect.internals, {
+          nullProb: lastInspect.nullProb,
+          clsStartProb: lastInspect.clsStartProb,
+          clsEndProb: lastInspect.clsEndProb,
+        });
+      }
+
+      function paintCalibration() {
+        const tau = getCalThreshold();
+        $("calThresholdVal").textContent = tau.toFixed(2);
+        if (!calibrationSamples || !calibrationCurve) {
+          drawCalibrationCanvas($("calCanvas"), null, tau);
+          return;
+        }
+        drawCalibrationCanvas($("calCanvas"), calibrationCurve.points, tau);
+
+        let nearest = calibrationCurve.points[0];
+        let bestDist = Infinity;
+        for (const pt of calibrationCurve.points) {
+          const d = Math.abs(pt.threshold - tau);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = pt;
+          }
+        }
+        $("cAcc").textContent = `${(nearest.accuracy * 100).toFixed(1)}% (${nearest.tp + nearest.tn}/${calibrationSamples.length})`;
+        $("cPrec").textContent = `${(nearest.precision * 100).toFixed(1)}% (${nearest.tp} TP)`;
+        $("cFp").textContent = `${(nearest.hallucinationRate * 100).toFixed(1)}% (${nearest.fp} FP)`;
+        $("cFn").textContent = `${(nearest.falseAbstentionRate * 100).toFixed(1)}% (${nearest.fn} FN)`;
+        $("cBestTau").textContent = `τ=${calibrationCurve.bestPoint.threshold.toFixed(2)} (${(calibrationCurve.bestPoint.accuracy * 100).toFixed(0)}%)`;
+
+        const tbody = $("calBody");
+        clearChildren(tbody);
+        for (const s of calibrationSamples) {
+          const tr = document.createElement("tr");
+          const answered = s.topScore >= tau;
+          const correct = (s.answerable && answered) || (!s.answerable && !answered);
+
+          const tdQ = document.createElement("th");
+          tdQ.scope = "row";
+          tdQ.style.textTransform = "none";
+          tdQ.style.fontFamily = "var(--font-body)";
+          tdQ.style.fontWeight = "500";
+          tdQ.style.color = "var(--color)";
+          tdQ.textContent = s.question;
+
+          const tdGt = document.createElement("td");
+          tdGt.dataset.label = "Truth";
+          const gtPill = document.createElement("span");
+          gtPill.className = `qa-pill ${s.answerable ? "is-good" : "is-warn"}`;
+          gtPill.textContent = s.answerable ? "Answerable" : "Unanswerable";
+          tdGt.appendChild(gtPill);
+
+          const tdSpan = document.createElement("td");
+          tdSpan.dataset.label = "Top Span";
+          tdSpan.textContent = answered ? `“${s.topAnswer}”` : "ABSTAINED";
+
+          const tdScore = document.createElement("td");
+          tdScore.dataset.label = "Span Score";
+          tdScore.style.fontFamily = "var(--font-mono)";
+          tdScore.textContent = `${(s.topScore * 100).toFixed(2)}%`;
+
+          const tdNull = document.createElement("td");
+          tdNull.dataset.label = "Null P([CLS])";
+          tdNull.style.fontFamily = "var(--font-mono)";
+          tdNull.textContent = `${(s.nullProb * 100).toFixed(2)}%`;
+
+          const tdOut = document.createElement("td");
+          tdOut.dataset.label = "Outcome";
+          const outPill = document.createElement("span");
+          outPill.className = `qa-pill ${correct ? "is-good" : "is-bad"}`;
+          if (s.answerable && answered) outPill.textContent = "TP · Grounded";
+          else if (!s.answerable && !answered) outPill.textContent = "TN · Honest abstain";
+          else if (!s.answerable && answered) outPill.textContent = "FP · Hallucinated";
+          else outPill.textContent = "FN · False abstain";
+          tdOut.appendChild(outPill);
+
+          tr.append(tdQ, tdGt, tdSpan, tdScore, tdNull, tdOut);
+          tbody.appendChild(tr);
+        }
+      }
+
+      async function runInspect() {
+        if (!modelReady || busy) return;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("inspectStatus", "Running MobileBERT-SQuAD2 pipeline + raw WordPiece logit inspection…");
+        try {
+          const out = await engine.answer({
+            question: $("questionInput").value.trim(),
+            context: $("contextInput").value.trim(),
+            topk: Number($("topkSelect").value) || 5,
+            threshold: getCalThreshold(),
+            includeInternals: true,
+          });
+          if (seq !== runSeq || !modelReady) return;
+          lastInspect = out;
+          selectedCandIndex = 0;
+          paintInspect();
+          setStatus(
+            "inspectStatus",
+            `Inspected ${out.ctxTokenCount} WordPiece tokens + [CLS] in ${out.ms} ms (span ${(out.topScore * 100).toFixed(2)}%, null ${(out.nullProb * 100).toFixed(2)}%, ${out.nanCount} NaNs).`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq === runSeq && !isDisposedError(err)) {
+            setStatus("inspectStatus", `Inspection failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCalibration() {
+        if (!modelReady || busy) return;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("calStatus", "Running 6-probe SQuAD v2 calibration sweep (3 answerable + 3 unanswerable)…");
+        try {
+          const items = CALIBRATION_PACK.probes.map((p) => ({
+            key: p.id,
+            question: p.question,
+            context: CALIBRATION_PACK.context,
+          }));
+          const batch = await engine.runBatch(items, {
+            topk: 3,
+            threshold: getCalThreshold(),
+            onItemProgress: ({ completed, total }) => {
+              if (seq === runSeq) {
+                setStatus("calStatus", `Calibrating probe ${completed}/${total}…`);
+              }
+            },
+          });
+          if (seq !== runSeq || !modelReady) return;
+          calibrationSamples = CALIBRATION_PACK.probes.map((p, idx) => {
+            const res = batch.results[idx] || {};
+            return {
+              ...p,
+              topScore: res.topScore ?? 0,
+              nullProb: res.nullProb ?? 0,
+              topAnswer: res.answers?.[0]?.answer ?? "",
+            };
+          });
+          calibrationCurve = computeCalibrationCurve(calibrationSamples, 21);
+          const avgMs = Math.round((batch.ms / Math.max(1, CALIBRATION_PACK.probes.length)) * 10) / 10;
+          $("cMs").textContent = `${batch.ms} ms (~${avgMs} ms/q, ${batch.totalNanCount} NaNs)`;
+          paintCalibration();
+          setStatus(
+            "calStatus",
+            `Calibration complete in ${batch.ms} ms (~${avgMs} ms/q, ${batch.totalNanCount} NaNs) — best accuracy ${(calibrationCurve.bestPoint.accuracy * 100).toFixed(0)}% at τ=${calibrationCurve.bestPoint.threshold.toFixed(2)}.`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq === runSeq && !isDisposedError(err)) {
+            setStatus("calStatus", `Calibration sweep failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("probeAnswerableBtn").addEventListener("click", () => {
+        $("probeAnswerableBtn").setAttribute("aria-pressed", "true");
+        $("probeUnanswerableBtn").setAttribute("aria-pressed", "false");
+        $("questionInput").value = CALIBRATION_PACK.probes[0].question;
+        if (modelReady && !busy) void runInspect();
+      });
+      $("probeUnanswerableBtn").addEventListener("click", () => {
+        $("probeAnswerableBtn").setAttribute("aria-pressed", "false");
+        $("probeUnanswerableBtn").setAttribute("aria-pressed", "true");
+        $("questionInput").value = CALIBRATION_PACK.probes[3].question;
+        if (modelReady && !busy) void runInspect();
+      });
+      $("inspectBtn").addEventListener("click", () => void runInspect());
+      $("calBtn").addEventListener("click", () => void runCalibration());
+      $("calThreshold").addEventListener("input", () => {
+        paintCalibration();
+        paintInspect();
+      });
+      $("questionInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing && modelReady && !busy) {
+          e.preventDefault();
+          void runInspect();
+        }
+      });
+
+      const ro = new ResizeObserver(() => {
+        if (lastInspect) {
+          drawTokenHeatmapCanvas($("tokenCanvas"), lastInspect.internals, {
+            nullProb: lastInspect.nullProb,
+            clsStartProb: lastInspect.clsStartProb,
+            clsEndProb: lastInspect.clsEndProb,
+          });
+        } else {
+          drawTokenHeatmapCanvas($("tokenCanvas"), null);
+        }
+        drawCalibrationCanvas($("calCanvas"), calibrationCurve?.points || null, getCalThreshold());
+      });
+      ro.observe($("tokenCanvas"));
+      ro.observe($("calCanvas"));
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/mobilebert-uncased-squad-v2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!busy) void runInspect();
+        },
+        dispose: async () => {
+          runSeq++;
+          modelReady = false;
+          busy = false;
+          engine.dispose("MobileBERT-SQuAD2 released from memory");
+        },
+        onDispose: () => {
+          runSeq++;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("inspectStatus", "Model released from memory. Reload from local cache above whenever ready.");
+        },
+        onError: (err) => {
+          if (isDisposedError(err)) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("inspectStatus", `Load failed: ${err?.message || err}`, "err");
+        },
+      });
+
+      drawTokenHeatmapCanvas($("tokenCanvas"), null);
+      drawCalibrationCanvas($("calCanvas"), null, DEFAULT_ABSTENTION_THRESHOLD);
+      renderHighlightedPassage($("passageView"), CALIBRATION_PACK.context, -1, -1, { abstained: true });
+
+      window.addEventListener("pagehide", () => {
+        ro.disconnect();
+        engine.dispose();
+      });
+    </script>
+  </body>
+</html>
