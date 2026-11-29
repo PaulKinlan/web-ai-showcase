@@ -31,7 +31,7 @@
       </label>
       <label style="display:flex;flex-direction:column;gap:.25rem;font-size:.82rem;margin-top:.6rem">
         Your labels (comma-separated)
-        <input id="labels" type="text" disabled value="finance, sport, cooking, travel, health" style="font:inherit;padding:.4rem .5rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-raised);color:var(--color)" />
+        <input id="labels" type="text" disabled value="finance, sport, cooking, travel, health" />
       </label>
       <div style="display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0">
         <button class="chip" type="button" data-text="The central bank raised interest rates by half a point to curb stubborn inflation." data-labels="finance, sport, cooking, travel, health">news</button>
@@ -57,28 +57,73 @@
       const $ = (id) => document.getElementById(id);
       const engine = new BartZeroShotEngine();
       let loaded = false;
-      for (const c of document.querySelectorAll(".chip")) c.addEventListener("click", () => { $("text").value = c.dataset.text; $("labels").value = c.dataset.labels; if (loaded) run(); });
+      let running = false;
+      let runSeq = 0;
+
+      function syncControls() {
+        $("text").disabled = !loaded || running;
+        $("labels").disabled = !loaded || running;
+        $("run").disabled = !loaded || running;
+      }
+
+      for (const c of document.querySelectorAll(".chip")) {
+        c.addEventListener("click", () => {
+          $("text").value = c.dataset.text;
+          $("labels").value = c.dataset.labels;
+          if (loaded) void run();
+        });
+      }
 
       createModelLoader({
         mount: $("model-loader"),
+        label: "BART-large-MNLI",
         model: { modelId: "Xenova/bart-large-mnli", runtime: "transformers.js", dtype: "q4f16", sizeMB: 309, requiresWebGPU: false },
         load: async (onProgress) => { await engine.load(onProgress); return engine; },
-        onReady: () => { $("text").disabled = false; $("labels").disabled = false; $("run").disabled = false; loaded = true; run(); },
+        onReady: () => { loaded = true; syncControls(); void run(); },
+        onError: (err) => { if (err?.isDisposed) return; loaded = false; syncControls(); },
+        dispose: async (_inst, reason = "released") => { runSeq += 1; loaded = false; running = false; engine.dispose(reason); },
+        onDispose: () => {
+          runSeq += 1;
+          loaded = false;
+          running = false;
+          syncControls();
+          $("runStatus").hidden = false;
+          $("runStatus").classList.remove("err", "ok");
+          $("runStatus").textContent = "BART-large-MNLI released from memory (files stay cached).";
+        },
       });
 
-      $("run").addEventListener("click", run);
+      $("run").addEventListener("click", () => { void run(); });
       async function run() {
         if (!loaded) return;
         const text = $("text").value.trim(), labels = parseLabels($("labels").value);
         if (!text || labels.length < 2) return;
-        $("run").disabled = true;
+        const mySeq = ++runSeq;
+        running = true;
+        syncControls();
         try {
           const r = await engine.classify(text, labels, false);
+          if (mySeq !== runSeq || !loaded) return;
           renderScores($("scores"), r.scored, false);
           $("readout").hidden = false; $("rBackend").textContent = r.device.toUpperCase(); $("rMs").textContent = r.ms + " ms"; $("rN").textContent = r.scored.length;
-        } catch (err) { $("runStatus").hidden = false; $("runStatus").textContent = "Failed: " + err.message; $("runStatus").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          $("runStatus").hidden = false;
+          $("runStatus").classList.remove("ok");
+          $("runStatus").textContent = "Failed: " + err.message;
+          $("runStatus").classList.add("err");
+        } finally {
+          if (mySeq === runSeq) {
+            running = false;
+            syncControls();
+          }
+        }
       }
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.disposeAll("Page unloading");
+      });
     </script>
   </body>
 </html>

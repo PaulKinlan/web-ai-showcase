@@ -1,110 +1,250 @@
-// Front-end helpers for the BART-large-MNLI zero-shot pages. Thin: owns the worker handshake and the
-// renderers (ranked label scores, the 3-way NLI entailment breakdown, and the BART-vs-DeBERTa contrast).
-// All inference lives in worker.js (off the main thread).
+// Front-end helpers for the BART-large-MNLI zero-shot pages. Owns the off-main-thread Web Worker
+// handshakes (isolated Stage 1 BART + Stage 2 DeBERTa workers with single-epoch dispose/cancel
+// safety), DOM-only renderers (no innerHTML), and token-only CSS (no raw hex, >=44px tap targets).
 
 const WORKER_URL = "/web-ai-showcase/models/bart-zero-shot/worker.js";
 
+function makeDisposedError(reason = "Model released from memory") {
+  const err = new Error(reason);
+  err.isDisposed = true;
+  err.cancelledByEpoch = true;
+  return err;
+}
+
+function el(tag, className = "", text = null) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = String(text);
+  return node;
+}
+
 export class BartZeroShotEngine {
-  constructor() {
-    this.worker = new Worker(WORKER_URL, { type: "module" });
+  constructor({ workerFactory = null, workerUrl = WORKER_URL } = {}) {
+    this._workerFactory = workerFactory;
+    this._workerUrl = workerUrl;
+    this._id = 0;
+    this.onProgress = null;
+    this.onCmpProgress = null;
     this.ready = false;
     this.cmpReady = false;
     this.device = "wasm";
-    this.onProgress = null;
-    this.onCmpProgress = null;
-    this._loadWaiters = [];
-    this._cmpLoadWaiters = [];
-    this._pending = new Map();
-    this._id = 0;
-    this.worker.addEventListener("message", (e) => this._onMessage(e.data));
-    this.worker.addEventListener("error", (e) => {
-      const err = new Error(e.message || "Worker failed to start");
-      for (const w of this._loadWaiters) w.reject(err);
-      this._loadWaiters = [];
-      for (const w of this._cmpLoadWaiters) w.reject(err);
-      this._cmpLoadWaiters = [];
-      for (const [, p] of this._pending) p.reject(err);
-      this._pending.clear();
-    });
+    this.cmpDevice = "wasm";
+
+    this._bart = this._createSlot("bart");
+    this._deberta = this._createSlot("deberta");
   }
 
-  _onMessage(msg) {
+  _createSlot(kind) {
+    return {
+      kind,
+      worker: null,
+      ready: false,
+      loading: false,
+      device: "wasm",
+      loadWaiters: [],
+      pending: new Map(),
+    };
+  }
+
+  _syncFlags() {
+    this.ready = this._bart.ready;
+    this.device = this._bart.device;
+    this.cmpReady = this._deberta.ready;
+    this.cmpDevice = this._deberta.device;
+  }
+
+  _ensureSlotWorker(slot) {
+    if (slot.worker) return slot.worker;
+    const worker = this._workerFactory
+      ? this._workerFactory(this._workerUrl, slot.kind)
+      : new Worker(this._workerUrl, { type: "module" });
+
+    worker.addEventListener("message", (e) => {
+      if (slot.worker !== worker) return;
+      this._onSlotMessage(slot, e.data);
+    });
+    worker.addEventListener("error", (e) => {
+      if (slot.worker !== worker) return;
+      this._teardownSlot(slot, new Error(e?.message || "Worker failed to start"));
+    });
+    worker.addEventListener("messageerror", () => {
+      if (slot.worker !== worker) return;
+      this._teardownSlot(slot, new Error("Worker message deserialisation failed"));
+    });
+
+    slot.worker = worker;
+    return worker;
+  }
+
+  _teardownSlot(slot, err, { sendDispose = false } = {}) {
+    slot.ready = false;
+    slot.loading = false;
+    const w = slot.worker;
+    slot.worker = null;
+    this._syncFlags();
+
+    if (w) {
+      if (sendDispose) {
+        try {
+          w.postMessage({ type: "dispose", which: slot.kind });
+        } catch {
+          // Worker already closing.
+        }
+      }
+      try {
+        w.terminate();
+      } catch {
+        // Worker already terminated.
+      }
+    }
+
+    const waiters = slot.loadWaiters;
+    slot.loadWaiters = [];
+    for (const waiter of waiters) waiter.reject(err);
+
+    const pending = [...slot.pending.values()];
+    slot.pending.clear();
+    for (const p of pending) p.reject(err);
+  }
+
+  _onSlotMessage(slot, msg) {
+    if (!msg || typeof msg !== "object") return;
     if (msg.type === "progress") {
-      this.onProgress?.(msg.p);
+      if (slot.kind === "bart") this.onProgress?.(msg.p);
+      else this.onCmpProgress?.(msg.p);
     } else if (msg.type === "cmpProgress") {
       this.onCmpProgress?.(msg.p);
-    } else if (msg.type === "ready") {
-      this.ready = true;
-      this.device = msg.device;
-      for (const w of this._loadWaiters) w.resolve(msg.device);
-      this._loadWaiters = [];
-    } else if (msg.type === "cmpReady") {
-      this.cmpReady = true;
-      for (const w of this._cmpLoadWaiters) w.resolve(msg.device);
-      this._cmpLoadWaiters = [];
+    } else if (msg.type === "ready" || msg.type === "cmpReady") {
+      slot.ready = true;
+      slot.loading = false;
+      slot.device = msg.device || "wasm";
+      this._syncFlags();
+      const waiters = slot.loadWaiters;
+      slot.loadWaiters = [];
+      for (const w of waiters) w.resolve(slot.device);
     } else if (msg.type === "result" || msg.type === "cmpResult") {
-      const p = this._pending.get(msg.id);
+      const p = slot.pending.get(msg.id);
       if (p) {
-        this._pending.delete(msg.id);
+        slot.pending.delete(msg.id);
         p.resolve(msg);
       }
     } else if (msg.type === "error") {
-      if (msg.id != null && this._pending.has(msg.id)) {
-        this._pending.get(msg.id).reject(new Error(msg.message));
-        this._pending.delete(msg.id);
+      const err = new Error(msg.message || "Worker error");
+      if (msg.isDisposed) err.isDisposed = true;
+      if (msg.cancelledByEpoch) err.cancelledByEpoch = true;
+
+      if (msg.id != null && slot.pending.has(msg.id)) {
+        const p = slot.pending.get(msg.id);
+        slot.pending.delete(msg.id);
+        p.reject(err);
+      } else if (!slot.ready || slot.loadWaiters.length > 0) {
+        this._teardownSlot(slot, err);
       } else {
-        const err = new Error(msg.message);
-        for (const w of this._loadWaiters) w.reject(err);
-        this._loadWaiters = [];
-        for (const w of this._cmpLoadWaiters) w.reject(err);
-        this._cmpLoadWaiters = [];
+        const firstKey = slot.pending.keys().next().value;
+        if (firstKey != null) {
+          const p = slot.pending.get(firstKey);
+          slot.pending.delete(firstKey);
+          p.reject(err);
+        }
       }
     }
   }
 
-  load(onProgress) {
-    if (onProgress) this.onProgress = onProgress;
-    if (this.ready) return Promise.resolve(this.device);
+  _loadSlot(slot, messageType, onProgress, callbackProp) {
+    if (onProgress) this[callbackProp] = onProgress;
+    if (slot.ready && slot.worker) return Promise.resolve(slot.device);
+    const worker = this._ensureSlotWorker(slot);
     return new Promise((resolve, reject) => {
-      this._loadWaiters.push({ resolve, reject });
-      this.worker.postMessage({ type: "load" });
+      slot.loadWaiters.push({ resolve, reject });
+      if (slot.loadWaiters.length === 1 && !slot.loading) {
+        slot.loading = true;
+        worker.postMessage({ type: messageType });
+      }
     });
   }
 
+  load(onProgress) {
+    return this._loadSlot(this._bart, "load", onProgress, "onProgress");
+  }
+
   loadCompare(onProgress) {
-    if (onProgress) this.onCmpProgress = onProgress;
-    if (this.cmpReady) return Promise.resolve(true);
-    return new Promise((resolve, reject) => {
-      this._cmpLoadWaiters.push({ resolve, reject });
-      this.worker.postMessage({ type: "loadCompare" });
-    });
+    return this._loadSlot(this._deberta, "loadCompare", onProgress, "onCmpProgress");
+  }
+
+  dispose(reason = "BART-large-MNLI released from memory") {
+    this._teardownSlot(this._bart, makeDisposedError(reason), { sendDispose: true });
+  }
+
+  disposeCompare(reason = "DeBERTa-v3-xsmall released from memory") {
+    this._teardownSlot(this._deberta, makeDisposedError(reason), { sendDispose: true });
+  }
+
+  disposeAll(reason = "Page unloading") {
+    this.dispose(reason);
+    this.disposeCompare(reason);
   }
 
   /** Classify → { text, multiLabel, scored:[{label,score}], nli:[{label,logits,probs}], classNames, ms, device }. */
   classify(text, labels, multiLabel = false) {
+    if (!this._bart.ready || !this._bart.worker) {
+      return Promise.reject(new Error("BART-large-MNLI is not initialised yet."));
+    }
     const id = ++this._id;
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "run", id, text, labels, multiLabel });
+      this._bart.pending.set(id, { resolve, reject });
+      this._bart.worker.postMessage({ type: "run", id, text, labels, multiLabel });
     });
   }
 
-  /** Classify with one chosen backbone ("bart" | "deberta") → { which, scored, ms, device }. Loads it if needed. */
+  /** Classify with one chosen backbone ("bart" | "deberta") → { which, scored, ms, device }. */
   classifyWith(which, text, labels, multiLabel = false) {
+    const isDeb = which === "deberta";
+    const slot = isDeb ? this._deberta : this._bart;
+    if (!slot.ready || !slot.worker) {
+      return Promise.reject(
+        new Error(
+          isDeb
+            ? "DeBERTa-v3-xsmall is not initialised yet."
+            : "BART-large-MNLI is not initialised yet.",
+        ),
+      );
+    }
     const id = ++this._id;
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "runWith", id, which, text, labels, multiLabel });
+      slot.pending.set(id, { resolve, reject });
+      slot.worker.postMessage({ type: "runWith", id, which, text, labels, multiLabel });
     });
   }
 
   /** Contrast → { text, multiLabel, bart:{scored,ms,device,params}, deberta:{scored,ms,device,params} }. */
-  compare(text, labels, multiLabel = false) {
-    const id = ++this._id;
-    return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "compare", id, text, labels, multiLabel });
-    });
+  async compare(text, labels, multiLabel = false) {
+    if (!this._bart.ready || !this._bart.worker) {
+      throw new Error("BART-large-MNLI is not initialised yet.");
+    }
+    if (!this._deberta.ready || !this._deberta.worker) {
+      throw new Error("DeBERTa-v3-xsmall is not initialised yet.");
+    }
+    const bartRes = await this.classifyWith("bart", text, labels, multiLabel);
+    const debRes = await this.classifyWith("deberta", text, labels, multiLabel);
+    return {
+      type: "cmpResult",
+      text,
+      multiLabel: !!multiLabel,
+      bart: {
+        scored: bartRes.scored,
+        ms: bartRes.ms,
+        device: bartRes.device,
+        params: "406M",
+        model: "Xenova/bart-large-mnli",
+      },
+      deberta: {
+        scored: debRes.scored,
+        ms: debRes.ms,
+        device: debRes.device,
+        params: "22M",
+        model: "Xenova/nli-deberta-v3-xsmall",
+      },
+    };
   }
 }
 
@@ -123,14 +263,21 @@ export function parseLabels(text) {
 export function renderScores(container, scored, multiLabel) {
   const max = Math.max(1e-6, ...scored.map((s) => s.score));
   container.replaceChildren(...scored.map((s, i) => {
-    const row = document.createElement("div");
-    row.className = "zs-row" + (i === 0 ? " top" : "");
+    const row = el("div", "zs-row" + (i === 0 ? " top" : ""));
     const w = (multiLabel ? s.score : s.score / max) * 100;
-    row.innerHTML = `<div class="zs-head"><span class="zs-label">${escapeHTML(s.label)}</span>` +
-      `<span class="zs-score">${(s.score * 100).toFixed(1)}%</span></div>` +
-      `<div class="zs-bar"><span class="zs-fill" style="inline-size:${
-        w.toFixed(1)
-      }%"></span></div>`;
+
+    const head = el("div", "zs-head");
+    head.append(
+      el("span", "zs-label", s.label),
+      el("span", "zs-score", `${(s.score * 100).toFixed(1)}%`),
+    );
+
+    const bar = el("div", "zs-bar");
+    const fill = el("span", "zs-fill");
+    fill.style.inlineSize = `${w.toFixed(1)}%`;
+    bar.append(fill);
+
+    row.append(head, bar);
     return row;
   }));
 }
@@ -144,21 +291,33 @@ export function renderNLI(container, nli, classNames) {
   const entIdx = classNames.findIndex((c) => /entail/i.test(c));
   const colorFor = (name) =>
     /entail/i.test(name) ? "var(--good)" : /contradict/i.test(name) ? "var(--bad)" : "var(--muted)";
+
   container.replaceChildren(...nli.map((n) => {
-    const row = document.createElement("div");
-    row.className = "nli-row";
+    const row = el("div", "nli-row");
     const ent = entIdx >= 0 ? n.probs[entIdx] : 0;
-    const seg = n.probs.map((p, i) =>
-      `<span class="nli-seg" style="inline-size:${(p * 100).toFixed(1)}%;background:${
-        colorFor(classNames[i])
-      }" title="${escapeHTML(classNames[i])}: ${(p * 100).toFixed(1)}%"></span>`
-    ).join("");
-    const legend = classNames.map((c, i) =>
-      `<span class="nli-k">${escapeHTML(c)} ${(n.probs[i] * 100).toFixed(0)}%</span>`
-    ).join("");
-    row.innerHTML = `<div class="nli-head"><span class="nli-label">${escapeHTML(n.label)}</span>` +
-      `<span class="nli-ent">entailment ${(ent * 100).toFixed(1)}%</span></div>` +
-      `<div class="nli-stack">${seg}</div><div class="nli-legend">${legend}</div>`;
+
+    const head = el("div", "nli-head");
+    head.append(
+      el("span", "nli-label", n.label),
+      el("span", "nli-ent", `entailment ${(ent * 100).toFixed(1)}%`),
+    );
+
+    const stack = el("div", "nli-stack");
+    for (let i = 0; i < n.probs.length; i++) {
+      const p = n.probs[i];
+      const seg = el("span", "nli-seg");
+      seg.style.inlineSize = `${(p * 100).toFixed(1)}%`;
+      seg.style.background = colorFor(classNames[i]);
+      seg.title = `${classNames[i]}: ${(p * 100).toFixed(1)}%`;
+      stack.append(seg);
+    }
+
+    const legend = el("div", "nli-legend");
+    for (let i = 0; i < classNames.length; i++) {
+      legend.append(el("span", "nli-k", `${classNames[i]} ${(n.probs[i] * 100).toFixed(0)}%`));
+    }
+
+    row.append(head, stack, legend);
     return row;
   }));
 }
@@ -175,38 +334,48 @@ export function renderCompare(container, cmp) {
   const dTop = cmp.deberta.scored[0]?.label;
   const agree = bTop === dTop;
 
-  const head = document.createElement("div");
-  head.className = "cmp-head";
-  head.innerHTML =
-    `<div class="cmp-col-h"><span class="cmp-name">BART-large-MNLI</span><span class="cmp-meta">406M · ${cmp.bart.ms} ms · ${cmp.bart.device.toUpperCase()}</span></div>` +
-    `<div class="cmp-col-h"><span class="cmp-name">DeBERTa-v3-xsmall</span><span class="cmp-meta">22M · ${cmp.deberta.ms} ms · ${cmp.deberta.device.toUpperCase()}</span></div>`;
+  const head = el("div", "cmp-head");
+  const colB = el("div", "cmp-col-h");
+  colB.append(
+    el("span", "cmp-name", "BART-large-MNLI"),
+    el("span", "cmp-meta", `406M · ${cmp.bart.ms} ms · ${cmp.bart.device.toUpperCase()}`),
+  );
+  const colD = el("div", "cmp-col-h");
+  colD.append(
+    el("span", "cmp-name", "DeBERTa-v3-xsmall"),
+    el("span", "cmp-meta", `22M · ${cmp.deberta.ms} ms · ${cmp.deberta.device.toUpperCase()}`),
+  );
+  head.append(colB, colD);
+
+  const bMax = Math.max(1e-6, ...bMap.values());
+  const dMax = Math.max(1e-6, ...dMap.values());
+
+  const makeCell = (label, score, win, maxVal, fillExtraClass = "") => {
+    const cell = el("div", "cmp-cell" + (win ? " win" : ""));
+    const cl = el("div", "cmp-cl");
+    cl.append(
+      el("span", "", `${label}${win ? " ★" : ""}`),
+      el("b", "", `${(score * 100).toFixed(1)}%`),
+    );
+    const bar = el("div", "zs-bar");
+    const fill = el("span", "zs-fill" + (fillExtraClass ? ` ${fillExtraClass}` : ""));
+    const widthPct = (cmp.multiLabel ? score : score / maxVal) * 100;
+    fill.style.inlineSize = `${widthPct.toFixed(1)}%`;
+    bar.append(fill);
+    cell.append(cl, bar);
+    return cell;
+  };
 
   const rows = order.map((label) => {
-    const b = bMap.get(label) ?? 0;
-    const d = dMap.get(label) ?? 0;
-    const bW = (cmp.multiLabel ? b : b / Math.max(1e-6, ...bMap.values())) * 100;
-    const dW = (cmp.multiLabel ? d : d / Math.max(1e-6, ...dMap.values())) * 100;
-    const row = document.createElement("div");
-    row.className = "cmp-row";
-    row.innerHTML = `<div class="cmp-cell${label === bTop ? " win" : ""}">` +
-      `<div class="cmp-cl"><span>${escapeHTML(label)}${label === bTop ? " ★" : ""}</span><b>${
-        (b * 100).toFixed(1)
-      }%</b></div>` +
-      `<div class="zs-bar"><span class="zs-fill" style="inline-size:${
-        bW.toFixed(1)
-      }%"></span></div></div>` +
-      `<div class="cmp-cell${label === dTop ? " win" : ""}">` +
-      `<div class="cmp-cl"><span>${escapeHTML(label)}${label === dTop ? " ★" : ""}</span><b>${
-        (d * 100).toFixed(1)
-      }%</b></div>` +
-      `<div class="zs-bar"><span class="zs-fill deb" style="inline-size:${
-        dW.toFixed(1)
-      }%"></span></div></div>`;
+    const row = el("div", "cmp-row");
+    row.append(
+      makeCell(label, bMap.get(label) ?? 0, label === bTop, bMax),
+      makeCell(label, dMap.get(label) ?? 0, label === dTop, dMax, "deb"),
+    );
     return row;
   });
 
-  const verdict = document.createElement("p");
-  verdict.className = "cmp-verdict " + (agree ? "ok" : "warn");
+  const verdict = el("p", "cmp-verdict " + (agree ? "ok" : "warn"));
   verdict.textContent = agree
     ? `Both backbones agree: top label is “${bTop}”.`
     : `Disagreement — BART picks “${bTop}”, DeBERTa picks “${dTop}”. Same NLI trick, different backbone and training data.`;
@@ -215,6 +384,77 @@ export function renderCompare(container, cmp) {
 }
 
 export const BARTZS_CSS = `
+[hidden] { display: none !important; }
+button, .button, .model-loader button, .model-loader summary, input[type="text"] {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+.crumbs a, footer.byline a, .inside-table a, section[aria-labelledby="ref-h"] a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 0 .25rem;
+}
+.check-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  min-block-size: 44px;
+  padding: .15rem .75rem .15rem .2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  font-size: .84rem;
+  cursor: pointer;
+}
+.check-toggle input[type="checkbox"],
+input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 44px;
+  block-size: 44px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="checkbox"]::before {
+  content: "";
+  grid-area: 1 / 1;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  border-radius: 5px;
+  border: 2px solid var(--border-strong);
+  background: var(--bg-raised);
+  transition: background-color .14s ease, border-color .14s ease;
+}
+input[type="checkbox"]:checked::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+input[type="checkbox"]:checked::after {
+  content: "✓";
+  grid-area: 1 / 1;
+  color: var(--accent-ink);
+  font-size: .85rem;
+  font-weight: 700;
+  line-height: 1;
+}
+@media (forced-colors: active) {
+  input[type="checkbox"]:checked::before {
+    border-color: Highlight;
+    background: Highlight;
+  }
+  input[type="checkbox"]:checked::after {
+    color: HighlightText;
+  }
+}
 .zs-list { display: flex; flex-direction: column; gap: .5rem; margin-top: .5rem; }
 .zs-row { border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); padding: .45rem .7rem; }
 .zs-row.top { border-color: var(--accent); border-inline-start: 4px solid var(--accent); }
@@ -238,9 +478,18 @@ export const BARTZS_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.chip { font: inherit; font-size: .82rem; min-block-size: 44px; min-inline-size: 44px;
+  padding: .42rem .85rem; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
+.stage-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: .8rem; margin: .6rem 0; }
+.stage-card { border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-raised); padding: .8rem; min-inline-size: 0;
+  display: flex; flex-direction: column; gap: .5rem; }
+.stage-card h3 { margin: 0; font-size: .96rem; }
+.stage-card p { margin: 0; font-size: .8rem; }
 .cmp-grid { margin-top: .5rem; }
 .cmp-head, .cmp-row { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
 .cmp-row { margin-top: .5rem; }

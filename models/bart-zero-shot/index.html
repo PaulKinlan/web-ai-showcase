@@ -62,10 +62,10 @@
       </label>
       <label style="display:flex;flex-direction:column;gap:.25rem;font-size:.82rem;margin-top:.6rem">
         Candidate labels (comma-separated)
-        <input id="labels" type="text" disabled value="question, complaint, praise, cancellation" style="font:inherit;padding:.4rem .5rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-raised);color:var(--color)" />
+        <input id="labels" type="text" disabled value="question, complaint, praise, cancellation" />
       </label>
       <div style="display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0;align-items:center">
-        <label style="display:flex;gap:.35rem;align-items:center;font-size:.82rem"><input type="checkbox" id="multi" /> multi-label (independent scores)</label>
+        <label class="check-toggle" for="multi"><input type="checkbox" id="multi" /><span>multi-label (independent scores)</span></label>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:.4rem;margin:.3rem 0">
         <button class="chip" type="button" data-text="My card was charged twice for the same order this month." data-labels="billing, bug report, shipping, praise, cancellation">billing</button>
@@ -89,11 +89,12 @@
       <p class="muted">
         Both models do zero-shot the same way (NLI entailment), but they're different backbones trained on
         different data: <strong>BART-large-MNLI</strong> (406M params, MultiNLI) vs
-        <strong>DeBERTa-v3-xsmall</strong> (22M params, from the other page). Loading DeBERTa here adds a
-        one-time ~70&nbsp;MB download; then it runs the same text + labels through both so you can see where
-        a 18× larger model actually changes the answer — and where the tiny one keeps up.
+        <strong>DeBERTa-v3-xsmall</strong> (22M params, from the other page). Initialise DeBERTa below (a
+        one-time ~70&nbsp;MB download, cached after first load), then run the same text + labels through both so
+        you can see where an 18× larger model actually changes the answer — and where the tiny one keeps up.
       </p>
-      <div style="margin:.3rem 0"><button id="cmpBtn" type="button" class="secondary" disabled>Load DeBERTa &amp; compare (~70 MB)</button></div>
+      <div id="cmp-loader"></div>
+      <div style="margin:.45rem 0 .3rem"><button id="cmpBtn" type="button" class="secondary" disabled>Compare BART vs DeBERTa</button></div>
       <p class="status" id="cmpStatus" role="status" aria-live="polite" hidden></p>
       <div id="cmp" class="cmp-grid" aria-live="polite"></div>
     </section>
@@ -194,18 +195,32 @@ const out = await classifier(
       const $ = (id) => document.getElementById(id);
       const engine = new BartZeroShotEngine();
       let loaded = false;
+      let cmpLoaded = false;
+      let running = false;
+      let comparing = false;
+      let runSeq = 0;
+      let cmpSeq = 0;
+
+      function syncControls() {
+        $("text").disabled = !loaded || running || comparing;
+        $("labels").disabled = !loaded || running || comparing;
+        $("run").disabled = !loaded || running;
+        $("cmpBtn").disabled = !loaded || !cmpLoaded || running || comparing;
+      }
 
       for (const c of document.querySelectorAll(".chip")) {
         c.addEventListener("click", () => {
           $("text").value = c.dataset.text;
           $("labels").value = c.dataset.labels;
           $("cmp").replaceChildren();
-          if (loaded) run();
+          if (loaded) void run();
         });
       }
 
       createModelLoader({
         mount: $("model-loader"),
+        label: "BART-large-MNLI",
+        group: false,
         model: {
           modelId: "Xenova/bart-large-mnli",
           runtime: "transformers.js",
@@ -213,20 +228,101 @@ const out = await classifier(
           sizeMB: 309,
           requiresWebGPU: false,
         },
-        load: async (onProgress) => { await engine.load(onProgress); return engine; },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
         onReady: () => {
-          $("text").disabled = false;
-          $("labels").disabled = false;
-          $("run").disabled = false;
-          $("cmpBtn").disabled = false;
           loaded = true;
-          run();
+          syncControls();
+          void run();
+          if (cmpLoaded) void compare();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          loaded = false;
+          syncControls();
+        },
+        dispose: async (_inst, reason = "released") => {
+          runSeq += 1;
+          cmpSeq += 1;
+          loaded = false;
+          running = false;
+          comparing = false;
+          engine.dispose(reason);
+        },
+        onDispose: () => {
+          runSeq += 1;
+          cmpSeq += 1;
+          loaded = false;
+          running = false;
+          comparing = false;
+          syncControls();
+          $("runStatus").hidden = false;
+          $("runStatus").classList.remove("err", "ok");
+          $("runStatus").textContent = "BART-large-MNLI released from memory (files stay cached).";
         },
       });
 
-      $("run").addEventListener("click", run);
-      $("multi").addEventListener("change", () => { if (loaded) { $("cmp").replaceChildren(); run(); } });
-      $("cmpBtn").addEventListener("click", compare);
+      createModelLoader({
+        mount: $("cmp-loader"),
+        label: "DeBERTa-v3-xsmall",
+        group: false,
+        model: {
+          modelId: "Xenova/nli-deberta-v3-xsmall",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 70,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.loadCompare(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          cmpLoaded = true;
+          syncControls();
+          if (loaded) {
+            void compare();
+          } else {
+            $("cmpStatus").hidden = false;
+            $("cmpStatus").classList.remove("err", "ok");
+            $("cmpStatus").textContent =
+              "DeBERTa-v3-xsmall ready — initialise BART above to compare both models.";
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          cmpLoaded = false;
+          syncControls();
+        },
+        dispose: async (_inst, reason = "released") => {
+          cmpSeq += 1;
+          cmpLoaded = false;
+          comparing = false;
+          engine.disposeCompare(reason);
+        },
+        onDispose: () => {
+          cmpSeq += 1;
+          cmpLoaded = false;
+          comparing = false;
+          $("cmp").replaceChildren();
+          $("cmpBtn").textContent = "Compare BART vs DeBERTa";
+          syncControls();
+          $("cmpStatus").hidden = false;
+          $("cmpStatus").classList.remove("err", "ok");
+          $("cmpStatus").textContent = "DeBERTa-v3-xsmall released from memory (files stay cached).";
+        },
+      });
+
+      $("run").addEventListener("click", () => { void run(); });
+      $("multi").addEventListener("change", () => {
+        if (loaded) {
+          $("cmp").replaceChildren();
+          void run();
+        }
+      });
+      $("cmpBtn").addEventListener("click", () => { void compare(); });
 
       function inputs() {
         const text = $("text").value.trim();
@@ -239,17 +335,21 @@ const out = await classifier(
         const { text, labels } = inputs();
         if (!text || labels.length < 2) {
           $("runStatus").hidden = false;
+          $("runStatus").classList.remove("ok");
           $("runStatus").textContent = "Give some text and at least two labels.";
           $("runStatus").classList.add("err");
           return;
         }
+        const mySeq = ++runSeq;
         const multi = $("multi").checked;
+        running = true;
+        syncControls();
         $("runStatus").hidden = false;
-        $("runStatus").classList.remove("err");
+        $("runStatus").classList.remove("err", "ok");
         $("runStatus").textContent = "Scoring labels…";
-        $("run").disabled = true;
         try {
           const r = await engine.classify(text, labels, multi);
+          if (mySeq !== runSeq || !loaded) return;
           renderScores($("scores"), r.scored, r.multiLabel);
           renderNLI($("results"), r.nli, r.classNames);
           $("insideEmpty").hidden = true;
@@ -261,48 +361,62 @@ const out = await classifier(
           $("runStatus").textContent = "Done.";
           $("runStatus").classList.add("ok");
         } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          $("runStatus").hidden = false;
+          $("runStatus").classList.remove("ok");
           $("runStatus").textContent = "Classification failed: " + err.message;
           $("runStatus").classList.add("err");
         } finally {
-          $("run").disabled = false;
+          if (mySeq === runSeq) {
+            running = false;
+            syncControls();
+          }
         }
       }
 
       async function compare() {
-        if (!loaded) return;
+        if (!loaded || !cmpLoaded) return;
         const { text, labels } = inputs();
         if (!text || labels.length < 2) {
           $("cmpStatus").hidden = false;
+          $("cmpStatus").classList.remove("ok");
           $("cmpStatus").textContent = "Give some text and at least two labels above first.";
           $("cmpStatus").classList.add("err");
           return;
         }
+        const mySeq = ++cmpSeq;
         const multi = $("multi").checked;
-        $("cmpBtn").disabled = true;
+        comparing = true;
+        syncControls();
         $("cmpStatus").hidden = false;
         $("cmpStatus").classList.remove("err", "ok");
-        $("cmpStatus").textContent = engine.cmpReady ? "Running both models…" : "Loading DeBERTa (~70 MB)…";
+        $("cmpStatus").textContent = "Running both models…";
         try {
-          if (!engine.cmpReady) {
-            await engine.loadCompare((p) => {
-              if (p.status === "progress" && typeof p.progress === "number") {
-                $("cmpStatus").textContent = `Loading DeBERTa… ${p.progress.toFixed(0)}%`;
-              }
-            });
-            $("cmpStatus").textContent = "Running both models…";
-          }
           const r = await engine.compare(text, labels, multi);
+          if (mySeq !== cmpSeq || !loaded || !cmpLoaded) return;
           renderCompare($("cmp"), r);
           $("cmpStatus").textContent = "Done — comparing the same input across both backbones.";
           $("cmpStatus").classList.add("ok");
           $("cmpBtn").textContent = "Re-run comparison";
         } catch (err) {
+          if (mySeq !== cmpSeq || err?.isDisposed) return;
+          $("cmpStatus").hidden = false;
+          $("cmpStatus").classList.remove("ok");
           $("cmpStatus").textContent = "Comparison failed: " + err.message;
           $("cmpStatus").classList.add("err");
         } finally {
-          $("cmpBtn").disabled = false;
+          if (mySeq === cmpSeq) {
+            comparing = false;
+            syncControls();
+          }
         }
       }
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        cmpSeq += 1;
+        engine.disposeAll("Page unloading");
+      });
     </script>
   </body>
 </html>

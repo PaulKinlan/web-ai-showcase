@@ -37,7 +37,7 @@ The new dark mode is gorgeous but the font is too small to read.</textarea>
       </label>
       <label style="display:flex;flex-direction:column;gap:.25rem;font-size:.82rem;margin-top:.6rem">
         Queues (comma-separated)
-        <input id="labels" type="text" disabled value="billing, bug report, shipping, praise, cancellation, feature request" style="font:inherit;padding:.4rem .5rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-raised);color:var(--color)" />
+        <input id="labels" type="text" disabled value="billing, bug report, shipping, praise, cancellation, feature request" />
       </label>
       <div style="margin:.5rem 0"><button id="run" type="button" disabled>Route messages</button></div>
 
@@ -53,11 +53,11 @@ The new dark mode is gorgeous but the font is too small to read.</textarea>
     <p class="crumbs"><a href="../basics/">← Basics</a> · <a href="../">BART zero-shot</a> · Next: <a href="../wild/">Wild →</a></p>
 
     <script type="module">
-      import { BartZeroShotEngine, parseLabels, escapeHTML, BARTZS_CSS } from "../bartzs.js";
+      import { BartZeroShotEngine, parseLabels, BARTZS_CSS } from "../bartzs.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       const style = document.createElement("style");
       style.textContent = BARTZS_CSS + `
-        .queue-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(220px,1fr)); gap: .7rem; margin-top: .6rem; }
+        .queue-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%, 220px),1fr)); gap: .7rem; margin-top: .6rem; }
         .queue { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); padding: .6rem .7rem; }
         .queue h4 { margin: 0 0 .4rem; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-family: var(--font-mono); }
         .queue.empty { opacity: .5; }
@@ -69,27 +69,53 @@ The new dark mode is gorgeous but the font is too small to read.</textarea>
       const $ = (id) => document.getElementById(id);
       const engine = new BartZeroShotEngine();
       let loaded = false;
+      let running = false;
+      let runSeq = 0;
+
+      function syncControls() {
+        $("text").disabled = !loaded || running;
+        $("labels").disabled = !loaded || running;
+        $("run").disabled = !loaded || running;
+      }
 
       createModelLoader({
         mount: $("model-loader"),
+        label: "BART-large-MNLI",
         model: { modelId: "Xenova/bart-large-mnli", runtime: "transformers.js", dtype: "q4f16", sizeMB: 309, requiresWebGPU: false },
         load: async (onProgress) => { await engine.load(onProgress); return engine; },
-        onReady: () => { $("text").disabled = false; $("labels").disabled = false; $("run").disabled = false; loaded = true; run(); },
+        onReady: () => { loaded = true; syncControls(); void run(); },
+        onError: (err) => { if (err?.isDisposed) return; loaded = false; syncControls(); },
+        dispose: async (_inst, reason = "released") => { runSeq += 1; loaded = false; running = false; engine.dispose(reason); },
+        onDispose: () => {
+          runSeq += 1;
+          loaded = false;
+          running = false;
+          syncControls();
+          $("runStatus").hidden = false;
+          $("runStatus").classList.remove("err", "ok");
+          $("runStatus").textContent = "BART-large-MNLI released from memory (files stay cached).";
+        },
       });
 
-      $("run").addEventListener("click", run);
+      $("run").addEventListener("click", () => { void run(); });
       async function run() {
         if (!loaded) return;
         const msgs = $("text").value.split("\n").map((s) => s.trim()).filter(Boolean);
         const labels = parseLabels($("labels").value);
         if (!msgs.length || labels.length < 2) return;
-        $("run").disabled = true;
-        $("runStatus").hidden = false; $("runStatus").classList.remove("err"); $("runStatus").textContent = `Routing ${msgs.length} message(s)…`;
+        const mySeq = ++runSeq;
+        running = true;
+        syncControls();
+        $("runStatus").hidden = false;
+        $("runStatus").classList.remove("err", "ok");
+        $("runStatus").textContent = `Routing ${msgs.length} message(s)…`;
         const t0 = performance.now();
         try {
           const buckets = new Map(labels.map((l) => [l, []]));
           for (const m of msgs) {
+            if (mySeq !== runSeq || !loaded) return;
             const r = await engine.classify(m, labels, false);
+            if (mySeq !== runSeq || !loaded) return;
             const top = r.scored[0];
             buckets.get(top.label)?.push({ text: m, score: top.score });
           }
@@ -99,8 +125,17 @@ The new dark mode is gorgeous but the font is too small to read.</textarea>
           $("rMsg").textContent = msgs.length;
           $("rMs").textContent = Math.round(performance.now() - t0) + " ms";
           $("runStatus").textContent = "Done."; $("runStatus").classList.add("ok");
-        } catch (err) { $("runStatus").textContent = "Failed: " + err.message; $("runStatus").classList.add("err"); }
-        finally { $("run").disabled = false; }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          $("runStatus").classList.remove("ok");
+          $("runStatus").textContent = "Failed: " + err.message;
+          $("runStatus").classList.add("err");
+        } finally {
+          if (mySeq === runSeq) {
+            running = false;
+            syncControls();
+          }
+        }
       }
 
       function renderQueues(buckets) {
@@ -108,14 +143,39 @@ The new dark mode is gorgeous but the font is too small to read.</textarea>
         for (const [label, items] of buckets) {
           const q = document.createElement("div");
           q.className = "queue" + (items.length ? "" : " empty");
-          q.innerHTML = `<h4>${escapeHTML(label)} · ${items.length}</h4>` +
-            (items.length
-              ? items.map((it) => `<div class="msg${it.score < 0.5 ? " low" : ""}">${escapeHTML(it.text)}<span class="conf">${(it.score * 100).toFixed(0)}% confident${it.score < 0.5 ? " · review" : ""}</span></div>`).join("")
-              : `<p class="muted" style="font-size:.8rem;margin:0">— empty —</p>`);
+
+          const h4 = document.createElement("h4");
+          h4.textContent = `${label} · ${items.length}`;
+          q.append(h4);
+
+          if (items.length) {
+            for (const it of items) {
+              const card = document.createElement("div");
+              card.className = "msg" + (it.score < 0.5 ? " low" : "");
+              card.append(it.text);
+              const conf = document.createElement("span");
+              conf.className = "conf";
+              conf.textContent = `${(it.score * 100).toFixed(0)}% confident${it.score < 0.5 ? " · review" : ""}`;
+              card.append(conf);
+              q.append(card);
+            }
+          } else {
+            const empty = document.createElement("p");
+            empty.className = "muted";
+            empty.style.fontSize = ".8rem";
+            empty.style.margin = "0";
+            empty.textContent = "— empty —";
+            q.append(empty);
+          }
           frag.append(q);
         }
         $("queues").replaceChildren(frag);
       }
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.disposeAll("Page unloading");
+      });
     </script>
   </body>
 </html>
