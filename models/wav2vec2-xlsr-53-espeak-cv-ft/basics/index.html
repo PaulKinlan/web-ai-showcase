@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/wav2vec2-xlsr-53-espeak-cv-ft/basics/" />
+    <meta property="og:url" content="https://webai.show/models/wav2vec2-xlsr-53-espeak-cv-ft/basics/" />
+    <title>Basics: CTC Collapse, Confidence &amp; Articulatory Inventory · Wav2Vec2 XLSR-53 Phoneme</title>
+    <meta
+      name="description"
+      content="Explore how Wav2Vec2 XLSR-53 eSpeak decodes 20 ms CTC phoneme posteriors: adjust confidence thresholds and duplicate-collapse rules live on cached frame outputs, inspect top-3 competing phones, and audit the articulatory inventory."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../phoneme.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🗣</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to CTC collapse explorer</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">wav2vec2-xlsr-53-espeak-cv-ft</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · CTC greedy collapse &amp; articulatory audit · WASM · q4 · 76.81 MB</p>
+      <h1>CTC Phoneme Collapse &amp; Articulatory Explorer</h1>
+      <p class="lede">
+        See how raw 20 ms acoustic frame posteriors turn into clean IPA. Toggle repeat merging and
+        confidence filtering instantaneously on cached logits, inspect frame-level ambiguity, and break
+        down vowels, diphthongs, plosives, fricatives, and nasals.
+      </p>
+      <nav class="ladder-nav" aria-label="wav2vec2-xlsr-53-espeak-cv-ft use-case ladder">
+        <a href="../">Overview</a>
+        <a href="./" aria-current="page">Basics: CTC Collapse</a>
+        <a href="../practical/">Practical: TextGrid Queue</a>
+        <a href="../wild/">Wild: Perturbation Lab</a>
+        <a href="../multi-model/">Multi-model: Pronunciation Scorer</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel ph-workspace" aria-labelledby="basics-h">
+        <h2 id="basics-h" style="margin-top: 0">Interactive CTC Decoding Lab</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="ph-preset-row" id="preset-row" role="group" aria-label="Public-domain JFK speech excerpts"></div>
+
+        <div class="ph-controls-grid">
+          <div class="ph-field">
+            <label for="conf-range">
+              Minimum phone confidence: <output id="conf-out" for="conf-range">0.00</output>
+            </label>
+            <input id="conf-range" type="range" min="0" max="0.80" step="0.05" value="0" />
+          </div>
+          <div class="ph-field" style="justify-content: flex-end">
+            <label class="ph-check-label">
+              <input id="merge-check" type="checkbox" checked />
+              <span>Collapse consecutive duplicate CTC frames</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="ph-toolbar" role="group" aria-label="Decode and export controls">
+          <button id="run-btn" type="button" disabled>Run CTC Decode</button>
+          <label class="ph-upload-label">
+            <span>Upload audio</span>
+            <input
+              id="file-input"
+              type="file"
+              accept="audio/*"
+              data-no-media-enhance
+              aria-label="Upload local audio file for CTC phoneme inspection"
+            />
+          </label>
+          <button id="export-csv-btn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="export-tg-btn" type="button" class="secondary" disabled>Export TextGrid</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Loading starter clip…
+        </p>
+        <p id="err-status" class="status err" role="alert" aria-live="assertive" hidden></p>
+
+        <div class="ph-audio-deck">
+          <audio id="player" class="ph-audio-player" controls preload="metadata" aria-label="Clip playback"></audio>
+          <span class="muted" id="clip-label" style="font-family: var(--font-mono); font-size: 0.8rem"></span>
+        </div>
+
+        <div class="ph-canvas-frame">
+          <canvas
+            id="strip-canvas"
+            class="ph-strip-canvas"
+            width="920"
+            height="88"
+            aria-label="Frame-by-frame CTC probability timeline. Click any frame to inspect top-3 IPA candidates."
+          ></canvas>
+          <p class="ph-canvas-caption" id="strip-caption">
+            Click any bar along the 20 ms CTC frame strip to inspect its top-3 IPA posterior distribution.
+          </p>
+        </div>
+
+        <div class="ph-ipa-output" id="ipa-output" aria-live="polite">
+          Run CTC Decode to inspect collapsed vs unmerged IPA symbols.
+        </div>
+
+        <div class="ph-metrics" aria-label="CTC decoding telemetry">
+          <div class="ph-metric"><span>Raw non-blank frames</span><strong id="m-raw">–</strong></div>
+          <div class="ph-metric"><span>Decoded symbols</span><strong id="m-decoded">–</strong></div>
+          <div class="ph-metric"><span>Blank frames</span><strong id="m-blank">–</strong></div>
+          <div class="ph-metric"><span>Mean confidence</span><strong id="m-conf">–</strong></div>
+          <div class="ph-metric"><span>Mean entropy</span><strong id="m-ent">–</strong></div>
+          <div class="ph-metric"><span>Infer latency</span><strong id="m-ms">–</strong></div>
+        </div>
+
+        <div class="ph-compare-grid">
+          <div class="ph-card">
+            <h3>Selected frame top-3 posteriors</h3>
+            <p class="muted" id="frame-head" style="margin: 0; font-family: var(--font-mono); font-size: 0.8rem">
+              Click a frame in the strip above to inspect competing IPA phones.
+            </p>
+            <div class="ph-bar-list" id="frame-bars"></div>
+          </div>
+
+          <div class="ph-card">
+            <h3>Articulatory inventory breakdown</h3>
+            <p class="muted" style="margin: 0; font-size: 0.84rem">
+              Distribution of emitted IPA phones across manner-of-articulation classes.
+            </p>
+            <div class="ph-bar-list" id="art-bars"></div>
+          </div>
+        </div>
+
+        <div>
+          <h3 style="margin-top: 0.35rem">Phoneme segment table</h3>
+          <div class="ph-table-wrap">
+            <table class="ph-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>IPA</th>
+                  <th>Class</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th>Frames</th>
+                  <th>Confidence</th>
+                  <th>Top alternative</th>
+                </tr>
+              </thead>
+              <tbody id="seg-tbody">
+                <tr>
+                  <td colspan="8" class="muted">Run CTC Decode to populate timestamped phoneme segments.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <p class="ph-attribution" id="audio-credit"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top: 0">See inside the code</h2>
+        <details class="show-code" data-src="../phoneme-core.mjs" data-lines="419-490">
+          <summary>Show the code — phoneme-core.mjs: redecodeFrames() (live threshold &amp; repeat-collapse)</summary>
+        </details>
+        <details class="show-code" data-src="../phoneme-core.mjs" data-lines="179-212">
+          <summary>Show the code — phoneme-core.mjs: classifyIpaPhone() (IPA articulatory classifier)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Runs locally via <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">Transformers.js</a>
+      (shared 3.7.5 WASM). <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        AUDIO_PRESETS,
+        formatPhonemeCsv,
+        formatPraatTextGrid,
+        JFK_ATTRIBUTION,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        redecodeFrames,
+        SAMPLE_RATE,
+        slicePcmWindow,
+        summarizeArticulatoryInventory,
+      } from "../phoneme-core.mjs";
+      import {
+        decodeBlobToMono16k,
+        drawCtcFrameStrip,
+        el,
+        fetchAudioToMono16k,
+        fmtPct,
+        fmtSec,
+        pcmToWavBlob,
+        PhonemeEngine,
+        revokeTrackedUrls,
+        triggerTextDownload,
+      } from "../phoneme.js";
+
+      const JFK_URL = "../../wav2vec2-asr/jfk.wav";
+      const $ = (id) => document.getElementById(id);
+
+      const engine = new PhonemeEngine();
+      let fullJfkPcm = null;
+      let activePcm = null;
+      let activeDuration = 0;
+      let activeLabel = "";
+      let activeObjectUrl = null;
+      let rawResult = null;
+      let currentDecoded = null;
+      let selectedFrameIdx = -1;
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+
+      $("audio-credit").textContent = JFK_ATTRIBUTION;
+
+      function setStatus(msg) {
+        $("status").textContent = msg;
+      }
+
+      function setError(msg) {
+        const node = $("err-status");
+        node.hidden = !msg;
+        node.textContent = msg || "";
+      }
+
+      function syncControls() {
+        $("run-btn").disabled = !modelReady || !activePcm || busy;
+        const hasOut = Boolean(currentDecoded);
+        $("export-csv-btn").disabled = !hasOut || busy;
+        $("export-tg-btn").disabled = !hasOut || busy;
+      }
+
+      function inspectFrame(idx) {
+        if (!rawResult?.frames?.length) return;
+        selectedFrameIdx = Math.max(0, Math.min(rawResult.frames.length - 1, idx));
+        const f = rawResult.frames[selectedFrameIdx];
+        $("frame-head").textContent =
+          `Frame ${f.t} (${fmtSec(f.startSec)}–${fmtSec(f.endSec)}) · ${
+            f.isBlank ? "<pad> blank" : `/${f.symbol}/`
+          } · p=${fmtPct(f.prob)} · H=${f.entropy.toFixed(2)} bits`;
+
+        const rows = (f.topCandidates || []).map((c) => {
+          const pct = Math.max(0, Math.min(100, c.prob * 100));
+          const fill = el("div", { className: "ph-bar-fill" });
+          fill.style.inlineSize = `${pct.toFixed(1)}%`;
+          return el(
+            "div",
+            { className: "ph-bar-row" },
+            el("span", { textContent: c.isBlank ? "<pad> blank" : `/${c.symbol}/` }),
+            el("div", { className: "ph-bar-track" }, fill),
+            el("span", { textContent: `${pct.toFixed(1)}%` }),
+          );
+        });
+        $("frame-bars").replaceChildren(...rows);
+        drawCtcFrameStrip($("strip-canvas"), rawResult.frames, selectedFrameIdx);
+      }
+
+      function applyDecodeParams() {
+        if (!rawResult) return;
+        const thresh = Number($("conf-range").value) || 0;
+        const merge = $("merge-check").checked;
+        $("conf-out").textContent = thresh.toFixed(2);
+
+        currentDecoded = redecodeFrames(rawResult.frames, activeDuration, {
+          confidenceThreshold: thresh,
+          mergeDuplicates: merge,
+        });
+
+        const rawNonBlank = rawResult.frames.filter((f) => !f.isBlank).length;
+        $("ipa-output").textContent = currentDecoded.ipa || "(No phonemes pass current confidence filter)";
+        $("m-raw").textContent = String(rawNonBlank);
+        $("m-decoded").textContent = String(currentDecoded.emittedCount);
+        $("m-blank").textContent = `${rawResult.stats.blankFrames} (${fmtPct(rawResult.stats.blankRatio)})`;
+        $("m-conf").textContent = fmtPct(currentDecoded.meanConfidence);
+        $("m-ent").textContent = `${rawResult.stats.meanEntropy.toFixed(2)} bits`;
+        $("m-ms").textContent = `${rawResult.inferMs} ms`;
+
+        // Articulatory summary bars
+        const inv = summarizeArticulatoryInventory(currentDecoded.phonemes);
+        const artNodes = inv.map((row) => {
+          const pct = Math.max(0, Math.min(100, row.share * 100));
+          const fill = el("div", { className: "ph-bar-fill" });
+          fill.style.inlineSize = `${pct.toFixed(1)}%`;
+          return el(
+            "div",
+            { className: "ph-bar-row" },
+            el("span", { textContent: row.label }),
+            el("div", { className: "ph-bar-track" }, fill),
+            el("span", { textContent: `${row.count} (${pct.toFixed(0)}%)` }),
+          );
+        });
+        $("art-bars").replaceChildren(...artNodes);
+
+        // Segment table
+        if (currentDecoded.phonemes.length === 0) {
+          $("seg-tbody").replaceChildren(
+            el("tr", {}, el("td", { colSpan: "8", className: "muted", textContent: "No phonemes emitted at this threshold." })),
+          );
+        } else {
+          const rows = currentDecoded.phonemes.map((seg, i) => {
+            const alt = seg.topAlternatives?.[0]
+              ? `/${seg.topAlternatives[0].symbol}/ (${fmtPct(seg.topAlternatives[0].prob)})`
+              : "–";
+            const tr = el(
+              "tr",
+              {},
+              el("td", { className: "mono", textContent: String(i + 1) }),
+              el("td", { className: "mono", textContent: `/${seg.symbol}/` }),
+              el("td", { textContent: seg.category }),
+              el("td", { className: "mono", textContent: fmtSec(seg.startSec) }),
+              el("td", { className: "mono", textContent: fmtSec(seg.endSec) }),
+              el("td", { className: "mono", textContent: String(seg.frameCount) }),
+              el("td", { className: "mono", textContent: fmtPct(seg.confidence) }),
+              el("td", { className: "mono", textContent: alt }),
+            );
+            tr.style.cursor = "pointer";
+            tr.addEventListener("click", () => {
+              inspectFrame(seg.startFrame);
+              $("player").currentTime = seg.startSec;
+            });
+            return tr;
+          });
+          $("seg-tbody").replaceChildren(...rows);
+        }
+        syncControls();
+      }
+
+      function clearOutput(placeholder) {
+        rawResult = null;
+        currentDecoded = null;
+        selectedFrameIdx = -1;
+        $("ipa-output").textContent = placeholder;
+        $("m-raw").textContent = "–";
+        $("m-decoded").textContent = "–";
+        $("m-blank").textContent = "–";
+        $("m-conf").textContent = "–";
+        $("m-ent").textContent = "–";
+        $("m-ms").textContent = "–";
+        $("frame-head").textContent = "Click a frame in the strip above to inspect competing IPA phones.";
+        $("frame-bars").replaceChildren();
+        $("art-bars").replaceChildren();
+        $("seg-tbody").replaceChildren(
+          el("tr", {}, el("td", { colSpan: "8", className: "muted", textContent: "Run CTC Decode to populate segments." })),
+        );
+        drawCtcFrameStrip($("strip-canvas"), [], -1);
+        syncControls();
+      }
+
+      function setClip(pcm, label) {
+        if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+        activePcm = pcm;
+        activeDuration = pcm.length / SAMPLE_RATE;
+        activeLabel = label;
+        activeObjectUrl = URL.createObjectURL(pcmToWavBlob(pcm, SAMPLE_RATE));
+        $("player").src = activeObjectUrl;
+        $("clip-label").textContent = `${label} · ${fmtSec(activeDuration)}`;
+        clearOutput("Click Run CTC Decode to inspect 20 ms frame posteriors.");
+      }
+
+      async function runDecode() {
+        if (!modelReady || !activePcm || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        setError("");
+        setStatus(`Running Wav2Vec2 CTC inference on "${activeLabel}"…`);
+        syncControls();
+        try {
+          const res = await engine.transcribe(activePcm, activeDuration, { topK: 3 });
+          if (mySeq !== runSeq) return;
+          rawResult = res;
+          $("strip-caption").textContent =
+            `${res.stats.numFrames} frames (~${res.stats.frameMs.toFixed(1)} ms/frame) · click any bar to inspect top-3 IPA phones.`;
+          applyDecodeParams();
+          const firstNonBlank = res.frames.findIndex((f) => !f.isBlank);
+          inspectFrame(firstNonBlank >= 0 ? firstNonBlank : 0);
+          setStatus(
+            `Decoded ${res.stats.numFrames} frames in ${res.inferMs} ms — adjust confidence or repeat-collapse live above.`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.cancelled) return;
+          setError(`CTC decode failed: ${err?.message ?? err}`);
+          setStatus("CTC decode stopped with an error.");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function selectPreset(preset) {
+        setError("");
+        for (const btn of $("preset-row").children) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.id === preset.id));
+        }
+        try {
+          if (!fullJfkPcm) {
+            const decoded = await fetchAudioToMono16k(JFK_URL);
+            fullJfkPcm = decoded.pcm;
+          }
+          setClip(slicePcmWindow(fullJfkPcm, SAMPLE_RATE, preset.startSec, preset.endSec), preset.shortLabel);
+          if (modelReady && !busy) void runDecode();
+        } catch (err) {
+          setError(`Starter audio load failed: ${err?.message ?? err}`);
+        }
+      }
+
+      for (const preset of AUDIO_PRESETS) {
+        const btn = el("button", {
+          type: "button",
+          className: "ph-preset-btn",
+          "data-id": preset.id,
+          "aria-pressed": "false",
+          textContent: preset.shortLabel,
+        });
+        btn.addEventListener("click", () => void selectPreset(preset));
+        $("preset-row").append(btn);
+      }
+
+      $("conf-range").addEventListener("input", () => {
+        $("conf-out").textContent = Number($("conf-range").value).toFixed(2);
+        applyDecodeParams();
+      });
+      $("merge-check").addEventListener("change", () => applyDecodeParams());
+      $("run-btn").addEventListener("click", () => void runDecode());
+
+      $("file-input").addEventListener("change", async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        setError("");
+        for (const btn of $("preset-row").children) btn.setAttribute("aria-pressed", "false");
+        try {
+          const decoded = await decodeBlobToMono16k(f);
+          setClip(decoded.pcm, f.name);
+          if (modelReady && !busy) void runDecode();
+        } catch (err) {
+          setError(`Could not decode "${f.name}": ${err?.message ?? err}`);
+        } finally {
+          e.target.value = "";
+        }
+      });
+
+      $("strip-canvas").addEventListener("click", (e) => {
+        if (!rawResult?.frames?.length) return;
+        const rect = $("strip-canvas").getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        inspectFrame(Math.floor(frac * rawResult.frames.length));
+      });
+
+      $("export-csv-btn").addEventListener("click", () => {
+        if (!currentDecoded) return;
+        triggerTextDownload(
+          "xlsr-basics-phonemes.csv",
+          formatPhonemeCsv(currentDecoded.phonemes, { clipLabel: activeLabel }),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("export-tg-btn").addEventListener("click", () => {
+        if (!currentDecoded) return;
+        triggerTextDownload(
+          "xlsr-basics-phonemes.TextGrid",
+          formatPraatTextGrid(currentDecoded.phonemes, activeDuration, "IPA"),
+          "text/plain;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "air-air/xlsr-53-espeak-student-ONNX",
+          label: "XLSR-53 Phoneme",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          setError("");
+          syncControls();
+          if (activePcm && !busy) void runDecode();
+        },
+        dispose: () => {
+          runSeq += 1;
+          busy = false;
+          engine.dispose("XLSR-53 Phoneme released");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setError("");
+          clearOutput("Model released from memory. Reload from local cache above.");
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokeTrackedUrls([activeObjectUrl]);
+      });
+
+      hydrateShowCode();
+      void selectPreset(AUDIO_PRESETS[0]);
+    </script>
+  </body>
+</html>

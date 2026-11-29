@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/wav2vec2-xlsr-53-espeak-cv-ft/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/wav2vec2-xlsr-53-espeak-cv-ft/multi-model/" />
+    <title>Multi-model: Live Pronunciation Scorer (XLSR-53 Phoneme + CharsiuG2P) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Two-stage on-device pronunciation scorer chaining Wav2Vec2 XLSR-53 eSpeak (76.81 MB q4 WASM, audio to IPA) with CharsiuG2P byT5 (84 MB fp32 WASM, text to canonical IPA) in isolated Web Workers for live Levenshtein phoneme diff scoring."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../phoneme.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🗣</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to live pronunciation scorer</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">wav2vec2-xlsr-53-espeak-cv-ft</a>
+      <span aria-hidden="true">/</span>
+      <span>Multi-model</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Multi-model · 2 models · 2 Web Workers · 76.81 MB q4 + 84 MB fp32 WASM · Apache-2.0 + MIT</p>
+      <h1>Live Pronunciation &amp; Phoneme Diff Scorer</h1>
+      <p class="lede">
+        Chains <strong>Stage 1: XLSR-53 Phoneme</strong> (listens to spoken audio → observed IPA) with
+        <strong>Stage 2: CharsiuG2P byT5</strong> (converts your reference text → canonical IPA), then
+        computes an exact <strong>Levenshtein phoneme alignment &amp; PER %</strong> score locally in the browser.
+      </p>
+      <nav class="ladder-nav" aria-label="wav2vec2-xlsr-53-espeak-cv-ft use-case ladder">
+        <a href="../">Overview</a>
+        <a href="../basics/">Basics: CTC Collapse</a>
+        <a href="../practical/">Practical: TextGrid Queue</a>
+        <a href="../wild/">Wild: Perturbation Lab</a>
+        <a href="./" aria-current="page">Multi-model: Pronunciation Scorer</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Pronunciation Scorer Workspace (App-First) -->
+      <section class="panel ph-workspace" aria-labelledby="scorer-h">
+        <h2 id="scorer-h" style="margin-top: 0">1 · Workflow models (~160.8 MB total)</h2>
+
+        <div data-model-pack></div>
+
+        <div class="ph-stage-cards">
+          <div class="ph-stage-card">
+            <h3>Stage 1 · XLSR-53 Phoneme (76.81 MB)</h3>
+            <p class="muted">Audio → observed IPA via <code>../worker.js</code> (<code>air-air/xlsr-53-espeak-student-ONNX</code>, q4 WASM).</p>
+            <div id="loader-asr"></div>
+          </div>
+          <div class="ph-stage-card">
+            <h3>Stage 2 · CharsiuG2P byT5 (84 MB)</h3>
+            <p class="muted">Reference text → canonical IPA reusing <code>../../grapheme-to-phoneme/worker.js</code> (fp32 WASM).</p>
+            <div id="loader-g2p"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel ph-workspace" aria-labelledby="run-h">
+        <h2 id="run-h" style="margin-top: 0">2 · Spoken audio + reference transcript → IPA alignment</h2>
+
+        <div class="ph-preset-row" id="preset-row" role="group" aria-label="Matched JFK audio and transcript presets"></div>
+
+        <div class="ph-audio-deck">
+          <audio id="player" class="ph-audio-player" controls preload="metadata" aria-label="Spoken audio clip"></audio>
+          <span class="muted" id="clip-label" style="font-family: var(--font-mono); font-size: 0.8rem"></span>
+        </div>
+
+        <div class="ph-controls-grid">
+          <div class="ph-field">
+            <label for="ref-text">Reference text (fed to Stage 2 CharsiuG2P)</label>
+            <textarea id="ref-text" rows="2"></textarea>
+          </div>
+          <div class="ph-field">
+            <label for="lang-select">Reference accent / language (CharsiuG2P)</label>
+            <select id="lang-select"></select>
+            <label class="ph-check-label">
+              <input id="broad-check" type="checkbox" checked />
+              <span>Broad allophone equivalence (ɫ→l, g→ɡ, ᵻ→ɪ)</span>
+            </label>
+            <label class="ph-check-label">
+              <input id="strip-len-check" type="checkbox" checked />
+              <span>Ignore vowel length mark (ː) in PER score</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="ph-toolbar" role="group" aria-label="Pipeline execution and export actions">
+          <button id="run-both-btn" type="button" disabled>Score pronunciation (both stages)</button>
+          <button id="run-s1-btn" type="button" class="secondary" disabled>Stage 1: Audio → IPA</button>
+          <button id="run-s2-btn" type="button" class="secondary" disabled>Stage 2: Text → IPA</button>
+          <button id="rec-btn" type="button" class="secondary" aria-pressed="false" disabled>Record mic</button>
+          <label class="ph-upload-label">
+            <span>Upload audio</span>
+            <input
+              id="file-input"
+              type="file"
+              accept="audio/*"
+              data-no-media-enhance
+              aria-label="Upload local audio recording for pronunciation scoring"
+            />
+          </label>
+          <button id="export-csv-btn" type="button" class="secondary" disabled>Export Diff CSV</button>
+          <button id="export-tg-btn" type="button" class="secondary" disabled>Export TextGrid</button>
+          <button id="export-json-btn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Loading starter clip…
+        </p>
+        <p id="err-status" class="status err" role="alert" aria-live="assertive" hidden></p>
+
+        <div class="ph-metrics" aria-label="Pronunciation alignment diagnostics">
+          <div class="ph-metric"><span>Phoneme agreement</span><strong id="m-acc">–</strong></div>
+          <div class="ph-metric"><span>PER (edit rate)</span><strong id="m-per">–</strong></div>
+          <div class="ph-metric"><span>Matches</span><strong id="m-match">–</strong></div>
+          <div class="ph-metric"><span>Sub / Del / Ins</span><strong id="m-edits">–</strong></div>
+          <div class="ph-metric"><span>Stage 1 (XLSR)</span><strong id="m-s1">–</strong></div>
+          <div class="ph-metric"><span>Stage 2 (G2P)</span><strong id="m-s2">–</strong></div>
+          <div class="ph-metric"><span>Total pipeline</span><strong id="m-total">–</strong></div>
+        </div>
+
+        <div class="ph-compare-grid">
+          <div class="ph-card">
+            <h3>Stage 1 · Observed spoken IPA (XLSR-53)</h3>
+            <div class="ph-ipa-output" id="s1-ipa" aria-live="polite">Waiting for Stage 1 audio inference…</div>
+            <p class="muted" id="s1-meta" style="margin: 0; font-family: var(--font-mono); font-size: 0.78rem"></p>
+          </div>
+          <div class="ph-card">
+            <h3>Stage 2 · Canonical target IPA (CharsiuG2P)</h3>
+            <div class="ph-ipa-output" id="s2-ipa" aria-live="polite">Waiting for Stage 2 text-to-IPA inference…</div>
+            <p class="muted" id="s2-meta" style="margin: 0; font-family: var(--font-mono); font-size: 0.78rem"></p>
+          </div>
+        </div>
+
+        <div class="ph-inspector" aria-live="polite">
+          <h3 style="margin: 0; font-size: 0.98rem">Aligned Levenshtein phoneme diff (Target top · Spoken bottom)</h3>
+          <p class="muted" id="diff-caption" style="margin: 0; font-size: 0.84rem">
+            Run both stages to compare canonical G2P phonemes against acoustic XLSR-53 phonemes.
+          </p>
+          <div class="ph-diff-strip" id="diff-strip"></div>
+        </div>
+
+        <div class="ph-table-wrap">
+          <table class="ph-table">
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>Op</th>
+                <th>Target IPA (G2P)</th>
+                <th>Observed IPA (XLSR)</th>
+                <th>Articulatory note</th>
+              </tr>
+            </thead>
+            <tbody id="diff-tbody">
+              <tr>
+                <td colspan="5" class="muted">Run both stages to populate per-phoneme alignment operations.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="ph-attribution" id="audio-credit"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top: 0">See inside the code</h2>
+        <details class="show-code" data-src="../phoneme.js" data-lines="179-325">
+          <summary>Show the code — phoneme.js: G2pStageClient (reused ../../grapheme-to-phoneme/worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../phoneme-core.mjs" data-lines="672-842">
+          <summary>Show the code — phoneme-core.mjs: normalizeIpaForComparison() &amp; computePhonemeDiff()</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Two isolated Web Workers on shared Transformers.js 3.7.5 WASM. <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        AUDIO_PRESETS,
+        computePhonemeDiff,
+        formatPhonemeJson,
+        formatPraatTextGrid,
+        formatPronunciationDiffCsv,
+        G2P_LANGUAGES,
+        G2P_SIZE_MB,
+        JFK_ATTRIBUTION,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        normalizeIpaForComparison,
+        SAMPLE_RATE,
+        slicePcmWindow,
+      } from "../phoneme-core.mjs";
+      import {
+        decodeBlobToMono16k,
+        el,
+        fetchAudioToMono16k,
+        fmtPct,
+        fmtSec,
+        G2pStageClient,
+        MicRecorder,
+        pcmToWavBlob,
+        PhonemeEngine,
+        revokeTrackedUrls,
+        triggerTextDownload,
+      } from "../phoneme.js";
+
+      const JFK_URL = "../../wav2vec2-asr/jfk.wav";
+      const $ = (id) => document.getElementById(id);
+
+      const asrEngine = new PhonemeEngine();
+      const g2pEngine = new G2pStageClient();
+      const mic = new MicRecorder();
+
+      let fullJfkPcm = null;
+      let activePcm = null;
+      let activeDuration = 0;
+      let activeLabel = "";
+      let activeObjectUrl = null;
+
+      let s1Ready = false;
+      let s2Ready = false;
+      let s1Busy = false;
+      let s2Busy = false;
+      let recording = false;
+      let s1Seq = 0;
+      let s2Seq = 0;
+
+      let s1Result = null;
+      let s2Result = null;
+      let lastDiff = null;
+
+      $("audio-credit").textContent = JFK_ATTRIBUTION;
+
+      for (const lang of G2P_LANGUAGES) {
+        $("lang-select").append(el("option", { value: lang.code, textContent: `${lang.label} (${lang.code})` }));
+      }
+
+      function setStatus(msg) {
+        $("status").textContent = msg;
+      }
+
+      function setError(msg) {
+        const node = $("err-status");
+        node.hidden = !msg;
+        node.textContent = msg || "";
+      }
+
+      function syncControls() {
+        const hasAudio = Boolean(activePcm && activePcm.length > 0);
+        const hasText = Boolean($("ref-text").value.trim());
+        const anyBusy = s1Busy || s2Busy;
+        $("run-both-btn").disabled = !s1Ready || !s2Ready || !hasAudio || !hasText || anyBusy || recording;
+        $("run-s1-btn").disabled = !s1Ready || !hasAudio || s1Busy || recording;
+        $("run-s2-btn").disabled = !s2Ready || !hasText || s2Busy;
+        $("rec-btn").disabled = !MicRecorder.supported() || anyBusy;
+        $("export-csv-btn").disabled = !lastDiff;
+        $("export-tg-btn").disabled = !s1Result;
+        $("export-json-btn").disabled = !s1Result && !s2Result;
+      }
+
+      function recomputeDiff() {
+        if (!s1Result || !s2Result) {
+          lastDiff = null;
+          $("m-acc").textContent = "–";
+          $("m-per").textContent = "–";
+          $("m-match").textContent = "–";
+          $("m-edits").textContent = "–";
+          $("m-total").textContent = "–";
+          $("diff-strip").replaceChildren();
+          $("diff-tbody").replaceChildren(
+            el("tr", {}, el("td", { colSpan: "5", className: "muted", textContent: "Run both stages to view alignment." })),
+          );
+          syncControls();
+          return;
+        }
+
+        const broadAllophones = $("broad-check").checked;
+        const stripLength = $("strip-len-check").checked;
+        const refPhones = normalizeIpaForComparison(s2Result.ipa, {
+          stripStress: true,
+          stripLength,
+          broadAllophones,
+        });
+        const hypPhones = normalizeIpaForComparison(s1Result.ipa, {
+          stripStress: true,
+          stripLength,
+          broadAllophones,
+        });
+
+        lastDiff = computePhonemeDiff(refPhones, hypPhones);
+
+        $("m-acc").textContent = fmtPct(lastDiff.accuracy);
+        $("m-per").textContent = fmtPct(lastDiff.per);
+        $("m-match").textContent = `${lastDiff.matches} / ${lastDiff.refLength}`;
+        $("m-edits").textContent = `${lastDiff.substitutions} / ${lastDiff.deletions} / ${lastDiff.insertions}`;
+        $("m-total").textContent = `${s1Result.inferMs + s2Result.ms} ms`;
+
+        $("diff-caption").textContent =
+          `Target ${lastDiff.refLength} phones vs observed ${lastDiff.hypLength} phones · ` +
+          `Levenshtein distance ${lastDiff.distance} (PER ${fmtPct(lastDiff.per)}).`;
+
+        const cells = lastDiff.ops.map((op) =>
+          el(
+            "div",
+            { className: `ph-diff-cell is-${op.op}` },
+            el("span", { className: "ph-diff-ref", textContent: op.ref || "∅" }),
+            el("span", { className: "ph-diff-hyp", textContent: op.hyp || "∅" }),
+            el("span", { className: "ph-diff-op", textContent: op.op }),
+          ),
+        );
+        $("diff-strip").replaceChildren(...cells);
+
+        const rows = lastDiff.ops.map((op, i) => {
+          let note = "Exact match";
+          if (op.op === "sub") {
+            note =
+              op.refCategory === op.hypCategory
+                ? `Same class (${op.refCategory}) substitution`
+                : `${op.refCategory || "phone"} → ${op.hypCategory || "phone"}`;
+          } else if (op.op === "del") {
+            note = `Omitted ${op.refCategory || "phone"}`;
+          } else if (op.op === "ins") {
+            note = `Inserted ${op.hypCategory || "phone"}`;
+          }
+          return el(
+            "tr",
+            {},
+            el("td", { className: "mono", textContent: String(i + 1) }),
+            el("td", { className: "mono", textContent: op.op }),
+            el("td", { className: "mono", textContent: op.ref ? `/${op.ref}/` : "∅" }),
+            el("td", { className: "mono", textContent: op.hyp ? `/${op.hyp}/` : "∅" }),
+            el("td", { textContent: note }),
+          );
+        });
+        $("diff-tbody").replaceChildren(...rows);
+        syncControls();
+      }
+
+      function setClipAudio(pcm, label) {
+        if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+        activePcm = pcm;
+        activeDuration = pcm.length / SAMPLE_RATE;
+        activeLabel = label;
+        activeObjectUrl = URL.createObjectURL(pcmToWavBlob(pcm, SAMPLE_RATE));
+        $("player").src = activeObjectUrl;
+        $("clip-label").textContent = `${label} · ${fmtSec(activeDuration)}`;
+        s1Result = null;
+        $("s1-ipa").textContent = "Clip ready — run Stage 1 or Score pronunciation.";
+        $("s1-meta").textContent = "";
+        $("m-s1").textContent = "–";
+        recomputeDiff();
+      }
+
+      async function runStage1() {
+        if (!s1Ready || !activePcm || s1Busy) return null;
+        const mySeq = ++s1Seq;
+        s1Busy = true;
+        setError("");
+        setStatus(`Stage 1: decoding spoken IPA from "${activeLabel}"…`);
+        syncControls();
+        try {
+          const res = await asrEngine.transcribe(activePcm, activeDuration, { topK: 2 });
+          if (mySeq !== s1Seq) return null;
+          s1Result = res;
+          $("s1-ipa").textContent = res.ipa || "(No phonemes emitted)";
+          $("s1-meta").textContent =
+            `${res.stats.emittedCount} phones · ${res.stats.numFrames} frames · ${res.inferMs} ms · ${res.device.toUpperCase()} ${res.dtype}`;
+          $("m-s1").textContent = `${res.inferMs} ms`;
+          recomputeDiff();
+          setStatus(`Stage 1 complete (${res.stats.emittedCount} IPA phones in ${res.inferMs} ms).`);
+          return res;
+        } catch (err) {
+          if (mySeq !== s1Seq || err?.cancelled) return null;
+          setError(`Stage 1 (XLSR-53) failed: ${err?.message ?? err}`);
+          setStatus("Stage 1 stopped with an error.");
+          return null;
+        } finally {
+          if (mySeq === s1Seq) {
+            s1Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStage2() {
+        const text = $("ref-text").value.trim();
+        if (!s2Ready || !text || s2Busy) return null;
+        const mySeq = ++s2Seq;
+        s2Busy = true;
+        setError("");
+        const langCode = $("lang-select").value || "eng-us";
+        setStatus(`Stage 2: phonemizing reference text in ${langCode}…`);
+        syncControls();
+        try {
+          const res = await g2pEngine.phonemize(langCode, text, { maxWords: 32, numBeams: 1, stripPunct: true });
+          if (mySeq !== s2Seq) return null;
+          s2Result = res;
+          $("s2-ipa").textContent = res.ipa || "(No IPA generated)";
+          $("s2-meta").textContent =
+            `${res.words.length} words · ${res.ms} ms · ${res.device.toUpperCase()} fp32 (${langCode})`;
+          $("m-s2").textContent = `${res.ms} ms`;
+          recomputeDiff();
+          setStatus(`Stage 2 complete (${res.words.length} words phonemized in ${res.ms} ms).`);
+          return res;
+        } catch (err) {
+          if (mySeq !== s2Seq || err?.cancelled) return null;
+          setError(`Stage 2 (CharsiuG2P) failed: ${err?.message ?? err}`);
+          setStatus("Stage 2 stopped with an error.");
+          return null;
+        } finally {
+          if (mySeq === s2Seq) {
+            s2Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runBothStages() {
+        if (!s1Ready || !s2Ready || !activePcm || !$("ref-text").value.trim()) return;
+        const r1 = await runStage1();
+        if (!r1) return;
+        const r2 = await runStage2();
+        if (r2 && lastDiff) {
+          setStatus(
+            `2-stage pronunciation score complete: ${fmtPct(lastDiff.accuracy)} agreement ` +
+              `(PER ${fmtPct(lastDiff.per)}) in ${r1.inferMs + r2.ms} ms total.`,
+          );
+        }
+      }
+
+      async function selectPreset(preset) {
+        setError("");
+        for (const btn of $("preset-row").children) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.id === preset.id));
+        }
+        $("ref-text").value = preset.referenceText;
+        $("lang-select").value = preset.langCode || "eng-us";
+        s2Result = null;
+        $("s2-ipa").textContent = "Reference text ready — run Stage 2 or Score pronunciation.";
+        $("s2-meta").textContent = "";
+        $("m-s2").textContent = "–";
+        try {
+          if (!fullJfkPcm) {
+            const decoded = await fetchAudioToMono16k(JFK_URL);
+            fullJfkPcm = decoded.pcm;
+          }
+          setClipAudio(slicePcmWindow(fullJfkPcm, SAMPLE_RATE, preset.startSec, preset.endSec), preset.shortLabel);
+          setStatus(
+            s1Ready && s2Ready
+              ? `Loaded "${preset.shortLabel}" + reference text. Click Score pronunciation.`
+              : `Loaded "${preset.shortLabel}". Download or initialise both workflow models above.`,
+          );
+        } catch (err) {
+          setError(`Starter clip load failed: ${err?.message ?? err}`);
+        }
+      }
+
+      for (const preset of AUDIO_PRESETS.slice(0, 3)) {
+        const btn = el("button", {
+          type: "button",
+          className: "ph-preset-btn",
+          "data-id": preset.id,
+          "aria-pressed": "false",
+          textContent: preset.shortLabel,
+        });
+        btn.addEventListener("click", () => void selectPreset(preset));
+        $("preset-row").append(btn);
+      }
+
+      $("run-both-btn").addEventListener("click", () => void runBothStages());
+      $("run-s1-btn").addEventListener("click", () => void runStage1());
+      $("run-s2-btn").addEventListener("click", () => void runStage2());
+      $("ref-text").addEventListener("input", () => syncControls());
+      $("broad-check").addEventListener("change", () => recomputeDiff());
+      $("strip-len-check").addEventListener("change", () => recomputeDiff());
+
+      $("file-input").addEventListener("change", async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        setError("");
+        for (const btn of $("preset-row").children) btn.setAttribute("aria-pressed", "false");
+        try {
+          const decoded = await decodeBlobToMono16k(f);
+          setClipAudio(decoded.pcm, f.name);
+        } catch (err) {
+          setError(`Could not decode "${f.name}": ${err?.message ?? err}`);
+        } finally {
+          e.target.value = "";
+        }
+      });
+
+      $("rec-btn").addEventListener("click", async () => {
+        if (!recording) {
+          setError("");
+          try {
+            await mic.start();
+            recording = true;
+            $("rec-btn").setAttribute("aria-pressed", "true");
+            $("rec-btn").textContent = "Stop recording";
+            setStatus("Recording microphone audio…");
+            syncControls();
+          } catch (err) {
+            setError(`Microphone unavailable: ${err?.message ?? err}`);
+          }
+        } else {
+          try {
+            const blob = await mic.stop();
+            recording = false;
+            $("rec-btn").setAttribute("aria-pressed", "false");
+            $("rec-btn").textContent = "Record mic";
+            const decoded = await decodeBlobToMono16k(blob);
+            for (const btn of $("preset-row").children) btn.setAttribute("aria-pressed", "false");
+            setClipAudio(decoded.pcm, "Microphone recording");
+          } catch (err) {
+            recording = false;
+            $("rec-btn").setAttribute("aria-pressed", "false");
+            $("rec-btn").textContent = "Record mic";
+            setError(`Microphone decode failed: ${err?.message ?? err}`);
+          } finally {
+            syncControls();
+          }
+        }
+      });
+
+      $("export-csv-btn").addEventListener("click", () => {
+        if (!lastDiff) return;
+        const csv = formatPronunciationDiffCsv(lastDiff, { referenceText: $("ref-text").value.trim() });
+        triggerTextDownload("xlsr-g2p-pronunciation-diff.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      $("export-tg-btn").addEventListener("click", () => {
+        if (!s1Result) return;
+        const tg = formatPraatTextGrid(s1Result.phonemes, activeDuration, "Observed_IPA");
+        triggerTextDownload("xlsr-observed-ipa.TextGrid", tg, "text/plain;charset=utf-8");
+      });
+
+      $("export-json-btn").addEventListener("click", () => {
+        const json = formatPhonemeJson({
+          clipLabel: activeLabel,
+          referenceText: $("ref-text").value.trim(),
+          languageCode: $("lang-select").value,
+          stage1Observed: s1Result
+            ? { ipa: s1Result.ipa, inferMs: s1Result.inferMs, stats: s1Result.stats }
+            : null,
+          stage2Canonical: s2Result
+            ? { ipa: s2Result.ipa, ms: s2Result.ms, words: s2Result.words }
+            : null,
+          alignment: lastDiff,
+        });
+        triggerTextDownload("xlsr-g2p-pronunciation-score.json", json, "application/json;charset=utf-8");
+      });
+
+      const asrLoader = createModelLoader({
+        mount: $("loader-asr"),
+        group: false,
+        model: {
+          modelId: "air-air/xlsr-53-espeak-student-ONNX",
+          label: "XLSR-53 Phoneme",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => asrEngine.load(onProgress),
+        onReady: () => {
+          s1Ready = true;
+          setError("");
+          syncControls();
+          if (s1Ready && s2Ready && activePcm && !s1Busy && !s2Busy && !s1Result) {
+            void runBothStages();
+          }
+        },
+        dispose: () => {
+          s1Seq += 1;
+          s1Busy = false;
+          asrEngine.dispose("Stage 1 XLSR-53 released");
+        },
+        onDispose: () => {
+          s1Seq += 1;
+          s1Ready = false;
+          s1Busy = false;
+          s1Result = null;
+          setError("");
+          $("s1-ipa").textContent = "Stage 1 released from memory.";
+          $("s1-meta").textContent = "";
+          $("m-s1").textContent = "–";
+          recomputeDiff();
+          setStatus(
+            s2Ready
+              ? "Stage 1 (XLSR-53 Phoneme) released from memory. Stage 2 (CharsiuG2P) remains ready."
+              : "Both workflow models released from memory.",
+          );
+        },
+      });
+
+      const g2pLoader = createModelLoader({
+        mount: $("loader-g2p"),
+        group: false,
+        model: {
+          modelId: "Santyyy/g2p_multilingual_byT5_tiny_16_layers_100-onnx",
+          label: "CharsiuG2P byT5",
+          runtime: "transformers.js",
+          dtype: "fp32",
+          sizeMB: G2P_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => g2pEngine.load(onProgress),
+        onReady: () => {
+          s2Ready = true;
+          setError("");
+          syncControls();
+          if (s1Ready && s2Ready && activePcm && !s1Busy && !s2Busy && !s2Result) {
+            void runBothStages();
+          }
+        },
+        dispose: () => {
+          s2Seq += 1;
+          s2Busy = false;
+          g2pEngine.dispose("Stage 2 CharsiuG2P released");
+        },
+        onDispose: () => {
+          s2Seq += 1;
+          s2Ready = false;
+          s2Busy = false;
+          s2Result = null;
+          setError("");
+          $("s2-ipa").textContent = "Stage 2 released from memory.";
+          $("s2-meta").textContent = "";
+          $("m-s2").textContent = "–";
+          recomputeDiff();
+          setStatus(
+            s1Ready
+              ? "Stage 2 (CharsiuG2P) released from memory. Stage 1 (XLSR-53 Phoneme) remains ready."
+              : "Both workflow models released from memory.",
+          );
+        },
+      });
+
+      createModelPack({
+        mount: document.querySelector("[data-model-pack]"),
+        loaders: [asrLoader, g2pLoader],
+        tuckIndividual: true,
+        title: "2-Stage Pronunciation Scorer Pack (~160.8 MB)",
+        description: "Stage 1: XLSR-53 Phoneme (76.81 MB q4) · Stage 2: CharsiuG2P byT5 (84 MB fp32)",
+      });
+
+      window.addEventListener("pagehide", () => {
+        s1Seq += 1;
+        s2Seq += 1;
+        mic.abort();
+        asrEngine.dispose("Page unloading");
+        g2pEngine.dispose("Page unloading");
+        revokeTrackedUrls([activeObjectUrl]);
+      });
+
+      hydrateShowCode();
+      void selectPreset(AUDIO_PRESETS[0]);
+    </script>
+  </body>
+</html>
