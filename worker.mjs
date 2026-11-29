@@ -220,6 +220,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
     fileHandlers: IMAGE_FILE_HANDLERS,
   }),
+  "scribe.webai.show": Object.freeze({
+    host: "scribe.webai.show",
+    slug: "meeting-scribe",
+    mount: "/showcases/meeting-scribe",
+    name: "Meeting Scribe Studio — Local ASR, Diarizer & PII Minutes",
+    shortName: "Meeting Scribe",
+    description:
+      "Transcribe meetings with Moonshine Base, cluster speakers with WeSpeaker ResNet34-LM voiceprints, scrub 35 PII types with Rampart, and export MD/SRT/VTT/JSON locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "📝",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([

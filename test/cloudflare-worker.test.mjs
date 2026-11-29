@@ -633,6 +633,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/png", "image/jpeg", "image/webp"],
     sampleLocalFile: "photo-3d.js",
   },
+  "scribe.webai.show": {
+    mount: "/showcases/meeting-scribe",
+    name: "Meeting Scribe Studio — Local ASR, Diarizer & PII Minutes",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "meeting-scribe.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -744,7 +751,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   );
   assert.deepEqual(
     micSelfHosts.sort(),
-    ["melody.webai.show", "radio.webai.show", "studio.webai.show", "voice.webai.show"],
+    ["melody.webai.show", "radio.webai.show", "scribe.webai.show", "studio.webai.show", "voice.webai.show"],
     "microphone=(self) granted only to audio apps",
   );
 
