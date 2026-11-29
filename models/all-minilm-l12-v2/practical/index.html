@@ -1,0 +1,729 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/all-minilm-l12-v2/practical/" />
+    <meta property="og:url" content="https://webai.show/models/all-minilm-l12-v2/practical/" />
+    <title>Practical: Semantic FAQ Deduplicator &amp; Duplicate Detector · all-MiniLM-L12-v2</title>
+    <meta
+      name="description"
+      content="Local-first Semantic FAQ Deduplicator & Duplicate Ticket Detector powered by Xenova/all-MiniLM-L12-v2 (34.73 MB WASM q8): multiple .txt/.csv/.json file upload, drag-drop, cancellable FIFO batching, interactive threshold clustering, and OWASP-safe CSV/JSON/Markdown exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../minilm-l12.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">all-minilm-l12-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Semantic FAQ Deduplicator &amp; Duplicate Ticket Detector</p>
+      <h1>Semantic FAQ Deduplicator &amp; Duplicate Detector</h1>
+      <p class="lede">
+        Upload or paste helpdesk FAQs, support tickets, or incident alerts, embed every entry off the main thread with
+        <strong>all-MiniLM-L12-v2</strong>, and cluster paraphrased duplicates interactively with zero server uploads.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="all-MiniLM-L12-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Pooling &amp; 256-tok</a>
+      <a href="./" aria-current="page">Practical · FAQ Deduplicator</a>
+      <a href="../wild/">Wild · 6 Stress Probes</a>
+      <a href="../multi-model/">Multi-model · Bi vs Cross L12</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="dedup-h">
+        <h2 id="dedup-h" style="margin-top:0">1. Queue FAQs or tickets &amp; embed off-main-thread</h2>
+        <div id="model-loader"></div>
+
+        <div class="ml-chips" id="presetChips" role="group" aria-label="Deduplication presets"></div>
+
+        <div class="ml-dropzone" id="dropZone">
+          <div class="ml-toolbar" style="margin:0">
+            <label class="ml-upload-label" id="uploadLabel" for="fileUpload">
+              <span>Upload .txt / .csv / .json (multiple)</span>
+              <input
+                id="fileUpload"
+                type="file"
+                multiple
+                accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown,text/csv,application/json"
+              />
+            </label>
+            <span class="muted">Drop one or more files, or paste lines outside text boxes to replace or append.</span>
+          </div>
+        </div>
+
+        <div class="ml-grid-2">
+          <div class="ml-field">
+            <label for="newTitleInput">Optional item title / category</label>
+            <input id="newTitleInput" type="text" placeholder="e.g. Password Reset (Mobile)" autocomplete="off" />
+          </div>
+          <div class="ml-field">
+            <label for="newTextInput">Add custom FAQ / ticket sentence</label>
+            <input id="newTextInput" type="text" placeholder="e.g. I forgot my password and need a reset link" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="ml-toolbar">
+          <button id="addItemBtn" type="button" class="secondary">Add item to queue</button>
+          <label class="ml-range" for="thresholdRange">
+            Duplicate threshold
+            <input id="thresholdRange" type="range" min="0.50" max="0.95" step="0.01" value="0.68" />
+            <output id="thresholdOut" for="thresholdRange">0.68</output>
+          </label>
+          <button id="runBtn" type="button" disabled>Embed &amp; detect duplicates</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="clearBtn" type="button" class="secondary">Clear queue</button>
+        </div>
+
+        <div class="ml-progress-row">
+          <progress id="batchProgress" max="1" value="0" aria-label="Embedding batch progress"></progress>
+          <span class="ml-mono" id="progressLabel">idle</span>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <details>
+          <summary id="queueSummary">Queued items (0)</summary>
+          <ol id="queueList" style="margin:0.55rem 0 0;padding-inline-start:1.25rem"></ol>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="out-h">
+        <h2 id="out-h" style="margin-top:0">2. Duplicate clusters &amp; top pairwise similarities</h2>
+
+        <div class="ml-metrics" id="summaryMetrics" hidden>
+          <div class="ml-metric"><span>Total items</span><b id="mTotal">–</b></div>
+          <div class="ml-metric"><span>Duplicate clusters</span><b id="mClusters">–</b></div>
+          <div class="ml-metric"><span>Duplicate pairs</span><b id="mPairs">–</b></div>
+          <div class="ml-metric"><span>Unique after merge</span><b id="mUnique">–</b></div>
+          <div class="ml-metric"><span>Max cosine</span><b id="mMaxCos">–</b></div>
+          <div class="ml-metric"><span>Latency / NaN</span><b id="mLatency">–</b></div>
+        </div>
+
+        <div class="ml-toolbar">
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div id="clustersMount" class="ml-grid-2">
+          <div class="ml-card">
+            <h3>Duplicate clusters</h3>
+            <p class="muted">Initialise all-MiniLM-L12-v2 above to embed the queue and cluster paraphrases.</p>
+          </div>
+        </div>
+
+        <div class="ml-table-wrap" style="margin-top:0.9rem">
+          <table class="ml-table">
+            <caption class="ml-sr-only">Top pairwise cosine similarities sorted descending</caption>
+            <thead>
+              <tr>
+                <th scope="col">Pair</th>
+                <th scope="col">Cosine</th>
+                <th scope="col">Status</th>
+                <th scope="col">Item A</th>
+                <th scope="col">Item B</th>
+              </tr>
+            </thead>
+            <tbody id="pairsTbody">
+              <tr><td colspan="5" class="muted">Waiting for batch embedding results…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../minilm-l12-core.mjs" data-lines="328-430">
+          <summary>Show the code: connected-component duplicate clustering (minilm-l12-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../minilm-l12-core.mjs" data-lines="480-599">
+          <summary>Show the code: multi-file .txt / .csv / .json parser (minilm-l12-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../minilm-l12-core.mjs" data-lines="604-642">
+          <summary>Show the code: OWASP formula-safe CSV, JSON &amp; Markdown exports (minilm-l12-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to all-MiniLM-L12-v2 →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        clusterDuplicates,
+        cosineSimilarityMatrix,
+        countNonFinite,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseUploadedItems,
+        PRACTICAL_PRESETS,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../minilm-l12-core.mjs";
+      import {
+        MiniLM12Client,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../minilm-l12.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MiniLM12Client();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let queueItems = [];
+      let modelReady = false;
+      let busy = false;
+      let evaluating = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let snapshot = null; // { items, vectors, matrix, ms, nanCount, dedup }
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("runStatus");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        const el = $("runStatus");
+        if (el.classList.contains("err")) {
+          el.textContent = "";
+          el.classList.remove("err");
+          el.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        $("runBtn").disabled = !modelReady || locked || queueItems.length < 2;
+        $("cancelBtn").disabled = !evaluating;
+        $("clearBtn").disabled = locked;
+        $("addItemBtn").disabled = locked;
+        $("newTitleInput").disabled = locked;
+        $("newTextInput").disabled = locked;
+        $("fileUpload").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("exportCsvBtn").disabled = locked || !snapshot;
+        $("exportJsonBtn").disabled = locked || !snapshot;
+        $("exportMdBtn").disabled = locked || !snapshot;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ml-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset?.id));
+          btn.addEventListener("click", () => {
+            if (busy || readingFile) return;
+            loadPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function renderQueue() {
+        $("queueSummary").textContent = `Queued items (${queueItems.length})`;
+        const frag = document.createDocumentFragment();
+        for (const item of queueItems) {
+          const li = document.createElement("li");
+          const strong = document.createElement("strong");
+          strong.textContent = `${item.id} · ${item.title}: `;
+          const span = document.createElement("span");
+          span.textContent = item.text;
+          li.append(strong, span);
+          frag.append(li);
+        }
+        $("queueList").replaceChildren(frag);
+        syncControls();
+      }
+
+      function clearAnalysisPlaceholder(msg = "Initialise all-MiniLM-L12-v2 above to embed the queue and cluster paraphrases.") {
+        snapshot = null;
+        $("summaryMetrics").hidden = true;
+        const card = document.createElement("div");
+        card.className = "ml-card";
+        const h = document.createElement("h3");
+        h.textContent = "Duplicate clusters";
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = msg;
+        card.append(h, p);
+        $("clustersMount").replaceChildren(card);
+
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.className = "muted";
+        td.textContent = "Waiting for batch embedding results…";
+        tr.append(td);
+        $("pairsTbody").replaceChildren(tr);
+        syncControls();
+      }
+
+      function loadPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        uploadSeq += 1;
+        runSeq += 1;
+        busy = false;
+        evaluating = false;
+        readingFile = false;
+        hasInputError = false;
+        queueItems = preset.items.map((x) => ({ ...x }));
+        $("thresholdRange").value = String(preset.threshold ?? 0.76);
+        $("thresholdOut").textContent = Number($("thresholdRange").value).toFixed(2);
+        $("batchProgress").value = 0;
+        $("batchProgress").max = Math.max(1, queueItems.length);
+        $("progressLabel").textContent = "idle";
+        renderPresetChips();
+        renderQueue();
+        clearAnalysisPlaceholder();
+        setStatus("");
+        if (autoRun && modelReady) void runBatch();
+      }
+
+      function renderClustersAndPairs() {
+        if (!snapshot) return;
+        const threshold = Number($("thresholdRange").value) || 0.76;
+        const dedup = clusterDuplicates(snapshot.items, snapshot.matrix, threshold);
+        snapshot.dedup = dedup;
+
+        $("summaryMetrics").hidden = false;
+        $("mTotal").textContent = `${dedup.totalItems}`;
+        $("mClusters").textContent = `${dedup.clusterCount}`;
+        $("mClusters").className = dedup.clusterCount > 0 ? "is-good" : "";
+        $("mPairs").textContent = `${dedup.duplicatePairCount}/${dedup.pairCount}`;
+        $("mUnique").textContent = `${dedup.uniqueAfterDedup} (-${dedup.reductionCount})`;
+        $("mMaxCos").textContent = dedup.maxSimilarity.toFixed(4);
+        $("mLatency").textContent = `${snapshot.ms} ms · ${snapshot.nanCount} NaN`;
+        $("mLatency").className = snapshot.nanCount === 0 ? "is-good" : "is-bad";
+
+        if (dedup.clusters.length === 0) {
+          const card = document.createElement("div");
+          card.className = "ml-card";
+          const h = document.createElement("h3");
+          h.textContent = "No duplicate clusters at this threshold";
+          const p = document.createElement("p");
+          p.className = "muted";
+          p.textContent = `Maximum pairwise cosine is ${dedup.maxSimilarity.toFixed(4)}. Lower the threshold slider above to inspect looser matches.`;
+          card.append(h, p);
+          $("clustersMount").replaceChildren(card);
+        } else {
+          const frag = document.createDocumentFragment();
+          for (const cl of dedup.clusters) {
+            const card = document.createElement("div");
+            card.className = "ml-card";
+            const h = document.createElement("h3");
+            h.textContent = `${cl.clusterId} · ${cl.members.length} near-duplicates (mean ${cl.meanIntraSim.toFixed(3)})`;
+            const ul = document.createElement("ul");
+            ul.style.margin = "0.45rem 0 0";
+            ul.style.paddingInlineStart = "1.1rem";
+            for (const m of cl.members) {
+              const li = document.createElement("li");
+              li.style.marginBottom = "0.28rem";
+              const tag = document.createElement("span");
+              tag.className = m.index === cl.canonicalIndex ? "ml-pill is-good" : "ml-pill";
+              tag.textContent = m.index === cl.canonicalIndex ? "Canonical" : `cos ${m.simToCanonical.toFixed(3)}`;
+              const txt = document.createElement("span");
+              txt.textContent = ` ${m.id} (${m.title}): ${m.text}`;
+              li.append(tag, txt);
+              ul.append(li);
+            }
+            card.append(h, ul);
+            frag.append(card);
+          }
+          $("clustersMount").replaceChildren(frag);
+        }
+
+        const pFrag = document.createDocumentFragment();
+        for (const pair of dedup.pairs.slice(0, 15)) {
+          const tr = document.createElement("tr");
+          const c0 = document.createElement("td");
+          c0.className = "ml-mono";
+          c0.textContent = `${pair.idA} ↔ ${pair.idB}`;
+          const c1 = document.createElement("td");
+          c1.className = "ml-mono";
+          c1.textContent = pair.similarity.toFixed(4);
+          const c2 = document.createElement("td");
+          const pill = document.createElement("span");
+          pill.className = pair.isDuplicate ? "ml-pill is-good" : "ml-pill";
+          pill.textContent = pair.isDuplicate ? "Duplicate" : "Distinct";
+          c2.append(pill);
+          const c3 = document.createElement("td");
+          c3.textContent = pair.textA;
+          const c4 = document.createElement("td");
+          c4.textContent = pair.textB;
+          tr.append(c0, c1, c2, c3, c4);
+          pFrag.append(tr);
+        }
+        $("pairsTbody").replaceChildren(pFrag);
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || readingFile) return;
+        if (queueItems.length < 2) {
+          hasInputError = true;
+          setStatus("Queue at least 2 items before running duplicate detection.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        evaluating = true;
+        syncControls();
+
+        const items = queueItems.map((x) => ({ ...x }));
+        const total = items.length;
+        const batchSize = 2;
+        $("batchProgress").max = total;
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = `0/${total}`;
+        setStatus(`Embedding 0/${total} items in FIFO batches…`);
+
+        const vectors = [];
+        let totalMs = 0;
+        let nanCount = 0;
+        try {
+          for (let i = 0; i < total; i += batchSize) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const slice = items.slice(i, i + batchSize).map((x) => x.text);
+            const res = await engine.embed(slice, { pooling: "mean", normalize: true });
+            if (mySeq !== runSeq || !modelReady) return;
+            vectors.push(...res.embeddings);
+            totalMs += res.ms;
+            nanCount += res.nanCount ?? 0;
+            const done = Math.min(total, i + slice.length);
+            $("batchProgress").value = done;
+            $("progressLabel").textContent = `${done}/${total}`;
+            setStatus(`Embedded ${done}/${total} items…`);
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady) return;
+          }
+
+          nanCount += countNonFinite(...vectors);
+          const matrix = cosineSimilarityMatrix(vectors);
+          snapshot = {
+            items,
+            vectors,
+            matrix,
+            ms: Math.round(totalMs * 10) / 10,
+            nanCount,
+            dedup: null,
+          };
+          renderClustersAndPairs();
+          setStatus(
+            `Found ${snapshot.dedup.clusterCount} duplicate cluster(s) and ${snapshot.dedup.duplicatePairCount} duplicate pair(s) in ${snapshot.ms} ms (${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Deduplication failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            evaluating = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelBatch() {
+        if (!evaluating) return;
+        const done = Number($("batchProgress").value) || 0;
+        const total = Number($("batchProgress").max) || queueItems.length;
+        runSeq += 1;
+        busy = false;
+        evaluating = false;
+        hasInputError = false;
+        if (done < total) clearAnalysisPlaceholder("Batch cancelled mid-run. Click Embed & detect duplicates to restart.");
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = "cancelled";
+        syncControls();
+        setStatus(`Batch cancelled after ${done} / ${total} items; queue ready.`);
+      }
+
+      async function handleUploadedFiles(files) {
+        if (busy || readingFile || !files?.length) return;
+        const myUpload = ++uploadSeq;
+        const myRun = runSeq;
+        readingFile = true;
+        syncControls();
+
+        const collected = [];
+        try {
+          for (const file of files) {
+            const raw = await readTextFile(file);
+            if (myUpload !== uploadSeq || myRun !== runSeq) return;
+            const parsed = parseUploadedItems(raw, file.name);
+            for (const item of parsed) {
+              collected.push({
+                ...item,
+                id: `${file.name.replace(/\.[^.]+$/, "").slice(0, 8)}-${collected.length + 1}`,
+              });
+            }
+          }
+          if (collected.length < 2) {
+            throw new Error("Uploaded files must yield at least 2 text items.");
+          }
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(`File upload failed: ${err?.message || err}`, { isError: true });
+          }
+          return;
+        } finally {
+          readingFile = false;
+          syncControls();
+        }
+
+        if (myUpload === uploadSeq && myRun === runSeq) {
+          activePreset = null;
+          hasInputError = false;
+          queueItems = collected.slice(0, 40);
+          renderPresetChips();
+          renderQueue();
+          clearAnalysisPlaceholder();
+          if (modelReady) void runBatch();
+          else setStatus(`Loaded ${queueItems.length} items from ${files.length} file(s). Initialise model to deduplicate.`);
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileUpload"),
+        dropZone: $("dropZone"),
+        onFiles: handleUploadedFiles,
+        onTextPaste: async (text) => {
+          if (busy || readingFile) return;
+          try {
+            const parsed = parseUploadedItems(text, "pasted.txt");
+            if (parsed.length < 2) {
+              hasInputError = true;
+              setStatus("Paste at least 2 lines to run duplicate detection.", { isError: true });
+              return;
+            }
+            clearInputError();
+            activePreset = null;
+            hasInputError = false;
+            queueItems = parsed.slice(0, 40);
+            renderPresetChips();
+            renderQueue();
+            clearAnalysisPlaceholder();
+            if (modelReady) void runBatch();
+            else setStatus(`Loaded ${queueItems.length} pasted items. Initialise model to deduplicate.`);
+          } catch (err) {
+            hasInputError = true;
+            setStatus(`Paste failed: ${err?.message || err}`, { isError: true });
+          }
+        },
+        isLocked: () => busy || readingFile,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      $("newTitleInput").addEventListener("input", clearInputError);
+      $("newTextInput").addEventListener("input", clearInputError);
+      $("fileUpload").addEventListener("change", clearInputError);
+
+      $("thresholdRange").addEventListener("input", () => {
+        $("thresholdOut").textContent = Number($("thresholdRange").value).toFixed(2);
+        clearInputError();
+        if (snapshot) renderClustersAndPairs();
+      });
+
+      $("addItemBtn").addEventListener("click", () => {
+        if (busy || readingFile) return;
+        const text = $("newTextInput").value.trim();
+        const title = $("newTitleInput").value.trim() || `Custom ${queueItems.length + 1}`;
+        if (!text) {
+          hasInputError = true;
+          setStatus("Enter a sentence before adding it to the deduplication queue.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        queueItems.push({ id: `ADD-${queueItems.length + 1}`, title, cluster: "Custom", text });
+        $("newTitleInput").value = "";
+        $("newTextInput").value = "";
+        renderQueue();
+        setStatus(`Added item to queue (${queueItems.length} total). Click Embed & detect duplicates to update.`);
+      });
+
+      $("runBtn").addEventListener("click", () => void runBatch());
+      $("cancelBtn").addEventListener("click", cancelBatch);
+      $("clearBtn").addEventListener("click", () => {
+        if (busy || readingFile) return;
+        runSeq += 1;
+        uploadSeq += 1;
+        busy = false;
+        evaluating = false;
+        readingFile = false;
+        hasInputError = false;
+        activePreset = null;
+        queueItems = [];
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = "idle";
+        renderPresetChips();
+        renderQueue();
+        clearAnalysisPlaceholder("Queue cleared. Pick a preset, upload files, or add custom sentences.");
+        setStatus("Cleared deduplication queue.");
+      });
+
+      function buildExportData() {
+        const d = snapshot.dedup;
+        const cols = ["pair", "idA", "idB", "cosine", "duplicate", "textA", "textB"];
+        const rows = d.pairs.map((p) => ({
+          pair: `${p.idA} <-> ${p.idB}`,
+          idA: p.idA,
+          idB: p.idB,
+          cosine: p.similarity.toFixed(6),
+          duplicate: p.isDuplicate ? "yes" : "no",
+          textA: p.textA,
+          textB: p.textB,
+        }));
+        return { d, cols, rows };
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!snapshot?.dedup) return;
+        const { cols, rows } = buildExportData();
+        triggerBlobDownload("all-minilm-l12-v2-dedup.csv", formatExportCsv(rows, cols), "text/csv;charset=utf-8");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!snapshot?.dedup) return;
+        const d = snapshot.dedup;
+        triggerBlobDownload(
+          "all-minilm-l12-v2-dedup.json",
+          formatExportJson({
+            upstreamModel: "sentence-transformers/all-MiniLM-L12-v2",
+            model: "Xenova/all-MiniLM-L12-v2",
+            threshold: d.threshold,
+            totalItems: d.totalItems,
+            clusterCount: d.clusterCount,
+            duplicatePairCount: d.duplicatePairCount,
+            uniqueAfterDedup: d.uniqueAfterDedup,
+            nanCount: snapshot.nanCount,
+            clusters: d.clusters,
+            topPairs: d.pairs.slice(0, 50),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        if (!snapshot?.dedup) return;
+        const { d, cols, rows } = buildExportData();
+        const md = formatExportMarkdown({
+          title: "Semantic FAQ Deduplication Report (all-MiniLM-L12-v2)",
+          summaryLines: [
+            `Threshold: ${d.threshold.toFixed(2)}`,
+            `Items: ${d.totalItems} -> Unique after merge: ${d.uniqueAfterDedup} (${d.clusterCount} clusters, ${d.duplicatePairCount} duplicate pairs)`,
+            `Latency: ${snapshot.ms} ms · NaN count: ${snapshot.nanCount}`,
+          ],
+          columns: cols,
+          rows: rows.slice(0, 50),
+        });
+        triggerBlobDownload("all-minilm-l12-v2-dedup.md", md, "text/markdown;charset=utf-8");
+      });
+
+      loadPreset(PRACTICAL_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "all-MiniLM-L12-v2",
+        model: {
+          modelId: "Xenova/all-MiniLM-L12-v2",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy && !readingFile && !snapshot && queueItems.length >= 2) {
+            void runBatch();
+          }
+        },
+        onError: (err) => {
+          runSeq += 1;
+          uploadSeq += 1;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          readingFile = false;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          uploadSeq += 1;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          readingFile = false;
+          engine.dispose("all-MiniLM-L12-v2 released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          uploadSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          readingFile = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
