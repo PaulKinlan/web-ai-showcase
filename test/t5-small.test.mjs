@@ -174,6 +174,24 @@ test("parsePlainLines, parseI18nJson, parseSrt, and formatSrt preserve cues and 
     reparsed.map((c) => c.timecode),
     cues.map((c) => c.timecode),
   );
+
+  // formatSrt sanitization: empty input, CRLF normalization, collapsed blank lines, arrow neutralization
+  assert.equal(formatSrt([]), "");
+  assert.equal(formatSrt(null), "");
+  const dirtySrt = formatSrt([
+    {
+      index: "1",
+      timecode: "00:00:01,000 --> 00:00:02,000",
+      translatedText: "First line\r\n\r\n  Second --> third ---> fourth  \r",
+    },
+  ]);
+  assert.equal(
+    dirtySrt,
+    "1\n00:00:01,000 --> 00:00:02,000\nFirst line\nSecond -> third -> fourth\n",
+  );
+  const reParsedDirty = parseSrt(dirtySrt);
+  assert.equal(reParsedDirty.length, 1);
+  assert.equal(reParsedDirty[0].text, "First line Second -> third -> fourth");
 });
 
 test("CSV parser, ragged normalizer, formula neutralization, and 0-row explicit headers", () => {

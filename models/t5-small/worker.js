@@ -141,6 +141,7 @@ async function ensureLoaded({ emitReady = true, reqDisposeEpoch = disposeEpoch }
     if (myLoadEpoch !== loadEpoch || myDisposeEpoch !== disposeEpoch) {
       try {
         await loadedPipe?.dispose?.();
+        await loadedPipe?.model?.dispose?.();
       } catch {
         // Ignore disposal error on cancelled load.
       }

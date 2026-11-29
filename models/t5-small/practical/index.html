@@ -155,7 +155,7 @@
           <summary>Show the code — t5-core.mjs parseSrt() cue &amp; timecode parser</summary>
         </details>
 
-        <details class="show-code" data-src="../t5-core.mjs" data-lines="810-819">
+        <details class="show-code" data-src="../t5-core.mjs" data-lines="820-829">
           <summary>Show the code — t5-core.mjs csvCell() formula-injection neutralization</summary>
         </details>
       </section>
@@ -240,6 +240,7 @@
       let runSeq = 0;
       let renderSeq = 0;
       let uploadSeq = 0;
+      let activeCompletedCount = 0;
       let lastSnapshot = null;
 
       function setStatus(text, isErr = false) {
@@ -482,7 +483,14 @@
         const { items, csvHeader, csvGrid, csvColIdx } = parsed;
         const mySeq = ++runSeq;
         busy = true;
+        activeCompletedCount = 0;
         lastSnapshot = null;
+        mItems.textContent = `0 / ${items.length}`;
+        mPrefix.textContent = taskMeta.label;
+        mLatency.textContent = "–";
+        mSpeed.textContent = "–";
+        mNan.textContent = "–";
+        mNan.className = "";
         syncControls();
         batchProgress.hidden = false;
         batchProgress.max = items.length;
@@ -520,6 +528,7 @@
               outTokens: res.outTokens,
               ms: res.ms,
             });
+            activeCompletedCount = completedRows.length;
             totalOutTokens += res.outTokens;
             totalNan += res.nanCount;
             batchProgress.value = i + 1;
@@ -592,6 +601,7 @@
 
           // Validate uploaded payload before mutating queue or running inference.
           parseCurrentBatch(text, nextMode, 0);
+          uploadErrorPending = false;
 
           batchInput.value = text;
           applyMode(nextMode, { loadPreset: false, resetColumns: true, keepUpload: true });
@@ -642,36 +652,46 @@
 
       cancelBatchBtn.addEventListener("click", () => {
         if (!busy) return;
-        const doneCount = batchTbody.querySelectorAll("tr").length;
+        const doneCount = activeCompletedCount;
         runSeq += 1;
         renderSeq += 1;
         busy = false;
         batchProgress.hidden = true;
-        setStatus(`Batch cancelled mid-run after ${doneCount} completed item(s).`, false);
+        if (doneCount === 0) {
+          batchTbody.replaceChildren(
+            el("tr", {}, el("td", { colspan: "4", className: "muted", textContent: "Batch cancelled before item 1 finished." })),
+          );
+          setStatus("Batch cancelled before item 1 finished.", false);
+        } else {
+          setStatus(`Batch cancelled mid-run after ${doneCount} completed item(s).`, false);
+        }
         syncControls();
       });
 
-      batchUpload.addEventListener("change", async () => {
+      const clearDragHover = () => {
         dropZone.classList.remove("is-dragover");
+      };
+
+      batchUpload.addEventListener("change", async () => {
+        clearDragHover();
         const file = batchUpload.files?.[0];
         batchUpload.value = "";
         await handleFileSelection(file);
       });
 
-      window.addEventListener("dragend", () => {
-        dropZone.classList.remove("is-dragover");
-      });
+      window.addEventListener("drop", clearDragHover, true);
+      window.addEventListener("dragend", clearDragHover, true);
 
       dropZone.addEventListener("dragover", (e) => {
         e.preventDefault();
         dropZone.classList.add("is-dragover");
       });
       dropZone.addEventListener("dragleave", () => {
-        dropZone.classList.remove("is-dragover");
+        clearDragHover();
       });
       dropZone.addEventListener("drop", async (e) => {
         e.preventDefault();
-        dropZone.classList.remove("is-dragover");
+        clearDragHover();
         const file = e.dataTransfer?.files?.[0];
         await handleFileSelection(file);
       });
@@ -766,6 +786,7 @@
           renderSeq += 1;
           modelReady = false;
           busy = false;
+          uploadErrorPending = false;
           batchProgress.hidden = true;
           setStatus("", false);
           syncControls();

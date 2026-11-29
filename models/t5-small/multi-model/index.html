@@ -146,7 +146,7 @@
       <section class="panel" aria-labelledby="code-h">
         <h2 id="code-h" style="margin-top:0">4. Inspect Two-Step T5 &amp; MiniLM Fidelity Code</h2>
 
-        <details class="show-code" data-src="../worker.js" data-lines="424-510">
+        <details class="show-code" data-src="../worker.js" data-lines="425-511">
           <summary>Show the code — worker.js summarizeAndTranslate() two-step T5 pass</summary>
         </details>
 
@@ -258,7 +258,7 @@
         );
       }
 
-      function clearStage2({ keepStage1Rows = true } = {}) {
+      function clearStage2({ keepStage1Rows = true, clearStatus = true } = {}) {
         stage2Seq += 1;
         stage2Busy = false;
         stage2Snapshot = null;
@@ -279,7 +279,7 @@
             el("span", { className: "muted", textContent: "Run Stage 1 above to generate the condensed English summary." }),
           );
         }
-        setStage2Status("", false);
+        if (clearStatus) setStage2Status("", false);
         if (keepStage1Rows && stage1Snapshot) {
           renderTable({ stage1: stage1Snapshot, stage2: null });
         } else if (!stage1Snapshot) {
@@ -429,10 +429,11 @@
         const mySeq = ++stage1Seq;
         stage1Busy = true;
         stage1Snapshot = null;
-        clearStage2({ keepStage1Rows: false });
+        clearStage2({ keepStage1Rows: false, clearStatus: stage2Ready });
         syncControls();
         setStage1Status(`Stage 1 · Summarizing & translating into ${targetCodes.map((c) => c.toUpperCase()).join(", ")} via Google T5-Small…`, false);
 
+        let completedSnap = null;
         try {
           const res = await t5Engine.summarizeAndTranslate(text, {
             targetCodes,
@@ -446,7 +447,7 @@
           });
           if (mySeq !== stage1Seq) return null;
 
-          stage1Snapshot = {
+          completedSnap = {
             sourceText: text,
             targetCodes,
             englishSummary: res.englishSummary,
@@ -455,6 +456,7 @@
             ms: res.ms,
             nanCount: res.nanCount,
           };
+          stage1Snapshot = completedSnap;
           summaryBadge.textContent = `${res.summaryResult.outTokens} tok · ${formatDurationMs(res.summaryResult.ms)}`;
           summaryBox.replaceChildren(el("div", { lang: "en", textContent: res.englishSummary || "(empty)" }));
           mmLatency.textContent = `${formatDurationMs(res.ms)} / –`;
@@ -465,10 +467,6 @@
             `Stage 1 complete in ${formatDurationMs(res.ms)} (summary + ${res.translations.length} translations, ${res.nanCount} NaN).`,
             false,
           );
-          if (autoChain && stage2Ready && !stage2Busy) {
-            await runStage2(stage1Snapshot);
-          }
-          return stage1Snapshot;
         } catch (err) {
           if (err?.isDisposed || mySeq !== stage1Seq) return null;
           setStage1Status(`Stage 1 failed: ${err?.message ?? err}`, true);
@@ -479,6 +477,10 @@
             syncControls();
           }
         }
+        if (autoChain && completedSnap && completedSnap === stage1Snapshot && stage2Ready && !stage2Busy) {
+          await runStage2(completedSnap);
+        }
+        return completedSnap;
       }
 
       async function runStage2(snapshot) {
@@ -560,7 +562,7 @@
 
       async function runFullPipeline() {
         const s1 = await runStage1({ autoChain: false });
-        if (s1 && stage2Ready) {
+        if (s1 && s1 === stage1Snapshot && stage2Ready && !stage2Busy) {
           await runStage2(s1);
         }
       }
@@ -655,8 +657,10 @@
         },
         onReady: () => {
           stage1Ready = true;
+          setStage1Status("", false);
           syncControls();
-          if (stage2Ready && !stage2Busy) runFullPipeline();
+          if (stage2Busy) return;
+          if (stage2Ready) runFullPipeline();
           else runStage1({ autoChain: true });
         },
         dispose: async () => {
@@ -669,6 +673,14 @@
           stage1Seq += 1;
           stage1Ready = false;
           stage1Busy = false;
+          stage1Snapshot = null;
+          summaryBadge.textContent = "Pending";
+          summaryBox.replaceChildren(
+            el("span", { className: "muted", textContent: "Run Stage 1 above to generate the condensed English summary." }),
+          );
+          if (!stage2Busy) {
+            clearStage2({ keepStage1Rows: false, clearStatus: stage2Ready });
+          }
           if (stage2Status.textContent.includes("Stage 1 remains ready")) {
             setStage2Status("Stage 2 (Multilingual MiniLM-L12-v2) released from memory.", false);
           }
@@ -697,7 +709,9 @@
         },
         onReady: () => {
           stage2Ready = true;
+          setStage2Status("", false);
           syncControls();
+          if (stage2Busy) return;
           if (isStage1Aligned()) runStage2(stage1Snapshot);
           else if (stage1Ready && !stage1Busy) runFullPipeline();
         },

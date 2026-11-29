@@ -740,14 +740,24 @@ export function parseSrt(raw) {
 }
 
 export function formatSrt(cues) {
-  return (Array.isArray(cues) ? cues : [])
-    .map((cue, idx) => {
-      const num = String(cue.index ?? idx + 1).trim() || String(idx + 1);
-      const timecode = String(cue.timecode ?? "").trim();
-      const body = String(cue.translatedText ?? cue.output ?? cue.text ?? "").trim();
-      return `${num}\n${timecode}\n${body}`;
-    })
-    .join("\n\n") + "\n";
+  const list = Array.isArray(cues) ? cues : [];
+  if (!list.length) return "";
+  return (
+    list
+      .map((cue, idx) => {
+        const num = String(cue.index ?? idx + 1).trim() || String(idx + 1);
+        const timecode = String(cue.timecode ?? "").trim();
+        const body = String(cue.translatedText ?? cue.output ?? cue.text ?? "")
+          .replace(/\r\n?/g, "\n")
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .join("\n")
+          .replace(/-{2,}>/g, "->");
+        return `${num}\n${timecode}\n${body}`;
+      })
+      .join("\n\n") + "\n"
+  );
 }
 
 export function parseCsvRows(raw) {
