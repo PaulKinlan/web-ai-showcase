@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T03:58:13.144Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T04:00:09.261Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **405** · scanned: **405** · unique HF repos health-checked: **482**
-  (402 cited · 387 weight-serving · 45 config/tokenizer-only)
+- Built routes: **406** · scanned: **406** · unique HF repos health-checked: **483**
+  (403 cited · 388 weight-serving · 45 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -474,3 +474,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `swin-tiny` (transformers.js, q8): `Xenova/swin-tiny-patch4-window7-224`
 - `dinov2-base` (unknown, q8): `Xenova/dinov2-base`
 - `whisper-tiny` (transformers.js, q8): `Xenova/whisper-tiny`
+- `gte-base-en-v1-5` (transformers.js, q8): `Alibaba-NLP/gte-base-en-v1.5`
