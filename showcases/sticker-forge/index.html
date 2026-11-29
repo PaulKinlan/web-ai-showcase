@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/showcases/sticker-forge/" />
+    <meta property="og:url" content="https://webai.show/showcases/sticker-forge/" />
+    <title>Sticker Forge — Tactile Die-Cut Vinyl Sticker &amp; Poster Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress die-cut vinyl sticker and poster studio chaining RT-DETRv2 (~21 MB WASM q8) object proposals and SAM ViT-Base (105.99 MB WASM q8) point segmentation locally in your browser with Marching Squares vector contours, tactile collage board, and PNG/SVG/Print Sheet exports."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='rgb(63 53 232)'/><path d='M4 3.5 H11 L13 5.5 V12.5 H4 Z' fill='rgb(249 248 244)'/><circle cx='8' cy='8.2' r='2.3' fill='rgb(63 53 232)'/></svg>"
+    />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        declarative-dialog-popover-control (commandfor/command invokers + <dialog closedby="any"> + initStudioBar fallback),
+        css-layout (@container studio 2-col vs stacked mobile layout, min-inline-size: 0, 0px horizontal overflow),
+        accessibility (>= 44x44px tap targets, native <button>/<input>/<select>, polite role="status" live regions, no headings in <summary>),
+        break-up-long-tasks (FIFO module Web Workers + yieldToMain() before Euclidean die-cut compositing).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Sticker Forge</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Sticker Forge</h1>
+      </nav>
+      <div class="studio-pills" aria-label="On-device die-cut sticker pipeline">
+        <span class="tag tag-run">RT-DETRv2 + SAM ViT-B · WASM</span>
+        <span class="tag">~127 MB Tier 1</span>
+        <span class="tag">0 Bytes Uploaded</span>
+      </div>
+      <div class="studio-actions" role="group" aria-label="Documentation and standalone app options">
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/sticker-forge/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Sticker Forge</strong> from its dedicated origin as an offline desktop or mobile PWA with
+        OS-level <code>image/*</code> <code>file_handlers</code> support.
+      </p>
+      <a class="button studio-popover-cta" href="https://stickers.webai.show" rel="noopener">
+        Open stickers.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>stickers.webai.show</code> caches its
+        own local model weights. Staying on <strong>webai.show</strong> shares weights with the RT-DETRv2 and SAM
+        ViT-Base catalogue pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <section class="sf-top-deck" aria-label="Curated zero-person photos, file input, and local models">
+        <div class="sf-source-bar">
+          <div class="sample-strip" id="sampleStrip" role="group" aria-label="Curated zero-person sample plates"></div>
+          <div class="sf-ingest-actions">
+            <label class="file-btn" id="uploadDrop" for="imageFileInput">
+              <span>Upload / Drop Image</span>
+              <input
+                type="file"
+                id="imageFileInput"
+                accept="image/*"
+                data-no-media-enhance
+                aria-label="Upload a local image file (PNG, JPEG, WebP, or AVIF)"
+              />
+            </label>
+            <button type="button" class="secondary" id="cameraOpenBtn">Camera</button>
+          </div>
+        </div>
+        <p class="img-credit" id="sampleCredit"></p>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip sf-stage-cards" aria-label="Two CPU WASM vision workers">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · RT-DETRv2 Proposals (~21 MB WASM q8 · Apache-2.0)</p>
+            <div id="loader-stage1"></div>
+            <p class="sf-stage-sub"><code>onnx-community/rtdetr_v2_r18vd-ONNX</code> · Reused Worker</p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · SAM ViT-Base Cutout (105.99 MB WASM q8 · Apache-2.0)</p>
+            <div id="loader-stage2"></div>
+            <p class="sf-stage-sub"><code>Xenova/sam-vit-base</code> · Reused ViT-B/16 Worker</p>
+          </div>
+        </div>
+
+        <div class="sf-status-bar">
+          <p class="status" id="studioStatus" role="status" aria-live="polite">
+            0 bytes uploaded. Load the ~127 MB Sticker Forge Pack above to auto-detect objects and cut vinyl stickers.
+            Ctrl/Cmd+V paste supported.
+          </p>
+          <span class="sf-meta-pill" id="imageMetaPill">Working plate · 0 bytes uploaded</span>
+        </div>
+
+        <div class="sf-diag-strip" aria-label="Live pipeline diagnostics">
+          <div class="sf-diag-tile"><span>RT-DETRv2 Scan</span><strong id="diagDetect">Awaiting RT-DETRv2</strong></div>
+          <div class="sf-diag-tile"><span>SAM ViT-B Decode</span><strong id="diagSam">Awaiting SAM ViT-B</strong></div>
+          <div class="sf-diag-tile"><span>Die-Cut Contour</span><strong id="diagContour">No cutout yet</strong></div>
+          <div class="sf-diag-tile"><span>Collage Board</span><strong id="diagBoard">0 stickers</strong></div>
+        </div>
+      </section>
+
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Sticker Forge die-cut extraction workbench and tactile collage board"
+      >
+        <div class="sf-panes">
+          <!-- Left Pane: Object Proposals + SAM Cutout Workbench -->
+          <div class="sf-col">
+            <section class="sf-card" aria-labelledby="workbench-h">
+              <div class="sf-pane-head">
+                <h2 id="workbench-h">1. Detect &amp; Cut Workbench</h2>
+                <button type="button" class="secondary" id="rescanBtn" disabled>Re-scan Objects</button>
+              </div>
+
+              <div class="stage-frame">
+                <div class="viewport-box">
+                  <canvas
+                    id="workbenchCanvas"
+                    class="sf-canvas"
+                    tabindex="0"
+                    role="application"
+                    aria-label="Sticker extraction workbench. Click an RT-DETRv2 box or click to place SAM +1 include or -1 exclude points. Use arrow keys and Enter for keyboard pointing."
+                  ></canvas>
+                </div>
+              </div>
+              <p class="stage-caption" id="stageCaption">Loading curated zero-person sample plate…</p>
+
+              <div class="sf-slider-row">
+                <label for="proposalThresholdInput">Proposal Score</label>
+                <input
+                  type="range"
+                  id="proposalThresholdInput"
+                  min="0.15"
+                  max="0.90"
+                  step="0.05"
+                  value="0.35"
+                />
+                <output id="proposalThresholdOut" for="proposalThresholdInput">0.35</output>
+              </div>
+              <div class="sf-chip-row" id="proposalStrip" role="group" aria-label="Detected object proposals"></div>
+            </section>
+
+            <section class="sf-card" aria-labelledby="prompts-h">
+              <div class="sf-pane-head">
+                <h3 id="prompts-h">2. Point Prompts &amp; Mask Layer</h3>
+                <div class="sf-toolbar-group">
+                  <button type="button" class="secondary" id="undoPointBtn" disabled>Undo Point</button>
+                  <button type="button" class="secondary" id="clearPointsBtn" disabled>Clear</button>
+                </div>
+              </div>
+
+              <div class="sf-chip-row" id="toolGroup" role="group" aria-label="Point prompt mode">
+                <button type="button" class="sf-chip-btn" data-tool="point-include" aria-pressed="true">
+                  +1 Include Click
+                </button>
+                <button type="button" class="sf-chip-btn" data-tool="point-exclude" aria-pressed="false">
+                  −1 Exclude Click
+                </button>
+              </div>
+
+              <div class="sf-pane-head">
+                <span class="sf-meta-pill" id="candidateMeta">Sub-part / Part / Whole</span>
+              </div>
+              <div class="sf-cand-row" id="candidateRow" role="group" aria-label="SAM ViT-Base mask layers"></div>
+            </section>
+
+            <section class="sf-card" aria-labelledby="vinyl-h">
+              <h3 id="vinyl-h">3. Vinyl Die-Cut Finish &amp; Preview</h3>
+
+              <div class="sf-slider-row">
+                <label for="borderThicknessInput">Contour Border</label>
+                <input
+                  type="range"
+                  id="borderThicknessInput"
+                  min="0"
+                  max="24"
+                  step="1"
+                  value="10"
+                />
+                <output id="borderThicknessOut" for="borderThicknessInput">10 px</output>
+              </div>
+
+              <div class="sf-chip-row" id="vinylThemeRow" role="group" aria-label="Vinyl border theme"></div>
+
+              <div class="sf-chip-row" role="group" aria-label="Vinyl surface effects">
+                <button
+                  type="button"
+                  class="sf-chip-btn"
+                  id="glossyToggle"
+                  role="switch"
+                  aria-checked="true"
+                >
+                  Glossy Vinyl Sheen
+                </button>
+                <button
+                  type="button"
+                  class="sf-chip-btn"
+                  id="shadowToggle"
+                  role="switch"
+                  aria-checked="true"
+                >
+                  Shadow Elevation
+                </button>
+              </div>
+
+              <div class="sf-sticker-preview-wrap">
+                <div class="sf-checker-box">
+                  <canvas
+                    id="previewCanvas"
+                    class="sf-preview-canvas"
+                    aria-label="Cropped die-cut vinyl sticker preview"
+                  ></canvas>
+                </div>
+                <div class="sf-col">
+                  <p class="stage-caption" id="previewMeta">
+                    Segment an object to preview its die-cut vinyl border.
+                  </p>
+                  <button type="button" class="sf-primary-cta" id="stampStickerBtn" disabled>
+                    Stamp to Board →
+                  </button>
+                  <div class="sf-action-grid">
+                    <button type="button" class="secondary" id="downloadStickerPngBtn" disabled>
+                      Sticker .png
+                    </button>
+                    <button type="button" class="secondary" id="downloadStickerSvgBtn" disabled>
+                      Vector .svg
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Pane: Tactile Sticker Collage & Postcard Board -->
+          <div class="sf-col">
+            <section class="sf-card" aria-labelledby="board-h">
+              <div class="sf-pane-head">
+                <h2 id="board-h">4. Tactile Collage &amp; Postcard Board</h2>
+                <div class="sf-select-row">
+                  <label for="boardThemeSelect">Sheet</label>
+                  <select id="boardThemeSelect" aria-label="Collage sheet backdrop theme"></select>
+                </div>
+              </div>
+
+              <div class="stage-frame">
+                <canvas
+                  id="boardCanvas"
+                  class="sf-board-canvas"
+                  width="1200"
+                  height="900"
+                  tabindex="0"
+                  role="application"
+                  aria-label="Tactile sticker collage board. Drag stickers with pointer, or use arrow keys to nudge, brackets to rotate, plus and minus to scale, and Delete to remove."
+                ></canvas>
+              </div>
+              <p class="stage-caption" id="boardLive" role="status" aria-live="polite">
+                Stamp stickers from the workbench or add a caption badge below. Arrow keys nudge, [ / ] rotate, + / − scale.
+              </p>
+
+              <div class="sf-caption-row">
+                <input
+                  type="text"
+                  id="captionTextInput"
+                  maxlength="32"
+                  value="LOCAL WEB AI"
+                  aria-label="Caption sticker text"
+                />
+                <button type="button" class="secondary" id="stampCaptionBtn">Stamp Caption</button>
+              </div>
+            </section>
+
+            <section class="sf-card" aria-labelledby="transform-h">
+              <div class="sf-pane-head">
+                <h3 id="transform-h">5. Selected Sticker Transform &amp; Layers</h3>
+                <div class="sf-toolbar-group">
+                  <button type="button" class="secondary" id="boardUndoBtn" disabled>Undo</button>
+                  <button type="button" class="secondary" id="boardRedoBtn" disabled>Redo</button>
+                  <button type="button" class="secondary" id="clearBoardBtn" disabled>Clear</button>
+                </div>
+              </div>
+
+              <div class="sf-slider-row">
+                <label for="stickerScaleInput">Scale</label>
+                <input type="range" id="stickerScaleInput" min="25" max="220" step="5" value="100" disabled />
+                <output id="stickerScaleOut" for="stickerScaleInput">100%</output>
+              </div>
+
+              <div class="sf-slider-row">
+                <label for="stickerRotateInput">Rotate</label>
+                <input type="range" id="stickerRotateInput" min="-180" max="180" step="2" value="0" disabled />
+                <output id="stickerRotateOut" for="stickerRotateInput">0°</output>
+              </div>
+
+              <div class="sf-action-grid" role="group" aria-label="Sticker stacking and actions">
+                <button type="button" class="secondary" id="bringForwardBtn" disabled>Bring Forward</button>
+                <button type="button" class="secondary" id="sendBackBtn" disabled>Send Back</button>
+                <button type="button" class="secondary" id="duplicateStickerBtn" disabled>Duplicate</button>
+                <button type="button" class="secondary" id="deleteStickerBtn" disabled>Delete</button>
+              </div>
+            </section>
+
+            <section class="sf-card" aria-labelledby="export-h">
+              <h3 id="export-h">6. Print Sheet &amp; Recipe Export</h3>
+              <div class="sf-action-grid" role="group" aria-label="Export collage print sheet or recipe JSON">
+                <button type="button" id="exportSheetPngBtn" disabled>Print Sheet .png</button>
+                <button type="button" class="secondary" id="copyBoardBtn" disabled>Copy Board PNG</button>
+                <button type="button" class="secondary" id="exportRecipeJsonBtn" disabled>Recipe .json</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Sticker Forge Works</h2>
+          <p class="lede">
+            A Tier 1 (~127 MB) two-stage CPU WebAssembly pipeline —
+            <a href="../../models/rtdetr-v2-r18vd/">RT-DETRv2</a> (<code>onnx-community/rtdetr_v2_r18vd-ONNX</code>,
+            ~21 MB q8, Apache-2.0) and
+            <a href="../../models/sam-vit-base/">SAM ViT-Base</a> (<code>Xenova/sam-vit-base</code>, 105.99 MB q8,
+            Apache-2.0) — running completely locally in reused module Web Workers.
+          </p>
+        </div>
+
+        <aside class="question-box" aria-labelledby="question-h">
+          <strong id="question-h">The Engineering Question</strong>
+          <p>
+            Can a sub-150 MB Tier 1 browser studio automatically discover clickable objects with RT-DETRv2, cache
+            ViT-B/16 image embeddings in SAM ViT-Base for instant +1/−1 click cutouts, trace crisp Marching Squares
+            vector die-cut contours over an exact O(W×H) Euclidean vinyl border, and export print-ready sheets and
+            SVGs with zero server uploads?
+          </p>
+        </aside>
+
+        <div class="findings-grid">
+          <article class="finding-card">
+            <h3>Reused Workers &amp; Tier 1 Budget</h3>
+            <p>
+              Both models reuse <code>../../models/rtdetr-v2-r18vd/worker.js</code> and
+              <code>../../models/sam-vit-base/worker.js</code> via <code>StageWorkerClient</code>, sharing Cache
+              Storage across the site without duplicate weights.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Euclidean Vinyl + Marching Squares</h3>
+            <p>
+              <code>dilateMask()</code> computes an exact two-pass O(W×H) squared Euclidean distance transform, and
+              <code>extractMarchingSquaresContours()</code> traces closed Chaikin-smoothed SVG die-cut paths.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Tactile Collage &amp; Real Exports</h3>
+            <p>
+              Pointer Events + keyboard nudge/rotate/scale compose multi-sticker sheets with shadow elevation,
+              exporting transparent sticker <code>.png</code>, vector <code>.svg</code>, 1200×900 Print Sheet
+              <code>.png</code>, and <code>upstreamModels</code> recipe <code>.json</code>.
+            </p>
+          </article>
+        </div>
+
+        <div class="model-links" aria-label="Underlying model documentation pages">
+          <a class="model-link-pill" href="../../models/rtdetr-v2-r18vd/">RT-DETRv2 (~21 MB) →</a>
+          <a class="model-link-pill" href="../../models/sam-vit-base/">SAM ViT-Base (105.99 MB) →</a>
+        </div>
+
+        <details
+          class="show-code"
+          data-src="./sticker-core.mjs"
+          data-lines="326-371"
+          data-label="sticker-core.mjs — dilateMask()"
+        >
+          <summary>Show the code — dilateMask() exact O(W×H) Euclidean vinyl border</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./sticker-core.mjs"
+          data-lines="540-645"
+          data-label="sticker-core.mjs — extractMarchingSquaresContours()"
+        >
+          <summary>Show the code — extractMarchingSquaresContours() closed vector die-cut tracer</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./sticker-core.mjs"
+          data-lines="653-743"
+          data-label="sticker-core.mjs — compositeDieCutSticker()"
+        >
+          <summary>Show the code — compositeDieCutSticker() vinyl border &amp; specular sheen</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./sticker-core.mjs"
+          data-lines="757-803"
+          data-label="sticker-core.mjs — buildStickerSvg()"
+        >
+          <summary>Show the code — buildStickerSvg() standalone clipPath vector export</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./app.js"
+          data-lines="91-308"
+          data-label="app.js — StageWorkerClient()"
+        >
+          <summary>Show the code — StageWorkerClient FIFO queue &amp; lifecycle-safe teardown</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- User-Initiated Local Camera Capture Modal -->
+    <dialog id="cameraDialog" class="camera-dialog" closedby="any" aria-labelledby="cameraDialogTitle">
+      <div class="camera-head">
+        <h2 id="cameraDialogTitle">Capture Local Photo</h2>
+        <button type="button" class="secondary" id="cameraCloseBtn" aria-label="Close camera dialog">Close</button>
+      </div>
+      <p class="camera-rationale">
+        <strong>Privacy first:</strong> Your camera is only accessed after you click <em>Enable Camera</em> below.
+        Every frame stays inside your browser tab — zero pixels are ever uploaded, and all camera tracks stop
+        immediately after capture or when closing this dialog.
+      </p>
+      <div class="camera-preview-wrap">
+        <video id="cameraVideo" class="camera-video" playsinline muted autoplay></video>
+      </div>
+      <p class="camera-alert" id="cameraAlert" role="alert" hidden></p>
+      <p class="status" id="cameraStatus" role="status" aria-live="polite" style="margin:0.55rem 0 0"></p>
+      <div class="camera-actions" role="group" aria-label="Camera capture controls">
+        <button type="button" id="cameraStartBtn">Enable Camera</button>
+        <button type="button" class="secondary" id="cameraFlipBtn" disabled>Flip Camera</button>
+        <button type="button" id="cameraSnapBtn" disabled>Capture Photo</button>
+        <button type="button" class="secondary" id="cameraStopBtn" disabled>Stop Camera</button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      Part of <a href="../../">Web AI Showcase</a> ·
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="../../models/rtdetr-v2-r18vd/">RT-DETRv2 (Apache-2.0)</a> ·
+      <a href="../../models/sam-vit-base/">SAM ViT-Base (Apache-2.0)</a> ·
+      <a href="../../image-credits/">Image Credits</a> ·
+      <a href="../">← All Visual Showcases</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import "../../lib/show-code.js";
+      import { initStickerForge } from "./app.js";
+
+      initStickerForge({ createModelLoader, createModelPack, initStudioBar });
+    </script>
+    <script type="module" src="../../public/image-credit.js"></script>
+  </body>
+</html>
