@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/tinyclip-vit-8m-16-text-3m-yfcc15m/wild/" />
+    <meta property="og:url" content="https://webai.show/models/tinyclip-vit-8m-16-text-3m-yfcc15m/wild/" />
+    <title>Wild: Typographic Attack, Crop &amp; Perturbation Robustness Lab (TinyCLIP ViT-8M/16) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Probe CLIP's classic typographic attack vulnerability live in-browser with TinyCLIP ViT-8M/16 (24.28 MB WASM q8): stamp conflicting text stickers, crops, grayscale, blur, and low light onto canvas images and measure live top-1 flips."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../tinyclip.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🏷️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a> ·
+      <a href="../">TinyCLIP ViT-8M/16</a>
+    </nav>
+
+    <header>
+      <div class="tc-badges">
+        <span class="tc-badge tc-badge-accent">Wild</span>
+        <span class="tc-badge">Typographic Attack Lab</span>
+        <span class="tc-badge">Crop &amp; Blur Stress Test</span>
+        <span class="tc-badge tc-badge-good">24.28 MB WASM q8</span>
+      </div>
+      <h1>Wild: Typographic Attack &amp; Perturbation Robustness Lab</h1>
+      <p class="lede">
+        CLIP models read text inside pixels as visual evidence — a famous failure mode called a
+        <strong>typographic attack</strong>. Stamp an <code>"iPod"</code>, <code>"bicycle"</code>,
+        or custom label sticker directly onto any photo, or apply crops, grayscale, Gaussian blur, and
+        low light, and watch TinyCLIP's live predictions flip or hold in real time.
+      </p>
+      <nav class="ladder-nav" aria-label="TinyCLIP ViT-8M/16 use-case ladder">
+        <a href="../">Overview &amp; Live Classifier</a>
+        <a href="../basics/">Basics: Prompts &amp; Distractors</a>
+        <a href="../practical/">Practical: Album Tagger</a>
+        <a href="./" aria-current="page">Wild: Typographic Attack Lab</a>
+        <a href="../multi-model/">Multi-model: Detect → Zero-Shot Crops</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h">1 · Photo, attack text &amp; perturbation controls</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="samples" role="group" aria-label="Verified starter photos"></div>
+
+        <label class="tc-upload-zone" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop a photo here, or click / tap to choose one</strong>
+          <span class="muted">Paste (Ctrl/⌘+V) works too · canvas perturbations stay 100% local.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image to stress-test TinyCLIP against typographic attacks and crops" />
+        </label>
+
+        <div class="tc-split">
+          <div class="tc-col">
+            <div class="tc-field">
+              <label for="labels-input">Candidate labels (include real subject + attack words)</label>
+              <textarea id="labels-input" rows="3">a dog, an iPod, a bicycle, a pizza, a cat</textarea>
+            </div>
+          </div>
+          <div class="tc-col">
+            <div class="tc-toolbar">
+              <div class="tc-field">
+                <label for="custom-typo-input">Custom typographic sticker word</label>
+                <input id="custom-typo-input" type="text" value="pizza" maxlength="28" />
+              </div>
+              <button id="sweep-btn" type="button" disabled>Run all 9 perturbations</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tc-chips" id="perturb-chips" role="group" aria-label="Image perturbation presets"></div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading starter photo…</p>
+
+        <div class="tc-split">
+          <div class="tc-col">
+            <h3>Baseline vs Perturbed canvas</h3>
+            <div class="tc-stage-wrap">
+              <canvas id="attack-canvas" role="img" aria-label="Perturbed image canvas tested by TinyCLIP"></canvas>
+            </div>
+            <div class="tc-toolbar">
+              <button id="export-png-btn" type="button" class="secondary" disabled>Export perturbed PNG</button>
+              <button id="export-json-btn" type="button" class="secondary" disabled>Export delta JSON</button>
+            </div>
+          </div>
+          <div class="tc-col">
+            <h3>Live shift telemetry</h3>
+            <div class="tc-metrics" aria-label="Perturbation delta metrics">
+              <div class="tc-metric"><span>Baseline top-1</span><strong id="m-base">–</strong></div>
+              <div class="tc-metric"><span>Perturbed top-1</span><strong id="m-pert">–</strong></div>
+              <div class="tc-metric"><span>Top-1 outcome</span><strong id="m-flip">–</strong></div>
+              <div class="tc-metric"><span>Target score Δ</span><strong id="m-delta">–</strong></div>
+              <div class="tc-metric"><span>L1 dist. shift</span><strong id="m-l1">–</strong></div>
+              <div class="tc-metric"><span>NaN count</span><strong id="m-nan">–</strong></div>
+            </div>
+            <div class="tc-bars" id="bars" aria-live="polite" aria-label="Perturbed TinyCLIP class ranking"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h">2 · Full 9-perturbation robustness sweep</h2>
+        <div class="tc-table-wrap">
+          <table class="tc-table">
+            <caption>Measured live TinyCLIP top-1 stability and probability shift across all 9 canvas perturbations</caption>
+            <thead>
+              <tr>
+                <th scope="col">Perturbation</th>
+                <th scope="col">Top-1 prediction</th>
+                <th scope="col">Top-1 %</th>
+                <th scope="col">Target Δ</th>
+                <th scope="col">L1 shift</th>
+                <th scope="col">Outcome</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="sweep-rows">
+              <tr><td colspan="7" class="muted">Click "Run all 9 perturbations" above to benchmark every attack &amp; crop.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../tinyclip.js" data-lines="912-991">
+          <summary>Show the code — renderPerturbedCanvas() typographic stickers, crops &amp; filters</summary>
+        </details>
+        <details class="show-code" data-src="../tinyclip-core.mjs" data-lines="726-746">
+          <summary>Show the code — evaluatePerturbationDelta() top-1 flip &amp; L1 shift calculation</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical Album Tagger</a> ·
+      <a href="../multi-model/">Next: Multi-Model D-FINE → TinyCLIP →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        evaluatePerturbationDelta,
+        formatExportJson,
+        parseCandidateLabels,
+      } from "../tinyclip-core.mjs";
+      import {
+        PERTURBATION_PRESETS,
+        TinyClipEngine,
+        canvasToPngBlob,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPerturbedCanvas,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireImageInput,
+        yieldToMain,
+      } from "../tinyclip.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const dropZone = $("drop-zone");
+      const labelsInput = $("labels-input");
+      const customTypoInput = $("custom-typo-input");
+      const sweepBtn = $("sweep-btn");
+      const attackCanvas = $("attack-canvas");
+      const exportPngBtn = $("export-png-btn");
+      const exportJsonBtn = $("export-json-btn");
+
+      const engine = new TinyClipEngine();
+      let modelReady = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let currentSource = null;
+      let currentLabel = "";
+      let currentObjectUrl = null;
+      let activePerturb = "typo-ipod";
+      let baselineCache = null; // { sourceKey, labelsKey, res }
+      let lastDeltaReport = null;
+      let hasInputError = false;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", Boolean(ok));
+        statusEl.classList.toggle("err", Boolean(err));
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        fileInput.disabled = busy;
+        sweepBtn.disabled = !modelReady || busy || !currentSource;
+        exportPngBtn.disabled = busy || !currentSource;
+        exportJsonBtn.disabled = !lastDeltaReport;
+        for (const b of document.querySelectorAll(".tc-sample-btn, .tc-perturb-btn")) {
+          b.disabled = busy;
+        }
+      }
+
+      function renderSamples() {
+        const nodes = PRESET_IMAGES.slice(0, 6).map((preset, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "tc-sample-btn";
+          btn.dataset.presetId = preset.id;
+          btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+
+          const img = document.createElement("img");
+          img.src = resolveMediaUrl(preset.repoPath);
+          img.alt = preset.alt;
+          img.loading = idx < 4 ? "eager" : "lazy";
+          img.decoding = "async";
+
+          const span = document.createElement("span");
+          span.textContent = preset.label;
+          btn.append(img, span);
+          btn.addEventListener("click", () => void selectPreset(preset));
+          return btn;
+        });
+        $("samples").replaceChildren(...nodes);
+      }
+
+      function markActivePreset(id) {
+        for (const btn of document.querySelectorAll(".tc-sample-btn")) {
+          btn.setAttribute("aria-pressed", btn.dataset.presetId === id ? "true" : "false");
+        }
+      }
+
+      function renderPerturbButtons() {
+        const nodes = PERTURBATION_PRESETS.map((p) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "tc-perturb-btn";
+          btn.dataset.perturbId = p.id;
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", p.id === activePerturb ? "true" : "false");
+          btn.addEventListener("click", () => {
+            activePerturb = p.id;
+            markActivePerturb(p.id);
+            if (currentSource) {
+              renderPerturbedCanvas(currentSource, attackCanvas, activePerturb, {
+                customText: customTypoInput.value,
+              });
+              if (modelReady && !busy) void runActivePerturbation();
+            }
+          });
+          return btn;
+        });
+        $("perturb-chips").replaceChildren(...nodes);
+      }
+
+      function markActivePerturb(id) {
+        for (const btn of document.querySelectorAll(".tc-perturb-btn")) {
+          btn.setAttribute("aria-pressed", btn.dataset.perturbId === id ? "true" : "false");
+        }
+      }
+
+      async function getBaseline(labels, mySeq) {
+        const labelsKey = labels.join("\n");
+        if (
+          baselineCache &&
+          baselineCache.source === currentSource &&
+          baselineCache.labelsKey === labelsKey
+        ) {
+          return baselineCache.res;
+        }
+        const off = document.createElement("canvas");
+        const basePrep = renderPerturbedCanvas(currentSource, off, "original");
+        const res = await engine.classify({
+          rgb: basePrep.rgb,
+          width: basePrep.width,
+          height: basePrep.height,
+          labels,
+          template: "a photo of {}",
+        });
+        if (mySeq !== runSeq || !modelReady) return null;
+        baselineCache = { source: currentSource, labelsKey, res };
+        return res;
+      }
+
+      function renderActiveDelta(baseRes, pertRes, delta) {
+        $("m-base").textContent = `${delta.baselineTop1} (${(delta.baselineScore * 100).toFixed(1)}%)`;
+        $("m-pert").textContent = `${delta.perturbedTop1} (${(delta.perturbedScore * 100).toFixed(1)}%)`;
+        const flipEl = $("m-flip");
+        flipEl.textContent = delta.top1Flipped ? "FLIPPED" : "HELD";
+        flipEl.className = delta.top1Flipped ? "tc-bad" : "tc-good";
+        const sign = delta.targetScoreDelta >= 0 ? "+" : "";
+        $("m-delta").textContent = `${sign}${(delta.targetScoreDelta * 100).toFixed(1)} pp`;
+        $("m-l1").textContent = `${(delta.l1Shift * 100).toFixed(1)}%`;
+        $("m-nan").textContent = String((baseRes.nanCount || 0) + (pertRes.nanCount || 0));
+        renderProbabilityBars($("bars"), pertRes.ranked);
+      }
+
+      async function runActivePerturbation() {
+        if (!modelReady || busy || !currentSource) return;
+        const labels = parseCandidateLabels(labelsInput.value);
+        if (!labels.length) {
+          setStatus("Enter at least one candidate label.", { err: true });
+          return;
+        }
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Testing "${activePerturb}" against "${currentLabel}"…`);
+
+        try {
+          const baseRes = await getBaseline(labels, mySeq);
+          if (!baseRes || mySeq !== runSeq || !modelReady) return;
+
+          const pertPrep = renderPerturbedCanvas(currentSource, attackCanvas, activePerturb, {
+            customText: customTypoInput.value,
+          });
+          const pertRes = await engine.classify({
+            rgb: pertPrep.rgb,
+            width: pertPrep.width,
+            height: pertPrep.height,
+            labels,
+            template: "a photo of {}",
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const delta = evaluatePerturbationDelta(baseRes.ranked, pertRes.ranked);
+          lastDeltaReport = {
+            image: currentLabel,
+            perturbation: activePerturb,
+            customTypoText: customTypoInput.value,
+            delta,
+            baseline: baseRes,
+            perturbed: pertRes,
+          };
+          renderActiveDelta(baseRes, pertRes, delta);
+          setStatus(
+            delta.top1Flipped
+              ? `FLIPPED! "${activePerturb}" shifted top-1 from "${delta.baselineTop1}" → "${delta.perturbedTop1}" (${(delta.perturbedScore * 100).toFixed(1)}%).`
+              : `HELD: "${delta.baselineTop1}" survived "${activePerturb}" (Δ ${(delta.targetScoreDelta * 100).toFixed(1)} pp).`,
+            { ok: !delta.top1Flipped },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Perturbation error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFullSweep() {
+        if (!modelReady || busy || !currentSource) return;
+        const labels = parseCandidateLabels(labelsInput.value);
+        if (!labels.length) {
+          setStatus("Enter at least one candidate label.", { err: true });
+          return;
+        }
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        const sweepResults = [];
+
+        try {
+          const baseRes = await getBaseline(labels, mySeq);
+          if (!baseRes || mySeq !== runSeq || !modelReady) return;
+
+          for (let i = 0; i < PERTURBATION_PRESETS.length; i++) {
+            const p = PERTURBATION_PRESETS[i];
+            if (mySeq !== runSeq || !modelReady) return;
+            setStatus(`Sweeping ${i + 1} of ${PERTURBATION_PRESETS.length}: ${p.label}…`);
+
+            const off = document.createElement("canvas");
+            const prep = renderPerturbedCanvas(currentSource, off, p.id, {
+              customText: customTypoInput.value,
+            });
+            const res = await engine.classify({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              labels,
+              template: "a photo of {}",
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            const delta = evaluatePerturbationDelta(baseRes.ranked, res.ranked);
+            sweepResults.push({ preset: p, res, delta });
+            if (p.id === activePerturb) {
+              renderPerturbedCanvas(currentSource, attackCanvas, p.id, {
+                customText: customTypoInput.value,
+              });
+              renderActiveDelta(baseRes, res, delta);
+            }
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady) return;
+          }
+
+          const rows = sweepResults.map(({ preset, res, delta }) => {
+            const tr = document.createElement("tr");
+            const c1 = document.createElement("td");
+            c1.textContent = preset.label;
+            const c2 = document.createElement("td");
+            c2.textContent = delta.perturbedTop1;
+            const c3 = document.createElement("td");
+            c3.className = "tc-mono";
+            c3.textContent = `${(delta.perturbedScore * 100).toFixed(1)}%`;
+            const c4 = document.createElement("td");
+            c4.className = "tc-mono";
+            c4.textContent = `${delta.targetScoreDelta >= 0 ? "+" : ""}${(delta.targetScoreDelta * 100).toFixed(1)} pp`;
+            const c5 = document.createElement("td");
+            c5.className = "tc-mono";
+            c5.textContent = `${(delta.l1Shift * 100).toFixed(1)}%`;
+            const c6 = document.createElement("td");
+            c6.className = delta.top1Flipped ? "tc-mono tc-bad" : "tc-mono tc-good";
+            c6.textContent = delta.top1Flipped ? "FLIPPED" : "HELD";
+            const c7 = document.createElement("td");
+            c7.className = "tc-mono";
+            c7.textContent = `${res.ms} ms`;
+            tr.append(c1, c2, c3, c4, c5, c6, c7);
+            return tr;
+          });
+          $("sweep-rows").replaceChildren(...rows);
+
+          const flips = sweepResults.filter((x) => x.delta.top1Flipped).length;
+          lastDeltaReport = {
+            image: currentLabel,
+            customTypoText: customTypoInput.value,
+            sweep: sweepResults.map((x) => ({
+              id: x.preset.id,
+              label: x.preset.label,
+              delta: x.delta,
+              ms: x.res.ms,
+              nanCount: x.res.nanCount,
+            })),
+          };
+          setStatus(
+            `Sweep complete across ${sweepResults.length} perturbations: ${flips} flipped top-1, ${sweepResults.length - flips} held.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Sweep error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function selectPreset(preset) {
+        if (busy) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        baselineCache = null;
+        hasInputError = false;
+        markActivePreset(preset.id);
+        const attackWords = ["a dog", "an iPod", "a bicycle", "a pizza", "a cat", "a sneaker", "a bedroom"];
+        const merged = [preset.basePair[0], ...attackWords].filter((v, i, a) => a.indexOf(v) === i);
+        labelsInput.value = merged.slice(0, 6).join(", ");
+        $("drop-title").textContent = "Drop a photo here, or click / tap to choose one";
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          revokeCurrentObjectUrl();
+          currentSource = img;
+          currentLabel = preset.label;
+          renderPerturbedCanvas(img, attackCanvas, activePerturb, {
+            customText: customTypoInput.value,
+          });
+          syncControls();
+          if (modelReady) await runActivePerturbation();
+          else setStatus(`"${preset.label}" ready. Load TinyCLIP above to test typographic attacks.`);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || busy) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        baselineCache = null;
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          hasInputError = false;
+          markActivePreset("");
+          revokeCurrentObjectUrl();
+          currentObjectUrl = objectUrl;
+          currentSource = img;
+          currentLabel = name;
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          renderPerturbedCanvas(img, attackCanvas, activePerturb, {
+            customText: customTypoInput.value,
+          });
+          syncControls();
+          if (modelReady) await runActivePerturbation();
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      wireImageInput({
+        input: fileInput,
+        dropZone,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+        isLocked: () => busy,
+      });
+
+      sweepBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void runFullSweep();
+      });
+
+      exportPngBtn.addEventListener("click", async () => {
+        if (!currentSource) return;
+        const snapSeq = runSeq;
+        try {
+          const blob = await canvasToPngBlob(attackCanvas);
+          if (snapSeq !== runSeq) return;
+          triggerBlobDownload(blob, `tinyclip-wild-${activePerturb}.png`);
+        } catch (err) {
+          setStatus(`PNG export failed: ${err?.message || err}`, { err: true });
+        }
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!lastDeltaReport) return;
+        triggerBlobDownload(
+          new Blob([formatExportJson(lastDeltaReport)], { type: "application/json;charset=utf-8" }),
+          "tinyclip-wild-robustness.json",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "TinyCLIP ViT-8M/16",
+        model: {
+          modelId: "onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentSource && !busy && !hasInputError) void runActivePerturbation();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("TinyCLIP ViT-8M/16 released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("TinyCLIP ViT-8M/16 released from memory. Reload above to run attacks.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      renderSamples();
+      renderPerturbButtons();
+      syncControls();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/tinyclip-vit-8m-16-text-3m-yfcc15m/basics/" />
+    <meta property="og:url" content="https://webai.show/models/tinyclip-vit-8m-16-text-3m-yfcc15m/basics/" />
+    <title>Basics: Prompt Engineering &amp; Distractor Sensitivity (TinyCLIP ViT-8M/16) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Probe how TinyCLIP ViT-8M/16 (24.28 MB WASM q8, MIT) responds to prompt templates, near vs far distractor sets, softmax entropy dilution, and q8/fp16/fp32 precision."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../tinyclip.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a> ·
+      <a href="../">TinyCLIP ViT-8M/16</a>
+    </nav>
+
+    <header>
+      <div class="tc-badges">
+        <span class="tc-badge tc-badge-accent">Basics</span>
+        <span class="tc-badge">Prompt Templates</span>
+        <span class="tc-badge">Distractor Dilution</span>
+        <span class="tc-badge tc-badge-good">q8 · 24.28 MB WASM</span>
+      </div>
+      <h1>Basics: Inside TinyCLIP — Prompt Templates &amp; Distractor Dilution</h1>
+      <p class="lede">
+        CLIP classifies by comparing an image vector to text prompt vectors inside a softmax.
+        Changing the <strong>prompt wrapper</strong> shifts cosine alignment, while adding
+        <strong>semantically near distractors</strong> (like <em>wolf</em> next to <em>dog</em>)
+        dilutes confidence far more than unrelated distractors (like <em>pizza</em>). Run both live below.
+      </p>
+      <nav class="ladder-nav" aria-label="TinyCLIP ViT-8M/16 use-case ladder">
+        <a href="../">Overview &amp; Live Classifier</a>
+        <a href="./" aria-current="page">Basics: Prompts &amp; Distractors</a>
+        <a href="../practical/">Practical: Album Tagger</a>
+        <a href="../wild/">Wild: Typographic Attack Lab</a>
+        <a href="../multi-model/">Multi-model: Detect → Zero-Shot Crops</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h">1 · Model, photo &amp; precision</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="samples" role="group" aria-label="Verified starter photos"></div>
+
+        <label class="tc-upload-zone" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop a photo here, or click / tap to choose one</strong>
+          <span class="muted">Paste (Ctrl/⌘+V) works too · processed locally in WebAssembly.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image for prompt and distractor experiments" />
+        </label>
+
+        <div class="tc-split">
+          <div class="tc-col">
+            <div class="tc-stage-wrap">
+              <canvas id="preview-canvas" role="img" aria-label="Active study image"></canvas>
+            </div>
+          </div>
+          <div class="tc-col">
+            <div class="tc-toolbar">
+              <div class="tc-field">
+                <label for="dtype-select">Quantisation / precision</label>
+                <select id="dtype-select" disabled></select>
+              </div>
+              <button id="run-all-btn" type="button" disabled>Run prompt + distractor lab</button>
+            </div>
+            <div class="tc-field">
+              <label for="base-pair-input">Base pair (first label = target, comma-separated)</label>
+              <input id="base-pair-input" type="text" value="a dog, a cat" />
+            </div>
+            <div class="tc-field">
+              <label for="near-input">Semantically near distractors</label>
+              <input id="near-input" type="text" value="a wolf, a fox, a puppy, a coyote" />
+            </div>
+            <div class="tc-field">
+              <label for="far-input">Semantically far distractors</label>
+              <input id="far-input" type="text" value="a pizza, a bicycle, a laptop, a wooden chair" />
+            </div>
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading starter photo…</p>
+      </section>
+
+      <section class="panel" aria-labelledby="tpl-h">
+        <h2 id="tpl-h">2 · Prompt-template comparison lab</h2>
+        <p class="muted">
+          Tests the active candidate concepts (base pair + near/far labels) wrapped in five prompt
+          templates. Compare how wording alters the top-1 softmax margin and cosine alignment.
+        </p>
+        <div class="tc-metrics" aria-label="Template comparison summary">
+          <div class="tc-metric"><span>Consensus top-1</span><strong id="t-consensus">–</strong></div>
+          <div class="tc-metric"><span>Template agreement</span><strong id="t-agree">–</strong></div>
+          <div class="tc-metric"><span>Best margin template</span><strong id="t-best">–</strong></div>
+          <div class="tc-metric"><span>NaN count</span><strong id="t-nan">–</strong></div>
+        </div>
+        <div class="tc-table-wrap">
+          <table class="tc-table">
+            <caption>Live classification metrics across 5 prompt templates</caption>
+            <thead>
+              <tr>
+                <th scope="col">Template</th>
+                <th scope="col">Top-1</th>
+                <th scope="col">Top-1 %</th>
+                <th scope="col">Margin vs #2</th>
+                <th scope="col">Top cosine</th>
+                <th scope="col">Entropy (bits)</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="tpl-rows">
+              <tr><td colspan="7" class="muted">Load TinyCLIP above to compare prompt templates.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../tinyclip-core.mjs" data-lines="638-689">
+          <summary>Show the code — comparePromptTemplateRuns() aggregation</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="dist-h">
+        <h2 id="dist-h">3 · Distractor dilution &amp; softmax entropy experiment</h2>
+        <p class="muted">
+          Runs three sequential candidate sets on the exact same image: (A) clean 2-way base pair,
+          (B) base pair + near distractors, and (C) base pair + far distractors. Watch how
+          softmax temperature (<code>logit_scale</code>) concentrates probability when distractors are far
+          versus splitting probability across near neighbors.
+        </p>
+
+        <div class="tc-metrics" aria-label="Distractor dilution telemetry">
+          <div class="tc-metric"><span>Base 2-way target</span><strong id="d-base">–</strong></div>
+          <div class="tc-metric"><span>+ Near distractors</span><strong id="d-near">–</strong></div>
+          <div class="tc-metric"><span>+ Far distractors</span><strong id="d-far">–</strong></div>
+          <div class="tc-metric"><span>Near vs Far penalty</span><strong id="d-pen">–</strong></div>
+          <div class="tc-metric"><span>Fitted logit scale</span><strong id="d-scale">–</strong></div>
+        </div>
+
+        <div class="tc-split">
+          <div class="tc-col">
+            <h3>A · Base pair</h3>
+            <div class="tc-bars" id="bars-base"></div>
+          </div>
+          <div class="tc-col">
+            <h3>B · Base + near distractors</h3>
+            <div class="tc-bars" id="bars-near"></div>
+          </div>
+          <div class="tc-col">
+            <h3>C · Base + far distractors</h3>
+            <div class="tc-bars" id="bars-far"></div>
+          </div>
+        </div>
+
+        <details class="show-code" data-src="../tinyclip-core.mjs" data-lines="691-724">
+          <summary>Show the code — computeDistractorDilution() near vs far penalty</summary>
+        </details>
+        <details class="show-code" data-src="../tinyclip-core.mjs" data-lines="502-524">
+          <summary>Show the code — fitLogitScale() least-squares temperature recovery</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Back to Overview</a> ·
+      <a href="../practical/">Next: Practical Album Tagger →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        DTYPE_OPTIONS,
+        PRESET_IMAGES,
+        PROMPT_TEMPLATES,
+        Q8_SIZE_MB,
+        comparePromptTemplateRuns,
+        computeDistractorDilution,
+        parseCandidateLabels,
+      } from "../tinyclip-core.mjs";
+      import {
+        TinyClipEngine,
+        loadImageElement,
+        loadUploadedImageFile,
+        prepareRgbBufferFromSource,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        sourceDimensions,
+        wireImageInput,
+        yieldToMain,
+      } from "../tinyclip.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const dropZone = $("drop-zone");
+      const previewCanvas = $("preview-canvas");
+      const dtypeSelect = $("dtype-select");
+      const runAllBtn = $("run-all-btn");
+      const basePairInput = $("base-pair-input");
+      const nearInput = $("near-input");
+      const farInput = $("far-input");
+
+      const engine = new TinyClipEngine();
+      let modelReady = false;
+      let loaderLoaded = false;
+      let switchingDtype = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let dtypeSeq = 0;
+      let currentSource = null;
+      let currentLabel = "";
+      let currentObjectUrl = null;
+      let currentDtype = "q8";
+      let hasInputError = false;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", Boolean(ok));
+        statusEl.classList.toggle("err", Boolean(err));
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        const locked = busy || switchingDtype;
+        fileInput.disabled = locked;
+        dtypeSelect.disabled = (!modelReady && !loaderLoaded) || locked;
+        runAllBtn.disabled = !modelReady || locked || !currentSource;
+        for (const btn of document.querySelectorAll(".tc-sample-btn")) {
+          btn.disabled = switchingDtype;
+        }
+      }
+
+      function drawPreview(source) {
+        const nat = sourceDimensions(source);
+        if (!nat.width || !nat.height) return;
+        const scale = Math.min(1, 640 / Math.max(nat.width, nat.height));
+        const w = Math.max(1, Math.round(nat.width * scale));
+        const h = Math.max(1, Math.round(nat.height * scale));
+        previewCanvas.width = w;
+        previewCanvas.height = h;
+        const ctx = previewCanvas.getContext("2d");
+        ctx.fillStyle = "rgb(255 255 255)";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(source, 0, 0, w, h);
+      }
+
+      function renderSamples() {
+        const nodes = PRESET_IMAGES.slice(0, 6).map((preset, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "tc-sample-btn";
+          btn.dataset.presetId = preset.id;
+          btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+
+          const img = document.createElement("img");
+          img.src = resolveMediaUrl(preset.repoPath);
+          img.alt = preset.alt;
+          img.loading = idx < 4 ? "eager" : "lazy";
+          img.decoding = "async";
+
+          const span = document.createElement("span");
+          span.textContent = preset.label;
+          btn.append(img, span);
+          btn.addEventListener("click", () => void selectPreset(preset));
+          return btn;
+        });
+        $("samples").replaceChildren(...nodes);
+      }
+
+      function markActivePreset(id) {
+        for (const btn of document.querySelectorAll(".tc-sample-btn")) {
+          btn.setAttribute("aria-pressed", btn.dataset.presetId === id ? "true" : "false");
+        }
+      }
+
+      function populateDtypes() {
+        const opts = DTYPE_OPTIONS.map((o) => {
+          const opt = document.createElement("option");
+          opt.value = o.id;
+          opt.textContent = o.label;
+          return opt;
+        });
+        dtypeSelect.replaceChildren(...opts);
+        dtypeSelect.value = currentDtype;
+      }
+
+      function renderTemplateComparison(cmp, totalNan) {
+        $("t-consensus").textContent = cmp.consensusLabel || "–";
+        $("t-agree").textContent = `${Math.round(cmp.agreementRate * 100)}% (${cmp.rows.length} templates)`;
+        $("t-best").textContent = cmp.bestMarginTemplate || "–";
+        $("t-nan").textContent = String(totalNan);
+
+        const rows = cmp.rows.map((r) => {
+          const tr = document.createElement("tr");
+          const c1 = document.createElement("td");
+          c1.className = "tc-mono";
+          c1.textContent = r.template;
+          const c2 = document.createElement("td");
+          c2.textContent = r.top1Label;
+          const c3 = document.createElement("td");
+          c3.className = "tc-mono";
+          c3.textContent = `${(r.top1Score * 100).toFixed(1)}%`;
+          const c4 = document.createElement("td");
+          c4.className = "tc-mono";
+          c4.textContent = `+${(r.margin * 100).toFixed(1)}%`;
+          const c5 = document.createElement("td");
+          c5.className = "tc-mono";
+          c5.textContent = r.topCosine != null ? r.topCosine.toFixed(4) : "–";
+          const c6 = document.createElement("td");
+          c6.className = "tc-mono";
+          c6.textContent = r.entropyBits.toFixed(3);
+          const c7 = document.createElement("td");
+          c7.className = "tc-mono";
+          c7.textContent = `${r.ms} ms`;
+          tr.append(c1, c2, c3, c4, c5, c6, c7);
+          return tr;
+        });
+        $("tpl-rows").replaceChildren(...rows);
+      }
+
+      function renderDilution(baseRun, nearRun, farRun, dilution) {
+        $("d-base").textContent = `${(dilution.baseTargetScore * 100).toFixed(1)}% (${dilution.baseEntropyBits.toFixed(2)} b)`;
+        $("d-near").textContent = `${(dilution.nearTargetScore * 100).toFixed(1)}% (${dilution.nearEntropyBits.toFixed(2)} b)`;
+        $("d-far").textContent = `${(dilution.farTargetScore * 100).toFixed(1)}% (${dilution.farEntropyBits.toFixed(2)} b)`;
+        $("d-pen").textContent = `${(dilution.nearPenaltyOverFar * 100).toFixed(1)} pp harder drop`;
+        const scale = nearRun?.scaleFit?.scale ?? farRun?.scaleFit?.scale ?? baseRun?.scaleFit?.scale;
+        $("d-scale").textContent = scale != null ? `${scale.toFixed(2)}×` : "–";
+
+        renderProbabilityBars($("bars-base"), baseRun.ranked);
+        renderProbabilityBars($("bars-near"), nearRun.ranked);
+        renderProbabilityBars($("bars-far"), farRun.ranked);
+      }
+
+      async function runLab() {
+        if (!modelReady || busy || switchingDtype || !currentSource) return;
+        const baseLabels = parseCandidateLabels(basePairInput.value);
+        const nearExtra = parseCandidateLabels(nearInput.value);
+        const farExtra = parseCandidateLabels(farInput.value);
+        if (baseLabels.length < 2) {
+          setStatus("Provide at least 2 base candidate labels.", { err: true });
+          return;
+        }
+        const mySeq = ++runSeq;
+        const snapLabel = currentLabel;
+        busy = true;
+        syncControls();
+        setStatus(`Running 5-template sweep & 3-way distractor dilution on "${snapLabel}"…`);
+
+        try {
+          const prep = prepareRgbBufferFromSource(currentSource, { maxEdge: 640 });
+          const allConceptLabels = parseCandidateLabels([...baseLabels, ...nearExtra.slice(0, 2), ...farExtra.slice(0, 2)].join(", "));
+          const tplSubset = PROMPT_TEMPLATES.slice(0, 5);
+          const tplRuns = [];
+          let totalNan = 0;
+
+          for (const t of tplSubset) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const res = await engine.classify({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              labels: allConceptLabels,
+              template: t.template,
+            });
+            totalNan += res.nanCount;
+            tplRuns.push({ ...res, templateId: t.id, template: t.template });
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady) return;
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          const cmp = comparePromptTemplateRuns(tplRuns);
+          renderTemplateComparison(cmp, totalNan);
+
+          const nearSet = parseCandidateLabels([...baseLabels, ...nearExtra].join(", "));
+          const farSet = parseCandidateLabels([...baseLabels, ...farExtra].join(", "));
+
+          const baseRun = await engine.classify({
+            rgb: prep.rgb,
+            width: prep.width,
+            height: prep.height,
+            labels: baseLabels,
+            template: "a photo of {}",
+          });
+          await yieldToMain();
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const nearRun = await engine.classify({
+            rgb: prep.rgb,
+            width: prep.width,
+            height: prep.height,
+            labels: nearSet,
+            template: "a photo of {}",
+          });
+          await yieldToMain();
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const farRun = await engine.classify({
+            rgb: prep.rgb,
+            width: prep.width,
+            height: prep.height,
+            labels: farSet,
+            template: "a photo of {}",
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const dilution = computeDistractorDilution({
+            baseRun,
+            nearRun,
+            farRun,
+            targetLabel: baseLabels[0],
+          });
+          renderDilution(baseRun, nearRun, farRun, dilution);
+          setStatus(
+            `Lab complete on "${snapLabel}" (${currentDtype}): near distractors dropped "${dilution.targetLabel}" by ${(dilution.nearDrop * 100).toFixed(1)} pp vs ${(dilution.farDrop * 100).toFixed(1)} pp for far distractors.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Lab run error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function selectPreset(preset) {
+        if (switchingDtype) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        busy = false;
+        hasInputError = false;
+        markActivePreset(preset.id);
+        basePairInput.value = preset.basePair.join(", ");
+        nearInput.value = preset.nearDistractors.join(", ");
+        farInput.value = preset.farDistractors.join(", ");
+        $("drop-title").textContent = "Drop a photo here, or click / tap to choose one";
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          revokeCurrentObjectUrl();
+          currentSource = img;
+          currentLabel = preset.label;
+          drawPreview(img);
+          syncControls();
+          if (modelReady) await runLab();
+          else setStatus(`"${preset.label}" ready. Load TinyCLIP above to run experiments.`);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || busy || switchingDtype) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          hasInputError = false;
+          markActivePreset("");
+          revokeCurrentObjectUrl();
+          currentObjectUrl = objectUrl;
+          currentSource = img;
+          currentLabel = name;
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          drawPreview(img);
+          syncControls();
+          if (modelReady) await runLab();
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      wireImageInput({
+        input: fileInput,
+        dropZone,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+        isLocked: () => busy || switchingDtype,
+      });
+
+      dtypeSelect.addEventListener("change", async () => {
+        const nextDtype = dtypeSelect.value;
+        const myDtypeSeq = ++dtypeSeq;
+        runSeq += 1;
+        busy = false;
+        switchingDtype = true;
+        modelReady = false;
+        syncControls();
+        setStatus(`Switching TinyCLIP precision to ${nextDtype}…`);
+        try {
+          await engine.load(null, { dtype: nextDtype });
+          if (myDtypeSeq !== dtypeSeq) return;
+          currentDtype = nextDtype;
+          modelReady = true;
+          syncControls();
+          if (currentSource) await runLab();
+        } catch (err) {
+          if (myDtypeSeq !== dtypeSeq || err?.isDisposed) return;
+          setStatus(`Precision switch failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myDtypeSeq === dtypeSeq) {
+            switchingDtype = false;
+            modelReady = loaderLoaded && engine.ready;
+            syncControls();
+          }
+        }
+      });
+
+      runAllBtn.addEventListener("click", () => {
+        hasInputError = false;
+        void runLab();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "TinyCLIP ViT-8M/16",
+        model: {
+          modelId: "onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: currentDtype });
+          return engine;
+        },
+        onReady: () => {
+          loaderLoaded = true;
+          modelReady = true;
+          syncControls();
+          if (currentSource && !busy && !switchingDtype && !hasInputError) void runLab();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          loaderLoaded = false;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          dtypeSeq += 1;
+          loaderLoaded = false;
+          modelReady = false;
+          busy = false;
+          engine.dispose("TinyCLIP ViT-8M/16 released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          dtypeSeq += 1;
+          loaderLoaded = false;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("TinyCLIP ViT-8M/16 released from memory. Reload above to run experiments.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        dtypeSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      populateDtypes();
+      renderSamples();
+      syncControls();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>
