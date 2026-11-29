@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T03:45:53.148Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T03:48:52.921Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **401** · scanned: **401** · unique HF repos health-checked: **475**
-  (398 cited · 383 weight-serving · 45 config/tokenizer-only)
+- Built routes: **402** · scanned: **402** · unique HF repos health-checked: **476**
+  (399 cited · 384 weight-serving · 45 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **13**
+- Checkpoint/pin findings: **14**
 
 ### Recorded vocabulary equivalences (38 routes)
 
@@ -30,7 +30,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 ## Findings by kind
 
 - gatedInformational: 7
-- taskDrift: 3
+- taskDrift: 4
 - dtypeFileAbsent: 2
 - unauthorized: 1
 
@@ -46,6 +46,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `jhu-clsp/ettin-decoder-150m` — {"taskDrift":{"recorded":"text-generation","upstream":"fill-mask","reading":"review — confirm the page's claim matches how it is used"}}
 - `meta-llama/Llama-3.2-1B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `meta-llama/Llama-3.2-3B-Instruct` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
+- `onnx-community/ModernBERT-base-nli-ONNX` — {"taskDrift":{"recorded":"zero-shot-classification","upstream":"text-classification","reading":"review — confirm the page's claim matches how it is used"}}
 - `onnx-community/Supertonic-TTS-2-ONNX` — {"dtypeFileAbsent":{"slug":"supertonic-tts-2","dtype":"fp32","onnxFiles":["onnx/latent_denoiser.onnx","onnx/text_encoder.onnx","onnx/voice_decoder.onnx"]}}
 - `onnx-community/granite-docling-258M-ONNX` — {"dtypeFileAbsent":{"slug":"granite-docling-258m","dtype":"fp32","onnxFiles":["onnx/decoder_model_merged.onnx","onnx/decoder_model_merged_fp16.onnx","onnx/decoder_model_merged_q4.onnx","onnx/decoder_model_merged_q4f16.onnx","onnx/decoder_model_merged_quantized.onnx","onnx/embed_tokens.onnx","onnx/embed_tokens_fp16.onnx","onnx/embed_tokens_int8.onnx","onnx/embed_tokens_q4.onnx","onnx/embed_tokens_q4f16.onnx","onnx/embed_tokens_quantized.onnx","onnx/embed_tokens_uint8.onnx","onnx/vision_encoder.onnx","onnx/vision_encoder_bnb4.onnx"]}}
 - `roboflow/rf-detr` — {"unauthorized":"HTTP 401 — private or non-HF identifier"}
@@ -463,6 +464,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `deid-bert-i2b2` (unknown, q8): `onnx-community/deid_bert_i2b2-ONNX`
 - `mediapipe-selfie-segmentation` (transformers.js, q8): no explicit model id in source · config-only: `onnx-community/mediapipe_selfie_segmentation`
 - `dfine-nano-coco` (unknown, q8): `onnx-community/dfine_n_coco-ONNX`
+- `modernbert-base-nli` (transformers.js, q8): `onnx-community/ModernBERT-base-nli-ONNX`
 - `jina-reranker-v1-turbo-en` (transformers.js, q8): no explicit model id in source · config-only: `jinaai/jina-reranker-v1-turbo-en`
 - `ms-marco-minilm-l12` (transformers.js, q8): `Xenova/ms-marco-MiniLM-L-12-v2`
 - `mxbai-embed-xsmall-v1` (transformers.js, q8): `Xenova/ms-marco-MiniLM-L-6-v2`, `mixedbread-ai/mxbai-embed-xsmall-v1`
