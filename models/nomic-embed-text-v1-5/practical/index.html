@@ -228,6 +228,7 @@
       let busy = false;
       let runSeq = 0;
       let renderSeq = 0;
+      let uploadSeq = 0;
       let index = null; // { mode, prefix, docsRef, raw[], ms }
       let lastQuery = null; // { text, raw }
       let snapshot = null; // rows rendered + meta, used for exports
@@ -282,6 +283,7 @@
 
       function setDocs(next, sourceLabel, warnings = []) {
         runSeq++;
+        uploadSeq++;
         docs = next;
         index = null;
         lastQuery = null;
@@ -299,34 +301,52 @@
         if (busy) return;
         const files = [...(fileList || [])];
         if (!files.length) return;
-        const all = [];
+        const myUpload = ++uploadSeq;
+        busy = true;
+        syncControls();
+        let nextDocs = null;
         const warnings = [];
-        for (const f of files) {
-          try {
-            const text = await f.text();
-            const parsed = parseDocuments(text, f.name);
-            parsed.docs.forEach((d) => all.push({ ...d, title: files.length > 1 ? `${f.name} · ${d.title}` : d.title }));
-            warnings.push(...parsed.warnings.map((w) => `${f.name}: ${w}`));
-          } catch (err) {
-            setStatus("docStatus", `${f.name}: ${err?.message || err}`, "err");
+        try {
+          const all = [];
+          for (const f of files) {
+            try {
+              const text = await f.text();
+              if (myUpload !== uploadSeq) return;
+              const parsed = parseDocuments(text, f.name);
+              parsed.docs.forEach((d) => all.push({ ...d, title: files.length > 1 ? `${f.name} · ${d.title}` : d.title }));
+              warnings.push(...parsed.warnings.map((w) => `${f.name}: ${w}`));
+            } catch (err) {
+              if (myUpload === uploadSeq) setStatus("docStatus", `${f.name}: ${err?.message || err}`, "err");
+              return;
+            }
+          }
+          if (myUpload !== uploadSeq) return;
+          const capped = all.slice(0, 200).map((d, i) => ({ ...d, id: i + 1 }));
+          if (all.length > 200) warnings.push(`Kept the first 200 of ${all.length} documents.`);
+          if (capped.length < 2) {
+            setStatus("docStatus", "Need at least two non-empty documents.", "err");
             return;
           }
+          nextDocs = capped;
+        } finally {
+          if (myUpload === uploadSeq) {
+            busy = false;
+            syncControls();
+          }
         }
-        const capped = all.slice(0, 200).map((d, i) => ({ ...d, id: i + 1 }));
-        if (all.length > 200) warnings.push(`Kept the first 200 of ${all.length} documents.`);
-        if (capped.length < 2) {
-          setStatus("docStatus", "Need at least two non-empty documents.", "err");
-          return;
+        if (nextDocs && myUpload === uploadSeq) {
+          setDocs(nextDocs, files.map((f) => f.name).join(", "), warnings);
         }
-        setDocs(capped, files.map((f) => f.name).join(", "), warnings);
       }
 
       async function embedIndex() {
         if (!modelReady || busy || docs.length < 2) return;
+        uploadSeq++;
         const snapDocs = docs;
         const snapMode = mode;
         const prefix = snapMode === "search" ? "search_document" : "clustering";
         const mySeq = ++runSeq;
+        renderSeq++;
         busy = true;
         clearResults();
         setStatus("runStatus", `Embedding ${snapDocs.length} documents with ${prefix}: …`);
@@ -364,6 +384,7 @@
           return;
         }
         const mySeq = ++runSeq;
+        renderSeq++;
         busy = true;
         syncControls();
         try {
@@ -572,9 +593,12 @@
         onDispose: () => {
           runSeq++;
           renderSeq++;
+          uploadSeq++;
+          index = null;
+          lastQuery = null;
           modelReady = false;
           busy = false;
-          setStatus("runStatus", "Model released — cached vectors kept; reload the model to search or re-embed.");
+          setStatus("runStatus", "Model released from memory — reload the model to embed or search.");
           syncControls();
         },
       });

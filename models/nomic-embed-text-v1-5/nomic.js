@@ -330,7 +330,24 @@ export function renderScatter(
   }
   const b = fixedBounds || boundsOf(points);
   const pad = w < 420 ? 26 : 36;
-  const top = legend.length ? 34 : 18;
+  ctx.font = `${w < 360 ? 10 : 11}px ${t.mono}`;
+  const legendItems = [];
+  let legendRows = 0;
+  if (legend.length) {
+    let lx = 8;
+    const gap = w < 360 ? 18 : 26;
+    legend.forEach((name, g) => {
+      const tw = ctx.measureText(name).width;
+      if (lx > 8 && lx + 14 + tw > w - 8) {
+        lx = 8;
+        legendRows += 1;
+      }
+      legendItems.push({ name, g, x: lx, y: 14 + legendRows * 16 });
+      lx += 14 + tw + gap;
+    });
+    legendRows += 1;
+  }
+  const top = legendRows ? 14 + legendRows * 16 + 4 : 18;
   const sx = (x) => pad + ((x - b.minX) / Math.max(1e-9, b.maxX - b.minX)) * (w - 2 * pad);
   const sy = (y) => h - pad - ((y - b.minY) / Math.max(1e-9, b.maxY - b.minY)) * (h - pad - top);
   ctx.strokeStyle = t.border;
@@ -397,23 +414,21 @@ export function renderScatter(
       ctx.fillText(text, lx + 6, ly + 9.5);
     }
   }
-  // Legend (colour + shape).
-  ctx.font = `11px ${t.mono}`;
+  // Legend (colour + shape, wrapped cleanly on narrow viewports).
+  ctx.font = `${w < 360 ? 10 : 11}px ${t.mono}`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  let lx = 8;
-  legend.forEach((name, g) => {
-    ctx.fillStyle = colors[g % colors.length];
-    marker(ctx, lx + 6, 14, 4.5, g);
+  for (const item of legendItems) {
+    ctx.fillStyle = colors[item.g % colors.length];
+    marker(ctx, item.x + 6, item.y, 4.5, item.g);
     ctx.fill();
     ctx.fillStyle = t.color;
-    ctx.fillText(name, lx + 14, 14.5);
-    lx += ctx.measureText(name).width + 30;
-  });
+    ctx.fillText(item.name, item.x + 14, item.y + 0.5);
+  }
   if (caption) {
     ctx.fillStyle = t.muted;
     ctx.textAlign = "right";
-    ctx.fillText(caption, w - 8, h - 10);
+    ctx.fillText(caption, w - 8, h - 10, w - 16);
   }
   return px;
 }
@@ -478,7 +493,10 @@ export function drawRetentionChart(canvas, { dims = [], series = [], memory = []
     }
   });
   ctx.fillStyle = t.muted;
-  ctx.fillText("Matryoshka dims (dashed bars = memory vs 768-d)", (left + w - right) / 2, h - 8);
+  const xLabel = w < 380
+    ? "Matryoshka dims (bars = mem)"
+    : "Matryoshka dims (dashed bars = memory vs 768-d)";
+  ctx.fillText(xLabel, w / 2, h - 8, w - 12);
   const tones = { accent: t.accent, good: t.good, warn: t.warn, bad: t.bad, color: t.color };
   series.forEach((s, si) => {
     const c = tones[s.tone] || t.accent;

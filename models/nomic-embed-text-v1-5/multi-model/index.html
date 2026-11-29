@@ -284,11 +284,12 @@
         s1Seq++;
         stage1 = null;
         clearStage2();
+        setErr("runErr", "");
         for (const id of ["mS1", "mCost", "mRecall", "mNan"]) $(id).textContent = "–";
         $("funnel").replaceChildren(el("div", { class: "nm-funnel-tier", text: "Run Stage 1 to build the funnel." }));
         $("tierBody").replaceChildren(el("tr", null, el("td", { colspan: "5", class: "muted", text: "Run the funnel to fill this table." })));
         drawBumpChart($("bumpCanvas"), { tiers: [], items: [] });
-        syncButtons();
+        checkReady();
       }
 
       function renderFunnel(n, f, rk, ce) {
@@ -349,16 +350,18 @@
         setStatus(`Stage 1 · embedding ${docs.filter((d) => !docCache.has(d)).length} new passages + query…`);
         try {
           const t0 = performance.now();
-          const missing = docs.filter((d) => !docCache.has(d));
+          const missing = [...new Set(docs.filter((d) => !docCache.has(d)))];
           let nan = 0;
           if (missing.length) {
             const res = await nomic.embed(missing.map((d) => formatWithPrefix(d, "search_document")));
             if (seq !== runSeq || myS1 !== s1Seq || !s1Ready) return null;
+            if (res.nanCount) throw new Error(`${res.nanCount} NaN values in Stage 1 output`);
             missing.forEach((d, i) => docCache.set(d, res.raw[i]));
             nan += res.nanCount;
           }
           const q = await nomic.embed([formatWithPrefix(query, "search_query")]);
           if (seq !== runSeq || myS1 !== s1Seq || !s1Ready) return null;
+          if (q.nanCount) throw new Error(`${q.nanCount} NaN values in Stage 1 query output`);
           nan += q.nanCount;
           const funnel = funnelRetrieve(q.raw[0], docs.map((d) => docCache.get(d)), { coarseDim, shortlist: sl, rerankK: rk });
           const ms = Math.round(performance.now() - t0);
@@ -485,6 +488,7 @@
         if (s1Ready && s2Ready) setStatus("Both models ready — run the full funnel.");
         else if (s1Ready) setStatus("Stage 1 ready — prepare Stage 2 or run Stage 1 alone.");
         else if (s2Ready) setStatus("Stage 2 ready — prepare Stage 1 to build the shortlist.");
+        else setStatus("Prepare the models above.");
       }
 
       createModelLoader({
@@ -511,9 +515,14 @@
           s1Seq++;
           s1Ready = false;
           s1Busy = false;
+          docCache.clear();
           setErr("nomicErr", "");
           syncButtons();
-          setStatus("Stage 1 released from memory. Stage 2 stays independently available.");
+          setStatus(
+            s2Ready
+              ? "Stage 1 released from memory. Stage 2 stays independently available."
+              : "Stage 1 released from memory — reload to run the funnel.",
+          );
         },
       });
 
@@ -543,7 +552,11 @@
           s2Busy = false;
           setErr("rerankErr", "");
           syncButtons();
-          setStatus("Stage 2 released from memory. Stage 1 stays independently available.");
+          setStatus(
+            s1Ready
+              ? "Stage 2 released from memory. Stage 1 stays independently available."
+              : "Stage 2 released from memory — reload to run Stage 2.",
+          );
         },
       });
 

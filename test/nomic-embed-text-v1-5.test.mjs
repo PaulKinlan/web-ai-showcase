@@ -257,6 +257,15 @@ test("documents: RFC 4180 CSV, JSON, Markdown, TXT parsing + formula-safe CSV/MD
   const noText = parseDocuments("name,notes\nA,long notes here\nB,more notes", "x.csv");
   assert.equal(noText.docs[0].text, "long notes here");
   assert.equal(noText.warnings.length, 1);
+  // Ragged CSV: whitespace-only title falls back to "Row N", short row missing text column skipped cleanly
+  const ragged = parseDocuments(
+    'title,text,extra\n"   ",first body\nShortOnly\nValidTitle,second body,ok',
+    "ragged.csv",
+  );
+  assert.deepEqual(ragged.docs.map((d) => [d.title, d.text]), [["Row 1", "first body"], [
+    "ValidTitle",
+    "second body",
+  ]]);
   const json = parseDocuments(
     JSON.stringify({ documents: [{ title: "T", content: "C" }, "plain"] }),
     "d.json",
@@ -538,12 +547,21 @@ test("all 5 routes satisfy the design, a11y, lifecycle, show-code, and currency 
     "export aligned to rendered snapshot",
   );
   assert.match(practical, /renderSeq/);
+  assert.match(practical, /uploadSeq/);
+  assert.match(practical, /if \(myUpload !== uploadSeq\) return/);
+  assert.match(
+    practical,
+    /onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?index = null;[\s\S]*?lastQuery = null;/,
+  );
   assert.match(practical, /yieldToMain/);
+  const basics = fs.readFileSync(path.join(DIR, "basics/index.html"), "utf8");
+  assert.match(basics, /onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?cache\.clear\(\);/);
   const wild = fs.readFileSync(path.join(DIR, "wild/index.html"), "utf8");
   assert.match(wild, /<canvas[\s\S]*?id="mapCanvas"[\s\S]*?tabindex="0"/);
   assert.match(wild, /ArrowRight/);
   assert.match(wild, /prefers-reduced-motion/);
   assert.match(wild, /hammingRank/);
+  assert.match(wild, /onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?frames = null;/);
 
   const multi = fs.readFileSync(path.join(DIR, "multi-model/index.html"), "utf8");
   const pack = multi.indexOf("<div data-model-pack></div>");
@@ -563,12 +581,77 @@ test("all 5 routes satisfy the design, a11y, lifecycle, show-code, and currency 
     /function invalidateAll\(\)[\s\S]*?clearStage2\(\)/,
     "Stage 1 input changes clear stale Stage 2 output",
   );
+  assert.match(multi, /onDispose:\s*\(\)\s*=>\s*\{[\s\S]*?docCache\.clear\(\);/);
   assert.match(
     multi,
     /\$\("queryInput"\), \$\("docsInput"\)|for \(const id of \["queryInput", "docsInput"\]\) \$\(id\)\.addEventListener\("input", \(\) => invalidateAll\(\)\)/,
   );
   assert.match(multi, /s1Seq/);
   assert.match(multi, /s2Seq/);
+
+  // Exact NON_LITERAL_STAGE_PATTERNS guard matching scripts/check-portfolio-acceptance.mjs
+  const blankNonScript = (src) => {
+    const keep = new Uint8Array(src.length);
+    const re = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(src))) {
+      if (!m[1].length) continue;
+      const start = m.index + m[0].indexOf(m[1]);
+      for (let i = start; i < start + m[1].length; i++) keep[i] = 1;
+    }
+    return src.split("").map((ch, i) => (keep[i] || ch === "\n" ? ch : " ")).join("");
+  };
+  const blankStringsAndComments = (src) => {
+    const out = src.split("");
+    let i = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      if (ch === "/" && src[i + 1] === "/") {
+        while (i < src.length && src[i] !== "\n") out[i++] = " ";
+      } else if (ch === "/" && src[i + 1] === "*") {
+        while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
+          if (src[i] !== "\n") out[i] = " ";
+          i++;
+        }
+        for (let k = 0; k < 2 && i < src.length; k++, i++) if (src[i] !== "\n") out[i] = " ";
+      } else if (ch === '"' || ch === "'" || ch === "`") {
+        const quote = ch;
+        i++;
+        while (i < src.length && src[i] !== quote) {
+          if (quote !== "`" && src[i] === "\n") break;
+          if (src[i] !== "\n") out[i] = " ";
+          i++;
+          if (src[i - 1] === "\\" && i < src.length) {
+            if (src[i] !== "\n") out[i] = " ";
+            i++;
+          }
+        }
+        i++;
+      } else {
+        i++;
+      }
+    }
+    return out.join("");
+  };
+  const NON_LITERAL_STAGE_PATTERNS = [
+    /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+    /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+  ];
+  for (const f of own.filter((p) => /\.(js|mjs|html)$/.test(p))) {
+    const src = fs.readFileSync(path.join(DIR, f), "utf8");
+    const scan = blankStringsAndComments(f.endsWith(".html") ? blankNonScript(src) : src);
+    for (const re of NON_LITERAL_STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      const m = re.exec(scan);
+      assert.equal(
+        m,
+        null,
+        `${f}: unexpected non-literal stage pattern "${m ? src.slice(m.index, m.index + 60) : ""}"`,
+      );
+    }
+  }
 });
 
 test("conformance.json and _questions.json are schema-valid", () => {

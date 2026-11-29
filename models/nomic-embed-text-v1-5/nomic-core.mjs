@@ -906,7 +906,7 @@ export function parseDocuments(raw, filename = "pasted.txt") {
     }
     const tcol = header.findIndex((h) => TITLE_KEYS.includes(h));
     docs = rows.slice(1).map((r, i) => ({
-      title: tcol >= 0 && r[tcol] ? r[tcol] : `Row ${i + 1}`,
+      title: tcol >= 0 && r[tcol]?.trim() ? r[tcol] : `Row ${i + 1}`,
       text: r[col] ?? "",
     }));
   } else if (name.endsWith(".md") || name.endsWith(".markdown")) {
@@ -957,7 +957,7 @@ export function formatExportCsv(rows, columns) {
 export function formatExportJson(payload) {
   return JSON.stringify(
     {
-      model: UPSTREAM_MODEL,
+      model: "nomic-ai/nomic-embed-text-v1.5",
       onnxFile: ONNX_FILE,
       dtype: WASM_DTYPE,
       license: LICENSE,
