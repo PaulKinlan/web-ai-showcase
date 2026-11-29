@@ -1,5 +1,5 @@
 // Front-end lifecycle-safe Web Worker clients and DOM-only rendering helpers for
-// DeBERTa-v2 Tiny Japanese IME (18.01 MB q8 WASM, local @huggingface/transformers@4.3.0)
+// DeBERTa-v2 Tiny Japanese IME (18.01 MB q8 WASM, local @huggingface/transformers 4.3.0)
 // and Stage 2 Multilingual E5-Small (118 MB q8 WASM, shared 3.7.5).
 //
 // Invariants:

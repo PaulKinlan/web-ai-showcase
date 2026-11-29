@@ -4,8 +4,8 @@
 // and extraction of ALL 7 nested-U saliency outputs (1959 d0 composite + 1960..1965 RSU stages d1..d6)
 // strictly off the main thread.
 //
-// Why raw onnxruntime-web@1.21.0: @huggingface/transformers@3.7.5 AutoProcessor throws
-// "Unknown image_processor_type: 'U2NetImageProcessor'". Running onnxruntime-web@1.21.0 directly
+// Why raw onnxruntime-web 1.21.0: @huggingface/transformers@3.7.5 AutoProcessor throws
+// "Unknown image_processor_type: 'U2NetImageProcessor'". Running onnxruntime-web 1.21.0 directly
 // on CPU WASM loads the 4.57 MB fp32 ONNX graph cleanly and exposes all 7 nested-U output tensors.
 //
 // Cache Storage: caches onnx/model.onnx under its exact Hugging Face resolve URL in
@@ -27,8 +27,8 @@ import {
   rgbaToU2NetFloat32CHW,
 } from "./u2netp-core.mjs";
 
-const ORT_URL = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/ort.wasm.min.mjs`;
-const ORT_WASM = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
+const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs";
+const ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/";
 const CACHE_NAME = "u-2-netp-onnx-cache";
 
 let ort = null;

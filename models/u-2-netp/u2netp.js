@@ -1,4 +1,4 @@
-// Browser client utilities for BritishWerewolf/U-2-Netp (4.57 MB fp32 ONNX on onnxruntime-web@1.21.0)
+// Browser client utilities for BritishWerewolf/U-2-Netp (4.57 MB fp32 ONNX on onnxruntime-web 1.21.0)
 // and paired TinyCLIP ViT-8M/16 (24.28 MB q8 WASM) multi-model stage.
 //
 // Strict invariants:

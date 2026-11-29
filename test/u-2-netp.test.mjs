@@ -316,7 +316,7 @@ describe("u-2-netp static route, design-system, and conformance invariants", () 
     assert.ok(!/["']#[0-9a-fA-F]{3,8}["']/.test(js), "u2netp.js must have zero raw hex colors");
 
     const worker = readFileSync(join(MODEL_DIR, "worker.js"), "utf8");
-    assert.ok(worker.includes("onnxruntime-web@${ORT_VERSION}"), "worker.js must use pinned ORT_VERSION (1.21.0)");
+    assert.ok(worker.includes("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs"), "worker.js must use static pinned onnxruntime-web@1.21.0 URL");
     assert.ok(/\.release\?\.\(\)/.test(worker), "worker.js must genuinely release ORT session");
 
     for (const rel of ROUTE_FILES) {
