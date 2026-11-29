@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/sapbert-from-pubmedbert-fulltext/practical/" />
+    <meta property="og:url" content="https://webai.show/models/sapbert-from-pubmedbert-fulltext/practical/" />
+    <title>Practical: Clinical UMLS Synonym Normalization Workbench — SapBERT · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Upload .txt, .md, .csv (RFC 4180 ragged-safe), or .json clinical mentions, index canonical UMLS concepts off the main thread with Xenova/SapBERT-from-PubMedBERT-fulltext (110.79 MB q8 WASM, [CLS] pooling), evaluate Top-1 accuracy and MRR, and export formula-safe CSV/JSON/Markdown."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../sapbert.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗂️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">sapbert-from-pubmedbert-fulltext</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · On-Device Clinical UMLS Concept Normalization Workbench</p>
+      <h1>Clinical UMLS Normalizer &amp; <em>768-d [CLS] Indexer</em></h1>
+      <p class="lede">
+        Normalize free-text clinical diagnoses, symptoms, and brand-name medications against a local UMLS concept
+        dictionary using <strong>768-d <code>[CLS]</code></strong> SapBERT embeddings (110.79 MB <code>q8</code> WASM).
+        Upload CSV/JSON/TXT mention batches, cancel mid-batch anytime, tune the auto-link confidence threshold live,
+        and export formula-safe coding audits.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="SapBERT-from-PubMedBERT-fulltext use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: [CLS] vs Mean &amp; Roots</a>
+      <a href="./" aria-current="page">Practical: UMLS Normalizer</a>
+      <a href="../wild/">Wild: Negation, Dose &amp; Abbrev</a>
+      <a href="../multi-model/">Multi-model: BioNER → SapBERT</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="corpus-h">
+        <h2 id="corpus-h" style="margin-top:0">1. Load Model, UMLS Ontology &amp; Mention Batch</h2>
+        <div id="loaderMount"></div>
+
+        <div class="sb-chips" id="presetChips" role="group" aria-label="UMLS domain ontology presets"></div>
+
+        <div class="sb-dropzone" id="dropzone">
+          <span class="muted" style="font-size:0.84rem">
+            Drop, paste, or upload <code>.txt</code>, <code>.md</code>, <code>.csv</code> (<code>mention</code> / optional <code>cui</code>), or <code>.json</code>.
+          </span>
+          <label class="sb-upload-label" id="uploadLabel" for="fileInput">
+            Upload .txt / .md / .csv / .json
+            <input type="file" id="fileInput" accept=".txt,.md,.csv,.json,text/plain" multiple />
+          </label>
+        </div>
+
+        <div class="sb-split">
+          <div class="sb-field">
+            <label for="conceptsInput">Canonical UMLS Dictionary (<code>CUI TAB Preferred Term TAB Semantic Type</code>)</label>
+            <textarea id="conceptsInput" rows="7"></textarea>
+          </div>
+          <div class="sb-field">
+            <label for="mentionsInput">Clinical Mentions to Link (optional <code>Gold_CUI TAB mention</code>, one per line)</label>
+            <textarea id="mentionsInput" rows="7"></textarea>
+          </div>
+        </div>
+
+        <div class="sb-toolbar">
+          <div class="sb-field" style="margin:0;min-inline-size:13rem;flex:1">
+            <label for="thresholdSlider">Auto-Link Confidence Threshold: <strong id="thresholdVal">0.58</strong></label>
+            <input id="thresholdSlider" type="range" min="0.25" max="0.90" step="0.01" value="0.58" />
+          </div>
+          <button id="indexBtn" type="button" disabled>Index &amp; Link Mentions</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div class="sb-progress-row">
+          <progress id="batchProgress" value="0" max="1" aria-label="Batch UMLS indexing progress"></progress>
+          <span class="sb-mono muted" id="batchProgLabel">idle</span>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h" style="margin-top:0">2. Normalization Metrics, Heatmap &amp; Live Query Probe</h2>
+
+        <div class="sb-metrics" id="metricsRow" hidden>
+          <div class="sb-metric"><span>Mentions Linked</span><b id="mMentions">–</b></div>
+          <div class="sb-metric"><span>Auto-Linked (≥thr)</span><b id="mAutoLinked">–</b></div>
+          <div class="sb-metric"><span>Top-1 Accuracy</span><b id="mAcc">–</b></div>
+          <div class="sb-metric"><span>MRR</span><b id="mMrr">–</b></div>
+          <div class="sb-metric"><span>Mean Top-1 Margin</span><b id="mMargin">–</b></div>
+          <div class="sb-metric"><span>Batch Time</span><b id="mMs">–</b></div>
+          <div class="sb-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="sb-split">
+          <div class="sb-card">
+            <h3>UMLS Concept Similarity Matrix (Up to 12)</h3>
+            <canvas
+              id="matrixCanvas"
+              class="sb-canvas"
+              role="img"
+              aria-label="Pairwise cosine similarity heatmap across canonical UMLS concepts"
+            ></canvas>
+          </div>
+          <div class="sb-card">
+            <h3>768-d Index Footprint &amp; Ad-Hoc Mention Lookup</h3>
+            <p class="muted sb-mono" id="storageFootprint">
+              Index a UMLS dictionary to calculate Float32 / Float16 / Int8 / Binary vector storage.
+            </p>
+            <div class="sb-field">
+              <label for="searchInput">Test Any New Clinical Phrase Against Indexed CUIs</label>
+              <input id="searchInput" type="search" placeholder="e.g. elevated serum cholesterol or Lipitor 20mg" />
+            </div>
+            <button id="searchBtn" type="button" class="secondary" disabled>Link Phrase</button>
+            <ol class="sb-rank-list" id="searchResults"></ol>
+          </div>
+        </div>
+
+        <div class="sb-card" style="margin-top:0.9rem">
+          <h3>Normalized Clinical Mention Table</h3>
+          <div class="sb-table-wrap">
+            <table class="sb-table">
+              <caption class="sb-sr-only">SapBERT clinical mention normalization to UMLS CUI, preferred term, cosine, and margin</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Clinical Mention</th>
+                  <th scope="col">Top-1 UMLS CUI &amp; Preferred Term</th>
+                  <th scope="col">Cosine</th>
+                  <th scope="col">Margin</th>
+                  <th scope="col">Runner-Up</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody id="linkTbody">
+                <tr><td colspan="7" class="muted">Index a dictionary and mention batch above to normalize terms locally.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../sapbert-core.mjs" data-lines="204-216">
+          <summary>Show the code: Top-K UMLS concept linker &amp; disambiguation margin (sapbert-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../sapbert-core.mjs" data-lines="219-253">
+          <summary>Show the code: Batch Top-1 accuracy, MRR &amp; threshold evaluator (sapbert-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../wild/">Next: Wild (Negation, Dose &amp; Abbrev) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        classifyUmlsLinkVerdict,
+        cosineMatrix,
+        estimateVectorStorage,
+        evaluateEntityLinkingBatch,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        FULL_MAX_SEQ,
+        linkMentionToConcepts,
+        parseUploadedMentions,
+        POOLING,
+        PRACTICAL_PRESETS,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../sapbert-core.mjs";
+      import {
+        clearChildren,
+        isDisposedError,
+        readTextFile,
+        renderSimilarityMatrixCanvas,
+        revokePendingDownloads,
+        SapBertEngine,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../sapbert-client.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new SapBertEngine();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let modelReady = false;
+      let indexing = false;
+      let searching = false;
+      let readingFile = false;
+      let cancelRequested = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let indexedData = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function isLocked() {
+        return indexing || searching || readingFile;
+      }
+
+      function syncControls() {
+        const busy = isLocked();
+        $("indexBtn").disabled = !modelReady || busy;
+        $("cancelBtn").disabled = !indexing;
+        $("conceptsInput").disabled = busy;
+        $("mentionsInput").disabled = busy;
+        $("thresholdSlider").disabled = busy;
+        $("fileInput").disabled = busy;
+        $("uploadLabel").classList.toggle("is-disabled", busy);
+        $("searchInput").disabled = busy || !indexedData;
+        $("searchBtn").disabled = !modelReady || busy || !indexedData;
+        $("exportCsvBtn").disabled = busy || !indexedData;
+        $("exportJsonBtn").disabled = busy || !indexedData;
+        $("exportMdBtn").disabled = busy || !indexedData;
+        for (const btn of $("presetChips").querySelectorAll("button")) {
+          btn.disabled = busy;
+        }
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(modelReady ? "Inputs updated — click Index & Link Mentions." : "");
+        }
+        syncControls();
+      }
+
+      function clearVisuals() {
+        indexedData = null;
+        $("metricsRow").hidden = true;
+        clearChildren($("searchResults"));
+        const empty = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "muted";
+        td.textContent = "Index a dictionary and mention batch above to normalize terms locally.";
+        empty.append(td);
+        $("linkTbody").replaceChildren(empty);
+        $("storageFootprint").textContent =
+          "Index a UMLS dictionary to calculate Float32 / Float16 / Int8 / Binary vector storage.";
+        const c = $("matrixCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sb-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset.id));
+          btn.addEventListener("click", () => {
+            if (isLocked()) return;
+            applyPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        $("conceptsInput").value = preset.concepts
+          .map((c) => `${c.cui}\t${c.term}\t${c.semType || "Concept"}`)
+          .join("\n");
+        $("mentionsInput").value = preset.mentions
+          .map((m) => (m.goldCui ? `${m.goldCui}\t${m.text}` : m.text))
+          .join("\n");
+        hasInputError = false;
+        renderPresetChips();
+        clearVisuals();
+        if (autoRun && modelReady) void runBatchIndex();
+      }
+
+      function parseConceptsInput() {
+        const lines = $("conceptsInput").value
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        return lines.map((line, idx) => {
+          const parts = line.split("\t");
+          if (parts.length >= 2) {
+            return {
+              cui: parts[0].trim(),
+              term: parts[1].trim(),
+              semType: parts[2]?.trim() || "UMLS Concept",
+            };
+          }
+          return {
+            cui: `CUI_${String(idx + 1).padStart(3, "0")}`,
+            term: line,
+            semType: "Custom Concept",
+          };
+        });
+      }
+
+      function parseMentionsInput() {
+        const lines = $("mentionsInput").value
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        return lines.map((line, idx) => {
+          const parts = line.split("\t");
+          if (parts.length >= 2 && /^C\d{4,8}$/i.test(parts[0].trim())) {
+            return {
+              id: `M${idx + 1}`,
+              goldCui: parts[0].trim().toUpperCase(),
+              text: parts.slice(1).join(" ").trim(),
+            };
+          }
+          return { id: `M${idx + 1}`, goldCui: "", text: line };
+        });
+      }
+
+      function renderIndexedResults() {
+        if (!indexedData) return;
+        const threshold = Number($("thresholdSlider").value);
+        $("thresholdVal").textContent = threshold.toFixed(2);
+
+        const summary = evaluateEntityLinkingBatch(indexedData.linked, threshold);
+        const storage = estimateVectorStorage(indexedData.concepts.length, 768);
+
+        $("metricsRow").hidden = false;
+        $("mMentions").textContent = String(summary.total);
+        $("mAutoLinked").textContent =
+          `${summary.matchedCount}/${summary.total} (${summary.autoLinkRate.toFixed(0)}%)`;
+        $("mAcc").textContent = summary.top1Acc != null ? `${summary.top1Acc.toFixed(1)}%` : "n/a";
+        $("mAcc").className = summary.top1Acc != null ? (summary.top1Acc >= 80 ? "is-good" : "is-warn") : "";
+        $("mMrr").textContent = summary.mrr != null ? summary.mrr.toFixed(3) : "n/a";
+        $("mMargin").textContent = `+${summary.meanMargin.toFixed(3)}`;
+        $("mMs").textContent = `${indexedData.ms} ms`;
+        $("mNan").textContent = indexedData.nanCount === 0 ? "0 NaN" : `${indexedData.nanCount} NaN`;
+        $("mNan").className = indexedData.nanCount === 0 ? "is-good" : "is-bad";
+
+        $("storageFootprint").textContent =
+          `${storage.count} × 768-d UMLS vectors -> Float32 ${storage.fp32Label} · Float16 ${storage.fp16Label} · Int8 ${storage.int8Label} · Binary ${storage.binaryLabel}`;
+
+        renderSimilarityMatrixCanvas(
+          $("matrixCanvas"),
+          indexedData.conceptMatrix,
+          indexedData.concepts.map((c) => c.cui),
+          { threshold, title: "Canonical UMLS concept cosine matrix" },
+        );
+
+        const frag = document.createDocumentFragment();
+        for (const row of indexedData.linked) {
+          const tr = document.createElement("tr");
+          const top1 = row.top1;
+          const top2 = row.top2;
+          const top1Score = top1?.score ?? 0;
+          const verdict = classifyUmlsLinkVerdict(top1Score, row.margin, threshold);
+          const goldMatch = row.goldCui ? top1?.item?.cui === row.goldCui : null;
+
+          const c1 = document.createElement("td");
+          c1.className = "sb-mono";
+          c1.textContent = row.id;
+
+          const c2 = document.createElement("td");
+          c2.textContent = row.text;
+
+          const c3 = document.createElement("td");
+          const b = document.createElement("strong");
+          b.textContent = top1 ? `${top1.item.cui} · ${top1.item.term}` : "–";
+          c3.append(b);
+
+          const c4 = document.createElement("td");
+          c4.className = "sb-mono";
+          c4.textContent = top1Score.toFixed(4);
+
+          const c5 = document.createElement("td");
+          c5.className = "sb-mono";
+          c5.textContent = `+${row.margin.toFixed(4)}`;
+
+          const c6 = document.createElement("td");
+          c6.className = "sb-mono";
+          c6.textContent = top2 ? `${top2.item.cui} (${top2.score.toFixed(3)})` : "–";
+
+          const c7 = document.createElement("td");
+          const pill = document.createElement("span");
+          const tone = goldMatch === false ? "bad" : verdict.tone;
+          pill.className = `sb-pill is-${tone}`;
+          pill.textContent = goldMatch === true
+            ? `GOLD HIT · ${top1Score >= threshold ? "AUTO" : "LOW"}`
+            : goldMatch === false
+            ? `MISS (gold ${row.goldCui})`
+            : verdict.verdict;
+          c7.append(pill);
+
+          tr.append(c1, c2, c3, c4, c5, c6, c7);
+          frag.append(tr);
+        }
+        $("linkTbody").replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runBatchIndex() {
+        if (!modelReady || isLocked()) return;
+        const concepts = parseConceptsInput();
+        const mentions = parseMentionsInput();
+        if (concepts.length < 2 || mentions.length === 0) {
+          hasInputError = true;
+          setStatus("Provide at least 2 UMLS concepts and 1 clinical mention.", { isError: true });
+          clearVisuals();
+          return;
+        }
+
+        const myRun = ++runSeq;
+        hasInputError = false;
+        cancelRequested = false;
+        indexing = true;
+        const totalSteps = concepts.length + mentions.length;
+        $("batchProgress").max = totalSteps;
+        $("batchProgress").value = 0;
+        $("batchProgLabel").textContent = `0 / ${totalSteps} items`;
+        syncControls();
+        setStatus(`Indexing ${concepts.length} UMLS concepts and linking ${mentions.length} mentions…`);
+
+        const t0 = performance.now();
+        let nanCount = 0;
+        try {
+          const conceptVecs = [];
+          for (let i = 0; i < concepts.length; i++) {
+            if (cancelRequested || myRun !== runSeq || !modelReady) {
+              throw new Error("CANCELLED_BATCH");
+            }
+            const out = await engine.embed([concepts[i].term], {
+              pooling: POOLING,
+              seqLimit: FULL_MAX_SEQ,
+            });
+            if (cancelRequested || myRun !== runSeq || !modelReady) {
+              throw new Error("CANCELLED_BATCH");
+            }
+            nanCount += out.nanCount;
+            conceptVecs.push(out.embeddings[0]);
+            $("batchProgress").value = i + 1;
+            $("batchProgLabel").textContent = `${i + 1} / ${totalSteps} (UMLS concepts)`;
+            await yieldToMain();
+          }
+
+          const linked = [];
+          for (let j = 0; j < mentions.length; j++) {
+            if (cancelRequested || myRun !== runSeq || !modelReady) {
+              throw new Error("CANCELLED_BATCH");
+            }
+            const out = await engine.embed([mentions[j].text], {
+              pooling: POOLING,
+              seqLimit: FULL_MAX_SEQ,
+            });
+            if (cancelRequested || myRun !== runSeq || !modelReady) {
+              throw new Error("CANCELLED_BATCH");
+            }
+            nanCount += out.nanCount;
+            const linkRes = linkMentionToConcepts(out.embeddings[0], conceptVecs, concepts, 3);
+            linked.push({
+              ...mentions[j],
+              vector: out.embeddings[0],
+              tokens: out.tokenCounts[0] ?? 0,
+              ...linkRes,
+            });
+            $("batchProgress").value = concepts.length + j + 1;
+            $("batchProgLabel").textContent = `${concepts.length + j + 1} / ${totalSteps} (mentions)`;
+            await yieldToMain();
+          }
+
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          const conceptMatrix = cosineMatrix(conceptVecs);
+          indexedData = { concepts, conceptVecs, conceptMatrix, linked, ms, nanCount };
+          $("batchProgLabel").textContent = `done (${ms} ms)`;
+          renderIndexedResults();
+          setStatus(
+            `Indexed ${concepts.length} UMLS concepts and linked ${mentions.length} clinical mentions in ${ms} ms (${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (err?.message === "CANCELLED_BATCH") {
+            $("batchProgress").value = 0;
+            $("batchProgLabel").textContent = "cancelled";
+            setStatus("Batch UMLS linking cancelled cleanly.");
+            return;
+          }
+          if (myRun !== runSeq || isDisposedError(err)) return;
+          setStatus(`Batch UMLS linking failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (myRun === runSeq) {
+            indexing = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runSingleLookup() {
+        if (!modelReady || !indexedData || isLocked()) return;
+        const phrase = $("searchInput").value.trim();
+        if (!phrase) {
+          hasInputError = true;
+          setStatus("Enter a clinical phrase to look up against the indexed UMLS dictionary.", { isError: true });
+          return;
+        }
+        const myRun = ++runSeq;
+        searching = true;
+        hasInputError = false;
+        syncControls();
+        try {
+          const out = await engine.embed([phrase], { pooling: POOLING, seqLimit: FULL_MAX_SEQ });
+          if (myRun !== runSeq || !modelReady || !indexedData) return;
+          const res = linkMentionToConcepts(
+            out.embeddings[0],
+            indexedData.conceptVecs,
+            indexedData.concepts,
+            5,
+          );
+          const frag = document.createDocumentFragment();
+          for (const r of res.topK) {
+            const li = document.createElement("li");
+            li.className = `sb-rank-item ${r.rank === 1 ? "is-rel" : ""}`;
+            const head = document.createElement("div");
+            head.className = "sb-rank-head";
+            const left = document.createElement("strong");
+            left.textContent = `#${r.rank} · ${r.item.cui} (${r.item.term})`;
+            const right = document.createElement("span");
+            right.className = "sb-mono";
+            right.textContent = `cos ${r.score.toFixed(4)}`;
+            head.append(left, right);
+            const sub = document.createElement("div");
+            sub.className = "muted sb-mono";
+            sub.textContent = r.item.semType;
+            li.append(head, sub);
+            frag.append(li);
+          }
+          $("searchResults").replaceChildren(frag);
+          setStatus(
+            `Linked "${phrase}" -> ${res.top1.item.cui} (${res.top1.item.term}, cos ${res.top1.score.toFixed(4)}) in ${out.ms} ms.`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (myRun !== runSeq || isDisposedError(err)) return;
+          setStatus(`Lookup failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (myRun === runSeq) {
+            searching = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        if (isLocked()) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        let shouldRun = false;
+        try {
+          const allItems = [];
+          for (const file of files || []) {
+            const text = await readTextFile(file);
+            if (myUpload !== uploadSeq) return;
+            allItems.push(...parseUploadedMentions(file.name, text));
+          }
+          clearInputError();
+          $("mentionsInput").value = allItems
+            .slice(0, 40)
+            .map((it) => (it.goldCui ? `${it.goldCui}\t${it.text}` : it.text))
+            .join("\n");
+          clearVisuals();
+          setStatus(`Loaded ${allItems.length} clinical mention(s) into batch editor.`, { isOk: true });
+          shouldRun = modelReady;
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(err?.message || "Failed to read uploaded mention file.", { isError: true });
+          }
+          return;
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+        if (shouldRun && !isLocked()) {
+          void runBatchIndex();
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileInput"),
+        dropZone: $("dropzone"),
+        onFiles: handleFiles,
+        onTextPaste: async (txt) => {
+          if (isLocked()) return;
+          const items = parseUploadedMentions("clipboard.txt", txt);
+          clearInputError();
+          $("mentionsInput").value = items
+            .slice(0, 40)
+            .map((it) => (it.goldCui ? `${it.goldCui}\t${it.text}` : it.text))
+            .join("\n");
+          clearVisuals();
+          setStatus(`Pasted ${items.length} clinical mention(s).`, { isOk: true });
+          if (modelReady) void runBatchIndex();
+        },
+        isLocked,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      $("conceptsInput").addEventListener("input", clearInputError);
+      $("mentionsInput").addEventListener("input", clearInputError);
+      $("searchInput").addEventListener("input", clearInputError);
+      $("searchInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && indexedData && !isLocked()) {
+          e.preventDefault();
+          void runSingleLookup();
+        }
+      });
+      $("thresholdSlider").addEventListener("input", () => {
+        $("thresholdVal").textContent = Number($("thresholdSlider").value).toFixed(2);
+        if (indexedData) renderIndexedResults();
+      });
+      $("indexBtn").addEventListener("click", () => void runBatchIndex());
+      $("cancelBtn").addEventListener("click", () => {
+        if (indexing) {
+          cancelRequested = true;
+          setStatus("Cancelling after active worker item completes…");
+        }
+      });
+      $("searchBtn").addEventListener("click", () => void runSingleLookup());
+
+      function buildExportRows() {
+        if (!indexedData) return [];
+        const thr = Number($("thresholdSlider").value);
+        return indexedData.linked.map((r) => ({
+          id: r.id,
+          mention: r.text,
+          gold_cui: r.goldCui,
+          pred_cui: r.top1?.item?.cui || "",
+          pred_term: r.top1?.item?.term || "",
+          cosine: (r.top1?.score ?? 0).toFixed(6),
+          margin: r.margin.toFixed(6),
+          status: classifyUmlsLinkVerdict(r.top1?.score ?? 0, r.margin, thr).verdict,
+        }));
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "sapbert-umls-normalization.csv",
+          formatExportCsv(rows, ["id", "mention", "gold_cui", "pred_cui", "pred_term", "cosine", "margin", "status"]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!indexedData) return;
+        triggerBlobDownload(
+          "sapbert-umls-normalization.json",
+          formatExportJson({
+            route: "practical",
+            threshold: Number($("thresholdSlider").value),
+            summary: evaluateEntityLinkingBatch(indexedData.linked, Number($("thresholdSlider").value)),
+            rows: buildExportRows(),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "sapbert-umls-normalization.md",
+          formatExportMarkdown(
+            "SapBERT UMLS Synonym Normalization Audit",
+            [`Threshold: ${Number($("thresholdSlider").value).toFixed(2)}`, `Concepts: ${indexedData.concepts.length}`],
+            ["id", "mention", "pred_cui", "pred_term", "cosine", "margin", "status"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (indexedData) renderIndexedResults();
+      });
+
+      applyPreset(PRACTICAL_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "SapBERT-from-PubMedBERT-fulltext (110.79 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/SapBERT-from-PubMedBERT-fulltext",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !indexedData && !isLocked()) {
+            void runBatchIndex();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          engine.dispose("SapBERT-from-PubMedBERT-fulltext released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          $("batchProgress").value = 0;
+          $("batchProgLabel").textContent = "idle";
+          clearVisuals();
+          setStatus(reason ? `SapBERT released (${reason}).` : "SapBERT released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
