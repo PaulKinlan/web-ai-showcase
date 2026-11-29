@@ -986,3 +986,23 @@ export function formatExportMarkdown(title, metaLines, columns, rows) {
   }
   return lines.join("\n") + "\n";
 }
+
+// ── 8. Wild Stress Synonym-Normalized Held Counter ───────────────────────────
+
+export function normalizeWildStressLabel(label, kind) {
+  const s = String(label ?? "").trim();
+  if (kind === "synonym") {
+    return s.replace(/^an outdoor field recording of\s+/i, "").trim();
+  }
+  return s;
+}
+
+export function countHeldProbes(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return { held: 0, total: 0 };
+  const baseNorm = normalizeWildStressLabel(rows[0].topLabel, rows[0].kind);
+  const comparable = rows.filter((r) => r.kind !== "silence" && r.kind !== "tone");
+  const held = comparable.filter(
+    (r) => normalizeWildStressLabel(r.topLabel, r.kind) === baseNorm,
+  ).length;
+  return { held, total: comparable.length };
+}

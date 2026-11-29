@@ -234,11 +234,13 @@
         applyHardClipping,
         applyPitchTempoShift,
         AUDIO_SAMPLES,
+        countHeldProbes,
         formatExportCsv,
         formatExportJson,
         generateSilencePcm,
         injectGaussianNoiseSnr,
         normalizedEntropy,
+        normalizeWildStressLabel,
         parseLabelList,
         rankScores,
         SAMPLE_RATE,
@@ -406,7 +408,7 @@
 
         const baseRow = stressRows[0];
         const comparable = stressRows.filter((r) => r.kind !== "silence" && r.kind !== "tone");
-        const held = comparable.filter((r) => r.topLabel === baseRow.topLabel).length;
+        const { held, total: comparableTotal } = countHeldProbes(stressRows);
         const worstCosDrop = comparable.reduce(
           (maxDrop, r) => Math.max(maxDrop, baseRow.topCosine - r.topCosine),
           0,
@@ -416,7 +418,7 @@
 
         $("metricsRow").hidden = false;
         $("mBase").textContent = baseRow.topLabel;
-        $("mHeld").textContent = `${held} / ${comparable.length}`;
+        $("mHeld").textContent = `${held} / ${comparableTotal}`;
         $("mCosDrop").textContent = `-${worstCosDrop.toFixed(3)}`;
         $("mSilEnt").textContent = silRow ? silRow.entropy.toFixed(3) : "–";
         $("mNan").textContent = nanTotal === 0 ? "0 NaN" : `${nanTotal} NaN`;
@@ -490,6 +492,10 @@
         const distractors = parseLabelList($("distractorInput").value);
         if (baseLabels.length < 2) {
           hasInputError = true;
+          stressRows = [];
+          $("metricsRow").hidden = true;
+          $("progressRow").hidden = true;
+          renderStressResults();
           setStatus("Enter at least 2 base candidate labels before running the stress suite.", { isError: true });
           return;
         }
@@ -595,10 +601,7 @@
             const top = ranked[0] || { label: "–", score: 0, cosine: 0 };
             const ent = normalizedEntropy(res.probs);
 
-            let normalizedTop = top.label;
-            if (probe.kind === "synonym") {
-              normalizedTop = top.label.replace(/^an outdoor field recording of\s+/i, "");
-            }
+            let normalizedTop = normalizeWildStressLabel(top.label, probe.kind);
             if (i === 0) baseWinner = normalizedTop;
 
             let verdict = "HELD";
@@ -652,6 +655,10 @@
           }
         } catch (err) {
           if (myRun !== runSeq || isDisposedError(err)) return;
+          stressRows = [];
+          $("metricsRow").hidden = true;
+          $("progressRow").hidden = true;
+          renderStressResults();
           setStatus(`Stress suite failed: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (myRun === runSeq) {
@@ -666,8 +673,12 @@
         if (!modelReady || isLocked()) return;
         const capA = $("captionAInput").value.trim();
         const capB = $("captionBInput").value.trim();
+        abResult = null;
+        $("abMetrics").hidden = true;
+        renderCosineMatrixCanvas($("abCanvas"), [], [], []);
         if (!capA || !capB) {
           hasInputError = true;
+          syncControls();
           setStatus("Provide both Caption A and Caption B for the contrastive probe.", { isError: true });
           return;
         }
@@ -711,6 +722,9 @@
           );
         } catch (err) {
           if (myRun !== runSeq || isDisposedError(err)) return;
+          abResult = null;
+          $("abMetrics").hidden = true;
+          renderCosineMatrixCanvas($("abCanvas"), [], [], []);
           setStatus(`Contrastive probe failed: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (myRun === runSeq) {

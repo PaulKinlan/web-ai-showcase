@@ -445,6 +445,14 @@
         const labels = parseLabelList($("taxonomyInput").value);
         if (labels.length < 2) {
           hasInputError = true;
+          searchSorted = false;
+          for (const item of queue) {
+            item.result = null;
+            item.audioEmbed = null;
+            item.queryCosine = null;
+          }
+          $("progressRow").hidden = true;
+          renderTable();
           setStatus("Enter at least 2 taxonomy labels before tagging the library.", { isError: true });
           return;
         }
@@ -502,6 +510,14 @@
           }
         } catch (err) {
           if (myBatch !== batchSeq || isDisposedError(err)) return;
+          searchSorted = false;
+          for (const item of queue) {
+            item.result = null;
+            item.audioEmbed = null;
+            item.queryCosine = null;
+          }
+          $("progressRow").hidden = true;
+          renderTable();
           setStatus(`Batch tagging failed: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (myBatch === batchSeq) {
@@ -517,6 +533,10 @@
         const query = $("searchQueryInput").value.trim();
         if (!query) {
           hasInputError = true;
+          searchSorted = false;
+          for (const item of queue) item.queryCosine = null;
+          $("progressRow").hidden = true;
+          renderTable();
           setStatus("Enter a natural-language search query (e.g. 'dog barking outdoors').", { isError: true });
           return;
         }
@@ -525,6 +545,7 @@
         hasInputError = false;
         busy = true;
         searchSorted = true;
+        for (const item of queue) item.queryCosine = null;
         $("progressRow").hidden = false;
         $("batchProgress").max = queue.length;
         $("batchProgress").value = 0;
@@ -534,6 +555,7 @@
         // Score query alongside a contrasting neutral anchor so softmax + raw cosine are both grounded.
         const searchLabels = [query, "unrelated ambient background noise"];
         let textEmbedQuery = null;
+        let completed = 0;
 
         try {
           for (let i = 0; i < queue.length; i++) {
@@ -554,19 +576,29 @@
               }
               item.queryCosine = res.cosines[0] ?? 0;
             }
-            $("batchProgress").value = i + 1;
-            $("progressLabel").textContent = `${i + 1} / ${queue.length}`;
+            completed += 1;
+            $("batchProgress").value = completed;
+            $("progressLabel").textContent = `${completed} / ${queue.length}`;
             renderTable();
             await yieldToMain();
           }
           if (myBatch !== batchSeq || !modelReady) return;
-          const top = getDisplayRows()[0];
-          setStatus(
-            `Ranked ${queue.length} clips for query "${query}" -> best match "${top?.name}" (cosine ${(top?.queryCosine ?? 0).toFixed(4)}).`,
-            { isOk: true },
-          );
+          if (cancelRequested) {
+            $("progressLabel").textContent = `${completed} / ${queue.length} (cancelled)`;
+            setStatus(`Library search cancelled after ${completed} / ${queue.length} clips.`);
+          } else {
+            const top = getDisplayRows()[0];
+            setStatus(
+              `Ranked ${queue.length} clips for query "${query}" -> best match "${top?.name}" (cosine ${(top?.queryCosine ?? 0).toFixed(4)}).`,
+              { isOk: true },
+            );
+          }
         } catch (err) {
           if (myBatch !== batchSeq || isDisposedError(err)) return;
+          searchSorted = false;
+          for (const item of queue) item.queryCosine = null;
+          $("progressRow").hidden = true;
+          renderTable();
           setStatus(`Library search failed: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (myBatch === batchSeq) {
@@ -693,6 +725,7 @@
             setStatus(`Could not decode uploaded audio: ${err?.message ?? err}`, { isError: true });
           } finally {
             readingSource = false;
+            if (added > 0) renderTable();
             syncControls();
           }
         },

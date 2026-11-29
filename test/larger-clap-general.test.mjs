@@ -28,6 +28,7 @@ import {
   computeWaveformPeaks,
   CONFIG_BYTES,
   cosineSimilarity,
+  countHeldProbes,
   countNonFinite,
   describeWindowPadding,
   downsample48kTo16k,
@@ -60,6 +61,7 @@ import {
   NB_MAX_FRAMES,
   NB_MAX_SAMPLES,
   normalizedEntropy,
+  normalizeWildStressLabel,
   ONNX_FILE,
   ONNX_REPO,
   ONNX_REVISION,
@@ -700,6 +702,37 @@ test("all 5 routes, worker, client, design tokens, vm.Script Show-the-code, NON_
   assert.match(multiHtml, /loader1\?\.getSnapshot\?\.\(\)/);
   assert.match(multiHtml, /s2Snap\.operation === "clearing"/);
   assert.match(multiHtml, /s1Snap\.operation === "clearing"/);
+  assert.match(
+    multiHtml,
+    /\.\.\/\.\.\/whisper-tiny\/worker\.js/,
+    "multi-model meta description must reference ../../whisper-tiny/worker.js",
+  );
+  assert.match(
+    multiHtml,
+    /if \(s2Result\) \{[\s\S]*?\} else \{[\s\S]*?Awaiting Stage 2 Whisper-Tiny output/,
+    "multi-model renderAll() must clear Stage 2 UI when s2Result is null",
+  );
+
+  const overviewHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(
+    overviewHtml,
+    /labels\.length < 2\)[\s\S]*?clearResults\(\);/,
+    "overview runClassify() must call clearResults() on validation error",
+  );
+
+  const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
+  assert.match(
+    basicsHtml,
+    /runWindowSweep[\s\S]*?if \(cancelRequested\)/,
+    "basics runWindowSweep() must handle cancelRequested neutrally",
+  );
+
+  const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(
+    practicalHtml,
+    /runFieldSearch[\s\S]*?if \(cancelRequested\)/,
+    "practical runFieldSearch() must handle cancelRequested neutrally",
+  );
 
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
   assert.deepEqual(validateSuite(conf), [], "conformance.json must pass validateSuite");
@@ -716,4 +749,28 @@ test("all 5 routes, worker, client, design tokens, vm.Script Show-the-code, NON_
       assert.ok(["additive-demo", "targeted-fix"].includes(fg.kind));
     }
   }
+});
+
+test("countHeldProbes normalizes synonym prefix and excludes silence/tone probes", () => {
+  assert.equal(
+    normalizeWildStressLabel("an outdoor field recording of speech", "synonym"),
+    "speech",
+  );
+  assert.equal(
+    normalizeWildStressLabel("an outdoor field recording of speech", "baseline"),
+    "an outdoor field recording of speech",
+  );
+  const rows = [
+    { kind: "baseline", topLabel: "speech" },
+    { kind: "noise_10db", topLabel: "speech" },
+    { kind: "noise_0db", topLabel: "speech" },
+    { kind: "quiet_01", topLabel: "speech" },
+    { kind: "pitch_up", topLabel: "speech" },
+    { kind: "clip_30", topLabel: "speech" },
+    { kind: "synonym", topLabel: "an outdoor field recording of speech" },
+    { kind: "silence", topLabel: "music" },
+    { kind: "tone", topLabel: "music" },
+  ];
+  assert.deepEqual(countHeldProbes(rows), { held: 7, total: 7 });
+  assert.deepEqual(countHeldProbes([]), { held: 0, total: 0 });
 });
