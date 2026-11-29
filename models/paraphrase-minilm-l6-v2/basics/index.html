@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/paraphrase-minilm-l6-v2/basics/" />
+    <meta property="og:url" content="https://webai.show/models/paraphrase-minilm-l6-v2/basics/" />
+    <title>Basics: Mean vs CLS Pooling &amp; 128-Token Limit — paraphrase-MiniLM-L6-v2 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Live on-device ablation comparing Mean pooling (official 1_Pooling/config.json) vs CLS pooling, plus the 128-token SentenceTransformer limit vs 512-token BERT max_position_embeddings on Xenova/paraphrase-MiniLM-L6-v2."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../paraphrase.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">paraphrase-minilm-l6-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Mean vs CLS Pooling &amp; 128-Token SentenceTransformer Limit</p>
+      <h1>Pooling &amp; Sequence-Limit Ablation: <em>Mean</em> vs <em>CLS</em></h1>
+      <p class="lede">
+        <code>sentence-transformers/paraphrase-MiniLM-L6-v2</code> pools all attention-masked token states via
+        <strong>Mean pooling</strong> (<code>1_Pooling/config.json</code>) and caps training sequences at
+        <strong>128 WordPiece tokens</strong> (<code>sentence_bert_config.json</code>). Run live multi-condition
+        ablations below to measure rank drift, margin changes, and tail clipping against <code>CLS</code> and
+        <code>512</code>-token windows.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="paraphrase-MiniLM-L6-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Mean vs CLS &amp; 128-tok</a>
+      <a href="../practical/">Practical: Ticket Deduplicator</a>
+      <a href="../wild/">Wild: Negation &amp; Cutoff Probes</a>
+      <a href="../multi-model/">Multi-model: Bi-Encoder → NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h" style="margin-top:0">1. Load Model &amp; Select Ablation Pack</h2>
+        <div id="loaderMount"></div>
+
+        <div class="pm-chips" id="presetChips" role="group" aria-label="Ablation scenarios"></div>
+
+        <div class="pm-field">
+          <label for="queryInput">Reference Sentence</label>
+          <input id="queryInput" type="text" autocomplete="off" />
+        </div>
+
+        <div class="pm-field">
+          <label for="candInput">Candidates (prefix with <code>[P]</code> for paraphrase or <code>[D]</code> for distractor, one per line)</label>
+          <textarea id="candInput" rows="6"></textarea>
+        </div>
+
+        <div class="pm-toolbar">
+          <button id="runBtn" type="button" disabled>Run 4-Condition Ablation (Mean/CLS × 128/512)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h" style="margin-top:0">2. Live Ablation Telemetry</h2>
+
+        <div class="pm-metrics" id="metricsRow" hidden>
+          <div class="pm-metric"><span>Mean @ 128 Margin</span><b id="mMean128">–</b></div>
+          <div class="pm-metric"><span>CLS @ 128 Margin</span><b id="mCls128">–</b></div>
+          <div class="pm-metric"><span>Mean @ 512 Margin</span><b id="mMean512">–</b></div>
+          <div class="pm-metric"><span>cos(Mean, CLS)</span><b id="mVecCos">–</b></div>
+          <div class="pm-metric"><span>Kendall τ (M vs C)</span><b id="mTau">–</b></div>
+          <div class="pm-metric"><span>Spearman ρ (M vs C)</span><b id="mRho">–</b></div>
+          <div class="pm-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="pm-split">
+          <div class="pm-card is-win">
+            <h3>Official: Mean Pooling @ 128 Tokens</h3>
+            <p class="muted pm-mono" id="meanMeta">Run ablation to score with Mean pooling (1_Pooling/config.json).</p>
+            <ol class="pm-rank-list" id="meanList"></ol>
+          </div>
+          <div class="pm-card">
+            <h3>Ablation: CLS Pooling @ 128 Tokens</h3>
+            <p class="muted pm-mono" id="clsMeta">Run ablation to compare un-tuned [CLS] token pooling.</p>
+            <ol class="pm-rank-list" id="clsList"></ol>
+          </div>
+        </div>
+
+        <div class="pm-card" style="margin-top:0.9rem">
+          <h3>4-Condition Separation Margin Chart</h3>
+          <canvas
+            id="ablationCanvas"
+            class="pm-canvas"
+            role="img"
+            aria-label="Bar chart comparing paraphrase separation margins across Mean and CLS pooling at 128 and 512 token limits"
+          ></canvas>
+        </div>
+
+        <div class="pm-card" style="margin-top:0.9rem">
+          <h3>Per-Candidate Drift &amp; Token Cutoff Table</h3>
+          <div class="pm-table-wrap">
+            <table class="pm-table">
+              <caption class="pm-sr-only">Per-candidate Mean vs CLS and 128-token vs 512-token cosine scores</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">Mean @128</th>
+                  <th scope="col">CLS @128</th>
+                  <th scope="col">Mean @512</th>
+                  <th scope="col">Δ (512−128)</th>
+                </tr>
+              </thead>
+              <tbody id="ablationTbody">
+                <tr><td colspan="7" class="muted">Run ablation above to compare all four configurations live.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="180-239">
+          <summary>Show the code: Uncased WordPiece token &amp; 128/512 truncation inspector (worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../paraphrase-core.mjs" data-lines="394-443">
+          <summary>Show the code: Kendall tau, Spearman rho &amp; separation margin math (paraphrase-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../practical/">Next: Practical (Ticket Deduplicator) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        BASICS_PRESETS,
+        computeParaphraseRetrievalStats,
+        computeSeparationMargin,
+        cosineSimilarity,
+        formatExportCsv,
+        formatExportJson,
+        kendallTauBetweenRankings,
+        MAX_POSITION_EMBEDDINGS,
+        rankByReference,
+        SENTENCE_TRANSFORMER_MAX_SEQ,
+        spearmanBetweenRankings,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../paraphrase-core.mjs";
+      import {
+        clearChildren,
+        isDisposedError,
+        ParaphraseEngine,
+        renderPoolingAblationCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../paraphrase.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new ParaphraseEngine();
+
+      let activePreset = BASICS_PRESETS[0];
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastAblation = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        $("runBtn").disabled = !modelReady || busy;
+        $("queryInput").disabled = busy;
+        $("candInput").disabled = busy;
+        $("exportCsvBtn").disabled = busy || !lastAblation;
+        $("exportJsonBtn").disabled = busy || !lastAblation;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(modelReady ? "Ready." : "");
+        }
+        syncControls();
+      }
+
+      function clearResults() {
+        lastAblation = null;
+        $("metricsRow").hidden = true;
+        $("meanMeta").textContent = "Run ablation to score with Mean pooling (1_Pooling/config.json).";
+        $("clsMeta").textContent = "Run ablation to compare un-tuned [CLS] token pooling.";
+        clearChildren($("meanList"));
+        clearChildren($("clsList"));
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "muted";
+        td.textContent = "Run ablation above to compare all four configurations live.";
+        tr.append(td);
+        $("ablationTbody").replaceChildren(tr);
+        const c = $("ablationCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of BASICS_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "pm-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        clearInputError();
+        $("queryInput").value = preset.query;
+        $("candInput").value = preset.candidates
+          .map((c) => `${c.paraphrase ? "[P]" : "[D]"} ${c.text}`)
+          .join("\n");
+        renderPresetChips();
+        clearResults();
+        if (autoRun && modelReady) void runAblation();
+      }
+
+      function parseCandidates() {
+        const lines = $("candInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        return lines.map((line, idx) => {
+          const m = line.match(/^\[(P|D)\]\s*(.+)$/i);
+          const paraphrase = m ? m[1].toUpperCase() === "P" : idx < 2;
+          const text = m ? m[2].trim() : line;
+          return {
+            id: activePreset.candidates[idx]?.id || `C${idx + 1}`,
+            text,
+            paraphrase,
+          };
+        });
+      }
+
+      function paintRankList(el, ranked) {
+        const frag = document.createDocumentFragment();
+        for (const r of ranked) {
+          const li = document.createElement("li");
+          li.className = r.item.paraphrase ? "pm-rank-item is-rel" : "pm-rank-item";
+          const head = document.createElement("div");
+          head.className = "pm-rank-head";
+          const ttl = document.createElement("strong");
+          ttl.textContent = `#${r.rank} · ${r.item.id} (${r.item.paraphrase ? "Paraphrase" : "Distractor"})`;
+          const sc = document.createElement("span");
+          sc.className = "pm-mono";
+          sc.textContent = `cos ${r.score.toFixed(4)}`;
+          head.append(ttl, sc);
+          const track = document.createElement("div");
+          track.className = "pm-bar-track";
+          const fill = document.createElement("div");
+          fill.className = "pm-bar-fill";
+          fill.style.inlineSize = `${Math.max(4, Math.min(100, Math.max(0, r.score) * 100)).toFixed(1)}%`;
+          track.append(fill);
+          const p = document.createElement("p");
+          p.style.margin = "0.35rem 0 0";
+          p.style.fontSize = "0.84rem";
+          p.textContent = r.item.text.length > 180 ? `${r.item.text.slice(0, 177)}…` : r.item.text;
+          li.append(head, track, p);
+          frag.append(li);
+        }
+        el.replaceChildren(frag);
+      }
+
+      function renderAblation(res) {
+        lastAblation = res;
+        $("metricsRow").hidden = false;
+        const fmtM = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(4)}`;
+        $("mMean128").textContent = fmtM(res.mean128.margin.margin);
+        $("mMean128").className = res.mean128.margin.margin >= 0 ? "is-good" : "is-bad";
+        $("mCls128").textContent = fmtM(res.cls128.margin.margin);
+        $("mMean512").textContent = fmtM(res.mean512.margin.margin);
+        $("mVecCos").textContent = res.queryVecCos.toFixed(4);
+        $("mTau").textContent = res.tau.toFixed(2);
+        $("mRho").textContent = res.rho.toFixed(2);
+        $("mNan").textContent = `${res.nanCount} NaN`;
+        $("mNan").className = res.nanCount === 0 ? "is-good" : "is-bad";
+
+        $("meanMeta").textContent =
+          `Margin ${fmtM(res.mean128.margin.margin)} · MRR@5 ${res.mean128.stats.rr.toFixed(3)} · ${res.mean128.ms} ms`;
+        $("clsMeta").textContent =
+          `Margin ${fmtM(res.cls128.margin.margin)} · MRR@5 ${res.cls128.stats.rr.toFixed(3)} · ${res.cls128.ms} ms`;
+
+        paintRankList($("meanList"), res.mean128.ranked);
+        paintRankList($("clsList"), res.cls128.ranked);
+
+        renderPoolingAblationCanvas($("ablationCanvas"), [
+          {
+            shortLabel: "Mean @128",
+            subLabel: "Official",
+            margin: res.mean128.margin.margin,
+            isRecommended: true,
+          },
+          {
+            shortLabel: "CLS @128",
+            subLabel: "Un-tuned",
+            margin: res.cls128.margin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "Mean @512",
+            subLabel: "Full BERT",
+            margin: res.mean512.margin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "CLS @512",
+            subLabel: "Full BERT",
+            margin: res.cls512.margin.margin,
+            isRecommended: false,
+          },
+        ]);
+
+        const frag = document.createDocumentFragment();
+        res.candidates.forEach((cand, idx) => {
+          const tr = document.createElement("tr");
+          const sM128 = res.mean128.scoresByIdx[idx];
+          const sC128 = res.cls128.scoresByIdx[idx];
+          const sM512 = res.mean512.scoresByIdx[idx];
+          const delta = sM512 - sM128;
+          const tokCount = res.tokenCounts[idx + 1] ?? 0;
+          const cells = [
+            cand.id,
+            cand.paraphrase ? "Paraphrase" : "Distractor",
+            tokCount > 128 ? `${tokCount} (>128)` : `${tokCount}`,
+            sM128.toFixed(4),
+            sC128.toFixed(4),
+            sM512.toFixed(4),
+            `${delta >= 0 ? "+" : ""}${delta.toFixed(4)}`,
+          ];
+          cells.forEach((val, cIdx) => {
+            const td = document.createElement("td");
+            if (cIdx !== 1) td.className = "pm-mono";
+            td.textContent = val;
+            tr.append(td);
+          });
+          frag.append(tr);
+        });
+        $("ablationTbody").replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runAblation() {
+        if (!modelReady || busy) return;
+        const query = $("queryInput").value.trim();
+        const candidates = parseCandidates();
+        if (!query || !candidates.length) {
+          hasInputError = true;
+          setStatus("Enter a reference sentence and at least one candidate line.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running 4-condition ablation (Mean vs CLS × 128 vs 512 tokens)…");
+
+        try {
+          const texts = [query, ...candidates.map((c) => c.text)];
+          const rMean128 = await engine.embed(texts, {
+            pooling: "mean",
+            seqLimit: SENTENCE_TRANSFORMER_MAX_SEQ,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          const rCls128 = await engine.embed(texts, {
+            pooling: "cls",
+            seqLimit: SENTENCE_TRANSFORMER_MAX_SEQ,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          const rMean512 = await engine.embed(texts, {
+            pooling: "mean",
+            seqLimit: MAX_POSITION_EMBEDDINGS,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          const rCls512 = await engine.embed(texts, {
+            pooling: "cls",
+            seqLimit: MAX_POSITION_EMBEDDINGS,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const summarizeRun = (out) => {
+            const ranked = rankByReference(out.embeddings[0], out.embeddings.slice(1), candidates);
+            const scoresByIdx = new Array(candidates.length).fill(0);
+            for (const r of ranked) scoresByIdx[r.idx] = r.score;
+            return {
+              ms: out.ms,
+              ranked,
+              scoresByIdx,
+              order: ranked.map((r) => r.idx),
+              margin: computeSeparationMargin(ranked),
+              stats: computeParaphraseRetrievalStats(ranked, 5),
+            };
+          };
+
+          const mean128 = summarizeRun(rMean128);
+          const cls128 = summarizeRun(rCls128);
+          const mean512 = summarizeRun(rMean512);
+          const cls512 = summarizeRun(rCls512);
+          const queryVecCos = cosineSimilarity(rMean128.embeddings[0], rCls128.embeddings[0]);
+          const tau = kendallTauBetweenRankings(mean128.order, cls128.order);
+          const rho = spearmanBetweenRankings(mean128.order, cls128.order);
+          const nanCount = (rMean128.nanCount ?? 0) + (rCls128.nanCount ?? 0) +
+            (rMean512.nanCount ?? 0) + (rCls512.nanCount ?? 0);
+
+          renderAblation({
+            query,
+            candidates,
+            tokenCounts: rMean128.tokenCounts,
+            mean128,
+            cls128,
+            mean512,
+            cls512,
+            queryVecCos,
+            tau,
+            rho,
+            nanCount,
+          });
+          setStatus(
+            `Ablation complete: Mean@128 ${mean128.margin.margin.toFixed(4)} vs CLS@128 ${cls128.margin.margin.toFixed(4)} (${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Ablation failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("queryInput").addEventListener("input", clearInputError);
+      $("candInput").addEventListener("input", clearInputError);
+      $("queryInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !busy) {
+          e.preventDefault();
+          void runAblation();
+        }
+      });
+      $("runBtn").addEventListener("click", () => void runAblation());
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        const rows = lastAblation.candidates.map((c, idx) => ({
+          id: c.id,
+          role: c.paraphrase ? "paraphrase" : "distractor",
+          tokens: lastAblation.tokenCounts[idx + 1] ?? 0,
+          mean_128: lastAblation.mean128.scoresByIdx[idx].toFixed(6),
+          cls_128: lastAblation.cls128.scoresByIdx[idx].toFixed(6),
+          mean_512: lastAblation.mean512.scoresByIdx[idx].toFixed(6),
+          cls_512: lastAblation.cls512.scoresByIdx[idx].toFixed(6),
+        }));
+        triggerBlobDownload(
+          "paraphrase-minilm-l6-v2-ablation.csv",
+          formatExportCsv(rows, ["id", "role", "tokens", "mean_128", "cls_128", "mean_512", "cls_512"]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        triggerBlobDownload(
+          "paraphrase-minilm-l6-v2-ablation.json",
+          formatExportJson({
+            route: "basics",
+            query: lastAblation.query,
+            mean128Margin: lastAblation.mean128.margin.margin,
+            cls128Margin: lastAblation.cls128.margin.margin,
+            mean512Margin: lastAblation.mean512.margin.margin,
+            cls512Margin: lastAblation.cls512.margin.margin,
+            queryVecCos: lastAblation.queryVecCos,
+            kendallTau: lastAblation.tau,
+            spearmanRho: lastAblation.rho,
+            nanCount: lastAblation.nanCount,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastAblation) renderAblation(lastAblation);
+      });
+
+      applyPreset(BASICS_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "paraphrase-MiniLM-L6-v2 (23.68 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/paraphrase-MiniLM-L6-v2",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !lastAblation && !busy) {
+            void runAblation();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("paraphrase-MiniLM-L6-v2 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearResults();
+          setStatus(
+            reason
+              ? `paraphrase-MiniLM-L6-v2 released (${reason}).`
+              : "paraphrase-MiniLM-L6-v2 released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
