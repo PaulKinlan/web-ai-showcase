@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T05:11:41.173Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T05:13:20.452Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **421** · scanned: **421** · unique HF repos health-checked: **505**
-  (417 cited · 401 weight-serving · 46 config/tokenizer-only)
+- Built routes: **422** · scanned: **422** · unique HF repos health-checked: **506**
+  (418 cited · 401 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -134,6 +134,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `offensive-language-detection` (transformers.js, q8): `onnx-community/hate_speech_en-ONNX`
 - `whisper-large-v3-turbo` (transformers.js, q4f16 (WebGPU) / q8 (WASM)): no explicit model id in source
 - `modernbert-base` (transformers.js, q8): `onnx-community/ModernBERT-base-ONNX` · config-only: `onnx-community/ModernBERT-base-ONNX`
+- `finbert` (transformers.js, q8): `Xenova/finbert`
 - `fairface-age-image-detection` (raw-ort, q8): `onnx-community/fairface_age_image_detection-ONNX`
 - `whisper-base` (transformers.js, q8): `Xenova/whisper-base`
 - `bge-reranker` (transformers.js, q8): `Xenova/bge-reranker-base`

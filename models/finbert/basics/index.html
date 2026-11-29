@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/finbert/basics/" />
+    <meta property="og:url" content="https://webai.show/models/finbert/basics/" />
+    <title>
+      Basics: Raw Logit Calibration &amp; PhraseBank vs SEC Prose · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Inspect inside ProsusAI/finbert (Xenova/finbert 110.72 MB WASM q8, CC-BY-NC-SA-4.0): raw logits vs temperature-scaled softmax calibration and Financial PhraseBank newswire headlines vs verbose SEC/earnings-call prose."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../finbert.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">finbert</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · Raw Logits, Temperature Calibration &amp; Register Comparison · 110.72 MB WASM q8 · CC-BY-NC-SA-4.0
+      </p>
+      <h1>
+        Inside FinBERT: <em>Logits, Softmax Calibration &amp; Headline vs SEC Prose</em>
+      </h1>
+      <p class="lede">
+        Look past argmax labels on <code>ProsusAI/finbert</code> (<strong>CC-BY-NC-SA-4.0</strong>): inspect
+        unnormalized <strong>raw logits</strong> (<code>0: positive, 1: negative, 2: neutral</code>), sweep
+        <strong>softmax temperature</strong> (<code>T = 0.50–2.50</code>) without re-running ONNX inference,
+        and measure register drift between terse <strong>Financial PhraseBank headlines</strong> and verbose
+        <strong>SEC / earnings-call prose</strong>.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="FinBERT use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Logits &amp; Register</a>
+      <a href="../practical/">Practical · Ticker Feed Scorer</a>
+      <a href="../wild/">Wild · Earnings &amp; Hedge Traps</a>
+      <a href="../multi-model/">Multi-model · Materiality NLI Audit</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <div class="fb-callout warn" role="note">
+        <strong>Educational NLP &amp; Non-Commercial License Notice:</strong> <code>ProsusAI/finbert</code>
+        is licensed under <strong>CC-BY-NC-SA-4.0</strong>. Temperature scaling and register-drift diagnostics are
+        for model interpretability only — <strong>NOT financial or investment advice</strong>.
+      </div>
+
+      <section class="panel" aria-labelledby="cal-h">
+        <h2 id="cal-h" style="margin-top:0">1. Raw Logit Extraction, Softmax Temperature &amp; Lexicon Drift</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="fb-chips" id="calPresets" role="group" aria-label="Logit calibration presets"></div>
+
+        <div class="fb-field">
+          <label for="calInput">Financial sentence to inspect raw logits and temperature scaling</label>
+          <textarea id="calInput" class="fb-textarea" rows="2" spellcheck="false"></textarea>
+        </div>
+
+        <div class="fb-toolbar">
+          <button id="runCalBtn" type="button" disabled>Inspect Raw Logits</button>
+          <button id="exportCalBtn" type="button" class="secondary" disabled>Export Calibration JSON</button>
+          <div class="fb-field" style="flex:1 1 13rem">
+            <label for="tempSlider">Softmax Temperature: <strong id="tempVal">T = 1.00</strong></label>
+            <input id="tempSlider" type="range" min="0.5" max="2.5" step="0.05" value="1.0" />
+          </div>
+        </div>
+
+        <p class="status" id="calStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="fb-metrics" aria-label="Logit calibration metrics">
+          <div class="fb-metric"><span>Logit Margin (z₁ − z₂)</span><b id="cMargin">–</b></div>
+          <div class="fb-metric"><span>Raw Logits (P/Ng/Nu)</span><b id="cLogits">–</b></div>
+          <div class="fb-metric"><span>Raw Entropy (T=1)</span><b id="cRawEnt">–</b></div>
+          <div class="fb-metric"><span>Scaled Entropy (T)</span><b id="cScaledEnt">–</b></div>
+          <div class="fb-metric"><span>Lexicon Drift</span><b id="cDrift">–</b></div>
+          <div class="fb-metric"><span>NaN Score Check</span><b id="cNan">–</b></div>
+        </div>
+
+        <div class="fb-grid-2">
+          <div class="fb-card">
+            <h3>Raw Model Softmax (T = 1.00)</h3>
+            <div id="rawBars" class="fb-bars" aria-live="polite">
+              <span class="muted">Initialize the model above to inspect raw FinBERT logits.</span>
+            </div>
+          </div>
+          <div class="fb-card">
+            <h3>Temperature-Scaled Calibration (<span id="scaledHeading">T = 1.00</span>)</h3>
+            <div id="scaledBars" class="fb-bars" aria-live="polite">
+              <span class="muted">Drag the temperature slider after inspection to recalibrate probabilities live.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="reg-h">
+        <h2 id="reg-h" style="margin-top:0">2. Financial PhraseBank Headline vs SEC / Earnings-Call Prose</h2>
+        <p class="muted" style="margin-top:0">
+          Same underlying financial event written as a concise newswire headline versus formal 10-Q/earnings prose.
+          Run all 3 register pairs live to measure how verbosity and hedging compress FinBERT’s logit margin.
+        </p>
+
+        <div class="fb-toolbar">
+          <button id="runRegBtn" type="button" disabled>Score All 3 Register Pairs Live</button>
+        </div>
+
+        <p class="status" id="regStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="fb-table-wrap">
+          <table class="fb-table">
+            <caption class="fb-sr-only">Live comparison between Financial PhraseBank headlines and formal SEC or earnings-call prose</caption>
+            <thead>
+              <tr>
+                <th scope="col">Scenario</th>
+                <th scope="col">PhraseBank Headline</th>
+                <th scope="col">Headline Verdict / Margin</th>
+                <th scope="col">SEC / Earnings Prose</th>
+                <th scope="col">Prose Verdict / Margin</th>
+                <th scope="col">Register Drift Δ</th>
+              </tr>
+            </thead>
+            <tbody id="regTbody">
+              <tr><td colspan="6" class="muted">Click "Score All 3 Register Pairs Live" once the model is ready.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Temperature Scaling &amp; Lexicon Drift Math</h2>
+
+        <details class="show-code" data-src="../finbert-core.mjs" data-lines="536-593">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>finbert-core.mjs</code> — <code>softmaxLogits()</code> (temperature calibration)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../finbert-core.mjs" data-lines="674-703">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>finbert-core.mjs</code> — <code>computeFinancialLexiconDrift()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>CC-BY-NC-SA-4.0</strong> (
+      <a href="https://huggingface.co/ProsusAI/finbert" target="_blank" rel="noopener">ProsusAI/finbert</a>).
+      <a href="../practical/">Next: Practical Ticker Feed &amp; Transcript Scorer →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_CALIBRATION_PRESETS,
+        BASICS_REGISTER_PAIRS,
+        computeFinancialLexiconDrift,
+        formatExportJson,
+        formatSignedPts,
+        LABEL_META,
+        MODEL_LICENSE,
+        ONNX_MODEL_ID,
+        softmaxLogits,
+        UPSTREAM_MODEL_ID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../finbert-core.mjs";
+      import {
+        el,
+        FinBertEngine,
+        renderProbabilityBars,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../finbert.js";
+
+      const engine = new FinBertEngine();
+
+      const calPresetsEl = document.getElementById("calPresets");
+      const calInput = document.getElementById("calInput");
+      const runCalBtn = document.getElementById("runCalBtn");
+      const exportCalBtn = document.getElementById("exportCalBtn");
+      const tempSlider = document.getElementById("tempSlider");
+      const tempVal = document.getElementById("tempVal");
+      const scaledHeading = document.getElementById("scaledHeading");
+      const calStatus = document.getElementById("calStatus");
+
+      const cMargin = document.getElementById("cMargin");
+      const cLogits = document.getElementById("cLogits");
+      const cRawEnt = document.getElementById("cRawEnt");
+      const cScaledEnt = document.getElementById("cScaledEnt");
+      const cDrift = document.getElementById("cDrift");
+      const cNan = document.getElementById("cNan");
+      const rawBars = document.getElementById("rawBars");
+      const scaledBars = document.getElementById("scaledBars");
+
+      const runRegBtn = document.getElementById("runRegBtn");
+      const regStatus = document.getElementById("regStatus");
+      const regTbody = document.getElementById("regTbody");
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activePresetId = BASICS_CALIBRATION_PRESETS[0].id;
+      let lastCalSnapshot = null;
+
+      function setCalStatus(text, isErr = false) {
+        calStatus.textContent = text;
+        calStatus.hidden = !text;
+        calStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function setRegStatus(text, isErr = false) {
+        regStatus.textContent = text;
+        regStatus.hidden = !text;
+        regStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        runCalBtn.disabled = !modelReady || busy || !calInput.value.trim();
+        runRegBtn.disabled = !modelReady || busy;
+        exportCalBtn.disabled = !lastCalSnapshot;
+      }
+
+      function renderPresets() {
+        calPresetsEl.replaceChildren();
+        for (const preset of BASICS_CALIBRATION_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "fb-chip",
+            dataset: { preset: preset.id },
+            "aria-pressed": String(preset.id === activePresetId),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            activePresetId = preset.id;
+            calInput.value = preset.text;
+            for (const b of calPresetsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
+            }
+            syncControls();
+            if (modelReady) runCalibration();
+          });
+          calPresetsEl.append(btn);
+        }
+      }
+
+      function updateTemperatureView() {
+        const T = Number(tempSlider.value) || 1.0;
+        tempVal.textContent = `T = ${T.toFixed(2)}`;
+        scaledHeading.textContent = `T = ${T.toFixed(2)}`;
+        if (!lastCalSnapshot?.rawLogits) return;
+        const scaled = softmaxLogits(lastCalSnapshot.rawLogits, T);
+        cScaledEnt.textContent = `${scaled.entropyBits.toFixed(3)} bits`;
+        renderProbabilityBars(scaledBars, scaled.byLabel);
+        lastCalSnapshot.temperature = T;
+        lastCalSnapshot.scaledProbabilities = scaled.byLabel;
+      }
+
+      function renderCalibrationResult(res) {
+        const logits = res.rawLogits;
+        const drift = computeFinancialLexiconDrift(res.text, res);
+        cMargin.textContent = Number.isFinite(res.logitMargin) ? res.logitMargin.toFixed(3) : "–";
+        cLogits.textContent = logits
+          ? `${logits.positive.toFixed(2)} / ${logits.negative.toFixed(2)} / ${logits.neutral.toFixed(2)}`
+          : "–";
+        cRawEnt.textContent = `${res.entropyBits.toFixed(3)} bits`;
+        cDrift.textContent = formatSignedPts(drift.polarityDrift);
+        cDrift.className = drift.divergenceFlag ? "warn" : "";
+        cNan.textContent = res.nanCount === 0 ? "0 NaN" : `${res.nanCount} NaN`;
+        cNan.className = res.nanCount === 0 ? "good" : "bad";
+
+        renderProbabilityBars(rawBars, res.byLabel);
+
+        lastCalSnapshot = {
+          upstreamModel: UPSTREAM_MODEL_ID,
+          onnxRepo: ONNX_MODEL_ID,
+          license: MODEL_LICENSE,
+          text: res.text,
+          ms: res.ms,
+          nanCount: res.nanCount,
+          topLabel: res.topLabel,
+          rawLogits: logits,
+          logitMargin: res.logitMargin,
+          rawProbabilities: res.byLabel,
+          lexiconDrift: drift,
+        };
+        updateTemperatureView();
+        syncControls();
+      }
+
+      async function runRegisterPairs({ seq }) {
+        const frag = document.createDocumentFragment();
+        let totalNan = 0;
+        let totalMs = 0;
+
+        for (const pair of BASICS_REGISTER_PAIRS) {
+          const rHead = await engine.classify(pair.headlineText, { includeTokens: true, includeLogits: true });
+          if (seq !== runSeq) return null;
+          const rProse = await engine.classify(pair.proseText, { includeTokens: true, includeLogits: true });
+          if (seq !== runSeq) return null;
+
+          totalNan += Number(rHead.nanCount ?? 0) + Number(rProse.nanCount ?? 0);
+          totalMs += Number(rHead.ms ?? 0) + Number(rProse.ms ?? 0);
+
+          const hMeta = LABEL_META[rHead.topLabel] || LABEL_META.neutral;
+          const pMeta = LABEL_META[rProse.topLabel] || LABEL_META.neutral;
+          const driftText = formatSignedPts(rHead.netPolarity - rProse.netPolarity);
+
+          frag.append(
+            el("tr", {}, [
+              el("td", {}, [
+                el("strong", { textContent: pair.title }),
+                el("div", {
+                  className: "fb-mono muted",
+                  textContent: `${rHead.tokenCount} vs ${rProse.tokenCount} tok`,
+                }),
+              ]),
+              el("td", { textContent: pair.headlineText }),
+              el("td", {}, [
+                el("span", {
+                  className: `fb-badge ${hMeta.badgeClass}`,
+                  textContent: `${rHead.topLabel} (${(rHead.topScore * 100).toFixed(1)}%)`,
+                }),
+                el("div", {
+                  className: "fb-mono muted",
+                  textContent: `margin ${Number(rHead.logitMargin ?? 0).toFixed(2)} · net ${formatSignedPts(rHead.netPolarity)}`,
+                }),
+              ]),
+              el("td", { textContent: pair.proseText }),
+              el("td", {}, [
+                el("span", {
+                  className: `fb-badge ${pMeta.badgeClass}`,
+                  textContent: `${rProse.topLabel} (${(rProse.topScore * 100).toFixed(1)}%)`,
+                }),
+                el("div", {
+                  className: "fb-mono muted",
+                  textContent: `margin ${Number(rProse.logitMargin ?? 0).toFixed(2)} · net ${formatSignedPts(rProse.netPolarity)}`,
+                }),
+              ]),
+              el("td", { className: "fb-mono", textContent: driftText }),
+            ]),
+          );
+
+          await yieldToMain();
+          if (seq !== runSeq) return null;
+        }
+        regTbody.replaceChildren(frag);
+        return { totalNan, totalMs };
+      }
+
+      async function runCalibration({ alsoPairs = false } = {}) {
+        if (!modelReady || busy) return;
+        const text = calInput.value.trim();
+        if (!text) return;
+
+        const seq = ++runSeq;
+        busy = true;
+        setCalStatus("Extracting raw logits & WordPiece metrics off-main-thread…");
+        syncControls();
+
+        try {
+          const res = await engine.classify(text, { includeTokens: true, includeLogits: true });
+          if (seq !== runSeq) return;
+          renderCalibrationResult(res);
+          setCalStatus(
+            `Inspected raw logits in ${res.ms} ms — ${res.topLabel.toUpperCase()} (margin ${Number(res.logitMargin ?? 0).toFixed(3)}, ${res.nanCount} NaN).`,
+            res.nanCount > 0,
+          );
+
+          if (alsoPairs) {
+            setRegStatus("Scoring all 3 PhraseBank headline vs SEC/earnings prose pairs…");
+            const pairStats = await runRegisterPairs({ seq });
+            if (seq !== runSeq || !pairStats) return;
+            setRegStatus(
+              `Scored 6 register-comparison passages in ${pairStats.totalMs} ms (${pairStats.totalNan} NaN).`,
+              pairStats.totalNan > 0,
+            );
+          }
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setCalStatus(`Calibration failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runPairsOnly() {
+        if (!modelReady || busy) return;
+        const seq = ++runSeq;
+        busy = true;
+        setRegStatus("Scoring all 3 PhraseBank headline vs SEC/earnings prose pairs…");
+        syncControls();
+
+        try {
+          const pairStats = await runRegisterPairs({ seq });
+          if (seq !== runSeq || !pairStats) return;
+          setRegStatus(
+            `Scored 6 register-comparison passages in ${pairStats.totalMs} ms (${pairStats.totalNan} NaN).`,
+            pairStats.totalNan > 0,
+          );
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setRegStatus(`Register comparison failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      calInput.value = BASICS_CALIBRATION_PRESETS[0].text;
+      renderPresets();
+      syncControls();
+
+      calInput.addEventListener("input", () => {
+        activePresetId = "";
+        for (const b of calPresetsEl.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        syncControls();
+      });
+
+      tempSlider.addEventListener("input", () => {
+        updateTemperatureView();
+      });
+
+      runCalBtn.addEventListener("click", () => runCalibration({ alsoPairs: false }));
+      runRegBtn.addEventListener("click", () => runPairsOnly());
+
+      exportCalBtn.addEventListener("click", () => {
+        if (!lastCalSnapshot) return;
+        triggerBlobDownload(
+          "finbert-logit-calibration.json",
+          formatExportJson(lastCalSnapshot),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "Xenova/finbert",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runCalibration({ alsoPairs: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("FinBERT released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setCalStatus("");
+          setRegStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
