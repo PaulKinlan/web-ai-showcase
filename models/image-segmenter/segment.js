@@ -243,9 +243,10 @@ export const SEGMENT_CSS = `
 .readout b { color:var(--color); font-weight:600; }
 .field-row { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin:.6rem 0; }
 .count-chips { display:flex; flex-wrap:wrap; gap:.4rem; margin:.5rem 0; }
-.count-chip { display:inline-flex; align-items:center; gap:.35rem; font-size:.82rem; padding:.35rem .55rem;
+.count-chip { display:inline-flex; align-items:center; gap:.35rem; font-size:.82rem; min-block-size:44px; padding:.35rem .55rem;
   border-radius:999px; border:1px solid var(--border); background:var(--bg-raised); color:var(--color); }
 button.count-chip { cursor:pointer; }
+button.count-chip:hover { background:var(--bg-secondary); color:var(--color); border-color:var(--accent); }
 button.count-chip[aria-pressed="true"] { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
 button.count-chip:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .count-chip .swatch { inline-size:.7rem; block-size:.7rem; border-radius:3px; flex:none; }
@@ -254,8 +255,9 @@ button.count-chip:focus-visible { outline:2px solid var(--accent); outline-offse
   font-family:var(--font-mono); }
 .inside-table th { color:var(--muted); font-weight:600; }
 .seg-view { display:inline-flex; border:1px solid var(--border); border-radius:999px; overflow:hidden; }
-.seg-view button { border:0; background:var(--bg-raised); color:var(--color); padding:.4rem .8rem;
+.seg-view button { border:0; min-block-size:44px; background:var(--bg-raised); color:var(--color); padding:.4rem .8rem;
   font-size:.85rem; cursor:pointer; }
+.seg-view button:hover { background:var(--bg-secondary); color:var(--color); }
 .seg-view button[aria-pressed="true"] { background:var(--accent); color:var(--on-accent,#fff); }
 .seg-view button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .seg-slider { display:flex; align-items:center; gap:.5rem; font-size:.85rem; color:var(--muted); }

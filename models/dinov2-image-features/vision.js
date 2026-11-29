@@ -240,9 +240,13 @@ export const VISION_CSS = `
 .img-tile img { inline-size: 96px; block-size: 96px; object-fit: cover; display: block; }
 .img-tile figcaption { font-size: .7rem; color: var(--muted); text-align: center; padding: .2rem;
   font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.img-tile .rm { position: absolute; inset-block-start: 2px; inset-inline-end: 2px; inline-size: 20px;
-  block-size: 20px; border-radius: 50%; border: none; background: rgb(0 0 0 / .55); color: #fff;
-  cursor: pointer; font-size: .8rem; line-height: 1; }
+.img-tile .rm { position: absolute; inset-block-start: 0; inset-inline-end: 0; inline-size: 44px;
+  block-size: 44px; min-inline-size: 44px; min-block-size: 44px; padding: 0; border-radius: 50%; border: none;
+  background: radial-gradient(circle 11px, rgb(0 0 0 / .72) 98%, transparent); color: rgb(255 255 255);
+  box-shadow: none; display: grid; place-items: center; cursor: pointer; font-size: .85rem; line-height: 1; }
+.img-tile .rm:hover { background: radial-gradient(circle 11px, rgb(0 0 0 / .88) 98%, transparent);
+  color: rgb(255 255 255); transform: none; box-shadow: none; }
+select { min-block-size: 44px; }
 .dropzone { border: 2px dashed var(--border-strong); border-radius: 10px; padding: 1rem; text-align: center;
   color: var(--muted); font-size: .85rem; cursor: pointer; margin-top: .6rem; }
 .dropzone.drag { border-color: var(--accent); color: var(--color); background: var(--bg-raised); }

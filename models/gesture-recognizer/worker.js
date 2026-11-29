@@ -37,7 +37,12 @@ let mode = "IMAGE"; // createVisionTask defaults to IMAGE running mode
         task = await createVisionTask({
           taskClass: "GestureRecognizer",
           modelUrl: MODEL_URL,
-          options: { numHands: 1, runningMode: "IMAGE" },
+          options: {
+            numHands: 1,
+            runningMode: "IMAGE",
+            minHandDetectionConfidence: 0.15,
+            minHandPresenceConfidence: 0.15,
+          },
         });
         mode = "IMAGE";
       },

@@ -82,8 +82,13 @@ class InteractiveWorker {
     }
   }
   async compose(options) {
-    const { result } = await this.client.request("compose", options, { channel: "compose" });
-    return result;
+    try {
+      const { result } = await this.client.request("compose", options, { channel: "compose" });
+      return result;
+    } catch (error) {
+      if (error instanceof SupersededError || error?.name === "AbortError") return null;
+      throw error;
+    }
   }
   terminate() {
     return this.client.terminate();
@@ -107,10 +112,15 @@ class ClassifierWorker {
     return new ClassifierWorker(client, result);
   }
   async classify(image) {
-    const { result } = await this.client.request("classify", { image, topK: 5 }, {
-      channel: "classify",
-    });
-    return result;
+    try {
+      const { result } = await this.client.request("classify", { image, topK: 5 }, {
+        channel: "classify",
+      });
+      return result;
+    } catch (error) {
+      if (error instanceof SupersededError || error?.name === "AbortError") return null;
+      throw error;
+    }
   }
   terminate() {
     return this.client.terminate();
@@ -175,6 +185,9 @@ export const DEMO_CSS = `
 .interactive-toolbar input[type="range"] { inline-size:100%; accent-color:var(--accent); }
 .interactive-app input[type="file"] { max-inline-size:100%; }
 .view-buttons { display:flex; flex-wrap:wrap; gap:.35rem; }
+.view-buttons button { min-block-size:2.75rem; }
+.view-buttons button[aria-pressed="false"] { background:var(--bg-raised); color:var(--color); border-color:var(--border-strong); }
+.view-buttons button[aria-pressed="false"]:hover { background:var(--bg-secondary); color:var(--color); border-color:var(--accent); }
 .view-buttons button[aria-pressed="true"] { background:var(--accent); color:var(--accent-ink); }
 .prompt-stage { position:relative; border:1px solid var(--border); border-radius:.75rem; overflow:hidden; background:var(--bg-secondary); }
 .prompt-stage canvas { display:block; inline-size:100%; block-size:auto; max-block-size:70dvh; object-fit:contain; cursor:crosshair; touch-action:pan-y; }
@@ -344,6 +357,7 @@ export async function mountInteractiveDemo(mount, requestedMode) {
     const output = $("classification");
     output.innerHTML = '<p class="muted">MobileViT is classifying the real cut-out…</p>';
     const classified = await classifier.classify($("stage").toDataURL("image/png"));
+    if (!classified) return;
     output.replaceChildren();
     for (const item of classified.labels) {
       const row = document.createElement("div");
@@ -395,6 +409,7 @@ export async function mountInteractiveDemo(mount, requestedMode) {
     if (!task || !result || busy) return;
     try {
       const next = await task.compose(options());
+      if (!next) return;
       next.inferenceMs = result.inferenceMs;
       next.outputShape = result.outputShape;
       drawResult(next);

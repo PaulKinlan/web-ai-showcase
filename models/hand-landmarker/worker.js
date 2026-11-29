@@ -72,6 +72,8 @@ import("/web-ai-showcase/lib/worker-protocol.js")
             baseOptions: { modelAssetPath: payload.modelUrl, delegate },
             numHands: payload.numHands ?? 2,
             runningMode: mode,
+            minHandDetectionConfidence: payload.minHandDetectionConfidence ?? 0.15,
+            minHandPresenceConfidence: payload.minHandPresenceConfidence ?? 0.15,
           });
           onProgress?.({ status: "ready" });
           return { result: { delegate } };
