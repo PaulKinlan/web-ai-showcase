@@ -1146,7 +1146,7 @@ export async function initPodcastStudio({ createModelLoader }) {
     playBtn.disabled = !hasAudio || micBusy;
     stopBtn.disabled = !playing && !micBusy;
     rewindBtn.disabled = !hasAudio || micBusy;
-    playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
+    playBtn.textContent = playing ? "Pause" : "Play";
     playBtn.setAttribute("aria-pressed", String(playing));
 
     monitorOriginalBtn.disabled = !hasAudio;
@@ -1161,15 +1161,15 @@ export async function initPodcastStudio({ createModelLoader }) {
     trimPlaybackBtn.classList.toggle("active", silenceTrimEnabled);
     trimPlaybackBtn.textContent = silenceTrimEnabled
       ? hasCuts
-        ? `Silence Cut: ON (−${trimPlan.savedSec.toFixed(1)}s)`
-        : "Silence Cut: ON"
-      : "Silence Cut: OFF";
+        ? `Trim silence: On (−${trimPlan.savedSec.toFixed(1)}s)`
+        : "Trim silence: On"
+      : "Trim silence: Off";
 
     micBtn.textContent = micController.recording
-      ? "■ Stop Mic"
+      ? "Stop Mic"
       : micController.starting
-      ? "■ Cancel Mic"
-      : "● Record Mic";
+      ? "Cancel Mic"
+      : "Record Mic";
     micBtn.setAttribute("aria-pressed", String(micBusy));
     micBtn.classList.toggle("is-recording", micController.recording);
 
@@ -1197,23 +1197,23 @@ export async function initPodcastStudio({ createModelLoader }) {
     const readyCount = [gUp, vUp, dUp, aUp].filter(Boolean).length;
     runAllBtn.textContent =
       readyCount === 4
-        ? "Run Full 4-Stage Studio"
+        ? "Clean & Transcribe"
         : readyCount > 0
-        ? `Run ${readyCount} Ready Stage${readyCount === 1 ? "" : "s"}`
-        : "Load Models Above to Run";
+        ? `Run ${readyCount} Ready Model${readyCount === 1 ? "" : "s"}`
+        : "Clean & Transcribe";
 
     vadThresholdOut.textContent = vadThreshold.toFixed(2);
     silenceCutOut.textContent = `${minSilenceGapSec.toFixed(2)} s`;
     keepPauseOut.textContent = `${keepPauseSec.toFixed(2)} s`;
 
     if (trimPlan && trimPlan.enabled && trimPlan.savedSec > 0.05) {
-      trimSavingsBadge.textContent = `Cuts ${trimPlan.cuts.length} dead-air gap${trimPlan.cuts.length === 1 ? "" : "s"} · −${trimPlan.savedSec.toFixed(2)} s (${trimPlan.savedPct.toFixed(0)}% tighter)`;
+      trimSavingsBadge.textContent = `Cuts ${trimPlan.cuts.length} pause${trimPlan.cuts.length === 1 ? "" : "s"} · −${trimPlan.savedSec.toFixed(2)} s (${trimPlan.savedPct.toFixed(0)}% shorter)`;
     } else if (stage2Result || stage3Result) {
       trimSavingsBadge.textContent = silenceTrimEnabled
-        ? "No dead-air gaps above threshold"
-        : "Silence trimming bypassed (full duration)";
+        ? "No long silences above threshold"
+        : "Silence trimming off (full duration)";
     } else {
-      trimSavingsBadge.textContent = "Run Silero VAD to measure dead-air cuts";
+      trimSavingsBadge.textContent = "Run voice detection to measure silence cuts";
     }
 
     const hasTurns = turns.length > 0;
@@ -1448,7 +1448,7 @@ export async function initPodcastStudio({ createModelLoader }) {
       const empty = document.createElement("p");
       empty.className = "muted empty-transcript";
       empty.textContent =
-        "Initialise at least one model above and run the studio pipeline — speaker turns, clickable timecodes, and editable captions will appear here.";
+        "Set up at least one local model below and run Clean & Transcribe — speaker turns, timestamps, and editable captions will appear here.";
       transcriptList.append(empty);
       renderSubtitlePreviewRibbon();
       return;
@@ -1524,7 +1524,7 @@ export async function initPodcastStudio({ createModelLoader }) {
       textarea.placeholder =
         ready.asr
           ? "Click Run or Transcribe Turns to run Moonshine Base ASR, or type captions manually…"
-          : "Load Stage 4 (Moonshine Base ASR) above to auto-transcribe, or type captions manually…";
+          : "Set up the transcription model below to auto-transcribe, or type captions manually…";
       textarea.addEventListener("input", () => {
         turn.text = textarea.value;
         turnEdits[turn.id] = { ...(turnEdits[turn.id] || {}), text: turn.text };
@@ -2138,7 +2138,7 @@ export async function initPodcastStudio({ createModelLoader }) {
 
       if (seq === sampleSeq && !ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
         setStatus(
-          `Preset “${preset.label}” ready (${mix.durationSec.toFixed(1)} s). Initialise any or all 4 models above to denoise, trim silences, diarize speakers, and transcribe locally.`,
+          `Sample “${preset.label}” ready (${mix.durationSec.toFixed(1)} s). Set up local models below to denoise, trim silences, separate speakers, and transcribe.`,
         );
       }
     } catch (err) {
@@ -2175,7 +2175,7 @@ export async function initPodcastStudio({ createModelLoader }) {
         { autoRun: ready.gtcrn || ready.vad || ready.diar || ready.asr },
       );
       if (seq === sampleSeq && !ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
-        setStatus(`Loaded ${file.name} (${decoded.durationSec.toFixed(1)} s). Initialise any model stage above to process.`);
+        setStatus(`Loaded ${file.name} (${decoded.durationSec.toFixed(1)} s). Set up local models below to process.`);
       }
     } catch (err) {
       if (seq !== sampleSeq || pageUnloading) return;
@@ -2255,7 +2255,7 @@ export async function initPodcastStudio({ createModelLoader }) {
     const wantAsr = mode === "transcribe-only" || mode === "auto" ? aUp : false;
 
     if (!wantGtcrn && !wantVad && !wantDiar && !wantAsr) {
-      setStatus("Initialise at least one model stage above before running.", "err");
+      setStatus("Set up at least one local model below before running.", "err");
       return;
     }
 
@@ -2464,7 +2464,7 @@ export async function initPodcastStudio({ createModelLoader }) {
 
     // Honest status message — NEVER flash .status.err on intentional Release from memory!
     if (stageErrors.length > 0) {
-      setStatus(`${stageErrors.join(" · ")}. Reload the affected stage above to retry.`, "err");
+      setStatus(`${stageErrors.join(" · ")}. Reload the affected model below to retry.`, "err");
       return;
     }
 

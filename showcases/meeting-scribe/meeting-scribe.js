@@ -1188,7 +1188,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     if (n === 0) {
       ctx.fillStyle = palette.muted;
       ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
-      ctx.fillText("Load Full Scribe Studio & run to compute 256-d cosine similarity matrix.", 12, h / 2 + 4, w - 24);
+      ctx.fillText("Download all models below and run to compute turn voiceprint similarity.", 12, h / 2 + 4, w - 24);
       return;
     }
 
@@ -1393,7 +1393,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       const empty = document.createElement("p");
       empty.className = "empty-turns";
       empty.textContent =
-        "No transcript turns yet. Load Full Scribe Studio (~86.4 MB) or Load Transcribe Pack (~65 MB) to transcribe, diarize, and scrub audio locally.";
+        "No transcript turns yet. Download the local models below (~86.4 MB) to transcribe, separate speakers, and redact PII locally.";
       turnListEl.replaceChildren(empty);
       return;
     }
@@ -2135,22 +2135,22 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       await micRecorder.stop();
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "false");
-      micBtn.textContent = "🎙 Record Meeting";
+      micBtn.textContent = "Record Meeting";
       syncControls();
       return;
     }
     state.sourceError = null;
     try {
       micBtn.setAttribute("aria-pressed", "true");
-      micBtn.textContent = "■ Stop Recording (0.0 s)";
+      micBtn.textContent = "Stop Recording (0.0 s)";
       const started = await micRecorder.start({
         onTick: (sec) => {
-          micBtn.textContent = `■ Stop Recording (${sec.toFixed(1)} s)`;
+          micBtn.textContent = `Stop Recording (${sec.toFixed(1)} s)`;
         },
         onFinish: async (blob) => {
           micBtn.classList.remove("is-recording");
           micBtn.setAttribute("aria-pressed", "false");
-          micBtn.textContent = "🎙 Record Meeting";
+          micBtn.textContent = "Record Meeting";
           if (!blob) {
             syncControls();
             return;
@@ -2193,7 +2193,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         onError: (err) => {
           micBtn.classList.remove("is-recording");
           micBtn.setAttribute("aria-pressed", "false");
-          micBtn.textContent = "🎙 Record Meeting";
+          micBtn.textContent = "Record Meeting";
           state.sourceError = `Microphone error: ${err?.message ?? err}`;
           syncControls();
         },

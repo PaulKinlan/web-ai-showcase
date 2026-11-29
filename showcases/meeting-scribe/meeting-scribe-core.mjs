@@ -138,8 +138,8 @@ export const LICENSED_AUDIO_SOURCES = Object.freeze({
 export const MEETING_PRESETS = Object.freeze([
   Object.freeze({
     id: "board-briefing",
-    title: "2-Speaker Executive Briefing",
-    subtitle: "2 speakers · 3 turns · ~14.3 s",
+    title: "Executive Briefing",
+    subtitle: "2 speakers · 14 s",
     description:
       "Alternates two distinct ledgered voices across clean dialogue pauses so Moonshine transcribes each turn and WeSpeaker separates Speaker A from Speaker B.",
     defaultSpeakerNames: Object.freeze({ "spk-0": "Speaker A", "spk-1": "Speaker B" }),
@@ -157,8 +157,8 @@ export const MEETING_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "standup-sync",
-    title: "2-Speaker Engineering Sync",
-    subtitle: "2 speakers · 2 turns · ~10.9 s",
+    title: "Engineering Sync",
+    subtitle: "2 speakers · 11 s",
     description:
       "Two-speaker standup handoff stitched from LibriSpeech CC-BY-4.0 and Public-Domain archival speech with subtle room tone.",
     defaultSpeakerNames: Object.freeze({ "spk-0": "Speaker A", "spk-1": "Speaker B" }),
@@ -174,8 +174,8 @@ export const MEETING_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "keynote-solo",
-    title: "1-Speaker Keynote Monologue",
-    subtitle: "1 speaker · 3 turns · ~11.8 s",
+    title: "Keynote Monologue",
+    subtitle: "1 speaker · 12 s",
     description:
       "Single speaker split across natural pauses — verifies WeSpeaker merges all turns into one speaker cluster at the default cosine threshold.",
     defaultSpeakerNames: Object.freeze({ "spk-0": "Speaker A" }),
@@ -1130,7 +1130,7 @@ export function resolvePipelineStatus({
   if (readyCount === 0) {
     return {
       tone: "muted",
-      text: "Pick a meeting preset, drop audio, or record with your mic — then click Load Full Scribe Studio (~86.4 MB) or Load Transcribe Pack (~65 MB).",
+      text: "Pick a sample recording, upload audio, or record with your mic — then download the local models below (~86.4 MB).",
     };
   }
   if (turnCount > 0) {

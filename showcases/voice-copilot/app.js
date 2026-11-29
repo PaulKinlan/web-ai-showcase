@@ -883,16 +883,16 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     state.speakingReply = false;
     if (bargeIn) {
       state.bargeInTriggered = true;
-      state.floorLabel = "Barge-In Interrupt";
-      ringStatePill.textContent = "BARGE-IN INTERRUPT";
-      ringStatePill.className = "vc-mono-pill is-warn";
+      state.floorLabel = "Interrupted";
+      ringStatePill.textContent = "Interrupted";
+      ringStatePill.className = "vc-meta-chip is-warn";
       if (wasSpeaking) {
         setStatus(
-          "⚡ Barge-In Interrupt triggered — Silero VAD stopped assistant speech immediately.",
+          "Interrupted — assistant speech stopped immediately.",
           "ok",
         );
       } else {
-        setStatus("⚡ Barge-In gate armed — assistant speech output silenced.", "ok");
+        setStatus("Assistant speech silenced.", "ok");
       }
       drawRingCanvas();
     }
@@ -914,18 +914,18 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
       activeSourceNode = src;
       state.speakingReply = true;
       state.bargeInTriggered = false;
-      state.floorLabel = "Assistant Speaking";
-      ringStatePill.textContent = "SPEAKING REPLY";
-      ringStatePill.className = "vc-mono-pill is-good";
+      state.floorLabel = "Speaking";
+      ringStatePill.textContent = "Speaking";
+      ringStatePill.className = "vc-meta-chip is-active";
       syncControls();
       drawRingCanvas();
       src.onended = () => {
         if (activeSourceNode === src) activeSourceNode = null;
         if (state.speakingReply) {
           state.speakingReply = false;
-          state.floorLabel = "Turn Complete";
-          ringStatePill.textContent = "LISTENING READY";
-          ringStatePill.className = "vc-mono-pill is-accent";
+          state.floorLabel = "Ready";
+          ringStatePill.textContent = "Ready";
+          ringStatePill.className = "vc-meta-chip";
           drawRingCanvas();
           syncControls();
         }
@@ -1066,7 +1066,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     const run = state.latestRun;
     if (!run) {
       transcriptBox.textContent =
-        "Run a spoken command preset, live mic, or audio file to see Moonshine ASR + DeBERTa-v3 NLI routing.";
+        "Speak, upload audio, or try a command above to see your live transcript and reply.";
       nliListEl.replaceChildren();
       toolCallPre.textContent = '{\n  "status": "awaiting_turn"\n}';
       return;
@@ -1203,7 +1203,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
             el(
               "span",
               {
-                class: `vc-mono-pill ${tm.running ? "is-accent" : ""}`,
+                class: `vc-clock-readout${tm.running ? " is-running" : ""}`,
                 textContent: formatClockTimer(tm.remainingSec),
               },
             ),
@@ -1247,7 +1247,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
             "div",
             { class: "vc-item-main" },
             el("span", {
-              class: "vc-mono-pill is-good",
+              class: "vc-amount-readout",
               textContent: formatCurrencyAmount(exp.amount, exp.currency),
             }),
             el(
@@ -1318,7 +1318,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     micBtn.disabled = busy || !state.ready.stage1 || !micGuard.isSupported();
     micBtn.classList.toggle("is-recording", micGuard.active);
     micBtn.setAttribute("aria-pressed", String(micGuard.active));
-    micBtn.textContent = micGuard.active ? "■ Stop Mic Turn" : "🎙 Live Mic (Hands-Free)";
+    micBtn.textContent = micGuard.active ? "Stop Mic" : "Live Mic";
     bargeInBtn.disabled = !state.speakingReply && !micGuard.active;
 
     dlJsonBtn.disabled = false;
@@ -1345,8 +1345,8 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     const LM = globalThis.LanguageModel;
     if (!LM || typeof LM.availability !== "function") {
       state.builtinAiAvailability = "unavailable";
-      builtinAiPill.textContent = "Prompt API: Unavailable (DeBERTa-v3 NLI active)";
-      builtinAiPill.className = "vc-mono-pill";
+      builtinAiPill.textContent = "Built-in AI: Unavailable (using local router)";
+      builtinAiPill.className = "vc-meta-chip";
       return;
     }
     try {
@@ -1356,19 +1356,19 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
       });
       state.builtinAiAvailability = String(avail || "unavailable");
       if (avail === "available") {
-        builtinAiPill.textContent = "Prompt API: Available (0 MB Nano boost)";
-        builtinAiPill.className = "vc-mono-pill is-good";
+        builtinAiPill.textContent = "Built-in AI: Available (0 MB)";
+        builtinAiPill.className = "vc-meta-chip is-active";
       } else if (avail === "downloadable" || avail === "downloading") {
-        builtinAiPill.textContent = `Prompt API: ${avail} (DeBERTa-v3 primary)`;
-        builtinAiPill.className = "vc-mono-pill is-accent";
+        builtinAiPill.textContent = `Built-in AI: ${avail}`;
+        builtinAiPill.className = "vc-meta-chip";
       } else {
-        builtinAiPill.textContent = "Prompt API: Unavailable (DeBERTa-v3 NLI active)";
-        builtinAiPill.className = "vc-mono-pill";
+        builtinAiPill.textContent = "Built-in AI: Unavailable (using local router)";
+        builtinAiPill.className = "vc-meta-chip";
       }
     } catch {
       state.builtinAiAvailability = "unavailable";
-      builtinAiPill.textContent = "Prompt API: Unavailable (DeBERTa-v3 NLI active)";
-      builtinAiPill.className = "vc-mono-pill";
+      builtinAiPill.textContent = "Built-in AI: Unavailable (using local router)";
+      builtinAiPill.className = "vc-meta-chip";
     }
   }
 
@@ -1523,12 +1523,12 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
         if (oldUrl) revokeBlobUrl(oldUrl);
       }
       replyTextPill.textContent = spokenReply;
-      replyTextPill.className = "vc-mono-pill is-good";
+      replyTextPill.className = "vc-reply-text";
     } else {
       timings.ttsMs = 0;
-      setWaterfallTile("s5", "idle", "Released", "Load Stage 5 for audio");
+      setWaterfallTile("s5", "idle", "Released", "Load voice model for audio");
       replyTextPill.textContent = `${spokenReply} (text only)`;
-      replyTextPill.className = "vc-mono-pill is-warn";
+      replyTextPill.className = "vc-reply-text is-muted";
     }
 
     const traceEntry = {
@@ -1604,9 +1604,9 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     const isStale = () => myRun !== state.runSeq || state.pageUnloading;
 
     state.ringBins = computeAcousticRingBins(pcm16k, 36);
-    state.floorLabel = "Running VAD";
-    ringStatePill.textContent = "VAD GATE";
-    ringStatePill.className = "vc-mono-pill is-accent";
+    state.floorLabel = "Listening";
+    ringStatePill.textContent = "Listening";
+    ringStatePill.className = "vc-meta-chip is-active";
     drawRingCanvas();
     syncControls();
 
@@ -1639,9 +1639,9 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
       );
 
       if (speechRatio <= 0.001 && segCount === 0) {
-        state.floorLabel = "Silence Gate";
-        ringStatePill.textContent = "NO SPEECH";
-        ringStatePill.className = "vc-mono-pill";
+        state.floorLabel = "Silence";
+        ringStatePill.textContent = "No speech";
+        ringStatePill.className = "vc-meta-chip";
         state.latestRun = {
           heldFloor: false,
           transcript: "(no human speech detected above VAD threshold)",
@@ -1697,11 +1697,11 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
         setWaterfallTile("s3", "idle", "Skipped", "Waiting for turn end");
         setWaterfallTile("s4", "idle", "Skipped", "Waiting for turn end");
         setWaterfallTile("s5", "idle", "Skipped", "Floor held");
-        turnStatePill.textContent = `INCOMPLETE · ${(turnProb * 100).toFixed(1)}%`;
-        turnStatePill.className = "vc-mono-pill is-warn";
-        state.floorLabel = "Holding Floor";
-        ringStatePill.textContent = "HOLDING FLOOR";
-        ringStatePill.className = "vc-mono-pill is-warn";
+        turnStatePill.textContent = `Holding · ${(turnProb * 100).toFixed(0)}%`;
+        turnStatePill.className = "vc-meta-chip is-warn";
+        state.floorLabel = "Holding turn";
+        ringStatePill.textContent = "Holding turn";
+        ringStatePill.className = "vc-meta-chip is-warn";
 
         const heldTrace = {
           id: `turn-${Date.now()}`,
@@ -1748,8 +1748,8 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
         `${timings.turnMs} ms`,
         `COMPLETE · ${(turnProb * 100).toFixed(1)}%`,
       );
-      turnStatePill.textContent = `COMPLETE · ${(turnProb * 100).toFixed(1)}%`;
-      turnStatePill.className = "vc-mono-pill is-good";
+      turnStatePill.textContent = `Complete · ${(turnProb * 100).toFixed(0)}%`;
+      turnStatePill.className = "vc-meta-chip is-active";
 
       // Stage 3: Moonshine Tiny ASR
       setWaterfallTile("s3", "running", "Transcribing…", "Moonshine Tiny q8");
@@ -1879,7 +1879,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     state.utterance = preset.utterance;
     utteranceInput.value = preset.utterance;
     clearInputError(state);
-    sourceMetaPill.textContent = `${preset.label} · ${preset.badge}`;
+    sourceMetaPill.textContent = preset.label;
     syncControls();
 
     if (preset.kind === "audio-url") {
@@ -1986,7 +1986,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
       if (!pcm16k.length) {
         throw new Error(`No audio samples decoded from ${file.name}.`);
       }
-      sourceMetaPill.textContent = `${file.name} · ${durationSec.toFixed(1)}s · 0 bytes uploaded`;
+      sourceMetaPill.textContent = `${file.name} · ${durationSec.toFixed(1)}s`;
       await runAudioPipeline(pcm16k, { sourceLabel: file.name, playAudio: true });
     } catch (err) {
       handleInputError(err);
@@ -2238,11 +2238,10 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2, loaders.stage3, loaders.stage4, loaders.stage5],
-      title:
-        `Voice Copilot 5-Model Pack (~${TOTAL_PACK_SIZE_MB} MB CPU WASM · Zero WebGPU Required)`,
+      title: `Local Voice Models (~${TOTAL_PACK_SIZE_MB} MB · runs on CPU)`,
       description:
-        "Downloads & initialises Silero VAD (2.24 MB), Smart-Turn v3 (8.6 MB), Moonshine Tiny (28.2 MB), DeBERTa-v3 Zero-Shot (95.9 MB), and KittenTTS Nano 0.8 (27.65 MB) in isolated workers.",
-      tuckIndividual: false,
+        "Downloads and runs speech detection, turn-taking, transcription, command routing, and voice replies locally in your browser.",
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {
@@ -2363,7 +2362,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
           try {
             setStatus("Decoding microphone turn at 16 kHz…");
             const { pcm16k, durationSec } = await decodeAudioBlobTo16k(blob);
-            sourceMetaPill.textContent = `Live Mic · ${durationSec.toFixed(1)}s · echoCancellation`;
+            sourceMetaPill.textContent = `Live mic · ${durationSec.toFixed(1)}s`;
             await runAudioPipeline(pcm16k, { sourceLabel: "Live Mic", playAudio: true });
           } catch (err) {
             handleInputError(err);
@@ -2389,7 +2388,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
 
   voiceSelect.replaceChildren(
     ...KITTEN_VOICES.map((v) =>
-      el("option", { value: v.alias, textContent: `${v.alias} (${v.gender} · ${v.tone})` })
+      el("option", { value: v.alias, textContent: `${v.alias} — ${v.tone}` })
     ),
   );
   voiceSelect.value = state.voice;
@@ -2404,9 +2403,9 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
           "data-preset-id": p.id,
           "data-preset-kind": p.kind,
           "aria-pressed": String(p.id === state.activePresetId),
+          title: p.utterance,
         },
-        el("strong", { textContent: p.label }),
-        el("span", { class: "vc-preset-sub", textContent: p.badge }),
+        p.label,
       );
       btn.addEventListener("click", () => void runPreset(p.id, { playAudio: true }));
       return btn;
@@ -2419,7 +2418,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     if (action.mode === "custom") {
       state.activePresetId = null;
       state.utterance = action.text;
-      sourceMetaPill.textContent = "Custom Spoken Command · 0 bytes uploaded";
+      sourceMetaPill.textContent = "Custom command";
       syncControls();
       void runSpokenUtterance(action.text, { playAudio: true });
       return;

@@ -142,8 +142,8 @@ export const NLI_LABEL_TO_TOOL = Object.freeze(
 export const VOICE_PRESETS = Object.freeze([
   Object.freeze({
     id: "add-task",
-    label: "Add Task (Complete)",
-    badge: "Complete · add_task",
+    label: "Add a release task",
+    badge: "Task",
     kind: "tts-complete",
     utterance: "Add a task to ship the release build before Friday.",
     trimFrac: 1.0,
@@ -152,8 +152,8 @@ export const VOICE_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "start-timer",
-    label: "Start 5m Timer (Complete)",
-    badge: "Complete · start_timer",
+    label: "Start 5m focus timer",
+    badge: "Timer",
     kind: "tts-complete",
     utterance: "Start a five minute focus timer for code review.",
     trimFrac: 1.0,
@@ -162,8 +162,8 @@ export const VOICE_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "add-expense",
-    label: "Log Expense (Complete)",
-    badge: "Complete · add_expense",
+    label: "Log coffee expense",
+    badge: "Expense",
     kind: "tts-complete",
     utterance: "Log an expense of eighteen dollars and fifty cents for team coffee.",
     trimFrac: 1.0,
@@ -172,8 +172,8 @@ export const VOICE_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "complete-task",
-    label: "Complete Task (Complete)",
-    badge: "Complete · complete_task",
+    label: "Complete memory task",
+    badge: "Check off",
     kind: "tts-complete",
     utterance: "Mark the review WebGPU memory budget task as complete.",
     trimFrac: 1.0,
@@ -182,8 +182,8 @@ export const VOICE_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "append-note",
-    label: "Save Note (Complete)",
-    badge: "Complete · append_note",
+    label: "Save a quick note",
+    badge: "Note",
     kind: "tts-complete",
     utterance: "Take a note saying local voice pipeline passed all latency checks.",
     trimFrac: 1.0,
@@ -192,8 +192,8 @@ export const VOICE_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "summarize",
-    label: "Summarize Workspace",
-    badge: "Complete · summarize",
+    label: "Summarize workspace",
+    badge: "Summary",
     kind: "tts-complete",
     utterance: "Summarize my current workspace tasks and expenses.",
     trimFrac: 1.0,
@@ -202,8 +202,8 @@ export const VOICE_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "incomplete-pause",
-    label: "Incomplete Mid-Thought Pause",
-    badge: "Smart-Turn Hold · INCOMPLETE",
+    label: "Try mid-thought pause",
+    badge: "Hold turn",
     kind: "tts-incomplete",
     utterance: "Add a task to check the server logs and then maybe also",
     trimFrac: 0.44,
@@ -212,8 +212,8 @@ export const VOICE_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "human-libri",
-    label: "Real Human Speech (LibriSpeech)",
-    badge: "Ledgered CC BY 4.0 · 4.9s",
+    label: "Sample voice recording",
+    badge: "4.9s clip",
     kind: "audio-url",
     url: "../../models/whisper-speech-to-text/libri-61-70968-0000-16k-mono.wav",
     utterance:

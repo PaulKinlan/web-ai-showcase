@@ -47,8 +47,8 @@ export const SPEAKER_TOKEN_SLOTS = Object.freeze([
 export const STUDIO_PRESETS = Object.freeze([
   Object.freeze({
     id: "cafe-interview",
-    label: "Café Two-Speaker Interview",
-    badge: "2 Speakers · 5.0 dB SNR · 3.4s pauses",
+    label: "Café Interview",
+    badge: "2 speakers · café ambience",
     description:
       "Two distinct voices alternating across café HVAC noise and deliberate dead-air gaps so GTCRN SNR gain, Silero silence cuts, Pyannote speaker turns, and Moonshine transcripts all stand out cleanly.",
     noiseProfile: "cafe-hvac",
@@ -67,8 +67,8 @@ export const STUDIO_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "remote-standup",
-    label: "Remote Standup + Mains Hum",
-    badge: "2 Speakers · 5.5 dB SNR · 50 Hz hum",
+    label: "Remote Standup",
+    badge: "2 speakers · room hum",
     description:
       "Alternating standup check-in overlaid with 50 Hz electrical mains hum and laptop fan noise plus a 1.4 s mute pause.",
     noiseProfile: "mains-fan",
@@ -85,8 +85,8 @@ export const STUDIO_PRESETS = Object.freeze([
   }),
   Object.freeze({
     id: "archival-keynote",
-    label: "Archival Broadcast + Tape Hiss",
-    badge: "1 Speaker · 8.5 dB SNR · Natural pauses",
+    label: "Archival Keynote",
+    badge: "1 speaker · tape hiss",
     description:
       "Full 11-second archival speech excerpt under broadband analog tape hiss to benchmark noise-floor suppression and rhetorical pause trimming.",
     noiseProfile: "tape-hiss",

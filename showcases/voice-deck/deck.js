@@ -110,9 +110,9 @@ function updateControls() {
   $("speakBackBtn").disabled = !state.ttsReady || state.busy || state.transcripts.length === 0;
   $("copyMdBtn").disabled = state.transcripts.length === 0;
   $("downloadMdBtn").disabled = state.transcripts.length === 0;
-  $("playBtn").textContent = state.playing ? "❚❚ Pause" : "▶ Play";
+  $("playBtn").textContent = state.playing ? "Pause" : "Play";
   $("playBtn").setAttribute("aria-pressed", String(state.playing));
-  $("recBtn").textContent = state.recording ? "■ Stop Rec" : "● Rec Mic";
+  $("recBtn").textContent = state.recording ? "Stop Rec" : "Record Mic";
   $("recBtn").setAttribute("aria-pressed", String(state.recording));
   for (const btn of $("presetRow").querySelectorAll("button[data-preset]")) {
     btn.disabled = !state.ttsReady || state.busy || state.recording;
@@ -226,7 +226,7 @@ function renderMetrics() {
 function renderTranscriptCard() {
   const list = $("transcriptList");
   if (!state.transcripts.length) {
-    list.innerHTML = `<p class="muted">Synthesize a demo tape, record your mic, or drop a local audio file — then Silero VAD slices speech bursts and Moonshine Base prints timestamped notes here.</p>`;
+    list.innerHTML = `<p class="muted">Generate a demo tape, record your mic, or upload an audio file to see clickable timestamped notes here.</p>`;
     return;
   }
   list.innerHTML = state.transcripts
@@ -935,7 +935,7 @@ $("downloadMdBtn").addEventListener("click", () => {
 function announceReadiness() {
   updateControls();
   if (state.vadReady && state.asrReady && state.ttsReady) {
-    setStatus("All 3 audio workers ready — click “Synth Demo Tape” or record your mic!");
+    setStatus("All local audio models ready — record your mic or generate a demo tape.");
   } else {
     const readyList = [
       state.vadReady && "Silero VAD",
@@ -943,7 +943,7 @@ function announceReadiness() {
       state.ttsReady && "Kokoro 82M",
     ].filter(Boolean);
     if (readyList.length) {
-      setStatus(`Ready: ${readyList.join(" · ")}. Load the remaining stage(s) above to run the full tape loop.`);
+      setStatus(`Ready: ${readyList.join(" · ")}. Load the remaining models below for full tape features.`);
     }
   }
 }
