@@ -271,6 +271,7 @@ test("multi-model per-box relative depth histogram, bands, spatial ranking, and 
 test("formula-safe RFC 4180 CSV, JSON, inventory CSV, and COCO JSON exporters", () => {
   assert.equal(escapeCsvCell("=HYPERLINK(1)"), "'=HYPERLINK(1)");
   assert.equal(escapeCsvCell("  +cmd"), "'  +cmd");
+  assert.equal(escapeCsvCell(" \t=1"), "' \t=1");
   assert.equal(escapeCsvCell("-2"), "'-2");
   assert.equal(escapeCsvCell("@x"), "'@x");
   assert.equal(escapeCsvCell('a "b", c'), '"a ""b"", c"');
@@ -283,6 +284,12 @@ test("formula-safe RFC 4180 CSV, JSON, inventory CSV, and COCO JSON exporters", 
   const coco = JSON.parse(formatCocoJson([{ name: "a.jpg", width: 100, height: 80, detections: dets }], { threshold: 0.4, generatedAt: "2026-01-01T00:00:00Z" }));
   assert.equal(coco.info.model, "Xenova/yolos-small");
   assert.equal(coco.annotations[0].category_id, 63);
+  const cocoUnknown = JSON.parse(formatCocoJson([
+    { name: "a.jpg", width: 100, height: 80, detections: normalizeDetections([det("custom-a", 0.9, 0, 0, 10, 10), det("custom-b", 0.8, 10, 0, 20, 10)], 100, 80) },
+    { name: "b.jpg", width: 100, height: 80, detections: normalizeDetections([det("custom-a", 0.7, 0, 0, 10, 10)], 100, 80) },
+  ], { threshold: 0.4, generatedAt: "2026-01-01T00:00:00Z" }));
+  assert.deepEqual(cocoUnknown.categories.map((c) => [c.name, c.id]), [["custom-a", 1000], ["custom-b", 1001]]);
+  assert.equal(cocoUnknown.annotations[2].category_id, 1000, "repeated unknown label keeps stable COCO category_id");
   const json = JSON.parse(formatDetectionsJson(dets, { name: "x.png", width: 100, height: 80, threshold: 0.5, generatedAt: "t" }));
   assert.equal(json.model, "Xenova/yolos-small");
   const inv = formatInventoryCsv({ classes: [{ label: "-cup", group: "kitchen", count: 2, images: 1, maxScore: 0.5 }] });
@@ -433,12 +440,12 @@ test("worker sources and all 5 routes satisfy static design, a11y, NON_LITERAL_S
   const w = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
   assert.match(w, /import \{ TRANSFORMERS_URL \} from "\.\.\/\.\.\/lib\/webai\.js"/);
   assert.match(w, /pipeline\("object-detection", "Xenova\/yolos-small", \{\s*dtype: "q8",\s*device: "wasm"/);
-  for (const s of [/let loadEpoch = 0/, /let disposeEpoch = 0/, /let opQueue = Promise\.resolve\(\)/, /cancelledByEpoch/, /validateImageDimensions/, /dispose\?\.\(\)/, /percentage: false/]) assert.match(w, s);
+  for (const s of [/let loadEpoch = 0/, /let disposeEpoch = 0/, /let opQueue = Promise\.resolve\(\)/, /cancelledByEpoch/, /reqDispose !== disposeEpoch/, /validateImageDimensions/, /dispose\?\.\(\)/, /percentage: false/]) assert.match(w, s);
 
   const dw = fs.readFileSync(path.join(MODEL_DIR, "depth-worker.js"), "utf8");
   assert.match(dw, /import \{ TRANSFORMERS_URL \} from "\.\.\/\.\.\/lib\/webai\.js"/);
   assert.match(dw, /pipeline\("depth-estimation", "onnx-community\/depth-anything-v2-small", \{\s*dtype: "q8",\s*device: "wasm"/);
-  for (const s of [/let loadEpoch = 0/, /let disposeEpoch = 0/, /let opQueue = Promise\.resolve\(\)/, /cancelledByEpoch/, /validateImageDimensions/, /dispose\?\.\(\)/]) assert.match(dw, s);
+  for (const s of [/let loadEpoch = 0/, /let disposeEpoch = 0/, /let opQueue = Promise\.resolve\(\)/, /cancelledByEpoch/, /reqDispose !== disposeEpoch/, /validateImageDimensions/, /dispose\?\.\(\)/]) assert.match(dw, s);
   for (const src of [w, dw]) assert.doesNotMatch(src, /@huggingface\/transformers@/, "no local transformers pin override");
 
   const client = fs.readFileSync(path.join(MODEL_DIR, "yolos.js"), "utf8");
@@ -488,7 +495,7 @@ test("worker sources and all 5 routes satisfy static design, a11y, NON_LITERAL_S
     assert.match(html, /onDispose:/);
     assert.match(html, /pagehide/);
     assert.match(html, /injectStyles\(\)/);
-    assert.match(html, /onReject: \(msg\) => setStatus\(msg, "err"\)/, `${where} surfaces upload errors`);
+    assert.match(html, /onReject: \(msg\) => [\s\S]*?setStatus\(msg, "err"\)/, `${where} surfaces upload errors`);
     for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) assert.doesNotMatch(m[1], /#[0-9a-fA-F]{3,8}\b/, `${where} raw hex`);
     assert.doesNotMatch(html, /style="[^"]*#[0-9a-fA-F]{3,8}/, `${where} inline raw hex`);
 
@@ -515,10 +522,13 @@ test("worker sources and all 5 routes satisfy static design, a11y, NON_LITERAL_S
   assert.match(practical, /multiple/);
   assert.match(practical, /formatCocoJson\(/);
   assert.match(practical, /formatDetectionsCsv\(/);
+  assert.match(practical, /queueEpoch/);
+  assert.match(practical, /uploadErrPending/);
 
   const wild = fs.readFileSync(path.join(MODEL_DIR, "wild/index.html"), "utf8");
   assert.match(wild, /computeQuadraticFit\(/);
   assert.match(wild, /preparePerturbedCanvas\(/);
+  assert.match(wild, /hasInputError/);
 
   const multi = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   assert.match(multi, /<div data-model-pack><\/div>/);
@@ -528,6 +538,10 @@ test("worker sources and all 5 routes satisfy static design, a11y, NON_LITERAL_S
   assert.match(multi, /modelId: "onnx-community\/depth-anything-v2-small"/);
   assert.match(multi, /label: "Depth Anything v2 Small"/);
   assert.ok(multi.indexOf("data-model-pack") < multi.indexOf('id="loader-1"'), "pack bar sits above stage cards");
+  assert.match(multi, /activeStage/);
+  assert.match(multi, /clearDepthResult\(/);
+  assert.match(multi, /<code>255<\/code>/);
+  assert.doesNotMatch(multi, /`p25–p75`/);
 });
 
 test("conformance.json and _questions.json are schema-valid", () => {

@@ -333,7 +333,13 @@ export function createCamGuard({
     }
     stop();
     const myGen = ++startGen;
-    const stream = await getUserMedia(constraints);
+    let stream;
+    try {
+      stream = await getUserMedia(constraints);
+    } catch (err) {
+      if (myGen !== startGen) return { aborted: true, stream: null };
+      throw err;
+    }
     if (myGen !== startGen) {
       stopTracks(stream);
       return { aborted: true, stream: null };
@@ -786,7 +792,7 @@ export const YOLOS_CSS = `
     opacity: 0; cursor: pointer;
   }
   .ys-row { display: flex; flex-wrap: wrap; gap: 0.55rem 0.8rem; align-items: center; margin: 0.6rem 0; }
-  .ys-row > * { min-inline-size: 0; }
+  .ys-row > :not(button, .button) { min-inline-size: 0; }
   .ys-field { display: flex; flex-direction: column; gap: 0.2rem; min-inline-size: 0; flex: 1 1 12rem; }
   .ys-field label { font-size: 0.82rem; font-weight: 500; color: var(--muted); }
   .ys-field input[type="range"] { inline-size: 100%; margin-inline: 0; }

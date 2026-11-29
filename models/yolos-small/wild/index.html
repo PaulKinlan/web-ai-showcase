@@ -172,7 +172,7 @@
             </tbody>
           </table>
         </div>
-        <details class="show-code" data-src="../yolos.js" data-lines="484-512" data-label="yolos.js — preparePerturbedCanvas()">
+        <details class="show-code" data-src="../yolos.js" data-lines="490-518" data-label="yolos.js — preparePerturbedCanvas()">
           <summary>Show the code — canvas filter and centre-crop stress generator</summary>
         </details>
       </section>
@@ -228,6 +228,7 @@
       let busy = false;
       let runSeq = 0;
       let imgSeq = 0;
+      let hasInputError = false;
       let elapsedTimer = 0;
       let source = null;
       let sourceLabel = "";
@@ -321,11 +322,15 @@
         const toY = (y) => H - padB - (y / maxY) * ch;
 
         if (fit.points.length >= 2) {
+          const xStart = fit.interceptMs < 0 && fit.slopePerMillionPairs > 0
+            ? Math.max(0, -fit.interceptMs / fit.slopePerMillionPairs)
+            : 0;
+          const yStart = Math.max(0, fit.interceptMs + fit.slopePerMillionPairs * xStart);
           ctx.strokeStyle = accent;
           ctx.lineWidth = 2;
           ctx.setLineDash([6, 4]);
           ctx.beginPath();
-          ctx.moveTo(toX(0), toY(Math.max(0, fit.interceptMs)));
+          ctx.moveTo(toX(xStart), toY(yStart));
           ctx.lineTo(toX(maxX / 1.1), toY(Math.max(0, fit.interceptMs + fit.slopePerMillionPairs * (maxX / 1.1))));
           ctx.stroke();
           ctx.setLineDash([]);
@@ -340,8 +345,11 @@
           ctx.fill();
           ctx.fillStyle = ink;
           ctx.font = "11px ui-monospace, monospace";
-          ctx.textAlign = "left";
-          ctx.fillText(`${p.shortEdge}px (${p.ms}ms)`, Math.min(W - padR - 95, x + 8), Math.max(padT + 12, y - 6));
+          const label = `${p.shortEdge}px (${p.ms}ms)`;
+          const lw = ctx.measureText(label).width;
+          const flipLeft = x + 8 + lw > W - padR;
+          ctx.textAlign = flipLeft ? "right" : "left";
+          ctx.fillText(label, flipLeft ? Math.max(padL + lw + 4, x - 8) : x + 8, Math.max(padT + 12, y - 6));
         }
       }
 
@@ -485,14 +493,14 @@
             const longEdge = Math.round((edge * 1333) / 800);
             const est = computeVitPatchTelemetry(prep.width, prep.height, edge, longEdge);
             const t0 = performance.now();
-            stopElapsedTimer();
+            if (my === runSeq) stopElapsedTimer();
             setStatus(`Sweep ${edge} px (${est.patchCount.toLocaleString()} patches)… 0.0 s`);
             elapsedTimer = setInterval(() => {
               if (my !== runSeq) return;
               setStatus(`Sweep ${edge} px (${est.patchCount.toLocaleString()} patches)… ${((performance.now() - t0) / 1000).toFixed(1)} s`);
             }, 250);
             const res = await engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR, shortEdge: edge });
-            stopElapsedTimer();
+            if (my === runSeq) stopElapsedTimer();
             if (my !== runSeq) return;
             activeDets = res.detections;
             activeGrid = { cols: res.patchStats.cols, rows: res.patchStats.rows };
@@ -506,6 +514,7 @@
             renderStage();
             renderSweepTable();
             await yieldToMain();
+            if (my !== runSeq) return;
           }
           const r320 = sweepMap.get(320);
           const r800 = sweepMap.get(800);
@@ -515,8 +524,8 @@
           if (my !== runSeq || err?.isDisposed) return;
           setStatus(`Sweep failed: ${err?.message || err}`, "err");
         } finally {
-          stopElapsedTimer();
           if (my === runSeq) {
+            stopElapsedTimer();
             busy = false;
             syncControls();
           }
@@ -548,6 +557,7 @@
             });
             renderStressTable();
             await yieldToMain();
+            if (my !== runSeq) return;
           }
           setStatus(`Perturbation stress suite complete across ${stressRows.length} conditions at ${edge} px.`, "ok");
         } catch (err) {
@@ -592,16 +602,20 @@
         try {
           const img = await loadImageElement(resolveMediaUrl(sample.path));
           if (my !== imgSeq) return;
+          hasInputError = false;
+          $("drop-title").textContent = "Drop a photo, click, or paste (Ctrl/Cmd+V)";
           await setSource(img, sample.label);
         } catch (err) {
-          if (my === imgSeq) setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          }
         }
       }
 
       async function handleFiles(files, how) {
         const file = files[0];
         const my = ++imgSeq;
-        markSample("");
         setStatus(`Decoding ${how === "paste" ? "pasted image" : `"${file.name}"`}…`);
         try {
           const { img, objectUrl: url, name } = await loadImageFile(file);
@@ -609,10 +623,15 @@
             URL.revokeObjectURL(url);
             return;
           }
+          hasInputError = false;
+          markSample("");
           $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
           await setSource(img, name, url);
         } catch (err) {
-          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Image error: ${err?.message || err}`, "err");
+          }
         }
       }
 
@@ -640,7 +659,10 @@
         input: fileInput,
         dropZone: $("drop-zone"),
         onFiles: handleFiles,
-        onReject: (msg) => setStatus(msg, "err"),
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
         isLocked: () => busy,
       });
       edgeSlider.addEventListener("input", () => {
@@ -680,7 +702,7 @@
         onReady: () => {
           modelReady = true;
           syncControls();
-          if (source) void runSingle(Number(edgeSlider.value) || 480);
+          if (source && !hasInputError) void runSingle(Number(edgeSlider.value) || 480);
         },
         onError: (err) => {
           modelReady = false;

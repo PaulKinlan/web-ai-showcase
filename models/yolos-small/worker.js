@@ -166,12 +166,21 @@ async function detect(data) {
 
 self.addEventListener("message", async (e) => {
   const data = e.data || {};
+  const reqDispose = disposeEpoch;
   try {
     if (data.type === "load") {
-      await enqueueOp(() => ensureLoaded());
+      await enqueueOp(async () => {
+        if (reqDispose !== disposeEpoch) throw cancelError("YOLOS-Small load cancelled by dispose");
+        await ensureLoaded();
+        if (reqDispose !== disposeEpoch) throw cancelError("YOLOS-Small load cancelled by dispose");
+      });
+      if (reqDispose !== disposeEpoch) return;
       post({ type: "ready", device: "wasm", dtype: "q8", loadId: data.loadId ?? null });
     } else if (data.type === "detect") {
-      await enqueueOp(() => detect(data));
+      await enqueueOp(async () => {
+        if (reqDispose !== disposeEpoch) throw cancelError("YOLOS-Small detect cancelled by dispose");
+        await detect(data);
+      });
     } else if (data.type === "dispose") {
       disposeEpoch += 1;
       loadEpoch += 1;

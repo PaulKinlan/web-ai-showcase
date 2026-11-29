@@ -994,7 +994,7 @@ export function formatSpatialJson(spatial, meta = {}) {
 /** RFC 4180 CSV cell escaping + spreadsheet formula-injection neutralisation (=, +, -, @, tab, CR). */
 export function escapeCsvCell(value) {
   let s = String(value ?? "");
-  if (/^[\t\r\n ]*[=+\-@]|^[\t\r]/.test(s)) s = `'${s}`;
+  if (/^[\t\r\n ]*[=+\-@\t\r]/.test(s)) s = `'${s}`;
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
@@ -1088,7 +1088,7 @@ export function formatCocoJson(detsOrBatch, meta = {}) {
       if (!d?.box) continue;
       const b = clampBox(d.box, W, H);
       const label = normalizeLabel(d.label);
-      const catId = cocoCategoryId(label) ?? 1000 + used.size;
+      const catId = cocoCategoryId(label) ?? (used.has(label) ? used.get(label) : 1000 + used.size);
       if (!used.has(label)) used.set(label, catId);
       const bw = Number(b.width.toFixed(2));
       const bh = Number(b.height.toFixed(2));

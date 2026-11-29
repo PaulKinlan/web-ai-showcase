@@ -330,6 +330,8 @@
       let modelReady = false;
       let running = false;
       let runToken = 0;
+      let queueEpoch = 0;
+      let uploadErrPending = false;
       let elapsedTimer = 0;
       let nextId = 0;
       let items = [];
@@ -397,21 +399,28 @@
           });
           added += 1;
         }
+        if (added) uploadErrPending = false;
         afterEnqueue(added, list.length - added);
       }
 
       async function addFiles(files, how) {
+        const myEpoch = queueEpoch;
         let added = 0;
         let rejected = 0;
         let failed = 0;
         let lastError = "";
         for (const file of files) {
+          if (myEpoch !== queueEpoch) return;
           if (items.length >= MAX_QUEUE) {
             rejected += 1;
             continue;
           }
           try {
             const { img, objectUrl, name } = await loadImageFile(file);
+            if (myEpoch !== queueEpoch) {
+              URL.revokeObjectURL(objectUrl);
+              return;
+            }
             items.push({
               id: `q${++nextId}`,
               name: uniqueName(how === "paste" && !file.name ? "pasted-image.png" : name),
@@ -429,23 +438,30 @@
             });
             added += 1;
           } catch (err) {
+            if (myEpoch !== queueEpoch) return;
             failed += 1;
             lastError = `Could not add "${file.name || "image"}": ${err?.message || err}`;
           }
         }
+        if (myEpoch !== queueEpoch) return;
         afterEnqueue(added, rejected, { failed, lastError });
       }
 
       function afterEnqueue(added, skipped, { failed = 0, lastError = "" } = {}) {
         if (added && !selectedItemId) selectedItemId = items[0]?.id ?? null;
+        if (failed) uploadErrPending = true;
+        else if (added) uploadErrPending = false;
         renderAll();
+        if (failed) {
+          setStatus(`${lastError}${failed > 1 ? ` (+${failed - 1} more failed)` : ""}${added ? ` · ${added} other photo(s) queued — press Run queue when ready.` : ""}`, "err");
+          return;
+        }
         if (added) {
           setStatus(`Added ${added} image(s)${skipped ? `, skipped ${skipped} already queued` : ""}.${modelReady ? "" : " Load YOLOS-Small above to run the queue."}`);
           if (modelReady && !running) void runQueue();
         } else if (skipped) {
           setStatus(`Nothing new added — ${skipped} image(s) already queued.`);
         }
-        if (failed) setStatus(`${lastError}${failed > 1 ? ` (+${failed - 1} more failed)` : ""}${added ? ` · ${added} other image(s) added.` : ""}`, "err");
       }
 
       async function runQueue() {
@@ -454,6 +470,7 @@
           setStatus("Load YOLOS-Small above first — the queue runs entirely on this device.", "err");
           return;
         }
+        uploadErrPending = false;
         const token = ++runToken;
         const edge = Number(batchEdge.value) || 800;
         running = true;
@@ -500,7 +517,7 @@
               item.status = "error";
               item.error = String(err?.message || err);
             } finally {
-              stopElapsedTimer();
+              if (token === runToken) stopElapsedTimer();
             }
             renderAll();
           }
@@ -512,8 +529,8 @@
             s.error ? "err" : "ok",
           );
         } finally {
-          stopElapsedTimer();
           if (token === runToken) {
+            stopElapsedTimer();
             running = false;
             syncControls();
             renderAll();
@@ -550,17 +567,30 @@
         const idx = items.findIndex((it) => it.id === id);
         if (idx < 0) return;
         const [it] = items.splice(idx, 1);
-        if (it.status === "running") it.status = "cancelled";
+        const wasRunning = it.status === "running";
+        if (wasRunning) {
+          it.status = "cancelled";
+          runToken += 1;
+          stopElapsedTimer();
+          running = false;
+        }
         if (it.objectUrl) URL.revokeObjectURL(it.objectUrl);
         if (selectedItemId === id) {
           selectedItemId = items[Math.min(idx, items.length - 1)]?.id ?? null;
           selectedDetId = null;
         }
+        syncControls();
         renderAll();
-        setStatus(`Removed ${it.name} from the queue.`);
+        if (wasRunning && modelReady && items.some((x) => x.status === "queued")) {
+          void runQueue();
+        } else {
+          setStatus(`Removed ${it.name} from the queue.`);
+        }
       }
 
       function clearQueue() {
+        queueEpoch += 1;
+        uploadErrPending = false;
         runToken += 1;
         stopElapsedTimer();
         running = false;
@@ -766,8 +796,10 @@
         else {
           loadImageElement(it.url).then((img) => {
             it.img = img;
+            if (selectedItemId !== it.id) return;
             draw(img);
           }).catch((err) => {
+            if (selectedItemId !== it.id) return;
             $("preview-caption").textContent = `Could not decode ${it.name}: ${err?.message || err}`;
           });
         }
@@ -875,7 +907,10 @@
         dropZone: $("drop-zone"),
         multiple: true,
         onFiles: (files, how) => void addFiles(files, how),
-        onReject: (msg) => setStatus(msg, "err"),
+        onReject: (msg) => {
+          uploadErrPending = true;
+          setStatus(msg, "err");
+        },
       });
 
       createModelLoader({
@@ -895,6 +930,7 @@
         onReady: () => {
           modelReady = true;
           syncControls();
+          if (uploadErrPending) return;
           if (items.some((it) => it.status === "queued")) {
             setStatus("YOLOS-Small ready (WASM q8, 56.96 MB). Running starter queue…");
             void runQueue();
@@ -905,6 +941,8 @@
         onError: (err) => {
           modelReady = false;
           stopElapsedTimer();
+          running = false;
+          syncControls();
           if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
         },
         dispose: async () => {
@@ -925,6 +963,7 @@
       });
 
       window.addEventListener("pagehide", () => {
+        queueEpoch += 1;
         runToken += 1;
         stopElapsedTimer();
         for (const it of items) if (it.objectUrl) URL.revokeObjectURL(it.objectUrl);

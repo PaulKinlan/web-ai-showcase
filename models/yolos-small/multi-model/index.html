@@ -192,8 +192,8 @@
         <p>
           Sampling the outer corners of a bounding box often picks up walls or sky behind the object. Here,
           <code>computeBoxDepthStats()</code> reads an exact 256-bin histogram over the inner 70% core of each
-          YOLOS-Small box in the Depth Anything v2 inverse-depth map (`255` = nearest, `0` = farthest) and reports the
-          median plus interquartile range (`p25–p75`) in O(box area) with zero sorting allocations.
+          YOLOS-Small box in the Depth Anything v2 inverse-depth map (<code>255</code> = nearest, <code>0</code> = farthest) and reports the
+          median plus interquartile range (<code>p25–p75</code>) in O(box area) with zero sorting allocations.
         </p>
         <details class="show-code" data-src="../yolos-core.mjs" data-lines="833-903" data-label="yolos-core.mjs — computeBoxDepthStats()">
           <summary>Show the code — inner-core 256-bin depth median and IQR calculation</summary>
@@ -261,6 +261,10 @@
       let s1Ready = false;
       let s2Ready = false;
       let busy = false;
+      let activeStage = 0;
+      let hasInputError = false;
+      let s1ReleasedAt = -Infinity;
+      let s2ReleasedAt = -Infinity;
       let imgSeq = 0;
       let runSeq = 0;
       let elapsedTimer = 0;
@@ -270,6 +274,11 @@
       let s1 = null; // { detections, width, height, toSource, sourceWidth, sourceHeight, ms }
       let s2 = null; // { width, height, gray, bitmap, ms }
       let selectedId = null;
+
+      function clearDepthResult() {
+        s2?.bitmap?.close?.();
+        s2 = null;
+      }
 
       function stopElapsedTimer() {
         if (elapsedTimer) {
@@ -407,34 +416,47 @@
         syncControls();
       }
 
-      async function runPipeline() {
+      async function runPipeline({ force = false } = {}) {
         if (!source || busy || (!s1Ready && !s2Ready)) return;
+        if (force) {
+          if (s1Ready) s1 = null;
+          if (s2Ready) clearDepthResult();
+        }
         const my = ++runSeq;
         busy = true;
+        activeStage = 0;
         syncControls();
         try {
           const prep = prepareRgb(source, { maxEdge: 1280 });
-          if (s1Ready && !s1) {
-            const t0 = performance.now();
-            stopElapsedTimer();
-            setStatus(`Stage 1: running YOLOS-Small on ${sourceLabel}… 0.0 s`);
-            elapsedTimer = setInterval(() => {
+          while (my === runSeq && ((s1Ready && !s1) || (s2Ready && !s2))) {
+            if (s1Ready && !s1) {
+              activeStage = 1;
+              const t0 = performance.now();
+              stopElapsedTimer();
+              setStatus(`Stage 1: running YOLOS-Small on ${sourceLabel}… 0.0 s`);
+              elapsedTimer = setInterval(() => {
+                if (my !== runSeq) return;
+                setStatus(`Stage 1: running YOLOS-Small on ${sourceLabel}… ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+              }, 250);
+              const detRes = await detector.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR });
+              if (my === runSeq) stopElapsedTimer();
               if (my !== runSeq) return;
-              setStatus(`Stage 1: running YOLOS-Small on ${sourceLabel}… ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-            }, 250);
-            const detRes = await detector.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR });
-            stopElapsedTimer();
-            if (my !== runSeq) return;
-            s1 = { ...detRes, toSource: prep.toSource, sourceWidth: prep.sourceWidth, sourceHeight: prep.sourceHeight };
-            renderAll();
+              s1 = { ...detRes, toSource: prep.toSource, sourceWidth: prep.sourceWidth, sourceHeight: prep.sourceHeight };
+              renderAll();
+            } else if (s2Ready && !s2) {
+              activeStage = 2;
+              setStatus(`Stage 2: running Depth Anything v2 Small on ${sourceLabel}…`);
+              const depthRes = await depthClient.estimate({ rgb: prep.rgb, width: prep.width, height: prep.height });
+              if (my !== runSeq) {
+                depthRes?.bitmap?.close?.();
+                return;
+              }
+              clearDepthResult();
+              s2 = depthRes;
+              renderAll();
+            }
           }
-          if (s2Ready && !s2) {
-            setStatus(`Stage 2: running Depth Anything v2 Small on ${sourceLabel}…`);
-            const depthRes = await depthClient.estimate({ rgb: prep.rgb, width: prep.width, height: prep.height });
-            if (my !== runSeq) return;
-            s2 = depthRes;
-            renderAll();
-          }
+          if (my !== runSeq) return;
           if (s1 && s2) {
             const sp = currentSpatial();
             setStatus(`Spatialized ${sp.total} object(s): ${sp.bands.foreground} foreground, ${sp.bands["mid-ground"]} mid-ground, ${sp.bands.background} background (YOLOS ${s1.ms} ms + Depth ${s2.ms} ms).`, "ok");
@@ -444,12 +466,13 @@
             setStatus(`Stage 2 depth map finished (${s2.ms} ms). Load Stage 1 (YOLOS-Small) to detect objects.`);
           }
         } catch (err) {
-          stopElapsedTimer();
+          if (my === runSeq) stopElapsedTimer();
           if (my !== runSeq || err?.isDisposed) return;
           setStatus(`Spatializer failed: ${err?.message || err}`, "err");
         } finally {
-          stopElapsedTimer();
           if (my === runSeq) {
+            stopElapsedTimer();
+            activeStage = 0;
             busy = false;
             syncControls();
           }
@@ -462,9 +485,10 @@
         source = newSource;
         sourceLabel = label;
         s1 = null;
-        s2 = null;
+        clearDepthResult();
         selectedId = null;
         runSeq += 1;
+        activeStage = 0;
         stopElapsedTimer();
         busy = false;
         renderAll();
@@ -483,16 +507,20 @@
         try {
           const img = await loadImageElement(resolveMediaUrl(sample.path));
           if (my !== imgSeq) return;
+          hasInputError = false;
+          $("drop-title").textContent = "Drop a photo, click, or paste (Ctrl/Cmd+V)";
           await setSource(img, sample.label);
         } catch (err) {
-          if (my === imgSeq) setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          }
         }
       }
 
       async function handleFiles(files, how) {
         const file = files[0];
         const my = ++imgSeq;
-        markSample("");
         setStatus(`Decoding ${how === "paste" ? "pasted image" : `"${file.name}"`}…`);
         try {
           const { img, objectUrl: url, name } = await loadImageFile(file);
@@ -500,10 +528,15 @@
             URL.revokeObjectURL(url);
             return;
           }
+          hasInputError = false;
+          markSample("");
           $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
           await setSource(img, name, url);
         } catch (err) {
-          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Image error: ${err?.message || err}`, "err");
+          }
         }
       }
 
@@ -554,12 +587,15 @@
         input: fileInput,
         dropZone: $("drop-zone"),
         onFiles: handleFiles,
-        onReject: (msg) => setStatus(msg, "err"),
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
         isLocked: () => busy,
       });
       thresh.addEventListener("input", renderAll);
       viewMode.addEventListener("change", renderAll);
-      runBtn.addEventListener("click", () => void runPipeline());
+      runBtn.addEventListener("click", () => void runPipeline({ force: true }));
       $("exp-csv").addEventListener("click", () => exportSpatial("csv"));
       $("exp-json").addEventListener("click", () => exportSpatial("json"));
 
@@ -581,32 +617,49 @@
         onReady: () => {
           s1Ready = true;
           syncControls();
-          if (source && !s1 && !busy) void runPipeline();
+          if (source && !hasInputError && !s1 && !busy) void runPipeline();
         },
         onError: (err) => {
           s1Ready = false;
-          stopElapsedTimer();
-          busy = false;
+          if (activeStage === 1) {
+            runSeq += 1;
+            stopElapsedTimer();
+            activeStage = 0;
+            busy = false;
+          }
           syncControls();
           if (!err?.isDisposed) setStatus(`Stage 1 (YOLOS-Small) failed to load: ${err?.message || err}. Use Retry.`, "err");
         },
         dispose: async () => {
-          runSeq += 1;
-          stopElapsedTimer();
           s1Ready = false;
-          busy = false;
+          s1 = null;
+          if (activeStage === 1) {
+            runSeq += 1;
+            stopElapsedTimer();
+            activeStage = 0;
+            busy = false;
+          }
           detector.dispose("YOLOS-Small released from memory");
         },
         onDispose: () => {
           s1Ready = false;
-          stopElapsedTimer();
-          busy = false;
+          s1 = null;
+          s1ReleasedAt = performance.now();
+          if (activeStage === 1) {
+            runSeq += 1;
+            stopElapsedTimer();
+            activeStage = 0;
+            busy = false;
+          }
+          renderAll();
           syncControls();
-          setStatus(
-            s2Ready
-              ? "Stage 1 (YOLOS-Small) released from memory. Stage 2 (Depth Anything v2) remains ready."
-              : "Stage 1 (YOLOS-Small) released from memory.",
-          );
+          if (s2Ready) {
+            setStatus("Stage 1 (YOLOS-Small) released from memory. Stage 2 (Depth Anything v2) remains ready.");
+          } else if (performance.now() - s2ReleasedAt < 2000) {
+            setStatus("Both models released from memory.");
+          } else {
+            setStatus("Stage 1 (YOLOS-Small) released from memory.");
+          }
         },
       });
 
@@ -628,29 +681,46 @@
         onReady: () => {
           s2Ready = true;
           syncControls();
-          if (source && !s2 && !busy) void runPipeline();
+          if (source && !hasInputError && !s2 && !busy) void runPipeline();
         },
         onError: (err) => {
           s2Ready = false;
-          busy = false;
+          if (activeStage === 2) {
+            runSeq += 1;
+            activeStage = 0;
+            busy = false;
+          }
           syncControls();
           if (!err?.isDisposed) setStatus(`Stage 2 (Depth Anything v2) failed to load: ${err?.message || err}. Use Retry.`, "err");
         },
         dispose: async () => {
-          runSeq += 1;
           s2Ready = false;
-          busy = false;
+          clearDepthResult();
+          if (activeStage === 2) {
+            runSeq += 1;
+            activeStage = 0;
+            busy = false;
+          }
           depthClient.dispose("Depth Anything v2 released from memory");
         },
         onDispose: () => {
           s2Ready = false;
-          busy = false;
+          clearDepthResult();
+          s2ReleasedAt = performance.now();
+          if (activeStage === 2) {
+            runSeq += 1;
+            activeStage = 0;
+            busy = false;
+          }
+          renderAll();
           syncControls();
-          setStatus(
-            s1Ready
-              ? "Stage 2 (Depth Anything v2) released from memory. Stage 1 (YOLOS-Small) remains ready."
-              : "Stage 2 (Depth Anything v2) released from memory.",
-          );
+          if (s1Ready) {
+            setStatus("Stage 2 (Depth Anything v2) released from memory. Stage 1 (YOLOS-Small) remains ready.");
+          } else if (performance.now() - s1ReleasedAt < 2000) {
+            setStatus("Both models released from memory.");
+          } else {
+            setStatus("Stage 2 (Depth Anything v2) released from memory.");
+          }
         },
       });
 
@@ -661,7 +731,9 @@
 
       window.addEventListener("pagehide", () => {
         runSeq += 1;
+        activeStage = 0;
         stopElapsedTimer();
+        clearDepthResult();
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         revokePendingDownloads();
         detector.dispose("Page closed");

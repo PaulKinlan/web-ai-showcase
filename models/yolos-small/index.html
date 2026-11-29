@@ -308,6 +308,7 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
       const cam = createCamGuard();
       let modelReady = false;
       let busy = false;
+      let hasInputError = false;
       let runSeq = 0;
       let imgSeq = 0;
       let elapsedTimer = 0;
@@ -562,6 +563,7 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
 
       async function selectSample(sample) {
         const my = ++imgSeq;
+        hasInputError = false;
         stopCamera();
         markSample(sample.id);
         $("drop-title").textContent = "Drop a photo here, or click / tap to choose one";
@@ -571,15 +573,18 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
           if (my !== imgSeq) return;
           await setSource(img, sample.label);
         } catch (err) {
-          if (my === imgSeq) setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          }
         }
       }
 
       async function handleFiles(files, how) {
         const file = files[0];
         const my = ++imgSeq;
+        hasInputError = false;
         stopCamera();
-        markSample("");
         setStatus(`Decoding ${how === "paste" ? "pasted image" : `"${file.name}"`}…`);
         try {
           const { img, objectUrl: url, name } = await loadImageFile(file);
@@ -587,10 +592,14 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
             URL.revokeObjectURL(url);
             return;
           }
+          markSample("");
           $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
           await setSource(img, name, url);
         } catch (err) {
-          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Image error: ${err?.message || err}`, "err");
+          }
         }
       }
 
@@ -640,15 +649,22 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
         snapBtn.hidden = true;
         camCancel.hidden = true;
         camBtn.hidden = false;
+        camBtn.disabled = busy;
       }
 
       camBtn.addEventListener("click", async () => {
         imgSeq += 1;
+        hasInputError = false;
+        camBtn.disabled = true;
+        camCancel.hidden = false;
         setStatus("Requesting camera permission — the video stays on this device…");
         try {
           video.hidden = false;
           const res = await cam.start(video);
-          if (res.aborted) return;
+          if (res.aborted) {
+            stopCamera();
+            return;
+          }
           camBtn.hidden = true;
           snapBtn.hidden = false;
           camCancel.hidden = false;
@@ -662,6 +678,7 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
       snapBtn.addEventListener("click", async () => {
         try {
           const shot = snapshotVideo(video);
+          hasInputError = false;
           stopCamera();
           markSample("");
           $("drop-title").textContent = `Camera photo (${shot.width}×${shot.height})`;
@@ -680,6 +697,7 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
           const file = await readClipboardImage();
           await handleFiles([file], "paste");
         } catch (err) {
+          hasInputError = true;
           setStatus(err?.message || String(err), "err");
         }
       });
@@ -690,7 +708,10 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
         input: fileInput,
         dropZone: $("drop-zone"),
         onFiles: handleFiles,
-        onReject: (msg) => setStatus(msg, "err"),
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
         isLocked: () => busy,
       });
       thresh.addEventListener("input", render);
@@ -712,8 +733,12 @@ const boxes = await detector(image, { threshold: 0.15, percentage: false });
         },
         onReady: () => {
           modelReady = true;
-          setStatus("YOLOS-Small ready (WASM q8, 56.96 MB).");
-          if (source) void runDetection();
+          if (source && !hasInputError) {
+            setStatus("YOLOS-Small ready (WASM q8, 56.96 MB).");
+            void runDetection();
+          } else if (!hasInputError) {
+            setStatus("YOLOS-Small ready (WASM q8, 56.96 MB).");
+          }
         },
         onError: (err) => {
           modelReady = false;
