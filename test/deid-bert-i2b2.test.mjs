@@ -433,6 +433,31 @@ test("all 5 routes, worker, client and CSS satisfy static, concurrency and desig
     practical.includes("uploadSeq++;\n        readingFile = false;"),
     "typing or preset switch resets readingFile alongside uploadSeq",
   );
+  assert.ok(
+    practical.includes("let loadedOk = false;") &&
+      practical.includes("loadedOk = true;") &&
+      practical.includes("if (loadedOk && modelReady && queueNotes.length && !processing)"),
+    "failed upload preserves error status without auto-running stale queue",
+  );
+  assert.ok(
+    practical.includes("if (!rawBatchResults?.length) return;") &&
+      practical.includes("if (rawBatchResults?.length === 0) rawBatchResults = null;"),
+    "mid-note-1 cancel clears empty rawBatchResults array",
+  );
+  assert.ok(
+    mm.includes("if (s1.proof.clean)") && mm.includes("s1.proof.leakedCount"),
+    "Stage 1 status derives clean/warning text and kind from s1.proof.clean",
+  );
+  assert.ok(
+    mm.includes("followUpRun = false;\n        clearStage2Outputs();"),
+    "triage label / multi-label changes clear followUpRun",
+  );
+  const basics = read("basics/index.html");
+  assert.ok(
+    basics.includes('for (const b of document.querySelectorAll("#subwordChips button")) b.disabled = busy;') &&
+      /async function runAllBasics\(\)[\s\S]*?const mySeq = \+\+runSeq;/.test(basics),
+    "basics runAllBasics owns one runSeq and disables preset chips while busy",
+  );
 
   // Stage extraction contract (matches check-portfolio-acceptance.mjs STAGE_PATTERNS)
   const stageIds = new Set();
