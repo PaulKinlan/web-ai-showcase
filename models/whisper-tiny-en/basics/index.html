@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/whisper-tiny-en/basics/" />
+    <meta property="og:url" content="https://webai.show/models/whisper-tiny-en/basics/" />
+    <title>Basics: Fixed 30s Log-Mel Spectrogram Window — Whisper-Tiny EN · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect Whisper-Tiny EN's 80-bin Log-Mel spectrogram and benchmark 2s, 5s, 8s, and 11s slices of jfk.wav to see Whisper's constant 30-second zero-padded encoder latency contrasted with variable-length RoPE encoders."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../whisper-tiny-en.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📐</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">whisper-tiny-en</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · 80-bin Log-Mel &amp; 30s fixed encoder window · WASM q8 · 40.85 MB</p>
+      <h1>Inside Whisper-Tiny EN: <em>Fixed 30-Second Log-Mel Window</em></h1>
+      <p class="lede">
+        Whisper pads every short utterance to 30.0 seconds (480,000 samples → 3,000 mel frames × 80 bins)
+        before running its 4-layer encoder. Slice <code>jfk.wav</code> across <code>2 s, 5 s, 8 s, 11 s</code>
+        below to watch encoder work stay constant while variable-length RoPE encoders (like
+        <a href="../../moonshine-tiny/basics/">Moonshine Tiny</a>) scale linearly with clip duration.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Whisper-Tiny EN use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · 30s Mel Window</a>
+      <a href="../practical/">Practical · Batch Subtitler</a>
+      <a href="../wild/">Wild · Stress &amp; Traps</a>
+      <a href="../multi-model/">Multi-model · Voice → Ticket</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0">1 · Whisper-Tiny EN worker (40.85 MB q8 WASM)</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h" style="margin-top:0">2 · Live 80-bin Log-Mel &amp; 2s / 5s / 8s / 11s duration sweep</h2>
+
+        <div class="wte-row">
+          <label for="clipSelect">
+            Source clip
+            <select id="clipSelect">
+              <option value="jfk" selected>JFK inaugural (11.0 s · full 2s→11s sweep)</option>
+              <option value="libri">LibriSpeech Robin Hood (4.9 s · 2s→4.9s sweep)</option>
+            </select>
+          </label>
+          <label for="tsSelect">
+            Timestamps
+            <select id="tsSelect">
+              <option value="true" selected>On (return_timestamps: true)</option>
+              <option value="false">Off (text only)</option>
+            </select>
+          </label>
+          <label for="maxTokSelect">
+            Token cap (<code>max_new_tokens</code>)
+            <select id="maxTokSelect">
+              <option value="0" selected>Default (up to 448)</option>
+              <option value="48">48 tokens</option>
+              <option value="96">96 tokens</option>
+              <option value="192">192 tokens</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="wte-row">
+          <button id="sweepBtn" type="button" disabled>Run 2s / 5s / 8s / 11s sweep</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel sweep</button>
+          <label class="wte-file-zone" id="fileDropZone">
+            <input
+              id="fileInput"
+              class="wte-file-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac"
+              aria-label="Upload custom audio for scaling sweep"
+            />
+            <span>Upload audio to slice</span>
+          </label>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Whisper-Tiny EN above to inspect the 80-bin Log-Mel window and run the empirical slice sweep.
+        </p>
+
+        <canvas
+          id="melCanvas"
+          class="wte-mel-canvas"
+          width="820"
+          height="170"
+          role="img"
+          aria-label="80-bin Log-Mel spectrogram across Whisper's 30-second zero-padded encoder window"
+        ></canvas>
+
+        <canvas
+          id="scalingCanvas"
+          class="wte-chart"
+          width="820"
+          height="220"
+          role="img"
+          aria-label="Measured Whisper-Tiny EN latency in milliseconds versus clip duration in seconds"
+        ></canvas>
+
+        <div class="wte-metrics" aria-label="Constant 30s window latency summary">
+          <div class="wte-metric"><span>2s vs 11s latency</span><strong id="mRange">–</strong></div>
+          <div class="wte-metric"><span>Mean latency</span><strong id="mMean">–</strong></div>
+          <div class="wte-metric"><span>Min–max spread</span><strong id="mSpread">–</strong></div>
+          <div class="wte-metric"><span>2s zero-pad waste</span><strong id="mPad">–</strong></div>
+          <div class="wte-metric"><span>NaN count</span><strong id="mNan">–</strong></div>
+        </div>
+
+        <div class="wte-table-wrap">
+          <table class="wte-table">
+            <caption class="wte-sr-only">Measured Whisper-Tiny EN latency, active frames, chunks, and transcript per sub-clip</caption>
+            <thead>
+              <tr>
+                <th scope="col">Sub-clip</th>
+                <th scope="col">Active frames / 3000</th>
+                <th scope="col">Zero-pad %</th>
+                <th scope="col">Measured ms</th>
+                <th scope="col">Chunks</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="sweepBody">
+              <tr><td colspan="7" class="muted">Run the empirical sweep above to inspect real per-slice timings and timestamp chunks.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3 · Inspect transcription &amp; 80-bin Log-Mel code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="158-281">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>transcribe()</code> (30s chunking, timestamps &amp; real NaN check)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../whisper-tiny-en-core.mjs" data-lines="640-714">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>whisper-tiny-en-core.mjs</code> — <code>computeLogMelPreview()</code> (512-pt FFT + 80-bin Mel filterbank)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/Xenova/whisper-tiny.en" target="_blank" rel="noopener">Xenova/whisper-tiny.en</a>
+      (<strong>Apache-2.0</strong>) ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        computeFlatLatencyStats,
+        computeLogMelPreview,
+        estimatePaddingStats,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        PRESET_CLIPS,
+        SAMPLE_RATE,
+        SCALING_DURATIONS,
+        sliceDurationSec,
+      } from "../whisper-tiny-en-core.mjs";
+      import {
+        bindDropZone,
+        decodeAudioToMono16k,
+        drawMelSpectrogram,
+        drawScalingChart,
+        el,
+        fetchPresetPcm,
+        formatDisposeStatus,
+        isDisposedError,
+        WhisperTinyEnEngine,
+      } from "../whisper-tiny-en.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new WhisperTinyEnEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let sweepSeq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let hasInputError = false;
+      let lastDisposeReason = "";
+      let cancelRequested = false;
+      let sourcePcm = null;
+      let sourceLabel = "JFK inaugural";
+      let results = [];
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function syncButtons() {
+        const locked = busy || readingSource;
+        $("sweepBtn").disabled = !modelReady || locked || !sourcePcm;
+        $("cancelBtn").disabled = !busy;
+        $("clipSelect").disabled = locked;
+        $("tsSelect").disabled = locked;
+        $("maxTokSelect").disabled = locked;
+        $("fileInput").disabled = locked;
+      }
+
+      function targetDurationsForPcm(pcm) {
+        const totalSec = pcm.length / SAMPLE_RATE;
+        const list = SCALING_DURATIONS.filter((d) => d <= totalSec + 0.05);
+        if (!list.length || Math.abs(list[list.length - 1] - totalSec) > 0.35) {
+          list.push(Number(totalSec.toFixed(2)));
+        }
+        return list.map((d) => Math.min(Number(totalSec.toFixed(2)), d));
+      }
+
+      function drawCurrentMel(pcm) {
+        if (!pcm) return;
+        const mel = computeLogMelPreview(pcm, { cols: 150, padTo30s: true });
+        drawMelSpectrogram($("melCanvas"), mel, { showPadSplit: true });
+      }
+
+      function renderResults() {
+        drawScalingChart($("scalingCanvas"), results);
+        const body = $("sweepBody");
+        if (!results.length) {
+          body.replaceChildren(
+            el(
+              "tr",
+              null,
+              el("td", {
+                colSpan: 7,
+                className: "muted",
+                textContent: "Run the empirical sweep above to inspect real per-slice timings and timestamp chunks.",
+              }),
+            ),
+          );
+          for (const id of ["mRange", "mMean", "mSpread", "mPad", "mNan"]) $(id).textContent = "–";
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        let totalNan = 0;
+        for (const r of results) {
+          totalNan += r.nanCount || 0;
+          const pad = estimatePaddingStats(r.durationSec);
+          const chunkSummary = r.chunks?.length
+            ? r.chunks.map((c) => `[${c.start.toFixed(1)}–${c.end.toFixed(1)}s]`).join(" ")
+            : "off";
+          frag.append(
+            el(
+              "tr",
+              null,
+              el("td", { className: "mono", textContent: `${r.durationSec.toFixed(2)} s` }),
+              el("td", { className: "mono", textContent: `${pad.actualFrames} / ${pad.paddedFrames}` }),
+              el("td", { className: "mono", textContent: `${(pad.padFraction * 100).toFixed(1)}%` }),
+              el("td", { className: "mono", textContent: `${r.ms} ms` }),
+              el("td", { className: "mono", textContent: chunkSummary }),
+              el("td", { className: "mono", textContent: r.tokens != null ? String(r.tokens) : "–" }),
+              el("td", { textContent: r.text || "(empty)" }),
+            ),
+          );
+        }
+        body.replaceChildren(frag);
+
+        const stats = computeFlatLatencyStats(results);
+        const first = results[0];
+        const last = results[results.length - 1];
+        $("mRange").textContent = `${first.ms} ms → ${last.ms} ms`;
+        $("mMean").textContent = `${Math.round(stats.meanMs)} ms`;
+        $("mSpread").textContent = `${stats.spreadMs} ms`;
+        const firstPad = estimatePaddingStats(first.durationSec);
+        $("mPad").textContent = `${(firstPad.padFraction * 100).toFixed(1)}% zero-pad`;
+        const nanEl = $("mNan");
+        nanEl.textContent = `${totalNan} NaN`;
+        nanEl.className = totalNan === 0 ? "good" : "bad";
+      }
+
+      async function loadSelectedClip() {
+        if (busy) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
+        const id = $("clipSelect").value;
+        const preset = PRESET_CLIPS.find((p) => p.id === id) || PRESET_CLIPS[0];
+        try {
+          const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
+          sourcePcm = pcm;
+          sourceLabel = preset.shortLabel;
+          results = [];
+          drawCurrentMel(sourcePcm);
+          renderResults();
+          if (modelReady) void runSweep();
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runSweep() {
+        if (!modelReady || busy || readingSource || !sourcePcm) return;
+        const mySeq = ++sweepSeq;
+        cancelRequested = false;
+        busy = true;
+        results = [];
+        renderResults();
+        syncButtons();
+
+        const returnTimestamps = $("tsSelect").value === "true";
+        const maxNewTokens = Number($("maxTokSelect").value) || 0;
+        const durations = targetDurationsForPcm(sourcePcm);
+
+        try {
+          for (let i = 0; i < durations.length; i++) {
+            if (cancelRequested || mySeq !== sweepSeq || !modelReady) break;
+            const dur = durations[i];
+            const slice = sliceDurationSec(sourcePcm, dur, SAMPLE_RATE);
+            const actualDur = slice.length / SAMPLE_RATE;
+            drawCurrentMel(slice);
+            setStatus(`Benchmarking ${actualDur.toFixed(2)} s slice (${i + 1} / ${durations.length})…`);
+            const res = await engine.transcribe(slice, {
+              audioDur: actualDur,
+              returnTimestamps,
+              maxNewTokens,
+            });
+            if (cancelRequested || mySeq !== sweepSeq) break;
+            results.push({
+              durationSec: actualDur,
+              sampleCount: slice.length,
+              ms: res.ms,
+              chunks: res.chunks || [],
+              tokens: res.tokens,
+              nanCount: res.nanCount,
+              text: res.text,
+            });
+            renderResults();
+          }
+
+          if (mySeq !== sweepSeq) return;
+          drawCurrentMel(sourcePcm);
+          if (cancelRequested) {
+            setStatus(`Sweep cancelled after ${results.length} slice(s).`);
+          } else {
+            const stats = computeFlatLatencyStats(results);
+            setStatus(
+              `Sweep complete across ${results.length} slices of ${sourceLabel}: mean ${Math.round(stats.meanMs)} ms (spread ${stats.spreadMs} ms across 30s-padded runs).`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq !== sweepSeq || isDisposedError(err)) return;
+          setStatus(`Scaling sweep failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === sweepSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncButtons();
+          }
+        }
+      }
+
+      $("clipSelect").addEventListener("change", () => void loadSelectedClip());
+      $("sweepBtn").addEventListener("click", () => {
+        hasInputError = false;
+        void runSweep();
+      });
+      $("cancelBtn").addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        setStatus("Cancelling after active slice finishes…");
+      });
+
+      async function handleUpload(file) {
+        if (!file || busy || readingSource) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
+        setStatus(`Decoding ${file.name}…`);
+        try {
+          const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
+          if (!pcm.length) throw new Error("Decoded file has 0 samples.");
+          readingSource = false;
+          sourcePcm = pcm;
+          sourceLabel = file.name;
+          results = [];
+          drawCurrentMel(sourcePcm);
+          renderResults();
+          if (modelReady) void runSweep();
+          else setStatus(`Decoded ${file.name} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s).`);
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not decode ${file.name}: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      $("fileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) void handleUpload(f);
+        e.target.value = "";
+      });
+      const unbindDrop = bindDropZone($("fileDropZone"), (files) => {
+        const f = files?.[0];
+        if (f) void handleUpload(f);
+      });
+
+      void loadSelectedClip();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Whisper-Tiny EN",
+        model: {
+          modelId: "Xenova/whisper-tiny.en",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (!busy && !readingSource && !hasInputError && sourcePcm && !results.length) {
+            void runSweep();
+          } else if (!busy && !readingSource && !hasInputError) {
+            setStatus("Whisper-Tiny EN ready — click Run 2s / 5s / 8s / 11s sweep.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncButtons();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          sweepSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          engine.dispose(reason || "Whisper-Tiny EN released from memory");
+        },
+        onDispose: () => {
+          sweepSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          hasInputError = false;
+          syncButtons();
+          const msg = formatDisposeStatus("Whisper-Tiny EN", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      window.addEventListener("resize", () => {
+        if (sourcePcm) drawCurrentMel(sourcePcm);
+        drawScalingChart($("scalingCanvas"), results);
+      });
+
+      window.addEventListener("pagehide", () => {
+        sweepSeq += 1;
+        sourceSeq += 1;
+        busy = false;
+        readingSource = false;
+        unbindDrop();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
