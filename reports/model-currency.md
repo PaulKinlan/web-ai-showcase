@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T11:24:07.438Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T11:28:41.424Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **463** · scanned: **463** · unique HF repos health-checked: **583**
-  (459 cited · 438 weight-serving · 47 config/tokenizer-only)
+- Built routes: **465** · scanned: **465** · unique HF repos health-checked: **587**
+  (461 cited · 440 weight-serving · 47 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -306,6 +306,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `esm2-t30-150m-ur50d` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/esm2_t30_150M_UR50D`
 - `deberta-v3-base-mnli-fever-anli` (transformers.js, q8): `Xenova/DeBERTa-v3-base-mnli-fever-anli`
 - `opus-mt-zh-en` (transformers.js, q8): `Xenova/opus-mt-zh-en`
+- `openmed-ner-diseasedetect-biomed-335m` (transformers.js, q8): `onnx-community/OpenMed-NER-DiseaseDetect-BioMed-335M-ONNX`
 - `moonshine-tiny` (transformers.js, q8): `onnx-community/moonshine-tiny-ONNX`
 - `opus-mt-en-es` (transformers.js, q8): `Xenova/opus-mt-en-es`
 - `multilingual-embeddings` (transformers.js, q8): `Xenova/m2m100_418M`, `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
@@ -360,6 +361,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `gliner-zero-shot-ner` (raw-ort, q8): `onnx-community/gliner_small-v2.1`
 - `neobert` (transformers.js, q8): `onnx-community/NeoBERT-ONNX`
 - `opus-mt-en-ar` (transformers.js, q8): `Xenova/opus-mt-en-ar`
+- `opus-mt-pl-en` (transformers.js, q8): `Xenova/opus-mt-pl-en`
 - `detr-panoptic` (transformers.js, q8): `Xenova/detr-resnet-50-panoptic`
 - `mobileclip-zero-shot` (transformers.js, fp16/q8): `Xenova/mobileclip_s0`
 - `facial-expression` (transformers.js, q8): `Xenova/facial_emotions_image_detection`
