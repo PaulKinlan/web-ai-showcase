@@ -595,7 +595,7 @@ test("ClipLargeEngine and ClipBaseStageClient enforce FIFO, buffer cloning, coal
   await assert.rejects(s2, (err) => err?.isDisposed === true);
 });
 
-test("worker.js dispose followed immediately by load resolves ready cleanly", async () => {
+test("worker.js dispose followed immediately by load disposes pipe + model and resolves ready cleanly", async () => {
   const prevSelf = globalThis.self;
   const posted = [];
   let onMessage = null;
@@ -613,14 +613,26 @@ test("worker.js dispose followed immediately by load resolves ready cleanly", as
     );
     let pipeLoads = 0;
     let pipeDisposes = 0;
+    let modelDisposes = 0;
+    let resolveBlockedLoad;
     workerMod.setImporterForTest(async () => ({
       env: { allowLocalModels: true },
       RawImage: class {},
       pipeline: async () => {
         pipeLoads += 1;
+        if (pipeLoads === 3) {
+          await new Promise((r) => {
+            resolveBlockedLoad = r;
+          });
+        }
         return {
           dispose: async () => {
             pipeDisposes += 1;
+          },
+          model: {
+            dispose: async () => {
+              modelDisposes += 1;
+            },
           },
         };
       },
@@ -635,9 +647,25 @@ test("worker.js dispose followed immediately by load resolves ready cleanly", as
     await Promise.all([pDispose, pReload]);
 
     assert.equal(pipeDisposes, 1);
+    assert.equal(modelDisposes, 1);
     assert.equal(pipeLoads, 2);
     assert.equal(posted.some((m) => m.type === "disposed" && m.id === 10), true);
     assert.equal(posted.some((m) => m.type === "ready" && m.loadId === 2), true);
+
+    // Direct ensureLoaded cancelled by dispose throws with cancelledByEpoch + isDisposed and disposes stale pipe+model
+    const staleLoad = workerMod.ensureLoaded("q8", { emitReady: false, reqDisposeEpoch: 999 });
+    await assert.rejects(
+      staleLoad,
+      (err) => err?.cancelledByEpoch === true && err?.isDisposed === true,
+    );
+
+    const inFlight = onMessage({ data: { type: "load", dtype: "q4", loadId: 3 } });
+    while (!resolveBlockedLoad) await new Promise((r) => setTimeout(r, 5));
+    const cancelDispose = onMessage({ data: { type: "dispose", id: 11 } });
+    resolveBlockedLoad();
+    await Promise.all([inFlight, cancelDispose]);
+    assert.equal(pipeDisposes, 3);
+    assert.equal(modelDisposes, 3);
   } finally {
     globalThis.self = prevSelf;
   }

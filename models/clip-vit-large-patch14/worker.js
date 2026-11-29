@@ -40,6 +40,7 @@ function enqueueOp(fn) {
 function makeCancelError(message) {
   const err = new Error(message);
   err.cancelledByEpoch = true;
+  err.isDisposed = true;
   return err;
 }
 
@@ -63,13 +64,20 @@ function postProgress(p) {
   }
 }
 
+async function disposePipelineInstance(instance) {
+  try {
+    await instance?.dispose?.();
+  } catch { /* ignore */ }
+  try {
+    await instance?.model?.dispose?.();
+  } catch { /* ignore */ }
+}
+
 async function releaseCurrentPipe() {
   const old = pipe;
   pipe = null;
   activeDtype = null;
-  try {
-    await old?.dispose?.();
-  } catch { /* ignore */ }
+  await disposePipelineInstance(old);
 }
 
 async function disposeLoaded() {
@@ -143,9 +151,7 @@ export async function ensureLoaded(
     );
 
     if (isStale()) {
-      try {
-        await loaded?.dispose?.();
-      } catch { /* ignore */ }
+      await disposePipelineInstance(loaded);
       throw makeCancelError("CLIP ViT-Large/14 load cancelled by dispose or newer load");
     }
 
@@ -348,7 +354,7 @@ if (typeof self !== "undefined" && typeof self.addEventListener === "function") 
         await enqueueOp(() => classifyImage(data, reqDisposeEpoch));
       }
     } catch (err) {
-      if (err?.cancelledByEpoch) return;
+      if (err?.cancelledByEpoch || err?.isDisposed) return;
       post({ type: "error", id, loadId, message: String(err?.message ?? err) });
     }
   });
