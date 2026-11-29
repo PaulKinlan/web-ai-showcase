@@ -1,20 +1,20 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T00:37:11.102Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T00:53:02.517Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **362** · scanned: **362** · unique HF repos health-checked: **405**
-  (359 cited · 344 weight-serving · 43 config/tokenizer-only)
+- Built routes: **364** · scanned: **364** · unique HF repos health-checked: **409**
+  (361 cited · 346 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
 
-### Recorded vocabulary equivalences (36 routes)
+### Recorded vocabulary equivalences (37 routes)
 
 The transformers.js task a demo drives and the Hub `pipeline_tag` on the card are two vocabularies for the same work. These pairs are recorded in `scripts/model-task-vocabulary.mjs` as equivalent, with the reason, so they are reported as neither drift nor a defect — and an unrecorded mismatch is still reported:
 
 - `text-to-speech -> text-to-audio` × 10 — same behaviour — TJS task name vs card tag
+- `feature-extraction -> sentence-similarity` × 7 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
 - `text-classification -> text-ranking` × 7 — reranker driven as a classification pipeline (TJS has no text-ranking task)
-- `feature-extraction -> sentence-similarity` × 6 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
 - `audio-feature-extraction -> feature-extraction` × 2 — same behaviour — TJS audio task name vs card tag
 - `sentence-similarity -> feature-extraction` × 2 — same behaviour — TJS pipeline name vs card tag; the embedding is the retrieval model
 - `fill-mask -> text-generation` × 1 — spell-correction checkpoint driven as fill-mask over masked spans
@@ -184,6 +184,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `irony-detection` (transformers.js, q8): `Xenova/twitter-roberta-base-irony`
 - `clickbait-detection` (transformers.js, q8): `CoolpantsMcBadass/headline-classifier`
 - `stance-detection` (transformers.js, q8): `Factiverse/factiverse_stance_detection_ort_quantized`
+- `multi-qa-minilm-l6-cos-v1` (unknown, q8): `Xenova/multi-qa-MiniLM-L6-cos-v1`
 - `wav2vec2-large-xlsr-53-gender-recognition-librispeech` (transformers.js, q8): `Xenova/wav2vec2-large-xlsr-53-gender-recognition-librispeech`
 - `labse-embeddings` (transformers.js, q8): `Xenova/LaBSE`, `Xenova/nllb-200-distilled-600M`
 - `phi-3-5-mini-webllm` (webllm, q4f16_1): no explicit model id in source
@@ -275,6 +276,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `granite-docling-258m` (transformers.js, fp32): `onnx-community/granite-docling-258M-ONNX`
 - `bert-base-turkish-cased-ner` (transformers.js, fp32): no explicit model id in source · config-only: `akdeniz27/bert-base-turkish-cased-ner`
 - `pii-detection-redaction` (transformers.js, q8): `phatvo/deberta_finetuned_pii-ONNX`
+- `rtdetr-r50vd` (unknown, q8): `onnx-community/rtdetr_r50vd`
 - `mobilevit-small` (transformers.js, fp32): `Xenova/mobilevit-small`
 - `mobilenetv4-conv-small-e2400-r224-in1k` (transformers.js, fp32): `onnx-community/mobilenetv4_conv_small.e2400_r224_in1k`
 - `depth-anything-v2-large` (transformers.js, fp16): `onnx-community/depth-anything-v2-large`
