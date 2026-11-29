@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T14:03:22.327Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T14:06:45.432Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **480** · scanned: **480** · unique HF repos health-checked: **617**
-  (476 cited · 455 weight-serving · 50 config/tokenizer-only)
+- Built routes: **481** · scanned: **481** · unique HF repos health-checked: **619**
+  (477 cited · 456 weight-serving · 50 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -126,6 +126,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `multilingual-e5-small` (transformers.js, q8): `Xenova/multilingual-e5-small`
 - `nomic-embeddings` (transformers.js, q8): `Xenova/nomic-embed-text-v1`
 - `gpt2-text-generation` (transformers.js, int8): `Xenova/gpt2` · config-only: `Xenova/gpt2`
+- `clip-vit-large-patch14` (transformers.js, q8): `Xenova/clip-vit-large-patch14`
 - `roberta-fill-mask` (transformers.js, q8): `Xenova/roberta-base` · config-only: `Xenova/roberta-base`
 - `multilingual-e5-large` (transformers.js, q8): `Xenova/bge-reranker-base`, `Xenova/multilingual-e5-large`
 - `paraphrase-multilingual-mpnet-base-v2` (transformers.js, q8): `Xenova/paraphrase-multilingual-mpnet-base-v2`
