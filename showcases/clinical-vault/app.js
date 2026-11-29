@@ -573,26 +573,12 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     }
   }
 
-  function renderWorkbench() {
-    if (state.hasInputError) {
-      workbenchEl.replaceChildren(
-        el("p", {
-          class: "cv-empty-msg bad",
-          textContent: state.inputErrorMsg || "Could not load clinical input.",
-        }),
-      );
+  function renderTruncationBanner() {
+    if (state.hasInputError || !state.stage1Snapshot) {
       truncationBanner.hidden = true;
+      truncationBanner.textContent = "";
       return;
     }
-
-    if (!state.stage1Snapshot) {
-      workbenchEl.replaceChildren(
-        el("p", { class: "cv-raw-preview", textContent: state.sourceText }),
-      );
-      truncationBanner.hidden = true;
-      return;
-    }
-
     const truncMsgs = [];
     if (state.stage1Snapshot.truncated) {
       truncMsgs.push(
@@ -606,6 +592,29 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     }
     truncationBanner.hidden = truncMsgs.length === 0;
     truncationBanner.textContent = truncMsgs.join(" ");
+  }
+
+  function renderWorkbench() {
+    if (state.hasInputError) {
+      workbenchEl.replaceChildren(
+        el("p", {
+          class: "cv-empty-msg bad",
+          textContent: state.inputErrorMsg || "Could not load clinical input.",
+        }),
+      );
+      renderTruncationBanner();
+      return;
+    }
+
+    if (!state.stage1Snapshot) {
+      workbenchEl.replaceChildren(
+        el("p", { class: "cv-raw-preview", textContent: state.sourceText }),
+      );
+      renderTruncationBanner();
+      return;
+    }
+
+    renderTruncationBanner();
 
     const nodes = [];
     for (const seg of state.redaction.segments) {
@@ -710,6 +719,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
   }
 
   function renderStage2Qa() {
+    renderTruncationBanner();
     const cleanText = state.redaction?.stage2ContextText || "";
     const zCheck = state.redaction?.zeroPhiCheck ||
       { clean: true, leakedCount: 0, checkedCount: 0 };
@@ -825,6 +835,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     });
     if (invalidateStage2) {
       state.stage2Seq += 1;
+      state.stage2Busy = false;
       state.stage2Snapshot = null;
       state.stage2Meta = null;
     }
@@ -967,6 +978,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
 
     state.stage1Busy = true;
     state.stage2Seq += 1;
+    state.stage2Busy = false;
     state.stage2Snapshot = null;
     state.stage2Meta = null;
     syncControls();
@@ -1093,6 +1105,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     }
 
     if (
+      !state.stage1Snapshot ||
       myUploadSeq !== state.uploadSeq ||
       myStage2Seq !== state.stage2Seq ||
       myDispose2 !== clients.stage2.disposeSeq ||
@@ -1172,11 +1185,15 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     if (state.hasInputError || state.readingFile || state.packing) return;
 
     if (stageId === "stage1") {
-      if (!state.autoRanCore && !state.stage1Busy) {
+      if (!state.autoRanCore && !state.stage1Busy && !state.stage1Snapshot) {
         state.autoRanCore = true;
         setTimeout(() => {
           if (
-            !state.packing && !state.stage1Busy && !state.readingFile && state.ready.stage1 &&
+            !state.packing &&
+            !state.stage1Busy &&
+            !state.stage1Snapshot &&
+            !state.readingFile &&
+            state.ready.stage1 &&
             !state.hasInputError
           ) {
             void runStage1Deid({ chainStage2: true });
@@ -1187,7 +1204,10 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
       }
     } else if (stageId === "stage2") {
       if (
-        state.stage1Snapshot && !state.stage2Snapshot && !state.stage1Busy && !state.stage2Busy &&
+        state.stage1Snapshot &&
+        !state.stage2Snapshot &&
+        !state.stage1Busy &&
+        !state.stage2Busy &&
         state.activeQuestion.trim()
       ) {
         void runStage2Qa();
@@ -1197,20 +1217,28 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
 
   function onStageDispose(stageId) {
     state.ready[stageId] = false;
+    const hadInputError = state.hasInputError;
     state.hasInputError = false;
     state.inputErrorMsg = null;
+    if (hadInputError && state.sourceText.trim()) {
+      sourceMetaPill.textContent =
+        `${state.sourceFormat.toUpperCase()} · ${state.sourceText.length} chars · 0 bytes uploaded`;
+    }
 
     if (stageId === "stage1") {
       state.stage1Seq += 1;
       state.stage1Busy = false;
       state.stage1Snapshot = null;
       state.stage1Meta = null;
+      state.stage2Seq += 1;
+      state.stage2Busy = false;
+      state.stage2Snapshot = null;
+      state.stage2Meta = null;
       state.spanOverrides.clear();
       state.redaction = applyRedactionPolicy(state.sourceText, [], {
         mode: state.redactionMode,
         enabledCategories: state.enabledCategories,
       });
-      state.stage2Snapshot = null;
       renderAll();
 
       const s2Snap = stage2Loader?.getSnapshot?.();
@@ -1232,6 +1260,7 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
       state.stage2Busy = false;
       state.stage2Snapshot = null;
       state.stage2Meta = null;
+      if (hadInputError) renderWorkbench();
       renderStage2Qa();
       renderDiagnostics();
       syncControls();
@@ -1315,19 +1344,34 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
         "One click downloads & initialises Stage 1 (DeID-BERT i2b2, 108.5 MB) and Stage 2 (MobileBERT SQuAD2, 26.9 MB) strictly off the main thread.",
       tuckIndividual: false,
     });
+    let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {
       const wasPacking = state.packing;
-      state.packing = packSnap.state === "busy";
+      const isBusy = packSnap.state === "busy";
+      if (isBusy) {
+        const anyTeardown = Boolean(
+          packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
+        );
+        if (anyTeardown) packTeardownSeen = true;
+      }
+      state.packing = isBusy;
       if (wasPacking && !state.packing) {
+        const wasTeardown = packTeardownSeen;
+        packTeardownSeen = false;
+        if (wasTeardown) return;
         queueMicrotask(() => {
-          if (
-            !state.packing &&
-            state.ready.stage1 &&
-            !state.hasInputError &&
-            !state.readingFile &&
-            !state.stage1Busy
-          ) {
+          if (state.packing || state.hasInputError || state.readingFile) return;
+          if (state.ready.stage1 && !state.stage1Snapshot && !state.stage1Busy) {
+            state.autoRanCore = true;
             void runStage1Deid({ chainStage2: true });
+          } else if (
+            state.stage1Snapshot &&
+            state.ready.stage2 &&
+            !state.stage2Snapshot &&
+            !state.stage2Busy &&
+            state.activeQuestion.trim()
+          ) {
+            void runStage2Qa();
           }
         });
       }
@@ -1468,11 +1512,11 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
   applyNoteBtn.addEventListener("click", () => {
     if (state.readingFile) return;
     try {
-      const parsed = parseUploadedClinicalInput(noteEditor.value, "custom-note.txt");
+      const parsed = parseUploadedClinicalInput(noteEditor.value, "");
       loadClinicalSource({
         text: parsed.text,
         title: "Custom Clinical Note",
-        format: "txt",
+        format: parsed.format,
         presetId: null,
       });
     } catch (err) {
@@ -1611,11 +1655,11 @@ export function initClinicalVault({ createModelLoader, createModelPack, initStud
     if (text && text.trim()) {
       e.preventDefault();
       try {
-        const parsed = parseUploadedClinicalInput(text, "pasted-note.txt");
+        const parsed = parseUploadedClinicalInput(text, "");
         loadClinicalSource({
           text: parsed.text,
           title: "Pasted Clinical Note",
-          format: "txt",
+          format: parsed.format,
           presetId: null,
         });
       } catch (err) {
