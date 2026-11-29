@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/indobert-base-p1/basics/" />
+    <meta property="og:url" content="https://webai.show/models/indobert-base-p1/basics/" />
+    <title>
+      Basics: Mean vs CLS Pooling &amp; Indonesian Affix Fertility — indobert-base-p1 · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Live 4-condition ablation comparing Mean pooling vs [CLS] pooling at 512 and 128 tokens, plus an interactive Indonesian affix (me-/di-/ber-/ke-..-an) WordPiece tokenization fertility lab on Xenova/indobert-base-p1."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../indobert.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">indobert-base-p1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Mean vs [CLS] Pooling, Indonesian Affix Fertility &amp; 128/512 Cutoffs</p>
+      <h1>Pooling Ablation &amp; <em>Indonesian Affix</em> Tokenization Fertility</h1>
+      <p class="lede">
+        <code>indobenchmark/indobert-base-p1</code> is a bare pretrained <code>BertModel</code>: its
+        un-tuned <code>[CLS]</code> token collapses unrelated sentences into a narrow cone, while
+        <strong>Mean pooling</strong> recovers semantic separation. Below, compare 4 pooling/window
+        conditions and inspect how IndoBERT's 30,521-token WordPiece splits Indonesian
+        <code>me-</code>/<code>di-</code>/<code>ber-</code> affixes.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="indobert-base-p1 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Mean vs CLS &amp; Affixes</a>
+      <a href="../practical/">Practical: Semantic Search &amp; Clusters</a>
+      <a href="../wild/">Wild: Gaul, Code-Switch &amp; Negation</a>
+      <a href="../multi-model/">Multi-model: IndoBERT → FLORES-200 Guard</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h" style="margin-top:0">1. Load Model &amp; Run 4-Condition Pooling Ablation</h2>
+        <div id="loaderMount"></div>
+
+        <div class="ib-chips" id="presetChips" role="group" aria-label="Ablation scenarios"></div>
+
+        <div class="ib-field">
+          <label for="queryInput">Kalimat Referensi / Reference Sentence</label>
+          <input id="queryInput" type="text" dir="auto" autocomplete="off" />
+        </div>
+
+        <div class="ib-field">
+          <label for="candInput">
+            Kandidat (prefix with <code>[P]</code> for equivalent or <code>[D]</code> for distractor, one per line)
+          </label>
+          <textarea id="candInput" rows="6" dir="auto"></textarea>
+        </div>
+
+        <div class="ib-toolbar">
+          <button id="runBtn" type="button" disabled>Run 4-Condition Ablation (Mean/CLS × 512/128)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h" style="margin-top:0">2. Live Mean vs [CLS] Telemetry</h2>
+
+        <div class="ib-metrics" id="metricsRow" hidden>
+          <div class="ib-metric"><span>Mean @ 512 Margin</span><b id="mMean512">–</b></div>
+          <div class="ib-metric"><span>CLS @ 512 Margin</span><b id="mCls512">–</b></div>
+          <div class="ib-metric"><span>Mean @ 128 Margin</span><b id="mMean128">–</b></div>
+          <div class="ib-metric"><span>cos(Mean, CLS)</span><b id="mVecCos">–</b></div>
+          <div class="ib-metric"><span>Kendall τ (M vs C)</span><b id="mTau">–</b></div>
+          <div class="ib-metric"><span>Spearman ρ (M vs C)</span><b id="mRho">–</b></div>
+          <div class="ib-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="ib-split">
+          <div class="ib-card is-win">
+            <h3>Recommended: Mean Pooling @ 512 Tokens</h3>
+            <p class="muted ib-mono" id="meanMeta">Run ablation to score with Mean pooling across non-pad tokens.</p>
+            <ol class="ib-rank-list" id="meanList"></ol>
+          </div>
+          <div class="ib-card">
+            <h3>Baseline: [CLS] Token Pooling @ 512 Tokens</h3>
+            <p class="muted ib-mono" id="clsMeta">Run ablation to observe un-tuned [CLS] anisotropy compression.</p>
+            <ol class="ib-rank-list" id="clsList"></ol>
+          </div>
+        </div>
+
+        <div class="ib-card" style="margin-top:0.9rem">
+          <h3>4-Condition Separation Margin Chart</h3>
+          <canvas
+            id="ablationCanvas"
+            class="ib-canvas"
+            role="img"
+            aria-label="Bar chart comparing Indonesian separation margins across Mean and CLS pooling at 512 and 128 token limits"
+          ></canvas>
+        </div>
+
+        <div class="ib-card" style="margin-top:0.9rem">
+          <h3>Per-Candidate Drift &amp; Sequence Cutoff Table</h3>
+          <div class="ib-table-wrap">
+            <table class="ib-table">
+              <caption class="ib-sr-only">Per-candidate Mean vs CLS and 512-token vs 128-token cosine scores</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">Mean @512</th>
+                  <th scope="col">CLS @512</th>
+                  <th scope="col">Mean @128</th>
+                  <th scope="col">Δ (512−128)</th>
+                </tr>
+              </thead>
+              <tbody id="ablationTbody">
+                <tr><td colspan="7" class="muted">Run ablation above to compare all four configurations live.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="affix-h">
+        <h2 id="affix-h" style="margin-top:0">3. Indonesian Affix (me-/di-/ber-/ke-..-an) WordPiece Fertility Inspector</h2>
+        <p class="muted" style="margin-top:0">
+          Inspect live uncased Indonesian WordPiece splits (<code>[CLS]=2</code>, <code>[SEP]=3</code>,
+          <code>[UNK]=1</code>, <code>##</code> continuations) on complex derived Indonesian words,
+          regional terms, and <em>bahasa gaul</em>.
+        </p>
+
+        <div class="ib-field">
+          <label for="affixInput">Uji Morfologi &amp; Imbuhan / Affix &amp; Slang Test Phrases (one per line)</label>
+          <textarea id="affixInput" rows="4" dir="auto">mempertanggungjawabkan keberlanjutan lingkungan
+diperbincangkan karena ketidakadilan distribusi
+mengimplementasikan pembaruan aplikasi seluler
+gak jadi ikut otw bgt ke stasiun manggarai
+matur nuwun mas, barangipun sampun dikirim</textarea>
+        </div>
+
+        <div class="ib-toolbar">
+          <button id="affixBtn" type="button" disabled>Inspect WordPiece Affix Fertility</button>
+        </div>
+
+        <div class="ib-table-wrap">
+          <table class="ib-table">
+            <caption class="ib-sr-only">Indonesian WordPiece subword piece counts, fertility, detected affixes, and exact token chips</caption>
+            <thead>
+              <tr>
+                <th scope="col">Phrase</th>
+                <th scope="col">Words</th>
+                <th scope="col">Pieces</th>
+                <th scope="col">Fertility</th>
+                <th scope="col">Affixes</th>
+                <th scope="col">WordPiece Breakdown</th>
+              </tr>
+            </thead>
+            <tbody id="affixTbody">
+              <tr><td colspan="6" class="muted">Load the model and click Inspect WordPiece Affix Fertility.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="169-229">
+          <summary>Show the code: Indonesian uncased WordPiece &amp; 128/512 truncation inspector (worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../indobert-core.mjs" data-lines="251-282">
+          <summary>Show the code: Indonesian WordPiece fertility &amp; affix detector (indobert-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../indobert-core.mjs" data-lines="501-517">
+          <summary>Show the code: Kendall tau ranking correlation (indobert-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../practical/">Next: Practical (Indonesian Semantic Search &amp; Clusters) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        analyzeWordPieceFertility,
+        BASICS_PRESETS,
+        CLS_TOKEN_ID,
+        computeRetrievalStats,
+        computeSeparationMargin,
+        cosineSimilarity,
+        formatExportCsv,
+        formatExportJson,
+        kendallTauBetweenRankings,
+        MAX_POSITION_EMBEDDINGS,
+        PAD_TOKEN_ID,
+        rankByReference,
+        SEP_TOKEN_ID,
+        SHORT_SEQ_LIMIT,
+        spearmanBetweenRankings,
+        UNK_TOKEN_ID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../indobert-core.mjs";
+      import {
+        clearChildren,
+        IndobertEngine,
+        isDisposedError,
+        renderPoolingAblationCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../indobert.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new IndobertEngine();
+
+      let activePreset = BASICS_PRESETS[0];
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastAblation = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        $("runBtn").disabled = !modelReady || busy;
+        $("affixBtn").disabled = !modelReady || busy;
+        $("queryInput").disabled = busy;
+        $("candInput").disabled = busy;
+        $("affixInput").disabled = busy;
+        $("exportCsvBtn").disabled = busy || !lastAblation;
+        $("exportJsonBtn").disabled = busy || !lastAblation;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function clearInputError(msg = "") {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(msg || (modelReady ? "Ready." : ""));
+        }
+        syncControls();
+      }
+
+      function clearVisuals() {
+        lastAblation = null;
+        $("metricsRow").hidden = true;
+        $("meanMeta").textContent = "Run ablation to score with Mean pooling across non-pad tokens.";
+        $("clsMeta").textContent = "Run ablation to observe un-tuned [CLS] anisotropy compression.";
+        clearChildren($("meanList"));
+        clearChildren($("clsList"));
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "muted";
+        td.textContent = "Run ablation above to compare all four configurations live.";
+        tr.append(td);
+        $("ablationTbody").replaceChildren(tr);
+        const tr2 = document.createElement("tr");
+        const td2 = document.createElement("td");
+        td2.colSpan = 6;
+        td2.className = "muted";
+        td2.textContent = "Load the model and click Inspect WordPiece Affix Fertility.";
+        tr2.append(td2);
+        $("affixTbody").replaceChildren(tr2);
+        const c = $("ablationCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function parseTaggedCandidates() {
+        const lines = $("candInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        return lines.map((line, idx) => {
+          const m = line.match(/^\[(P|D)\]\s*(.+)$/i);
+          if (m) {
+            return {
+              id: `L${idx + 1}`,
+              paraphrase: m[1].toUpperCase() === "P",
+              text: m[2].trim(),
+            };
+          }
+          return { id: `L${idx + 1}`, paraphrase: idx < 2, text: line };
+        });
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of BASICS_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ib-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        clearInputError();
+        $("queryInput").value = preset.query;
+        $("candInput").value = preset.candidates
+          .map((c) => `[${c.paraphrase ? "P" : "D"}] ${c.text}`)
+          .join("\n");
+        renderPresetChips();
+        clearVisuals();
+        if (autoRun && modelReady) void runAblation();
+      }
+
+      function renderRankList(olEl, ranked) {
+        const frag = document.createDocumentFragment();
+        for (const r of ranked) {
+          const li = document.createElement("li");
+          li.className = r.item.paraphrase ? "ib-rank-item is-rel" : "ib-rank-item";
+          const head = document.createElement("div");
+          head.className = "ib-rank-head";
+          const ttl = document.createElement("strong");
+          ttl.textContent = `#${r.rank} · ${r.item.id} (${r.item.paraphrase ? "Equivalent" : "Distractor"})`;
+          const sc = document.createElement("span");
+          sc.className = "ib-mono";
+          sc.textContent = `cos ${r.score.toFixed(4)}`;
+          head.append(ttl, sc);
+          const track = document.createElement("div");
+          track.className = "ib-bar-track";
+          const fill = document.createElement("div");
+          fill.className = "ib-bar-fill";
+          fill.style.inlineSize = `${Math.max(4, Math.min(100, Math.max(0, r.score) * 100)).toFixed(1)}%`;
+          track.append(fill);
+          const txt = document.createElement("p");
+          txt.style.margin = "0.35rem 0 0";
+          txt.style.fontSize = "0.84rem";
+          txt.dir = "auto";
+          txt.textContent = r.item.text;
+          li.append(head, track, txt);
+          frag.append(li);
+        }
+        olEl.replaceChildren(frag);
+      }
+
+      function renderAblation(data) {
+        lastAblation = data;
+        $("metricsRow").hidden = false;
+        const fmt = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(4)}`;
+        $("mMean512").textContent = fmt(data.m512.margin.margin);
+        $("mMean512").className = data.m512.margin.margin >= 0 ? "is-good" : "is-bad";
+        $("mCls512").textContent = fmt(data.c512.margin.margin);
+        $("mMean128").textContent = fmt(data.m128.margin.margin);
+        $("mVecCos").textContent = data.vecCos.toFixed(4);
+        $("mTau").textContent = data.tau.toFixed(2);
+        $("mRho").textContent = data.rho.toFixed(2);
+        $("mNan").textContent = `${data.nanCount} NaN`;
+        $("mNan").className = data.nanCount === 0 ? "is-good" : "is-bad";
+
+        $("meanMeta").textContent =
+          `Margin ${fmt(data.m512.margin.margin)} · MRR@5 ${data.m512.ret.rr.toFixed(3)} · ${data.m512.out.ms} ms`;
+        $("clsMeta").textContent =
+          `Margin ${fmt(data.c512.margin.margin)} · MRR@5 ${data.c512.ret.rr.toFixed(3)} · ${data.c512.out.ms} ms`;
+
+        renderRankList($("meanList"), data.m512.ranked);
+        renderRankList($("clsList"), data.c512.ranked);
+
+        renderPoolingAblationCanvas($("ablationCanvas"), [
+          {
+            shortLabel: "Mean @ 512",
+            subLabel: "recommended",
+            margin: data.m512.margin.margin,
+            isRecommended: true,
+          },
+          {
+            shortLabel: "Mean @ 128",
+            subLabel: "short window",
+            margin: data.m128.margin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "CLS @ 512",
+            subLabel: "un-tuned",
+            margin: data.c512.margin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "CLS @ 128",
+            subLabel: "un-tuned",
+            margin: data.c128.margin.margin,
+            isRecommended: false,
+          },
+        ]);
+
+        const tbodyFrag = document.createDocumentFragment();
+        data.candidates.forEach((cand, i) => {
+          const sM512 = data.m512.byIdx[i];
+          const sC512 = data.c512.byIdx[i];
+          const sM128 = data.m128.byIdx[i];
+          const diff = sM512 - sM128;
+          const tok = data.m512.out.tokenCounts[i + 1] ?? 0;
+          const tr = document.createElement("tr");
+          const cells = [
+            { val: cand.id, cls: "ib-mono" },
+            { val: cand.paraphrase ? "Equivalent" : "Distractor", cls: "" },
+            { val: tok > 128 ? `${tok} (>128!)` : String(tok), cls: "ib-mono" },
+            { val: sM512.toFixed(4), cls: "ib-mono" },
+            { val: sC512.toFixed(4), cls: "ib-mono" },
+            { val: sM128.toFixed(4), cls: "ib-mono" },
+            { val: `${diff >= 0 ? "+" : ""}${diff.toFixed(4)}`, cls: "ib-mono" },
+          ];
+          for (const c of cells) {
+            const td = document.createElement("td");
+            if (c.cls) td.className = c.cls;
+            td.textContent = c.val;
+            tr.append(td);
+          }
+          tbodyFrag.append(tr);
+        });
+        $("ablationTbody").replaceChildren(tbodyFrag);
+        syncControls();
+      }
+
+      function renderAffixTable(texts, samplePieces) {
+        const frag = document.createDocumentFragment();
+        texts.forEach((txt, idx) => {
+          const pieces = samplePieces[idx] || [];
+          const fert = analyzeWordPieceFertility(txt, pieces);
+          const tr = document.createElement("tr");
+
+          const tdPhrase = document.createElement("td");
+          tdPhrase.dir = "auto";
+          tdPhrase.textContent = txt;
+
+          const tdWords = document.createElement("td");
+          tdWords.className = "ib-mono";
+          tdWords.textContent = String(fert.wordCount);
+
+          const tdPieces = document.createElement("td");
+          tdPieces.className = "ib-mono";
+          tdPieces.textContent = String(fert.pieceCount);
+
+          const tdFert = document.createElement("td");
+          tdFert.className = "ib-mono";
+          tdFert.textContent = `${fert.fertility.toFixed(2)}×`;
+
+          const tdAffix = document.createElement("td");
+          tdAffix.className = "ib-mono";
+          tdAffix.textContent = fert.affixTags.length ? fert.affixTags.join(", ") : "stem/slang";
+
+          const tdTokens = document.createElement("td");
+          const strip = document.createElement("div");
+          strip.className = "ib-token-strip";
+          for (const p of pieces) {
+            if (p.id === CLS_TOKEN_ID || p.id === SEP_TOKEN_ID || p.id === PAD_TOKEN_ID) continue;
+            const chip = document.createElement("span");
+            chip.className = p.id === UNK_TOKEN_ID
+              ? "ib-token-chip is-unk"
+              : String(p.piece).startsWith("##")
+              ? "ib-token-chip is-cont"
+              : "ib-token-chip";
+            chip.textContent = `${p.piece} (${p.id})`;
+            strip.append(chip);
+          }
+          tdTokens.append(strip);
+
+          tr.append(tdPhrase, tdWords, tdPieces, tdFert, tdAffix, tdTokens);
+          frag.append(tr);
+        });
+        $("affixTbody").replaceChildren(frag);
+      }
+
+      async function runAffixInspection() {
+        if (!modelReady || busy) return;
+        const lines = $("affixInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (!lines.length) {
+          hasInputError = true;
+          setStatus("Enter at least one Indonesian word or phrase to inspect WordPiece fertility.", {
+            isError: true,
+          });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Inspecting Indonesian WordPiece fertility for ${lines.length} phrase(s)…`);
+        try {
+          const out = await engine.embed(lines, {
+            pooling: "mean",
+            seqLimit: MAX_POSITION_EMBEDDINGS,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          renderAffixTable(lines, out.samplePieces);
+          setStatus(
+            `Inspected ${lines.length} Indonesian phrase(s) in ${out.ms} ms (${out.nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Affix inspection failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAblation() {
+        if (!modelReady || busy) return;
+        const query = $("queryInput").value.trim();
+        const candidates = parseTaggedCandidates();
+        if (!query || candidates.length < 2) {
+          hasInputError = true;
+          setStatus("Enter a reference sentence and at least two tagged candidate lines.", {
+            isError: true,
+          });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        const texts = [query, ...candidates.map((c) => c.text)];
+        setStatus("Running 4-condition ablation (Mean/CLS × 512/128 tokens) + affix inspection…");
+
+        try {
+          const runOne = async (pooling, seqLimit) => {
+            const out = await engine.embed(texts, { pooling, seqLimit });
+            const ranked = rankByReference(out.embeddings[0], out.embeddings.slice(1), candidates);
+            const byIdx = new Array(candidates.length).fill(0);
+            for (const r of ranked) byIdx[r.idx] = r.score;
+            return {
+              out,
+              ranked,
+              byIdx,
+              order: ranked.map((r) => r.idx),
+              margin: computeSeparationMargin(ranked),
+              ret: computeRetrievalStats(ranked, 5),
+            };
+          };
+
+          const m512 = await runOne("mean", MAX_POSITION_EMBEDDINGS);
+          if (mySeq !== runSeq || !modelReady) return;
+          const c512 = await runOne("cls", MAX_POSITION_EMBEDDINGS);
+          if (mySeq !== runSeq || !modelReady) return;
+          const m128 = await runOne("mean", SHORT_SEQ_LIMIT);
+          if (mySeq !== runSeq || !modelReady) return;
+          const c128 = await runOne("cls", SHORT_SEQ_LIMIT);
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const affixLines = $("affixInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (affixLines.length) {
+            const affixOut = await engine.embed(affixLines, {
+              pooling: "mean",
+              seqLimit: MAX_POSITION_EMBEDDINGS,
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+            renderAffixTable(affixLines, affixOut.samplePieces);
+          }
+
+          const vecCos = cosineSimilarity(m512.out.embeddings[0], c512.out.embeddings[0]);
+          const tau = kendallTauBetweenRankings(m512.order, c512.order);
+          const rho = spearmanBetweenRankings(m512.order, c512.order);
+          const nanCount =
+            (m512.out.nanCount || 0) +
+            (c512.out.nanCount || 0) +
+            (m128.out.nanCount || 0) +
+            (c128.out.nanCount || 0);
+
+          renderAblation({ query, candidates, m512, c512, m128, c128, vecCos, tau, rho, nanCount });
+          setStatus(
+            `4-condition ablation complete: Mean@512 ${m512.margin.margin.toFixed(4)} vs CLS@512 ${c512.margin.margin.toFixed(4)} (${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Ablation failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("queryInput").addEventListener("input", () => clearInputError());
+      $("candInput").addEventListener("input", () => clearInputError());
+      $("affixInput").addEventListener("input", () => clearInputError());
+      $("queryInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !busy) {
+          e.preventDefault();
+          void runAblation();
+        }
+      });
+      $("runBtn").addEventListener("click", () => void runAblation());
+      $("affixBtn").addEventListener("click", () => void runAffixInspection());
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        const rows = lastAblation.candidates.map((c, i) => ({
+          id: c.id,
+          role: c.paraphrase ? "Equivalent" : "Distractor",
+          tokens: lastAblation.m512.out.tokenCounts[i + 1] ?? 0,
+          mean_512: lastAblation.m512.byIdx[i].toFixed(6),
+          cls_512: lastAblation.c512.byIdx[i].toFixed(6),
+          mean_128: lastAblation.m128.byIdx[i].toFixed(6),
+          cls_128: lastAblation.c128.byIdx[i].toFixed(6),
+          text: c.text,
+        }));
+        triggerBlobDownload(
+          "indobert-base-p1-basics.csv",
+          formatExportCsv(rows, ["id", "role", "tokens", "mean_512", "cls_512", "mean_128", "cls_128", "text"]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        triggerBlobDownload(
+          "indobert-base-p1-basics.json",
+          formatExportJson({
+            route: "basics",
+            query: lastAblation.query,
+            mean512Margin: lastAblation.m512.margin.margin,
+            cls512Margin: lastAblation.c512.margin.margin,
+            mean128Margin: lastAblation.m128.margin.margin,
+            cls128Margin: lastAblation.c128.margin.margin,
+            vecCosMeanVsCls: lastAblation.vecCos,
+            kendallTau: lastAblation.tau,
+            spearmanRho: lastAblation.rho,
+            nanCount: lastAblation.nanCount,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastAblation) renderAblation(lastAblation);
+      });
+
+      applyPreset(BASICS_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "indobert-base-p1 (125.75 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/indobert-base-p1",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !lastAblation && !busy) {
+            void runAblation();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("indobert-base-p1 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearVisuals();
+          setStatus(
+            reason
+              ? `indobert-base-p1 released (${reason}).`
+              : "indobert-base-p1 released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

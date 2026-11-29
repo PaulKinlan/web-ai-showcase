@@ -1,0 +1,378 @@
+// indobenchmark/indobert-base-p1 Web Worker — off-main-thread 768-d Indonesian BertModel
+// encoder embeddings via shared ../../lib/webai.js (@huggingface/transformers 3.7.5, CPU WASM q8,
+// 125.75 MB first-visit download).
+//
+// Upstream: indobenchmark/indobert-base-p1 (MIT, ~124.5M params, Indo4B 23.43 GB corpus)
+// Loaded:   Xenova/indobert-base-p1 (12-layer BertModel, 30,521 uncased Indonesian WordPiece;
+//           config.vocab_size=50,000, [PAD]=0, [UNK]=1, [CLS]=2, [SEP]=3, [MASK]=4)
+// Artifact: onnx/model_quantized.onnx (125,042,382 B) + tokenizer.json (709,027 B) + configs (1,591 B)
+// Contract: bare BertModel (no MLM head) -> pipeline("feature-extraction", ...) outputs [N, 768]
+//           L2-normalized vectors under Mean (recommended) or [CLS] pooling.
+
+import { loadPipeline } from "../../lib/webai.js";
+import {
+  CLS_TOKEN_ID,
+  countNonFinite,
+  EMBEDDING_DIM,
+  l2Norm,
+  MAX_POSITION_EMBEDDINGS,
+  POOLING,
+  SEP_TOKEN_ID,
+  SHORT_SEQ_LIMIT,
+  UNK_TOKEN_ID,
+  WASM_DTYPE,
+  WASM_SIZE_MB,
+} from "./indobert-core.mjs";
+
+let pipe = null;
+let device = "wasm";
+let loadingPromise = null;
+let loadEpoch = 0;
+let disposeEpoch = 0;
+
+// Strictly FIFO serialization of all ONNX Runtime operations (load, embed, dispose).
+let opQueue = Promise.resolve();
+function enqueueOp(fn) {
+  const next = opQueue.then(fn, fn);
+  opQueue = next.catch(() => {});
+  return next;
+}
+
+function makeCancelError(message = "Operation cancelled by dispose or newer load") {
+  const err = new Error(message);
+  err.cancelledByEpoch = true;
+  err.isDisposed = true;
+  return err;
+}
+
+function post(msg) {
+  self.postMessage(msg);
+}
+
+const lastProgressAt = new Map();
+function postProgress(p) {
+  if (!p || p.status !== "progress") {
+    post({ type: "progress", p });
+    return;
+  }
+  const key = String(p.file || p.name || "");
+  const now = performance.now();
+  const prev = lastProgressAt.get(key) || 0;
+  const finished = p.total && p.loaded >= p.total;
+  if (finished || now - prev >= 150) {
+    lastProgressAt.set(key, now);
+    post({ type: "progress", p });
+  }
+}
+
+function readyPayload() {
+  return {
+    type: "ready",
+    device,
+    dtype: WASM_DTYPE,
+    sizeMB: WASM_SIZE_MB,
+    pooling: POOLING,
+    dim: EMBEDDING_DIM,
+    maxPositionEmbeddings: MAX_POSITION_EMBEDDINGS,
+  };
+}
+
+// Must never increment disposeEpoch (the single synchronous bump lives in the message handler).
+async function disposeLoaded() {
+  const prevPipe = pipe;
+  pipe = null;
+  loadingPromise = null;
+  if (prevPipe) {
+    try {
+      await prevPipe.model?.dispose?.();
+    } catch {
+      // Ignore model session disposal errors on teardown.
+    }
+    try {
+      await prevPipe.dispose?.();
+    } catch {
+      // Ignore pipeline disposal errors on teardown.
+    }
+  }
+}
+
+async function ensureLoaded({ emitReady = true, reqDispose = disposeEpoch } = {}) {
+  if (reqDispose !== disposeEpoch) {
+    throw makeCancelError("Load cancelled before start by dispose");
+  }
+
+  if (pipe) {
+    if (emitReady) post(readyPayload());
+    return pipe;
+  }
+
+  if (loadingPromise) {
+    const existing = await loadingPromise;
+    if (reqDispose !== disposeEpoch || !pipe) {
+      throw makeCancelError("Coalesced load cancelled by dispose");
+    }
+    if (emitReady) post(readyPayload());
+    return existing;
+  }
+
+  const myLoadEpoch = ++loadEpoch;
+  const myDispose = reqDispose;
+
+  const task = (async () => {
+    // Literal quoted model ID at loadPipeline call site (statically extractable stage contract).
+    const loaded = await loadPipeline({
+      task: "feature-extraction",
+      model: "Xenova/indobert-base-p1",
+      backend: "wasm",
+      dtype: "q8",
+      onProgress: postProgress,
+    });
+
+    if (myLoadEpoch !== loadEpoch || myDispose !== disposeEpoch) {
+      try {
+        await loaded.pipe?.model?.dispose?.();
+        await loaded.pipe?.dispose?.();
+      } catch {
+        // Ignore disposal error on cancelled load.
+      }
+      throw makeCancelError("Model load cancelled by dispose or newer load");
+    }
+
+    if (loaded.pipe?.tokenizer) {
+      loaded.pipe.tokenizer.model_max_length = MAX_POSITION_EMBEDDINGS;
+    }
+
+    pipe = loaded.pipe;
+    device = loaded.device || "wasm";
+    return pipe;
+  })();
+
+  loadingPromise = task;
+  try {
+    const resolved = await task;
+    if (myLoadEpoch !== loadEpoch || myDispose !== disposeEpoch || !pipe) {
+      throw makeCancelError("Model load invalidated right after completion");
+    }
+    if (emitReady) post(readyPayload());
+    return resolved;
+  } finally {
+    if (loadingPromise === task) {
+      loadingPromise = null;
+    }
+  }
+}
+
+/**
+ * Inspect real uncased Indonesian WordPiece token counts ([CLS]=2, [SEP]=3, [UNK]=1, [PAD]=0)
+ * without truncation so every route surfaces exact sequence lengths vs 128/512 cutoffs.
+ */
+function inspectTokens(texts, seqLimit = MAX_POSITION_EMBEDDINGS) {
+  const tokenizer = pipe?.tokenizer;
+  const tokenCounts = [];
+  const truncatedAtLimit = [];
+  const truncatedAt512 = [];
+  const clsIds = [];
+  const sepIds = [];
+  const unkCounts = [];
+  const samplePieces = [];
+
+  for (const raw of texts) {
+    const str = String(raw ?? "");
+    if (!tokenizer) {
+      tokenCounts.push(0);
+      truncatedAtLimit.push(false);
+      truncatedAt512.push(false);
+      clsIds.push(CLS_TOKEN_ID);
+      sepIds.push(SEP_TOKEN_ID);
+      unkCounts.push(0);
+      samplePieces.push([]);
+      continue;
+    }
+    try {
+      const encoded = tokenizer(str, { truncation: false, padding: false });
+      const ids = Array.from(encoded?.input_ids?.data || [], Number);
+      tokenCounts.push(ids.length);
+      truncatedAtLimit.push(ids.length > seqLimit);
+      truncatedAt512.push(ids.length > MAX_POSITION_EMBEDDINGS);
+      clsIds.push(ids.length > 0 ? ids[0] : CLS_TOKEN_ID);
+      sepIds.push(ids.length > 1 ? ids[ids.length - 1] : SEP_TOKEN_ID);
+      let unks = 0;
+      for (const id of ids) {
+        if (id === UNK_TOKEN_ID) unks += 1;
+      }
+      unkCounts.push(unks);
+
+      const previewIds = ids.slice(0, 24);
+      let pieces = [];
+      try {
+        if (typeof tokenizer.model?.convert_ids_to_tokens === "function") {
+          pieces = tokenizer.model.convert_ids_to_tokens(previewIds);
+        } else if (typeof tokenizer.convert_ids_to_tokens === "function") {
+          pieces = tokenizer.convert_ids_to_tokens(previewIds);
+        }
+      } catch {
+        pieces = previewIds.map((id) => `#${id}`);
+      }
+      samplePieces.push(pieces.map((p, idx) => ({ id: previewIds[idx], piece: String(p) })));
+    } catch {
+      tokenCounts.push(0);
+      truncatedAtLimit.push(false);
+      truncatedAt512.push(false);
+      clsIds.push(CLS_TOKEN_ID);
+      sepIds.push(SEP_TOKEN_ID);
+      unkCounts.push(0);
+      samplePieces.push([]);
+    }
+  }
+
+  return { tokenCounts, truncatedAtLimit, truncatedAt512, clsIds, sepIds, unkCounts, samplePieces };
+}
+
+/**
+ * Run Xenova/indobert-base-p1 feature-extraction with Mean (recommended) or [CLS] pooling + L2 norm.
+ */
+async function embed({
+  id,
+  texts = [],
+  pooling = POOLING,
+  seqLimit = MAX_POSITION_EMBEDDINGS,
+  reqDispose = disposeEpoch,
+}) {
+  const myDispose = reqDispose;
+  if (myDispose !== disposeEpoch) {
+    throw makeCancelError("Embed cancelled before queue start by dispose");
+  }
+  if (!pipe) {
+    await ensureLoaded({ emitReady: false, reqDispose: myDispose });
+  }
+  const myLoadEpoch = loadEpoch;
+  if (myDispose !== disposeEpoch || myLoadEpoch !== loadEpoch || !pipe) {
+    throw makeCancelError("Embed cancelled by dispose or reload");
+  }
+
+  const effectivePooling = pooling === "cls" ? "cls" : "mean";
+  const safeSeqLimit = seqLimit === SHORT_SEQ_LIMIT ? SHORT_SEQ_LIMIT : MAX_POSITION_EMBEDDINGS;
+  const list = Array.isArray(texts) ? texts.map((t) => String(t ?? "")) : [];
+
+  if (list.length === 0) {
+    post({
+      type: "result",
+      id,
+      texts: [],
+      embeddings: [],
+      postNorms: [],
+      tokenCounts: [],
+      truncatedAtLimit: [],
+      truncatedAt512: [],
+      clsIds: [],
+      sepIds: [],
+      unkCounts: [],
+      samplePieces: [],
+      nanCount: 0,
+      dim: EMBEDDING_DIM,
+      ms: 0,
+      device,
+      dtype: WASM_DTYPE,
+      pooling: effectivePooling,
+      seqLimit: safeSeqLimit,
+      sizeMB: WASM_SIZE_MB,
+    });
+    return;
+  }
+
+  const t0 = performance.now();
+  const tokInfo = inspectTokens(list, safeSeqLimit);
+
+  if (pipe.tokenizer) {
+    pipe.tokenizer.model_max_length = safeSeqLimit;
+  }
+
+  const out = await pipe(list, {
+    pooling: effectivePooling,
+    normalize: true,
+  });
+
+  if (myDispose !== disposeEpoch || myLoadEpoch !== loadEpoch || !pipe) {
+    throw makeCancelError("Embed result discarded after dispose or reload");
+  }
+
+  const dim = out.dims[out.dims.length - 1] || EMBEDDING_DIM;
+  const flat = out.data;
+  const embeddings = [];
+  const postNorms = [];
+  let nanCount = 0;
+
+  for (let i = 0; i < list.length; i++) {
+    const vec = Array.from(flat.subarray(i * dim, (i + 1) * dim));
+    nanCount += countNonFinite(vec);
+    embeddings.push(vec);
+    postNorms.push(l2Norm(vec));
+  }
+
+  const ms = Math.max(1, Math.round(performance.now() - t0));
+  post({
+    type: "result",
+    id,
+    texts: list,
+    embeddings,
+    postNorms,
+    tokenCounts: tokInfo.tokenCounts,
+    truncatedAtLimit: tokInfo.truncatedAtLimit,
+    truncatedAt512: tokInfo.truncatedAt512,
+    clsIds: tokInfo.clsIds,
+    sepIds: tokInfo.sepIds,
+    unkCounts: tokInfo.unkCounts,
+    samplePieces: tokInfo.samplePieces,
+    nanCount,
+    dim,
+    ms,
+    device,
+    dtype: WASM_DTYPE,
+    pooling: effectivePooling,
+    seqLimit: safeSeqLimit,
+    sizeMB: WASM_SIZE_MB,
+  });
+}
+
+self.addEventListener("message", (e) => {
+  const msg = e.data;
+  if (!msg || typeof msg.type !== "string") return;
+
+  if (msg.type === "dispose") {
+    disposeEpoch += 1;
+    loadEpoch += 1;
+    enqueueOp(async () => {
+      await disposeLoaded();
+      post({ type: "disposed" });
+    });
+    return;
+  }
+
+  if (msg.type === "load") {
+    const reqDispose = disposeEpoch;
+    enqueueOp(async () => {
+      try {
+        await ensureLoaded({ emitReady: true, reqDispose });
+      } catch (err) {
+        if (err?.cancelledByEpoch || err?.isDisposed) return;
+        post({ type: "error", id: null, message: String(err?.message ?? err) });
+      }
+    });
+  } else if (msg.type === "embed") {
+    const reqDispose = disposeEpoch;
+    enqueueOp(async () => {
+      try {
+        await embed({
+          id: msg.id,
+          texts: msg.texts,
+          pooling: msg.pooling,
+          seqLimit: msg.seqLimit,
+          reqDispose,
+        });
+      } catch (err) {
+        if (err?.cancelledByEpoch || err?.isDisposed) return;
+        post({ type: "error", id: msg.id ?? null, message: String(err?.message ?? err) });
+      }
+    });
+  }
+});
