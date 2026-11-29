@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/swin-tiny/wild/" />
+    <meta property="og:url" content="https://webai.show/models/swin-tiny/wild/" />
+    <title>Wild: Robustness, Window-Boundary &amp; Synset Ambiguity Lab · Swin-Tiny · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test Swin-Tiny (Xenova/swin-tiny-patch4-window7-224, Apache-2.0, 32.32 MB WASM q8) across Rotation, Center Crop, Blur, Low-Light, Horizontal Mirror, High Contrast, and half-window +14px shifts, plus audit top-5 ImageNet synset ambiguity live."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../swin.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🪟</text></svg>"
+    />
+    <style>
+      .sw-ret-track {
+        inline-size: 5.5rem;
+        block-size: 0.6rem;
+        border-radius: 999px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border);
+        overflow: hidden;
+        display: inline-block;
+        vertical-align: middle;
+        margin-inline-end: 0.4rem;
+      }
+      .sw-ret-fill {
+        display: block;
+        block-size: 100%;
+        background: var(--accent);
+      }
+      .sw-audit-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.85rem;
+        margin-block-end: 0.75rem;
+      }
+      .sw-audit-thumb {
+        inline-size: 5.5rem;
+        block-size: 5.5rem;
+        object-fit: cover;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        flex: none;
+      }
+    </style>
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Swin-Tiny</a>
+      <span aria-hidden="true">/</span>
+      <span>Wild</span>
+    </nav>
+
+    <header>
+      <div class="sw-badges">
+        <span class="sw-badge">image-classification · wild</span>
+        <span class="sw-badge sw-badge-accent">Rotation · Crop · Mirror · Blur · Low-Light · Synset Audit</span>
+        <span class="sw-badge">WASM q8 · 32.32 MB</span>
+        <span class="sw-badge sw-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Wild: Robustness, Window-Boundary &amp; Synset Ambiguity Lab</h1>
+      <p class="lede">
+        Shifted-window Transformers use fixed <strong>7×7 local windows</strong> with relative position
+        bias. Stress-test Swin-Tiny live across <strong>Rotation (90°/180°)</strong>,
+        <strong>Center Crop (60%)</strong>, <strong>Horizontal Mirror</strong>, <strong>Blur</strong>,
+        <strong>Low-Light</strong>, <strong>High Contrast</strong>, and a <strong>+14px half-window shift</strong>,
+        and audit how ImageNet-1k sibling synsets compete inside the top-5 distribution.
+      </p>
+      <nav class="ladder-nav" aria-label="Swin-Tiny use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="../basics/">Basics: Shifted Windows &amp; q8 vs fp32</a>
+        <a href="../practical/">Practical: Stock Photo Auto-Tagger</a>
+        <a href="./" aria-current="page">Wild: Robustness &amp; Synset Lab</a>
+        <a href="../multi-model/">Multi-model: D-FINE 365 → Swin-Tiny</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h">1 · Perturbation &amp; boundary stress probe</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared starter photos"></div>
+
+        <label class="sw-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop an image, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Tests Rotation, Center Crop, Mirror, Window-Shift, Blur, Low-Light, and High Contrast locally</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload a photo for perturbation stress testing" />
+        </label>
+
+        <div class="sw-chip-row" id="pert-chips" role="group" aria-label="Perturbation modes"></div>
+
+        <div class="sw-toolbar">
+          <button id="suite-btn" class="primary" type="button" disabled>Run full 9-step stress suite</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+          <button id="reset-btn" class="secondary" type="button">Reset to clean</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="sw-grid-2">
+          <div class="sw-stage">
+            <canvas id="pert-canvas" width="224" height="224" aria-label="Perturbed 224 by 224 input sent to Swin-Tiny"></canvas>
+            <p class="sw-stage-note mono" id="pert-note">transform: clean (224×224)</p>
+          </div>
+
+          <div>
+            <div class="sw-metrics" aria-label="Perturbation sensitivity metrics">
+              <div class="sw-metric"><span>Baseline Top-1</span><strong id="m-base">–</strong></div>
+              <div class="sw-metric"><span>Perturbed Top-1</span><strong id="m-pert">–</strong></div>
+              <div class="sw-metric"><span>Probability shift</span><strong id="m-shift">–</strong></div>
+              <div class="sw-metric"><span>Target retention</span><strong id="m-ret">–</strong></div>
+              <div class="sw-metric"><span>Mean |prob shift|</span><strong id="m-mean-shift">–</strong></div>
+              <div class="sw-metric"><span>Top-1 rank flips</span><strong id="m-flips">–</strong></div>
+            </div>
+            <div id="pert-bars"></div>
+          </div>
+        </div>
+
+        <div class="sw-table-wrap">
+          <table class="sw-table">
+            <caption>Top-1 rank flip &amp; probability shift table (every perturbation vs clean baseline)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Perturbation</th>
+                <th scope="col">Group</th>
+                <th scope="col">Transform</th>
+                <th scope="col">Top-1 prediction</th>
+                <th scope="col">Prob shift</th>
+                <th scope="col">Retention</th>
+                <th scope="col">Rank flip</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="suite-tbody">
+              <tr><td colspan="8" class="muted">Run the full 9-step stress suite to populate the rank flip &amp; shift table.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="synset-h">
+        <h2 id="synset-h">2 · Top-5 ImageNet synset ambiguity audit</h2>
+        <div class="sw-audit-head">
+          <img id="audit-ref-img" class="sw-audit-thumb" src="" alt="Selected reference photo for synset ambiguity audit" width="88" height="88" />
+          <div>
+            <p id="audit-summary" class="muted">
+              Inspecting the top-5 probability distribution separates true model uncertainty from fine-grained ImageNet synset crowding (e.g. sibling dog breeds or dishware).
+            </p>
+          </div>
+        </div>
+
+        <div class="sw-metrics" aria-label="Synset ambiguity diagnostics">
+          <div class="sw-metric"><span>Ambiguity verdict</span><strong id="a-status">–</strong></div>
+          <div class="sw-metric"><span>Top-1 vs Top-2 margin</span><strong id="a-margin">–</strong></div>
+          <div class="sw-metric"><span>Top-5 mass</span><strong id="a-mass">–</strong></div>
+          <div class="sw-metric"><span>Sibling synsets</span><strong id="a-siblings">–</strong></div>
+        </div>
+
+        <div class="sw-table-wrap">
+          <table class="sw-table">
+            <caption>Top-5 runner-up synset competition vs Top-1</caption>
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Competing synset</th>
+                <th scope="col">Probability</th>
+                <th scope="col">Ratio to Top-1</th>
+                <th scope="col">Relation</th>
+              </tr>
+            </thead>
+            <tbody id="synset-tbody">
+              <tr><td colspan="5" class="muted">Run clean baseline or any perturbation to audit top-5 ImageNet synset ambiguity.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../swin-core.mjs" data-lines="782-835">
+          <summary>Show the code — swin-core.mjs: evaluatePerturbation() &amp; summarizeStressSuite()</summary>
+        </details>
+        <details class="show-code" data-src="../swin-core.mjs" data-lines="837-881">
+          <summary>Show the code — swin-core.mjs: analyzeSynsetAmbiguity() (top-5 ImageNet sibling audit)</summary>
+        </details>
+        <details class="show-code" data-src="../swin.js" data-lines="561-623">
+          <summary>Show the code — swin.js: renderPerturbedInput() (rotate, crop, mirror, shift, filters)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/microsoft/swin-tiny-patch4-window7-224" target="_blank" rel="noopener">microsoft/swin-tiny-patch4-window7-224 (Apache-2.0 model card)</a></li>
+          <li><a href="https://arxiv.org/abs/2103.14030" target="_blank" rel="noopener">Swin Transformer: Hierarchical Vision Transformer using Shifted Windows (arXiv:2103.14030)</a></li>
+          <li><a href="https://arxiv.org/abs/1903.12261" target="_blank" rel="noopener">Benchmarking Neural Network Robustness to Common Corruptions (arXiv:1903.12261)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model (D-FINE 365 → Swin-Tiny) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        analyzeSynsetAmbiguity,
+        computeCenterCropRect,
+        describePerturbation,
+        evaluatePerturbation,
+        formatPct,
+        INPUT_SIZE,
+        PERTURBATION_SPECS,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        summarizeStressSuite,
+      } from "../swin-core.mjs";
+      import {
+        getSourceDimensions,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPerturbedInput,
+        renderPresetStrip,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        SwinEngine,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../swin.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const pertCanvas = $("pert-canvas");
+      const auditRefImg = $("audit-ref-img");
+      const suiteBtn = $("suite-btn");
+      const stopBtn = $("stop-btn");
+      const resetBtn = $("reset-btn");
+
+      const engine = new SwinEngine();
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let hasInputError = false;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentSrc = "";
+      let currentAlt = "";
+      let currentLabel = "";
+      let activeSpec = PERTURBATION_SPECS[0];
+      let baselineAnalysis = null;
+      let baselineMs = 0;
+      let suiteRows = [];
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        suiteBtn.disabled = !modelReady || locked || !currentImg;
+        stopBtn.disabled = !busy;
+        resetBtn.disabled = locked || !currentImg;
+        strip.setDisabled(locked);
+        fileInput.disabled = locked;
+        for (const btn of $("pert-chips").querySelectorAll("button")) {
+          btn.disabled = locked;
+          btn.setAttribute("aria-pressed", btn.dataset.specId === activeSpec.id ? "true" : "false");
+        }
+      }
+
+      function specToRenderOpts(spec) {
+        const { width, height } = getSourceDimensions(currentImg);
+        const p = spec.params || {};
+        const cropPct = spec.kind === "crop" ? (p.cropPct || 0.6) : 1;
+        return {
+          size: INPUT_SIZE,
+          crop: computeCenterCropRect(width, height, cropPct),
+          dx: p.dx || 0,
+          dy: p.dy || 0,
+          rotateDeg: p.rotateDeg || 0,
+          mirrorH: Boolean(p.mirrorH),
+          filterParams: spec.kind === "filter" ? p : {},
+        };
+      }
+
+      function renderPreview() {
+        if (!currentImg) {
+          const ctx = pertCanvas.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, pertCanvas.width, pertCanvas.height);
+          $("pert-note").textContent = "transform: none";
+          return null;
+        }
+        const prep = renderPerturbedInput(currentImg, specToRenderOpts(activeSpec));
+        const ctx = pertCanvas.getContext("2d");
+        ctx.drawImage(prep.canvas, 0, 0);
+        $("pert-note").textContent = `${activeSpec.label} · transform: ${describePerturbation(activeSpec)}`;
+        return prep;
+      }
+
+      function renderSynsetAudit(analysis, contextLabel = "Clean baseline") {
+        const audit = analyzeSynsetAmbiguity(analysis);
+        if (!audit) {
+          for (const id of ["a-status", "a-margin", "a-mass", "a-siblings"]) $(id).textContent = "–";
+          $("audit-summary").textContent =
+            "Inspecting the top-5 probability distribution separates model uncertainty from ImageNet synset crowding.";
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 5;
+          td.className = "muted";
+          td.textContent = "Run clean baseline or any perturbation to audit top-5 ImageNet synset ambiguity.";
+          tr.append(td);
+          $("synset-tbody").replaceChildren(tr);
+          return;
+        }
+
+        $("a-status").textContent = audit.status;
+        $("a-margin").textContent = formatPct(audit.margin);
+        $("a-mass").textContent = formatPct(audit.top5Mass);
+        $("a-siblings").textContent = `${audit.siblingCount} / ${audit.competitors.length}`;
+        $("audit-summary").textContent =
+          `${contextLabel} on "${currentLabel}": Top-1 "${audit.top1Label}" (${formatPct(audit.top1Score)}) ` +
+          `leads "${audit.top2Label || "none"}" (${formatPct(audit.top2Score)}) by ${formatPct(audit.margin)}.`;
+
+        const rows = audit.competitors.map((c) => {
+          const tr = document.createElement("tr");
+          const cols = [
+            `#${c.rank}`,
+            c.label,
+            formatPct(c.score),
+            `${(c.ratioToTop1 * 100).toFixed(1)}%`,
+            c.sharedTerms.length ? `${c.relation} (${c.sharedTerms.join(", ")})` : c.relation,
+          ];
+          cols.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i === 0 || i === 2 || i === 3) td.className = "mono";
+            td.textContent = txt;
+            tr.append(td);
+          });
+          return tr;
+        });
+        $("synset-tbody").replaceChildren(...rows);
+      }
+
+      function renderSuiteTable() {
+        const tbody = $("suite-tbody");
+        if (!suiteRows.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 8;
+          td.className = "muted";
+          td.textContent = "Run the full 9-step stress suite to populate the rank flip & shift table.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const rows = suiteRows.map((r) => {
+          const tr = document.createElement("tr");
+          const shiftTxt = `${r.probShift >= 0 ? "+" : "-"}${(Math.abs(r.probShift) * 100).toFixed(1)}%`;
+          const cells = [
+            r.label,
+            r.group,
+            r.transform,
+            `${r.top1Label} (${formatPct(r.top1Score)})`,
+            shiftTxt,
+          ];
+          cells.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i > 0) td.className = "mono";
+            if (i === 4 && r.probShift < -0.1) td.classList.add("is-bad");
+            td.textContent = txt;
+            tr.append(td);
+          });
+
+          const retTd = document.createElement("td");
+          retTd.className = "mono";
+          const track = document.createElement("span");
+          track.className = "sw-ret-track";
+          track.setAttribute("aria-hidden", "true");
+          const fill = document.createElement("span");
+          fill.className = "sw-ret-fill";
+          fill.style.inlineSize = `${Math.max(0, Math.min(100, r.retentionPct)).toFixed(1)}%`;
+          track.append(fill);
+          retTd.append(track, document.createTextNode(`${r.retentionPct.toFixed(1)}%`));
+          tr.append(retTd);
+
+          const stTd = document.createElement("td");
+          const tag = document.createElement("span");
+          tag.className = "sw-tag";
+          tag.dataset.tier = r.rankFlipped ? "bad" : "good";
+          tag.textContent = r.rankFlipped ? "Flipped" : "Retained";
+          stTd.append(tag);
+          tr.append(stTd);
+
+          const msTd = document.createElement("td");
+          msTd.className = "mono";
+          msTd.textContent = `${r.ms} ms`;
+          tr.append(msTd);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+
+        const sum = summarizeStressSuite(suiteRows);
+        $("m-mean-shift").textContent =
+          sum.meanAbsShift == null ? "–" : `${(sum.meanAbsShift * 100).toFixed(1)}%`;
+        $("m-flips").textContent = `${sum.flipCount} / ${sum.nonBaseCount}`;
+      }
+
+      function clearResults() {
+        baselineAnalysis = null;
+        baselineMs = 0;
+        suiteRows = [];
+        for (const id of ["m-base", "m-pert", "m-shift", "m-ret", "m-mean-shift", "m-flips"]) {
+          $(id).textContent = "–";
+        }
+        renderProbabilityBars($("pert-bars"), []);
+        renderSuiteTable();
+        renderSynsetAudit(null);
+      }
+
+      async function classifySpec(spec) {
+        const prep = renderPerturbedInput(currentImg, specToRenderOpts(spec));
+        return engine.classify({ ...prep, topK: 5, allScores: true });
+      }
+
+      async function runSinglePerturbation(spec) {
+        if (busy || readingFile || !currentImg) return;
+        hasInputError = false;
+        activeSpec = spec;
+        syncControls();
+        renderPreview();
+        if (!modelReady) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Evaluating "${spec.label}" on "${currentLabel}"…`);
+        try {
+          if (!baselineAnalysis) {
+            const baseRes = await classifySpec(PERTURBATION_SPECS[0]);
+            if (mySeq !== runSeq || !modelReady) return;
+            baselineAnalysis = baseRes.analysis;
+            baselineMs = baseRes.ms;
+          }
+          const res = spec.id === "clean"
+            ? { analysis: baselineAnalysis, ms: baselineMs }
+            : await classifySpec(spec);
+          if (mySeq !== runSeq || !modelReady) return;
+          const ev = evaluatePerturbation(baselineAnalysis, res.analysis, spec);
+          const shiftTxt = `${ev.probShift >= 0 ? "+" : "-"}${(Math.abs(ev.probShift) * 100).toFixed(1)}%`;
+          $("m-base").textContent = `${ev.baselineLabel} (${formatPct(ev.baselineScore)})`;
+          $("m-pert").textContent = `${ev.top1Label} (${formatPct(ev.top1Score)})`;
+          $("m-shift").textContent = shiftTxt;
+          $("m-ret").textContent = `${ev.retentionPct.toFixed(1)}%`;
+          renderProbabilityBars($("pert-bars"), res.analysis.top, {
+            caption: `Top-5 under "${spec.label}"`,
+          });
+          renderSynsetAudit(res.analysis, spec.label);
+          setStatus(
+            `${spec.label}: ${ev.top1Label} (${formatPct(ev.top1Score)}) · prob shift ${shiftTxt} · ` +
+              `${ev.rankFlipped ? "RANK FLIPPED" : "rank retained"}.`,
+            { ok: !ev.rankFlipped },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Perturbation probe failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStressSuite() {
+        if (!modelReady || busy || readingFile || !currentImg) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        suiteRows = [];
+        syncControls();
+        renderSuiteTable();
+        try {
+          if (!baselineAnalysis) {
+            setStatus(`Running clean baseline for "${currentLabel}"…`);
+            const baseRes = await classifySpec(PERTURBATION_SPECS[0]);
+            if (mySeq !== runSeq || !modelReady) return;
+            baselineAnalysis = baseRes.analysis;
+            baselineMs = baseRes.ms;
+          }
+          for (let i = 0; i < PERTURBATION_SPECS.length; i++) {
+            const spec = PERTURBATION_SPECS[i];
+            if (mySeq !== runSeq || !modelReady) return;
+            activeSpec = spec;
+            syncControls();
+            renderPreview();
+            let res;
+            if (i === 0 && baselineAnalysis) {
+              res = { analysis: baselineAnalysis, ms: baselineMs };
+            } else {
+              setStatus(`Stress suite ${i + 1} / ${PERTURBATION_SPECS.length}: ${spec.label}…`);
+              res = await classifySpec(spec);
+              if (mySeq !== runSeq || !modelReady) return;
+            }
+            const ev = evaluatePerturbation(baselineAnalysis, res.analysis, spec);
+            const shiftTxt = `${ev.probShift >= 0 ? "+" : "-"}${(Math.abs(ev.probShift) * 100).toFixed(1)}%`;
+            suiteRows.push({ ...ev, ms: res.ms });
+            $("m-base").textContent = `${ev.baselineLabel} (${formatPct(ev.baselineScore)})`;
+            $("m-pert").textContent = `${ev.top1Label} (${formatPct(ev.top1Score)})`;
+            $("m-shift").textContent = shiftTxt;
+            $("m-ret").textContent = `${ev.retentionPct.toFixed(1)}%`;
+            renderProbabilityBars($("pert-bars"), res.analysis.top, {
+              caption: `Top-5 under "${spec.label}"`,
+            });
+            renderSuiteTable();
+            if (i === 0) renderSynsetAudit(res.analysis, "Clean baseline");
+            await yieldToMain();
+          }
+          if (mySeq !== runSeq || !modelReady) return;
+          const sum = summarizeStressSuite(suiteRows);
+          renderSynsetAudit(baselineAnalysis, "Clean baseline");
+          setStatus(
+            `9-step robustness suite finished: ${sum.flipCount}/${sum.nonBaseCount} rank flip(s) · ` +
+              `mean retention ${sum.meanRetentionPct?.toFixed(1) ?? "0"}% · ` +
+              `mean |prob shift| ${((sum.meanAbsShift ?? 0) * 100).toFixed(1)}%.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Stress suite failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelSuite() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        setStatus(`Stress suite cancelled after ${suiteRows.length} / ${PERTURBATION_SPECS.length} step(s).`);
+      }
+
+      async function adoptImage(img, label, { objectUrl = null, src = "", alt = "" } = {}) {
+        hasInputError = false;
+        runSeq += 1;
+        busy = false;
+        readingFile = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        currentSrc = src || objectUrl || "";
+        currentAlt = alt || label;
+        if (currentSrc) {
+          auditRefImg.src = currentSrc;
+          auditRefImg.alt = currentAlt;
+        }
+        activeSpec = PERTURBATION_SPECS[0];
+        clearResults();
+        renderPreview();
+        syncControls();
+        if (modelReady) await runStressSuite();
+        else setStatus(`Loaded "${label}". Prepare Swin-Tiny above to run the robustness suite.`);
+      }
+
+      async function selectPreset(preset) {
+        if (busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        const resolved = resolveMediaUrl(preset.repoPath);
+        try {
+          const img = await loadImageElement(resolved);
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          syncControls();
+          await adoptImage(img, preset.label, { src: resolved, alt: preset.alt });
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          readingFile = false;
+          syncControls();
+          strip.markActive("");
+          await adoptImage(img, name, { objectUrl, src: objectUrl, alt: `Uploaded photo ${name}` });
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      const chips = PERTURBATION_SPECS.map((spec) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sw-chip";
+        btn.dataset.specId = spec.id;
+        btn.textContent = spec.label;
+        btn.setAttribute("aria-pressed", spec.id === activeSpec.id ? "true" : "false");
+        btn.addEventListener("click", () => void runSinglePerturbation(spec));
+        return btn;
+      });
+      $("pert-chips").replaceChildren(...chips);
+
+      const strip = renderPresetStrip($("sample-strip"), PRESET_IMAGES, (p) => void selectPreset(p), {
+        activeId: PRESET_IMAGES[2].id,
+      });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked: () => busy || readingFile,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          imgSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: () => busy || readingFile });
+
+      suiteBtn.addEventListener("click", () => void runStressSuite());
+      stopBtn.addEventListener("click", cancelSuite);
+      resetBtn.addEventListener("click", () => void runSinglePerturbation(PERTURBATION_SPECS[0]));
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Swin-Tiny (ImageNet-1k)",
+        model: {
+          modelId: "Xenova/swin-tiny-patch4-window7-224",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentImg && !busy && !readingFile && !hasInputError) void runStressSuite();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Swin-Tiny released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearResults();
+          syncControls();
+          setStatus("Swin-Tiny released from memory. Reload above whenever you're ready.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(PRESET_IMAGES[2]);
+    </script>
+  </body>
+</html>

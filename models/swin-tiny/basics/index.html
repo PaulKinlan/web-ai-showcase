@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/swin-tiny/basics/" />
+    <meta property="og:url" content="https://webai.show/models/swin-tiny/basics/" />
+    <title>Basics: Shifted-Window Attention, 4×4 Occlusion Heatmap &amp; q8 vs fp32 · Swin-Tiny · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore Swin-Tiny's hierarchical 7x7 shifted-window attention (4x4 patch partition to 56->28->14->7 stages), run a live 4x4 regional occlusion sensitivity heatmap (16 real WASM passes), and compare q8 (32.32 MB) vs fp32/fp16 precision live."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../swin.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🪟</text></svg>"
+    />
+    <style>
+      #heat-canvas {
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .sw-quant-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+        gap: 0.85rem;
+        margin-block-start: 0.75rem;
+      }
+      .sw-quant-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        padding: 0.75rem;
+        min-inline-size: 0;
+      }
+      .sw-quant-card h3 {
+        margin: 0 0 0.4rem;
+        font-size: 0.98rem;
+      }
+      .sw-quant-card .sw-row {
+        font-size: 0.74rem;
+        grid-template-columns: minmax(5.5rem, 9rem) minmax(0, 1fr) minmax(3.2rem, auto);
+      }
+    </style>
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Swin-Tiny</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="sw-badges">
+        <span class="sw-badge">image-classification · basics</span>
+        <span class="sw-badge sw-badge-accent">4×4 Patch → 7×7 Shifted Windows · 56→28→14→7</span>
+        <span class="sw-badge">WASM q8 (32.32 MB) vs fp32/fp16</span>
+        <span class="sw-badge sw-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Inside Swin-Tiny: Shifted-Window Hierarchy, Occlusion Map &amp; q8 vs fp32</h1>
+      <p class="lede">
+        Swin-Tiny splits a 224×224 image into <strong>4×4 pixel patches</strong> (56×56 tokens), merges
+        2×2 patches between stages (<code>56→28→14→7</code>), and alternates regular vs shifted
+        <strong>7×7 self-attention windows</strong>. Probe which spatial windows drive the top-1 class
+        with a live <strong>4×4 occlusion sweep</strong> (16 real passes), then compare <code>q8</code>
+        against <code>fp32</code> / <code>fp16</code> weights on the exact same input.
+      </p>
+      <nav class="ladder-nav" aria-label="Swin-Tiny use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: Shifted Windows &amp; q8 vs fp32</a>
+        <a href="../practical/">Practical: Stock Photo Auto-Tagger</a>
+        <a href="../wild/">Wild: Robustness &amp; Synset Lab</a>
+        <a href="../multi-model/">Multi-model: D-FINE 365 → Swin-Tiny</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="hier-h">
+        <h2 id="hier-h">1 · Hierarchical 7×7 shifted-window pyramid (56 → 28 → 14 → 7)</h2>
+        <p class="muted">
+          Exact stage geometry from <code>Xenova/swin-tiny-patch4-window7-224/config.json</code>:
+          <code>patch_size: 4</code>, <code>window_size: 7</code>, <code>depths: [2, 2, 6, 2]</code>,
+          <code>num_heads: [3, 6, 12, 24]</code>. Each 56×56 cell in our 4×4 occlusion grid corresponds
+          to one Stage-2 7×7 window (and 4 Stage-1 7×7 windows).
+        </p>
+        <div class="sw-hier-grid" id="hier-grid"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="occ-h">
+        <h2 id="occ-h">2 · Live 4×4 regional occlusion sensitivity heatmap</h2>
+        <p class="muted">
+          Pick a starter photo or upload/drop/paste your own. Each pass masks one 56×56 spatial cell of
+          the 224×224 input and runs Swin-Tiny to measure which window regions drive its top-1 prediction.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared starter photos"></div>
+
+        <label class="sw-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop an image, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Runs 1 baseline + 16 masked passes locally in your Web Worker</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image for occlusion sensitivity analysis" />
+        </label>
+
+        <div class="sw-toolbar">
+          <div class="sw-field">
+            <label for="mask-select">Occlusion mask fill</label>
+            <select id="mask-select">
+              <option value="neutral" selected>Neutral mid-gray (ImageNet mean)</option>
+              <option value="black">Solid black (0, 0, 0)</option>
+            </select>
+          </div>
+          <button id="overlay-btn" class="sw-chip" type="button" aria-pressed="true">Heatmap overlay: On</button>
+          <button id="shift-grid-btn" class="sw-chip" type="button" aria-pressed="false">Shifted 7×7 window grid: Off</button>
+          <button id="run-btn" class="primary" type="button" disabled>Run 4×4 occlusion map (16 passes)</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="sw-grid-2">
+          <div class="sw-stage">
+            <canvas
+              id="heat-canvas"
+              width="448"
+              height="448"
+              aria-label="4 by 4 occlusion sensitivity heatmap over the 224 by 224 input image; click any cell to inspect"
+            ></canvas>
+            <div class="sw-heatmap-legend">
+              <span>Low impact</span>
+              <span class="sw-heat-bar" aria-hidden="true"></span>
+              <span>Critical window (large score drop)</span>
+            </div>
+            <p class="sw-stage-note" id="heat-note">Click any cell after running to inspect that masked pass.</p>
+          </div>
+
+          <div>
+            <div class="sw-metrics" aria-label="Occlusion saliency diagnostics">
+              <div class="sw-metric"><span>Target class</span><strong id="m-target">–</strong></div>
+              <div class="sw-metric"><span>Baseline score</span><strong id="m-base">–</strong></div>
+              <div class="sw-metric"><span>Peak patch drop</span><strong id="m-peak">–</strong></div>
+              <div class="sw-metric"><span>Label flips (of 16)</span><strong id="m-flips">–</strong></div>
+              <div class="sw-metric"><span>Mean pass ms</span><strong id="m-ms">–</strong></div>
+              <div class="sw-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+            </div>
+
+            <div class="sw-stage" id="cell-inspector">
+              <p class="sw-stage-note" id="cell-detail">Selected cell details appear here after running.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="sw-table-wrap">
+          <table class="sw-table">
+            <caption>4×4 window occlusion sensitivity ranking (sorted by target-class probability drop)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Cell</th>
+                <th scope="col">56×56 region</th>
+                <th scope="col">Occluded score</th>
+                <th scope="col">Score drop</th>
+                <th scope="col">Occluded Top-1</th>
+                <th scope="col">Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="occ-tbody">
+              <tr><td colspan="6" class="muted">Run the 4×4 occlusion sweep to populate window sensitivity scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="quant-h">
+        <h2 id="quant-h">3 · Live q8 vs fp32 / fp16 quantization comparison</h2>
+        <p class="muted">
+          <code>Xenova/swin-tiny-patch4-window7-224</code> publishes <code>onnx/model_quantized.onnx</code>
+          (<code>q8</code>, <strong>32.32 MB</strong>), <code>onnx/model_fp16.onnx</code> (<code>fp16</code>,
+          <strong>59.41 MB</strong>), and <code>onnx/model.onnx</code> (<code>fp32</code>,
+          <strong>116.00 MB</strong>). Selecting a comparison downloads that ONNX variant only when you
+          explicitly click the button below, runs both precisions on the current 224×224 input, and returns
+          the worker to <code>q8</code>.
+        </p>
+
+        <div class="sw-toolbar">
+          <div class="sw-field">
+            <label for="alt-dtype-select">Comparison precision</label>
+            <select id="alt-dtype-select">
+              <option value="fp32" selected>fp32 Full — 116.00 MB (onnx/model.onnx)</option>
+              <option value="fp16">fp16 Half — 59.41 MB (onnx/model_fp16.onnx)</option>
+            </select>
+          </div>
+          <button id="quant-btn" class="secondary" type="button" disabled>Compare q8 vs selected precision</button>
+        </div>
+
+        <p id="quant-status" class="status" role="status" aria-live="polite">
+          Ready once q8 loads — comparison downloads only on click.
+        </p>
+
+        <div class="sw-metrics" aria-label="Quantization comparison metrics">
+          <div class="sw-metric"><span>Top-1 agreement</span><strong id="q-agree">–</strong></div>
+          <div class="sw-metric"><span>Target prob shift</span><strong id="q-shift">–</strong></div>
+          <div class="sw-metric"><span>Top-5 L1 drift</span><strong id="q-l1">–</strong></div>
+          <div class="sw-metric"><span>q8 vs alt latency</span><strong id="q-lat">–</strong></div>
+        </div>
+
+        <div class="sw-quant-grid" id="quant-grid">
+          <p class="muted">Click "Compare q8 vs selected precision" above to benchmark real INT8 vs FP32/FP16 inference.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../swin-core.mjs" data-lines="68-107">
+          <summary>Show the code — swin-core.mjs: SWIN_STAGES (56→28→14→7 shifted-window hierarchy)</summary>
+        </details>
+        <details class="show-code" data-src="../swin-core.mjs" data-lines="386-462">
+          <summary>Show the code — swin-core.mjs: computeOcclusionGrid() &amp; computeOcclusionSaliency()</summary>
+        </details>
+        <details class="show-code" data-src="../swin-core.mjs" data-lines="464-506">
+          <summary>Show the code — swin-core.mjs: compareQuantRuns() (q8 vs fp32/fp16 agreement &amp; L1 drift)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/microsoft/swin-tiny-patch4-window7-224" target="_blank" rel="noopener">microsoft/swin-tiny-patch4-window7-224 (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/Xenova/swin-tiny-patch4-window7-224/blob/main/config.json" target="_blank" rel="noopener">Xenova/swin-tiny-patch4-window7-224 config.json (depths [2,2,6,2], window_size 7)</a></li>
+          <li><a href="https://arxiv.org/abs/2103.14030" target="_blank" rel="noopener">Swin Transformer: Hierarchical Vision Transformer using Shifted Windows (arXiv:2103.14030)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Stock Photo Auto-Tagger) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        compareQuantRuns,
+        computeCenterCropRect,
+        computeOcclusionGrid,
+        computeOcclusionSaliency,
+        findLabelScore,
+        formatPct,
+        getDtypeOption,
+        INPUT_SIZE,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        SWIN_STAGES,
+      } from "../swin-core.mjs";
+      import {
+        drawOcclusionHeatmap,
+        getSourceDimensions,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPerturbedInput,
+        renderPresetStrip,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        SwinEngine,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../swin.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const quantStatusEl = $("quant-status");
+      const fileInput = $("file-input");
+      const maskSelect = $("mask-select");
+      const altDtypeSelect = $("alt-dtype-select");
+      const overlayBtn = $("overlay-btn");
+      const shiftGridBtn = $("shift-grid-btn");
+      const runBtn = $("run-btn");
+      const stopBtn = $("stop-btn");
+      const quantBtn = $("quant-btn");
+      const heatCanvas = $("heat-canvas");
+
+      let showOverlay = true;
+      let showShiftedWindows = false;
+
+      const engine = new SwinEngine();
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let hasInputError = false;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentLabel = "";
+      let saliency = null;
+      let selectedCellIdx = -1;
+      let quantCompare = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function setQuantStatus(text, { ok = false, err = false } = {}) {
+        quantStatusEl.textContent = text;
+        quantStatusEl.classList.toggle("ok", ok);
+        quantStatusEl.classList.toggle("err", err);
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function renderHierarchyCards() {
+        const cards = SWIN_STAGES.map((st) => {
+          const card = document.createElement("article");
+          card.className = "sw-hier-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = `Stage ${st.stage} · ${st.resolution}×${st.resolution}`;
+          const meta = document.createElement("p");
+          meta.className = "mono";
+          meta.textContent = `${st.tokens} tokens · dim ${st.channels} · ${st.depth} blocks · ${st.heads} heads`;
+          const grid = document.createElement("p");
+          grid.textContent = `${st.windowGrid} — ${st.receptiveNote}`;
+          card.append(h3, meta, grid);
+          return card;
+        });
+        $("hier-grid").replaceChildren(...cards);
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        runBtn.disabled = !modelReady || locked || !currentImg;
+        quantBtn.disabled = !modelReady || locked || !currentImg;
+        stopBtn.disabled = !busy;
+        strip.setDisabled(locked);
+        fileInput.disabled = locked;
+        maskSelect.disabled = locked;
+        altDtypeSelect.disabled = locked;
+      }
+
+      function renderHeatmapCanvas() {
+        if (!currentImg) {
+          const ctx = heatCanvas.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
+          return;
+        }
+        const { width, height } = getSourceDimensions(currentImg);
+        const crop = computeCenterCropRect(width, height, 1);
+        const basePreview = renderPerturbedInput(currentImg, {
+          size: INPUT_SIZE,
+          crop,
+        }).canvas;
+        const cells = saliency?.cells || computeOcclusionGrid(4, INPUT_SIZE, INPUT_SIZE);
+        drawOcclusionHeatmap(heatCanvas, basePreview, cells, {
+          size: 448,
+          selectedIndex: selectedCellIdx,
+          showHeat: Boolean(saliency) && showOverlay,
+          showShiftedWindows,
+        });
+      }
+
+      function selectCell(idx) {
+        selectedCellIdx = idx;
+        renderHeatmapCanvas();
+        const cell = saliency?.cells?.find((c) => c.index === idx);
+        if (!cell) {
+          $("cell-detail").textContent = "Run the 4×4 occlusion sweep to inspect individual 56×56 windows.";
+          return;
+        }
+        const sign = cell.drop >= 0 ? "-" : "+";
+        $("cell-detail").textContent =
+          `Cell [${cell.row + 1}, ${cell.col + 1}] (${cell.x}..${cell.x + cell.w}, ${cell.y}..${cell.y + cell.h}): ` +
+          `target "${saliency.targetLabel}" went from ${formatPct(saliency.baselineScore)} → ${formatPct(cell.targetScore)} ` +
+          `(${sign}${formatPct(Math.abs(cell.drop))}) · Top-1: ${cell.top1Label} (${formatPct(cell.top1Score)})` +
+          (cell.labelFlipped ? " [LABEL FLIPPED]" : "");
+      }
+
+      function renderOcclusionTable() {
+        const tbody = $("occ-tbody");
+        if (!saliency || !saliency.cells.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = "Run the 4×4 occlusion sweep to populate window sensitivity scores.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const sorted = [...saliency.cells].sort((a, b) => b.drop - a.drop);
+        const rows = sorted.map((c) => {
+          const tr = document.createElement("tr");
+          const cells = [
+            `[${c.row + 1}, ${c.col + 1}]`,
+            `(${c.x},${c.y}) ${c.w}×${c.h}`,
+            formatPct(c.targetScore),
+            `${c.drop >= 0 ? "-" : "+"}${formatPct(Math.abs(c.drop))}`,
+            `${c.top1Label} (${formatPct(c.top1Score)})${c.labelFlipped ? " · flip" : ""}`,
+          ];
+          cells.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i > 0) td.className = "mono";
+            if (i === 3 && c.drop > 0.05) td.classList.add("is-bad");
+            if (i === 4 && c.labelFlipped) td.classList.add("is-bad");
+            td.textContent = txt;
+            tr.append(td);
+          });
+          const actTd = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary sw-row-btn";
+          btn.textContent = "Focus";
+          btn.setAttribute("aria-label", `Focus cell ${c.row + 1}, ${c.col + 1}`);
+          btn.addEventListener("click", () => selectCell(c.index));
+          actTd.append(btn);
+          tr.append(actTd);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      function renderQuantComparison(cmp, q8Run, altRun) {
+        if (!cmp || !q8Run || !altRun) {
+          for (const id of ["q-agree", "q-shift", "q-l1", "q-lat"]) $(id).textContent = "–";
+          const p = document.createElement("p");
+          p.className = "muted";
+          p.textContent =
+            'Click "Compare q8 vs selected precision" above to benchmark real INT8 vs FP32/FP16 inference.';
+          $("quant-grid").replaceChildren(p);
+          return;
+        }
+        $("q-agree").textContent = cmp.top1Match ? "Match" : "Diverged";
+        const shiftSign = cmp.targetProbShift >= 0 ? "+" : "-";
+        $("q-shift").textContent = `${shiftSign}${(Math.abs(cmp.targetProbShift) * 100).toFixed(2)}%`;
+        $("q-l1").textContent = `${(cmp.topKL1Diff * 100).toFixed(2)}%`;
+        $("q-lat").textContent = `${cmp.baseMs} ms vs ${cmp.altMs} ms`;
+
+        const cards = [q8Run, altRun].map((run) => {
+          const opt = getDtypeOption(run.dtype);
+          const card = document.createElement("article");
+          card.className = "sw-quant-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = `${opt.id.toUpperCase()} · ${opt.sizeMB.toFixed(2)} MB`;
+          const meta = document.createElement("p");
+          meta.className = "mono muted";
+          meta.textContent =
+            `${opt.file} · ${run.ms} ms · entropy ${run.analysis.entropyBits.toFixed(2)} bits · NaN ${run.nanCount}`;
+          const bars = document.createElement("div");
+          renderProbabilityBars(bars, run.analysis.top, {
+            caption: `Top-${run.analysis.top.length} (${opt.id})`,
+          });
+          card.append(h3, meta, bars);
+          return card;
+        });
+        $("quant-grid").replaceChildren(...cards);
+      }
+
+      function clearResults() {
+        saliency = null;
+        selectedCellIdx = -1;
+        quantCompare = null;
+        for (const id of ["m-target", "m-base", "m-peak", "m-flips", "m-ms"]) $(id).textContent = "–";
+        $("m-nan").textContent = "0";
+        $("cell-detail").textContent = "Click any cell after running to inspect that masked pass.";
+        renderOcclusionTable();
+        renderQuantComparison(null, null, null);
+      }
+
+      async function runOcclusionSweep() {
+        if (!modelReady || busy || readingFile || !currentImg) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        saliency = null;
+        selectedCellIdx = -1;
+        syncControls();
+        renderHeatmapCanvas();
+
+        try {
+          const { width, height } = getSourceDimensions(currentImg);
+          const crop = computeCenterCropRect(width, height, 1);
+          setStatus(`Running baseline 224×224 pass for "${currentLabel}"…`);
+          const baseInput = renderPerturbedInput(currentImg, { size: INPUT_SIZE, crop });
+          const baseRes = await engine.classify({ ...baseInput, topK: 5, allScores: true, dtype: "q8" });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const baseTop1 = baseRes.analysis.top1;
+          if (!baseTop1) throw new Error("Baseline pass returned zero valid classes.");
+          const targetLabel = baseTop1.label;
+          const baselineScore = baseTop1.score;
+          $("m-target").textContent = targetLabel;
+          $("m-base").textContent = formatPct(baselineScore);
+
+          let totalMs = baseRes.ms;
+          let totalNan = baseRes.nanCount;
+          const grid = computeOcclusionGrid(4, INPUT_SIZE, INPUT_SIZE);
+          const cellRuns = [];
+          const maskMode = maskSelect.value === "black" ? "black" : "neutral";
+
+          for (let i = 0; i < grid.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const cell = grid[i];
+            setStatus(`Occlusion pass ${i + 1} / ${grid.length} (cell [${cell.row + 1}, ${cell.col + 1}])…`);
+            const masked = renderPerturbedInput(currentImg, {
+              size: INPUT_SIZE,
+              crop,
+              maskRect: cell,
+              maskMode,
+            });
+            const res = await engine.classify({ ...masked, topK: 5, allScores: true, dtype: "q8" });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            totalMs += res.ms;
+            totalNan += res.nanCount;
+            const targetScore = findLabelScore(res.scores, targetLabel);
+            const occTop1 = res.analysis.top1 || { label: "", score: 0 };
+            cellRuns.push({
+              ...cell,
+              targetScore,
+              top1Label: occTop1.label,
+              top1Score: occTop1.score,
+              ms: res.ms,
+            });
+            saliency = computeOcclusionSaliency(baselineScore, targetLabel, cellRuns);
+            renderHeatmapCanvas();
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          saliency = computeOcclusionSaliency(baselineScore, targetLabel, cellRuns);
+          const meanMs = Math.round(totalMs / (grid.length + 1));
+          $("m-peak").textContent = saliency.mostCritical
+            ? `-${formatPct(Math.max(0, saliency.mostCritical.drop))} [${saliency.mostCritical.row + 1},${saliency.mostCritical.col + 1}]`
+            : "–";
+          $("m-flips").textContent = `${saliency.flipCount} / ${grid.length}`;
+          $("m-ms").textContent = `${meanMs} ms`;
+          $("m-nan").textContent = String(totalNan);
+          renderOcclusionTable();
+          selectCell(saliency.mostCritical ? saliency.mostCritical.index : 0);
+
+          setStatus(
+            `4×4 occlusion sweep complete (${grid.length} masked passes, ${meanMs} ms/pass): ` +
+              `peak drop at [${(saliency.mostCritical?.row ?? 0) + 1}, ${(saliency.mostCritical?.col ?? 0) + 1}], ` +
+              `${saliency.flipCount} label flip(s).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Occlusion sweep failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runQuantComparison() {
+        if (!modelReady || busy || readingFile || !currentImg) return;
+        hasInputError = false;
+        const altOpt = getDtypeOption(altDtypeSelect.value);
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        try {
+          const { width, height } = getSourceDimensions(currentImg);
+          const crop = computeCenterCropRect(width, height, 1);
+          const input = renderPerturbedInput(currentImg, { size: INPUT_SIZE, crop });
+
+          setQuantStatus(`Running baseline q8 (${Q8_SIZE_MB} MB) on "${currentLabel}"…`);
+          const q8Res = await engine.classify({ ...input, topK: 5, dtype: "q8" });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          setQuantStatus(`Loading ${altOpt.id} (${altOpt.sizeMB.toFixed(2)} MB, ${altOpt.file})…`);
+          await engine.load((p) => {
+            if (mySeq !== runSeq) return;
+            if (p?.status === "progress" && p.total) {
+              const pct = Math.min(100, Math.round((p.loaded / p.total) * 100));
+              setQuantStatus(`Downloading ${altOpt.id} (${altOpt.file}): ${pct}%…`);
+            }
+          }, { dtype: altOpt.id });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          setQuantStatus(`Running ${altOpt.id} inference on "${currentLabel}"…`);
+          const altRes = await engine.classify({ ...input, topK: 5, dtype: altOpt.id });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const cmp = compareQuantRuns(q8Res, altRes);
+          quantCompare = cmp;
+          renderQuantComparison(cmp, q8Res, altRes);
+
+          setQuantStatus(`Restoring q8 worker…`);
+          await engine.load(null, { dtype: "q8" });
+          if (mySeq !== runSeq || !modelReady) return;
+          setQuantStatus(
+            `q8 (${q8Res.ms} ms) vs ${altOpt.id} (${altRes.ms} ms): ` +
+              `${cmp?.top1Match ? "Top-1 matches" : "Top-1 diverged"}, ` +
+              `top-5 L1 drift ${((cmp?.topKL1Diff || 0) * 100).toFixed(2)}%.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setQuantStatus(
+            `${altOpt.id} comparison failed on WASM: ${err?.message || err}. Restoring q8…`,
+            { err: true },
+          );
+          try {
+            await engine.load(null, { dtype: "q8" });
+          } catch { /* ignore */ }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelSweep() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        if (saliency?.cells?.length) renderOcclusionTable();
+        setStatus(
+          saliency
+            ? `Sweep cancelled after ${saliency.cells.length} / 16 masked passes.`
+            : "Operation cancelled.",
+        );
+      }
+
+      async function adoptImage(img, label, objectUrl = null) {
+        hasInputError = false;
+        runSeq += 1;
+        busy = false;
+        readingFile = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        clearResults();
+        renderHeatmapCanvas();
+        $("heat-note").textContent = `${label} · 224×224 input (click any cell after sweep)`;
+        syncControls();
+        if (modelReady) await runOcclusionSweep();
+        else setStatus(`Loaded "${label}". Prepare Swin-Tiny above to run the 4×4 occlusion sweep.`);
+      }
+
+      async function selectPreset(preset) {
+        if (busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          syncControls();
+          await adoptImage(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          readingFile = false;
+          syncControls();
+          strip.markActive("");
+          await adoptImage(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      heatCanvas.addEventListener("click", (evt) => {
+        if (!saliency?.cells?.length) return;
+        const rect = heatCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const col = Math.min(3, Math.max(0, Math.floor(((evt.clientX - rect.left) / rect.width) * 4)));
+        const row = Math.min(3, Math.max(0, Math.floor(((evt.clientY - rect.top) / rect.height) * 4)));
+        selectCell(row * 4 + col);
+      });
+
+      const strip = renderPresetStrip($("sample-strip"), PRESET_IMAGES, (p) => void selectPreset(p), {
+        activeId: PRESET_IMAGES[0].id,
+      });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked: () => busy || readingFile,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          imgSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: () => busy || readingFile });
+
+      overlayBtn.addEventListener("click", () => {
+        showOverlay = !showOverlay;
+        overlayBtn.setAttribute("aria-pressed", showOverlay ? "true" : "false");
+        overlayBtn.textContent = showOverlay ? "Heatmap overlay: On" : "Heatmap overlay: Off";
+        renderHeatmapCanvas();
+      });
+      shiftGridBtn.addEventListener("click", () => {
+        showShiftedWindows = !showShiftedWindows;
+        shiftGridBtn.setAttribute("aria-pressed", showShiftedWindows ? "true" : "false");
+        shiftGridBtn.textContent = showShiftedWindows
+          ? "Shifted 7×7 window grid: On"
+          : "Shifted 7×7 window grid: Off";
+        renderHeatmapCanvas();
+      });
+      runBtn.addEventListener("click", () => void runOcclusionSweep());
+      stopBtn.addEventListener("click", cancelSweep);
+      quantBtn.addEventListener("click", () => void runQuantComparison());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Swin-Tiny (ImageNet-1k)",
+        model: {
+          modelId: "Xenova/swin-tiny-patch4-window7-224",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setQuantStatus("Ready — select fp32 or fp16 and click Compare to run both precisions.");
+          if (currentImg && !busy && !readingFile && !hasInputError) void runOcclusionSweep();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Swin-Tiny released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearResults();
+          renderHeatmapCanvas();
+          syncControls();
+          setStatus("Swin-Tiny released from memory. Reload above whenever you're ready.");
+          setQuantStatus("Model released from memory. Reload q8 above before comparing.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      renderHierarchyCards();
+      hydrateShowCode();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>
