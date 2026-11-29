@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:44:16.087Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:46:40.821Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **447** · scanned: **447** · unique HF repos health-checked: **552**
-  (443 cited · 422 weight-serving · 46 config/tokenizer-only)
+- Built routes: **448** · scanned: **448** · unique HF repos health-checked: **554**
+  (444 cited · 423 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -178,6 +178,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `bge-reranker-large` (transformers.js, q8): `Xenova/bge-reranker-large`
 - `moonshine-asr` (transformers.js, q8): `onnx-community/moonshine-base-ONNX`
 - `musicgen-text-to-audio` (transformers.js, q8): `Xenova/musicgen-small`
+- `distiluse-base-multilingual-cased-v2` (transformers.js, q8): `Xenova/distiluse-base-multilingual-cased-v2`
 - `distilroberta-base` (transformers.js, q8): `Xenova/distilroberta-base`
 - `bert-ner` (transformers.js, q8): `Xenova/bert-base-NER`
 - `biomedical-ner` (transformers.js, q8): `onnx-community/biomedical-ner-all-ONNX`

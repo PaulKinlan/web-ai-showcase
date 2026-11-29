@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="canonical"
+      href="https://webai.show/models/distiluse-base-multilingual-cased-v2/basics/"
+    />
+    <meta
+      property="og:url"
+      content="https://webai.show/models/distiluse-base-multilingual-cased-v2/basics/"
+    />
+    <title>
+      Basics: Mean vs CLS Pooling &amp; Cased 128-Token Limit — distiluse-base-multilingual-cased-v2 · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Live on-device ablation comparing Mean pooling (official 1_Pooling/config.json) vs CLS pooling, cased tokenization (do_lower_case: false), and the 128-token SentenceTransformer limit vs 512-token DistilBERT max_position_embeddings on Xenova/distiluse-base-multilingual-cased-v2."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../distiluse.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distiluse-base-multilingual-cased-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Mean vs CLS Pooling, Cased WordPiece &amp; 128-Token Cutoff</p>
+      <h1>Pooling, Casing &amp; Sequence-Limit Ablation: <em>Mean</em> vs <em>CLS</em></h1>
+      <p class="lede">
+        <code>sentence-transformers/distiluse-base-multilingual-cased-v2</code> uses
+        <strong>Mean pooling</strong> (<code>1_Pooling/config.json</code>), preserves case
+        (<code>do_lower_case: false</code>), and trains with a <strong>128-token</strong>
+        SentenceTransformer window (<code>sentence_bert_config.json</code>). Run 4-condition live
+        ablations across Mean/CLS and 128/512 windows below.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="distiluse-base-multilingual-cased-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Mean vs CLS &amp; Casing</a>
+      <a href="../practical/">Practical: Multilingual Deduplicator</a>
+      <a href="../wild/">Wild: Cross-Script &amp; Negation Probes</a>
+      <a href="../multi-model/">Multi-model: Bi-Encoder → mDeBERTa NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h" style="margin-top:0">1. Load Model &amp; Select Multilingual Ablation</h2>
+        <div id="loaderMount"></div>
+
+        <div class="du-chips" id="presetChips" role="group" aria-label="Ablation scenarios"></div>
+
+        <div class="du-field">
+          <label for="queryInput">Reference Sentence</label>
+          <input id="queryInput" type="text" dir="auto" autocomplete="off" />
+        </div>
+
+        <div class="du-field">
+          <label for="candInput">
+            Candidates (prefix with <code>[P]</code> for cross-lingual equivalent or <code>[D]</code> for distractor, one per line)
+          </label>
+          <textarea id="candInput" rows="6" dir="auto"></textarea>
+        </div>
+
+        <div class="du-toolbar">
+          <button id="runBtn" type="button" disabled>Run 4-Condition Ablation (Mean/CLS × 128/512)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h" style="margin-top:0">2. Live Ablation Telemetry</h2>
+
+        <div class="du-metrics" id="metricsRow" hidden>
+          <div class="du-metric"><span>Mean @ 128 Margin</span><b id="mMean128">–</b></div>
+          <div class="du-metric"><span>CLS @ 128 Margin</span><b id="mCls128">–</b></div>
+          <div class="du-metric"><span>Mean @ 512 Margin</span><b id="mMean512">–</b></div>
+          <div class="du-metric"><span>cos(Mean, CLS)</span><b id="mVecCos">–</b></div>
+          <div class="du-metric"><span>Kendall τ (M vs C)</span><b id="mTau">–</b></div>
+          <div class="du-metric"><span>Spearman ρ (M vs C)</span><b id="mRho">–</b></div>
+          <div class="du-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="du-split">
+          <div class="du-card is-win">
+            <h3>Official: Mean Pooling @ 128 Tokens</h3>
+            <p class="muted du-mono" id="meanMeta">Run ablation to score with Mean pooling (1_Pooling/config.json).</p>
+            <ol class="du-rank-list" id="meanList"></ol>
+          </div>
+          <div class="du-card">
+            <h3>Ablation: CLS Pooling @ 128 Tokens</h3>
+            <p class="muted du-mono" id="clsMeta">Run ablation to compare un-tuned [CLS] token pooling.</p>
+            <ol class="du-rank-list" id="clsList"></ol>
+          </div>
+        </div>
+
+        <div class="du-card" style="margin-top:0.9rem">
+          <h3>4-Condition Separation Margin Chart</h3>
+          <canvas
+            id="ablationCanvas"
+            class="du-canvas"
+            role="img"
+            aria-label="Bar chart comparing cross-lingual separation margins across Mean and CLS pooling at 128 and 512 token limits"
+          ></canvas>
+        </div>
+
+        <div class="du-card" style="margin-top:0.9rem">
+          <h3>Per-Candidate Drift &amp; Token Cutoff Table</h3>
+          <div class="du-table-wrap">
+            <table class="du-table">
+              <caption class="du-sr-only">Per-candidate Mean vs CLS and 128-token vs 512-token cosine scores</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">Mean @128</th>
+                  <th scope="col">CLS @128</th>
+                  <th scope="col">Mean @512</th>
+                  <th scope="col">Δ (512−128)</th>
+                </tr>
+              </thead>
+              <tbody id="ablationTbody">
+                <tr><td colspan="7" class="muted">Run ablation above to compare all four configurations live.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="165-229">
+          <summary>Show the code: Cased multilingual WordPiece &amp; 128/512 truncation inspector (worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../distiluse-core.mjs" data-lines="438-487">
+          <summary>Show the code: Kendall tau, Spearman rho &amp; separation margin math (distiluse-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../practical/">Next: Practical (Multilingual Deduplicator) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        BASICS_PRESETS,
+        computeCrossLingualRetrievalStats,
+        computeSeparationMargin,
+        cosineSimilarity,
+        formatExportCsv,
+        formatExportJson,
+        kendallTauBetweenRankings,
+        MAX_POSITION_EMBEDDINGS,
+        rankByReference,
+        SENTENCE_TRANSFORMER_MAX_SEQ,
+        spearmanBetweenRankings,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../distiluse-core.mjs";
+      import {
+        clearChildren,
+        DistiluseEngine,
+        isDisposedError,
+        renderPoolingAblationCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../distiluse.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new DistiluseEngine();
+
+      let activePreset = BASICS_PRESETS[0];
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastAblation = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        $("runBtn").disabled = !modelReady || busy;
+        $("queryInput").disabled = busy;
+        $("candInput").disabled = busy;
+        $("exportCsvBtn").disabled = busy || !lastAblation;
+        $("exportJsonBtn").disabled = busy || !lastAblation;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function clearInputError(msg = "") {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(msg || (modelReady ? "Ready." : ""));
+        }
+        syncControls();
+      }
+
+      function clearVisuals() {
+        lastAblation = null;
+        $("metricsRow").hidden = true;
+        $("meanMeta").textContent = "Run ablation to score with Mean pooling (1_Pooling/config.json).";
+        $("clsMeta").textContent = "Run ablation to compare un-tuned [CLS] token pooling.";
+        clearChildren($("meanList"));
+        clearChildren($("clsList"));
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "muted";
+        td.textContent = "Run ablation above to compare all four configurations live.";
+        tr.append(td);
+        $("ablationTbody").replaceChildren(tr);
+        const c = $("ablationCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function parseTaggedCandidates() {
+        const lines = $("candInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        return lines.map((line, idx) => {
+          const m = line.match(/^\[(P|D)\]\s*(.+)$/i);
+          if (m) {
+            return {
+              id: `L${idx + 1}`,
+              paraphrase: m[1].toUpperCase() === "P",
+              text: m[2].trim(),
+            };
+          }
+          return { id: `L${idx + 1}`, paraphrase: idx < 2, text: line };
+        });
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of BASICS_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "du-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        clearInputError();
+        $("queryInput").value = preset.query;
+        $("candInput").value = preset.candidates
+          .map((c) => `[${c.paraphrase ? "P" : "D"}] ${c.text}`)
+          .join("\n");
+        renderPresetChips();
+        clearVisuals();
+        if (autoRun && modelReady) void runAblation();
+      }
+
+      function renderRankList(olEl, ranked) {
+        const frag = document.createDocumentFragment();
+        for (const r of ranked) {
+          const li = document.createElement("li");
+          li.className = r.item.paraphrase ? "du-rank-item is-rel" : "du-rank-item";
+          const head = document.createElement("div");
+          head.className = "du-rank-head";
+          const ttl = document.createElement("strong");
+          ttl.textContent = `#${r.rank} · ${r.item.id} (${r.item.paraphrase ? "Equivalent" : "Distractor"})`;
+          const sc = document.createElement("span");
+          sc.className = "du-mono";
+          sc.textContent = `cos ${r.score.toFixed(4)}`;
+          head.append(ttl, sc);
+          const track = document.createElement("div");
+          track.className = "du-bar-track";
+          const fill = document.createElement("div");
+          fill.className = "du-bar-fill";
+          fill.style.inlineSize = `${Math.max(4, Math.min(100, Math.max(0, r.score) * 100)).toFixed(1)}%`;
+          track.append(fill);
+          const txt = document.createElement("p");
+          txt.style.margin = "0.35rem 0 0";
+          txt.style.fontSize = "0.84rem";
+          txt.dir = "auto";
+          txt.textContent = r.item.text;
+          li.append(head, track, txt);
+          frag.append(li);
+        }
+        olEl.replaceChildren(frag);
+      }
+
+      function renderAblation(data) {
+        lastAblation = data;
+        $("metricsRow").hidden = false;
+        const fmt = (v) => `${v >= 0 ? "+" : ""}${v.toFixed(4)}`;
+        $("mMean128").textContent = fmt(data.m128.margin.margin);
+        $("mMean128").className = data.m128.margin.margin >= 0 ? "is-good" : "is-bad";
+        $("mCls128").textContent = fmt(data.c128.margin.margin);
+        $("mMean512").textContent = fmt(data.m512.margin.margin);
+        $("mVecCos").textContent = data.vecCos.toFixed(4);
+        $("mTau").textContent = data.tau.toFixed(2);
+        $("mRho").textContent = data.rho.toFixed(2);
+        $("mNan").textContent = `${data.nanCount} NaN`;
+        $("mNan").className = data.nanCount === 0 ? "is-good" : "is-bad";
+
+        $("meanMeta").textContent =
+          `Margin ${fmt(data.m128.margin.margin)} · MRR@5 ${data.m128.ret.rr.toFixed(3)} · ${data.m128.out.ms} ms`;
+        $("clsMeta").textContent =
+          `Margin ${fmt(data.c128.margin.margin)} · MRR@5 ${data.c128.ret.rr.toFixed(3)} · ${data.c128.out.ms} ms`;
+
+        renderRankList($("meanList"), data.m128.ranked);
+        renderRankList($("clsList"), data.c128.ranked);
+
+        renderPoolingAblationCanvas($("ablationCanvas"), [
+          {
+            shortLabel: "Mean @ 128",
+            subLabel: "official",
+            margin: data.m128.margin.margin,
+            isRecommended: true,
+          },
+          {
+            shortLabel: "Mean @ 512",
+            subLabel: "full max_pos",
+            margin: data.m512.margin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "CLS @ 128",
+            subLabel: "un-tuned",
+            margin: data.c128.margin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "CLS @ 512",
+            subLabel: "un-tuned",
+            margin: data.c512.margin.margin,
+            isRecommended: false,
+          },
+        ]);
+
+        const tbodyFrag = document.createDocumentFragment();
+        data.candidates.forEach((cand, i) => {
+          const sM128 = data.m128.byIdx[i];
+          const sC128 = data.c128.byIdx[i];
+          const sM512 = data.m512.byIdx[i];
+          const diff = sM512 - sM128;
+          const tok = data.m128.out.tokenCounts[i + 1] ?? 0;
+          const tr = document.createElement("tr");
+          const cells = [
+            { val: cand.id, cls: "du-mono" },
+            { val: cand.paraphrase ? "Equivalent" : "Distractor", cls: "" },
+            { val: tok > 128 ? `${tok} (>128!)` : String(tok), cls: "du-mono" },
+            { val: sM128.toFixed(4), cls: "du-mono" },
+            { val: sC128.toFixed(4), cls: "du-mono" },
+            { val: sM512.toFixed(4), cls: "du-mono" },
+            { val: `${diff >= 0 ? "+" : ""}${diff.toFixed(4)}`, cls: "du-mono" },
+          ];
+          for (const c of cells) {
+            const td = document.createElement("td");
+            if (c.cls) td.className = c.cls;
+            td.textContent = c.val;
+            tr.append(td);
+          }
+          tbodyFrag.append(tr);
+        });
+        $("ablationTbody").replaceChildren(tbodyFrag);
+        syncControls();
+      }
+
+      async function runAblation() {
+        if (!modelReady || busy) return;
+        const query = $("queryInput").value.trim();
+        const candidates = parseTaggedCandidates();
+        if (!query || candidates.length < 2) {
+          hasInputError = true;
+          setStatus("Enter a reference sentence and at least two tagged candidate lines.", {
+            isError: true,
+          });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        const texts = [query, ...candidates.map((c) => c.text)];
+        setStatus("Running 4-condition ablation (Mean/CLS × 128/512 tokens)…");
+
+        try {
+          const runOne = async (pooling, seqLimit) => {
+            const out = await engine.embed(texts, { pooling, seqLimit });
+            const ranked = rankByReference(out.embeddings[0], out.embeddings.slice(1), candidates);
+            const byIdx = new Array(candidates.length).fill(0);
+            for (const r of ranked) byIdx[r.idx] = r.score;
+            return {
+              out,
+              ranked,
+              byIdx,
+              order: ranked.map((r) => r.idx),
+              margin: computeSeparationMargin(ranked),
+              ret: computeCrossLingualRetrievalStats(ranked, 5),
+            };
+          };
+
+          const m128 = await runOne("mean", SENTENCE_TRANSFORMER_MAX_SEQ);
+          if (mySeq !== runSeq || !modelReady) return;
+          const c128 = await runOne("cls", SENTENCE_TRANSFORMER_MAX_SEQ);
+          if (mySeq !== runSeq || !modelReady) return;
+          const m512 = await runOne("mean", MAX_POSITION_EMBEDDINGS);
+          if (mySeq !== runSeq || !modelReady) return;
+          const c512 = await runOne("cls", MAX_POSITION_EMBEDDINGS);
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const vecCos = cosineSimilarity(m128.out.embeddings[0], c128.out.embeddings[0]);
+          const tau = kendallTauBetweenRankings(m128.order, c128.order);
+          const rho = spearmanBetweenRankings(m128.order, c128.order);
+          const nanCount =
+            (m128.out.nanCount || 0) +
+            (c128.out.nanCount || 0) +
+            (m512.out.nanCount || 0) +
+            (c512.out.nanCount || 0);
+
+          renderAblation({ query, candidates, m128, c128, m512, c512, vecCos, tau, rho, nanCount });
+          setStatus(
+            `4-condition ablation complete: Mean@128 ${m128.margin.margin.toFixed(4)} vs CLS@128 ${c128.margin.margin.toFixed(4)} (${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Ablation failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("queryInput").addEventListener("input", () => clearInputError());
+      $("candInput").addEventListener("input", () => clearInputError());
+      $("queryInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !busy) {
+          e.preventDefault();
+          void runAblation();
+        }
+      });
+      $("runBtn").addEventListener("click", () => void runAblation());
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        const rows = lastAblation.candidates.map((c, i) => ({
+          id: c.id,
+          role: c.paraphrase ? "Equivalent" : "Distractor",
+          tokens: lastAblation.m128.out.tokenCounts[i + 1] ?? 0,
+          mean_128: lastAblation.m128.byIdx[i].toFixed(6),
+          cls_128: lastAblation.c128.byIdx[i].toFixed(6),
+          mean_512: lastAblation.m512.byIdx[i].toFixed(6),
+          cls_512: lastAblation.c512.byIdx[i].toFixed(6),
+          text: c.text,
+        }));
+        triggerBlobDownload(
+          "distiluse-base-multilingual-cased-v2-basics.csv",
+          formatExportCsv(rows, ["id", "role", "tokens", "mean_128", "cls_128", "mean_512", "cls_512", "text"]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        triggerBlobDownload(
+          "distiluse-base-multilingual-cased-v2-basics.json",
+          formatExportJson({
+            route: "basics",
+            query: lastAblation.query,
+            mean128Margin: lastAblation.m128.margin.margin,
+            cls128Margin: lastAblation.c128.margin.margin,
+            mean512Margin: lastAblation.m512.margin.margin,
+            cls512Margin: lastAblation.c512.margin.margin,
+            vecCosMeanVsCls: lastAblation.vecCos,
+            kendallTau: lastAblation.tau,
+            spearmanRho: lastAblation.rho,
+            nanCount: lastAblation.nanCount,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastAblation) renderAblation(lastAblation);
+      });
+
+      applyPreset(BASICS_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "distiluse-base-multilingual-cased-v2 (138.24 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/distiluse-base-multilingual-cased-v2",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !lastAblation && !busy) {
+            void runAblation();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("distiluse-base-multilingual-cased-v2 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearVisuals();
+          setStatus(
+            reason
+              ? `distiluse-base-multilingual-cased-v2 released (${reason}).`
+              : "distiluse-base-multilingual-cased-v2 released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="canonical"
+      href="https://webai.show/models/distiluse-base-multilingual-cased-v2/practical/"
+    />
+    <meta
+      property="og:url"
+      content="https://webai.show/models/distiluse-base-multilingual-cased-v2/practical/"
+    />
+    <title>
+      Practical: Cross-Lingual Support Queue &amp; FAQ Deduplicator — distiluse-base-multilingual-cased-v2 · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Upload .txt, .md, .csv (RFC 4180 ragged-safe), or .json corpora, run cancellable sequential 768-d indexing with Xenova/distiluse-base-multilingual-cased-v2 (138.24 MB q8 WASM), cluster cross-lingual equivalents across 15+ languages, inspect Pairwise Precision/Recall/F1, and export formula-safe CSV/JSON/Markdown."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../distiluse.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗂️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distiluse-base-multilingual-cased-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Cancellable On-Device Cross-Lingual Ticket &amp; FAQ Deduplicator</p>
+      <h1>Global Multilingual Queue <em>Cluster Indexer</em></h1>
+      <p class="lede">
+        Group incoming support tickets, help-center FAQs, or product reviews across 15+ languages
+        using <strong>768-d mean-pooled</strong> embeddings (138.24 MB <code>q8</code> WASM). Adjust
+        the cosine merge threshold interactively without re-running inference, audit clustering F1,
+        and search the local index in any language.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="distiluse-base-multilingual-cased-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Mean vs CLS &amp; Casing</a>
+      <a href="./" aria-current="page">Practical: Multilingual Deduplicator</a>
+      <a href="../wild/">Wild: Cross-Script &amp; Negation Probes</a>
+      <a href="../multi-model/">Multi-model: Bi-Encoder → mDeBERTa NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="corpus-h">
+        <h2 id="corpus-h" style="margin-top:0">1. Load Model &amp; Multilingual Corpus</h2>
+        <div id="loaderMount"></div>
+
+        <div class="du-chips" id="presetChips" role="group" aria-label="Multilingual corpus presets"></div>
+
+        <div class="du-dropzone" id="dropzone">
+          <span class="muted" style="font-size:0.84rem">
+            Drop, paste, or upload <code>.txt</code>, <code>.md</code>, <code>.csv</code> (with optional <code>cluster</code> column), or <code>.json</code>.
+          </span>
+          <label class="du-upload-label" id="uploadLabel" for="fileInput">
+            Upload .txt / .md / .csv / .json
+            <input type="file" id="fileInput" accept=".txt,.md,.csv,.json,text/plain" multiple />
+          </label>
+        </div>
+
+        <div class="du-field">
+          <label for="corpusInput">Multilingual Sentences (optional <code>cluster_id TAB sentence</code>, one per line)</label>
+          <textarea id="corpusInput" rows="7" dir="auto"></textarea>
+        </div>
+
+        <div class="du-toolbar">
+          <div class="du-field" style="margin:0;min-inline-size:12rem;flex:1">
+            <label for="thresholdSlider">Cosine Merge Threshold: <strong id="thresholdVal">0.56</strong></label>
+            <input id="thresholdSlider" type="range" min="0.25" max="0.90" step="0.02" value="0.56" />
+          </div>
+          <div class="du-field" style="margin:0;min-inline-size:10rem">
+            <label for="clusterModeSelect">Clustering Rule</label>
+            <select id="clusterModeSelect">
+              <option value="greedy" selected>Greedy Representative</option>
+              <option value="components">Connected Components</option>
+            </select>
+          </div>
+          <button id="indexBtn" type="button" disabled>Index &amp; Cluster Corpus</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div class="du-progress-row">
+          <progress id="batchProgress" value="0" max="1" aria-label="Batch embedding progress"></progress>
+          <span class="du-mono muted" id="batchProgLabel">idle</span>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="cluster-h">
+        <h2 id="cluster-h" style="margin-top:0">2. Cross-Lingual Clusters &amp; Live Metrics</h2>
+
+        <div class="du-metrics" id="metricsRow" hidden>
+          <div class="du-metric"><span>Items Indexed</span><b id="mItems">–</b></div>
+          <div class="du-metric"><span>Unique Clusters</span><b id="mClusters">–</b></div>
+          <div class="du-metric"><span>Duplicate Reduction</span><b id="mReduction">–</b></div>
+          <div class="du-metric"><span>Pairwise F1</span><b id="mF1">–</b></div>
+          <div class="du-metric"><span>Intra − Inter Δ</span><b id="mMargin">–</b></div>
+          <div class="du-metric"><span>Batch Time</span><b id="mMs">–</b></div>
+          <div class="du-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="du-split">
+          <div class="du-card">
+            <h3>Pairwise Cosine Heatmap (Up to 12 Items)</h3>
+            <canvas
+              id="matrixCanvas"
+              class="du-canvas"
+              role="img"
+              aria-label="Pairwise cosine similarity heatmap across indexed multilingual sentences"
+            ></canvas>
+          </div>
+          <div class="du-card">
+            <h3>768-d Index Footprint &amp; Cross-Lingual Query</h3>
+            <p class="muted du-mono" id="storageFootprint">
+              Index a corpus to calculate Float32 / Float16 / Int8 / Binary vector footprint.
+            </p>
+            <div class="du-field">
+              <label for="searchInput">Query Indexed Corpus (any language)</label>
+              <input id="searchInput" type="search" dir="auto" placeholder="e.g. Passwort zurücksetzen / password reset" />
+            </div>
+            <button id="searchBtn" type="button" class="secondary" disabled>Search Index</button>
+            <ol class="du-rank-list" id="searchResults"></ol>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1.1rem">Canonical Cross-Lingual Clusters</h3>
+        <div class="du-cluster-grid" id="clusterGrid">
+          <p class="muted">Index a corpus above to group cross-lingual equivalents into canonical clusters.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../distiluse-core.mjs" data-lines="236-348">
+          <summary>Show the code: Cross-lingual clustering &amp; medoid selection (distiluse-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../distiluse-core.mjs" data-lines="354-435">
+          <summary>Show the code: Pairwise precision, recall, F1 &amp; intra/inter margin (distiluse-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../wild/">Next: Wild (Cross-Script &amp; Negation Probes) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        clusterMultilingualSentences,
+        detectScriptLabel,
+        estimateVectorStorage,
+        evaluateClusteringQuality,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseUploadedSentences,
+        POOLING,
+        PRACTICAL_PRESETS,
+        rankByReference,
+        SENTENCE_TRANSFORMER_MAX_SEQ,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../distiluse-core.mjs";
+      import {
+        clearChildren,
+        DistiluseEngine,
+        isDisposedError,
+        readTextFile,
+        renderSimilarityMatrixCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../distiluse.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new DistiluseEngine();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let modelReady = false;
+      let indexing = false;
+      let searching = false;
+      let readingFile = false;
+      let cancelRequested = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let indexedState = null; // { items, vectors, ms, nanCount }
+      let clusterView = null; // { clustering, quality }
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function isBusy() {
+        return indexing || searching || readingFile;
+      }
+
+      function syncControls() {
+        const locked = isBusy();
+        $("indexBtn").disabled = !modelReady || locked;
+        $("cancelBtn").disabled = !indexing;
+        $("corpusInput").disabled = locked;
+        $("fileInput").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("thresholdSlider").disabled = indexing || readingFile;
+        $("clusterModeSelect").disabled = indexing || readingFile;
+        $("searchInput").disabled = locked || !indexedState;
+        $("searchBtn").disabled = !modelReady || locked || !indexedState;
+        $("exportCsvBtn").disabled = locked || !clusterView;
+        $("exportJsonBtn").disabled = locked || !clusterView;
+        $("exportMdBtn").disabled = locked || !clusterView;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function clearInputError(msg = "") {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(msg || (modelReady ? "Ready." : ""));
+        }
+        syncControls();
+      }
+
+      function clearVisuals() {
+        indexedState = null;
+        clusterView = null;
+        $("metricsRow").hidden = true;
+        $("storageFootprint").textContent =
+          "Index a corpus to calculate Float32 / Float16 / Int8 / Binary vector footprint.";
+        clearChildren($("searchResults"));
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "Index a corpus above to group cross-lingual equivalents into canonical clusters.";
+        $("clusterGrid").replaceChildren(p);
+        const c = $("matrixCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function parseCorpusLines() {
+        const rawLines = $("corpusInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const presetByText = new Map(activePreset.items.map((it) => [it.text, it]));
+        return rawLines.map((line, idx) => {
+          const tab = line.split("\t");
+          if (tab.length >= 2) {
+            const text = tab.slice(1).join(" ").trim();
+            const hit = presetByText.get(text);
+            return {
+              id: hit?.id || `D${idx + 1}`,
+              cluster: tab[0].trim(),
+              lang: hit?.lang || detectScriptLabel(text),
+              text,
+            };
+          }
+          const hit = presetByText.get(line);
+          return hit
+            ? { ...hit }
+            : { id: `D${idx + 1}`, cluster: "", lang: detectScriptLabel(line), text: line };
+        });
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "du-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset.id));
+          btn.addEventListener("click", () => {
+            if (isBusy()) return;
+            applyPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        clearInputError();
+        $("thresholdSlider").value = String(preset.threshold);
+        $("thresholdVal").textContent = Number(preset.threshold).toFixed(2);
+        $("corpusInput").value = preset.items.map((it) => `${it.cluster}\t${it.text}`).join("\n");
+        $("batchProgress").value = 0;
+        $("batchProgress").max = Math.max(1, preset.items.length);
+        $("batchProgLabel").textContent = "idle";
+        renderPresetChips();
+        clearVisuals();
+        if (autoRun && modelReady) void runBatchIndex();
+      }
+
+      function recomputeClusters() {
+        if (!indexedState) return;
+        const threshold = Number($("thresholdSlider").value) || 0.56;
+        const mode = $("clusterModeSelect").value === "components" ? "components" : "greedy";
+        const clustering = clusterMultilingualSentences(
+          indexedState.items,
+          indexedState.vectors,
+          threshold,
+          { mode },
+        );
+        const quality = evaluateClusteringQuality(
+          indexedState.items,
+          clustering.assignments,
+          clustering.matrix,
+        );
+        clusterView = { threshold, mode, clustering, quality };
+
+        $("metricsRow").hidden = false;
+        $("mItems").textContent = String(indexedState.items.length);
+        $("mClusters").textContent = String(clustering.clusters.length);
+        $("mReduction").textContent = `${clustering.reductionPct.toFixed(1)}%`;
+        $("mF1").textContent = quality.hasGroundTruth
+          ? `${(quality.f1 * 100).toFixed(1)}%`
+          : "n/a (unlabeled)";
+        $("mMargin").textContent = `${quality.margin >= 0 ? "+" : ""}${quality.margin.toFixed(3)}`;
+        $("mMargin").className = quality.margin >= 0 ? "is-good" : "is-bad";
+        $("mMs").textContent = `${indexedState.ms} ms`;
+        $("mNan").textContent = `${indexedState.nanCount} NaN`;
+        $("mNan").className = indexedState.nanCount === 0 ? "is-good" : "is-bad";
+
+        const foot = estimateVectorStorage(indexedState.items.length);
+        $("storageFootprint").textContent =
+          `${foot.count} × ${foot.dim}-d: Float32 ${foot.fp32Label} · Float16 ${foot.fp16Label} · Int8 ${foot.int8Label} · Binary ${foot.binaryLabel}`;
+
+        const labels = indexedState.items.map((it) => `${it.id}·${it.lang || "?"}`);
+        renderSimilarityMatrixCanvas($("matrixCanvas"), clustering.matrix, labels, {
+          threshold,
+          title: `Pairwise Cosine Matrix (threshold ${threshold.toFixed(2)})`,
+        });
+
+        const frag = document.createDocumentFragment();
+        for (const cl of clustering.clusters) {
+          const card = document.createElement("article");
+          card.className = "du-cluster-card";
+          const head = document.createElement("div");
+          head.className = "du-rank-head";
+          const strong = document.createElement("strong");
+          strong.textContent = `Cluster #${cl.clusterId} · ${cl.size} item(s) [${cl.languages.join(", ")}]`;
+          const pill = document.createElement("span");
+          pill.className = cl.size > 1 ? "du-pill is-good" : "du-pill";
+          pill.textContent = `intra ${cl.meanIntraCosine.toFixed(3)}`;
+          head.append(strong, pill);
+
+          const ul = document.createElement("ul");
+          for (const m of cl.members) {
+            const li = document.createElement("li");
+            li.dir = "auto";
+            const prefix = m.isCanonical ? "★ Canonical" : `cos ${m.simToCanonical.toFixed(3)}`;
+            li.textContent = `[${m.item.id} · ${m.item.lang || "?"} · ${prefix}] ${m.item.text}`;
+            ul.append(li);
+          }
+          card.append(head, ul);
+          frag.append(card);
+        }
+        $("clusterGrid").replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runBatchIndex() {
+        if (!modelReady || isBusy()) return;
+        const items = parseCorpusLines();
+        if (items.length < 2) {
+          hasInputError = true;
+          setStatus("Enter at least two lines in the corpus to cluster.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        indexing = true;
+        cancelRequested = false;
+        indexedState = null;
+        clusterView = null;
+        clearVisuals();
+        $("batchProgress").max = items.length;
+        $("batchProgress").value = 0;
+        $("batchProgLabel").textContent = `0 / ${items.length}`;
+        syncControls();
+
+        const t0 = performance.now();
+        const vectors = [];
+        let nanCount = 0;
+        try {
+          for (let i = 0; i < items.length; i++) {
+            if (cancelRequested || mySeq !== runSeq || !modelReady) {
+              $("batchProgress").value = 0;
+              $("batchProgLabel").textContent = "cancelled";
+              setStatus(`Batch cancelled after ${i} of ${items.length} items.`);
+              return;
+            }
+            const out = await engine.embed([items[i].text], {
+              pooling: POOLING,
+              seqLimit: SENTENCE_TRANSFORMER_MAX_SEQ,
+            });
+            if (cancelRequested || mySeq !== runSeq || !modelReady) {
+              $("batchProgress").value = 0;
+              $("batchProgLabel").textContent = "cancelled";
+              setStatus(`Batch cancelled after ${i} of ${items.length} items.`);
+              return;
+            }
+            vectors.push(out.embeddings[0]);
+            nanCount += out.nanCount ?? 0;
+            $("batchProgress").value = i + 1;
+            $("batchProgLabel").textContent = `${i + 1} / ${items.length}`;
+            setStatus(`Indexed ${i + 1} / ${items.length} multilingual items (${items[i].lang})…`);
+            await yieldToMain();
+          }
+
+          const ms = Math.max(1, Math.round(performance.now() - t0));
+          indexedState = { items, vectors, ms, nanCount };
+          recomputeClusters();
+          setStatus(
+            `Indexed ${items.length} cross-lingual items in ${ms} ms (${clusterView.clustering.clusters.length} clusters, ${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Batch indexing failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            indexing = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCorpusSearch() {
+        if (!modelReady || isBusy() || !indexedState) return;
+        const query = $("searchInput").value.trim();
+        if (!query) {
+          hasInputError = true;
+          setStatus("Enter a query in any language to search the indexed corpus.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        searching = true;
+        syncControls();
+        setStatus("Searching local cross-lingual index…");
+
+        try {
+          const out = await engine.embed([query], {
+            pooling: POOLING,
+            seqLimit: SENTENCE_TRANSFORMER_MAX_SEQ,
+          });
+          if (mySeq !== runSeq || !modelReady || !indexedState) return;
+          const ranked = rankByReference(out.embeddings[0], indexedState.vectors, indexedState.items);
+          const frag = document.createDocumentFragment();
+          for (const r of ranked.slice(0, 5)) {
+            const li = document.createElement("li");
+            li.className = r.rank === 1 ? "du-rank-item is-rel" : "du-rank-item";
+            const head = document.createElement("div");
+            head.className = "du-rank-head";
+            const ttl = document.createElement("strong");
+            ttl.textContent = `#${r.rank} · ${r.item.id} [${r.item.lang || "?"}]`;
+            const sc = document.createElement("span");
+            sc.className = "du-mono";
+            sc.textContent = `cos ${r.score.toFixed(4)}`;
+            head.append(ttl, sc);
+            const txt = document.createElement("p");
+            txt.style.margin = "0.25rem 0 0";
+            txt.style.fontSize = "0.84rem";
+            txt.dir = "auto";
+            txt.textContent = r.item.text;
+            li.append(head, txt);
+            frag.append(li);
+          }
+          $("searchResults").replaceChildren(frag);
+          setStatus(
+            `Top cross-lingual match: ${ranked[0].item.id} [${ranked[0].item.lang}] (cos ${ranked[0].score.toFixed(4)}) in ${out.ms} ms.`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Search failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            searching = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        if (isBusy()) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        let shouldRun = false;
+        try {
+          const combined = [];
+          for (const file of files || []) {
+            const txt = await readTextFile(file);
+            if (myUpload !== uploadSeq) return;
+            combined.push(...parseUploadedSentences(file.name, txt));
+          }
+          if (!combined.length) throw new Error("No sentences found in uploaded file(s).");
+          clearInputError();
+          $("corpusInput").value = combined
+            .slice(0, 120)
+            .map((it) => (it.cluster ? `${it.cluster}\t${it.text}` : it.text))
+            .join("\n");
+          clearVisuals();
+          setStatus(`Loaded ${Math.min(120, combined.length)} sentence(s).`, { isOk: true });
+          shouldRun = modelReady;
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(err?.message || "Failed to read uploaded file.", { isError: true });
+          }
+          return;
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+        if (shouldRun && !isBusy()) {
+          void runBatchIndex();
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileInput"),
+        dropZone: $("dropzone"),
+        onFiles: handleFiles,
+        onTextPaste: async (txt) => {
+          if (isBusy()) return;
+          const items = parseUploadedSentences("pasted.txt", txt);
+          clearInputError();
+          $("corpusInput").value = items
+            .map((it) => (it.cluster ? `${it.cluster}\t${it.text}` : it.text))
+            .join("\n");
+          clearVisuals();
+          setStatus(`Pasted ${items.length} sentence(s) into deduplicator.`, { isOk: true });
+          if (modelReady) void runBatchIndex();
+        },
+        isLocked: isBusy,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      $("corpusInput").addEventListener("input", () => clearInputError());
+      $("searchInput").addEventListener("input", () => clearInputError());
+      $("thresholdSlider").addEventListener("input", () => {
+        clearInputError();
+        $("thresholdVal").textContent = Number($("thresholdSlider").value).toFixed(2);
+        if (indexedState) recomputeClusters();
+      });
+      $("clusterModeSelect").addEventListener("change", () => {
+        clearInputError();
+        if (indexedState) recomputeClusters();
+      });
+      $("searchInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !isBusy() && indexedState) {
+          e.preventDefault();
+          void runCorpusSearch();
+        }
+      });
+      $("indexBtn").addEventListener("click", () => void runBatchIndex());
+      $("cancelBtn").addEventListener("click", () => {
+        if (indexing) {
+          cancelRequested = true;
+          $("cancelBtn").disabled = true;
+          setStatus("Cancelling batch after current item…");
+        }
+      });
+      $("searchBtn").addEventListener("click", () => void runCorpusSearch());
+
+      function buildClusterRows() {
+        if (!clusterView || !indexedState) return [];
+        const rows = [];
+        for (const cl of clusterView.clustering.clusters) {
+          for (const m of cl.members) {
+            rows.push({
+              cluster_id: cl.clusterId,
+              item_id: m.item.id,
+              lang: m.item.lang || "",
+              true_cluster: m.item.cluster || "",
+              role: m.isCanonical ? "canonical" : "duplicate",
+              sim_to_canonical: m.simToCanonical.toFixed(6),
+              text: m.item.text,
+            });
+          }
+        }
+        return rows;
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = buildClusterRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "distiluse-base-multilingual-cased-v2-clusters.csv",
+          formatExportCsv(rows, [
+            "cluster_id",
+            "item_id",
+            "lang",
+            "true_cluster",
+            "role",
+            "sim_to_canonical",
+            "text",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!clusterView || !indexedState) return;
+        triggerBlobDownload(
+          "distiluse-base-multilingual-cased-v2-clusters.json",
+          formatExportJson({
+            route: "practical",
+            threshold: clusterView.threshold,
+            mode: clusterView.mode,
+            ms: indexedState.ms,
+            nanCount: indexedState.nanCount,
+            quality: clusterView.quality,
+            rows: buildClusterRows(),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const rows = buildClusterRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "distiluse-base-multilingual-cased-v2-clusters.md",
+          formatExportMarkdown(
+            "distiluse-base-multilingual-cased-v2 Cross-Lingual Clusters",
+            [
+              `Items: ${indexedState.items.length}`,
+              `Clusters: ${clusterView.clustering.clusters.length}`,
+              `Threshold: ${clusterView.threshold.toFixed(2)} (${clusterView.mode})`,
+            ],
+            ["cluster_id", "item_id", "lang", "role", "sim_to_canonical", "text"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (clusterView) recomputeClusters();
+      });
+
+      applyPreset(PRACTICAL_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "distiluse-base-multilingual-cased-v2 (138.24 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/distiluse-base-multilingual-cased-v2",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !indexedState && !isBusy()) {
+            void runBatchIndex();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          cancelRequested = false;
+          engine.dispose("distiluse-base-multilingual-cased-v2 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          cancelRequested = false;
+          $("batchProgress").value = 0;
+          $("batchProgLabel").textContent = "idle";
+          clearVisuals();
+          setStatus(
+            reason
+              ? `distiluse-base-multilingual-cased-v2 released (${reason}).`
+              : "distiluse-base-multilingual-cased-v2 released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
