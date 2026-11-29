@@ -678,6 +678,29 @@ test("all 5 routes, worker, controller, and manifests satisfy static invariants 
   );
   assert.match(multiHtml, /\|\|\s*!lastDetections/);
   assert.match(multiHtml, /getSnapshot\?\.\(\)/);
+  assert.match(multiHtml, /runS1Btn\.disabled\s*=\s*!s1Ready\s*\|\|\s*busy/);
+  assert.match(multiHtml, /runS2Btn\.disabled\s*=\s*!s2Ready\s*\|\|\s*busy/);
+  assert.match(
+    multiHtml,
+    /if\s*\(!s1Ready\s*\|\|\s*s1Busy\s*\|\|\s*s2Busy\s*\|\|\s*!currentSource\)/,
+  );
+  assert.match(
+    multiHtml,
+    /if\s*\(!s2Ready\s*\|\|\s*s1Busy\s*\|\|\s*s2Busy\s*\|\|\s*!currentSource\)/,
+  );
+  const stageCards = [
+    ...multiHtml.matchAll(
+      /<div class="mm-stage-card">([\s\S]*?)<\/div>\s*(?=<div class="mm-stage-card">|<\/div>)/g,
+    ),
+  ];
+  assert.equal(stageCards.length, 2, "multi-model must render 2 .mm-stage-card wrappers");
+  for (const card of stageCards) {
+    const directChildren = [...card[1].matchAll(/<(?:h3|div|p)\b/g)];
+    assert.ok(
+      directChildren.length <= 3,
+      `Each .mm-stage-card must have <= 3 direct children for findDedicatedLoaderBox(), got ${directChildren.length}`,
+    );
+  }
 
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
   assert.deepEqual(validateSuite(conf), [], "conformance.json must pass validateSuite");
