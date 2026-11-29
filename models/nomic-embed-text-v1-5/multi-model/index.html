@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/nomic-embed-text-v1-5/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/nomic-embed-text-v1-5/multi-model/" />
+    <title>2-Stage Matryoshka Funnel Retrieval + Cross-Encoder Reranker — Nomic Embed v1.5 Multi-model · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="A 3-tier on-device retrieval funnel: nomic-embed-text-v1.5 filters the corpus at 64 dims, re-scores the shortlist at 768 dims, then Xenova/ms-marco-MiniLM-L-6-v2 cross-encodes the finalists — with a rank-shift bump chart, all in your browser."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="/web-ai-showcase/models/nomic-embed-text-v1-5/nomic.css" />
+    <style>
+      button,
+      select,
+      input[type="text"],
+      input[type="range"],
+      summary,
+      .ladder-nav a,
+      .crumbs a {
+        min-block-size: 44px;
+      }
+      .ladder-nav a,
+      .crumbs a {
+        display: inline-flex;
+        align-items: center;
+      }
+      .mm-range {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+      .mm-range input {
+        inline-size: min(100%, 11rem);
+      }
+      .mm-win {
+        font-weight: 700;
+        color: var(--good);
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">nomic-embed-text-v1.5</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Multi-model</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        use case · multi-model · nomic-embed-text-v1.5 (137.30 MB) → ms-marco-MiniLM-L-6-v2 (23.9 MB) · ~161 MB total · WASM q8
+      </p>
+      <h1>2-stage Matryoshka funnel retrieval</h1>
+      <p class="lede">
+        Production search engines don't score every document with their best model. Here <strong>Stage 1</strong>
+        (<code>nomic-ai/nomic-embed-text-v1.5</code>) scans the whole corpus with cheap 64-d vectors, re-scores a
+        shortlist at full 768-d, and <strong>Stage 2</strong> (<code>Xenova/ms-marco-MiniLM-L-6-v2</code>) reads each
+        finalist together with the query as a cross-encoder.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Nomic Embed Text v1.5 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Retention curve</a>
+      <a href="../practical/">Practical · Search &amp; cluster</a>
+      <a href="../wild/">Wild · Constellation morph</a>
+      <a href="./" aria-current="page">Multi-model · Funnel + reranker</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="models-h">
+        <h2 id="models-h" style="margin-top: 0">1 · Two independent local models</h2>
+        <div data-model-pack></div>
+        <div class="nm-stage-cards">
+          <div class="nm-card">
+            <h3>Stage 1 · Nomic Embed Text v1.5 (137.30 MB q8)</h3>
+            <p class="muted" style="font-size: 0.84rem; margin: 0 0 0.5rem">Bi-encoder: 64-d Matryoshka filter + 768-d re-score (<code>./worker.js</code>).</p>
+            <div id="nomic-loader"></div>
+          </div>
+          <div class="nm-card">
+            <h3>Stage 2 · ms-marco-MiniLM-L-6-v2 (23.9 MB q8)</h3>
+            <p class="muted" style="font-size: 0.84rem; margin: 0 0 0.5rem">Cross-encoder: raw relevance logit per (query, passage) (<code>./reranker-worker.js</code>).</p>
+            <div id="reranker-loader"></div>
+          </div>
+        </div>
+        <p id="nomicErr" class="status" role="status" aria-live="polite" hidden></p>
+        <p id="rerankErr" class="status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="ctl-h">
+        <h2 id="ctl-h" style="margin-top: 0">2 · Query, corpus &amp; funnel shape</h2>
+        <div class="nm-chips" id="presetChips" role="group" aria-label="Funnel presets"></div>
+        <div class="nm-field">
+          <label for="queryInput">Query (embedded as <code>search_query: …</code>)</label>
+          <input id="queryInput" type="text" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="nm-field" style="margin-top: 0.6rem">
+          <label for="docsInput">Corpus — one passage per line (embedded as <code>search_document: …</code>)</label>
+          <textarea id="docsInput" spellcheck="false" style="min-block-size: 10rem"></textarea>
+        </div>
+        <div class="nm-toolbar">
+          <div class="nm-field" style="flex: 0 1 11rem">
+            <label for="coarseSel">Filter dimension</label>
+            <select id="coarseSel">
+              <option value="64" selected>64-d (12× cheaper)</option>
+              <option value="128">128-d</option>
+              <option value="256">256-d</option>
+            </select>
+          </div>
+          <div class="nm-field" style="flex: 0 1 13rem">
+            <label for="slRange">Shortlist after filter</label>
+            <div class="mm-range"><input id="slRange" type="range" min="4" max="12" step="1" value="8" /><output id="slOut" for="slRange">8</output></div>
+          </div>
+          <div class="nm-field" style="flex: 0 1 13rem">
+            <label for="rkRange">Finalists for reranker</label>
+            <div class="mm-range"><input id="rkRange" type="range" min="2" max="8" step="1" value="5" /><output id="rkOut" for="rkRange">5</output></div>
+          </div>
+        </div>
+        <div class="nm-toolbar">
+          <button id="runAllBtn" type="button" disabled>Run full funnel (Stage 1 → Stage 2)</button>
+          <button id="stage1Btn" type="button" class="secondary" disabled>Run Stage 1 only</button>
+          <button id="stage2Btn" type="button" class="secondary" disabled>Run Stage 2 on finalists</button>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite">Prepare the models above.</p>
+        <p id="runErr" class="status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="fun-h">
+        <h2 id="fun-h" style="margin-top: 0">3 · The funnel &amp; rank shifts</h2>
+        <div class="nm-funnel" id="funnel" aria-label="Funnel tiers"></div>
+        <div class="nm-metrics">
+          <div class="nm-metric"><span>Stage 1 latency</span><b id="mS1">–</b></div>
+          <div class="nm-metric"><span>Stage 2 latency</span><b id="mS2">–</b></div>
+          <div class="nm-metric"><span>Multiply-adds vs brute 768-d</span><b id="mCost">–</b></div>
+          <div class="nm-metric"><span>Filter recall vs 768-d</span><b id="mRecall">–</b></div>
+          <div class="nm-metric"><span>Final #1</span><b id="mTop">–</b></div>
+          <div class="nm-metric"><span>NaN (S1 / S2)</span><b id="mNan">–</b></div>
+        </div>
+        <canvas id="bumpCanvas" class="nm-canvas" role="img" aria-label="Bump chart of rank positions across the 64-d filter, 768-d re-score and cross-encoder tiers"></canvas>
+        <div class="nm-table-wrap" style="margin-top: 0.75rem">
+          <table>
+            <caption class="nm-sr-only">Per-passage ranks and scores at every funnel tier</caption>
+            <thead>
+              <tr>
+                <th scope="col">Passage</th>
+                <th scope="col" class="num">Filter rank (cos)</th>
+                <th scope="col" class="num">768-d rank (cos)</th>
+                <th scope="col" class="num">Cross-encoder rank (logit)</th>
+                <th scope="col" class="num">Shift 768→CE</th>
+              </tr>
+            </thead>
+            <tbody id="tierBody"><tr><td colspan="5" class="muted">Run the funnel to fill this table.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="nm-toolbar">
+          <button id="jsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="csvBtn" type="button" class="secondary" disabled>Export CSV</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="how-h">
+        <h2 id="how-h">How the funnel works</h2>
+        <p>
+          Matryoshka training means the first 64 coordinates already rank well, so the filter costs N×64 multiply-adds
+          instead of N×768. Only the shortlist is re-scored at 768-d, and only the finalists pay for a cross-encoder
+          forward pass that attends across query and passage tokens jointly.
+        </p>
+        <details class="show-code" data-src="../nomic-core.mjs" data-lines="757-792" data-label="nomic-core.mjs — funnelRetrieve()">
+          <summary>Show the code — nomic-core.mjs funnelRetrieve(): 64-d filter → 768-d re-score</summary>
+        </details>
+        <details class="show-code" data-src="../reranker-worker.js" data-lines="81-107" data-label="reranker-worker.js — rerank()">
+          <summary>Show the code — reranker-worker.js rerank(): raw cross-encoder logits</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Nomic Embed Text v1.5 →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        formatExportCsv,
+        formatExportJson,
+        formatWithPrefix,
+        FULL_DIM,
+        FUNNEL_PRESETS,
+        funnelRetrieve,
+        RERANKER_DTYPE,
+        RERANKER_SIZE_MB,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../nomic-core.mjs";
+      import { drawBumpChart, el, NomicEngine, RerankerClient, revokePendingDownloads, triggerBlobDownload } from "../nomic.js";
+
+      const $ = (id) => document.getElementById(id);
+      const nomic = new NomicEngine();
+      const reranker = new RerankerClient();
+      const docCache = new Map(); // passage text → raw vector
+      let preset = FUNNEL_PRESETS[0];
+      let s1Ready = false;
+      let s2Ready = false;
+      let s1Busy = false;
+      let s2Busy = false;
+      let runSeq = 0;
+      let s1Seq = 0;
+      let s2Seq = 0;
+      let stage1 = null; // snapshot { query, docs, funnel, ms, nan }
+      let report = null; // { stage1, rerank }
+      let lastCe = null; // cross-encoder ranking for the current stage1 snapshot
+
+      function setStatus(text, kind = "") {
+        const s = $("status");
+        s.textContent = text;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function setErr(id, msg) {
+        const box = $(id);
+        box.hidden = !msg;
+        box.textContent = msg || "";
+        box.classList.toggle("err", Boolean(msg));
+      }
+
+      function syncButtons() {
+        const busy = s1Busy || s2Busy;
+        $("runAllBtn").disabled = !s1Ready || !s2Ready || busy;
+        $("stage1Btn").disabled = !s1Ready || busy;
+        $("stage2Btn").disabled = !s2Ready || !stage1 || busy;
+        $("jsonBtn").disabled = !report || busy;
+        $("csvBtn").disabled = !report || busy;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = busy;
+        for (const id of ["queryInput", "docsInput", "coarseSel", "slRange", "rkRange"]) $(id).disabled = busy;
+      }
+
+      function readDocs() {
+        return $("docsInput").value.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+      }
+
+      function renderChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of FUNNEL_PRESETS) {
+          const b = el("button", { type: "button", class: "nm-chip", "aria-pressed": String(p.id === preset.id), text: p.label });
+          b.addEventListener("click", () => {
+            if (s1Busy || s2Busy) return;
+            preset = p;
+            $("queryInput").value = p.query;
+            $("docsInput").value = p.docs.join("\n");
+            renderChips();
+            invalidateAll();
+          });
+          frag.append(b);
+        }
+        $("presetChips").replaceChildren(frag);
+        syncButtons();
+      }
+
+      function short(text, n = 64) {
+        return text.length > n ? `${text.slice(0, n - 1)}…` : text;
+      }
+
+      function clearStage2() {
+        s2Seq++;
+        report = null;
+        lastCe = null;
+        $("mS2").textContent = "–";
+        $("mTop").textContent = "–";
+        if (stage1) renderTiers(null);
+        syncButtons();
+      }
+
+      function invalidateAll() {
+        runSeq++;
+        s1Seq++;
+        stage1 = null;
+        clearStage2();
+        for (const id of ["mS1", "mCost", "mRecall", "mNan"]) $(id).textContent = "–";
+        $("funnel").replaceChildren(el("div", { class: "nm-funnel-tier", text: "Run Stage 1 to build the funnel." }));
+        $("tierBody").replaceChildren(el("tr", null, el("td", { colspan: "5", class: "muted", text: "Run the funnel to fill this table." })));
+        drawBumpChart($("bumpCanvas"), { tiers: [], items: [] });
+        syncButtons();
+      }
+
+      function renderFunnel(n, f, rk, ce) {
+        const tiers = [
+          `${n} passages · ${f.coarseDim}-d cosine filter (${n}×${f.coarseDim} = ${(n * f.coarseDim).toLocaleString()} MACs)`,
+          `${f.shortlist.length} shortlisted · 768-d re-score (${f.shortlist.length}×768 = ${(f.shortlist.length * FULL_DIM).toLocaleString()} MACs)`,
+          `${rk} finalists · cross-encoder ${ce ? "reranked" : "pending Stage 2"}`,
+          ce ? `#1: ${short(ce.top, 90)}` : "Final answer pending",
+        ];
+        const widths = [100, 82, 64, 48];
+        $("funnel").replaceChildren(...tiers.map((t, i) => el("div", { class: "nm-funnel-tier", style: `max-inline-size:${widths[i]}%`, text: t })));
+      }
+
+      function renderTiers(ce) {
+        if (!stage1) return;
+        const { funnel: f, docs } = stage1;
+        const rows = f.shortlist.map((idx) => {
+          const c = f.coarse.find((r) => r.index === idx);
+          const fi = f.fine.find((r) => r.index === idx);
+          const cr = ce?.ranking.find((r) => r.index === idx) || null;
+          return { idx, text: docs[idx], coarseRank: c.rank, coarseScore: c.score, fineRank: fi.rank, fineScore: fi.score, ceRank: cr?.rank ?? null, ceLogit: cr?.logit ?? null };
+        });
+        rows.sort((a, b) => (a.ceRank ?? 99) - (b.ceRank ?? 99) || a.fineRank - b.fineRank);
+        const frag = document.createDocumentFragment();
+        for (const r of rows) {
+          const shift = r.ceRank == null ? null : r.fineRank - r.ceRank;
+          frag.append(
+            el(
+              "tr",
+              null,
+              el("td", { class: r.ceRank === 1 ? "mm-win" : "", text: short(r.text, 110) }),
+              el("td", { class: "num", text: `#${r.coarseRank} (${r.coarseScore.toFixed(3)})` }),
+              el("td", { class: "num", text: `#${r.fineRank} (${r.fineScore.toFixed(3)})` }),
+              el("td", { class: "num", text: r.ceRank == null ? (r.fineRank <= stage1.rk ? "pending" : "filtered out") : `#${r.ceRank} (${r.ceLogit.toFixed(2)})` }),
+              el("td", { class: "num" }, shift == null ? "–" : el("span", { class: `nm-pill ${shift === 0 ? "same" : shift > 0 ? "up" : "down"}`, text: shift === 0 ? "0" : `${shift > 0 ? "↑" : "↓"}${Math.abs(shift)}` })),
+            ),
+          );
+        }
+        $("tierBody").replaceChildren(frag);
+        const items = rows.map((r) => ({ label: short(r.text, 30), ranks: [r.coarseRank, r.fineRank, r.ceRank], highlight: r.ceRank === 1 }));
+        drawBumpChart($("bumpCanvas"), { tiers: [`${f.coarseDim}-d filter`, "768-d", "Cross-encoder"], items, maxRank: f.shortlist.length });
+        renderFunnel(docs.length, f, stage1.rk, ce ? { top: docs[ce.ranking[0].index] } : null);
+        return rows;
+      }
+
+      async function executeStage1(seq) {
+        const query = $("queryInput").value.trim();
+        const docs = readDocs();
+        if (!query || docs.length < 4) throw new Error("Enter a query and at least four passages.");
+        const coarseDim = Number($("coarseSel").value) || 64;
+        const sl = Math.min(Number($("slRange").value) || 8, docs.length);
+        const rk = Math.min(Number($("rkRange").value) || 5, sl);
+        const myS1 = ++s1Seq;
+        s1Busy = true;
+        clearStage2();
+        syncButtons();
+        setErr("runErr", "");
+        setStatus(`Stage 1 · embedding ${docs.filter((d) => !docCache.has(d)).length} new passages + query…`);
+        try {
+          const t0 = performance.now();
+          const missing = docs.filter((d) => !docCache.has(d));
+          let nan = 0;
+          if (missing.length) {
+            const res = await nomic.embed(missing.map((d) => formatWithPrefix(d, "search_document")));
+            if (seq !== runSeq || myS1 !== s1Seq || !s1Ready) return null;
+            missing.forEach((d, i) => docCache.set(d, res.raw[i]));
+            nan += res.nanCount;
+          }
+          const q = await nomic.embed([formatWithPrefix(query, "search_query")]);
+          if (seq !== runSeq || myS1 !== s1Seq || !s1Ready) return null;
+          nan += q.nanCount;
+          const funnel = funnelRetrieve(q.raw[0], docs.map((d) => docCache.get(d)), { coarseDim, shortlist: sl, rerankK: rk });
+          const ms = Math.round(performance.now() - t0);
+          stage1 = { query, docs, funnel, ms, nan, rk, coarseDim };
+          $("mS1").textContent = `${ms} ms${missing.length ? ` (${missing.length} new docs)` : " (docs cached)"}`;
+          $("mCost").textContent = `${funnel.multiplyAdds.toLocaleString()} vs ${funnel.bruteForceMultiplyAdds.toLocaleString()}`;
+          $("mRecall").textContent = `${(funnel.shortlistRecall * 100).toFixed(0)}% of 768-d top-${sl}`;
+          $("mNan").textContent = `${nan} / –`;
+          renderTiers(null);
+          return stage1;
+        } finally {
+          if (myS1 === s1Seq) {
+            s1Busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function executeStage2(seq, s1) {
+        const myS2 = ++s2Seq;
+        s2Busy = true;
+        syncButtons();
+        setErr("runErr", "");
+        const finalists = s1.funnel.rerankCandidates;
+        setStatus(`Stage 2 · cross-encoding ${finalists.length} finalists…`);
+        try {
+          const res = await reranker.rerank(s1.query, finalists.map((i) => s1.docs[i]));
+          if (seq !== runSeq || myS2 !== s2Seq || !s2Ready || stage1 !== s1) return null;
+          const ranking = finalists.map((index, i) => ({ index, logit: res.logits[i], prob: res.probs[i] })).sort((a, b) => b.logit - a.logit).map((r, i) => ({ ...r, rank: i + 1 }));
+          const ce = { ranking, ms: res.ms, nanCount: res.nanCount };
+          lastCe = ce;
+          const rows = renderTiers(ce);
+          $("mS2").textContent = `${res.ms} ms`;
+          $("mTop").textContent = short(s1.docs[ranking[0].index], 48);
+          $("mNan").textContent = `${s1.nan} / ${res.nanCount}`;
+          const fine1 = s1.funnel.fine[0].index;
+          report = {
+            query: s1.query,
+            funnel: { passages: s1.docs.length, coarseDim: s1.coarseDim, shortlist: s1.funnel.shortlist.length, finalists: finalists.length, shortlistRecall: s1.funnel.shortlistRecall },
+            stage1: { modelId: "nomic-ai/nomic-embed-text-v1.5", ms: s1.ms, nanCount: s1.nan },
+            stage2: { modelId: "Xenova/ms-marco-MiniLM-L-6-v2", ms: res.ms, nanCount: res.nanCount },
+            rows: rows.map((r) => ({ passage: r.text, filterRank: r.coarseRank, filterCos: Number(r.coarseScore.toFixed(4)), rank768: r.fineRank, cos768: Number(r.fineScore.toFixed(4)), crossEncoderRank: r.ceRank, crossEncoderLogit: r.ceLogit == null ? null : Number(r.ceLogit.toFixed(4)) })),
+          };
+          setStatus(
+            `Funnel done: Stage 1 ${s1.ms} ms + Stage 2 ${res.ms} ms. Cross-encoder ${ranking[0].index === fine1 ? "confirmed the 768-d #1" : "promoted a different passage to #1"} (logit ${ranking[0].logit.toFixed(2)}).`,
+            "ok",
+          );
+          return report;
+        } finally {
+          if (myS2 === s2Seq) {
+            s2Busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runFull() {
+        if (!s1Ready || !s2Ready || s1Busy || s2Busy) return;
+        const seq = ++runSeq;
+        try {
+          const s1 = await executeStage1(seq);
+          if (!s1 || seq !== runSeq || !s2Ready) return;
+          await executeStage2(seq, s1);
+        } catch (err) {
+          if (seq === runSeq && !err?.isDisposed) setErr("runErr", `Funnel failed: ${err?.message || err}`);
+        }
+      }
+
+      $("runAllBtn").addEventListener("click", runFull);
+      $("stage1Btn").addEventListener("click", async () => {
+        if (!s1Ready || s1Busy || s2Busy) return;
+        const seq = ++runSeq;
+        try {
+          const s1 = await executeStage1(seq);
+          if (s1 && seq === runSeq) setStatus(`Stage 1 done in ${s1.ms} ms — ${s1.funnel.shortlist.length} shortlisted, ${s1.rk} finalists ready for Stage 2.`, "ok");
+        } catch (err) {
+          if (seq === runSeq && !err?.isDisposed) setErr("runErr", `Stage 1 failed: ${err?.message || err}`);
+        }
+      });
+      $("stage2Btn").addEventListener("click", async () => {
+        if (!s2Ready || !stage1 || s1Busy || s2Busy) return;
+        const seq = ++runSeq;
+        try {
+          await executeStage2(seq, stage1);
+        } catch (err) {
+          if (seq === runSeq && !err?.isDisposed) setErr("runErr", `Stage 2 failed: ${err?.message || err}`);
+        }
+      });
+      for (const id of ["queryInput", "docsInput"]) $(id).addEventListener("input", () => invalidateAll());
+      $("coarseSel").addEventListener("change", invalidateAll);
+      for (const [r, o] of [["slRange", "slOut"], ["rkRange", "rkOut"]]) {
+        $(r).addEventListener("input", () => {
+          $(o).textContent = $(r).value;
+          invalidateAll();
+        });
+      }
+      $("queryInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing) runFull();
+      });
+      $("jsonBtn").addEventListener("click", () => {
+        if (!report) return;
+        triggerBlobDownload(new Blob([formatExportJson(report)], { type: "application/json" }), "nomic-matryoshka-funnel.json");
+      });
+      $("csvBtn").addEventListener("click", () => {
+        if (!report) return;
+        const cols = ["passage", "filterRank", "filterCos", "rank768", "cos768", "crossEncoderRank", "crossEncoderLogit"];
+        triggerBlobDownload(new Blob([formatExportCsv(report.rows, cols)], { type: "text/csv;charset=utf-8" }), "nomic-matryoshka-funnel.csv");
+      });
+      let rt = 0;
+      window.addEventListener("resize", () => {
+        clearTimeout(rt);
+        rt = setTimeout(() => {
+          if (stage1) renderTiers(lastCe);
+        }, 120);
+      });
+
+      $("queryInput").value = preset.query;
+      $("docsInput").value = preset.docs.join("\n");
+      renderChips();
+      invalidateAll();
+
+      function checkReady() {
+        syncButtons();
+        if (s1Ready && s2Ready) setStatus("Both models ready — run the full funnel.");
+        else if (s1Ready) setStatus("Stage 1 ready — prepare Stage 2 or run Stage 1 alone.");
+        else if (s2Ready) setStatus("Stage 2 ready — prepare Stage 1 to build the shortlist.");
+      }
+
+      createModelLoader({
+        mount: $("nomic-loader"),
+        label: "Stage 1 · Nomic Embed Text v1.5",
+        model: { modelId: "nomic-ai/nomic-embed-text-v1.5", runtime: "transformers.js", dtype: WASM_DTYPE, sizeMB: WASM_SIZE_MB, requiresWebGPU: false },
+        load: async (onProgress) => {
+          await nomic.load(onProgress);
+          return nomic;
+        },
+        onReady: () => {
+          s1Ready = true;
+          setErr("nomicErr", "");
+          checkReady();
+        },
+        onError: (err) => {
+          s1Ready = false;
+          setErr("nomicErr", `Stage 1 failed: ${err?.message || err}`);
+          syncButtons();
+        },
+        dispose: (inst, reason) => inst.dispose(reason || "Stage 1 released"),
+        onDispose: () => {
+          if (s1Busy) runSeq++;
+          s1Seq++;
+          s1Ready = false;
+          s1Busy = false;
+          setErr("nomicErr", "");
+          syncButtons();
+          setStatus("Stage 1 released from memory. Stage 2 stays independently available.");
+        },
+      });
+
+      createModelLoader({
+        mount: $("reranker-loader"),
+        label: "Stage 2 · ms-marco-MiniLM-L-6-v2",
+        model: { modelId: "Xenova/ms-marco-MiniLM-L-6-v2", runtime: "transformers.js", dtype: RERANKER_DTYPE, sizeMB: RERANKER_SIZE_MB, requiresWebGPU: false },
+        load: async (onProgress) => {
+          await reranker.load(onProgress);
+          return reranker;
+        },
+        onReady: () => {
+          s2Ready = true;
+          setErr("rerankErr", "");
+          checkReady();
+        },
+        onError: (err) => {
+          s2Ready = false;
+          setErr("rerankErr", `Stage 2 failed: ${err?.message || err}`);
+          syncButtons();
+        },
+        dispose: (inst, reason) => inst.dispose(reason || "Stage 2 released"),
+        onDispose: () => {
+          if (s2Busy) runSeq++;
+          s2Seq++;
+          s2Ready = false;
+          s2Busy = false;
+          setErr("rerankErr", "");
+          syncButtons();
+          setStatus("Stage 2 released from memory. Stage 1 stays independently available.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        s1Seq++;
+        s2Seq++;
+        revokePendingDownloads();
+        nomic.dispose("Page hidden");
+        reranker.dispose("Page hidden");
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/nomic-embed-text-v1-5/practical/" />
+    <meta property="og:url" content="https://webai.show/models/nomic-embed-text-v1-5/practical/" />
+    <title>Local Multi-Prefix Document Search &amp; Clustering — Nomic Embed v1.5 Practical · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Drop .txt, .md, .json or .csv files and search or cluster them locally with nomic-embed-text-v1.5: search_query/search_document retrieval or clustering-prefix k-means and agglomerative grouping at a Matryoshka storage budget from 64 to 768 dims, with formula-safe CSV/JSON/Markdown export."
+    />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="/web-ai-showcase/models/nomic-embed-text-v1-5/nomic.css" />
+    <style>
+      button,
+      select,
+      input[type="text"],
+      input[type="range"],
+      summary,
+      .ladder-nav a,
+      .crumbs a {
+        min-block-size: 44px;
+      }
+      .ladder-nav a,
+      .crumbs a {
+        display: inline-flex;
+        align-items: center;
+      }
+      .pr-cluster {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        padding: 0.6rem 0.75rem;
+        margin-top: 0.5rem;
+      }
+      .pr-cluster h4 {
+        margin: 0 0 0.3rem;
+        font-size: 0.92rem;
+      }
+      .pr-cluster ul {
+        margin: 0;
+        padding-inline-start: 1.1rem;
+        font-size: 0.86rem;
+      }
+      .pr-range {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+      .pr-range input {
+        inline-size: min(100%, 12rem);
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">nomic-embed-text-v1.5</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · nomic-ai/nomic-embed-text-v1.5 · WASM q8 · 137.30 MB</p>
+      <h1>Local multi-prefix document search &amp; zero-shot clustering</h1>
+      <p class="lede">
+        Bring your own files. Nomic v1.5 embeds them on your device with the right task prefix for the job —
+        <code>search_document:</code> for retrieval, <code>clustering:</code> for grouping — and you pick how many
+        Matryoshka dimensions your index can afford.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Nomic Embed Text v1.5 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Retention curve</a>
+      <a href="./" aria-current="page">Practical · Search &amp; cluster</a>
+      <a href="../wild/">Wild · Constellation morph</a>
+      <a href="../multi-model/">Multi-model · Funnel + reranker</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="docs-h">
+        <h2 id="docs-h" style="margin-top: 0">1 · Documents</h2>
+        <div id="model-loader"></div>
+        <label class="nm-upload" id="dropZone">
+          <span><strong>Choose or drop files</strong> — .txt, .md, .json, .csv (max 200 docs, 6,000 chars each)</span>
+          <input id="fileInput" type="file" multiple accept=".txt,.md,.markdown,.json,.csv,text/plain,text/markdown,application/json,text/csv" />
+        </label>
+        <div class="nm-toolbar">
+          <button id="sampleBtn" type="button" class="secondary">Load sample help-centre corpus</button>
+          <button id="clearBtn" type="button" class="secondary">Clear documents</button>
+        </div>
+        <p class="status" id="docStatus" role="status" aria-live="polite"></p>
+        <details>
+          <summary>Show parsed documents</summary>
+          <div class="nm-table-wrap">
+            <table>
+              <caption class="nm-sr-only">Parsed documents</caption>
+              <thead><tr><th scope="col">#</th><th scope="col">Title</th><th scope="col">Text</th></tr></thead>
+              <tbody id="docBody"></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="cfg-h">
+        <h2 id="cfg-h" style="margin-top: 0">2 · Task &amp; storage budget</h2>
+        <fieldset class="nm-fieldset">
+          <legend class="nm-legend">Task (sets the Nomic prefix)</legend>
+          <div class="nm-seg" id="modeSeg" role="group" aria-label="Task mode">
+            <button type="button" data-mode="search" aria-pressed="true">Search · search_query: / search_document:</button>
+            <button type="button" data-mode="cluster" aria-pressed="false">Cluster · clustering:</button>
+          </div>
+        </fieldset>
+        <fieldset class="nm-fieldset">
+          <legend class="nm-legend">Matryoshka storage budget (re-scores without re-embedding)</legend>
+          <div class="nm-seg" id="dimSeg" role="group" aria-label="Matryoshka dimension"></div>
+        </fieldset>
+        <div class="nm-metrics">
+          <div class="nm-metric"><span>Index (float32)</span><b id="mF32">–</b></div>
+          <div class="nm-metric"><span>Index (1-bit)</span><b id="mBin">–</b></div>
+          <div class="nm-metric"><span>vs 768-d float32</span><b id="mSave">–</b></div>
+          <div class="nm-metric"><span>Embed latency</span><b id="mMs">–</b></div>
+        </div>
+        <div class="nm-toolbar">
+          <button id="indexBtn" type="button" disabled>Embed documents</button>
+        </div>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="out-h">
+        <h2 id="out-h" style="margin-top: 0">3 · Results</h2>
+        <div id="searchPane">
+          <div class="nm-chips" id="queryChips" role="group" aria-label="Example queries"></div>
+          <div class="nm-toolbar">
+            <div class="nm-field">
+              <label for="queryInput">Search query (sent as <code>search_query: …</code>)</label>
+              <input id="queryInput" type="text" autocomplete="off" spellcheck="false" />
+            </div>
+            <button id="searchBtn" type="button" disabled>Search</button>
+          </div>
+        </div>
+        <div id="clusterPane" hidden>
+          <div class="nm-toolbar">
+            <div class="nm-field" style="flex: 0 1 14rem">
+              <label for="algoSel">Algorithm</label>
+              <select id="algoSel">
+                <option value="kmeans">k-means (seeded k-means++)</option>
+                <option value="agglo">Agglomerative (average link)</option>
+              </select>
+            </div>
+            <div class="nm-field" style="flex: 0 1 16rem">
+              <label for="kRange">Clusters k</label>
+              <div class="pr-range">
+                <input id="kRange" type="range" min="2" max="8" step="1" value="4" />
+                <output id="kOut" for="kRange">4</output>
+              </div>
+            </div>
+            <button id="clusterBtn" type="button" disabled>Cluster</button>
+          </div>
+        </div>
+        <p class="status" id="outStatus" role="status" aria-live="polite" hidden></p>
+        <div id="results"></div>
+        <div class="nm-toolbar">
+          <button id="csvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="jsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="mdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+      </section>
+
+      <section aria-labelledby="how-h">
+        <h2 id="how-h">How it works</h2>
+        <p>
+          Files are parsed in your tab (RFC 4180 CSV, JSON arrays, Markdown sections, blank-line paragraphs), embedded
+          once per prefix in batches of 8 inside a Web Worker, and cached as raw mean vectors. Exports contain exactly
+          the rows you see, with spreadsheet-formula prefixes neutralized.
+        </p>
+        <details class="show-code" data-src="../nomic-core.mjs" data-lines="865-938" data-label="nomic-core.mjs — parseDocuments()">
+          <summary>Show the code — nomic-core.mjs parseDocuments(): .txt/.md/.json/.csv parsing</summary>
+        </details>
+        <details class="show-code" data-src="../nomic-core.mjs" data-lines="598-661" data-label="nomic-core.mjs — kMeans()">
+          <summary>Show the code — nomic-core.mjs kMeans(): seeded spherical k-means++</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Nomic Embed Text v1.5 →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        agglomerative,
+        formatBytes,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        formatWithPrefix,
+        FULL_DIM,
+        kMeans,
+        MATRYOSHKA_DIMS,
+        matryoshkaEmbed,
+        pairAgreement,
+        parseDocuments,
+        PRACTICAL_QUERIES,
+        PRACTICAL_SAMPLE,
+        rankByQuery,
+        silhouetteScore,
+        vectorBytes,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../nomic-core.mjs";
+      import { el, NomicEngine, revokePendingDownloads, triggerBlobDownload, yieldToMain } from "../nomic.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new NomicEngine();
+      let docs = [];
+      let mode = "search";
+      let dim = 256;
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let index = null; // { mode, prefix, docsRef, raw[], ms }
+      let lastQuery = null; // { text, raw }
+      let snapshot = null; // rows rendered + meta, used for exports
+
+      function setStatus(id, text, kind = "") {
+        const s = $(id);
+        s.hidden = !text;
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        const indexed = index && index.mode === mode && index.docsRef === docs;
+        $("indexBtn").disabled = !modelReady || busy || docs.length < 2;
+        $("searchBtn").disabled = !modelReady || busy || !indexed;
+        $("clusterBtn").disabled = !modelReady || busy || !indexed;
+        for (const id of ["fileInput", "sampleBtn", "clearBtn", "queryInput", "algoSel", "kRange"]) $(id).disabled = busy;
+        for (const b of document.querySelectorAll("#modeSeg button, #queryChips button")) b.disabled = busy;
+        for (const id of ["csvBtn", "jsonBtn", "mdBtn"]) $(id).disabled = !snapshot || busy;
+      }
+
+      function renderMetrics() {
+        const n = docs.length;
+        $("mF32").textContent = formatBytes(vectorBytes({ count: n, dim, precision: "float32" }));
+        $("mBin").textContent = formatBytes(vectorBytes({ count: n, dim, precision: "binary" }));
+        $("mSave").textContent = `${(FULL_DIM / dim).toFixed(dim === FULL_DIM ? 0 : 1)}× smaller`;
+      }
+
+      function renderDimSeg() {
+        const frag = document.createDocumentFragment();
+        for (const d of MATRYOSHKA_DIMS) {
+          const b = el("button", { type: "button", "aria-pressed": String(d === dim), text: `${d}d` });
+          b.addEventListener("click", () => {
+            dim = d;
+            renderDimSeg();
+            renderMetrics();
+            rerender();
+          });
+          frag.append(b);
+        }
+        $("dimSeg").replaceChildren(frag);
+      }
+
+      function clearResults(msg = "") {
+        snapshot = null;
+        renderSeq++;
+        $("results").replaceChildren();
+        setStatus("outStatus", msg);
+        syncControls();
+      }
+
+      function setDocs(next, sourceLabel, warnings = []) {
+        runSeq++;
+        docs = next;
+        index = null;
+        lastQuery = null;
+        clearResults();
+        const frag = document.createDocumentFragment();
+        docs.forEach((d) => frag.append(el("tr", null, el("td", { text: String(d.id) }), el("td", { text: d.title }), el("td", { text: d.text.length > 140 ? `${d.text.slice(0, 139)}…` : d.text }))));
+        $("docBody").replaceChildren(frag);
+        setStatus("docStatus", docs.length ? `${docs.length} documents from ${sourceLabel}.${warnings.length ? " " + warnings.join(" ") : ""}` : "No documents yet — choose files or load the sample.", warnings.length ? "" : docs.length ? "ok" : "");
+        renderMetrics();
+        setStatus("runStatus", docs.length >= 2 && modelReady ? "Press Embed documents to index them." : "");
+        syncControls();
+      }
+
+      async function handleFiles(fileList) {
+        if (busy) return;
+        const files = [...(fileList || [])];
+        if (!files.length) return;
+        const all = [];
+        const warnings = [];
+        for (const f of files) {
+          try {
+            const text = await f.text();
+            const parsed = parseDocuments(text, f.name);
+            parsed.docs.forEach((d) => all.push({ ...d, title: files.length > 1 ? `${f.name} · ${d.title}` : d.title }));
+            warnings.push(...parsed.warnings.map((w) => `${f.name}: ${w}`));
+          } catch (err) {
+            setStatus("docStatus", `${f.name}: ${err?.message || err}`, "err");
+            return;
+          }
+        }
+        const capped = all.slice(0, 200).map((d, i) => ({ ...d, id: i + 1 }));
+        if (all.length > 200) warnings.push(`Kept the first 200 of ${all.length} documents.`);
+        if (capped.length < 2) {
+          setStatus("docStatus", "Need at least two non-empty documents.", "err");
+          return;
+        }
+        setDocs(capped, files.map((f) => f.name).join(", "), warnings);
+      }
+
+      async function embedIndex() {
+        if (!modelReady || busy || docs.length < 2) return;
+        const snapDocs = docs;
+        const snapMode = mode;
+        const prefix = snapMode === "search" ? "search_document" : "clustering";
+        const mySeq = ++runSeq;
+        busy = true;
+        clearResults();
+        setStatus("runStatus", `Embedding ${snapDocs.length} documents with ${prefix}: …`);
+        try {
+          const res = await engine.embed(snapDocs.map((d) => formatWithPrefix(d.text, prefix)), {
+            onBatch: (done, total) => {
+              if (mySeq === runSeq) setStatus("runStatus", `Embedding with ${prefix}: … ${done}/${total}`);
+            },
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          if (res.nanCount) throw new Error(`${res.nanCount} NaN values in model output`);
+          index = { mode: snapMode, prefix, docsRef: snapDocs, raw: res.raw, ms: res.ms, maxTokens: Math.max(...res.tokenCounts) };
+          $("mMs").textContent = `${res.ms} ms (${(res.ms / snapDocs.length).toFixed(0)} ms/doc)`;
+          setStatus("runStatus", `Indexed ${snapDocs.length} docs with ${prefix}: in ${res.ms} ms (longest ${index.maxTokens} tokens, NaN 0).`, "ok");
+          busy = false;
+          syncControls();
+          if (snapMode === "search") await runSearch();
+          else await runCluster();
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus("runStatus", `Embedding failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runSearch() {
+        if (!modelReady || busy || !index || index.mode !== "search") return;
+        const text = $("queryInput").value.trim();
+        if (!text) {
+          setStatus("outStatus", "Enter a search query.", "err");
+          return;
+        }
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          if (!lastQuery || lastQuery.text !== text) {
+            const res = await engine.embed([formatWithPrefix(text, "search_query")]);
+            if (mySeq !== runSeq || !modelReady) return;
+            lastQuery = { text, raw: res.raw[0], ms: res.ms };
+          }
+          await renderSearch();
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus("outStatus", `Search failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function renderSearch() {
+        if (!index || !lastQuery || index.mode !== "search") return;
+        const mySeq = ++renderSeq;
+        const snapDim = dim;
+        const docVecs = [];
+        for (let i = 0; i < index.raw.length; i++) {
+          docVecs.push(matryoshkaEmbed(index.raw[i], snapDim).vector);
+          if (i % 50 === 49) {
+            await yieldToMain();
+            if (mySeq !== renderSeq) return;
+          }
+        }
+        const ranking = rankByQuery(matryoshkaEmbed(lastQuery.raw, snapDim).vector, docVecs);
+        const full = snapDim === FULL_DIM ? ranking : rankByQuery(matryoshkaEmbed(lastQuery.raw, FULL_DIM).vector, index.raw.map((r) => matryoshkaEmbed(r, FULL_DIM).vector));
+        const fullRank = new Map(full.map((r) => [r.index, r.rank]));
+        const top = ranking.slice(0, 10);
+        const rows = top.map((r) => ({ rank: r.rank, rank768: fullRank.get(r.index), score: Number(r.score.toFixed(4)), id: index.docsRef[r.index].id, title: index.docsRef[r.index].title, text: index.docsRef[r.index].text }));
+        const list = el("ol", { class: "nm-rank", "aria-label": `Top ${rows.length} results at ${snapDim} dims` });
+        for (const r of rows) {
+          const d = r.rank768 - r.rank;
+          list.append(
+            el(
+              "li",
+              { class: r.rank === 1 ? "is-top" : "" },
+              el(
+                "div",
+                { class: "nm-rank-head" },
+                el("b", { text: `#${r.rank}` }),
+                el("span", { text: `cos ${r.score.toFixed(4)}` }),
+                el("span", { class: `nm-pill ${d === 0 ? "same" : d > 0 ? "up" : "down"}`, text: d === 0 ? "same @768" : `${d > 0 ? "↑" : "↓"}${Math.abs(d)} vs 768-d` }),
+                el("span", { text: r.title }),
+              ),
+              el("p", { class: "nm-rank-text", text: r.text }),
+            ),
+          );
+        }
+        $("results").replaceChildren(list);
+        snapshot = { kind: "search", query: lastQuery.text, dim: snapDim, prefix: "search_query → search_document", columns: ["rank", "rank768", "score", "id", "title", "text"], rows };
+        setStatus("outStatus", `Top ${rows.length} of ${index.raw.length} at ${snapDim}d for “${lastQuery.text}” (query ${lastQuery.ms} ms).`, "ok");
+        syncControls();
+      }
+
+      async function runCluster() {
+        if (!index || index.mode !== "cluster" || busy) return;
+        const mySeq = ++renderSeq;
+        const snapDim = dim;
+        const k = Math.min(Number($("kRange").value) || 4, index.raw.length);
+        const algo = $("algoSel").value;
+        const vecs = index.raw.map((r) => matryoshkaEmbed(r, snapDim).vector);
+        await yieldToMain();
+        if (mySeq !== renderSeq) return;
+        const result = algo === "agglo" ? agglomerative(vecs, k) : kMeans(vecs, k, { seed: 7 });
+        await yieldToMain();
+        if (mySeq !== renderSeq) return;
+        const sil = silhouetteScore(vecs, result.assignments);
+        let agreement = 1;
+        if (snapDim !== FULL_DIM) {
+          const full = index.raw.map((r) => matryoshkaEmbed(r, FULL_DIM).vector);
+          const ref = algo === "agglo" ? agglomerative(full, k) : kMeans(full, k, { seed: 7 });
+          agreement = pairAgreement(result.assignments, ref.assignments);
+        }
+        if (mySeq !== renderSeq) return;
+        const groups = new Map();
+        result.assignments.forEach((c, i) => {
+          if (!groups.has(c)) groups.set(c, []);
+          groups.get(c).push(i);
+        });
+        const frag = document.createDocumentFragment();
+        const rows = [];
+        for (const [c, members] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length)) {
+          const ul = el("ul");
+          for (const i of members) {
+            const d = index.docsRef[i];
+            ul.append(el("li", { text: `${d.title} — ${d.text.slice(0, 110)}${d.text.length > 110 ? "…" : ""}` }));
+            rows.push({ cluster: c + 1, id: d.id, title: d.title, text: d.text });
+          }
+          frag.append(el("div", { class: "pr-cluster" }, el("h4", { text: `Cluster ${c + 1} · ${members.length} docs` }), ul));
+        }
+        $("results").replaceChildren(frag);
+        snapshot = { kind: "cluster", algorithm: algo, k, dim: snapDim, prefix: "clustering", silhouette: Number(sil.toFixed(4)), agreementWith768: Number(agreement.toFixed(4)), columns: ["cluster", "id", "title", "text"], rows };
+        setStatus("outStatus", `${algo === "agglo" ? "Agglomerative" : "k-means"} k=${k} at ${snapDim}d · silhouette ${sil.toFixed(3)} · pair agreement with 768-d ${(agreement * 100).toFixed(1)}%.`, "ok");
+        syncControls();
+      }
+
+      function rerender() {
+        if (!index || index.mode !== mode || busy) return;
+        if (mode === "search" && lastQuery) renderSearch();
+        else if (mode === "cluster") runCluster();
+      }
+
+      function setMode(next) {
+        if (busy || next === mode) return;
+        mode = next;
+        for (const b of document.querySelectorAll("#modeSeg button")) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+        $("searchPane").hidden = mode !== "search";
+        $("clusterPane").hidden = mode !== "cluster";
+        clearResults(index && index.mode !== mode ? `Switching task changes the prefix — press Embed documents to re-embed with ${mode === "search" ? "search_document:" : "clustering:"}.` : "");
+        if (index && index.mode === mode) rerender();
+      }
+
+      function exportSnapshot(kind) {
+        if (!snapshot) return;
+        const base = `nomic-v1.5-${snapshot.kind}-${snapshot.dim}d`;
+        if (kind === "csv") triggerBlobDownload(new Blob([formatExportCsv(snapshot.rows, snapshot.columns)], { type: "text/csv;charset=utf-8" }), `${base}.csv`);
+        else if (kind === "json") triggerBlobDownload(new Blob([formatExportJson(snapshot)], { type: "application/json" }), `${base}.json`);
+        else triggerBlobDownload(new Blob([formatExportMarkdown(snapshot.rows, snapshot.columns)], { type: "text/markdown;charset=utf-8" }), `${base}.md`);
+        setStatus("outStatus", `Exported ${snapshot.rows.length} rendered rows as ${kind.toUpperCase()}.`, "ok");
+      }
+
+      // Wiring.
+      const drop = $("dropZone");
+      $("fileInput").addEventListener("change", (e) => {
+        handleFiles(e.target.files);
+        e.target.value = "";
+      });
+      for (const ev of ["dragenter", "dragover"]) {
+        drop.addEventListener(ev, (e) => {
+          e.preventDefault();
+          if (!busy) drop.classList.add("is-drag");
+        });
+      }
+      for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("is-drag"));
+      drop.addEventListener("drop", (e) => {
+        e.preventDefault();
+        handleFiles(e.dataTransfer?.files);
+      });
+      $("sampleBtn").addEventListener("click", () => {
+        if (busy) return;
+        setDocs(PRACTICAL_SAMPLE.map((d, i) => ({ id: i + 1, ...d })), "the built-in help-centre sample");
+      });
+      $("clearBtn").addEventListener("click", () => {
+        if (!busy) setDocs([], "");
+      });
+      for (const b of document.querySelectorAll("#modeSeg button")) b.addEventListener("click", () => setMode(b.dataset.mode));
+      $("indexBtn").addEventListener("click", embedIndex);
+      $("searchBtn").addEventListener("click", runSearch);
+      $("queryInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing) runSearch();
+      });
+      $("clusterBtn").addEventListener("click", runCluster);
+      $("kRange").addEventListener("input", () => {
+        $("kOut").textContent = $("kRange").value;
+      });
+      $("kRange").addEventListener("change", rerender);
+      $("algoSel").addEventListener("change", rerender);
+      $("csvBtn").addEventListener("click", () => exportSnapshot("csv"));
+      $("jsonBtn").addEventListener("click", () => exportSnapshot("json"));
+      $("mdBtn").addEventListener("click", () => exportSnapshot("md"));
+      {
+        const frag = document.createDocumentFragment();
+        for (const q of PRACTICAL_QUERIES) {
+          const b = el("button", { type: "button", class: "nm-chip", text: q });
+          b.addEventListener("click", () => {
+            if (busy) return;
+            $("queryInput").value = q;
+            runSearch();
+          });
+          frag.append(b);
+        }
+        $("queryChips").replaceChildren(frag);
+        $("queryInput").value = PRACTICAL_QUERIES[0];
+      }
+
+      renderDimSeg();
+      setDocs(PRACTICAL_SAMPLE.map((d, i) => ({ id: i + 1, ...d })), "the built-in help-centre sample");
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Nomic Embed Text v1.5",
+        model: { modelId: "nomic-ai/nomic-embed-text-v1.5", runtime: "transformers.js", dtype: WASM_DTYPE, sizeMB: WASM_SIZE_MB, requiresWebGPU: false },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (docs.length >= 2 && !index) embedIndex();
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          setStatus("runStatus", `Model failed to initialise: ${err?.message || err}`, "err");
+        },
+        dispose: (inst, reason) => inst.dispose(reason || "Model released from memory"),
+        onDispose: () => {
+          runSeq++;
+          renderSeq++;
+          modelReady = false;
+          busy = false;
+          setStatus("runStatus", "Model released — cached vectors kept; reload the model to search or re-embed.");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
