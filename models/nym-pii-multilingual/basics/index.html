@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/nym-pii-multilingual/basics/" />
+    <meta property="og:url" content="https://webai.show/models/nym-pii-multilingual/basics/" />
+    <title>Basics: Inside 81-Class ModernBERT Unpadded RoPE PII BIO Decoding · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare aggregation_strategy (none vs simple vs max) on 81-label SentencePiece BIO tokens from onnx-community/nym-pii-multilingual-ONNX and sweep thresholds (0.30 to 0.90) across structured IDs vs person/address spans."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../nym.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">nym-pii-multilingual</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · Inside 81-Class ModernBERT Unpadded RoPE BIO · aggregation_strategy &amp; Threshold Sweep
+      </p>
+      <h1>Inside Nym: <em>81-Class BIO Decoding &amp; Threshold Tradeoffs</em></h1>
+      <p class="lede">
+        Explore how <code>onnx-community/nym-pii-multilingual-ONNX</code> (195.27 MB WASM q4, MIT) scores each
+        256K-vocab SentencePiece token across 81 BIO labels, how <code>aggregation_strategy</code>
+        (<code>none</code> vs <code>simple</code> vs <code>max</code>) changes entity spans and scores, and how
+        sweeping confidence thresholds from <code>0.30 → 0.90</code> trades recall against false-positive precision.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Nym Multilingual PII use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · BIO &amp; Aggregation</a>
+      <a href="../practical/">Practical · Policy Batcher</a>
+      <a href="../wild/">Wild · &gt;512-Tok &amp; Scripts</a>
+      <a href="../multi-model/">Multi-model · PII → Compliance NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h" style="margin-top:0">1. Model Runtime</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="basicsStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="agg-h">
+        <h2 id="agg-h" style="margin-top:0">2. Live <code>aggregation_strategy</code> Comparison (<code>none</code> vs <code>simple</code> vs <code>max</code>)</h2>
+        <p class="muted" style="margin-top:0">
+          Transformers.js 3.7.5 returns raw per-token <code>B-</code>/<code>I-</code>/<code>O</code> predictions via
+          <code>ignore_labels: []</code>. Switch strategies below to see raw token pieces (<code>none</code>),
+          mean-scored BIO spans (<code>simple</code>), or max-token BIO spans (<code>max</code>) recomputed live on
+          the real model logits.
+        </p>
+
+        <div class="ny-chips" id="sampleChips" role="group" aria-label="Multilingual SentencePiece samples"></div>
+
+        <div class="ny-field">
+          <label for="basicsInput">Text to inspect across aggregation strategies</label>
+          <textarea id="basicsInput" rows="3" spellcheck="false"></textarea>
+        </div>
+
+        <div class="ny-toolbar">
+          <div class="ny-chips" id="aggChips" role="group" aria-label="aggregation_strategy selector" style="margin:0"></div>
+          <div class="ny-range">
+            <label for="aggThreshold">Min score</label>
+            <input id="aggThreshold" type="range" min="0.30" max="0.90" step="0.05" value="0.50" />
+            <output id="aggThresholdVal" for="aggThreshold">0.50</output>
+          </div>
+          <button id="inspectBtn" type="button" disabled>Inspect BIO Decoding</button>
+        </div>
+
+        <div class="ny-metrics" aria-label="Aggregation strategy telemetry">
+          <div class="ny-metric"><span>Active strategy</span><b id="bStrat">simple</b></div>
+          <div class="ny-metric"><span>none (raw non-O)</span><b id="bNoneCount">–</b></div>
+          <div class="ny-metric"><span>simple (mean span)</span><b id="bSimpleCount">–</b></div>
+          <div class="ny-metric"><span>max (max span)</span><b id="bMaxCount">–</b></div>
+          <div class="ny-metric"><span>Inference ms</span><b id="bMs">–</b></div>
+          <div class="ny-metric"><span>NaN count</span><b id="bNan">–</b></div>
+        </div>
+
+        <div class="ny-grid">
+          <div class="ny-card">
+            <h3>Active Output (<span id="activeStratLabel">simple</span>)</h3>
+            <div class="ny-surface" id="aggPreview">
+              <span class="muted">Prepare Nym above to inspect live BIO aggregation.</span>
+            </div>
+          </div>
+          <div class="ny-card">
+            <h3>Raw SentencePiece BIO Stream</h3>
+            <div class="ny-toks" id="rawTokStream">
+              <span class="muted">Awaiting live inference…</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ny-table-wrap">
+          <table class="ny-table">
+            <caption class="ny-sr-only">Side-by-side span counts and scores across none, simple, and max aggregation strategies</caption>
+            <thead>
+              <tr>
+                <th scope="col">Strategy</th>
+                <th scope="col">Span / Piece</th>
+                <th scope="col">Entity Type</th>
+                <th scope="col">Score</th>
+                <th scope="col">Tokens Merged</th>
+              </tr>
+            </thead>
+            <tbody id="aggTbody">
+              <tr><td colspan="5" class="muted">Run inspection above to compare aggregation strategies.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h" style="margin-top:0">3. Threshold Sweep (<code>0.30 → 0.90</code>): Structured IDs vs Person &amp; Address</h2>
+        <p class="muted" style="margin-top:0">
+          Structured identifiers (IBAN, Email, Phone, SSN, Passport, ZIP) typically emit near-1.0 confidence logits,
+          while cross-script names (<code>田中太郎</code>) or compound street pieces (<code>Friedrichstraße</code>)
+          can carry lower token probabilities. Sweep the threshold live to inspect the precision/recall curve.
+        </p>
+
+        <div class="ny-toolbar">
+          <div class="ny-range">
+            <label for="sweepSlider">Inspect threshold</label>
+            <input id="sweepSlider" type="range" min="0.30" max="0.90" step="0.05" value="0.50" />
+            <output id="sweepOut" for="sweepSlider">0.50</output>
+          </div>
+          <button id="runSweepBtn" type="button" disabled>Run Threshold Sweep</button>
+        </div>
+
+        <div class="ny-metrics" aria-label="Selected threshold metrics">
+          <div class="ny-metric"><span>Threshold</span><b id="sThr">–</b></div>
+          <div class="ny-metric"><span>Overall Recall</span><b id="sRecall">–</b></div>
+          <div class="ny-metric"><span>Precision</span><b id="sPrec">–</b></div>
+          <div class="ny-metric"><span>Structured IDs Recall</span><b id="sStructRec">–</b></div>
+          <div class="ny-metric"><span>Person / Address Recall</span><b id="sPersonRec">–</b></div>
+          <div class="ny-metric"><span>Missed (FN) / FP</span><b id="sFnFp">–</b></div>
+        </div>
+
+        <div class="ny-surface" id="sweepPreview">
+          <span class="muted">Run the threshold sweep to see live gold-benchmark detections.</span>
+        </div>
+        <p class="ny-mono muted" id="missedNote" style="margin-top:0.45rem"></p>
+
+        <div class="ny-table-wrap">
+          <table class="ny-table">
+            <caption class="ny-sr-only">Threshold sweep 0.30 to 0.90 across structured IDs and person/address spans</caption>
+            <thead>
+              <tr>
+                <th scope="col">Threshold</th>
+                <th scope="col">TP / Gold</th>
+                <th scope="col">FP</th>
+                <th scope="col">Missed (FN)</th>
+                <th scope="col">Structured Recall</th>
+                <th scope="col">Person/Addr Recall</th>
+                <th scope="col">Precision</th>
+                <th scope="col">F1</th>
+              </tr>
+            </thead>
+            <tbody id="sweepTbody">
+              <tr><td colspan="8" class="muted">Run the threshold sweep to populate live metrics.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="tax-h">
+        <h2 id="tax-h" style="margin-top:0">4. 81-Label BIO Taxonomy (40 Entity Types)</h2>
+        <div class="ny-chips" id="taxGroupChips" role="group" aria-label="Filter taxonomy by PII group"></div>
+        <div class="ny-taxonomy-grid" id="taxonomyGrid"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">5. Inspect Implementation</h2>
+        <details class="show-code" data-src="../nym-core.mjs" data-lines="734-853" data-label="nym-core.mjs — alignTokensToText()">
+          <summary>Show the code — SentencePiece Unicode offset alignment in nym-core.mjs</summary>
+        </details>
+        <details class="show-code" data-src="../nym-core.mjs" data-lines="1271-1295" data-label="nym-core.mjs — sweepConfidenceThresholds()">
+          <summary>Show the code — structured vs person/address threshold sweep in nym-core.mjs</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>MIT</strong> (<a href="https://huggingface.co/onnx-community/nym-pii-multilingual-ONNX" target="_blank" rel="noopener">onnx-community/nym-pii-multilingual-ONNX</a>).
+      <a href="../">← Overview</a> · <a href="../practical/">Practical · Policy Batcher →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        AGGREGATION_STRATEGIES,
+        ALL_PRIVACY_GROUPS,
+        BASICS_GOLD_BENCHMARK,
+        BASICS_SAMPLES,
+        ENTITY_TYPES,
+        evaluatePiiGold,
+        mergeBioSpans,
+        PRIVACY_GROUPS,
+        sweepConfidenceThresholds,
+        THRESHOLD_SWEEP_GRID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../nym-core.mjs";
+      import {
+        el,
+        NymPiiEngine,
+        renderHighlightedText,
+        renderTokenStream,
+        revokePendingDownloads,
+      } from "../nym.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new NymPiiEngine();
+
+      let modelReady = false;
+      let aggBusy = false;
+      let sweepBusy = false;
+      let aggSeq = 0;
+      let sweepSeq = 0;
+      let activeSampleId = BASICS_SAMPLES[0].id;
+      let activeStrategy = "simple";
+      let activeTaxGroup = "all";
+      let lastAggRaw = null;
+      let lastSweepRaw = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const s = $("basicsStatus");
+        s.textContent = text;
+        s.hidden = !text;
+        s.classList.toggle("err", Boolean(isError));
+        s.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        $("inspectBtn").disabled = !modelReady || aggBusy || !$("basicsInput").value.trim();
+        $("runSweepBtn").disabled = !modelReady || sweepBusy;
+        for (const b of $("sampleChips").querySelectorAll("button")) b.disabled = aggBusy;
+      }
+
+      function renderSampleChips() {
+        $("sampleChips").replaceChildren(
+          ...BASICS_SAMPLES.map((s) =>
+            el("button", {
+              type: "button",
+              className: "ny-chip",
+              "aria-pressed": String(s.id === activeSampleId),
+              textContent: s.label,
+              onclick: () => {
+                if (aggBusy) return;
+                activeSampleId = s.id;
+                $("basicsInput").value = s.text;
+                renderSampleChips();
+                syncControls();
+                if (modelReady) void runAggregationProbe();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderAggChips() {
+        $("aggChips").replaceChildren(
+          ...AGGREGATION_STRATEGIES.map((st) =>
+            el("button", {
+              type: "button",
+              className: "ny-chip",
+              "aria-pressed": String(st.id === activeStrategy),
+              textContent: st.label,
+              onclick: () => {
+                activeStrategy = st.id;
+                renderAggChips();
+                if (lastAggRaw) renderAggregationOutputs();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderTaxonomy(activeTypes = new Set()) {
+        const groups = ["all", ...ALL_PRIVACY_GROUPS];
+        $("taxGroupChips").replaceChildren(
+          ...groups.map((g) =>
+            el("button", {
+              type: "button",
+              className: "ny-chip",
+              "aria-pressed": String(g === activeTaxGroup),
+              textContent: g === "all" ? "All 40 Types (81 BIO)" : PRIVACY_GROUPS[g].label,
+              onclick: () => {
+                activeTaxGroup = g;
+                renderTaxonomy(activeTypes);
+              },
+            }),
+          ),
+        );
+
+        const filtered = activeTaxGroup === "all"
+          ? ENTITY_TYPES
+          : ENTITY_TYPES.filter((e) => e.group === activeTaxGroup);
+
+        $("taxonomyGrid").replaceChildren(
+          ...filtered.map((item) =>
+            el(
+              "div",
+              { className: activeTypes.has(item.type) ? "ny-tax-card is-active" : "ny-tax-card" },
+              [
+                el("div", { className: "ny-mono", textContent: `B-/I-${item.type}` }),
+                el("strong", { textContent: item.label }),
+                el("div", { className: "muted", style: { fontSize: "0.78rem" }, textContent: `${PRIVACY_GROUPS[item.group].shortLabel} · e.g. ${item.example}` }),
+              ],
+            ),
+          ),
+        );
+      }
+
+      function renderAggregationOutputs() {
+        if (!lastAggRaw) return;
+        const thr = Number($("aggThreshold").value);
+        const resNone = mergeBioSpans(lastAggRaw.rawTokens, lastAggRaw.text, {
+          minScore: thr,
+          aggregationStrategy: "none",
+        });
+        const resSimple = mergeBioSpans(lastAggRaw.rawTokens, lastAggRaw.text, {
+          minScore: thr,
+          aggregationStrategy: "simple",
+        });
+        const resMax = mergeBioSpans(lastAggRaw.rawTokens, lastAggRaw.text, {
+          minScore: thr,
+          aggregationStrategy: "max",
+        });
+
+        const byStrat = { none: resNone, simple: resSimple, max: resMax };
+        const active = byStrat[activeStrategy] || resSimple;
+
+        $("bStrat").textContent = activeStrategy;
+        $("activeStratLabel").textContent = activeStrategy;
+        $("bNoneCount").textContent = `${resNone.spans.length} pieces`;
+        $("bSimpleCount").textContent = `${resSimple.spans.length} spans`;
+        $("bMaxCount").textContent = `${resMax.spans.length} spans`;
+        $("bMs").textContent = `${lastAggRaw.ms} ms`;
+        $("bNan").textContent = `${lastAggRaw.nanCount} NaN`;
+        $("bNan").className = lastAggRaw.nanCount === 0 ? "good" : "bad";
+
+        renderHighlightedText($("aggPreview"), lastAggRaw.text, active.spans, { showTags: true });
+        renderTokenStream($("rawTokStream"), resSimple.tokens, { includeO: false });
+
+        const rows = [];
+        for (const [stratName, out] of [["none", resNone], ["simple", resSimple], ["max", resMax]]) {
+          for (const s of out.spans.slice(0, 14)) {
+            rows.push(
+              el("tr", {}, [
+                el("td", { className: "ny-mono", textContent: stratName }),
+                el("td", { className: "ny-mono", textContent: s.text }),
+                el("td", { className: "ny-mono", textContent: s.type }),
+                el("td", { className: "ny-mono", textContent: `${(s.score * 100).toFixed(1)}%` }),
+                el("td", { className: "ny-mono", textContent: String(s.tokenCount) }),
+              ]),
+            );
+          }
+        }
+        $("aggTbody").replaceChildren(
+          ...(rows.length ? rows : [el("tr", {}, el("td", { colSpan: 5, className: "muted", textContent: "No spans at this threshold." }))]),
+        );
+
+        const activeTypes = new Set(active.spans.map((s) => s.type));
+        renderTaxonomy(activeTypes);
+      }
+
+      function renderSweepOutputs() {
+        if (!lastSweepRaw) return;
+        const thr = Number($("sweepSlider").value);
+        const merged = mergeBioSpans(lastSweepRaw.rawTokens, lastSweepRaw.text, {
+          minScore: 0,
+          aggregationStrategy: activeStrategy === "none" ? "simple" : activeStrategy,
+        });
+        const rows = sweepConfidenceThresholds(
+          merged.allSpans,
+          BASICS_GOLD_BENCHMARK.gold,
+          BASICS_GOLD_BENCHMARK.text,
+          THRESHOLD_SWEEP_GRID,
+        );
+        const kept = merged.allSpans.filter((s) => s.score >= thr);
+        const cur = evaluatePiiGold(kept, BASICS_GOLD_BENCHMARK.gold, BASICS_GOLD_BENCHMARK.text);
+        const curRow = rows.find((r) => Math.abs(r.threshold - thr) < 0.025) || {
+          structuredRecall: 0,
+          personAddressRecall: 0,
+        };
+
+        $("sThr").textContent = thr.toFixed(2);
+        $("sRecall").textContent = `${(cur.recall * 100).toFixed(1)}% (${cur.tp}/${cur.totalGold})`;
+        $("sPrec").textContent = `${(cur.precision * 100).toFixed(1)}%`;
+        $("sStructRec").textContent = `${(curRow.structuredRecall * 100).toFixed(1)}%`;
+        $("sPersonRec").textContent = `${(curRow.personAddressRecall * 100).toFixed(1)}%`;
+        $("sFnFp").textContent = `${cur.fn} FN / ${cur.fp} FP`;
+
+        renderHighlightedText($("sweepPreview"), BASICS_GOLD_BENCHMARK.text, kept, { showTags: true });
+        $("missedNote").textContent = cur.missed.length
+          ? `Missed gold spans at >= ${thr.toFixed(2)}: ${cur.missed.map((m) => `${m.type}("${m.text}")`).join(", ")}`
+          : `Zero missed gold spans at threshold >= ${thr.toFixed(2)}.`;
+
+        $("sweepTbody").replaceChildren(
+          ...rows.map((r) =>
+            el("tr", {}, [
+              el("td", { className: "ny-mono", textContent: r.threshold.toFixed(2) }),
+              el("td", { className: "ny-mono", textContent: `${r.tp} / ${r.totalGold}` }),
+              el("td", { className: "ny-mono", textContent: String(r.fp) }),
+              el("td", { className: `ny-mono ${r.fn > 0 ? "ny-bad" : "ny-good"}`, textContent: String(r.fn) }),
+              el("td", { className: "ny-mono", textContent: `${(r.structuredRecall * 100).toFixed(1)}%` }),
+              el("td", { className: "ny-mono", textContent: `${(r.personAddressRecall * 100).toFixed(1)}%` }),
+              el("td", { className: "ny-mono", textContent: `${(r.precision * 100).toFixed(1)}%` }),
+              el("td", { className: "ny-mono", textContent: `${(r.f1 * 100).toFixed(1)}%` }),
+            ]),
+          ),
+        );
+      }
+
+      async function runAggregationProbe() {
+        if (!modelReady || aggBusy) return;
+        const text = $("basicsInput").value;
+        if (!text.trim()) return;
+        const mySeq = ++aggSeq;
+        aggBusy = true;
+        syncControls();
+        setStatus("Inspecting live 81-class BIO predictions…");
+        try {
+          const res = await engine.analyze(text, { minScore: 0, aggregationStrategy: "simple" });
+          if (mySeq !== aggSeq || !modelReady) return;
+          lastAggRaw = res;
+          renderAggregationOutputs();
+          setStatus(`Decoded ${res.tokenCount} SentencePiece tokens in ${res.ms} ms.`, { isOk: true });
+        } catch (err) {
+          if (mySeq !== aggSeq || err?.isDisposed) return;
+          setStatus(`Inspection failed: ${err?.message ?? err}`, { isError: true });
+        } finally {
+          if (mySeq === aggSeq) {
+            aggBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runThresholdSweep() {
+        if (!modelReady || sweepBusy) return;
+        const mySeq = ++sweepSeq;
+        sweepBusy = true;
+        syncControls();
+        setStatus("Running live threshold sweep (0.30 → 0.90) on multilingual benchmark…");
+        try {
+          const res = await engine.analyze(BASICS_GOLD_BENCHMARK.text, { minScore: 0, aggregationStrategy: "simple" });
+          if (mySeq !== sweepSeq || !modelReady) return;
+          lastSweepRaw = res;
+          renderSweepOutputs();
+          setStatus(`Threshold sweep computed in ${res.ms} ms across 7 threshold steps.`, { isOk: true });
+        } catch (err) {
+          if (mySeq !== sweepSeq || err?.isDisposed) return;
+          setStatus(`Threshold sweep failed: ${err?.message ?? err}`, { isError: true });
+        } finally {
+          if (mySeq === sweepSeq) {
+            sweepBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("basicsInput").value = BASICS_SAMPLES[0].text;
+      renderSampleChips();
+      renderAggChips();
+      renderTaxonomy();
+      syncControls();
+
+      $("aggThreshold").addEventListener("input", () => {
+        $("aggThresholdVal").textContent = Number($("aggThreshold").value).toFixed(2);
+        if (lastAggRaw) renderAggregationOutputs();
+      });
+      $("sweepSlider").addEventListener("input", () => {
+        $("sweepOut").value = Number($("sweepSlider").value).toFixed(2);
+        if (lastSweepRaw) renderSweepOutputs();
+      });
+      $("inspectBtn").addEventListener("click", () => void runAggregationProbe());
+      $("runSweepBtn").addEventListener("click", () => void runThresholdSweep());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Nym Multilingual ModernBERT PII",
+        model: {
+          modelId: "onnx-community/nym-pii-multilingual-ONNX",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          void runAggregationProbe().then(() => {
+            if (modelReady && !sweepBusy && !lastSweepRaw) void runThresholdSweep();
+          });
+        },
+        onError: (err) => {
+          aggSeq += 1;
+          sweepSeq += 1;
+          modelReady = false;
+          aggBusy = false;
+          sweepBusy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Model load failed: ${err?.message ?? err}`, { isError: true });
+        },
+        dispose: async () => {
+          aggSeq += 1;
+          sweepSeq += 1;
+          modelReady = false;
+          aggBusy = false;
+          sweepBusy = false;
+          engine.dispose("Nym Multilingual PII released from memory");
+        },
+        onDispose: () => {
+          aggSeq += 1;
+          sweepSeq += 1;
+          modelReady = false;
+          aggBusy = false;
+          sweepBusy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        aggSeq += 1;
+        sweepSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
