@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/zlm-v1-iab-classify-edge/basics/" />
+    <meta property="og:url" content="https://webai.show/models/zlm-v1-iab-classify-edge/basics/" />
+    <title>Basics: Sigmoid Threshold, Window &amp; Padding Calibration — ZLM v1 IAB Classify Edge · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Calibrate multi-label sigmoid thresholds (0.10–0.90), compare 128-token serving vs 512-token training windows, and measure dynamic int8 fixed-padding drift on zgpu-ai/zlm-v1-iab-classify-edge."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../iab.css" />
+    <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">zlm-v1-iab-classify-edge</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Sigmoid Calibration · 128 vs 512 Window · Dynamic Int8 Padding Audit</p>
+      <h1>Threshold, Token Window &amp; Padding Calibration</h1>
+      <p class="lede">
+        Explore three core mechanics documented in the <code>zgpu-ai/zlm-v1-iab-classify-edge</code> model card:
+        how independent <strong>sigmoid thresholds</strong> control Content vs Audience density, what changes between the
+        <strong>128-token serving window</strong> and the <strong>512-token training window</strong>, and why disabling
+        fixed-128 <code>[PAD]</code> tokens stabilizes dynamic int8 scores.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="ZLM v1 IAB Classify Edge use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Calibration &amp; Window</a>
+      <a href="../practical/">Practical · Batch Feed Auditor</a>
+      <a href="../wild/">Wild · Redaction &amp; Perturbation</a>
+      <a href="../multi-model/">Multi-model · Brand Suitability</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="cal-h">
+        <h2 id="cal-h" style="margin-top:0">1. Three-Pass Calibration Run</h2>
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0.75rem 0 0.3rem;font-size:0.84rem">
+          Select a short reference, a &gt;128-token topic-shifting article, or a mixed-domain paragraph:
+        </p>
+        <div class="iab-preset-bar" id="presetBar" role="group" aria-label="Calibration presets"></div>
+
+        <div class="iab-field">
+          <label for="calInput">Text to calibrate across 3 inference configurations</label>
+          <textarea id="calInput" class="iab-textarea" rows="5" spellcheck="false"></textarea>
+        </div>
+
+        <div class="iab-controls-grid" aria-label="Threshold and cap controls">
+          <div class="iab-slider-field">
+            <div class="iab-slider-head">
+              <label for="tauSlider">Active sigmoid threshold (τ)</label>
+              <output id="tauOut" for="tauSlider">0.50</output>
+            </div>
+            <input id="tauSlider" type="range" min="0.10" max="0.90" step="0.05" value="0.50" />
+          </div>
+          <div class="iab-slider-field">
+            <div class="iab-slider-head">
+              <label for="capSlider">Top-k cap per head</label>
+              <output id="capOut" for="capSlider">6</output>
+            </div>
+            <input id="capSlider" type="range" min="1" max="15" step="1" value="6" />
+          </div>
+        </div>
+
+        <div class="iab-toolbar">
+          <button id="runCalBtn" type="button" disabled>Run 3-Mode Calibration</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Calibration JSON</button>
+        </div>
+
+        <p class="status" id="calStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="iab-metrics" aria-label="Calibration summary metrics">
+          <div class="iab-metric"><span>WordPiece Length</span><b id="mWordLen">–</b></div>
+          <div class="iab-metric"><span>128 Unpadded Top</span><b id="mProdTop">–</b></div>
+          <div class="iab-metric"><span>Fixed-128 Pad Drift</span><b id="mPadDrift">–</b></div>
+          <div class="iab-metric"><span>512 Extended Top</span><b id="mExtTop">–</b></div>
+          <div class="iab-metric"><span>Total Latency (3 passes)</span><b id="mTotalMs">–</b></div>
+          <div class="iab-metric"><span>NaN Count</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h" style="margin-top:0">2. Sigmoid Threshold Density Curve (τ = 0.10 → 0.90)</h2>
+        <div class="iab-grid-2">
+          <div class="iab-card">
+            <div class="iab-card-head">
+              <h3>Active Labels vs Threshold</h3>
+              <span class="iab-card-sub" id="sweepMeta">128-token unpadded pass</span>
+            </div>
+            <div class="iab-canvas-wrap">
+              <canvas id="sweepCanvas" aria-label="Line chart of active Content and Audience labels from threshold 0.1 to 0.9"></canvas>
+            </div>
+          </div>
+
+          <div class="iab-card">
+            <div class="iab-card-head">
+              <h3>Threshold Sweep Table</h3>
+              <span class="iab-card-sub">Exact counts across 2,271 labels</span>
+            </div>
+            <div class="iab-table-wrap" style="margin:0">
+              <table class="iab-table">
+                <caption class="iab-sr-only">Count of Content and Audience labels exceeding each sigmoid threshold</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Threshold τ</th>
+                    <th scope="col">Content ≥ τ</th>
+                    <th scope="col">Audience ≥ τ</th>
+                    <th scope="col">Total</th>
+                  </tr>
+                </thead>
+                <tbody id="sweepTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="compare-h">
+        <h2 id="compare-h" style="margin-top:0">3. Side-by-Side Mode Comparison</h2>
+        <div class="iab-grid-3">
+          <div class="iab-card">
+            <div class="iab-card-head">
+              <h3>A · Production (128 Unpadded)</h3>
+              <span class="iab-card-sub" id="metaProd">Recommended default</span>
+            </div>
+            <div id="listProd" class="iab-score-list">
+              <p class="iab-empty">Run calibration to view production unpadded predictions.</p>
+            </div>
+          </div>
+
+          <div class="iab-card">
+            <div class="iab-card-head">
+              <h3>B · Fixed-128 Padded</h3>
+              <span class="iab-card-sub" id="metaPadded">Measures dynamic int8 drift</span>
+            </div>
+            <div id="listPadded" class="iab-score-list">
+              <p class="iab-empty">Run calibration to measure how trailing [PAD] tokens nudge QUInt8 logits.</p>
+            </div>
+          </div>
+
+          <div class="iab-card">
+            <div class="iab-card-head">
+              <h3>C · Extended (512 Tokens)</h3>
+              <span class="iab-card-sub" id="metaExt">Training context length</span>
+            </div>
+            <div id="listExt" class="iab-score-list">
+              <p class="iab-empty">Run calibration on a &gt;128-token article to see late-document topics emerge.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel iab-deferred-section" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">4. Inspect 3-Pass Calibration Worker</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="392-456">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>handleCompareModes()</code> (128 unpadded vs fixed-128 padded vs 512)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <code>zgpu-ai/zlm-v1-iab-classify-edge</code> (Apache-2.0).
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_PRESETS,
+        DEFAULT_MAX_PER_HEAD,
+        DEFAULT_THRESHOLD,
+        formatExportJson,
+        refilterDecoded,
+        UPSTREAM_MODEL_ID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../iab-core.mjs";
+      import {
+        el,
+        fmtPct,
+        fmtSignedPct,
+        renderTaxonomyList,
+        renderThresholdSweepCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        ZlmIabEngine,
+      } from "../iab-client.js";
+
+      const engine = new ZlmIabEngine();
+
+      const presetBar = document.getElementById("presetBar");
+      const calInput = document.getElementById("calInput");
+      const tauSlider = document.getElementById("tauSlider");
+      const tauOut = document.getElementById("tauOut");
+      const capSlider = document.getElementById("capSlider");
+      const capOut = document.getElementById("capOut");
+      const runCalBtn = document.getElementById("runCalBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const calStatus = document.getElementById("calStatus");
+
+      const mWordLen = document.getElementById("mWordLen");
+      const mProdTop = document.getElementById("mProdTop");
+      const mPadDrift = document.getElementById("mPadDrift");
+      const mExtTop = document.getElementById("mExtTop");
+      const mTotalMs = document.getElementById("mTotalMs");
+      const mNan = document.getElementById("mNan");
+
+      const sweepCanvas = document.getElementById("sweepCanvas");
+      const sweepTbody = document.getElementById("sweepTbody");
+      const metaProd = document.getElementById("metaProd");
+      const metaPadded = document.getElementById("metaPadded");
+      const metaExt = document.getElementById("metaExt");
+      const listProd = document.getElementById("listProd");
+      const listPadded = document.getElementById("listPadded");
+      const listExt = document.getElementById("listExt");
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activePresetId = BASICS_PRESETS[1].id;
+      let lastCompare = null;
+
+      function setStatus(text, isErr = false) {
+        calStatus.textContent = text;
+        calStatus.hidden = !text;
+        calStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncButtons() {
+        runCalBtn.disabled = !modelReady || busy || !calInput.value.trim();
+        exportJsonBtn.disabled = !lastCompare;
+      }
+
+      function renderPresets() {
+        presetBar.replaceChildren(
+          ...BASICS_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "iab-preset-btn",
+              "data-preset-id": p.id,
+              "aria-pressed": String(p.id === activePresetId),
+              textContent: p.label,
+              onClick: () => {
+                activePresetId = p.id;
+                calInput.value = p.text;
+                renderPresets();
+                syncButtons();
+                if (modelReady && !busy) runCalibration();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderCalibration() {
+        if (!lastCompare) return;
+        const threshold = Number(tauSlider.value) || DEFAULT_THRESHOLD;
+        const maxPerHead = Number(capSlider.value) || DEFAULT_MAX_PER_HEAD;
+
+        const dProd = refilterDecoded(lastCompare.prod128.decoded, { threshold, maxPerHead });
+        const dPad = refilterDecoded(lastCompare.padded128.decoded, { threshold, maxPerHead });
+        const dExt = refilterDecoded(lastCompare.extended512.decoded, { threshold, maxPerHead });
+
+        const prodTok = lastCompare.prod128.tokenInfo;
+        const padTok = lastCompare.padded128.tokenInfo;
+        const extTok = lastCompare.extended512.tokenInfo;
+
+        mWordLen.textContent = `${prodTok.fullTokenCount} tok${prodTok.truncated ? " (>128)" : ""}`;
+        mProdTop.textContent = dProd.topContent
+          ? `${dProd.topContent.displayName} (${fmtPct(dProd.topContent.score, 1)})`
+          : "None";
+
+        // Compare top Content label score between unpadded and fixed-128 padded
+        let driftText = "0.0 pp (already ≥128 tok)";
+        if (dProd.topContent) {
+          const match = dPad.contentPool.find((x) => x.index === dProd.topContent.index);
+          const padScore = match ? match.score : 0;
+          const delta = padScore - dProd.topContent.score;
+          driftText = `${fmtSignedPct(delta, 2)} (${padTok.padTokenCount} [PAD])`;
+        }
+        mPadDrift.textContent = driftText;
+
+        mExtTop.textContent = dExt.topContent
+          ? `${dExt.topContent.displayName} (${fmtPct(dExt.topContent.score, 1)})`
+          : "None";
+        mTotalMs.textContent = `${lastCompare.totalMs} ms (${lastCompare.prod128.ms}/${lastCompare.padded128.ms}/${lastCompare.extended512.ms})`;
+        const totalNan = dProd.nanCount + dPad.nanCount + dExt.nanCount;
+        mNan.textContent = `${totalNan} NaN`;
+
+        metaProd.textContent = `${prodTok.inputTensorLength} ids · 0 [PAD] · ${lastCompare.prod128.ms} ms`;
+        metaPadded.textContent = `${padTok.inputTensorLength} ids · ${padTok.padTokenCount} [PAD] · ${lastCompare.padded128.ms} ms`;
+        metaExt.textContent = `${extTok.inputTensorLength} ids · ${lastCompare.extended512.ms} ms`;
+
+        renderTaxonomyList(listProd, dProd.content, { showHierarchy: false });
+        renderTaxonomyList(listPadded, dPad.content, { showHierarchy: false });
+        renderTaxonomyList(listExt, dExt.content, { showHierarchy: false });
+
+        renderThresholdSweepCanvas(sweepCanvas, dProd.thresholdSweep, threshold);
+
+        const rows = dProd.thresholdSweep.map((pt) =>
+          el("tr", { class: Math.abs(pt.threshold - threshold) < 0.026 ? "is-highlight" : "" }, [
+            el("td", { textContent: pt.threshold.toFixed(2) }),
+            el("td", { textContent: String(pt.content) }),
+            el("td", { textContent: String(pt.audience) }),
+            el("td", { textContent: String(pt.total) }),
+          ]),
+        );
+        sweepTbody.replaceChildren(...rows);
+      }
+
+      async function runCalibration() {
+        const text = calInput.value.trim();
+        if (!modelReady || !text) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncButtons();
+        setStatus("Running 3-pass calibration (128 unpadded, fixed-128 padded, 512 extended)…", false);
+
+        try {
+          const res = await engine.compareModes(text, {
+            threshold: Number(tauSlider.value) || DEFAULT_THRESHOLD,
+            maxPerHead: Number(capSlider.value) || DEFAULT_MAX_PER_HEAD,
+          });
+          if (mySeq !== runSeq) return;
+          lastCompare = res;
+          renderCalibration();
+          setStatus(`Completed 3-pass calibration in ${res.totalMs} ms.`, false);
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Calibration failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      tauSlider.addEventListener("input", () => {
+        tauOut.textContent = Number(tauSlider.value).toFixed(2);
+        if (lastCompare) renderCalibration();
+      });
+
+      capSlider.addEventListener("input", () => {
+        capOut.textContent = String(capSlider.value);
+        if (lastCompare) renderCalibration();
+      });
+
+      calInput.addEventListener("input", () => {
+        activePresetId = "";
+        renderPresets();
+        syncButtons();
+      });
+
+      runCalBtn.addEventListener("click", () => runCalibration());
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!lastCompare) return;
+        triggerBlobDownload(
+          "zlm-iab-calibration.json",
+          formatExportJson({
+            model: UPSTREAM_MODEL_ID,
+            threshold: Number(tauSlider.value),
+            maxPerHead: Number(capSlider.value),
+            totalMs: lastCompare.totalMs,
+            prod128: {
+              tokenInfo: lastCompare.prod128.tokenInfo,
+              content: lastCompare.prod128.decoded.content,
+              audience: lastCompare.prod128.decoded.audience,
+              thresholdSweep: lastCompare.prod128.decoded.thresholdSweep,
+            },
+            padded128: {
+              tokenInfo: lastCompare.padded128.tokenInfo,
+              content: lastCompare.padded128.decoded.content,
+            },
+            extended512: {
+              tokenInfo: lastCompare.extended512.tokenInfo,
+              content: lastCompare.extended512.decoded.content,
+            },
+          }),
+          "application/json",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastCompare) {
+          renderThresholdSweepCanvas(
+            sweepCanvas,
+            lastCompare.prod128.decoded.thresholdSweep,
+            Number(tauSlider.value) || DEFAULT_THRESHOLD,
+          );
+        }
+      });
+      window.addEventListener("pagehide", () => revokePendingDownloads());
+
+      calInput.value = BASICS_PRESETS[1].text;
+      renderPresets();
+      syncButtons();
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "zgpu-ai/zlm-v1-iab-classify-edge",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (calInput.value.trim() && !busy) runCalibration();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          await engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          setStatus("", false);
+          syncButtons();
+        },
+      });
+    </script>
+  </body>
+</html>

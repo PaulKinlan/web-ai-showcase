@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/zlm-v1-iab-classify-edge/practical/" />
+    <meta property="og:url" content="https://webai.show/models/zlm-v1-iab-classify-edge/practical/" />
+    <title>Practical: Batch Contextual &amp; Brand-Safety Feed Auditor — ZLM v1 IAB Classify Edge · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Audit multi-article CSV, JSON, or TXT publisher feeds locally in-browser with zgpu-ai/zlm-v1-iab-classify-edge (25.73 MB q8 WASM): mid-batch Cancel/Resume, brand-safety filtering, and OWASP formula-safe CSV/Markdown/JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../iab.css" />
+    <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">zlm-v1-iab-classify-edge</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Batch Ad-Inventory Auditor · Cancel / Resume · OWASP-Safe Export</p>
+      <h1>Batch Contextual &amp; Brand-Safety Feed Auditor</h1>
+      <p class="lede">
+        Load a publisher CSV, JSON catalog, or headline list to classify every article into IAB Content 3.0 &amp; Audience 1.1
+        segments locally in your browser. Flag sensitive categories, pause or resume mid-batch, and export OWASP formula-safe
+        audit tables with zero server round-trips.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="ZLM v1 IAB Classify Edge use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Calibration &amp; Window</a>
+      <a href="./" aria-current="page">Practical · Batch Feed Auditor</a>
+      <a href="../wild/">Wild · Redaction &amp; Perturbation</a>
+      <a href="../multi-model/">Multi-model · Brand Suitability</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="feed-h">
+        <h2 id="feed-h" style="margin-top:0">1. Feed Input &amp; Batch Controls</h2>
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0.75rem 0 0.3rem;font-size:0.84rem">
+          Load a sample publisher feed or upload your own <code>.csv</code>, <code>.json</code>, or <code>.txt</code> file:
+        </p>
+        <div class="iab-preset-bar" id="feedPresetBar" role="group" aria-label="Sample batch feeds"></div>
+
+        <div class="iab-file-bar" id="dropZone">
+          <p class="iab-file-hint">
+            Drop a <code>.csv</code>, <code>.json</code>, or <code>.txt</code> feed here, or choose a local file.
+          </p>
+          <label class="iab-upload-label" for="feedUpload">
+            <span>Upload feed file</span>
+            <input id="feedUpload" type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain" />
+          </label>
+        </div>
+
+        <div class="iab-field">
+          <label for="feedInput">Feed source (CSV with header, JSON array, or one article per line)</label>
+          <textarea id="feedInput" class="iab-textarea" rows="6" spellcheck="false"></textarea>
+        </div>
+
+        <div class="iab-controls-grid" aria-label="Batch audit configuration">
+          <div class="iab-slider-field" id="colSelectWrap" hidden>
+            <div class="iab-slider-head">
+              <label for="colSelect">CSV text column</label>
+            </div>
+            <select id="colSelect"></select>
+          </div>
+
+          <div class="iab-slider-field">
+            <div class="iab-slider-head">
+              <label for="batchThreshold">Sigmoid threshold (τ)</label>
+              <output id="batchThresholdOut" for="batchThreshold">0.50</output>
+            </div>
+            <input id="batchThreshold" type="range" min="0.20" max="0.85" step="0.05" value="0.50" />
+          </div>
+
+          <div class="iab-slider-field">
+            <div class="iab-slider-head">
+              <label for="safetyFilter">Filter audit rows</label>
+            </div>
+            <select id="safetyFilter">
+              <option value="all" selected>All statuses</option>
+              <option value="brand-safe">Brand-Safe only</option>
+              <option value="review">Needs Review only</option>
+              <option value="sensitive-flagged">Sensitive Flagged only</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="iab-toolbar">
+          <button id="runBatchBtn" type="button" disabled>Audit Feed</button>
+          <button id="resumeBatchBtn" type="button" class="secondary" hidden>Resume Remaining</button>
+          <button id="cancelBatchBtn" type="button" class="secondary" hidden>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <progress id="batchProgress" max="100" value="0" hidden aria-label="Batch audit progress"></progress>
+        <p class="status" id="batchStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="audit-h">
+        <h2 id="audit-h" style="margin-top:0">2. Inventory Summary &amp; Per-Article Taxonomy Table</h2>
+
+        <div class="iab-metrics" aria-label="Batch summary metrics">
+          <div class="iab-metric"><span>Audited Articles</span><b id="mTotal">0</b></div>
+          <div class="iab-metric"><span>Brand-Safe</span><b id="mSafe">0</b></div>
+          <div class="iab-metric"><span>Needs Review</span><b id="mReview">0</b></div>
+          <div class="iab-metric"><span>Sensitive Flagged</span><b id="mSensitive">0</b></div>
+          <div class="iab-metric"><span>Mean Latency</span><b id="mMeanMs">–</b></div>
+          <div class="iab-metric"><span>Total NaN</span><b id="mNan">0</b></div>
+        </div>
+
+        <div class="iab-grid-2">
+          <div class="iab-card">
+            <div class="iab-card-head">
+              <h3>Top Content 3.0 Categories</h3>
+              <span class="iab-card-sub">Across audited feed</span>
+            </div>
+            <div id="topCatList" class="iab-score-list">
+              <p class="iab-empty">Run a batch audit to aggregate top IAB Content 3.0 categories.</p>
+            </div>
+          </div>
+
+          <div class="iab-card">
+            <div class="iab-card-head">
+              <h3>Top Audience 1.1 Segments</h3>
+              <span class="iab-card-sub">Across audited feed</span>
+            </div>
+            <div id="topAudList" class="iab-score-list">
+              <p class="iab-empty">Run a batch audit to aggregate top IAB Audience 1.1 segments.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="iab-table-wrap">
+          <table class="iab-table" id="auditTable">
+            <caption class="iab-sr-only">Per-article IAB Content 3.0, Audience 1.1, and Brand-Safety audit results</caption>
+            <thead>
+              <tr>
+                <th scope="col">ID / Title</th>
+                <th scope="col">Brand Safety</th>
+                <th scope="col">Top Content 3.0</th>
+                <th scope="col">Top Audience 1.1</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="auditTbody">
+              <tr>
+                <td colspan="5" class="muted">Run a batch audit to classify each row.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel iab-deferred-section" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Batch Queue &amp; OWASP-Safe Export</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="458-533">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — cancellable streaming <code>handleBatch()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../iab-core.mjs" data-lines="520-540">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>iab-core.mjs</code> — OWASP formula-safe <code>csvCell()</code> &amp; <code>mdCell()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      OWASP formula-safe RFC 4180 CSV &amp; Markdown exports ·
+      <code>zgpu-ai/zlm-v1-iab-classify-edge</code> (Apache-2.0).
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        DEFAULT_MAX_PER_HEAD,
+        DEFAULT_THRESHOLD,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseFeedInput,
+        PRACTICAL_PRESETS,
+        summarizeBatchAudit,
+        UPSTREAM_MODEL_ID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../iab-core.mjs";
+      import {
+        el,
+        fmtPct,
+        formatSafetyLabel,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDropAndPaste,
+        yieldToMain,
+        ZlmIabEngine,
+      } from "../iab-client.js";
+
+      const engine = new ZlmIabEngine();
+
+      const feedPresetBar = document.getElementById("feedPresetBar");
+      const dropZone = document.getElementById("dropZone");
+      const feedUpload = document.getElementById("feedUpload");
+      const feedInput = document.getElementById("feedInput");
+      const colSelectWrap = document.getElementById("colSelectWrap");
+      const colSelect = document.getElementById("colSelect");
+      const batchThreshold = document.getElementById("batchThreshold");
+      const batchThresholdOut = document.getElementById("batchThresholdOut");
+      const safetyFilter = document.getElementById("safetyFilter");
+      const runBatchBtn = document.getElementById("runBatchBtn");
+      const resumeBatchBtn = document.getElementById("resumeBatchBtn");
+      const cancelBatchBtn = document.getElementById("cancelBatchBtn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportMdBtn = document.getElementById("exportMdBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const batchProgress = document.getElementById("batchProgress");
+      const batchStatus = document.getElementById("batchStatus");
+
+      const mTotal = document.getElementById("mTotal");
+      const mSafe = document.getElementById("mSafe");
+      const mReview = document.getElementById("mReview");
+      const mSensitive = document.getElementById("mSensitive");
+      const mMeanMs = document.getElementById("mMeanMs");
+      const mNan = document.getElementById("mNan");
+      const topCatList = document.getElementById("topCatList");
+      const topAudList = document.getElementById("topAudList");
+      const auditTbody = document.getElementById("auditTbody");
+
+      let modelReady = false;
+      let running = false;
+      let cancelRequested = false;
+      let batchSeq = 0;
+      let activePresetId = PRACTICAL_PRESETS[0].id;
+      let parsedFeed = { format: "csv", headers: [], textColIndex: 0, items: [], error: null };
+      let auditedRows = [];
+      let nextResumeIndex = 0;
+
+      function setStatus(text, isErr = false) {
+        batchStatus.textContent = text;
+        batchStatus.hidden = !text;
+        batchStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        const valid = !parsedFeed.error && parsedFeed.items.length > 0;
+        const canResume = valid && !running && nextResumeIndex > 0 && nextResumeIndex < parsedFeed.items.length;
+        runBatchBtn.disabled = !modelReady || running || !valid;
+        resumeBatchBtn.hidden = !canResume;
+        resumeBatchBtn.disabled = !modelReady || running || !canResume;
+        cancelBatchBtn.hidden = !running;
+        cancelBatchBtn.disabled = !running;
+        exportCsvBtn.disabled = auditedRows.length === 0;
+        exportMdBtn.disabled = auditedRows.length === 0;
+        exportJsonBtn.disabled = auditedRows.length === 0;
+      }
+
+      function parseCurrentFeed(selectedCol = null) {
+        parsedFeed = parseFeedInput(feedInput.value, { formatHint: "auto", textColIndex: selectedCol });
+        if (parsedFeed.format === "csv" && parsedFeed.headers.length > 0) {
+          colSelectWrap.hidden = false;
+          colSelect.replaceChildren(
+            ...parsedFeed.headers.map((h, i) =>
+              el("option", {
+                value: String(i),
+                textContent: `${i + 1}: ${h}`,
+              }),
+            ),
+          );
+          colSelect.value = String(parsedFeed.textColIndex);
+        } else {
+          colSelectWrap.hidden = true;
+        }
+
+        if (parsedFeed.error) {
+          setStatus(parsedFeed.error, true);
+        } else {
+          setStatus(
+            `Parsed ${parsedFeed.items.length} items (${parsedFeed.format.toUpperCase()}). Ready to audit.`,
+            false,
+          );
+        }
+        auditedRows = [];
+        nextResumeIndex = 0;
+        renderAuditOutput();
+        syncControls();
+      }
+
+      function renderFeedPresets() {
+        feedPresetBar.replaceChildren(
+          ...PRACTICAL_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "iab-preset-btn",
+              "data-preset-id": p.id,
+              "aria-pressed": String(p.id === activePresetId),
+              textContent: p.label,
+              onClick: () => {
+                if (running) return;
+                activePresetId = p.id;
+                feedInput.value = p.content;
+                renderFeedPresets();
+                parseCurrentFeed(null);
+                if (modelReady && !parsedFeed.error) runBatch(false);
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderAggregateBars(container, list, total, isAudience = false) {
+        if (!list.length) {
+          container.replaceChildren(el("p", { class: "iab-empty", textContent: "No categories above threshold yet." }));
+          return;
+        }
+        const maxCount = Math.max(1, list[0].count);
+        container.replaceChildren(
+          ...list.map((entry) =>
+            el("div", { class: "iab-score-row" }, [
+              el("div", { class: "iab-score-head" }, [
+                el("span", { class: "iab-score-name", textContent: entry.name }),
+                el("span", { class: "iab-score-val", textContent: `${entry.count}/${total}` }),
+              ]),
+              el("div", { class: "iab-bar-track" }, [
+                el("div", {
+                  class: isAudience ? "iab-bar-fill is-audience" : "iab-bar-fill",
+                  style: { width: `${((entry.count / maxCount) * 100).toFixed(1)}%` },
+                }),
+              ]),
+            ]),
+          ),
+        );
+      }
+
+      function renderAuditOutput() {
+        const sum = summarizeBatchAudit(auditedRows);
+        mTotal.textContent = `${sum.total}/${parsedFeed.items.length || 0}`;
+        mSafe.textContent = String(sum.safeCount);
+        mReview.textContent = String(sum.reviewCount);
+        mSensitive.textContent = String(sum.sensitiveCount);
+        mMeanMs.textContent = sum.total ? `${sum.meanMs} ms` : "–";
+        mNan.textContent = String(sum.totalNan);
+
+        renderAggregateBars(topCatList, sum.topCategories, sum.total, false);
+        renderAggregateBars(topAudList, sum.topAudiences, sum.total, true);
+
+        const filterVal = safetyFilter.value;
+        const visible = auditedRows.filter((r) =>
+          filterVal === "all" ? true : (r.decoded?.brandSafetyStatus || "brand-safe") === filterVal,
+        );
+
+        if (!visible.length) {
+          auditTbody.replaceChildren(
+            el("tr", {}, [
+              el("td", {
+                colspan: "5",
+                class: "muted",
+                textContent: auditedRows.length
+                  ? `No rows match filter "${filterVal}".`
+                  : "Run a batch audit to classify each row.",
+              }),
+            ]),
+          );
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const row of visible) {
+          const d = row.decoded;
+          const safety = d.brandSafetyStatus || "brand-safe";
+          const tone = safety === "sensitive-flagged" ? "bad" : safety === "review" ? "warn" : "good";
+          const contentSummary = d.content.length
+            ? d.content.slice(0, 3).map((c) => `${c.displayName} (${fmtPct(c.score, 0)})`).join(", ")
+            : d.topContent
+              ? `Sub-threshold: ${d.topContent.displayName} (${fmtPct(d.topContent.score, 0)})`
+              : "None";
+          const audSummary = d.audience.length
+            ? d.audience.slice(0, 3).map((a) => `${a.displayName} (${fmtPct(a.score, 0)})`).join(", ")
+            : d.topAudience
+              ? `Sub-threshold: ${d.topAudience.displayName} (${fmtPct(d.topAudience.score, 0)})`
+              : "None";
+
+          const snippet = row.text.length > 90 ? `${row.text.slice(0, 88)}…` : row.text;
+          frag.append(
+            el("tr", {}, [
+              el("td", {}, [
+                el("strong", { textContent: `${row.id} · ${row.title}` }),
+                el("div", { class: "muted", style: { fontSize: "0.78rem", marginTop: "0.2rem" }, textContent: snippet }),
+              ]),
+              el("td", {}, [
+                el("span", { class: `iab-status-text ${tone}`, textContent: formatSafetyLabel(safety) }),
+                d.sensitiveMatches?.length
+                  ? el("div", {
+                      class: "muted",
+                      style: { fontSize: "0.75rem", marginTop: "0.2rem" },
+                      textContent: d.sensitiveMatches.slice(0, 2).map((s) => `${s.displayName} ${fmtPct(s.score, 0)}`).join(", "),
+                    })
+                  : null,
+              ]),
+              el("td", { textContent: contentSummary }),
+              el("td", { textContent: audSummary }),
+              el("td", { textContent: `${row.ms} ms` }),
+            ]),
+          );
+        }
+        auditTbody.replaceChildren(frag);
+      }
+
+      async function runBatch(resume = false) {
+        if (!modelReady || running || parsedFeed.error || !parsedFeed.items.length) return;
+        const mySeq = ++batchSeq;
+        running = true;
+        cancelRequested = false;
+
+        if (!resume) {
+          auditedRows = [];
+          nextResumeIndex = 0;
+        }
+
+        const totalItems = parsedFeed.items.length;
+        const threshold = Number(batchThreshold.value) || DEFAULT_THRESHOLD;
+        batchProgress.hidden = false;
+        batchProgress.max = totalItems;
+        batchProgress.value = auditedRows.length;
+        syncControls();
+        setStatus(`Auditing ${auditedRows.length}/${totalItems} articles…`, false);
+
+        try {
+          for (let i = nextResumeIndex; i < totalItems; i++) {
+            if (cancelRequested || mySeq !== batchSeq) break;
+            const item = parsedFeed.items[i];
+            const res = await engine.classify(item.text, {
+              threshold,
+              maxPerHead: DEFAULT_MAX_PER_HEAD,
+              includeTokens: false,
+            });
+            if (mySeq !== batchSeq) return;
+            auditedRows.push({
+              ...item,
+              decoded: res.decoded,
+              tokenInfo: res.tokenInfo,
+              ms: res.ms,
+            });
+            nextResumeIndex = i + 1;
+            batchProgress.value = auditedRows.length;
+            renderAuditOutput();
+            setStatus(`Audited ${auditedRows.length}/${totalItems} articles (${res.ms} ms last)…`, false);
+            await yieldToMain();
+          }
+
+          if (mySeq !== batchSeq) return;
+          if (cancelRequested && nextResumeIndex < totalItems) {
+            setStatus(
+              `Paused after ${auditedRows.length}/${totalItems} articles. Click Resume Remaining to continue.`,
+              false,
+            );
+          } else {
+            const sum = summarizeBatchAudit(auditedRows);
+            setStatus(
+              `Audit complete: ${sum.total} articles (${sum.safeCount} brand-safe, ${sum.reviewCount} review, ${sum.sensitiveCount} sensitive-flagged, mean ${sum.meanMs} ms, ${sum.totalNan} NaN).`,
+              false,
+            );
+          }
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== batchSeq) return;
+          setStatus(`Batch audit error: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === batchSeq) {
+            running = false;
+            cancelRequested = false;
+            batchProgress.hidden = nextResumeIndex >= totalItems || auditedRows.length === 0;
+            syncControls();
+          }
+        }
+      }
+
+      colSelect.addEventListener("change", () => {
+        parseCurrentFeed(Number(colSelect.value));
+      });
+
+      feedInput.addEventListener("input", () => {
+        activePresetId = "";
+        renderFeedPresets();
+        parseCurrentFeed(null);
+      });
+
+      batchThreshold.addEventListener("input", () => {
+        batchThresholdOut.textContent = Number(batchThreshold.value).toFixed(2);
+      });
+
+      safetyFilter.addEventListener("change", () => renderAuditOutput());
+      runBatchBtn.addEventListener("click", () => runBatch(false));
+      resumeBatchBtn.addEventListener("click", () => runBatch(true));
+      cancelBatchBtn.addEventListener("click", () => {
+        cancelRequested = true;
+        engine.cancelActiveBatch();
+        setStatus("Cancelling after current article…", false);
+      });
+
+      function buildExportRows() {
+        return auditedRows.map((r) => [
+          r.id,
+          r.title,
+          r.decoded.brandSafetyStatus,
+          r.decoded.content.map((c) => `${c.displayName} (${c.score})`).join("; "),
+          r.decoded.audience.map((a) => `${a.displayName} (${a.score})`).join("; "),
+          r.decoded.sensitiveMatches.map((s) => `${s.displayName} (${s.score})`).join("; "),
+          r.ms,
+        ]);
+      }
+
+      const EXPORT_HEADERS = [
+        "id",
+        "title",
+        "brand_safety",
+        "content_3_0",
+        "audience_1_1",
+        "sensitive_matches",
+        "latency_ms",
+      ];
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!auditedRows.length) return;
+        triggerBlobDownload("zlm-iab-batch-audit.csv", formatExportCsv(EXPORT_HEADERS, buildExportRows()), "text/csv;charset=utf-8");
+      });
+
+      exportMdBtn.addEventListener("click", () => {
+        if (!auditedRows.length) return;
+        triggerBlobDownload("zlm-iab-batch-audit.md", formatExportMarkdown(EXPORT_HEADERS, buildExportRows()), "text/markdown;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!auditedRows.length) return;
+        triggerBlobDownload(
+          "zlm-iab-batch-audit.json",
+          formatExportJson({
+            model: UPSTREAM_MODEL_ID,
+            summary: summarizeBatchAudit(auditedRows),
+            rows: auditedRows.map((r) => ({
+              id: r.id,
+              title: r.title,
+              brandSafetyStatus: r.decoded.brandSafetyStatus,
+              content: r.decoded.content,
+              audience: r.decoded.audience,
+              sensitiveMatches: r.decoded.sensitiveMatches,
+              ms: r.ms,
+            })),
+          }),
+          "application/json",
+        );
+      });
+
+      wireDropAndPaste({
+        dropZone,
+        fileInput: feedUpload,
+        onFileText: (content, filename) => {
+          activePresetId = "";
+          feedInput.value = content;
+          renderFeedPresets();
+          parseCurrentFeed(null);
+          if (!parsedFeed.error) {
+            setStatus(`Loaded ${filename}: ${parsedFeed.items.length} items (${parsedFeed.format.toUpperCase()}).`, false);
+          }
+        },
+      });
+
+      window.addEventListener("pagehide", () => revokePendingDownloads());
+
+      feedInput.value = PRACTICAL_PRESETS[0].content;
+      renderFeedPresets();
+      parseCurrentFeed(null);
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "zgpu-ai/zlm-v1-iab-classify-edge",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!parsedFeed.error && parsedFeed.items.length && !running && auditedRows.length === 0) {
+            runBatch(false);
+          }
+        },
+        dispose: async () => {
+          batchSeq += 1;
+          running = false;
+          cancelRequested = false;
+          modelReady = false;
+          await engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          running = false;
+          setStatus("", false);
+          syncControls();
+        },
+      });
+    </script>
+  </body>
+</html>
