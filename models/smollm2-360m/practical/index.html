@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Practical — Batch Few-Shot Extraction &amp; Stub Completion Desk · SmolLM2-360M Base · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run sequential off-main-thread few-shot JSON extraction, code stub completion, and support ticket tagging locally with SmolLM2-360M Base (366.64 MB q8 WASM, Apache-2.0), featuring file upload/drop/paste, mid-batch Cancel, tok/s audit, and OWASP CSV/JSON export."
+    />
+    <link rel="canonical" href="https://webai.show/models/smollm2-360m/practical/" />
+    <meta property="og:url" content="https://webai.show/models/smollm2-360m/practical/" />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../smollm2-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📦</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">·</span>
+      <a href="../">SmolLM2-360M Base</a>
+      <span aria-hidden="true">·</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SmolLM2-360M use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">use case · practical · FIFO few-shot batch completion &amp; JSON extraction desk · q8 WASM · 366.64 MB</p>
+        <h1>Batch Few-Shot Extraction &amp; Code Stub Completion</h1>
+        <p class="lede">
+          Use <strong>SmolLM2-360M Base</strong> as a local batch processor: supply curated snippets or drop a
+          <code>.txt</code>, <code>.md</code>, <code>.json</code>, or <code>.csv</code> file to run FIFO few-shot JSON
+          extraction, code stub completion, or support tagging off the main thread with mid-batch Cancel and OWASP
+          formula-safe CSV + <code>upstreamModel</code> JSON export.
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h">1 · SmolLM2-360M worker (366.64 MB q8 WASM · Apache-2.0)</h2>
+        <div id="loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="batch-h">
+        <h2 id="batch-h">2 · Select Few-Shot Task or Upload Local Batch</h2>
+
+        <div class="smol-chips" id="modeChips" role="group" aria-label="Batch few-shot mode">
+          <button id="modeExtractBtn" type="button" class="smol-chip" data-mode="extraction" aria-pressed="true">Few-Shot JSON Extraction</button>
+          <button id="modeCodeBtn" type="button" class="smol-chip" data-mode="code" aria-pressed="false">Code Stub Completion</button>
+          <button id="modeTriageBtn" type="button" class="smol-chip" data-mode="triage" aria-pressed="false">Support Ticket Tagging</button>
+          <button id="resetSampleBtn" type="button" class="secondary">Reset built-in sample</button>
+        </div>
+
+        <div id="dropzone" class="smol-dropzone">
+          <span class="muted" style="font-size:0.88rem">
+            Drop a <code>.txt</code>, <code>.md</code>, <code>.json</code>, or <code>.csv</code> batch file here,
+            paste via <kbd>Ctrl/Cmd+V</kbd>, or choose a local file:
+          </span>
+          <label class="smol-file-label">
+            <span>Upload .txt / .md / .json / .csv</span>
+            <input
+              id="fileInput"
+              type="file"
+              accept=".txt,.md,.json,.csv,text/plain,application/json,text/csv"
+              aria-label="Upload text, markdown, JSON, or CSV batch file"
+            />
+          </label>
+        </div>
+
+        <div class="smol-field">
+          <label for="rawInput" id="inputHint">
+            Batch items (one line per item, CSV with header, or JSON array — wrapped in the active 2-shot prefix):
+          </label>
+          <textarea id="rawInput" class="smol-textarea" dir="ltr" spellcheck="false"></textarea>
+        </div>
+
+        <div class="smol-bar">
+          <div class="smol-field" style="flex:0 1 11rem">
+            <label for="maxTokensSlider"><code>max_new_tokens</code>: <strong id="maxTokensVal">28</strong></label>
+            <input id="maxTokensSlider" type="range" min="8" max="96" step="4" value="28" />
+          </div>
+          <div class="smol-field" style="flex:0 1 11rem">
+            <label for="repSlider"><code>repetition_penalty</code>: <strong id="repVal">1.12</strong></label>
+            <input id="repSlider" type="range" min="1.0" max="1.4" step="0.02" value="1.12" />
+          </div>
+        </div>
+
+        <div class="smol-bar">
+          <button id="runBtn" type="button" disabled>Run Batch Sequentially</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Formula-Safe .CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Audit .JSON</button>
+        </div>
+
+        <progress id="batchProgress" class="smol-progress" value="0" max="100" aria-label="Batch completion progress" hidden></progress>
+        <p id="status" class="status" role="status" aria-live="polite" style="margin-top:0.5rem">
+          Prepare SmolLM2-360M above to run sequential few-shot extraction and completion locally.
+        </p>
+
+        <div class="smol-metrics" aria-label="Batch throughput and quality audit">
+          <div class="smol-metric"><span>Parsed items</span><strong id="mParsed">0</strong></div>
+          <div class="smol-metric"><span>Completed</span><strong id="mCompleted">0</strong></div>
+          <div class="smol-metric"><span>Total latency</span><strong id="mTotalMs">—</strong></div>
+          <div class="smol-metric"><span>Throughput</span><strong id="mTokSec">—</strong></div>
+          <div class="smol-metric"><span>Tokens (in → out)</span><strong id="mTokens">—</strong></div>
+          <div class="smol-metric"><span>NaN count</span><strong id="mNan">—</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h">3 · Batch Completions &amp; Per-Item Audit</h2>
+        <div class="smol-table-wrap">
+          <table class="smol-table">
+            <caption class="smol-sr-only">Sequential SmolLM2-360M Base batch completion results</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="mono">#</th>
+                <th scope="col">Label</th>
+                <th scope="col">Input Snippet</th>
+                <th scope="col">Base Continuation</th>
+                <th scope="col" class="mono">Quality · ms</th>
+              </tr>
+            </thead>
+            <tbody id="batchTbody">
+              <tr>
+                <td colspan="5" class="muted">Run the batch desk above to inspect per-item continuations and latency.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">4 · Inspect Batch Parser &amp; Formula-Safe Export Code</h2>
+
+        <details
+          class="show-code"
+          data-src="../smollm2-base-core.mjs"
+          data-lines="701-788"
+          data-label="models/smollm2-360m/smollm2-base-core.mjs · parseBatchInput()"
+        >
+          <summary>Show the code — Multi-format (.txt / .md / .csv / .json) batch parser with few-shot wrapper</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="../smollm2-base-core.mjs"
+          data-lines="826-874"
+          data-label="models/smollm2-360m/smollm2-base-core.mjs · escapeCsvCell() & formatBatchCsv()"
+        >
+          <summary>Show the code — OWASP formula-safe RFC 4180 CSV escaping with explicit 0-row headers</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      SmolLM2-360M Base (<code>HuggingFaceTB/SmolLM2-360M</code> → <code>onnx-community/SmolLM2-360M-ONNX</code>, Apache-2.0).
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        clampMaxNewTokens,
+        clampRepetitionPenalty,
+        formatBatchCsv,
+        formatDurationMs,
+        formatGenerationJson,
+        MODEL_SIZE_MB,
+        parseBatchInput,
+        PRACTICAL_MODES,
+      } from "../smollm2-base-core.mjs";
+      import {
+        el,
+        revokePendingDownloads,
+        SmolLM2BaseEngine,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../smollm2-base-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new SmolLM2BaseEngine();
+
+      let mode = "extraction";
+      let modelReady = false;
+      let busy = false;
+      let cancelRequested = false;
+      let readingSource = false;
+      let hasInputError = false;
+      let activeJobId = 0;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let uploadSeq = 0;
+      let lastSnapshot = null;
+
+      function setStatus(text, tone = "") {
+        const node = $("status");
+        node.textContent = text;
+        node.className = tone ? `status ${tone}` : "status";
+      }
+
+      function clearInputError() {
+        const isErr = $("status").classList.contains("err");
+        if (!hasInputError && !isErr) return;
+        hasInputError = false;
+        setStatus("Input updated — ready to run batch.");
+      }
+
+      function isSnapshotAligned() {
+        if (!lastSnapshot || !lastSnapshot.items.length) return false;
+        if (lastSnapshot.mode !== mode) return false;
+        if (lastSnapshot.rawInput !== $("rawInput").value) return false;
+        return lastSnapshot.items.some((it) => Boolean(it.continuation));
+      }
+
+      function syncControls() {
+        const hasRaw = Boolean($("rawInput").value.trim());
+        $("runBtn").disabled = !modelReady || busy || readingSource || hasInputError || !hasRaw;
+        $("cancelBtn").disabled = !busy || !activeJobId || cancelRequested;
+        const aligned = isSnapshotAligned();
+        $("exportCsvBtn").disabled = !aligned;
+        $("exportJsonBtn").disabled = !aligned;
+      }
+
+      function updateParsedCount() {
+        try {
+          const items = parseBatchInput(mode, $("rawInput").value);
+          $("mParsed").textContent = String(items.length);
+          return items.length;
+        } catch {
+          $("mParsed").textContent = "0";
+          return 0;
+        }
+      }
+
+      function abortActiveRun({ preserveStatus = false } = {}) {
+        runSeq += 1;
+        renderSeq += 1;
+        if (activeJobId) {
+          engine.cancelBatch(activeJobId);
+          activeJobId = 0;
+        }
+        busy = false;
+        cancelRequested = false;
+        $("batchProgress").hidden = true;
+        if (!preserveStatus && !hasInputError) {
+          setStatus("Ready to process batch sequentially.");
+        }
+        syncControls();
+      }
+
+      function resetBatchMetrics() {
+        $("mCompleted").textContent = "0";
+        $("mTotalMs").textContent = "—";
+        $("mTokSec").textContent = "—";
+        $("mTokens").textContent = "—";
+        $("mNan").textContent = "—";
+        $("mNan").className = "";
+        $("batchTbody").replaceChildren(
+          el(
+            "tr",
+            {},
+            el("td", {
+              colspan: "5",
+              className: "muted",
+              textContent: "Run the batch desk above to inspect per-item continuations and latency.",
+            }),
+          ),
+        );
+      }
+
+      function setMode(nextMode, { loadPreset = true } = {}) {
+        mode = nextMode;
+        const cfg = PRACTICAL_MODES[mode] || PRACTICAL_MODES.extraction;
+        abortActiveRun({ preserveStatus: true });
+        clearInputError();
+        lastSnapshot = null;
+
+        for (const btn of $("modeChips").querySelectorAll(".smol-chip")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
+        }
+
+        if (loadPreset) {
+          $("rawInput").value = cfg.sample;
+        }
+        $("maxTokensSlider").value = String(cfg.maxNewTokens);
+        $("maxTokensVal").textContent = String(cfg.maxNewTokens);
+        $("inputHint").textContent = mode === "code"
+          ? "Code stubs separated by --- (or JSON/CSV) — completed directly without chat wrapping:"
+          : "Batch items (one line per item, CSV with header, or JSON array — wrapped in the active 2-shot prefix):";
+
+        resetBatchMetrics();
+        updateParsedCount();
+        syncControls();
+      }
+
+      async function renderBatchTable(items) {
+        const myRender = ++renderSeq;
+        const tbody = $("batchTbody");
+        tbody.replaceChildren();
+        const CHUNK = 12;
+
+        for (let i = 0; i < items.length; i += CHUNK) {
+          if (myRender !== renderSeq) return;
+          const frag = document.createDocumentFragment();
+          for (const it of items.slice(i, i + CHUNK)) {
+            const qLabel = it.quality?.verdict || (it.continuation ? "ok" : "pending");
+            const msLabel = it.ms ? `${Math.round(it.ms)} ms` : "—";
+            frag.append(
+              el(
+                "tr",
+                {},
+                el("td", { className: "mono", textContent: String(it.index) }),
+                el("td", { className: "mono", textContent: it.label }),
+                el("td", { textContent: it.rawInput }),
+                el("td", {
+                  className: it.continuation ? "mono" : "muted",
+                  textContent: it.continuation || "(pending / cancelled)",
+                }),
+                el("td", { className: "mono", textContent: `${qLabel} · ${msLabel}` }),
+              ),
+            );
+          }
+          tbody.append(frag);
+          if (i + CHUNK < items.length) await yieldToMain();
+        }
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || readingSource || hasInputError) return;
+        let items;
+        try {
+          items = parseBatchInput(mode, $("rawInput").value);
+        } catch (err) {
+          hasInputError = true;
+          setStatus(`Parse error: ${err?.message || err}`, "err");
+          syncControls();
+          return;
+        }
+
+        const mySeq = ++runSeq;
+        const myMode = mode;
+        const rawInput = $("rawInput").value;
+        const maxNewTokens = clampMaxNewTokens($("maxTokensSlider").value);
+        const repetitionPenalty = clampRepetitionPenalty($("repSlider").value);
+
+        busy = true;
+        cancelRequested = false;
+        lastSnapshot = null;
+        $("mParsed").textContent = String(items.length);
+        $("mCompleted").textContent = `0 / ${items.length}`;
+        const prog = $("batchProgress");
+        prog.hidden = false;
+        prog.max = items.length;
+        prog.value = 0;
+        syncControls();
+        setStatus(`Running ${items.length} ${myMode} items sequentially off the main thread…`);
+
+        const { jobId, promise } = engine.generateBatch(
+          {
+            items: items.map((x) => x.fullPrompt),
+            maxNewTokens,
+            doSample: false,
+            temperature: 0.2,
+            repetitionPenalty,
+          },
+          {
+            onStep(step) {
+              if (mySeq !== runSeq) return;
+              prog.value = step.step;
+              $("mCompleted").textContent = `${step.step} / ${step.total}`;
+              setStatus(
+                cancelRequested
+                  ? `Cancelling after item ${step.step} / ${step.total}…`
+                  : `Completed item ${step.step} / ${step.total} (${Math.round(step.ms)} ms)…`,
+              );
+            },
+          },
+        );
+        activeJobId = jobId;
+        syncControls();
+
+        try {
+          const res = await promise;
+          if (mySeq !== runSeq) return;
+          await yieldToMain();
+          if (mySeq !== runSeq) return;
+
+          const completedItems = items.map((it, idx) => ({
+            ...it,
+            continuation: res.results[idx]?.continuation ?? "",
+            inTokens: res.results[idx]?.inTokens ?? 0,
+            outTokens: res.results[idx]?.outTokens ?? 0,
+            ms: res.results[idx]?.ms ?? 0,
+            quality: res.results[idx]?.quality ?? null,
+          }));
+
+          lastSnapshot = {
+            mode: myMode,
+            rawInput,
+            items: completedItems,
+            stats: {
+              completed: res.completed,
+              total: res.total,
+              totalInTokens: res.totalInTokens,
+              totalOutTokens: res.totalOutTokens,
+              totalMs: res.totalMs,
+              tokPerSec: res.tokPerSec,
+              nanCount: res.nanCount,
+            },
+            cancelled: Boolean(res.cancelled),
+          };
+
+          $("mCompleted").textContent = `${res.completed} / ${res.total}`;
+          if (res.completed > 0) {
+            $("mTotalMs").textContent = formatDurationMs(res.totalMs);
+            $("mTokSec").textContent = `${res.tokPerSec} tok/s`;
+            $("mTokens").textContent = `${res.totalInTokens} → ${res.totalOutTokens}`;
+            $("mNan").textContent = String(res.nanCount);
+            $("mNan").className = res.nanCount === 0 ? "good" : "bad";
+          } else {
+            $("mTotalMs").textContent = "—";
+            $("mTokSec").textContent = "—";
+            $("mTokens").textContent = "—";
+            $("mNan").textContent = "—";
+            $("mNan").className = "";
+          }
+
+          await renderBatchTable(completedItems);
+          if (mySeq !== runSeq) return;
+
+          if (res.cancelled) {
+            setStatus(
+              res.completed === 0
+                ? "Batch cancelled cleanly before item 1 finished."
+                : `Batch cancelled cleanly after ${res.completed} / ${res.total} items (${res.nanCount} NaN). Partial results remain exportable.`,
+            );
+          } else {
+            setStatus(
+              `Completed ${res.completed} / ${res.total} batch items in ${formatDurationMs(res.totalMs)} (${res.tokPerSec} tok/s, ${res.nanCount} NaN).`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Batch failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            activeJobId = 0;
+            busy = false;
+            cancelRequested = false;
+            prog.hidden = true;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(fileList) {
+        const file = fileList?.[0];
+        if (!file) return;
+        const myUpload = ++uploadSeq;
+        abortActiveRun({ preserveStatus: true });
+        readingSource = true;
+        hasInputError = false;
+        lastSnapshot = null;
+        let shouldAutoRun = false;
+        syncControls();
+        setStatus(`Reading ${file.name} locally…`);
+
+        try {
+          if (file.size > 4 * 1024 * 1024) {
+            throw new Error("File exceeds 4 MB browser batch limit.");
+          }
+          const text = await file.text();
+          if (myUpload !== uploadSeq) return;
+          if (!text.trim()) {
+            throw new Error(`${file.name} is empty.`);
+          }
+          parseBatchInput(mode, text);
+          $("rawInput").value = text.slice(0, 12000);
+          resetBatchMetrics();
+          updateParsedCount();
+          setStatus(`Loaded ${file.name} locally.`, "ok");
+          shouldAutoRun = true;
+        } catch (err) {
+          if (myUpload !== uploadSeq) return;
+          hasInputError = true;
+          lastSnapshot = null;
+          setStatus(`Failed to load ${file.name}: ${err?.message || err}`, "err");
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingSource = false;
+            syncControls();
+          }
+        }
+        if (shouldAutoRun && myUpload === uploadSeq && modelReady && !busy && !hasInputError) {
+          void runBatch();
+        }
+      }
+
+      for (const btn of $("modeChips").querySelectorAll(".smol-chip")) {
+        btn.addEventListener("click", () => {
+          setMode(btn.dataset.mode, { loadPreset: true });
+          if (modelReady && !hasInputError && !readingSource) void runBatch();
+        });
+      }
+
+      $("resetSampleBtn").addEventListener("click", () => {
+        setMode(mode, { loadPreset: true });
+        if (modelReady && !hasInputError && !readingSource) void runBatch();
+      });
+
+      $("rawInput").addEventListener("input", () => {
+        uploadSeq += 1;
+        readingSource = false;
+        abortActiveRun();
+        clearInputError();
+        lastSnapshot = null;
+        updateParsedCount();
+        syncControls();
+      });
+
+      $("maxTokensSlider").addEventListener("input", () => {
+        $("maxTokensVal").textContent = String(clampMaxNewTokens($("maxTokensSlider").value));
+        clearInputError();
+      });
+      $("repSlider").addEventListener("input", () => {
+        $("repVal").textContent = clampRepetitionPenalty($("repSlider").value).toFixed(2);
+        clearInputError();
+      });
+
+      $("fileInput").addEventListener("change", (e) => {
+        const files = e.target.files ? Array.from(e.target.files) : [];
+        e.target.value = "";
+        if (files.length) void handleFiles(files);
+      });
+
+      const dropzone = $("dropzone");
+      let dragDepth = 0;
+      const hasFileTransfer = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+      const clearDropHover = () => {
+        dragDepth = 0;
+        delete dropzone.dataset.dropHover;
+        dropzone.classList.remove("is-dragover");
+      };
+      window.addEventListener("dragenter", (e) => {
+        if (!hasFileTransfer(e)) return;
+        dragDepth += 1;
+        dropzone.dataset.dropHover = "true";
+        dropzone.classList.add("is-dragover");
+      });
+      window.addEventListener("dragover", (e) => {
+        if (!hasFileTransfer(e)) return;
+        e.preventDefault();
+        dropzone.dataset.dropHover = "true";
+        dropzone.classList.add("is-dragover");
+      });
+      window.addEventListener("dragleave", () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) clearDropHover();
+      });
+      window.addEventListener("dragend", clearDropHover, { capture: true });
+      window.addEventListener("drop", clearDropHover, { capture: true });
+      window.addEventListener("drop", (e) => {
+        const files = e.dataTransfer?.files;
+        if (!files || !files.length) return;
+        e.preventDefault();
+        void handleFiles(files);
+      });
+
+      window.addEventListener("paste", (e) => {
+        if (e.defaultPrevented) return;
+        const files = e.clipboardData?.files;
+        if (files && files.length > 0) {
+          e.preventDefault();
+          void handleFiles(files);
+          return;
+        }
+        const active = document.activeElement;
+        if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable)) {
+          return;
+        }
+        const pasted = e.clipboardData?.getData("text/plain");
+        if (pasted && pasted.trim()) {
+          e.preventDefault();
+          uploadSeq += 1;
+          readingSource = false;
+          abortActiveRun({ preserveStatus: true });
+          clearInputError();
+          lastSnapshot = null;
+          $("rawInput").value = pasted.trim().slice(0, 12000);
+          updateParsedCount();
+          syncControls();
+          if (modelReady) void runBatch();
+        }
+      });
+
+      $("runBtn").addEventListener("click", () => void runBatch());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!busy || !activeJobId || cancelRequested) return;
+        cancelRequested = true;
+        engine.cancelBatch(activeJobId);
+        syncControls();
+        setStatus("Cancelling batch cleanly after the current item…");
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!isSnapshotAligned()) return;
+        triggerBlobDownload(
+          `smollm2-360m-batch-${mode}.csv`,
+          formatBatchCsv(lastSnapshot.items),
+          "text/csv;charset=utf-8",
+        );
+        setStatus("Exported formula-safe .CSV.", "ok");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!isSnapshotAligned()) return;
+        triggerBlobDownload(
+          `smollm2-360m-batch-${mode}.json`,
+          formatGenerationJson({
+            route: "models/smollm2-360m/practical/",
+            mode: lastSnapshot.mode,
+            stats: lastSnapshot.stats,
+            items: lastSnapshot.items,
+          }),
+          "application/json;charset=utf-8",
+        );
+        setStatus("Exported metadata-rich .JSON.", "ok");
+      });
+
+      setMode("extraction", { loadPreset: true });
+
+      createModelLoader({
+        mount: $("loader"),
+        model: {
+          modelId: "onnx-community/SmolLM2-360M-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !readingSource && $("rawInput").value.trim()) {
+            void runBatch();
+          }
+        },
+        dispose: async (_inst, reason) => {
+          abortActiveRun({ preserveStatus: true });
+          modelReady = false;
+          engine.dispose(reason);
+        },
+        onDispose: () => {
+          abortActiveRun({ preserveStatus: true });
+          modelReady = false;
+          lastSnapshot = null;
+          resetBatchMetrics();
+          syncControls();
+          setStatus("SmolLM2-360M released from memory — files stay cached locally.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
