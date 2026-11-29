@@ -522,7 +522,7 @@ export function parseAuditorUpload(filename, rawText) {
         const cols = rows[r];
         const q = (cols[qCol] || "").trim();
         if (q) {
-          const lbl = (fCol >= 0 ? cols[fCol] : `Check ${fields.length + 1}`).trim() || `Check ${fields.length + 1}`;
+          const lbl = (fCol >= 0 ? (cols[fCol] || "") : `Check ${fields.length + 1}`).trim() || `Check ${fields.length + 1}`;
           fields.push({ id: `csv-${r}`, label: lbl, question: q });
         }
         if (dCol >= 0 && (cols[dCol] || "").trim()) {

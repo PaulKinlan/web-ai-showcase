@@ -340,6 +340,11 @@ test("formula-safe RFC 4180 CSV & JSON exports neutralize formula injection and 
   assert.equal(raggedCsv.fields.length, 1);
   assert.equal(raggedCsv.fields[0].label, "Law");
 
+  const raggedQuestionFirst = parseAuditorUpload("ragged-q-first.csv", 'question,field\n"What is the SLA?"\n');
+  assert.equal(raggedQuestionFirst.fields.length, 1);
+  assert.equal(raggedQuestionFirst.fields[0].label, "Check 1");
+  assert.equal(raggedQuestionFirst.fields[0].question, "What is the SLA?");
+
   const rows = [
     { label: "=Injected", question: "Q1?", abstained: false, answer: "60 days", spanScore: 0.98, nullProb: 0.001, chunkIndex: 0, chunkCount: 3, start: 10, end: 17 },
     { label: "Missing SLA", question: "Q2?", abstained: true, answer: "bad", spanScore: 0.0002, nullProb: 0.998, chunkIndex: 1, chunkCount: 3, start: 0, end: 3 },
