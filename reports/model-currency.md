@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T05:46:25.421Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T05:48:31.860Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **431** · scanned: **431** · unique HF repos health-checked: **521**
-  (427 cited · 407 weight-serving · 46 config/tokenizer-only)
+- Built routes: **432** · scanned: **432** · unique HF repos health-checked: **522**
+  (428 cited · 407 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -266,6 +266,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `opus-mt-en-fr` (transformers.js, q8): `Xenova/opus-mt-en-fr`
 - `distilbert-ner` (unknown, q8): `onnx-community/distilbert-NER-ONNX`
 - `speaker-diarization` (transformers.js, fp32): `onnx-community/pyannote-segmentation-3.0`
+- `distilbert-base-cased-distilled-squad` (unknown, q8): `Xenova/distilbert-base-cased-distilled-squad`
 - `pos-tagging` (transformers.js, q8): `Xenova/french-camembert-postag-model`
 - `jina-embeddings` (transformers.js, q8): `Xenova/jina-embeddings-v2-base-en`
 - `table-transformer-structure` (transformers.js, q8): no explicit model id in source

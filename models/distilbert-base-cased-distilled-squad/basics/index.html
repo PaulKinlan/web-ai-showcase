@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/distilbert-base-cased-distilled-squad/basics/" />
+    <meta property="og:url" content="https://webai.show/models/distilbert-base-cased-distilled-squad/basics/" />
+    <title>Basics · Cased vs Lowercased Context, Logit Decoding &amp; Stride Chunks · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect DistilBERT Cased Distilled SQuAD internals (Xenova/distilbert-base-cased-distilled-squad, 65.81 MB q8 ONNX, Apache-2.0): live Cased vs Lowercased WordPiece comparison (do_lower_case: false, 28,996 vocab), top_k & max_answer_len decoder, and 384/512 sliding-window doc_stride inspection."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../squad-cased.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">DistilBERT Cased SQuAD</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="DistilBERT Cased SQuAD use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">basics · see inside · cased vs lowercased · top_k &amp; doc_stride · Apache-2.0</p>
+      <h1>Cased vs Lowercased Context, Logit Decoding &amp; Sliding-Window Stride</h1>
+      <p class="lede">
+        See how <code>distilbert/distilbert-base-cased-distilled-squad</code>
+        (<code>Xenova/distilbert-base-cased-distilled-squad</code>, 65.81 MB <code>q8</code> WASM)
+        preserves uppercase acronyms and mixed-case proper nouns with <code>do_lower_case: false</code>
+        (28,996 WordPiece vocab), decodes <code>top_k</code> spans under <code>max_answer_len</code>,
+        and chunks long passages with overlapping sliding windows.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="init-h">
+        <h2 id="init-h" style="margin-top:0;border:0;padding:0">1 · Initialise DistilBERT Cased SQuAD</h2>
+        <div id="model-loader"></div>
+
+        <h2 style="margin-top:1.15rem;border:0;padding:0">2 · Cased vs Lowercased Comparison &amp; Span Parameters</h2>
+        <div class="sc-chip-strip" id="probeStrip" role="group" aria-label="Basics inspection probes"></div>
+
+        <div class="sc-field">
+          <label for="contextInput">Passage</label>
+          <textarea id="contextInput" rows="4"></textarea>
+        </div>
+        <div class="sc-field">
+          <label for="questionInput">Question</label>
+          <input id="questionInput" type="text" autocomplete="off" />
+        </div>
+
+        <div class="sc-toolbar">
+          <button type="button" id="inspectBtn" disabled>Inspect Start/End Logits</button>
+          <button type="button" class="secondary" id="compareCaseBtn" disabled>Compare Cased vs Lowercased</button>
+          <button type="button" class="secondary" id="strideBtn" disabled>Run Sliding-Window Stride</button>
+          <label for="topkInput">
+            top_k: <strong id="topkVal">5</strong>
+            <input type="range" id="topkInput" min="1" max="5" step="1" value="5" />
+          </label>
+          <label for="maxLenInput">
+            max_answer_len: <strong id="maxLenVal">15</strong> tok
+            <input type="range" id="maxLenInput" min="2" max="32" step="1" value="15" />
+          </label>
+          <label for="strideCharsInput">
+            doc_stride overlap: <strong id="strideCharsVal">350</strong> ch
+            <input type="range" id="strideCharsInput" min="150" max="600" step="50" value="350" />
+          </label>
+        </div>
+
+        <p class="status" id="inspectStatus" role="status" aria-live="polite">
+          Initialise DistilBERT Cased SQuAD above to compare cased vs lowercased tokenization, start/end logits, and sliding-window stride.
+        </p>
+
+        <div class="sc-metrics" aria-label="Raw logit, cased delta, and stride telemetry">
+          <div class="sc-metric"><span>Top Span Score</span><strong id="mSpanScore">—</strong></div>
+          <div class="sc-metric"><span>Best Span Σ Logit</span><strong id="mSpanLogit">—</strong></div>
+          <div class="sc-metric"><span>Margin vs #2</span><strong id="mMargin">—</strong></div>
+          <div class="sc-metric"><span>[CLS] Null Gap</span><strong id="mClsLogit">—</strong></div>
+          <div class="sc-metric"><span>Cased vs Lower Δ</span><strong id="mCaseDelta">—</strong></div>
+          <div class="sc-metric"><span>Token Split (Cased/Lower)</span><strong id="mTokDelta">—</strong></div>
+          <div class="sc-metric"><span>Sliding Stride Result</span><strong id="mStride">—</strong></div>
+          <div class="sc-metric"><span>Finite Check</span><strong id="mNan">—</strong></div>
+        </div>
+
+        <div class="sc-canvas-wrap">
+          <canvas
+            id="tokenCanvas"
+            class="sc-chart"
+            role="img"
+            aria-label="Bar chart of DistilBERT Cased per-token WordPiece start and end probabilities across the context"
+          ></canvas>
+        </div>
+        <p class="muted" id="tokenDomMirror" style="font-size:0.82rem;margin:0.35rem 0 0">
+          DOM mirror: run logit inspection to inspect peak start/end cased WordPiece tokens and [CLS] null logits.
+        </p>
+
+        <div class="sc-split">
+          <div class="sc-box">
+            <h3>Highlighted Span &amp; Offsets</h3>
+            <p class="muted" id="offsetNote" style="font-size:0.82rem;margin-top:0">
+              Click any candidate span on the right to inspect its UTF-16 offsets and cased token boundary.
+            </p>
+            <div class="sc-passage-view" id="passageView" role="region" aria-label="Highlighted passage span"></div>
+          </div>
+          <div class="sc-box">
+            <h3><code>top_k</code> Candidate Spans (≤ <code>max_answer_len</code>)</h3>
+            <div class="sc-cand-list" id="candList"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ribbon-h">
+        <h2 id="ribbon-h" style="margin-top:0;border:0;padding:0">3 · Cased WordPiece (<code>do_lower_case: false</code>, 28,996 vocab) Token Ribbon</h2>
+        <p class="muted" style="margin-top:0.2rem">
+          DistilBERT Cased preserves capitalization with NO <code>token_type_ids</code>: a single
+          <code>[SEP]</code> separates question from context. Indigo chips highlight uppercase/mixed-case
+          tokens (e.g. <code>NASA</code>, <code>GDPR</code>, <code>iPhone</code>); dotted amber chips mark
+          <code>##</code> subword continuations; green chips mark the active <code>[seqStart..seqEnd]</code> span.
+        </p>
+        <div class="sc-metrics" aria-label="Sequence layout and casing summary">
+          <div class="sc-metric"><span>Total Seq Tokens</span><strong id="mSeqLen">—</strong></div>
+          <div class="sc-metric"><span>Upper / Mixed-Case</span><strong id="mCasedCount">—</strong></div>
+          <div class="sc-metric"><span>Context Span</span><strong id="mCtxRange">—</strong></div>
+          <div class="sc-metric"><span>Active Token Span</span><strong id="mActiveTokRange">—</strong></div>
+        </div>
+        <div class="sc-token-ribbon" id="tokenRibbon" role="region" aria-label="Cased WordPiece sequence tokens"></div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">4 · Show the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="183-332" data-label="worker.js — runLogitPass()">
+          <summary>Show the code — worker.js raw DistilBERT Cased start/end logit &amp; subword pass</summary>
+        </details>
+        <details class="show-code" data-src="../squad-cased-core.mjs" data-lines="407-501" data-label="squad-cased-core.mjs — analyzeCaseFidelity &amp; splitTokenWindows">
+          <summary>Show the code — squad-cased-core.mjs cased-vs-lowercased delta &amp; 384/512 token window chunker</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        DistilBERT Cased SQuAD Basics · <code>distilbert/distilbert-base-cased-distilled-squad</code> via
+        <code>Xenova/distilbert-base-cased-distilled-squad</code> · Apache-2.0 ·
+        <a href="../">Back to overview</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        BASICS_PROBES,
+        clampNumber,
+        DEFAULT_MAX_ANSWER_LEN,
+        DEFAULT_TOPK,
+        MODEL_SIZE_MB,
+      } from "../squad-cased-core.mjs";
+      import {
+        clearChildren,
+        DistilBertCasedQaEngine,
+        drawLogitHeatmapCanvas,
+        isDisposedError,
+        renderCandidateSpans,
+        renderHighlightedPassage,
+        renderWordPieceRibbon,
+      } from "../squad-cased.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new DistilBertCasedQaEngine();
+
+      let activeProbeId = BASICS_PROBES[0].id;
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastInspect = null;
+      let selectedCandIndex = 0;
+
+      function setStatus(text, cls = "") {
+        const el = $("inspectStatus");
+        el.textContent = text;
+        el.className = cls ? `status ${cls}` : "status";
+      }
+
+      function clearInputError(
+        message = modelReady
+          ? "Input updated — click Inspect Start/End Logits."
+          : "Initialise DistilBERT Cased SQuAD above to compare cased vs lowercased tokenization, start/end logits, and sliding-window stride.",
+      ) {
+        const el = $("inspectStatus");
+        const hadErr = hasInputError || el.classList.contains("err");
+        hasInputError = false;
+        if (hadErr) setStatus(message);
+      }
+
+      function getTopK() {
+        return Math.round(clampNumber($("topkInput").value, 1, 5, DEFAULT_TOPK));
+      }
+
+      function getMaxLen() {
+        return Math.round(clampNumber($("maxLenInput").value, 2, 32, DEFAULT_MAX_ANSWER_LEN));
+      }
+
+      function getStrideChars() {
+        return Math.round(clampNumber($("strideCharsInput").value, 150, 600, 350));
+      }
+
+      function syncControls() {
+        $("inspectBtn").disabled = !modelReady || busy;
+        $("compareCaseBtn").disabled = !modelReady || busy;
+        $("strideBtn").disabled = !modelReady || busy;
+        for (const b of $("probeStrip").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function renderProbes() {
+        const strip = $("probeStrip");
+        clearChildren(strip);
+        for (const p of BASICS_PROBES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sc-chip";
+          btn.setAttribute("aria-pressed", p.id === activeProbeId ? "true" : "false");
+          btn.textContent = p.label;
+          btn.addEventListener("click", () => selectProbe(p.id));
+          strip.appendChild(btn);
+        }
+      }
+
+      function selectProbe(id) {
+        if (busy) return;
+        const p = BASICS_PROBES.find((x) => x.id === id) || BASICS_PROBES[0];
+        activeProbeId = p.id;
+        clearInputError(`Selected probe “${p.label}”.`);
+        $("contextInput").value = p.context;
+        $("questionInput").value = p.question;
+        renderProbes();
+        renderHighlightedPassage($("passageView"), p.context, -1, -1);
+        if (modelReady) {
+          if (p.id === "long-stride-probe") void runStrideComparison();
+          else void runInspect();
+        }
+      }
+
+      function paintInspect() {
+        if (!lastInspect) return;
+        const answers = lastInspect.answers || [];
+        const active = answers[selectedCandIndex] || answers[0] || null;
+        const internals = lastInspect.internals;
+        const cs = lastInspect.casingStats || internals?.casingStats;
+
+        $("mSpanScore").textContent = `${(lastInspect.topScore * 100).toFixed(2)}%`;
+        $("mSpanLogit").textContent = lastInspect.bestSpanLogitSum.toFixed(2);
+        $("mMargin").textContent = `${lastInspect.logitMargin >= 0 ? "+" : ""}${lastInspect.logitMargin.toFixed(2)}`;
+        $("mClsLogit").textContent =
+          `${lastInspect.spanMinusClsLogit >= 0 ? "+" : ""}${lastInspect.spanMinusClsLogit.toFixed(2)} (${lastInspect.nullRiskBand})`;
+        $("mNan").textContent = lastInspect.nanCount === 0 ? "0 NaNs (clean)" : `${lastInspect.nanCount} NaNs`;
+        $("mNan").className = lastInspect.nanCount === 0 ? "is-good" : "is-bad";
+
+        if (internals) {
+          const startTok = internals.contextTokens[internals.argStart] ?? "—";
+          const endTok = internals.contextTokens[internals.argEnd] ?? "—";
+          $("tokenDomMirror").textContent =
+            `DOM mirror · Peak start “${startTok}” (${(internals.startPeak * 100).toFixed(1)}%), peak end “${endTok}” (${(internals.endPeak * 100).toFixed(1)}%) · [CLS] logits (${lastInspect.clsStartLogit.toFixed(2)}, ${lastInspect.clsEndLogit.toFixed(2)}) excluded from SQuAD v1.1 softmax.`;
+          $("mSeqLen").textContent = `${internals.allTokens.length} / 512`;
+          $("mCasedCount").textContent = cs
+            ? `${cs.allUpper} upper / ${cs.titleOrMixed} mixed`
+            : "—";
+          $("mCtxRange").textContent = `[${internals.ctxStart}..${internals.ctxEnd}]`;
+          $("mActiveTokRange").textContent = active
+            ? `[${active.seqStart}..${active.seqEnd}] (${active.tokenLen} tok)`
+            : "—";
+        }
+
+        $("offsetNote").textContent = active
+          ? `Candidate #${selectedCandIndex + 1} “${active.answer}” · UTF-16 [${active.start}..${active.end}] · seq [${active.seqStart}..${active.seqEnd}] · startsMidWord=${active.startsMidWord}.`
+          : "No valid span decoded within max_answer_len.";
+
+        renderHighlightedPassage(
+          $("passageView"),
+          lastInspect.context,
+          active?.start ?? -1,
+          active?.end ?? -1,
+        );
+
+        renderCandidateSpans($("candList"), answers, {
+          activeIndex: selectedCandIndex,
+          onSelect: (_cand, idx) => {
+            selectedCandIndex = idx;
+            paintInspect();
+          },
+        });
+
+        drawLogitHeatmapCanvas($("tokenCanvas"), internals);
+        renderWordPieceRibbon($("tokenRibbon"), internals, active);
+      }
+
+      async function runInspect({ alsoCompareCase = true } = {}) {
+        if (!modelReady || busy) return;
+        const context = $("contextInput").value.trim();
+        const question = $("questionInput").value.trim();
+        if (!context || !question) {
+          hasInputError = true;
+          setStatus("Enter both a passage and a question to inspect logits.", "err");
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        const topK = getTopK();
+        const maxAnswerLen = getMaxLen();
+        busy = true;
+        syncControls();
+        setStatus(`Inspecting cased start/end logits (top_k=${topK}, max_answer_len=${maxAnswerLen})…`);
+
+        try {
+          const res = await engine.answer({
+            question,
+            context,
+            topK,
+            maxAnswerLen,
+            includeInternals: true,
+          });
+          if (seq !== runSeq || !modelReady) return;
+          lastInspect = res;
+          selectedCandIndex = 0;
+          paintInspect();
+
+          if (alsoCompareCase && res.rawTokenCount <= 256) {
+            const cmp = await engine.probeCasedVsLower({ question, context, topK, maxAnswerLen });
+            if (seq !== runSeq || !modelReady) return;
+            paintCaseDelta(cmp);
+          }
+
+          setStatus(
+            `Decoded ${res.answers.length} cased span(s) in ${res.ms} ms (margin ${res.logitMargin >= 0 ? "+" : ""}${res.logitMargin.toFixed(2)}, ${res.nanCount} NaNs).`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq === runSeq && !isDisposedError(err)) {
+            setStatus(`Inspection failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function paintCaseDelta(cmp) {
+        const d = cmp.delta;
+        $("mCaseDelta").textContent =
+          `${(d.casedScore * 100).toFixed(1)}% vs ${(d.lowerScore * 100).toFixed(1)}% (${d.verdict})`;
+        $("mTokDelta").textContent =
+          `${d.casedTokens} cased / ${d.lowerTokens} lower (+${d.tokenDeltaLower} tok)`;
+      }
+
+      async function runCompareCase() {
+        if (!modelReady || busy) return;
+        const context = $("contextInput").value.trim();
+        const question = $("questionInput").value.trim();
+        if (!context || !question) {
+          hasInputError = true;
+          setStatus("Enter both a passage and a question to compare cased vs lowercased runs.", "err");
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Comparing Original Cased vs all-lowercase vs ALL-CAPS tokenization & logits…");
+
+        try {
+          const cmp = await engine.probeCasedVsLower({
+            question,
+            context,
+            topK: getTopK(),
+            maxAnswerLen: getMaxLen(),
+          });
+          if (seq !== runSeq || !modelReady) return;
+          paintCaseDelta(cmp);
+          if (cmp.cased?.internals) {
+            lastInspect = {
+              question,
+              context,
+              answers: cmp.cased.answers,
+              topScore: cmp.cased.topScore,
+              bestSpanLogitSum: cmp.cased.bestSpanLogitSum,
+              logitMargin: cmp.cased.logitMargin,
+              clsStartLogit: cmp.cased.internals.clsStartLogit,
+              clsEndLogit: cmp.cased.internals.clsEndLogit,
+              spanMinusClsLogit: cmp.cased.bestSpanLogitSum -
+                (cmp.cased.internals.clsStartLogit + cmp.cased.internals.clsEndLogit),
+              nullRiskBand: "inspected",
+              casingStats: cmp.cased.casingStats,
+              internals: cmp.cased.internals,
+              nanCount: cmp.nanCount,
+            };
+            selectedCandIndex = 0;
+            paintInspect();
+          }
+          const d = cmp.delta;
+          setStatus(
+            `Case comparison (${cmp.ms} ms, ${cmp.nanCount} NaNs): Cased ${d.casedTokens} tok “${d.casedAnswer}” (${(d.casedScore * 100).toFixed(1)}%) vs Lower ${d.lowerTokens} tok “${d.lowerAnswer}” (${(d.lowerScore * 100).toFixed(1)}%) vs CAPS “${d.upperAnswer}” (${(d.upperScore * 100).toFixed(1)}%).`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq === runSeq && !isDisposedError(err)) {
+            setStatus(`Case comparison failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStrideComparison() {
+        if (!modelReady || busy) return;
+        const context = $("contextInput").value.trim();
+        const question = $("questionInput").value.trim();
+        if (!context || !question) {
+          hasInputError = true;
+          setStatus("Enter both a passage and a question to test sliding-window stride.", "err");
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        const strideChars = getStrideChars();
+        busy = true;
+        syncControls();
+        setStatus(`Running 512-tok single pass vs sliding-window chunks (stride=${strideChars} chars)…`);
+
+        try {
+          const out = await engine.probeWindows({
+            question,
+            context,
+            maxChars: 1300,
+            strideChars,
+          });
+          if (seq !== runSeq || !modelReady) return;
+          $("mStride").textContent =
+            `${out.windowCount} win (${out.singlePass.rawTokenCount} tok) → “${out.slidingWindow.answer}” (${(out.slidingWindow.score * 100).toFixed(1)}%)`;
+          renderHighlightedPassage(
+            $("passageView"),
+            context,
+            out.slidingWindow.start,
+            out.slidingWindow.end,
+          );
+          $("offsetNote").textContent =
+            `Sliding window #${out.slidingWindow.windowIndex + 1}/${out.windowCount} · global UTF-16 [${out.slidingWindow.start}..${out.slidingWindow.end}] · single-pass ${out.singlePass.truncated ? "truncated" : "untruncated"} (${out.singlePass.rawTokenCount} raw tokens).`;
+          setStatus(
+            `Sliding-window pass (${out.ms} ms, ${out.nanCount} NaNs): single-pass “${out.singlePass.answer}” (${(out.singlePass.score * 100).toFixed(1)}%) vs ${out.windowCount} windows → “${out.slidingWindow.answer}” (${(out.slidingWindow.score * 100).toFixed(1)}%).`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq === runSeq && !isDisposedError(err)) {
+            setStatus(`Stride pass failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("contextInput").addEventListener("input", () => clearInputError());
+      $("questionInput").addEventListener("input", () => clearInputError());
+
+      $("topkInput").addEventListener("input", () => {
+        $("topkVal").textContent = String(getTopK());
+      });
+      $("topkInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runInspect({ alsoCompareCase: false });
+      });
+
+      $("maxLenInput").addEventListener("input", () => {
+        $("maxLenVal").textContent = String(getMaxLen());
+      });
+      $("maxLenInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runInspect({ alsoCompareCase: false });
+      });
+
+      $("strideCharsInput").addEventListener("input", () => {
+        $("strideCharsVal").textContent = String(getStrideChars());
+      });
+      $("strideCharsInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runStrideComparison();
+      });
+
+      $("inspectBtn").addEventListener("click", () => void runInspect());
+      $("compareCaseBtn").addEventListener("click", () => void runCompareCase());
+      $("strideBtn").addEventListener("click", () => void runStrideComparison());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/distilbert-base-cased-distilled-squad",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy) void runInspect();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("DistilBERT Cased SQuAD released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Model released from memory. Reload from local cache above whenever ready.");
+        },
+        onError: (err) => {
+          if (isDisposedError(err)) return;
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Load failed: ${err?.message || err}`, "err");
+        },
+      });
+
+      selectProbe(BASICS_PROBES[0].id);
+      drawLogitHeatmapCanvas($("tokenCanvas"), null);
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose();
+      });
+    </script>
+  </body>
+</html>
