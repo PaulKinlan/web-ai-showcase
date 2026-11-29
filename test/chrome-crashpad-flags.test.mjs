@@ -40,6 +40,10 @@ test("getChromeLaunchArgs incorporates suppression flags and excludes forbidden 
     args.includes("--autoplay-policy=no-user-gesture-required"),
     "must include --autoplay-policy=no-user-gesture-required",
   );
+  assert.ok(args.includes("--use-mock-keychain"), "must include --use-mock-keychain");
+  assert.ok(args.includes("--password-store=basic"), "must include --password-store=basic");
+  assert.ok(args.includes("--no-first-run"), "must include --no-first-run");
+  assert.ok(args.includes("--no-default-browser-check"), "must include --no-default-browser-check");
   assert.ok(args.includes("--disable-breakpad"), "launch args must include --disable-breakpad");
   assert.ok(
     !args.includes("--disable-crashpad-for-testing"),

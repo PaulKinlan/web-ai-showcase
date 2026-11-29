@@ -284,6 +284,10 @@ export function getChromeLaunchArgs({ userDataDir, extraArgs = [], webgpu = fals
     // validator exercises a real play button. Allow autoplay in the TEST browser only (shipped pages
     // still resume on genuine user clicks). Standard practice (Puppeteer/Playwright default).
     "--autoplay-policy=no-user-gesture-required",
+    "--use-mock-keychain",
+    "--password-store=basic",
+    "--no-first-run",
+    "--no-default-browser-check",
     ...extraArgs.filter((a) => !gpuArgs.includes(a)),
     ...(userDataDir ? [`--user-data-dir=${userDataDir}`] : []),
     "about:blank",
