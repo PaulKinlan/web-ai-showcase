@@ -1,0 +1,941 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/yolos-small/practical/" />
+    <meta property="og:url" content="https://webai.show/models/yolos-small/practical/" />
+    <title>YOLOS-Small Practical — Multi-Photo COCO Scene Auditor · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Queue multiple photos locally and let HUSTVL YOLOS-Small (Xenova/yolos-small, 56.96 MB q8 WASM) audit COCO objects, scene density, and target checklists — with sequential FIFO progress, mid-batch cancel, and formula-safe CSV / COCO JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+    <style>
+      .visually-hidden:where(:not(:focus-within, :active)) {
+        clip-path: inset(50%);
+        block-size: 1px;
+        inline-size: 1px;
+        overflow: hidden;
+        position: absolute;
+        white-space: nowrap;
+      }
+      .pr-thumb {
+        inline-size: 3rem;
+        block-size: 2.25rem;
+        object-fit: cover;
+        border-radius: 4px;
+        flex: none;
+        background: var(--bg-secondary);
+      }
+      .pr-name {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        max-inline-size: min(16rem, 100%);
+        padding: 0.25rem 0.5rem;
+        text-align: start;
+        font-size: 0.82rem;
+      }
+      .pr-name span {
+        min-inline-size: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .pr-name[aria-pressed="true"] {
+        outline: 3px solid var(--accent);
+        outline-offset: 1px;
+      }
+      .pr-progress {
+        inline-size: 100%;
+        block-size: 0.7rem;
+        accent-color: var(--accent);
+      }
+      .pr-target-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: flex-end;
+      }
+      .pr-target-row select {
+        min-inline-size: 0;
+        max-inline-size: 100%;
+        inline-size: 100%;
+      }
+      .pr-chip-found { border-color: var(--good); }
+      .pr-chip-missing { border-color: var(--bad); }
+      .pr-exports { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+      .pr-err-text { display: block; color: var(--bad); font-size: 0.78rem; overflow-wrap: anywhere; }
+      .pr-remove { padding-inline: 0.6rem; }
+      @media (max-width: 40rem) {
+        .pr-queue-table .pr-col-opt,
+        .pr-queue-table .pr-thumb { display: none; }
+        .pr-queue-table .pr-name span { max-inline-size: 34vw; }
+        .pr-queue-table th, .pr-queue-table td { padding-inline: 0.3rem; }
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">YOLOS-Small</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="ys-badges">
+        <span class="ys-badge">use case · practical</span>
+        <span class="ys-badge">Xenova/yolos-small · q8 WASM</span>
+        <span class="ys-badge">batch queue · scene density · CSV / COCO JSON</span>
+      </div>
+      <h1>Multi-Photo COCO Scene Auditor</h1>
+      <p class="lede">
+        Drop a folder of interior, street, or inventory photos and YOLOS-Small counts every COCO object sequentially
+        in its Web Worker — tracking per-class totals, objects-per-megapixel scene density, and a target checklist.
+        Cancel cleanly mid-batch at any time, or export formula-safe CSV and JSON.
+      </p>
+      <nav class="ladder-nav" aria-label="YOLOS-Small use-case ladder">
+        <a href="../">Overview &amp; Live Inspector</a>
+        <a href="../basics/">Basics: ViT Patches &amp; [DET] Tokens</a>
+        <a href="./" aria-current="page">Practical: Batch Scene Auditor</a>
+        <a href="../wild/">Wild: O(N²) Resolution &amp; Stress Lab</a>
+        <a href="../multi-model/">Multi-model: Detect × Depth Spatializer</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1 · Build &amp; run the audit queue</h2>
+        <div id="model-loader"></div>
+
+        <label class="ys-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop photos here, or click / tap to choose several</strong>
+          <span class="muted">Supports multi-file upload, drag-and-drop, and Ctrl/⌘ + V paste. Nothing leaves this device.</span>
+          <input id="file-input" type="file" accept="image/*" multiple aria-label="Add multiple photos to the YOLOS-Small audit queue" />
+        </label>
+
+        <div class="ys-row" role="group" aria-label="Curated scene presets">
+          <span class="muted">Starter album:</span>
+          <button type="button" class="secondary" data-preset="home">Home interiors (2)</button>
+          <button type="button" class="secondary" data-preset="street">Street &amp; market (2)</button>
+          <button type="button" class="secondary" data-preset="outdoor">Outdoors &amp; food (3)</button>
+          <button type="button" class="secondary" data-preset="all">All 8 samples</button>
+        </div>
+
+        <div class="ys-row">
+          <div class="ys-field">
+            <label for="batch-edge">Batch input short-edge (speed vs small-object recall)</label>
+            <select id="batch-edge">
+              <option value="800" selected>800 px — default ViT resolution (~12–17 s / photo)</option>
+              <option value="480">480 px — fast audit (~3 s / photo)</option>
+              <option value="320">320 px — rapid triage (~1.2 s / photo)</option>
+            </select>
+          </div>
+          <button id="run-btn" type="button">Run queue</button>
+          <button id="stop-btn" type="button" class="secondary" disabled>Stop</button>
+          <button id="retry-btn" type="button" class="secondary" disabled>Re-queue failed / cancelled</button>
+          <button id="clear-btn" type="button" class="secondary">Clear queue</button>
+        </div>
+
+        <progress id="queue-progress" class="pr-progress" max="1" value="0" aria-label="Audit queue progress"></progress>
+        <p id="status" class="status" role="status" aria-live="polite">Preparing starter album…</p>
+
+        <div class="ys-metrics" aria-label="Queue telemetry">
+          <div class="ys-metric"><span>Images</span><strong id="m-total">0</strong></div>
+          <div class="ys-metric"><span>Done</span><strong id="m-done">0</strong></div>
+          <div class="ys-metric"><span>Queued / running</span><strong id="m-pending">0</strong></div>
+          <div class="ys-metric"><span>Failed / cancelled</span><strong id="m-failed">0</strong></div>
+          <div class="ys-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+          <div class="ys-metric"><span>Objects ≥ threshold</span><strong id="m-objects">0</strong></div>
+          <div class="ys-metric"><span>Scene density</span><strong id="m-density">–</strong></div>
+        </div>
+
+        <div class="ys-table-wrap">
+          <table class="ys-table pr-queue-table">
+            <caption>Audit queue — select a finished photo to inspect its boxes</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="pr-col-opt">#</th>
+                <th scope="col">Image</th>
+                <th scope="col" class="pr-col-opt">Size</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="pr-col-opt">Latency</th>
+                <th scope="col"><span class="visually-hidden">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody">
+              <tr><td colspan="6" class="muted">The queue is empty.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inv-h">
+        <h2 id="inv-h">2 · Per-class tally, checklist &amp; density report</h2>
+        <div class="ys-row">
+          <div class="ys-field">
+            <label for="thresh">Confidence threshold: <output id="thresh-out" for="thresh">0.40</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.9" step="0.01" value="0.40" />
+          </div>
+        </div>
+
+        <h3>Target checklist</h3>
+        <div class="pr-target-row">
+          <div class="ys-field">
+            <label for="target-select">Add any of the 80 COCO classes</label>
+            <select id="target-select"></select>
+          </div>
+          <button id="target-add" type="button" class="secondary">Add to checklist</button>
+          <button id="target-home" type="button" class="secondary">Home set</button>
+          <button id="target-street" type="button" class="secondary">Street set</button>
+          <button id="target-clear" type="button" class="secondary">Clear checklist</button>
+        </div>
+        <div class="ys-chips" id="target-chips" role="group" aria-label="Checklist targets — press to remove"></div>
+        <p id="checklist-summary" class="muted" role="status" aria-live="polite"></p>
+        <div class="ys-chips" id="suggest-chips" role="group" aria-label="Found classes not yet on checklist — press to add"></div>
+
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Per-class inventory across all finished photos</caption>
+            <thead>
+              <tr>
+                <th scope="col">Class</th>
+                <th scope="col">Group</th>
+                <th scope="col">Count</th>
+                <th scope="col">Images</th>
+                <th scope="col">Best score</th>
+              </tr>
+            </thead>
+            <tbody id="inv-tbody">
+              <tr><td colspan="5" class="muted">Run the queue to build the inventory.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Export formula-safe audit</h3>
+        <p class="muted">
+          Exports snapshot the active threshold in original image pixels; spreadsheet formula prefixes (<code>= + - @</code>)
+          are neutralised per RFC 4180.
+        </p>
+        <div class="pr-exports">
+          <button id="exp-csv" type="button" class="secondary" disabled>Detections CSV</button>
+          <button id="exp-inv" type="button" class="secondary" disabled>Inventory CSV</button>
+          <button id="exp-coco" type="button" class="secondary" disabled>COCO JSON</button>
+          <button id="exp-json" type="button" class="secondary" disabled>Audit JSON</button>
+        </div>
+        <p id="export-status" class="muted" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="preview-h">
+        <h2 id="preview-h">3 · Preview selected photo</h2>
+        <p id="preview-caption" class="muted">Select an image in the queue to inspect its boxes.</p>
+        <div class="ys-stage">
+          <div class="ys-frame">
+            <canvas id="preview" role="img" aria-label="Selected audit photo with YOLOS-Small bounding boxes" width="640" height="360"></canvas>
+            <div class="ys-layer" id="box-layer" role="group" aria-label="Detected objects in the preview"></div>
+          </div>
+        </div>
+        <p id="sel-status" class="muted" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h">How the batch auditor works</h2>
+        <p>
+          Each photo is queued sequentially onto the worker's strict FIFO <code>enqueueOp</code> chain so memory never
+          spikes across multiple concurrent ONNX sessions. Pressing <strong>Stop</strong> bumps the run token, marks the
+          in-flight image as cancelled without flashing an error, and preserves completed results.
+        </p>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="683-732" data-label="yolos-core.mjs — aggregateInventory()">
+          <summary>Show the code — batch inventory, scene density, and target checklist aggregation</summary>
+        </details>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="1078-1122" data-label="yolos-core.mjs — formatCocoJson()">
+          <summary>Show the code — formula-safe COCO JSON audit exporter</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild →</a> ·
+      <a href="../">YOLOS-Small overview</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        aggregateInventory,
+        CLASS_GROUPS,
+        colorForLabel,
+        computeBoundedDimensions,
+        DEFAULT_THRESHOLD,
+        DETECTION_FLOOR,
+        filterDetections,
+        formatCocoJson,
+        formatDetectionsCsv,
+        formatDetectionsJson,
+        formatInventoryCsv,
+        isCocoLabel,
+        normalizeLabel,
+        SAMPLE_PHOTOS,
+        scaleDetections,
+        SIZE_MB,
+        summarizeQueue,
+      } from "../yolos-core.mjs";
+      import {
+        drawScene,
+        injectStyles,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        renderBoxButtons,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireImageInput,
+        YolosEngine,
+      } from "../yolos.js";
+
+      injectStyles();
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const thresh = $("thresh");
+      const fileInput = $("file-input");
+      const batchEdge = $("batch-edge");
+      const canvas = $("preview");
+      const layer = $("box-layer");
+
+      const MAX_QUEUE = 48;
+      const PRESETS = {
+        home: ["obj-room", "obj-cat"],
+        street: ["city-street", "market-crowd"],
+        outdoor: ["dog-outdoor", "bicycle-object", "food-pizza"],
+        all: SAMPLE_PHOTOS.map((s) => s.id),
+      };
+      const TARGET_SETS = {
+        home: ["bed", "chair", "couch", "potted plant", "book", "vase"],
+        street: ["person", "car", "bicycle", "umbrella", "truck"],
+      };
+
+      const engine = new YolosEngine();
+      let modelReady = false;
+      let running = false;
+      let runToken = 0;
+      let elapsedTimer = 0;
+      let nextId = 0;
+      let items = [];
+      let selectedItemId = null;
+      let selectedDetId = null;
+      const targets = new Set(TARGET_SETS.home);
+
+      function stopElapsedTimer() {
+        if (elapsedTimer) {
+          clearInterval(elapsedTimer);
+          elapsedTimer = 0;
+        }
+      }
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      const threshold = () => Number(thresh.value);
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+      const emptyRow = (tbody, cols, text) => {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      };
+
+      function uniqueName(name) {
+        const base = String(name || "image").trim() || "image";
+        if (!items.some((it) => it.name === base)) return base;
+        let n = 2;
+        while (items.some((it) => it.name === `${base} (${n})`)) n += 1;
+        return `${base} (${n})`;
+      }
+
+      async function addSamples(ids) {
+        const list = ids.map((id) => SAMPLE_PHOTOS.find((s) => s.id === id)).filter(Boolean);
+        let added = 0;
+        for (const s of list) {
+          const url = resolveMediaUrl(s.path);
+          if (items.some((it) => it.url === url && it.status !== "error")) continue;
+          if (items.length >= MAX_QUEUE) break;
+          items.push({
+            id: `q${++nextId}`,
+            name: uniqueName(`${s.id}.jpg`),
+            label: s.label,
+            alt: s.alt,
+            url,
+            objectUrl: null,
+            img: null,
+            width: s.width,
+            height: s.height,
+            status: "queued",
+            detections: [],
+            ms: 0,
+            error: "",
+          });
+          added += 1;
+        }
+        afterEnqueue(added, list.length - added);
+      }
+
+      async function addFiles(files, how) {
+        let added = 0;
+        let rejected = 0;
+        let failed = 0;
+        let lastError = "";
+        for (const file of files) {
+          if (items.length >= MAX_QUEUE) {
+            rejected += 1;
+            continue;
+          }
+          try {
+            const { img, objectUrl, name } = await loadImageFile(file);
+            items.push({
+              id: `q${++nextId}`,
+              name: uniqueName(how === "paste" && !file.name ? "pasted-image.png" : name),
+              label: name,
+              alt: `Your ${how === "paste" ? "pasted" : "uploaded"} photo ${name}`,
+              url: objectUrl,
+              objectUrl,
+              img,
+              width: img.naturalWidth,
+              height: img.naturalHeight,
+              status: "queued",
+              detections: [],
+              ms: 0,
+              error: "",
+            });
+            added += 1;
+          } catch (err) {
+            failed += 1;
+            lastError = `Could not add "${file.name || "image"}": ${err?.message || err}`;
+          }
+        }
+        afterEnqueue(added, rejected, { failed, lastError });
+      }
+
+      function afterEnqueue(added, skipped, { failed = 0, lastError = "" } = {}) {
+        if (added && !selectedItemId) selectedItemId = items[0]?.id ?? null;
+        renderAll();
+        if (added) {
+          setStatus(`Added ${added} image(s)${skipped ? `, skipped ${skipped} already queued` : ""}.${modelReady ? "" : " Load YOLOS-Small above to run the queue."}`);
+          if (modelReady && !running) void runQueue();
+        } else if (skipped) {
+          setStatus(`Nothing new added — ${skipped} image(s) already queued.`);
+        }
+        if (failed) setStatus(`${lastError}${failed > 1 ? ` (+${failed - 1} more failed)` : ""}${added ? ` · ${added} other image(s) added.` : ""}`, "err");
+      }
+
+      async function runQueue() {
+        if (running) return;
+        if (!modelReady) {
+          setStatus("Load YOLOS-Small above first — the queue runs entirely on this device.", "err");
+          return;
+        }
+        const token = ++runToken;
+        const edge = Number(batchEdge.value) || 800;
+        running = true;
+        syncControls();
+        try {
+          for (;;) {
+            if (token !== runToken) return;
+            const item = items.find((it) => it.status === "queued");
+            if (!item) break;
+            item.status = "running";
+            item.error = "";
+            renderQueue();
+            const pos = items.indexOf(item) + 1;
+            const t0 = performance.now();
+            stopElapsedTimer();
+            setStatus(`Analysing ${pos}/${items.length}: ${item.name} (${edge} px short-edge)… 0.0 s`);
+            elapsedTimer = setInterval(() => {
+              if (token !== runToken) return;
+              setStatus(`Analysing ${pos}/${items.length}: ${item.name} (${edge} px short-edge)… ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+            }, 250);
+            try {
+              if (!item.img) item.img = await loadImageElement(item.url);
+              if (token !== runToken || item.status !== "running") continue;
+              const prep = prepareRgb(item.img, { maxEdge: 1280 });
+              const res = await engine.detect({
+                rgb: prep.rgb,
+                width: prep.width,
+                height: prep.height,
+                threshold: DETECTION_FLOOR,
+                shortEdge: edge,
+              });
+              if (token !== runToken || item.status !== "running" || !items.includes(item)) continue;
+              item.detections = scaleDetections(res.detections, prep.toSource);
+              item.width = prep.sourceWidth;
+              item.height = prep.sourceHeight;
+              item.ms = res.ms;
+              item.status = "done";
+            } catch (err) {
+              if (err?.isDisposed) {
+                if (item.status === "running") item.status = "queued";
+                return;
+              }
+              if (token !== runToken || !items.includes(item)) continue;
+              item.status = "error";
+              item.error = String(err?.message || err);
+            } finally {
+              stopElapsedTimer();
+            }
+            renderAll();
+          }
+          if (token !== runToken) return;
+          const s = summarizeQueue(items);
+          const inv = aggregateInventory(items, { threshold: threshold() });
+          setStatus(
+            `Queue finished: ${s.done}/${s.total} photo(s)${s.error ? `, ${s.error} failed` : ""} · ${inv.totalObjects} object(s) (${inv.objectsPerImage.toFixed(1)}/photo, ${inv.objectsPerMegapixel.toFixed(1)}/MP) · mean ${s.meanMs} ms.`,
+            s.error ? "err" : "ok",
+          );
+        } finally {
+          stopElapsedTimer();
+          if (token === runToken) {
+            running = false;
+            syncControls();
+            renderAll();
+          }
+        }
+      }
+
+      function stopQueue() {
+        if (!running) return;
+        runToken += 1;
+        stopElapsedTimer();
+        running = false;
+        for (const it of items) if (it.status === "running") it.status = "cancelled";
+        syncControls();
+        renderAll();
+        setStatus("Stopped mid-batch. Completed photos are kept and remaining items stay queued.");
+      }
+
+      function requeueFailed() {
+        let n = 0;
+        for (const it of items) {
+          if (it.status === "error" || it.status === "cancelled") {
+            it.status = "queued";
+            it.error = "";
+            n += 1;
+          }
+        }
+        renderAll();
+        setStatus(`Re-queued ${n} image(s).`);
+        if (n && modelReady && !running) void runQueue();
+      }
+
+      function removeItem(id) {
+        const idx = items.findIndex((it) => it.id === id);
+        if (idx < 0) return;
+        const [it] = items.splice(idx, 1);
+        if (it.status === "running") it.status = "cancelled";
+        if (it.objectUrl) URL.revokeObjectURL(it.objectUrl);
+        if (selectedItemId === id) {
+          selectedItemId = items[Math.min(idx, items.length - 1)]?.id ?? null;
+          selectedDetId = null;
+        }
+        renderAll();
+        setStatus(`Removed ${it.name} from the queue.`);
+      }
+
+      function clearQueue() {
+        runToken += 1;
+        stopElapsedTimer();
+        running = false;
+        for (const it of items) if (it.objectUrl) URL.revokeObjectURL(it.objectUrl);
+        items = [];
+        selectedItemId = null;
+        selectedDetId = null;
+        syncControls();
+        renderAll();
+        setStatus("Queue cleared. Add photos or a starter album preset above.");
+      }
+
+      function syncControls() {
+        const s = summarizeQueue(items);
+        $("run-btn").disabled = running || !s.queued;
+        $("stop-btn").disabled = !running;
+        $("retry-btn").disabled = !(s.error + s.cancelled);
+        const hasDone = s.done > 0;
+        for (const id of ["exp-csv", "exp-inv", "exp-coco", "exp-json"]) $(id).disabled = !hasDone;
+      }
+
+      function statusCell(it, objects = 0) {
+        const td = document.createElement("td");
+        const strong = document.createElement("span");
+        const cls = { done: "ys-good", error: "ys-bad", cancelled: "ys-warn", running: "ys-warn" }[it.status] || "muted";
+        strong.className = cls;
+        strong.textContent = it.status === "done" ? `done · ${objects} obj` : it.status;
+        td.append(strong);
+        if (it.error) {
+          const e = document.createElement("span");
+          e.className = "pr-err-text";
+          e.textContent = it.error;
+          td.append(e);
+        }
+        return td;
+      }
+
+      function renderQueue(inv = aggregateInventory(items, { threshold: threshold() })) {
+        const tbody = $("queue-tbody");
+        if (!items.length) {
+          emptyRow(tbody, 6, "The queue is empty. Drop photos or choose a starter preset above.");
+          return;
+        }
+        const perImage = new Map(inv.perImage.map((p) => [p.name, p]));
+        tbody.replaceChildren(...items.map((it, i) => {
+          const tr = document.createElement("tr");
+          if (it.id === selectedItemId) tr.setAttribute("aria-current", "true");
+          const nameTd = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary pr-name";
+          btn.setAttribute("aria-pressed", it.id === selectedItemId ? "true" : "false");
+          btn.setAttribute("aria-label", `Preview ${it.name}`);
+          const thumb = document.createElement("img");
+          thumb.className = "pr-thumb";
+          thumb.src = it.url;
+          thumb.alt = "";
+          thumb.loading = "lazy";
+          thumb.decoding = "async";
+          thumb.width = 48;
+          thumb.height = 36;
+          const span = document.createElement("span");
+          span.textContent = it.name;
+          btn.append(thumb, span);
+          btn.addEventListener("click", () => {
+            selectedItemId = it.id;
+            selectedDetId = null;
+            renderQueue();
+            renderPreview();
+          });
+          nameTd.append(btn);
+          const p = perImage.get(it.name);
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "secondary pr-remove";
+          rm.textContent = "✕";
+          rm.setAttribute("aria-label", `Remove ${it.name} from the queue`);
+          rm.addEventListener("click", () => removeItem(it.id));
+          const actTd = document.createElement("td");
+          actTd.append(rm);
+          tr.append(
+            cell(String(i + 1), "ys-mono pr-col-opt"),
+            nameTd,
+            cell(it.width && it.height ? `${it.width}×${it.height}` : "–", "ys-mono pr-col-opt"),
+            statusCell(it, p?.total ?? 0),
+            cell(it.status === "done" ? `${it.ms} ms` : "–", "ys-mono pr-col-opt"),
+            actTd,
+          );
+          return tr;
+        }));
+      }
+
+      function renderSummary(inv) {
+        const s = summarizeQueue(items);
+        $("m-total").textContent = String(s.total);
+        $("m-done").textContent = String(s.done);
+        $("m-pending").textContent = String(s.pending);
+        $("m-failed").textContent = String(s.error + s.cancelled);
+        $("m-ms").textContent = s.done ? `${s.meanMs} ms` : "–";
+        $("m-objects").textContent = String(inv.totalObjects);
+        $("m-density").textContent = inv.perImage.length ? `${inv.objectsPerImage.toFixed(1)}/img (${inv.objectsPerMegapixel.toFixed(1)}/MP)` : "–";
+        const prog = $("queue-progress");
+        prog.value = s.total ? s.finished / s.total : 0;
+        prog.setAttribute("aria-valuetext", `${s.finished} of ${s.total} images finished`);
+      }
+
+      function chip(text, { cls = "", label = "", onClick }) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `ys-chip ${cls}`.trim();
+        b.textContent = text;
+        if (label) b.setAttribute("aria-label", label);
+        b.addEventListener("click", onClick);
+        return b;
+      }
+
+      function renderInventory(inv) {
+        const tbody = $("inv-tbody");
+        if (!inv.classes.length) {
+          emptyRow(tbody, 5, inv.perImage.length ? `No objects at ≥ ${threshold().toFixed(2)} — lower the threshold.` : "Run the queue to build the inventory.");
+        } else {
+          tbody.replaceChildren(...inv.classes.map((c) => {
+            const tr = document.createElement("tr");
+            const name = document.createElement("td");
+            const sw = document.createElement("span");
+            sw.className = "ys-swatch";
+            sw.style.display = "inline-block";
+            sw.style.marginInlineEnd = "0.4rem";
+            sw.style.background = colorForLabel(c.label);
+            name.append(sw, document.createTextNode(c.label));
+            tr.append(name, cell(c.group), cell(String(c.count), "ys-mono"), cell(String(c.images), "ys-mono"), cell(`${(c.maxScore * 100).toFixed(1)}%`, "ys-mono"));
+            return tr;
+          }));
+        }
+
+        const list = inv.checklist;
+        $("target-chips").replaceChildren(...list.map((t) => chip(
+          `${t.found ? "✓" : "✗"} ${t.label}${t.found ? ` ×${t.total}` : " — missing"}`,
+          {
+            cls: t.found ? "pr-chip-found" : "pr-chip-missing",
+            label: `${t.label}: ${t.found ? `${t.total} found in ${t.images} image(s)` : "not found"}. Press to remove.`,
+            onClick: () => {
+              targets.delete(t.label);
+              renderAll();
+            },
+          },
+        )));
+        const found = list.filter((t) => t.found).length;
+        $("checklist-summary").textContent = list.length
+          ? inv.perImage.length
+            ? `Checklist: ${found} of ${list.length} target classes found at ≥ ${threshold().toFixed(2)}${found < list.length ? ` — missing: ${list.filter((t) => !t.found).map((t) => t.label).join(", ")}` : " — all present"}.`
+            : `Checklist has ${list.length} target classes; run the queue to check them.`
+          : "Checklist is empty — add classes above or from the suggestions below.";
+
+        const suggestions = inv.classes.filter((c) => !targets.has(c.label)).slice(0, 12);
+        $("suggest-chips").replaceChildren(...suggestions.map((c) => chip(`+ ${c.label} ×${c.count}`, {
+          label: `Add ${c.label} to the checklist`,
+          onClick: () => {
+            targets.add(c.label);
+            renderAll();
+          },
+        })));
+      }
+
+      function renderPreview() {
+        const it = items.find((x) => x.id === selectedItemId);
+        if (!it) {
+          $("preview-caption").textContent = "Select an image in the queue to preview it here.";
+          canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+          layer.replaceChildren();
+          $("sel-status").textContent = "";
+          return;
+        }
+        const draw = (img) => {
+          if (selectedItemId !== it.id) return;
+          const dims = computeBoundedDimensions(img.naturalWidth, img.naturalHeight, 1280);
+          const factor = dims.width / (it.width || img.naturalWidth);
+          const shown = it.status === "done"
+            ? scaleDetections(filterDetections(it.detections, { threshold: threshold() }), factor)
+            : [];
+          if (selectedDetId && !shown.some((d) => d.id === selectedDetId)) selectedDetId = null;
+          drawScene(canvas, img, shown, { width: dims.width, height: dims.height, selectedId: selectedDetId });
+          renderBoxButtons(layer, shown, {
+            width: dims.width,
+            height: dims.height,
+            selectedId: selectedDetId,
+            onSelect: (d) => {
+              selectedDetId = selectedDetId === d.id ? null : d.id;
+              renderPreview();
+              layer.querySelector(`[data-det-id="${d.id}"]`)?.focus({ preventScroll: true });
+              const src = it.detections.find((x) => x.id === d.id);
+              const b = src?.box;
+              $("sel-status").textContent = selectedDetId && b
+                ? `Selected ${d.label} ${(d.score * 100).toFixed(1)}% at [${Math.round(b.xmin)}, ${Math.round(b.ymin)}, ${Math.round(b.xmax)}, ${Math.round(b.ymax)}] (source px).`
+                : "Selection cleared.";
+            },
+          });
+          $("preview-caption").textContent = it.status === "done"
+            ? `${it.name} · ${shown.length} object(s) at ≥ ${threshold().toFixed(2)} · ${it.ms} ms`
+            : `${it.name} · ${it.status}${it.error ? ` — ${it.error}` : ""}`;
+        };
+        if (it.img) draw(it.img);
+        else {
+          loadImageElement(it.url).then((img) => {
+            it.img = img;
+            draw(img);
+          }).catch((err) => {
+            $("preview-caption").textContent = `Could not decode ${it.name}: ${err?.message || err}`;
+          });
+        }
+      }
+
+      function renderAll() {
+        $("thresh-out").textContent = threshold().toFixed(2);
+        const inv = aggregateInventory(items, { threshold: threshold(), targets: [...targets] });
+        renderQueue(inv);
+        renderSummary(inv);
+        renderInventory(inv);
+        renderPreview();
+        syncControls();
+      }
+
+      function exportFile(kind) {
+        const t = threshold();
+        const inv = aggregateInventory(items, { threshold: t, targets: [...targets] });
+        if (!inv.perImage.length) {
+          $("export-status").textContent = "Nothing to export yet — run the queue first.";
+          return;
+        }
+        const generatedAt = new Date().toISOString();
+        const stamp = generatedAt.replace(/[:.]/g, "-");
+        const meta = { threshold: t, generatedAt };
+        const batch = inv.perImage.map((p) => ({ name: p.name, width: p.width, height: p.height, detections: p.detections }));
+        let text;
+        let type;
+        let name;
+        if (kind === "csv") {
+          text = formatDetectionsCsv(batch, meta);
+          type = "text/csv;charset=utf-8";
+          name = `yolos-small-detections-${stamp}.csv`;
+        } else if (kind === "inv") {
+          text = formatInventoryCsv(inv);
+          type = "text/csv;charset=utf-8";
+          name = `yolos-small-inventory-${stamp}.csv`;
+        } else if (kind === "coco") {
+          text = formatCocoJson(batch, { ...meta, description: "YOLOS-Small batch scene audit" });
+          type = "application/json";
+          name = `yolos-small-coco-${stamp}.json`;
+        } else {
+          const base = JSON.parse(formatDetectionsJson(batch, meta));
+          base.density = { objectsPerImage: inv.objectsPerImage, objectsPerMegapixel: inv.objectsPerMegapixel };
+          base.inventory = { classes: inv.classes, checklist: inv.checklist, totalObjects: inv.totalObjects };
+          text = JSON.stringify(base, null, 2);
+          type = "application/json";
+          name = `yolos-small-audit-${stamp}.json`;
+        }
+        triggerBlobDownload(new Blob([text], { type }), name);
+        $("export-status").textContent = `Saved ${name} (${batch.length} photo(s), ${inv.totalObjects} box(es) at ≥ ${t.toFixed(2)}).`;
+      }
+
+      function populateTargetSelect() {
+        const sel = $("target-select");
+        const groups = Object.entries(CLASS_GROUPS).map(([g, labels]) => {
+          const og = document.createElement("optgroup");
+          og.label = g;
+          for (const l of labels) {
+            const o = document.createElement("option");
+            o.value = l;
+            o.textContent = l;
+            og.append(o);
+          }
+          return og;
+        });
+        sel.replaceChildren(...groups);
+        sel.value = "person";
+      }
+
+      $("target-add").addEventListener("click", () => {
+        const v = normalizeLabel($("target-select").value);
+        if (!isCocoLabel(v)) return;
+        targets.add(v);
+        renderAll();
+      });
+      $("target-home").addEventListener("click", () => {
+        for (const l of TARGET_SETS.home) targets.add(l);
+        renderAll();
+      });
+      $("target-street").addEventListener("click", () => {
+        for (const l of TARGET_SETS.street) targets.add(l);
+        renderAll();
+      });
+      $("target-clear").addEventListener("click", () => {
+        targets.clear();
+        renderAll();
+      });
+
+      for (const b of document.querySelectorAll("[data-preset]")) {
+        b.addEventListener("click", () => void addSamples(PRESETS[b.dataset.preset] || []));
+      }
+      $("run-btn").addEventListener("click", () => void runQueue());
+      $("stop-btn").addEventListener("click", stopQueue);
+      $("retry-btn").addEventListener("click", requeueFailed);
+      $("clear-btn").addEventListener("click", clearQueue);
+      $("exp-csv").addEventListener("click", () => exportFile("csv"));
+      $("exp-inv").addEventListener("click", () => exportFile("inv"));
+      $("exp-coco").addEventListener("click", () => exportFile("coco"));
+      $("exp-json").addEventListener("click", () => exportFile("json"));
+      thresh.addEventListener("input", renderAll);
+
+      wireImageInput({
+        input: fileInput,
+        dropZone: $("drop-zone"),
+        multiple: true,
+        onFiles: (files, how) => void addFiles(files, how),
+        onReject: (msg) => setStatus(msg, "err"),
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "YOLOS-Small",
+        model: {
+          modelId: "Xenova/yolos-small",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (items.some((it) => it.status === "queued")) {
+            setStatus("YOLOS-Small ready (WASM q8, 56.96 MB). Running starter queue…");
+            void runQueue();
+          } else {
+            setStatus("YOLOS-Small ready (WASM q8, 56.96 MB). Add photos to audit.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          stopElapsedTimer();
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+        },
+        dispose: async () => {
+          runToken += 1;
+          stopElapsedTimer();
+          running = false;
+          modelReady = false;
+          for (const it of items) if (it.status === "running") it.status = "queued";
+          engine.dispose("YOLOS-Small released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          stopElapsedTimer();
+          running = false;
+          renderAll();
+          setStatus("YOLOS-Small released from memory. Finished results stay visible; reload to resume.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runToken += 1;
+        stopElapsedTimer();
+        for (const it of items) if (it.objectUrl) URL.revokeObjectURL(it.objectUrl);
+        revokePendingDownloads();
+        engine.dispose("Page closed");
+      });
+
+      thresh.value = String(DEFAULT_THRESHOLD);
+      populateTargetSelect();
+      renderAll();
+      void addSamples(PRESETS.home);
+    </script>
+  </body>
+</html>

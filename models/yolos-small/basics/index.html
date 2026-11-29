@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/yolos-small/basics/" />
+    <meta property="og:url" content="https://webai.show/models/yolos-small/basics/" />
+    <title>Inside YOLOS-Small: 16×16 ViT Patches &amp; 100 [DET] Tokens · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="See inside HUSTVL YOLOS-Small (Xenova/yolos-small, 56.96 MB q8 WASM): inspect the 16×16 ViT patch grid + 100 [DET] token sequence, compare patch density against CNN/hybrid detectors, sweep confidence thresholds, and audit IoU duplicate overlaps."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔲</text></svg>"
+    />
+    <style>
+      .ys-seq-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        align-items: center;
+        padding: 0.65rem 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+      }
+      .ys-tok {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.25rem 0.55rem;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg-raised);
+      }
+      .ys-tok-det {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 12%, var(--bg-raised));
+        color: var(--accent);
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">YOLOS-Small</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="ys-badges">
+        <span class="ys-badge">use case · basics</span>
+        <span class="ys-badge">Xenova/yolos-small · q8 WASM</span>
+        <span class="ys-badge">16×16 patches + 100 [DET] tokens</span>
+      </div>
+      <h1>Inside YOLOS-Small: 16×16 ViT Patches &amp; 100 [DET] Tokens</h1>
+      <p class="lede">
+        Unlike CNN-backed detectors (DETR, RT-DETR, YOLO), YOLOS-Small never builds a convolutional feature pyramid
+        and has no cross-attention decoder. Every 16×16 image patch enters one flat ViT-Small sequence alongside
+        100 learnable <code>[DET]</code> tokens — inspect the exact patch grid, token budget, threshold sweep, and
+        duplicate-overlap behaviour live.
+      </p>
+      <nav class="ladder-nav" aria-label="YOLOS-Small use-case ladder">
+        <a href="../">Overview &amp; Live Inspector</a>
+        <a href="./" aria-current="page">Basics: ViT Patches &amp; [DET] Tokens</a>
+        <a href="../practical/">Practical: Batch Scene Auditor</a>
+        <a href="../wild/">Wild: O(N²) Resolution &amp; Stress Lab</a>
+        <a href="../multi-model/">Multi-model: Detect × Depth Spatializer</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h">1 · Inspect the 16×16 patch grid &amp; [DET] tokens</h2>
+        <div id="model-loader"></div>
+        <div class="ys-samples sample-strip" id="samples" role="group" aria-label="Sample photos"></div>
+        <label class="ys-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop, paste, or choose your own photo</strong>
+          <span class="muted">Analysed locally in CPU WASM (~12–17 s at default 800 px short side).</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Choose a photo to inspect YOLOS-Small patches and tokens" />
+        </label>
+        <p id="status" class="status" role="status" aria-live="polite">Loading a sample photo…</p>
+
+        <div class="ys-row">
+          <div class="ys-field">
+            <label for="thresh">Display threshold: <output id="thresh-out" for="thresh">0.40</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.9" step="0.01" value="0.40" />
+          </div>
+          <div class="ys-field">
+            <label for="iou">Duplicate IoU cut-off: <output id="iou-out" for="iou">0.50</output></label>
+            <input id="iou" type="range" min="0.3" max="0.9" step="0.05" value="0.50" />
+          </div>
+          <label class="ys-check">
+            <input id="grid-toggle" type="checkbox" checked />
+            <span>Show 16×16 patch grid</span>
+          </label>
+        </div>
+
+        <div class="ys-seq-bar" aria-label="YOLOS-Small token sequence layout">
+          <span class="ys-tok">1 [CLS]</span>
+          <span aria-hidden="true">+</span>
+          <span class="ys-tok" id="seq-patches">– patches (16×16)</span>
+          <span aria-hidden="true">+</span>
+          <span class="ys-tok ys-tok-det">100 [DET] tokens</span>
+          <span aria-hidden="true">=</span>
+          <strong id="seq-total">– total tokens × 12 layers</strong>
+        </div>
+
+        <div class="ys-stage">
+          <div class="ys-frame">
+            <canvas id="stage" role="img" aria-label="Photo with 16x16 patch grid and YOLOS-Small boxes"></canvas>
+            <div class="ys-layer" id="box-layer" role="group" aria-label="Detected objects — press to inspect"></div>
+          </div>
+        </div>
+        <p id="sel-status" class="muted" role="status" aria-live="polite">Overlapping pairs highlighted by the audit appear in red.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="arch-h">
+        <h2 id="arch-h">2 · Patch-density math vs CNN / hybrid detectors</h2>
+        <p class="muted">
+          Because YOLOS uses a stride-16 patch embedding without hierarchical pooling, a 1280×854 image resized to
+          800×1200 enters all 12 layers at full 50×75 = 3,750 patch resolution, whereas CNN detectors downsample to
+          stride-32 before global self-attention.
+        </p>
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Architecture &amp; token budget comparison (grounded in published checkpoints)</caption>
+            <thead>
+              <tr><th scope="col">Detector</th><th scope="col">Backbone</th><th scope="col">Decoder</th><th scope="col">Params</th><th scope="col">q8 size</th><th scope="col">Input / scaling</th></tr>
+            </thead>
+            <tbody id="compare-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h">3 · Confidence threshold sweep (0.15 → 0.85)</h2>
+        <p class="muted">
+          Every row re-filters the cached 0.15-floor pass instantaneously. Click any threshold row to apply it.
+        </p>
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Detections surviving each confidence threshold</caption>
+            <thead>
+              <tr><th scope="col">Threshold</th><th scope="col">Boxes</th><th scope="col">Classes</th><th scope="col">Mean score</th><th scope="col">Share of candidates</th></tr>
+            </thead>
+            <tbody id="sweep-tbody"><tr><td colspan="5" class="muted">Run the model to sweep.</td></tr></tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="533-549" data-label="yolos-core.mjs — thresholdSweep()">
+          <summary>Show the code — threshold sweep over cached [DET] token predictions</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="dup-h">
+        <h2 id="dup-h">4 · Duplicate-overlap audit &amp; greedy NMS inspection</h2>
+        <p>
+          YOLOS trains its 100 <code>[DET]</code> tokens with Hungarian bipartite matching (like DETR), pushing duplicate
+          predictions toward the background class. In practice, lowering the threshold often surfaces residual same-class
+          overlaps; this live audit separates true same-class duplicates from legitimate cross-class overlaps.
+        </p>
+        <div class="ys-metrics" aria-label="Overlap audit summary">
+          <div class="ys-metric"><span>Boxes audited</span><strong id="a-total">–</strong></div>
+          <div class="ys-metric"><span>Same-class pairs</span><strong id="a-same">–</strong></div>
+          <div class="ys-metric"><span>Cross-class pairs</span><strong id="a-cross">–</strong></div>
+          <div class="ys-metric"><span>Greedy NMS would drop</span><strong id="a-nms">–</strong></div>
+          <div class="ys-metric"><span>Max same-class IoU</span><strong id="a-max">–</strong></div>
+        </div>
+        <p id="dup-verdict" class="ys-note">Run the model to audit overlaps.</p>
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Overlapping pairs above the IoU cut-off</caption>
+            <thead>
+              <tr><th scope="col">Pair</th><th scope="col">Kind</th><th scope="col">IoU</th><th scope="col">Scores</th><th scope="col">Inspect</th></tr>
+            </thead>
+            <tbody id="pair-tbody"><tr><td colspan="5" class="muted">No pairs yet.</td></tr></tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="502-529" data-label="yolos-core.mjs — auditDuplicateOverlaps()">
+          <summary>Show the code — same-class vs cross-class overlap audit with greedy NMS</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="size-h">
+        <h2 id="size-h">5 · COCO small / medium / large object breakdown</h2>
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Detections by COCO area bucket (small &lt; 32², medium &lt; 96², large ≥ 96² original px)</caption>
+            <thead>
+              <tr><th scope="col">Bucket</th><th scope="col">Count</th><th scope="col">Mean score</th><th scope="col">Classes</th></tr>
+            </thead>
+            <tbody id="size-tbody"><tr><td colspan="4" class="muted">Run the model to break down sizes.</td></tr></tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="558-577" data-label="yolos-core.mjs — areaBreakdown()">
+          <summary>Show the code — COCO area-bucket aggregation</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        areaBreakdown,
+        auditDuplicateOverlaps,
+        computeBoundedDimensions,
+        computeVitPatchTelemetry,
+        DEFAULT_THRESHOLD,
+        DETECTION_FLOOR,
+        DETECTOR_COMPARE,
+        filterDetections,
+        SAMPLE_PHOTOS,
+        scaleDetections,
+        SIZE_MB,
+        thresholdSweep,
+      } from "../yolos-core.mjs";
+      import {
+        drawScene,
+        injectStyles,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        renderBoxButtons,
+        resolveMediaUrl,
+        sourceSize,
+        wireImageInput,
+        YolosEngine,
+      } from "../yolos.js";
+
+      injectStyles();
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const canvas = $("stage");
+      const layer = $("box-layer");
+      const fileInput = $("file-input");
+      const thresh = $("thresh");
+      const iou = $("iou");
+      const gridToggle = $("grid-toggle");
+
+      const engine = new YolosEngine();
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let imgSeq = 0;
+      let elapsedTimer = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let last = null;
+      let selectedId = null;
+      let focusPair = null;
+
+      function stopElapsedTimer() {
+        if (elapsedTimer) {
+          clearInterval(elapsedTimer);
+          elapsedTimer = 0;
+        }
+      }
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        fileInput.disabled = busy;
+        for (const b of document.querySelectorAll(".ys-sample")) b.disabled = busy;
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+      const emptyRow = (tbody, cols, text) => {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      };
+      const pct = (v) => `${(v * 100).toFixed(1)}%`;
+
+      function renderCompare() {
+        $("compare-tbody").replaceChildren(...DETECTOR_COMPARE.map((r) => {
+          const tr = document.createElement("tr");
+          if (r.name.startsWith("YOLOS-Small")) tr.setAttribute("aria-current", "true");
+          tr.append(cell(r.name), cell(r.backbone), cell(r.decoder), cell(r.params, "ys-mono"), cell(r.q8MB, "ys-mono"), cell(r.defaultInput));
+          return tr;
+        }));
+      }
+
+      function renderSweep() {
+        if (!last) return emptyRow($("sweep-tbody"), 5, modelReady ? "Detecting…" : "Load the model to sweep.");
+        const rows = thresholdSweep(last.detections, { from: 0.15, to: 0.85, step: 0.1 });
+        const max = Math.max(1, last.detections.length);
+        const current = Number(thresh.value);
+        $("sweep-tbody").replaceChildren(...rows.map((r) => {
+          const tr = document.createElement("tr");
+          if (Math.abs(r.threshold - current) < 0.005) tr.setAttribute("aria-current", "true");
+          const tdBtn = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary";
+          btn.textContent = r.threshold.toFixed(2);
+          btn.setAttribute("aria-label", `Apply threshold ${r.threshold.toFixed(2)} (${r.count} boxes)`);
+          btn.addEventListener("click", () => {
+            thresh.value = r.threshold.toFixed(2);
+            focusPair = null;
+            renderAll();
+          });
+          tdBtn.append(btn);
+          const barWrap = document.createElement("td");
+          const row = document.createElement("div");
+          row.className = "ys-bar";
+          const fill = document.createElement("span");
+          fill.style.inlineSize = `${Math.round((r.count / max) * 100)}%`;
+          row.append(fill);
+          barWrap.append(row);
+          tr.append(tdBtn, cell(String(r.count), "ys-mono"), cell(String(r.classes), "ys-mono"), cell(r.count ? pct(r.meanScore) : "–", "ys-mono"), barWrap);
+          return tr;
+        }));
+      }
+
+      function renderAudit(shown) {
+        if (!last) {
+          for (const id of ["a-total", "a-same", "a-cross", "a-nms", "a-max"]) $(id).textContent = "–";
+          $("dup-verdict").textContent = "Run the model to audit overlaps.";
+          emptyRow($("pair-tbody"), 5, "No pairs yet.");
+          return;
+        }
+        const audit = auditDuplicateOverlaps(shown, { iouThresh: Number(iou.value) });
+        $("a-total").textContent = String(audit.total);
+        $("a-same").textContent = String(audit.sameClassPairs);
+        $("a-cross").textContent = String(audit.crossClassPairs);
+        $("a-nms").textContent = String(audit.nmsWouldRemove);
+        $("a-max").textContent = audit.maxSameClassIou > 0 ? audit.maxSameClassIou.toFixed(3) : "0.000";
+        $("dup-verdict").textContent = audit.sameClassPairs === 0
+          ? `Zero same-class pairs above IoU ${audit.iouThresh.toFixed(2)} — 100 [DET] tokens kept one box per object (${audit.crossClassPairs} cross-class overlap(s)).`
+          : `${audit.sameClassPairs} same-class duplicate pair(s) above IoU ${audit.iouThresh.toFixed(2)} — greedy NMS would suppress ${audit.nmsWouldRemove} box(es).`;
+        if (!audit.pairs.length) {
+          emptyRow($("pair-tbody"), 5, `No overlapping pairs above IoU ${audit.iouThresh.toFixed(2)}.`);
+          return;
+        }
+        $("pair-tbody").replaceChildren(...audit.pairs.slice(0, 24).map((p) => {
+          const tr = document.createElement("tr");
+          const kind = cell(p.sameClass ? "Same-class duplicate" : "Cross-class overlap", p.sameClass ? "ys-bad" : "ys-good");
+          const btnTd = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary";
+          btn.textContent = "Highlight";
+          btn.addEventListener("click", () => {
+            focusPair = new Set([p.a.id, p.b.id]);
+            selectedId = p.a.id;
+            renderCanvas();
+            $("sel-status").textContent = `Highlighted pair: ${p.a.label} (${pct(p.a.score)}) vs ${p.b.label} (${pct(p.b.score)}), IoU ${p.iou.toFixed(3)}.`;
+          });
+          btnTd.append(btn);
+          tr.append(
+            cell(`${p.a.label} ↔ ${p.b.label}`),
+            kind,
+            cell(p.iou.toFixed(3), "ys-mono"),
+            cell(`${pct(p.a.score)} / ${pct(p.b.score)}`, "ys-mono"),
+            btnTd,
+          );
+          return tr;
+        }));
+      }
+
+      function renderSizes(shown) {
+        if (!last) return emptyRow($("size-tbody"), 4, "Run the model to break down sizes.");
+        const origShown = scaleDetections(shown, last.toSource || 1);
+        const br = areaBreakdown(origShown, last.sourceWidth || last.width, last.sourceHeight || last.height);
+        const rows = [
+          ["Small (< 32² px)", br.small],
+          ["Medium (32²–96² px)", br.medium],
+          ["Large (≥ 96² px)", br.large],
+        ];
+        $("size-tbody").replaceChildren(...rows.map(([name, info]) => {
+          const tr = document.createElement("tr");
+          tr.append(cell(name), cell(String(info.count), "ys-mono"), cell(info.count ? pct(info.meanScore) : "–", "ys-mono"), cell(info.labels.length ? info.labels.join(", ") : "–"));
+          return tr;
+        }));
+      }
+
+      function renderCanvas() {
+        if (!source) return;
+        const dims = last ? { width: last.width, height: last.height } : computeBoundedDimensions(sourceSize(source).width, sourceSize(source).height, 1280);
+        const stats = last?.patchStats || computeVitPatchTelemetry(dims.width, dims.height);
+        $("seq-patches").textContent = `${stats.patchCount.toLocaleString()} patches (${stats.cols}×${stats.rows})`;
+        $("seq-total").textContent = `${stats.totalTokens.toLocaleString()} tokens × 12 layers`;
+        const shown = last ? filterDetections(last.detections, { threshold: Number(thresh.value) }) : [];
+        if (selectedId && !shown.some((d) => d.id === selectedId)) selectedId = null;
+        drawScene(canvas, source, shown, {
+          width: dims.width,
+          height: dims.height,
+          selectedId,
+          highlightIds: focusPair,
+          patchGrid: gridToggle.checked ? { cols: stats.cols, rows: stats.rows } : null,
+        });
+        renderBoxButtons(layer, shown, {
+          width: dims.width,
+          height: dims.height,
+          selectedId,
+          onSelect: (d) => {
+            selectedId = selectedId === d.id ? null : d.id;
+            focusPair = null;
+            renderCanvas();
+            layer.querySelector(`[data-det-id="${d.id}"]`)?.focus({ preventScroll: true });
+            $("sel-status").textContent = selectedId ? `Selected ${d.label} ${pct(d.score)}.` : "Selection cleared.";
+          },
+        });
+        return shown;
+      }
+
+      function renderAll() {
+        $("thresh-out").textContent = Number(thresh.value).toFixed(2);
+        $("iou-out").textContent = Number(iou.value).toFixed(2);
+        const shown = renderCanvas() || [];
+        renderSweep();
+        renderAudit(shown);
+        renderSizes(shown);
+      }
+
+      async function runDetection() {
+        if (!modelReady || !source || busy) return;
+        const my = ++runSeq;
+        busy = true;
+        syncControls();
+        const prep = prepareRgb(source, { maxEdge: 1280 });
+        const est = computeVitPatchTelemetry(prep.width, prep.height);
+        const t0 = performance.now();
+        stopElapsedTimer();
+        setStatus(`Running YOLOS-Small on ${sourceLabel} (${est.patchCount.toLocaleString()} patches)… 0.0 s elapsed`);
+        elapsedTimer = setInterval(() => {
+          if (my !== runSeq) return;
+          setStatus(`Running YOLOS-Small on ${sourceLabel} (${est.patchCount.toLocaleString()} patches)… ${((performance.now() - t0) / 1000).toFixed(1)} s elapsed`);
+        }, 250);
+        try {
+          const res = await engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR });
+          if (my !== runSeq) return;
+          last = { ...res, toSource: prep.toSource, sourceWidth: prep.sourceWidth, sourceHeight: prep.sourceHeight };
+          focusPair = null;
+          renderAll();
+          setStatus(`Done in ${res.ms} ms — ${res.rawCount} candidates ≥ 0.15 across ${res.patchStats?.patchCount ?? est.patchCount} ViT patches.`, "ok");
+        } catch (err) {
+          if (my !== runSeq || err?.isDisposed) return;
+          setStatus(`Detection failed: ${err?.message || err}`, "err");
+        } finally {
+          if (my === runSeq) {
+            stopElapsedTimer();
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function setSource(newSource, label, url = null) {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        last = null;
+        selectedId = null;
+        focusPair = null;
+        runSeq += 1;
+        stopElapsedTimer();
+        busy = false;
+        syncControls();
+        renderAll();
+        if (modelReady) await runDetection();
+        else setStatus(`"${label}" ready — load YOLOS-Small above to run calibration.`);
+      }
+
+      function markSample(id) {
+        for (const b of document.querySelectorAll(".ys-sample")) b.setAttribute("aria-pressed", b.dataset.id === id ? "true" : "false");
+      }
+
+      async function selectSample(sample) {
+        const my = ++imgSeq;
+        markSample(sample.id);
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Could not load sample: ${err?.message || err}`, "err");
+        }
+      }
+
+      async function handleFiles(files, how) {
+        const file = files[0];
+        const my = ++imgSeq;
+        markSample("");
+        setStatus(`Decoding ${how === "paste" ? "pasted image" : `"${file.name}"`}…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+        }
+      }
+
+      $("samples").replaceChildren(...SAMPLE_PHOTOS.slice(0, 6).map((s, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "ys-sample";
+        b.dataset.id = s.id;
+        b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+        const img = document.createElement("img");
+        img.src = resolveMediaUrl(s.path);
+        img.alt = s.alt;
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.width = 160;
+        img.height = 107;
+        const span = document.createElement("span");
+        span.textContent = s.label;
+        b.append(img, span);
+        b.addEventListener("click", () => void selectSample(s));
+        return b;
+      }));
+
+      wireImageInput({
+        input: fileInput,
+        dropZone: $("drop-zone"),
+        onFiles: handleFiles,
+        onReject: (msg) => setStatus(msg, "err"),
+        isLocked: () => busy,
+      });
+      thresh.addEventListener("input", () => {
+        focusPair = null;
+        renderAll();
+      });
+      iou.addEventListener("input", () => {
+        focusPair = null;
+        renderAll();
+      });
+      gridToggle.addEventListener("change", renderAll);
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "YOLOS-Small",
+        model: {
+          modelId: "Xenova/yolos-small",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          if (source) void runDetection();
+        },
+        onError: (err) => {
+          modelReady = false;
+          stopElapsedTimer();
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+        },
+        dispose: async () => {
+          runSeq += 1;
+          stopElapsedTimer();
+          modelReady = false;
+          busy = false;
+          engine.dispose("YOLOS-Small released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          stopElapsedTimer();
+          busy = false;
+          syncControls();
+          setStatus("YOLOS-Small released from memory. Reload it above to continue calibrating.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        stopElapsedTimer();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        engine.dispose("Page closed");
+      });
+
+      thresh.value = String(DEFAULT_THRESHOLD);
+      renderCompare();
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>

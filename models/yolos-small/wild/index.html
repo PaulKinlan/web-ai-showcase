@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/yolos-small/wild/" />
+    <meta property="og:url" content="https://webai.show/models/yolos-small/wild/" />
+    <title>YOLOS-Small Wild — Quadratic O(N²) Attention &amp; Perturbation Stress Lab · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Measure HUSTVL YOLOS-Small's quadratic O(N²) ViT self-attention curve live in your browser across 320, 480, 640, and 800 px short-edge resolutions, plus run low-light, blur, contrast, and crop perturbation stress tests."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📈</text></svg>"
+    />
+    <style>
+      .w-chart-wrap {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        padding: 0.6rem;
+        margin-top: 0.7rem;
+      }
+      .w-chart-wrap canvas {
+        display: block;
+        inline-size: 100%;
+        block-size: auto;
+        max-inline-size: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">YOLOS-Small</a>
+      <span aria-hidden="true">/</span>
+      <span>Wild</span>
+    </nav>
+
+    <header>
+      <div class="ys-badges">
+        <span class="ys-badge">use case · wild</span>
+        <span class="ys-badge">Xenova/yolos-small · q8 WASM</span>
+        <span class="ys-badge">O(N²) attention curve · stress suite</span>
+      </div>
+      <h1>Quadratic Attention Lab: Resolution Scaling &amp; Perturbation Stress</h1>
+      <p class="lede">
+        Because YOLOS-Small applies global self-attention across every 16×16 patch in all 12 layers, halving the
+        input short-edge cuts patches by ~4× and self-attention pairs by ~15×. Sweep <code>320 → 480 → 640 → 800 px</code>
+        live on your own photo to measure the real O(N²) latency curve and recall trade-off, then stress-test lighting,
+        blur, and crop perturbations.
+      </p>
+      <nav class="ladder-nav" aria-label="YOLOS-Small use-case ladder">
+        <a href="../">Overview &amp; Live Inspector</a>
+        <a href="../basics/">Basics: ViT Patches &amp; [DET] Tokens</a>
+        <a href="../practical/">Practical: Batch Scene Auditor</a>
+        <a href="./" aria-current="page">Wild: O(N²) Resolution &amp; Stress Lab</a>
+        <a href="../multi-model/">Multi-model: Detect × Depth Spatializer</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h">1 · Choose a photo &amp; input resolution</h2>
+        <div id="model-loader"></div>
+        <div class="ys-samples sample-strip" id="samples" role="group" aria-label="Sample photos"></div>
+        <label class="ys-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop, paste, or choose your own photo</strong>
+          <span class="muted">Runs locally in CPU WASM — 320 px takes ~1.2 s; full 800 px takes ~12–17 s.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Choose a photo for YOLOS-Small scaling and stress tests" />
+        </label>
+
+        <div class="ys-row">
+          <div class="ys-field">
+            <label for="edge-slider">Input downscale short-edge: <output id="edge-out" for="edge-slider">480 px</output></label>
+            <input id="edge-slider" type="range" min="320" max="800" step="160" value="480" />
+          </div>
+          <div class="ys-field">
+            <label for="thresh">Confidence threshold: <output id="thresh-out" for="thresh">0.35</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.85" step="0.05" value="0.35" />
+          </div>
+        </div>
+
+        <div class="ys-row">
+          <button id="run-single" type="button">Run at selected edge</button>
+          <button id="run-sweep" type="button" class="secondary">Run 4-point O(N²) sweep (320→800 px)</button>
+          <button id="cancel-btn" type="button" class="secondary" hidden>Cancel</button>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite">Loading a sample photo…</p>
+
+        <div class="ys-stage">
+          <div class="ys-frame">
+            <canvas id="stage" role="img" aria-label="Active photo with YOLOS-Small detections"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h">2 · Empirical O(N²) patch-count vs latency curve</h2>
+        <p class="muted">
+          Each point runs a real forward pass in the Web Worker with <code>YolosFeatureExtractor.size</code> set to
+          the target short-edge. Recall is measured against the 800 px full-resolution detections (same-class IoU ≥ 0.45).
+        </p>
+
+        <div class="ys-metrics" aria-label="Scaling fit telemetry">
+          <div class="ys-metric"><span>Points measured</span><strong id="m-pts">0 / 4</strong></div>
+          <div class="ys-metric"><span>320 → 800 speedup</span><strong id="m-speedup">–</strong></div>
+          <div class="ys-metric"><span>Quadratic fit R²</span><strong id="m-r2">–</strong></div>
+          <div class="ys-metric"><span>Slope (ms / M pairs)</span><strong id="m-slope">–</strong></div>
+        </div>
+
+        <div class="w-chart-wrap">
+          <canvas id="curve-canvas" width="760" height="280" role="img" aria-label="Scatter chart of ViT token sequence length squared versus measured WASM latency"></canvas>
+        </div>
+
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Measured resolution sweep (real WASM runs on this device)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Short edge</th>
+                <th scope="col">Input dims</th>
+                <th scope="col">Patches (16×16)</th>
+                <th scope="col">Total tokens (T)</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Boxes ≥ thr</th>
+                <th scope="col">Recall vs 800 px</th>
+              </tr>
+            </thead>
+            <tbody id="sweep-tbody">
+              <tr><td colspan="7" class="muted">Run the 4-point sweep (or run individual edges) to populate measurements.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../worker.js" data-lines="107-165" data-label="worker.js — detect()">
+          <summary>Show the code — per-run YolosFeatureExtractor resolution override in the worker</summary>
+        </details>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="780-824" data-label="yolos-core.mjs — computeQuadraticFit()">
+          <summary>Show the code — empirical O(T²) linear regression fit</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="stress-h">
+        <h2 id="stress-h">3 · Perturbation stress test (low light, blur, contrast, centre crop)</h2>
+        <p class="muted">
+          Applies real offscreen canvas transforms to the active photo and measures detection recall and mean
+          confidence drift relative to the clean run at the selected short-edge.
+        </p>
+        <div class="ys-row">
+          <button id="run-stress" type="button">Run 5-preset stress suite</button>
+          <span class="muted" id="stress-note">Uses the selected short-edge above (480 px keeps all 5 passes around ~15 s).</span>
+        </div>
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Live perturbation stress results</caption>
+            <thead>
+              <tr>
+                <th scope="col">Preset</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Boxes ≥ thr</th>
+                <th scope="col">Matched baseline</th>
+                <th scope="col">Score drift</th>
+                <th scope="col">Top labels</th>
+              </tr>
+            </thead>
+            <tbody id="stress-tbody">
+              <tr><td colspan="6" class="muted">Press "Run 5-preset stress suite" to measure drift.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../yolos.js" data-lines="484-512" data-label="yolos.js — preparePerturbedCanvas()">
+          <summary>Show the code — canvas filter and centre-crop stress generator</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        computeBoundedDimensions,
+        computeQuadraticFit,
+        computeRecallVsBaseline,
+        computeVitPatchTelemetry,
+        DETECTION_FLOOR,
+        filterDetections,
+        PERTURBATION_PRESETS,
+        RESOLUTION_SWEEP_EDGES,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+      } from "../yolos-core.mjs";
+      import {
+        drawScene,
+        injectStyles,
+        loadImageElement,
+        loadImageFile,
+        preparePerturbedCanvas,
+        prepareRgb,
+        resolveMediaUrl,
+        sourceSize,
+        wireImageInput,
+        YolosEngine,
+        yieldToMain,
+      } from "../yolos.js";
+
+      injectStyles();
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const edgeSlider = $("edge-slider");
+      const thresh = $("thresh");
+      const canvas = $("stage");
+      const curveCanvas = $("curve-canvas");
+      const cancelBtn = $("cancel-btn");
+
+      const engine = new YolosEngine();
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let imgSeq = 0;
+      let elapsedTimer = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let activeDets = [];
+      let activeGrid = null;
+      let sweepMap = new Map(); // shortEdge -> record
+      let stressRows = [];
+
+      function stopElapsedTimer() {
+        if (elapsedTimer) {
+          clearInterval(elapsedTimer);
+          elapsedTimer = 0;
+        }
+      }
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        fileInput.disabled = busy;
+        for (const b of document.querySelectorAll(".ys-sample")) b.disabled = busy;
+        $("run-single").disabled = !modelReady || busy || !source;
+        $("run-sweep").disabled = !modelReady || busy || !source;
+        $("run-stress").disabled = !modelReady || busy || !source;
+        cancelBtn.hidden = !busy;
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+      const emptyRow = (tbody, cols, text) => {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      };
+
+      function drawCurveChart(rows) {
+        const ctx = curveCanvas.getContext("2d");
+        const W = curveCanvas.width;
+        const H = curveCanvas.height;
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--bg-secondary") || "rgb(242 239 232)";
+        ctx.fillRect(0, 0, W, H);
+        const ink = getComputedStyle(document.documentElement).getPropertyValue("--color") || "rgb(25 24 22)";
+        const muted = getComputedStyle(document.documentElement).getPropertyValue("--muted") || "rgb(87 83 78)";
+        const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent") || "rgb(63 53 232)";
+
+        const padL = 62;
+        const padR = 24;
+        const padT = 22;
+        const padB = 42;
+        const cw = W - padL - padR;
+        const ch = H - padT - padB;
+
+        ctx.strokeStyle = muted;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL, padT);
+        ctx.lineTo(padL, H - padB);
+        ctx.lineTo(W - padR, H - padB);
+        ctx.stroke();
+
+        ctx.fillStyle = muted;
+        ctx.font = "12px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Squared ViT tokens T² (millions of self-attention pairs per layer)", padL + cw / 2, H - 10);
+        ctx.save();
+        ctx.translate(16, padT + ch / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText("Latency (ms)", 0, 0);
+        ctx.restore();
+
+        if (!rows.length) {
+          ctx.fillStyle = muted;
+          ctx.fillText("Run benchmark points to plot empirical O(N²) curve", padL + cw / 2, padT + ch / 2);
+          return;
+        }
+        const fit = computeQuadraticFit(rows);
+        const maxX = Math.max(1, ...fit.points.map((p) => p.xMillionPairs)) * 1.1;
+        const maxY = Math.max(500, ...fit.points.map((p) => Math.max(p.ms, p.predictedMs))) * 1.15;
+        const toX = (x) => padL + (x / maxX) * cw;
+        const toY = (y) => H - padB - (y / maxY) * ch;
+
+        if (fit.points.length >= 2) {
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(toX(0), toY(Math.max(0, fit.interceptMs)));
+          ctx.lineTo(toX(maxX / 1.1), toY(Math.max(0, fit.interceptMs + fit.slopePerMillionPairs * (maxX / 1.1))));
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        for (const p of fit.points) {
+          const x = toX(p.xMillionPairs);
+          const y = toY(p.ms);
+          ctx.beginPath();
+          ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = accent;
+          ctx.fill();
+          ctx.fillStyle = ink;
+          ctx.font = "11px ui-monospace, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(`${p.shortEdge}px (${p.ms}ms)`, Math.min(W - padR - 95, x + 8), Math.max(padT + 12, y - 6));
+        }
+      }
+
+      function renderSweepTable() {
+        const rows = RESOLUTION_SWEEP_EDGES.map((e) => sweepMap.get(e)).filter(Boolean);
+        $("m-pts").textContent = `${rows.length} / 4`;
+        const fit = computeQuadraticFit(rows);
+        $("m-r2").textContent = rows.length >= 2 ? fit.rSquared.toFixed(4) : "–";
+        $("m-slope").textContent = rows.length >= 1 ? `${Math.round(fit.slopePerMillionPairs)} ms` : "–";
+        const r320 = sweepMap.get(320);
+        const r800 = sweepMap.get(800);
+        $("m-speedup").textContent = r320 && r800 && r320.ms > 0 ? `${(r800.ms / r320.ms).toFixed(1)}×` : "–";
+        drawCurveChart(rows);
+
+        if (!rows.length) {
+          emptyRow($("sweep-tbody"), 7, "Run the 4-point sweep (or run individual edges) to populate measurements.");
+          return;
+        }
+        const thr = Number(thresh.value);
+        const baseShown = r800 ? filterDetections(r800.detections, { threshold: thr }) : null;
+        $("sweep-tbody").replaceChildren(...rows.map((r) => {
+          const shown = filterDetections(r.detections, { threshold: thr });
+          let recallText = "run 800 px";
+          if (baseShown) {
+            const rec = computeRecallVsBaseline(baseShown, shown, { iouThresh: 0.45 });
+            recallText = r.shortEdge === 800 ? "100% (ref)" : `${Math.round(rec.recall * 100)}% (${rec.matched}/${rec.baselineCount})`;
+          }
+          const tr = document.createElement("tr");
+          tr.append(
+            cell(`${r.shortEdge} px`, "ys-mono"),
+            cell(`${r.patchStats.inputWidth}×${r.patchStats.inputHeight}`, "ys-mono"),
+            cell(`${r.patchStats.patchCount.toLocaleString()} (${r.patchStats.cols}×${r.patchStats.rows})`, "ys-mono"),
+            cell(r.patchStats.totalTokens.toLocaleString(), "ys-mono"),
+            cell(`${r.ms} ms`, "ys-mono"),
+            cell(String(shown.length), "ys-mono"),
+            cell(recallText, "ys-mono"),
+          );
+          return tr;
+        }));
+      }
+
+      function renderStressTable() {
+        if (!stressRows.length) {
+          emptyRow($("stress-tbody"), 6, 'Press "Run 5-preset stress suite" to measure drift.');
+          return;
+        }
+        const thr = Number(thresh.value);
+        const base = stressRows.find((r) => r.id === "baseline");
+        const baseShown = base ? filterDetections(base.detections, { threshold: thr }) : [];
+        $("stress-tbody").replaceChildren(...stressRows.map((r) => {
+          const shown = filterDetections(r.detections, { threshold: thr });
+          const rec = base && r.id !== "baseline"
+            ? computeRecallVsBaseline(baseShown, shown, { iouThresh: 0.4 })
+            : null;
+          const matchText = r.id === "baseline"
+            ? "100% (ref)"
+            : r.cropFrac < 1
+              ? `${shown.length} box(es) in crop`
+              : `${Math.round(rec.recall * 100)}% (${rec.matched}/${rec.baselineCount})`;
+          const driftText = rec && rec.matched > 0
+            ? `${rec.meanScoreDelta >= 0 ? "+" : ""}${(rec.meanScoreDelta * 100).toFixed(1)} pp`
+            : "–";
+          const topLabels = shown.slice(0, 3).map((d) => `${d.label} ${Math.round(d.score * 100)}%`).join(", ") || "none";
+          const tr = document.createElement("tr");
+          tr.append(
+            cell(r.label),
+            cell(`${r.ms} ms`, "ys-mono"),
+            cell(String(shown.length), "ys-mono"),
+            cell(matchText, "ys-mono"),
+            cell(driftText, "ys-mono"),
+            cell(topLabels),
+          );
+          return tr;
+        }));
+      }
+
+      function renderStage() {
+        $("edge-out").textContent = `${edgeSlider.value} px`;
+        $("thresh-out").textContent = Number(thresh.value).toFixed(2);
+        if (!source) return;
+        const dims = computeBoundedDimensions(sourceSize(source).width, sourceSize(source).height, 1280);
+        const shown = filterDetections(activeDets, { threshold: Number(thresh.value) });
+        drawScene(canvas, source, shown, {
+          width: dims.width,
+          height: dims.height,
+          patchGrid: activeGrid,
+        });
+      }
+
+      async function runSingle(shortEdge) {
+        if (!modelReady || !source || busy) return;
+        const my = ++runSeq;
+        busy = true;
+        syncControls();
+        const prep = prepareRgb(source, { maxEdge: 1280 });
+        const longEdge = Math.round((shortEdge * 1333) / 800);
+        const est = computeVitPatchTelemetry(prep.width, prep.height, shortEdge, longEdge);
+        const t0 = performance.now();
+        stopElapsedTimer();
+        setStatus(`Running YOLOS-Small at ${shortEdge} px (${est.patchCount.toLocaleString()} patches)… 0.0 s`);
+        elapsedTimer = setInterval(() => {
+          if (my !== runSeq) return;
+          setStatus(`Running YOLOS-Small at ${shortEdge} px (${est.patchCount.toLocaleString()} patches)… ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+        }, 250);
+        try {
+          const res = await engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR, shortEdge });
+          if (my !== runSeq) return;
+          activeDets = res.detections;
+          activeGrid = { cols: res.patchStats.cols, rows: res.patchStats.rows };
+          sweepMap.set(shortEdge, {
+            shortEdge,
+            totalTokens: res.patchStats.totalTokens,
+            ms: res.ms,
+            patchStats: res.patchStats,
+            detections: res.detections,
+          });
+          renderStage();
+          renderSweepTable();
+          setStatus(`${shortEdge} px finished in ${res.ms} ms (${res.patchStats.patchCount} patches, ${filterDetections(res.detections, { threshold: Number(thresh.value) }).length} boxes).`, "ok");
+        } catch (err) {
+          if (my !== runSeq || err?.isDisposed) return;
+          setStatus(`Benchmark failed: ${err?.message || err}`, "err");
+        } finally {
+          if (my === runSeq) {
+            stopElapsedTimer();
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFourPointSweep() {
+        if (!modelReady || !source || busy) return;
+        const my = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          const prep = prepareRgb(source, { maxEdge: 1280 });
+          for (const edge of RESOLUTION_SWEEP_EDGES) {
+            if (my !== runSeq) return;
+            const longEdge = Math.round((edge * 1333) / 800);
+            const est = computeVitPatchTelemetry(prep.width, prep.height, edge, longEdge);
+            const t0 = performance.now();
+            stopElapsedTimer();
+            setStatus(`Sweep ${edge} px (${est.patchCount.toLocaleString()} patches)… 0.0 s`);
+            elapsedTimer = setInterval(() => {
+              if (my !== runSeq) return;
+              setStatus(`Sweep ${edge} px (${est.patchCount.toLocaleString()} patches)… ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+            }, 250);
+            const res = await engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR, shortEdge: edge });
+            stopElapsedTimer();
+            if (my !== runSeq) return;
+            activeDets = res.detections;
+            activeGrid = { cols: res.patchStats.cols, rows: res.patchStats.rows };
+            sweepMap.set(edge, {
+              shortEdge: edge,
+              totalTokens: res.patchStats.totalTokens,
+              ms: res.ms,
+              patchStats: res.patchStats,
+              detections: res.detections,
+            });
+            renderStage();
+            renderSweepTable();
+            await yieldToMain();
+          }
+          const r320 = sweepMap.get(320);
+          const r800 = sweepMap.get(800);
+          const ratio = r320 && r800 && r320.ms > 0 ? (r800.ms / r320.ms).toFixed(1) : "–";
+          setStatus(`4-point O(N²) sweep complete: 320 px (${r320?.ms} ms) → 800 px (${r800?.ms} ms, ${ratio}×).`, "ok");
+        } catch (err) {
+          if (my !== runSeq || err?.isDisposed) return;
+          setStatus(`Sweep failed: ${err?.message || err}`, "err");
+        } finally {
+          stopElapsedTimer();
+          if (my === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStressSuite() {
+        if (!modelReady || !source || busy) return;
+        const my = ++runSeq;
+        const edge = Number(edgeSlider.value) || 480;
+        busy = true;
+        stressRows = [];
+        renderStressTable();
+        syncControls();
+        try {
+          for (let i = 0; i < PERTURBATION_PRESETS.length; i++) {
+            if (my !== runSeq) return;
+            const preset = PERTURBATION_PRESETS[i];
+            setStatus(`Stress ${i + 1}/${PERTURBATION_PRESETS.length}: ${preset.label} at ${edge} px…`);
+            const prep = preparePerturbedCanvas(source, { filter: preset.filter, cropFrac: preset.cropFrac, maxEdge: 1280 });
+            const res = await engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR, shortEdge: edge });
+            if (my !== runSeq) return;
+            stressRows.push({
+              id: preset.id,
+              label: preset.label,
+              cropFrac: preset.cropFrac,
+              ms: res.ms,
+              detections: res.detections,
+            });
+            renderStressTable();
+            await yieldToMain();
+          }
+          setStatus(`Perturbation stress suite complete across ${stressRows.length} conditions at ${edge} px.`, "ok");
+        } catch (err) {
+          if (my !== runSeq || err?.isDisposed) return;
+          setStatus(`Stress suite failed: ${err?.message || err}`, "err");
+        } finally {
+          if (my === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function setSource(newSource, label, url = null) {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        activeDets = [];
+        activeGrid = null;
+        sweepMap = new Map();
+        stressRows = [];
+        runSeq += 1;
+        stopElapsedTimer();
+        busy = false;
+        renderStage();
+        renderSweepTable();
+        renderStressTable();
+        syncControls();
+        if (modelReady) await runSingle(Number(edgeSlider.value) || 480);
+        else setStatus(`"${label}" ready — load YOLOS-Small above to benchmark.`);
+      }
+
+      function markSample(id) {
+        for (const b of document.querySelectorAll(".ys-sample")) b.setAttribute("aria-pressed", b.dataset.id === id ? "true" : "false");
+      }
+
+      async function selectSample(sample) {
+        const my = ++imgSeq;
+        markSample(sample.id);
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Could not load sample: ${err?.message || err}`, "err");
+        }
+      }
+
+      async function handleFiles(files, how) {
+        const file = files[0];
+        const my = ++imgSeq;
+        markSample("");
+        setStatus(`Decoding ${how === "paste" ? "pasted image" : `"${file.name}"`}…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+        }
+      }
+
+      $("samples").replaceChildren(...SAMPLE_PHOTOS.slice(0, 6).map((s, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "ys-sample";
+        b.dataset.id = s.id;
+        b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+        const img = document.createElement("img");
+        img.src = resolveMediaUrl(s.path);
+        img.alt = s.alt;
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.width = 160;
+        img.height = 107;
+        const span = document.createElement("span");
+        span.textContent = s.label;
+        b.append(img, span);
+        b.addEventListener("click", () => void selectSample(s));
+        return b;
+      }));
+
+      wireImageInput({
+        input: fileInput,
+        dropZone: $("drop-zone"),
+        onFiles: handleFiles,
+        onReject: (msg) => setStatus(msg, "err"),
+        isLocked: () => busy,
+      });
+      edgeSlider.addEventListener("input", () => {
+        $("edge-out").textContent = `${edgeSlider.value} px`;
+      });
+      thresh.addEventListener("input", () => {
+        renderStage();
+        renderSweepTable();
+        renderStressTable();
+      });
+      $("run-single").addEventListener("click", () => void runSingle(Number(edgeSlider.value) || 480));
+      $("run-sweep").addEventListener("click", () => void runFourPointSweep());
+      $("run-stress").addEventListener("click", () => void runStressSuite());
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        stopElapsedTimer();
+        busy = false;
+        syncControls();
+        setStatus("Benchmark cancelled. Measurements collected so far stay on screen.");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "YOLOS-Small",
+        model: {
+          modelId: "Xenova/yolos-small",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (source) void runSingle(Number(edgeSlider.value) || 480);
+        },
+        onError: (err) => {
+          modelReady = false;
+          stopElapsedTimer();
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+        },
+        dispose: async () => {
+          runSeq += 1;
+          stopElapsedTimer();
+          modelReady = false;
+          busy = false;
+          engine.dispose("YOLOS-Small released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          stopElapsedTimer();
+          busy = false;
+          syncControls();
+          setStatus("YOLOS-Small released from memory. Reload it above to run benchmarks.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        stopElapsedTimer();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        engine.dispose("Page closed");
+      });
+
+      drawCurveChart([]);
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>

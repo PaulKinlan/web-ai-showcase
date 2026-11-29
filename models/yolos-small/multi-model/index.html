@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/yolos-small/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/yolos-small/multi-model/" />
+    <title>YOLOS-Small × Depth Anything v2: 2-Stage Scene Spatializer · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Chain two on-device models in separate Web Workers: YOLOS-Small (Xenova/yolos-small, 56.96 MB q8) detects COCO objects, then Depth Anything v2 Small (onnx-community/depth-anything-v2-small, 27.26 MB q8) computes per-object median relative depth to rank foreground, mid-ground, and background."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+    <style>
+      .mm-stage-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+        gap: 0.75rem;
+      }
+      .mm-stage-card {
+        padding: 0.75rem 0.9rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .mm-stage-card h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+      .mm-stage-card p { margin: 0.4rem 0 0; font-size: 0.86rem; color: var(--muted); }
+      .mm-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+        gap: 0.75rem;
+        margin-top: 0.75rem;
+      }
+      .mm-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        padding: 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        min-inline-size: 0;
+      }
+      .mm-card h3 { margin: 0; font-size: 0.98rem; overflow-wrap: anywhere; }
+      .mm-band {
+        display: inline-flex;
+        align-self: flex-start;
+        padding: 0.15rem 0.55rem;
+        border-radius: 999px;
+        font-family: var(--font-mono);
+        font-size: 0.74rem;
+        border: 1px solid var(--border);
+        background: var(--bg-secondary);
+      }
+      .mm-band-fg { border-color: var(--good); color: var(--good); font-weight: 600; }
+      .mm-band-mid { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+      .mm-band-bg { border-color: var(--warn); color: var(--warn); font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">YOLOS-Small</a>
+      <span aria-hidden="true">/</span>
+      <span>Multi-model</span>
+    </nav>
+
+    <header>
+      <div class="ys-badges">
+        <span class="ys-badge">object-detection × depth-estimation</span>
+        <span class="ys-badge">WASM q8 · 56.96 MB + 27.26 MB</span>
+        <span class="ys-badge">2 independent Web Workers</span>
+        <span class="ys-badge">Apache-2.0 + Apache-2.0</span>
+      </div>
+      <h1>2-Stage Scene Spatializer: YOLOS-Small × Depth Anything v2 Small</h1>
+      <p class="lede">
+        <strong>Stage 1</strong> — YOLOS-Small finds every COCO object and its bounding box.
+        <strong>Stage 2</strong> — Depth Anything v2 Small computes a dense per-pixel relative depth map of the same
+        frame. Combining them ranks every detected object from nearest foreground to farthest background.
+      </p>
+      <nav class="ladder-nav" aria-label="YOLOS-Small use-case ladder">
+        <a href="../">Overview &amp; Live Inspector</a>
+        <a href="../basics/">Basics: ViT Patches &amp; [DET] Tokens</a>
+        <a href="../practical/">Practical: Batch Scene Auditor</a>
+        <a href="../wild/">Wild: O(N²) Resolution &amp; Stress Lab</a>
+        <a href="./" aria-current="page">Multi-model: Detect × Depth Spatializer</a>
+      </nav>
+    </header>
+
+    <main>
+      <div data-model-pack></div>
+
+      <section class="panel" aria-labelledby="stages-h">
+        <h2 id="stages-h">The two independent model stages</h2>
+        <div class="mm-stage-cards">
+          <div class="mm-stage-card">
+            <h3>Stage 1 · YOLOS-Small detector</h3>
+            <div id="loader-1"></div>
+            <p>Xenova/yolos-small · object-detection · WASM q8 · 56.96 MB · Pure ViT-Small + 100 [DET] tokens.</p>
+          </div>
+          <div class="mm-stage-card">
+            <h3>Stage 2 · Depth Anything v2 Small</h3>
+            <div id="loader-2"></div>
+            <p>onnx-community/depth-anything-v2-small · depth-estimation · WASM q8 · 27.26 MB · relative inverse depth.</p>
+          </div>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite">Loading a sample photo…</p>
+      </section>
+
+      <section class="panel" aria-labelledby="scene-h">
+        <h2 id="scene-h">Scene input &amp; spatial overlay</h2>
+        <div class="ys-samples sample-strip" id="samples" role="group" aria-label="Sample photos"></div>
+
+        <label class="ys-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop a photo here, or click / tap to choose one</strong>
+          <span class="muted">Ctrl/⌘ + V paste works too. Both models run locally in separate Web Workers.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Choose a photo for 2-stage YOLOS-Small and Depth Anything v2 spatialization" />
+        </label>
+
+        <div class="ys-row">
+          <div class="ys-field">
+            <label for="thresh">Detection threshold: <output id="thresh-out" for="thresh">0.40</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.9" step="0.01" value="0.40" />
+          </div>
+          <div class="ys-field">
+            <label for="view-mode">Canvas backdrop</label>
+            <select id="view-mode">
+              <option value="photo">Original photo + depth-ranked boxes</option>
+              <option value="depth">Colorized depth map + boxes</option>
+            </select>
+          </div>
+          <button id="run-btn" type="button">Run spatializer</button>
+        </div>
+
+        <div class="ys-stage">
+          <div class="ys-frame">
+            <canvas id="stage" role="img" aria-label="Scene with YOLOS-Small boxes and Depth Anything v2 depth ranks"></canvas>
+            <div class="ys-layer" id="box-layer" role="group" aria-label="Detected objects — press to inspect spatial depth"></div>
+          </div>
+        </div>
+        <p id="sel-status" class="muted" role="status" aria-live="polite">Select a box or card to inspect its median relative depth.</p>
+
+        <div class="ys-metrics" aria-label="Spatializer telemetry">
+          <div class="ys-metric"><span>Stage 1 (YOLOS)</span><strong id="m-s1-ms">–</strong></div>
+          <div class="ys-metric"><span>Stage 2 (Depth)</span><strong id="m-s2-ms">–</strong></div>
+          <div class="ys-metric"><span>Foreground (≥ 0.65)</span><strong id="m-fg">–</strong></div>
+          <div class="ys-metric"><span>Mid-ground (0.35–0.65)</span><strong id="m-mid">–</strong></div>
+          <div class="ys-metric"><span>Background (&lt; 0.35)</span><strong id="m-bg">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inv-h">
+        <h2 id="inv-h">Depth-ordered scene inventory (nearest → farthest)</h2>
+        <div class="ys-row">
+          <button id="exp-csv" type="button" class="secondary" disabled>Export Spatial CSV</button>
+          <button id="exp-json" type="button" class="secondary" disabled>Export Spatial JSON</button>
+        </div>
+        <p id="export-status" class="muted" role="status" aria-live="polite"></p>
+
+        <div class="mm-cards" id="spatial-cards" aria-live="polite"></div>
+
+        <div class="ys-table-wrap">
+          <table class="ys-table">
+            <caption>Spatial object inventory ordered by median relative inverse depth (255 = nearest)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Class</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Band</th>
+                <th scope="col">Median depth</th>
+                <th scope="col">IQR (p25–p75)</th>
+                <th scope="col">Box [x1, y1, x2, y2]</th>
+              </tr>
+            </thead>
+            <tbody id="spatial-tbody">
+              <tr><td colspan="7" class="muted">Load both models and run the spatializer to rank objects by depth.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h">See inside — computing per-object median depth</h2>
+        <p>
+          Sampling the outer corners of a bounding box often picks up walls or sky behind the object. Here,
+          <code>computeBoxDepthStats()</code> reads an exact 256-bin histogram over the inner 70% core of each
+          YOLOS-Small box in the Depth Anything v2 inverse-depth map (`255` = nearest, `0` = farthest) and reports the
+          median plus interquartile range (`p25–p75`) in O(box area) with zero sorting allocations.
+        </p>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="833-903" data-label="yolos-core.mjs — computeBoxDepthStats()">
+          <summary>Show the code — inner-core 256-bin depth median and IQR calculation</summary>
+        </details>
+        <details class="show-code" data-src="../yolos-core.mjs" data-lines="918-932" data-label="yolos-core.mjs — buildSpatialInventory()">
+          <summary>Show the code — foreground / mid-ground / background ranking</summary>
+        </details>
+        <details class="show-code" data-src="../depth-worker.js" data-lines="121-186" data-label="depth-worker.js — estimate()">
+          <summary>Show the code — Stage 2 Depth Anything v2 estimation &amp; off-thread colormap</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../wild/">← Wild: O(N²) Lab</a> ·
+      <a href="../">Back to YOLOS-Small overview</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../../lib/model-loader.js";
+      import {
+        buildSpatialInventory,
+        computeBoundedDimensions,
+        DEFAULT_THRESHOLD,
+        DETECTION_FLOOR,
+        filterDetections,
+        formatSpatialCsv,
+        formatSpatialJson,
+        SAMPLE_PHOTOS,
+        scaleDetections,
+        SIZE_MB,
+        STAGE2_SIZE_MB,
+      } from "../yolos-core.mjs";
+      import {
+        DepthAnythingClient,
+        drawScene,
+        injectStyles,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        renderBoxButtons,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        sourceSize,
+        triggerBlobDownload,
+        wireImageInput,
+        YolosEngine,
+      } from "../yolos.js";
+
+      injectStyles();
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const canvas = $("stage");
+      const layer = $("box-layer");
+      const fileInput = $("file-input");
+      const thresh = $("thresh");
+      const viewMode = $("view-mode");
+      const runBtn = $("run-btn");
+
+      const detector = new YolosEngine();
+      const depthClient = new DepthAnythingClient();
+
+      let s1Ready = false;
+      let s2Ready = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let elapsedTimer = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let s1 = null; // { detections, width, height, toSource, sourceWidth, sourceHeight, ms }
+      let s2 = null; // { width, height, gray, bitmap, ms }
+      let selectedId = null;
+
+      function stopElapsedTimer() {
+        if (elapsedTimer) {
+          clearInterval(elapsedTimer);
+          elapsedTimer = 0;
+        }
+      }
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+      const emptyRow = (tbody, cols, text) => {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      };
+
+      function currentSpatial() {
+        if (!s1 || !s2) return null;
+        const shown = filterDetections(s1.detections, { threshold: Number(thresh.value) });
+        return buildSpatialInventory(shown, s2.gray, s2.width, s2.height);
+      }
+
+      function syncControls() {
+        fileInput.disabled = busy;
+        for (const b of document.querySelectorAll(".ys-sample")) b.disabled = busy;
+        runBtn.disabled = busy || !source || (!s1Ready && !s2Ready);
+        const spatial = currentSpatial();
+        const canExport = Boolean(spatial && spatial.items.length);
+        $("exp-csv").disabled = !canExport;
+        $("exp-json").disabled = !canExport;
+      }
+
+      function bandClass(band) {
+        if (band === "foreground") return "mm-band mm-band-fg";
+        if (band === "mid-ground") return "mm-band mm-band-mid";
+        return "mm-band mm-band-bg";
+      }
+
+      function renderAll() {
+        $("thresh-out").textContent = Number(thresh.value).toFixed(2);
+        if (!source) return;
+        const dims = s1
+          ? { width: s1.width, height: s1.height }
+          : s2
+            ? { width: s2.width, height: s2.height }
+            : computeBoundedDimensions(sourceSize(source).width, sourceSize(source).height, 1280);
+        const shown = s1 ? filterDetections(s1.detections, { threshold: Number(thresh.value) }) : [];
+        const spatial = currentSpatial();
+        const displayList = spatial ? spatial.items : shown;
+        if (selectedId && !displayList.some((d) => d.id === selectedId)) selectedId = null;
+
+        const useDepth = viewMode.value === "depth" && s2?.bitmap;
+        drawScene(canvas, source, displayList, {
+          width: dims.width,
+          height: dims.height,
+          selectedId,
+          depthBitmap: useDepth ? s2.bitmap : null,
+          tagText: spatial ? (d) => `#${d.depthRank} ${d.label} (${d.depth.band})` : null,
+        });
+        renderBoxButtons(layer, displayList, {
+          width: dims.width,
+          height: dims.height,
+          selectedId,
+          onSelect: (d) => {
+            selectedId = selectedId === d.id ? null : d.id;
+            renderAll();
+            layer.querySelector(`[data-det-id="${d.id}"]`)?.focus({ preventScroll: true });
+            $("sel-status").textContent = selectedId
+              ? d.depth
+                ? `#${d.depthRank} ${d.label} (${(d.score * 100).toFixed(1)}%) · ${d.depth.band} · median depth ${d.depth.median}/255 (${d.depth.depthNorm.toFixed(2)})`
+                : `${d.label} (${(d.score * 100).toFixed(1)}%) — run Stage 2 for depth rank.`
+              : "Selection cleared.";
+          },
+        });
+
+        $("m-s1-ms").textContent = s1 ? `${s1.ms} ms` : "–";
+        $("m-s2-ms").textContent = s2 ? `${s2.ms} ms` : "–";
+        if (!spatial) {
+          for (const id of ["m-fg", "m-mid", "m-bg"]) $(id).textContent = "–";
+          $("spatial-cards").replaceChildren();
+          emptyRow($("spatial-tbody"), 7, "Load both models and run the spatializer to rank objects by depth.");
+          syncControls();
+          return;
+        }
+        $("m-fg").textContent = String(spatial.bands.foreground);
+        $("m-mid").textContent = String(spatial.bands["mid-ground"]);
+        $("m-bg").textContent = String(spatial.bands.background);
+
+        $("spatial-cards").replaceChildren(...spatial.items.map((it) => {
+          const card = document.createElement("article");
+          card.className = "mm-card";
+          const h = document.createElement("h3");
+          h.textContent = `#${it.depthRank} · ${it.label} (${(it.score * 100).toFixed(1)}%)`;
+          const badge = document.createElement("span");
+          badge.className = bandClass(it.depth.band);
+          badge.textContent = `${it.depth.band} · ${it.depth.depthNorm.toFixed(2)}`;
+          const stats = document.createElement("p");
+          stats.className = "muted ys-mono";
+          stats.textContent = `median ${it.depth.median}/255 · IQR ${it.depth.p25}–${it.depth.p75}`;
+          card.append(h, badge, stats);
+          return card;
+        }));
+
+        if (!spatial.items.length) {
+          emptyRow($("spatial-tbody"), 7, `No objects above ${Number(thresh.value).toFixed(2)}. Lower the detection threshold.`);
+        } else {
+          $("spatial-tbody").replaceChildren(...spatial.items.map((it) => {
+            const tr = document.createElement("tr");
+            if (it.id === selectedId) tr.setAttribute("aria-current", "true");
+            const b = it.box;
+            tr.append(
+              cell(`#${it.depthRank}`, "ys-mono"),
+              cell(it.label),
+              cell(`${(it.score * 100).toFixed(1)}%`, "ys-mono"),
+              cell(it.depth.band),
+              cell(`${it.depth.median}/255 (${it.depth.depthNorm.toFixed(2)})`, "ys-mono"),
+              cell(`${it.depth.p25}–${it.depth.p75}`, "ys-mono"),
+              cell(`[${Math.round(b.xmin)}, ${Math.round(b.ymin)}, ${Math.round(b.xmax)}, ${Math.round(b.ymax)}]`, "ys-mono"),
+            );
+            return tr;
+          }));
+        }
+        syncControls();
+      }
+
+      async function runPipeline() {
+        if (!source || busy || (!s1Ready && !s2Ready)) return;
+        const my = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          const prep = prepareRgb(source, { maxEdge: 1280 });
+          if (s1Ready && !s1) {
+            const t0 = performance.now();
+            stopElapsedTimer();
+            setStatus(`Stage 1: running YOLOS-Small on ${sourceLabel}… 0.0 s`);
+            elapsedTimer = setInterval(() => {
+              if (my !== runSeq) return;
+              setStatus(`Stage 1: running YOLOS-Small on ${sourceLabel}… ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+            }, 250);
+            const detRes = await detector.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR });
+            stopElapsedTimer();
+            if (my !== runSeq) return;
+            s1 = { ...detRes, toSource: prep.toSource, sourceWidth: prep.sourceWidth, sourceHeight: prep.sourceHeight };
+            renderAll();
+          }
+          if (s2Ready && !s2) {
+            setStatus(`Stage 2: running Depth Anything v2 Small on ${sourceLabel}…`);
+            const depthRes = await depthClient.estimate({ rgb: prep.rgb, width: prep.width, height: prep.height });
+            if (my !== runSeq) return;
+            s2 = depthRes;
+            renderAll();
+          }
+          if (s1 && s2) {
+            const sp = currentSpatial();
+            setStatus(`Spatialized ${sp.total} object(s): ${sp.bands.foreground} foreground, ${sp.bands["mid-ground"]} mid-ground, ${sp.bands.background} background (YOLOS ${s1.ms} ms + Depth ${s2.ms} ms).`, "ok");
+          } else if (s1) {
+            setStatus(`Stage 1 finished (${s1.ms} ms). Load Stage 2 (Depth Anything v2) to rank objects by depth.`);
+          } else if (s2) {
+            setStatus(`Stage 2 depth map finished (${s2.ms} ms). Load Stage 1 (YOLOS-Small) to detect objects.`);
+          }
+        } catch (err) {
+          stopElapsedTimer();
+          if (my !== runSeq || err?.isDisposed) return;
+          setStatus(`Spatializer failed: ${err?.message || err}`, "err");
+        } finally {
+          stopElapsedTimer();
+          if (my === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function setSource(newSource, label, url = null) {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        s1 = null;
+        s2 = null;
+        selectedId = null;
+        runSeq += 1;
+        stopElapsedTimer();
+        busy = false;
+        renderAll();
+        if (s1Ready || s2Ready) await runPipeline();
+        else setStatus(`"${label}" is ready — load both models above to run the spatializer.`);
+      }
+
+      function markSample(id) {
+        for (const b of document.querySelectorAll(".ys-sample")) b.setAttribute("aria-pressed", b.dataset.id === id ? "true" : "false");
+      }
+
+      async function selectSample(sample) {
+        const my = ++imgSeq;
+        markSample(sample.id);
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Could not load sample: ${err?.message || err}`, "err");
+        }
+      }
+
+      async function handleFiles(files, how) {
+        const file = files[0];
+        const my = ++imgSeq;
+        markSample("");
+        setStatus(`Decoding ${how === "paste" ? "pasted image" : `"${file.name}"`}…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+        }
+      }
+
+      $("samples").replaceChildren(...SAMPLE_PHOTOS.slice(0, 6).map((s, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "ys-sample";
+        b.dataset.id = s.id;
+        b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+        const img = document.createElement("img");
+        img.src = resolveMediaUrl(s.path);
+        img.alt = s.alt;
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.width = 160;
+        img.height = 107;
+        const span = document.createElement("span");
+        span.textContent = s.label;
+        b.append(img, span);
+        b.addEventListener("click", () => void selectSample(s));
+        return b;
+      }));
+
+      function exportSpatial(kind) {
+        const spatial = currentSpatial();
+        if (!spatial || !spatial.items.length) return;
+        const generatedAt = new Date().toISOString();
+        const stamp = generatedAt.replace(/[:.]/g, "-");
+        const scaled = {
+          ...spatial,
+          items: scaleDetections(spatial.items, s1.toSource || 1).map((d, i) => ({ ...spatial.items[i], box: d.box })),
+        };
+        const meta = {
+          name: sourceLabel || "image.jpg",
+          width: s1.sourceWidth || s1.width,
+          height: s1.sourceHeight || s1.height,
+          threshold: Number(thresh.value),
+          generatedAt,
+        };
+        const isCsv = kind === "csv";
+        const body = isCsv ? formatSpatialCsv(scaled.items, meta) : formatSpatialJson(scaled, meta);
+        const filename = isCsv ? `yolos-depth-spatial-${stamp}.csv` : `yolos-depth-spatial-${stamp}.json`;
+        triggerBlobDownload(new Blob([body], { type: isCsv ? "text/csv;charset=utf-8" : "application/json" }), filename);
+        $("export-status").textContent = `Exported ${filename} (${scaled.items.length} depth-ranked object(s)).`;
+      }
+
+      wireImageInput({
+        input: fileInput,
+        dropZone: $("drop-zone"),
+        onFiles: handleFiles,
+        onReject: (msg) => setStatus(msg, "err"),
+        isLocked: () => busy,
+      });
+      thresh.addEventListener("input", renderAll);
+      viewMode.addEventListener("change", renderAll);
+      runBtn.addEventListener("click", () => void runPipeline());
+      $("exp-csv").addEventListener("click", () => exportSpatial("csv"));
+      $("exp-json").addEventListener("click", () => exportSpatial("json"));
+
+      const loader1 = createModelLoader({
+        mount: $("loader-1"),
+        label: "YOLOS-Small",
+        group: false,
+        model: {
+          modelId: "Xenova/yolos-small",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await detector.load(onProgress);
+          return detector;
+        },
+        onReady: () => {
+          s1Ready = true;
+          syncControls();
+          if (source && !s1 && !busy) void runPipeline();
+        },
+        onError: (err) => {
+          s1Ready = false;
+          stopElapsedTimer();
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Stage 1 (YOLOS-Small) failed to load: ${err?.message || err}. Use Retry.`, "err");
+        },
+        dispose: async () => {
+          runSeq += 1;
+          stopElapsedTimer();
+          s1Ready = false;
+          busy = false;
+          detector.dispose("YOLOS-Small released from memory");
+        },
+        onDispose: () => {
+          s1Ready = false;
+          stopElapsedTimer();
+          busy = false;
+          syncControls();
+          setStatus(
+            s2Ready
+              ? "Stage 1 (YOLOS-Small) released from memory. Stage 2 (Depth Anything v2) remains ready."
+              : "Stage 1 (YOLOS-Small) released from memory.",
+          );
+        },
+      });
+
+      const loader2 = createModelLoader({
+        mount: $("loader-2"),
+        label: "Depth Anything v2 Small",
+        group: false,
+        model: {
+          modelId: "onnx-community/depth-anything-v2-small",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: STAGE2_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await depthClient.load(onProgress);
+          return depthClient;
+        },
+        onReady: () => {
+          s2Ready = true;
+          syncControls();
+          if (source && !s2 && !busy) void runPipeline();
+        },
+        onError: (err) => {
+          s2Ready = false;
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Stage 2 (Depth Anything v2) failed to load: ${err?.message || err}. Use Retry.`, "err");
+        },
+        dispose: async () => {
+          runSeq += 1;
+          s2Ready = false;
+          busy = false;
+          depthClient.dispose("Depth Anything v2 released from memory");
+        },
+        onDispose: () => {
+          s2Ready = false;
+          busy = false;
+          syncControls();
+          setStatus(
+            s1Ready
+              ? "Stage 2 (Depth Anything v2) released from memory. Stage 1 (YOLOS-Small) remains ready."
+              : "Stage 2 (Depth Anything v2) released from memory.",
+          );
+        },
+      });
+
+      createModelPack({
+        mount: document.querySelector("[data-model-pack]"),
+        loaders: [loader1, loader2],
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        stopElapsedTimer();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        revokePendingDownloads();
+        detector.dispose("Page closed");
+        depthClient.dispose("Page closed");
+      });
+
+      thresh.value = String(DEFAULT_THRESHOLD);
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>
