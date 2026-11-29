@@ -107,6 +107,20 @@ const CONTRACT_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const SOUND_LAB_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "audio/*": Object.freeze([".wav", ".mp3", ".ogg", ".webm", ".flac", ".m4a"]),
+      "audio/wav": Object.freeze([".wav"]),
+      "audio/mpeg": Object.freeze([".mp3"]),
+      "audio/ogg": Object.freeze([".ogg"]),
+      "audio/webm": Object.freeze([".webm"]),
+      "audio/flac": Object.freeze([".flac"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -376,6 +390,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "⚖️",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: CONTRACT_FILE_HANDLERS,
+  }),
+  "foley.webai.show": Object.freeze({
+    host: "foley.webai.show",
+    slug: "sound-lab",
+    mount: "/showcases/sound-lab",
+    name: "Sound Lab — Acoustic Stem Separator & CLAP Event Timeline · Web AI Showcase",
+    shortName: "Sound Lab",
+    description:
+      "Zero-upload acoustic stem separator, speech-noise profiler, and zero-shot CLAP sound-event timeline studio chaining GTCRN (1 MB), Silero VAD v5 (2 MB), and LAION CLAP (160 MB) off the main thread in CPU WebAssembly.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎧",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: SOUND_LAB_FILE_HANDLERS,
   }),
 });
 

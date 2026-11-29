@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T05:38:56.757Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T05:46:25.421Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **430** · scanned: **430** · unique HF repos health-checked: **519**
-  (426 cited · 406 weight-serving · 46 config/tokenizer-only)
+- Built routes: **431** · scanned: **431** · unique HF repos health-checked: **521**
+  (427 cited · 407 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -311,6 +311,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mms-tts-russian` (transformers.js, q8): `Xenova/mms-tts-rus`
 - `mms-tts-yoruba` (transformers.js, q8): `Xenova/mms-tts-yor`
 - `pp-ocrv5-mobile` (raw-ort, fp32): `PaddlePaddle/PP-OCRv5_mobile_det_onnx`
+- `distilbart-xsum-12-6` (transformers.js, q8): `Xenova/distilbart-xsum-12-6`
 - `dinov2-registers` (transformers.js, q8): `onnx-community/dinov2-with-registers-small`
 - `autonlp-gibberish-detector-492513457` (unknown, fp32): `Xenova/distilbert-base-uncased-finetuned-sst-2-english`, `madhurjindal/autonlp-Gibberish-Detector-492513457` · config-only: `madhurjindal/autonlp-Gibberish-Detector-492513457`
 - `opus-mt-en-zh` (transformers.js, q8): `Xenova/opus-mt-en-zh`

@@ -682,6 +682,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["text/plain", "text/markdown", "text/csv", "application/json"],
     sampleLocalFile: "app.js",
   },
+  "foley.webai.show": {
+    mount: "/showcases/sound-lab",
+    name: "Sound Lab — Acoustic Stem Separator & CLAP Event Timeline · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/ogg", "audio/webm", "audio/flac"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -793,7 +800,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   );
   assert.deepEqual(
     micSelfHosts.sort(),
-    ["melody.webai.show", "radio.webai.show", "scribe.webai.show", "studio.webai.show", "voice.webai.show"],
+    ["foley.webai.show", "melody.webai.show", "radio.webai.show", "scribe.webai.show", "studio.webai.show", "voice.webai.show"],
     "microphone=(self) granted only to audio apps",
   );
 
