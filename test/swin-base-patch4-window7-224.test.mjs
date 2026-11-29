@@ -677,12 +677,36 @@ test("static invariants across all 5 routes: tokens, a11y, worker epochs, litera
       const linesMatch = attrs.match(/data-lines="(\d+)-(\d+)"/);
       assert.ok(srcMatch && linesMatch, `${rel} show-code must specify data-src and data-lines`);
       const targetFile = path.resolve(path.dirname(routePath), srcMatch[1]);
-      const lineCount = fs.readFileSync(targetFile, "utf8").split("\n").length;
+      const allLines = fs.readFileSync(targetFile, "utf8").split("\n");
+      const lineCount = allLines.length;
       const start = Number(linesMatch[1]);
       const end = Number(linesMatch[2]);
       assert.ok(
         start >= 1 && end >= start && end <= lineCount,
         `${rel} data-lines ${start}-${end} out of bounds (1..${lineCount}) for ${srcMatch[1]}`,
+      );
+      const slice = allLines.slice(start - 1, end).join("\n");
+      let braces = 0;
+      let parens = 0;
+      for (const ch of slice) {
+        if (ch === "{") braces += 1;
+        else if (ch === "}") braces -= 1;
+        else if (ch === "(") parens += 1;
+        else if (ch === ")") parens -= 1;
+        assert.ok(
+          braces >= 0 && parens >= 0,
+          `${rel} unbalanced delimiter in ${srcMatch[1]}:${start}-${end}`,
+        );
+      }
+      assert.equal(
+        braces,
+        0,
+        `${rel} unbalanced braces (${braces}) in ${srcMatch[1]}:${start}-${end}`,
+      );
+      assert.equal(
+        parens,
+        0,
+        `${rel} unbalanced parens (${parens}) in ${srcMatch[1]}:${start}-${end}`,
       );
     }
   }
