@@ -642,13 +642,25 @@ test("all 5 routes: landmarks, loaders, literal IDs, uploads, Pack Bar, and vm.S
   assert.equal([...mm.matchAll(/group: false/g)].length, 2, "both stage loaders pass group: false");
   assert.match(mm, /modelId: "onnx-community\/ModernBERT-large-ONNX"/);
   assert.match(mm, /modelId: "onnx-community\/ModernBERT-base-ONNX"/);
+  assert.match(mm, /lastCompare\?\.bothRan === true/);
+  assert.match(mm, /maskedPrompt:\s*lastCompare\.promptText/);
 
   const ov = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
   assert.match(ov, /textInput\.addEventListener\("input"/);
+  assert.match(ov, /!hasInputError && !runStatus\.classList\.contains\("err"\)/);
+
+  const bs = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
+  assert.match(bs, /function resetAuditDisplay\(\)/);
+  assert.match(bs, /function resetCalibrationDisplay\(\)/);
+
+  const pr = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.match(pr, /buildExportRows\(\)\.length > 0/);
+  assert.match(pr, /let nextCsvPayload = null;/);
 
   const wd = fs.readFileSync(path.join(MODEL_DIR, "wild/index.html"), "utf8");
   assert.match(wd, /id="cancelSuiteBtn"/);
-  assert.match(wd, /if \(suiteCancelled\) \{[\s\S]*?\}\s*if \(mySeq !== suiteSeq\) return;/);
+  assert.match(wd, /if \(mySeq !== suiteSeq\) return;\s*if \(suiteCancelled\) \{/);
+  assert.match(wd, /const myPair = \+\+pairSeq;/);
 });
 
 test("conformance.json and _questions.json are schema-valid", () => {

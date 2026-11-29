@@ -256,7 +256,7 @@
         $("candCountRange").disabled = inputsOff;
         $("runS1Btn").disabled = !s1Ready || busy || readingFile || hasInputError;
         $("runCompareBtn").disabled = !s1Ready || !s2Ready || busy || readingFile || hasInputError;
-        const canExport = !busy && Boolean(lastCompare?.rows?.length);
+        const canExport = !busy && lastCompare?.bothRan === true && Boolean(lastCompare?.rows?.length);
         $("exportCsvBtn").disabled = !canExport;
         $("exportJsonBtn").disabled = !canExport;
         for (const b of $("presetBar").querySelectorAll("button")) {
@@ -306,13 +306,13 @@
         );
       }
 
-      function renderComparison(comp, lMs, bMs, lNan, bNan, bothRan) {
-        lastCompare = comp;
+      function renderComparison(comp, lMs, bMs, lNan, bNan, bothRan, promptText = "") {
         const rows = comp?.rows || [];
         if (!rows.length) {
           clearComparisonDisplay();
           return;
         }
+        lastCompare = { ...comp, bothRan: Boolean(bothRan), promptText: String(promptText ?? "") };
         $("mLargeTop").textContent = comp.largeTop1 || "–";
         $("mBaseTop").textContent = bothRan ? (comp.baseTop1 || "–") : "Stage 2 pending";
         $("mAgree").textContent = bothRan
@@ -367,6 +367,7 @@
         if (norm.normalizedFrom) $("maskedInput").value = norm.text;
         if (!norm.text.includes(MASK_TOKEN)) {
           hasInputError = true;
+          clearComparisonDisplay();
           setStatus("Prompt must include [MASK], <|mask|>, or ___.", true);
           syncControls();
           return;
@@ -381,6 +382,11 @@
           const s1 = await largeEngine.fill(norm.text, { topk });
           if (mySeq !== chainSeq || !s1Ready) return;
           const preds = s1.masks[0]?.predictions || [];
+          if (!s1.maskCount || !preds.length) {
+            clearComparisonDisplay();
+            setStatus("No [MASK] token found after tokenization (check input or 8,192-token truncation).", true);
+            return;
+          }
           const rows = preds.map((p) => ({
             token: p.token,
             largeProb: p.prob,
@@ -406,10 +412,12 @@
             s1.nanCount || 0,
             0,
             false,
+            norm.text,
           );
           setStatus(`Stage 1 (ModernBERT-Large) predicted "${preds[0]?.token ?? "–"}" in ${s1.ms} ms. Initialise Stage 2 to compute KL divergence.`);
         } catch (err) {
           if (err?.isDisposed) return;
+          clearComparisonDisplay();
           setStatus(`Stage 1 failed: ${err.message}`, true);
         } finally {
           busy = false;
@@ -423,6 +431,7 @@
         if (norm.normalizedFrom) $("maskedInput").value = norm.text;
         if (!norm.text.includes(MASK_TOKEN)) {
           hasInputError = true;
+          clearComparisonDisplay();
           setStatus("Prompt must include [MASK], <|mask|>, or ___.", true);
           syncControls();
           return;
@@ -443,6 +452,11 @@
 
           const lPreds = s1Fill.masks[0]?.predictions || [];
           const bPreds = s2Fill.masks[0]?.predictions || [];
+          if (!s1Fill.maskCount || !s2Fill.maskCount || !lPreds.length || !bPreds.length) {
+            clearComparisonDisplay();
+            setStatus("No [MASK] token found after tokenization (check input or 8,192-token truncation).", true);
+            return;
+          }
           const seen = new Set();
           const unionWords = [];
           for (const p of [...lPreds, ...bPreds]) {
@@ -466,7 +480,7 @@
           const lNan = (s1Fill.nanCount || 0) + (s1Scores.nanCount || 0);
           const bNan = (s2Fill.nanCount || 0) + (s2Scores.nanCount || 0);
 
-          renderComparison(comp, lMs, bMs, lNan, bNan, true);
+          renderComparison(comp, lMs, bMs, lNan, bNan, true, norm.text);
           setStatus(
             `Large ("${largeTop1}") vs Base ("${baseTop1}"): ${
               comp.top1Agreement ? "AGREE" : "DIVERGE"
@@ -474,6 +488,7 @@
           );
         } catch (err) {
           if (err?.isDisposed) return;
+          clearComparisonDisplay();
           setStatus(`Comparison failed: ${err.message}`, true);
         } finally {
           busy = false;
@@ -493,7 +508,7 @@
       $("maskedInput").addEventListener("input", clearInputError);
 
       $("exportCsvBtn").addEventListener("click", () => {
-        if (!lastCompare?.rows?.length) return;
+        if (lastCompare?.bothRan !== true || !lastCompare?.rows?.length) return;
         const csv = formatExportCsv(
           lastCompare.rows.map((r) => ({
             token: r.token,
@@ -522,11 +537,11 @@
       });
 
       $("exportJsonBtn").addEventListener("click", () => {
-        if (!lastCompare) return;
+        if (lastCompare?.bothRan !== true) return;
         const json = formatExportJson({
           route: "multi-model",
           stage2Model: "onnx-community/ModernBERT-base-ONNX",
-          maskedPrompt: $("maskedInput").value,
+          maskedPrompt: lastCompare.promptText,
           comparison: lastCompare,
         });
         triggerTextDownload("modernbert-large-vs-base-kl.json", json, "application/json;charset=utf-8");
@@ -543,6 +558,7 @@
           setStatus(`Loaded "${docs[0].title}" into comparison prompt.`);
         } catch (err) {
           hasInputError = true;
+          clearComparisonDisplay();
           setStatus(err.message, true);
         } finally {
           readingFile = false;
@@ -562,6 +578,7 @@
         },
         onError: (err) => {
           hasInputError = true;
+          clearComparisonDisplay();
           syncControls();
           setStatus(err.message, true);
         },
@@ -614,6 +631,7 @@
           readingFile = false;
           chainSeq += 1;
           busy = false;
+          clearComparisonDisplay();
           const packSnap = pack?.getSnapshot?.();
           const siblingLoader = loader2;
           const s2Snap = siblingLoader?.getSnapshot?.();
@@ -628,7 +646,6 @@
           ) {
             setStatus("Stage 1 (Large) released from memory; Stage 2 ModernBERT-Base remains loaded.");
           } else {
-            clearComparisonDisplay();
             setStatus("Models released from memory (cached weights remain in browser storage).");
           }
           syncControls();
@@ -674,6 +691,7 @@
           readingFile = false;
           chainSeq += 1;
           busy = false;
+          clearComparisonDisplay();
           const packSnap = pack?.getSnapshot?.();
           const siblingLoader = loader1;
           const s1Snap = siblingLoader?.getSnapshot?.();
@@ -688,7 +706,6 @@
           ) {
             setStatus("Stage 2 (Base) released from memory; Stage 1 ModernBERT-Large remains loaded.");
           } else {
-            clearComparisonDisplay();
             setStatus("Models released from memory (cached weights remain in browser storage).");
           }
           syncControls();

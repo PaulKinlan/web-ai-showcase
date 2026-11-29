@@ -240,6 +240,10 @@
         $("clearQueueBtn").disabled = batchRunning || readingFile;
         $("csvColSel").disabled = batchRunning || readingFile;
         $("redactedChk").disabled = batchRunning || readingFile;
+        const canExport = !batchRunning && !readingFile && buildExportRows().length > 0;
+        $("exportCsvBtn").disabled = !canExport;
+        $("exportJsonBtn").disabled = !canExport;
+        $("exportMdBtn").disabled = !canExport;
       }
 
       function renderMetrics() {
@@ -327,14 +331,16 @@
         syncControls();
         try {
           const added = [];
-          lastCsvPayload = null;
-          $("csvColWrap").hidden = true;
+          let nextCsvPayload = null;
+          let nextHeaders = null;
+          let nextSelectedCol = 0;
           for (const f of files) {
             const raw = await f.text();
             const parsed = parseUploadedDocuments(raw, f.name, { splitBlocks: true });
             if (f.name.toLowerCase().endsWith(".csv") && parsed[0]?.csvHeaders) {
-              lastCsvPayload = { raw, name: f.name };
-              populateCsvColumnPicker(parsed[0].csvHeaders, parsed[0].selectedColumn);
+              nextCsvPayload = { raw, name: f.name };
+              nextHeaders = parsed[0].csvHeaders;
+              nextSelectedCol = parsed[0].selectedColumn;
             }
             for (const doc of parsed) {
               added.push({
@@ -346,6 +352,12 @@
                 error: null,
               });
             }
+          }
+          lastCsvPayload = nextCsvPayload;
+          if (nextCsvPayload && nextHeaders) {
+            populateCsvColumnPicker(nextHeaders, nextSelectedCol);
+          } else {
+            $("csvColWrap").hidden = true;
           }
           queue = added;
           clearInputError();
@@ -436,6 +448,13 @@
           }
         } catch (err) {
           if (err?.isDisposed) return;
+          for (const item of queue) {
+            if (item.state === "running") {
+              item.state = "error";
+              item.error = err.message;
+            }
+          }
+          renderTable();
           setStatus(`Batch failed: ${err.message}`, true);
         } finally {
           if (myEpoch === batchEpoch) {
@@ -616,6 +635,19 @@
           batchCancelled = false;
           readingFile = false;
           hasInputError = false;
+          let hadInterrupted = false;
+          for (const item of queue) {
+            if (item.state === "running" || item.state === "queued") {
+              if (item.state === "running") hadInterrupted = true;
+              item.state = "cancelled";
+            }
+          }
+          if (hadInterrupted) {
+            const doneCount = queue.filter((q) => q.state === "done").length;
+            $("batchProgress").value = doneCount;
+            $("batchProgressText").textContent = queue.length ? `${doneCount} / ${queue.length}` : "idle";
+            renderTable();
+          }
           syncControls();
           setStatus("Model released from memory.");
         },

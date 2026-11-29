@@ -183,6 +183,7 @@
       let busy = false;
       let suiteCancelled = false;
       let suiteSeq = 0;
+      let pairSeq = 0;
       let hasInputError = false;
 
       const biasPreset = WILD_STRESS_PROBES.find((p) => p.id === "bias-counterfactual");
@@ -321,12 +322,12 @@
             await yieldToMain();
           }
 
+          if (mySeq !== suiteSeq) return;
           if (suiteCancelled) {
             resetSuiteDisplay();
             setStatus("Adversarial sweep cancelled — partial results discarded.");
             return;
           }
-          if (mySeq !== suiteSeq) return;
 
           $("wCount").textContent = `${rows.length} / 6`;
           $("wCoref").textContent = corefSummary;
@@ -348,7 +349,7 @@
           );
           setStatus(`Completed all 6 adversarial cloze traps in ${totalMs} ms (${totalNan} NaN).`);
         } catch (err) {
-          if (err?.isDisposed) return;
+          if (err?.isDisposed || mySeq !== suiteSeq) return;
           resetSuiteDisplay();
           setStatus(`Adversarial suite failed: ${err.message}`, true);
         } finally {
@@ -381,12 +382,16 @@
           return;
         }
         clearInputError();
+        const myPair = ++pairSeq;
+        suiteCancelled = false;
         busy = true;
         syncControls();
         setStatus("Scoring counterfactual candidate probabilities…");
         try {
           const a = await engine.scoreCandidates(normA.text, cands);
+          if (myPair !== pairSeq || !isReady) return;
           const b = await engine.scoreCandidates(normB.text, cands);
+          if (myPair !== pairSeq || !isReady) return;
           const rows = cands.map((word, idx) => {
             const sa = a.scores[idx];
             const sb = b.scores[idx];
@@ -421,12 +426,14 @@
           );
           setStatus(`Scored ${rows.length} counterfactual candidates in ${a.ms + b.ms} ms.`);
         } catch (err) {
-          if (err?.isDisposed) return;
+          if (err?.isDisposed || myPair !== pairSeq) return;
           resetPairDisplay();
           setStatus(`Counterfactual scoring failed: ${err.message}`, true);
         } finally {
-          busy = false;
-          syncControls();
+          if (myPair === pairSeq) {
+            busy = false;
+            syncControls();
+          }
         }
       }
 
@@ -477,6 +484,7 @@
         dispose: async () => {
           suiteCancelled = false;
           suiteSeq += 1;
+          pairSeq += 1;
           engine.dispose("ModernBERT-Large released from memory");
         },
         onDispose: () => {
