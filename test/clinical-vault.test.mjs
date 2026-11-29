@@ -568,6 +568,13 @@ test("clinical-vault satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tok
   assert.equal(STAGE1_SIZE_MB, 108.51);
   assert.equal(STAGE2_SIZE_MB, 26.9);
   assert.equal(TOTAL_PACK_SIZE_MB, 135.4);
+  if (/\bTOTAL_PACK_SIZE_MB\b/.test(js)) {
+    const coreImport = /import\s*\{([\s\S]*?)\}\s*from\s*["']\.\/clinical-core\.mjs["']/.exec(js);
+    assert.ok(
+      coreImport && /\bTOTAL_PACK_SIZE_MB\b/.test(coreImport[1]),
+      "app.js references TOTAL_PACK_SIZE_MB without importing it from ./clinical-core.mjs",
+    );
+  }
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage1)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage2)));
 

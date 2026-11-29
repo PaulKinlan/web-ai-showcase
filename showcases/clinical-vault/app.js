@@ -29,6 +29,7 @@ import {
   STAGE1_SIZE_MB,
   STAGE2_DTYPE,
   STAGE2_SIZE_MB,
+  TOTAL_PACK_SIZE_MB,
 } from "./clinical-core.mjs";
 
 export const WORKER_URLS = Object.freeze({
