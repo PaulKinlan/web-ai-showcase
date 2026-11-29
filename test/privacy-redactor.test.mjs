@@ -131,6 +131,16 @@ test("showcases/privacy-redactor/index.html enforces design-system tokens, share
   const styleBlock = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] || "";
   assert.doesNotMatch(styleBlock, /#[0-9a-fA-F]{3,8}\b/, "privacy-redactor CSS must use tokens only");
   assert.match(html, /lib\/show-code\.js/);
+  assert.match(html, /id="engine-models"/);
+  assert.match(html, /<div data-model-pack><\/div>/);
+  assert.ok(
+    html.indexOf('id="stageCanvas"') < html.indexOf('id="engine-models"'),
+    "Redaction canvas workspace must precede Engine & Local Models section",
+  );
+  assert.ok(
+    html.indexOf("<div data-model-pack></div>") < html.indexOf('id="loader-ocr"'),
+    "Model pack mount must precede individual loader slots",
+  );
   assert.match(js, /createModelLoader/);
   assert.match(js, /PpOcrEngine/);
   assert.match(js, /PIIEngine/);

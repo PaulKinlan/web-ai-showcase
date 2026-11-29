@@ -571,6 +571,11 @@ test("clear-write satisfies app-shell, workers, NON_LITERAL_STAGE_PATTERNS, desi
   assert.match(html, /<nav class="studio-brand crumbs" aria-label="Breadcrumb">/);
   assert.match(html, /<main id="content" tabindex="-1">/);
   assert.match(html, /<div data-model-pack><\/div>/);
+  assert.doesNotMatch(html, /class="studio-pills"/, "studio-bar must stay free of pastel pill clusters");
+  assert.ok(
+    html.indexOf('id="readerSurface"') < html.indexOf('id="engine-models"'),
+    "Focus Reader workspace must precede Engine & Local Models section",
+  );
   assert.ok(
     html.indexOf("<div data-model-pack></div>") < html.indexOf("cw-stage-cards"),
     "Pack Bar must sit above .cw-stage-cards",
@@ -608,6 +613,8 @@ test("clear-write satisfies app-shell, workers, NON_LITERAL_STAGE_PATTERNS, desi
   assert.match(js, /modelId: "KittenML\/kitten-tts-nano-0\.8-int8"/);
   assert.match(js, /modelId: "grazh\/agentlans-flan-t5-small-simplifier-onnx-v2"/);
   assert.match(js, /\.\.\/\.\.\/models\/kitten-tts-nano-0-8\/worker\.js/);
+  assert.match(js, /tuckIndividual:\s*true/);
+  assert.doesNotMatch(js, /tuckIndividual:\s*false/);
   assert.equal((js.match(/group: false/g) || []).length, 3);
   assert.match(js, /s1ReleasedAt\s*=\s*-Infinity/);
   assert.match(js, /s2ReleasedAt\s*=\s*-Infinity/);
@@ -636,6 +643,8 @@ test("clear-write satisfies app-shell, workers, NON_LITERAL_STAGE_PATTERNS, desi
   assert.match(css, /::highlight\(cw-spoken-active\)/);
   assert.match(css, /\.cw-meta-pill\s*\{[^}]*max-inline-size:\s*100%/s);
   assert.match(css, /\.cw-meta-pill\s*\{[^}]*text-overflow:\s*ellipsis/s);
+  const fileBtnRule = css.match(/\.file-btn\s*\{[^}]*\}/)?.[0] || "";
+  assert.doesNotMatch(fileBtnRule, /dashed/, ".file-btn action control must use a crisp solid border");
 
   const manifest = JSON.parse(read("showcases/clear-write/manifest.webmanifest"));
   assert.equal(manifest.display, "standalone");

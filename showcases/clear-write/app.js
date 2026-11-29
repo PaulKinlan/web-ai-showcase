@@ -1004,8 +1004,8 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
       preferCustomHighlights: state.preferCustomHighlights,
     });
     highlightModePill.textContent = res.mode === "css-highlights"
-      ? `CSS.highlights (${res.rangeCount} ranges)`
-      : `<mark> DOM (${res.rangeCount} spans)`;
+      ? `${res.rangeCount} active`
+      : `${res.rangeCount} marks`;
   }
 
   function setHunkStatus(clauseId, hunkId, decision) {
@@ -1157,13 +1157,13 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
   function renderSpokenTimeline() {
     if (!state.spokenTimeline.length) {
       audioMetaPill.textContent = state.ready.stage2
-        ? "Ready · Click Read Aloud (KittenTTS)"
-        : "Awaiting Stage 2 (27.6 MB)";
+        ? "Ready to read aloud"
+        : "Voice model not loaded";
       spokenTimelineEl.replaceChildren(
         el("p", {
           class: "cw-empty-msg",
           textContent:
-            "Synthesize read-aloud audio to scrub spoken clauses in sync with 24 kHz playback.",
+            "Synthesize read-aloud audio to scrub spoken clauses in sync with playback.",
         }),
       );
       return;
@@ -1205,12 +1205,12 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
   function renderTokenInspector() {
     const t = state.tokenInspection;
     if (!t) {
-      tokenMetaPill.textContent = "Awaiting T5 decode";
+      tokenMetaPill.textContent = "Idle";
       tokenChipsEl.replaceChildren(
         el("p", {
           class: "cw-empty-msg",
           textContent:
-            "Run Stage 1 Grammar or Stage 3 Simplifier to inspect real SentencePiece tokens & cadence.",
+            "Run grammar proofing or simplification to inspect SentencePiece tokens and decode cadence.",
         }),
       );
       return;
@@ -1262,7 +1262,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     revokeAudioUrl();
     draftEditor.value = parsed.text;
     sourceMetaPill.textContent =
-      `${parsed.format.toUpperCase()} · ${state.clauses.length} clauses · 0 bytes uploaded`;
+      `${parsed.format.toUpperCase()} · ${state.clauses.length} clauses`;
     renderAll();
   }
 
@@ -1283,7 +1283,11 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
       title: preset.title,
       presetId: preset.id,
     });
-    setStatus(`Loaded "${preset.label}" (${state.clauses.length} clauses, 0 bytes uploaded).`);
+    setStatus(
+      state.ready.stage1
+        ? `Loaded "${preset.label}" (${state.clauses.length} clauses).`
+        : `Loaded "${preset.label}" (${state.clauses.length} clauses). Download local models below for proofing and read-aloud.`,
+    );
     if (state.ready.stage1 && !anyBusy() && !state.packing) {
       await runGrammarProofing();
     }
@@ -1657,7 +1661,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
   loaders.stage1 = createModelLoader({
     mount: $("loader-stage1"),
     group: false,
-    label: "Stage 1 · Grammar Synthesis",
+    label: "Grammar Proofing",
     model: {
       modelId: "Xenova/grammar-synthesis-small",
       runtime: "transformers.js",
@@ -1675,7 +1679,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
   loaders.stage2 = createModelLoader({
     mount: $("loader-stage2"),
     group: false,
-    label: "Stage 2 · KittenTTS Read-Aloud",
+    label: "Read-Aloud Voice",
     model: {
       modelId: "KittenML/kitten-tts-nano-0.8-int8",
       runtime: "onnxruntime-web",
@@ -1693,7 +1697,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
   loaders.stage3 = createModelLoader({
     mount: $("loader-stage3"),
     group: false,
-    label: "Stage 3 · Plain-Language Simplifier",
+    label: "Plain-Language Simplifier",
     model: {
       modelId: "grazh/agentlans-flan-t5-small-simplifier-onnx-v2",
       runtime: "transformers.js",
@@ -1721,10 +1725,10 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     corePack = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2],
-      title: "Clear Write Core Studio Pack (~122.6 MB CPU WASM · Grammar + Read-Aloud)",
+      title: "Local Writing & Voice Pack (~122.6 MB)",
       description:
-        "Downloads & initialises Stage 1 (Grammar Synthesis, 95 MB) and Stage 2 (KittenTTS Nano 0.8, 27.6 MB) off the main thread. Stage 3 (FLAN-T5 Simplifier, 98 MB) stays optional below.",
-      tuckIndividual: false,
+        "Downloads and initialises Grammar Proofing (95 MB) and Read-Aloud Voice (27.6 MB) locally in your browser. Plain-Language Simplifier (98 MB) remains optional below.",
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     corePack.subscribe((packSnap) => {
@@ -1763,13 +1767,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
           "data-preset-id": p.id,
           "aria-pressed": String(p.id === state.presetId),
         },
-        el(
-          "span",
-          { class: "cw-preset-head" },
-          el("strong", { textContent: p.label }),
-          el("span", { class: "cw-preset-badge", textContent: p.badge }),
-        ),
-        el("span", { class: "cw-preset-sub", textContent: p.summary }),
+        el("strong", { textContent: p.label }),
       );
       btn.addEventListener("click", () => {
         clearInputError();
@@ -1818,7 +1816,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
           "aria-pressed": String(v.alias === state.selectedVoice),
         },
         el("strong", { textContent: v.alias }),
-        el("span", { textContent: `${v.gender} · ${v.speedPrior}p` }),
+        el("span", { textContent: v.gender }),
       );
       btn.addEventListener("click", () => {
         state.selectedVoice = v.alias;

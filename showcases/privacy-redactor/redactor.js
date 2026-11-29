@@ -204,15 +204,15 @@ function drawIncidentLogScene(ctx, W, H) {
 
 const SCENES = {
   ticket: {
-    label: "Support Ticket Screenshot (960×600 synthetic canvas)",
+    label: "Support Ticket",
     draw: drawSupportTicketScene,
   },
   invoice: {
-    label: "Freelance Wire Invoice (960×600 synthetic canvas)",
+    label: "Freelance Invoice",
     draw: drawInvoiceScene,
   },
   incident: {
-    label: "Production Incident Log (960×600 synthetic canvas)",
+    label: "Incident Log",
     draw: drawIncidentLogScene,
   },
 };
@@ -282,7 +282,7 @@ export function initPrivacyRedactor() {
     spec.draw(sourceCtx, W, H);
     stageCanvas.width = W;
     stageCanvas.height = H;
-    sceneMeta.textContent = `Document: ${spec.label}`;
+    sceneMeta.textContent = `${spec.label} · ${W} × ${H}`;
     for (const btn of document.querySelectorAll("[data-scene]")) {
       const active = btn.dataset.scene === key;
       btn.classList.toggle("active", active);
@@ -312,7 +312,7 @@ export function initPrivacyRedactor() {
       stageCanvas.width = W;
       stageCanvas.height = H;
       currentSceneKey = "upload";
-      sceneMeta.textContent = `Uploaded image: ${file.name} (${W}×${H}, processed 100% locally)`;
+      sceneMeta.textContent = `${file.name} · ${W} × ${H}`;
       for (const btn of document.querySelectorAll("[data-scene]")) {
         btn.classList.remove("active");
         btn.setAttribute("aria-pressed", "false");
@@ -322,7 +322,7 @@ export function initPrivacyRedactor() {
       if (ocrReady && piiReady) {
         runPipeline();
       } else {
-        setStatus("Image loaded locally. Initialise both models above to detect and redact PII.");
+        setStatus("Image loaded locally. Download the local models below to detect and redact sensitive fields.");
       }
     } catch (err) {
       setStatus(`Could not decode uploaded image: ${err?.message || err}`, "err");
@@ -495,6 +495,7 @@ export function initPrivacyRedactor() {
       const redacted = isRegionRedacted(reg, state);
       const tr = document.createElement("tr");
       if (redacted) tr.className = "row-redacted";
+      tr.title = `Region ${reg.rect.x},${reg.rect.y} (${reg.rect.w}×${reg.rect.h} px)`;
 
       const tdCat = document.createElement("td");
       const badge = document.createElement("span");
@@ -505,14 +506,11 @@ export function initPrivacyRedactor() {
       const tdVal = document.createElement("td");
       const code = document.createElement("code");
       code.textContent = redacted ? "█".repeat(Math.min(18, Math.max(4, reg.text.length))) : reg.text;
-      code.title = redacted ? "Masked in export; click Toggle to inspect/unredact" : reg.text;
+      code.title = redacted ? "Masked in export; click Unredact to inspect" : reg.text;
       tdVal.append(code);
 
       const tdConf = document.createElement("td");
       tdConf.textContent = `${Math.round(reg.score * 100)}%`;
-
-      const tdBox = document.createElement("td");
-      tdBox.textContent = `${reg.rect.x},${reg.rect.y} (${reg.rect.w}×${reg.rect.h})`;
 
       const tdAct = document.createElement("td");
       const btn = document.createElement("button");
@@ -527,7 +525,7 @@ export function initPrivacyRedactor() {
       });
       tdAct.append(btn);
 
-      tr.append(tdCat, tdVal, tdConf, tdBox, tdAct);
+      tr.append(tdCat, tdVal, tdConf, tdAct);
       auditBody.append(tr);
     }
     updateRunButtonState();
@@ -538,7 +536,7 @@ export function initPrivacyRedactor() {
     running = true;
     updateRunButtonState();
     try {
-      setStatus("Stage 1/2: Running PP-OCRv5 Mobile text detection + CTC recognition locally…");
+      setStatus("Reading text on device…");
       const bitmap = await createImageBitmap(sourceCanvas);
       const ocrRes = await ocrEngine.recognize(bitmap, {
         detThresh: 0.3,
@@ -560,7 +558,7 @@ export function initPrivacyRedactor() {
       }
 
       setStatus(
-        `Stage 2/2: OCR read ${ocrRes.lines.length} lines in ${ocrRes.totalMs} ms — scanning for 60 PII categories with DeBERTa-v3…`,
+        `Read ${ocrRes.lines.length} text lines — scanning for sensitive fields locally…`,
       );
       const piiRes = await piiEngine.detect(transcript);
       lastPii = piiRes;
@@ -579,12 +577,11 @@ export function initPrivacyRedactor() {
 
       const activeCount = regions.filter((r) => isRegionRedacted(r, currentFilterState())).length;
       setStatus(
-        `Redacted ${activeCount} of ${regions.length} detected PII regions across ${ocrRes.lines.length} OCR lines ` +
-          `(OCR ${ocrRes.totalMs} ms + PII ${piiRes.ms} ms · 0 bytes uploaded). Click any box on the canvas to toggle.`,
+        `Masked ${activeCount} of ${regions.length} detected fields locally (${ocrRes.totalMs + piiRes.ms} ms). Click any box on the image to toggle.`,
         "ok",
       );
     } catch (err) {
-      setStatus(`Local pipeline failed: ${err?.message || err}`, "err");
+      setStatus(`Local scan failed: ${err?.message || err}`, "err");
     } finally {
       running = false;
       updateRunButtonState();
@@ -606,7 +603,7 @@ export function initPrivacyRedactor() {
       ocrReady = true;
       updateRunButtonState();
       if (piiReady) runPipeline();
-      else setStatus("Stage 1 (PP-OCRv5 Mobile) ready. Initialise Stage 2 (DeBERTa-v3 PII) to scan and redact.");
+      else setStatus("Text recognition ready. Download sensitive-field detection below to scan.");
     },
     onDisposed: () => {
       ocrReady = false;
@@ -632,7 +629,7 @@ export function initPrivacyRedactor() {
       piiReady = true;
       updateRunButtonState();
       if (ocrReady) runPipeline();
-      else setStatus("Stage 2 (DeBERTa-v3 PII) ready. Initialise Stage 1 (PP-OCRv5 Mobile) to scan and redact.");
+      else setStatus("Sensitive-field detection ready. Download text recognition below to scan.");
     },
     onDisposed: () => {
       piiReady = false;

@@ -706,8 +706,8 @@ export function initDocScanner({ createModelLoader }) {
     const active = hoveredElement || selectedElement;
     if (!active) {
       selectionHint.textContent = currentDoc
-        ? "Hover or click any box on the document canvas or any cell in the reconstructed table to spotlight it."
-        : "Initialise both models above and run a scan to link document pixels 1:1 with table cells and Markdown.";
+        ? "Hover or click any box on the document or any cell in the table to highlight it."
+        : "Download the local models below and run a scan to link document regions with extracted table cells.";
       return;
     }
     const b = active.box;
@@ -975,7 +975,7 @@ export function initDocScanner({ createModelLoader }) {
       "aria-label",
       `Document preview: ${spec.label}. ${spec.summary}`,
     );
-    docMeta.textContent = `Document: ${spec.label} (${PRESET_WIDTH}×${PRESET_HEIGHT} procedural Canvas 2D · expected ${spec.expectedGrid} table)`;
+    docMeta.textContent = `${spec.label} · ${PRESET_WIDTH} × ${PRESET_HEIGHT}`;
 
     for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
       const active = btn.dataset.preset === spec.id;
@@ -987,7 +987,7 @@ export function initDocScanner({ createModelLoader }) {
     if (ocrReady && ocrClient.ready && tableReady && tableClient.ready) {
       runFullScan();
     } else {
-      setStatus(`Loaded "${spec.label}". Initialise both models above, then click Run Full Scan.`);
+      setStatus(`Loaded "${spec.label}". Download the local models below to scan.`);
     }
   }
 
@@ -1030,7 +1030,7 @@ export function initDocScanner({ createModelLoader }) {
       currentDocKey = file.name.replace(/\.[^.]+$/, "").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() || "document";
       currentDocLabel = file.name;
       stageCanvas.setAttribute("aria-label", `Uploaded local document: ${file.name} (${W}×${H} px)`);
-      docMeta.textContent = `Uploaded image: ${file.name} (${W}×${H} px · processed 100% locally)`;
+      docMeta.textContent = `${file.name} · ${W} × ${H}`;
 
       for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
         btn.classList.remove("active");
@@ -1041,7 +1041,7 @@ export function initDocScanner({ createModelLoader }) {
       if (ocrReady && ocrClient.ready && tableReady && tableClient.ready) {
         runFullScan();
       } else {
-        setStatus(`Loaded "${file.name}" locally. Initialise both models above to scan.`);
+        setStatus(`Loaded "${file.name}" locally. Download the local models below to scan.`);
       }
     } catch (err) {
       if (uploadDocSeq === docSeq) {
@@ -1294,7 +1294,7 @@ export function initDocScanner({ createModelLoader }) {
       if (tableReady && tableClient.ready && !anyBusy()) {
         runFullScan();
       } else if (!anyBusy()) {
-        setStatus("Stage 1 (PP-OCRv5 Mobile) ready. Initialise Stage 2 (Table Transformer) for full scan, or run OCR Only.");
+        setStatus("Text recognition ready. Download table structure below for a full scan, or run Text only.");
       }
     },
     onDispose: () => {
@@ -1307,13 +1307,13 @@ export function initDocScanner({ createModelLoader }) {
       }
       syncControls();
       if (!anyBusy()) {
-        setStatus("Stage 1 (PP-OCRv5 Mobile) released from memory. Reload above to run OCR again.");
+        setStatus("Text recognition model released from memory. Reload it below to run OCR again.");
       }
     },
     onError: (err) => {
       ocrReady = false;
       syncControls();
-      setStatus(`Stage 1 (PP-OCRv5 Mobile) failed to load: ${err?.message || err}`, "err");
+      setStatus(`Text recognition model failed to load: ${err?.message || err}`, "err");
     },
   });
 
@@ -1334,7 +1334,7 @@ export function initDocScanner({ createModelLoader }) {
       if (ocrReady && ocrClient.ready && !anyBusy()) {
         runFullScan();
       } else if (!anyBusy()) {
-        setStatus("Stage 2 (Table Transformer Structure) ready. Initialise Stage 1 (PP-OCRv5 Mobile) for full scan, or run Table Grid.");
+        setStatus("Table structure model ready. Download text recognition below for a full scan, or run Table grid.");
       }
     },
     onDispose: () => {
@@ -1347,13 +1347,13 @@ export function initDocScanner({ createModelLoader }) {
       }
       syncControls();
       if (!anyBusy()) {
-        setStatus("Stage 2 (Table Transformer Structure) released from memory. Reload above to parse table structure again.");
+        setStatus("Table structure model released from memory. Reload it below to parse tables again.");
       }
     },
     onError: (err) => {
       tableReady = false;
       syncControls();
-      setStatus(`Stage 2 (Table Transformer Structure) failed to load: ${err?.message || err}`, "err");
+      setStatus(`Table structure model failed to load: ${err?.message || err}`, "err");
     },
   });
 
@@ -1363,15 +1363,13 @@ export function initDocScanner({ createModelLoader }) {
   for (const preset of DOCUMENT_PRESETS) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "secondary preset-btn";
+    btn.className = "preset-btn";
     btn.dataset.preset = preset.id;
     btn.setAttribute("aria-pressed", "false");
 
     const title = document.createElement("strong");
     title.textContent = preset.shortLabel;
-    const meta = document.createElement("span");
-    meta.textContent = `${preset.category} · ${preset.expectedGrid}`;
-    btn.append(title, meta);
+    btn.append(title);
 
     btn.addEventListener("click", () => selectPreset(preset.id));
     presetStrip.append(btn);

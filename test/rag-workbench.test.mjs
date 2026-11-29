@@ -595,6 +595,16 @@ test("showcases/rag-workbench/ enforces design tokens, exact data-lines, reused 
   assert.match(html, /class="skip-link/, "index.html must include a skip link");
   assert.match(html, /min-block-size:\s*44px/, "index.html must enforce >=44px tap targets");
   assert.match(html, /lib\/show-code\.js/, "index.html must wire lib/show-code.js");
+  assert.match(html, /id="engine-models"/, "index.html must include quiet Engine & Local Models section");
+  assert.match(html, /<div data-model-pack><\/div>/, "index.html must include explicit model-pack mount");
+  assert.ok(
+    html.indexOf('id="queryInput"') < html.indexOf('id="engine-models"'),
+    "Query workspace must precede Engine & Local Models section",
+  );
+  assert.ok(
+    html.indexOf("<div data-model-pack></div>") < html.indexOf('id="loader-embed"'),
+    "Model pack mount must precede individual loader slots",
+  );
 
   // Zero raw hex anywhere in <style>
   for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {

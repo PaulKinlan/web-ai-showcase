@@ -806,13 +806,13 @@ export function initRagWorkbench({ createModelLoader }) {
     runFullBtn.disabled = (!embedUp && !rerankUp) || busy || currentChunks.length === 0;
 
     if (embedUp && rerankUp) {
-      runFullBtn.textContent = "Run Full 3-Stage Search";
+      runFullBtn.textContent = "Search";
     } else if (embedUp) {
-      runFullBtn.textContent = "Run BM25 + Bi-Encoder";
+      runFullBtn.textContent = "Search + Embeddings";
     } else if (rerankUp) {
-      runFullBtn.textContent = "Run BM25 + Cross-Encoder";
+      runFullBtn.textContent = "Search + Rerank";
     } else {
-      runFullBtn.textContent = "Run Full 3-Stage Search";
+      runFullBtn.textContent = "Search";
     }
 
     const hasExport = Boolean(currentSnapshot && currentSnapshot.rows.length > 0);
@@ -1321,7 +1321,7 @@ export function initRagWorkbench({ createModelLoader }) {
     ctx.textBaseline = "top";
     const titleEndY = drawWrappedCanvasText(
       ctx,
-      "2D Semantic Constellation — Awaiting Stage 1 Bi-Encoder",
+      "Semantic map — awaiting embeddings",
       padX,
       24,
       innerW,
@@ -1330,10 +1330,10 @@ export function initRagWorkbench({ createModelLoader }) {
     );
 
     ctx.fillStyle = theme.muted;
-    ctx.font = `500 ${compact ? 10 : 11}px ${theme.fontMono}`;
+    ctx.font = `500 ${compact ? 10 : 11}px ${theme.fontBody}`;
     const subEndY = drawWrappedCanvasText(
       ctx,
-      "Initialise all-MiniLM-L6-v2 (~23 MB) above to project real 384-d embeddings via PCA.",
+      "Download the local bi-encoder below to project 384-d passage embeddings.",
       padX,
       titleEndY + 4,
       innerW,
@@ -1448,18 +1448,18 @@ export function initRagWorkbench({ createModelLoader }) {
 
     // Column Headers
     const colHeaders = [
-      { x: colX[0], title: "1 · BM25 LEXICAL", sub: "Okapi k1=1.5" },
+      { x: colX[0], title: "KEYWORD", sub: "BM25" },
       {
         x: colX[1],
-        title: bumpMiddleColumn === "hybrid" ? "2 · HYBRID FUSION" : "2 · BI-ENCODER",
+        title: bumpMiddleColumn === "hybrid" ? "HYBRID" : "EMBEDDINGS",
         sub: bumpMiddleColumn === "hybrid"
           ? (fusionMode === "rrf" ? `RRF k=${fusionRrfK} α=${fusionAlpha.toFixed(2)}` : `Linear α=${fusionAlpha.toFixed(2)}`)
-          : (stagesAvailable.dense ? "all-MiniLM-L6 (384-d)" : "Awaiting Stage 1"),
+          : (stagesAvailable.dense ? "all-MiniLM-L6 (384-d)" : "Not loaded"),
       },
       {
         x: colX[2],
-        title: "3 · CROSS-ENCODER",
-        sub: stagesAvailable.rerank ? "MS MARCO MiniLM" : "Awaiting Stage 2",
+        title: "RERANKER",
+        sub: stagesAvailable.rerank ? "MS MARCO MiniLM" : "Not loaded",
       },
     ];
 
@@ -1501,7 +1501,7 @@ export function initRagWorkbench({ createModelLoader }) {
         "text-anchor": "middle",
         class: "bump-placeholder-text",
       });
-      lbl.textContent = "Load Stage 1";
+      lbl.textContent = "Load embeddings";
       svg.append(box, lbl);
     }
     if (!stagesAvailable.rerank) {
@@ -1519,7 +1519,7 @@ export function initRagWorkbench({ createModelLoader }) {
         "text-anchor": "middle",
         class: "bump-placeholder-text",
       });
-      lbl.textContent = "Load Stage 2";
+      lbl.textContent = "Load reranker";
       svg.append(box, lbl);
     }
 
@@ -1914,8 +1914,8 @@ export function initRagWorkbench({ createModelLoader }) {
     const activeIdx = hoveredIndex ?? selectedIndex;
     if (activeIdx == null || !currentSnapshot?.rows?.[activeIdx]) {
       constellationHint.textContent = lastPca
-        ? "Hover, click, or use the node buttons / Arrow keys to cross-link any 384-d chunk across the constellation, bump chart, and passage cards."
-        : "BM25 lexical ranks are active now. Load Stage 1 & Stage 2 above to light up the 2D semantic constellation and neural rank ribbons.";
+        ? "Hover, click, or use the passage buttons / Arrow keys to cross-link across the map, rank chart, and results."
+        : "Keyword ranks are active now. Download the local models below to light up the semantic map and neural rank ribbons.";
       return;
     }
     const row = currentSnapshot.rows[activeIdx];
@@ -1995,19 +1995,19 @@ export function initRagWorkbench({ createModelLoader }) {
     // Update Fusion Lab callouts
     const { biggestRescue, biggestDemotion, kendallBm25Rerank, kendallBm25Dense } = fused.metrics;
     if (biggestRescue) {
-      rescueCallout.textContent = `Rescued: ${biggestRescue.id} lifted #${biggestRescue.fromRank} → #${biggestRescue.toRank} (+${biggestRescue.delta})`;
+      rescueCallout.textContent = `Top lift: ${biggestRescue.id} moved #${biggestRescue.fromRank} → #${biggestRescue.toRank} (+${biggestRescue.delta})`;
     } else if (fused.stagesAvailable.rerank || fused.stagesAvailable.dense) {
-      rescueCallout.textContent = "Rescued: Top-3 already matched BM25 order on this query";
+      rescueCallout.textContent = "Top lift: Top-3 already matched keyword order on this query";
     } else {
-      rescueCallout.textContent = "Rescued: Load Stage 1/2 to measure neural rank lift";
+      rescueCallout.textContent = "Top lift: download local models below to measure semantic lift";
     }
 
     if (biggestDemotion) {
-      demotionCallout.textContent = `Lexical decoy demoted: ${biggestDemotion.id} dropped #${biggestDemotion.fromRank} → #${biggestDemotion.toRank} (${biggestDemotion.delta})`;
+      demotionCallout.textContent = `Lexical decoy: ${biggestDemotion.id} dropped #${biggestDemotion.fromRank} → #${biggestDemotion.toRank} (${biggestDemotion.delta})`;
     } else if (fused.stagesAvailable.rerank || fused.stagesAvailable.dense) {
-      demotionCallout.textContent = "Lexical decoy: No BM25 top-3 passage demoted";
+      demotionCallout.textContent = "Lexical decoy: No top-3 keyword result demoted";
     } else {
-      demotionCallout.textContent = "Lexical decoy: Load Stage 1/2 to inspect demotions";
+      demotionCallout.textContent = "Lexical decoy: download local models below to inspect demotions";
     }
 
     // Update Telemetry Strip
@@ -2049,12 +2049,9 @@ export function initRagWorkbench({ createModelLoader }) {
       btn.className = "secondary query-chip";
       btn.dataset.query = item.query;
 
-      const tag = document.createElement("span");
-      tag.className = "qchip-tag";
-      tag.textContent = item.label;
       const txt = document.createElement("span");
       txt.textContent = item.query;
-      btn.append(tag, txt);
+      btn.append(txt);
 
       btn.addEventListener("click", () => {
         queryInput.value = item.query;
@@ -2227,10 +2224,10 @@ export function initRagWorkbench({ createModelLoader }) {
 
     if (!embedReady && !rerankReady) {
       setStatus(
-        `BM25 lexical baseline scored ${currentChunks.length} chunks in ${ms} ms. Initialise Stage 1 & Stage 2 above to run full neural retrieval + 2D PCA.`,
+        `Keyword search scored ${currentChunks.length} passages in ${ms} ms. Download the local models below for semantic search and reranking.`,
       );
     } else {
-      setStatus(`BM25 lexical baseline scored ${currentChunks.length} chunks in ${ms} ms.`, "ok");
+      setStatus(`Keyword search scored ${currentChunks.length} passages in ${ms} ms.`, "ok");
     }
   }
 
@@ -2273,7 +2270,7 @@ export function initRagWorkbench({ createModelLoader }) {
       syncQueryChipActive();
       refreshDerivedViews();
       setStatus(
-        `BM25 lexical search completed in ${bm25Ms} ms (${currentChunks.length} chunks). Load Stage 1 & Stage 2 above for dense embeddings + cross-encoder reranking.`,
+        `Keyword search completed in ${bm25Ms} ms (${currentChunks.length} passages). Download the local models below for semantic embeddings and reranking.`,
       );
       return;
     }
@@ -2488,14 +2485,14 @@ export function initRagWorkbench({ createModelLoader }) {
       // Inform cleanly with neutral status (zero .status.err flash!)
       if (!anyBusy()) {
         setStatus(
-          "Stage 1 (all-MiniLM-L6-v2) released from memory. Reload above to compute fresh 384-d embeddings.",
+          "Bi-encoder released from memory. Reload it below to compute fresh semantic embeddings.",
         );
       }
     },
     onError: (err) => {
       embedReady = false;
       syncControls();
-      setStatus(`Stage 1 (all-MiniLM-L6-v2) failed to load: ${err?.message || err}`, "err");
+      setStatus(`Bi-encoder failed to load: ${err?.message || err}`, "err");
     },
   });
 
@@ -2528,14 +2525,14 @@ export function initRagWorkbench({ createModelLoader }) {
       syncControls();
       if (!anyBusy()) {
         setStatus(
-          "Stage 2 (MS MARCO MiniLM Cross-Encoder) released from memory. Reload above to rerank passages again.",
+          "Cross-encoder reranker released from memory. Reload it below to rerank passages again.",
         );
       }
     },
     onError: (err) => {
       rerankReady = false;
       syncControls();
-      setStatus(`Stage 2 (MS MARCO MiniLM) failed to load: ${err?.message || err}`, "err");
+      setStatus(`Cross-encoder reranker failed to load: ${err?.message || err}`, "err");
     },
   });
 
@@ -2545,15 +2542,13 @@ export function initRagWorkbench({ createModelLoader }) {
   for (const corpus of CORPORA) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "secondary corpus-btn";
+    btn.className = "corpus-btn";
     btn.dataset.corpus = corpus.id;
     btn.setAttribute("aria-pressed", "false");
 
     const title = document.createElement("strong");
     title.textContent = corpus.shortLabel;
-    const meta = document.createElement("span");
-    meta.textContent = `${corpus.domain} · ${corpus.chunks.length} chunks`;
-    btn.append(title, meta);
+    btn.append(title);
 
     btn.addEventListener("click", () => selectCuratedCorpus(corpus.id));
     corpusStrip.append(btn);
@@ -2563,15 +2558,13 @@ export function initRagWorkbench({ createModelLoader }) {
   {
     const customBtn = document.createElement("button");
     customBtn.type = "button";
-    customBtn.className = "secondary corpus-btn";
+    customBtn.className = "corpus-btn";
     customBtn.dataset.corpus = "__custom__";
     customBtn.setAttribute("aria-pressed", "false");
 
     const title = document.createElement("strong");
-    title.textContent = "Custom / Upload";
-    const meta = document.createElement("span");
-    meta.textContent = "Paste or .txt/.md/.json";
-    customBtn.append(title, meta);
+    title.textContent = "Custom";
+    customBtn.append(title);
     customBtn.addEventListener("click", () => openCustomCorpusMode());
     corpusStrip.append(customBtn);
   }

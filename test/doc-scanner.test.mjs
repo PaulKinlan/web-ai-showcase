@@ -520,6 +520,16 @@ test("showcases/doc-scanner/ enforces design tokens, exact data-lines, reused wo
   assert.match(html, /<main[\s>]/, "index.html must include <main> landmark");
   assert.match(html, /min-block-size:\s*44px/, "index.html must enforce >=44px tap targets");
   assert.match(html, /lib\/show-code\.js/, "index.html must wire lib/show-code.js");
+  assert.match(html, /id="engine-models"/, "index.html must include quiet Engine & Local Models section");
+  assert.match(html, /<div data-model-pack><\/div>/, "index.html must include explicit model-pack mount");
+  assert.ok(
+    html.indexOf('id="stageCanvas"') < html.indexOf('id="engine-models"'),
+    "Document scanner stage must precede Engine & Local Models section",
+  );
+  assert.ok(
+    html.indexOf("<div data-model-pack></div>") < html.indexOf('id="loader-ocr"'),
+    "Model pack mount must precede individual loader slots",
+  );
 
   // Zero raw hex anywhere in <style> and no hardcoded aspect-ratio on .stage-canvas
   for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
