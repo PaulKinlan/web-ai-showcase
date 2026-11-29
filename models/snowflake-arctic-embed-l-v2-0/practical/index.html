@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/snowflake-arctic-embed-l-v2-0/practical/" />
+    <meta property="og:url" content="https://webai.show/models/snowflake-arctic-embed-l-v2-0/practical/" />
+    <title>
+      Practical: Multilingual KB Indexer, RFC 4180 CSV Picker &amp; Search · Arctic-Embed-L v2.0
+    </title>
+    <meta
+      name="description"
+      content="Cancellable FIFO multilingual knowledge-base indexer and live search for Snowflake/snowflake-arctic-embed-l-v2.0 (586.81 MB q8 WASM): RFC 4180 CSV column picker, .csv/.jsonl/.txt/.md/.json multi-file upload, mid-batch Cancel, 1024-d vs 256-d MRL search, and OWASP CSV/JSON/Markdown exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../arctic-l.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗂️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">snowflake-arctic-embed-l-v2-0</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Cancellable FIFO Multilingual Knowledge-Base Indexer</p>
+      <h1>Multilingual <em>Knowledge-Base</em> Indexer &amp; Search</h1>
+      <p class="lede">
+        Upload or paste <code>.csv</code> (with an interactive RFC 4180 column picker), <code>.jsonl</code>,
+        <code>.json</code>, <code>.txt</code>, or <code>.md</code> knowledge bases across any mix of languages.
+        Index passages sequentially off-main-thread into <strong>1024-d <code>[CLS]</code></strong> vectors
+        (with optional <strong>256-d MRL</strong> search) and export OWASP formula-safe CSV, JSON, or Markdown.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Snowflake Arctic-Embed-L v2.0 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Matryoshka &amp; Prefix</a>
+      <a href="./" aria-current="page">Practical: Multilingual KB Search</a>
+      <a href="../wild/">Wild: Cross-Lingual &amp; 8K Stress</a>
+      <a href="../multi-model/">Multi-model: Arctic-L vs Arctic-M</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="corpus-h">
+        <h2 id="corpus-h" style="margin-top:0">1. Load Model &amp; Ingest Multilingual Corpus</h2>
+        <div id="loaderMount"></div>
+
+        <div class="al-chips" id="presetChips" role="group" aria-label="Multilingual knowledge-base presets"></div>
+
+        <div class="al-dropzone" id="dropzone">
+          <span class="muted" style="font-size:0.84rem">
+            Drop, paste, or upload <code>.csv</code>, <code>.jsonl</code>, <code>.txt</code>, <code>.md</code>, or <code>.json</code> (multiple files supported).
+          </span>
+          <label class="al-upload-label" id="uploadLabel" for="fileInput">
+            Upload .csv / .jsonl / .txt / .md
+            <input
+              type="file"
+              id="fileInput"
+              accept=".csv,.jsonl,.ndjson,.txt,.md,.json,text/plain,text/csv,application/json"
+              multiple
+            />
+          </label>
+        </div>
+
+        <div class="al-toolbar" style="margin-top:0.5rem">
+          <div class="al-field" style="margin:0;min-inline-size:11rem">
+            <label for="formatSelect">Input Format</label>
+            <select id="formatSelect">
+              <option value="lines" selected>Lines / TSV (.txt / .md)</option>
+              <option value="csv">RFC 4180 CSV (Column Picker)</option>
+              <option value="jsonl">JSONL / JSON Array</option>
+            </select>
+          </div>
+          <div class="al-field" id="csvColWrap" style="margin:0;min-inline-size:13rem" hidden>
+            <label for="csvColSelect">CSV Passage Column</label>
+            <select id="csvColSelect"></select>
+          </div>
+        </div>
+
+        <div class="al-field">
+          <label for="corpusInput">Corpus Source (lines, RFC 4180 CSV, or JSONL/JSON — unprefixed documents)</label>
+          <textarea id="corpusInput" rows="7" dir="auto" spellcheck="false"></textarea>
+        </div>
+
+        <div class="al-toolbar">
+          <button id="indexBtn" type="button" disabled>Index Corpus (FIFO)</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div class="al-progress-row">
+          <progress id="batchProgress" value="0" max="1" aria-label="Corpus indexing progress"></progress>
+          <span class="al-mono muted" id="batchProgLabel">idle</span>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="search-h">
+        <h2 id="search-h" style="margin-top:0">2. Live Cross-Lingual Search &amp; Storage Telemetry</h2>
+
+        <div class="al-metrics" id="metricsRow" hidden>
+          <div class="al-metric"><span>Docs Indexed</span><b id="mDocs">–</b></div>
+          <div class="al-metric"><span>Index Time</span><b id="mIndexMs">–</b></div>
+          <div class="al-metric"><span>Query Time</span><b id="mQueryMs">–</b></div>
+          <div class="al-metric"><span>Top-1 Cosine</span><b id="mTopCos">–</b></div>
+          <div class="al-metric"><span>Top-1 − Median Δ</span><b id="mSpread">–</b></div>
+          <div class="al-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="al-card">
+          <div class="al-field" style="margin-top:0">
+            <label for="searchInput">Retrieval Query (prefixed with <code>"query: "</code> automatically when enabled)</label>
+            <input
+              id="searchInput"
+              type="search"
+              placeholder="e.g. mobile checkout failed with 3D Secure timeout"
+            />
+          </div>
+          <div class="al-toolbar" style="margin-bottom:0.2rem">
+            <div class="al-field" style="margin:0;min-inline-size:10.5rem">
+              <label for="mrlDimSelect">Search Dim</label>
+              <select id="mrlDimSelect">
+                <option value="1024" selected>1024-d (Full Official)</option>
+                <option value="256">256-d (MRL 4× smaller)</option>
+              </select>
+            </div>
+            <label class="al-toggle" for="prefixToggle">
+              <input type="checkbox" id="prefixToggle" checked />
+              <span>Use "query: " prefix</span>
+            </label>
+            <button id="searchBtn" type="button" disabled>Search Index</button>
+          </div>
+          <p class="muted al-mono" id="storageFootprint" style="margin:0.45rem 0 0">
+            Index a corpus to compute 1024-d FP32 vs 256-d MRL vs Int4 storage footprint.
+          </p>
+        </div>
+
+        <div class="al-split">
+          <div class="al-card">
+            <h3>Top Ranked Knowledge-Base Hits</h3>
+            <p class="muted al-mono" id="searchMeta">Index the corpus above, then run a multilingual query.</p>
+            <ol class="al-rank-list" id="searchResults"></ol>
+          </div>
+          <div class="al-card">
+            <h3>Pairwise Document Similarity Heatmap (Up to 12 Docs)</h3>
+            <canvas
+              id="matrixCanvas"
+              class="al-canvas"
+              role="img"
+              aria-label="Pairwise cosine similarity heatmap across indexed knowledge-base documents"
+            ></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../arctic-l-core.mjs" data-lines="720-763">
+          <summary>Show the code: RFC 4180 ragged-safe CSV inspector &amp; column picker (arctic-l-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../arctic-l-core.mjs" data-lines="929-934">
+          <summary>Show the code: OWASP formula-safe CSV export formatter (arctic-l-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../wild/">Next: Wild (Cross-Lingual &amp; 8K Stress) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        cosineMatrix,
+        EMBEDDING_DIM,
+        estimateVectorStorage,
+        extractPassagesFromCsvTable,
+        formatBytes,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        formatQuery,
+        inspectCsvTable,
+        MAX_CONTEXT_TOKENS,
+        MRL_DIM,
+        parseUploadedPassages,
+        POOLING,
+        PRACTICAL_PRESETS,
+        rankByQuery,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../arctic-l-core.mjs";
+      import {
+        ArcticLV2Engine,
+        clearChildren,
+        isDisposedError,
+        readTextFile,
+        renderSimilarityMatrixCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../arctic-l-client.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new ArcticLV2Engine();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let modelReady = false;
+      let indexing = false;
+      let searching = false;
+      let readingFile = false;
+      let cancelRequested = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let csvTable = null;
+      let indexedState = null;
+      let searchState = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function isLocked() {
+        return indexing || searching || readingFile;
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        $("indexBtn").disabled = !modelReady || locked;
+        $("cancelBtn").disabled = !indexing;
+        $("formatSelect").disabled = locked;
+        $("csvColSelect").disabled = locked || !csvTable;
+        $("corpusInput").disabled = locked;
+        $("fileInput").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("searchInput").disabled = !modelReady || locked || !indexedState;
+        $("mrlDimSelect").disabled = locked || !indexedState;
+        $("prefixToggle").disabled = !modelReady || locked || !indexedState;
+        $("searchBtn").disabled = !modelReady || locked || !indexedState;
+        $("exportCsvBtn").disabled = locked || !searchState;
+        $("exportJsonBtn").disabled = locked || !searchState;
+        $("exportMdBtn").disabled = locked || !searchState;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function clearIndexVisuals() {
+        indexedState = null;
+        searchState = null;
+        $("metricsRow").hidden = true;
+        $("batchProgress").value = 0;
+        $("batchProgress").max = 1;
+        $("batchProgLabel").textContent = "idle";
+        $("storageFootprint").textContent =
+          "Index a corpus to compute 1024-d FP32 vs 256-d MRL vs Int4 storage footprint.";
+        $("searchMeta").textContent = "Index the corpus above, then run a multilingual query.";
+        clearChildren($("searchResults"));
+        const c = $("matrixCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(modelReady ? "Ready." : "");
+        }
+        syncControls();
+      }
+
+      function refreshCsvPicker() {
+        const fmt = $("formatSelect").value;
+        if (fmt !== "csv") {
+          csvTable = null;
+          $("csvColWrap").hidden = true;
+          clearChildren($("csvColSelect"));
+          syncControls();
+          return;
+        }
+        try {
+          const table = inspectCsvTable($("corpusInput").value);
+          csvTable = table;
+          const prevVal = $("csvColSelect").value;
+          const frag = document.createDocumentFragment();
+          table.headers.forEach((h, idx) => {
+            const opt = document.createElement("option");
+            opt.value = String(idx);
+            opt.textContent = `${h} (col ${idx + 1})`;
+            frag.append(opt);
+          });
+          $("csvColSelect").replaceChildren(frag);
+          const wanted = prevVal !== "" && Number(prevVal) < table.width
+            ? prevVal
+            : String(table.suggestedTextIdx);
+          $("csvColSelect").value = wanted;
+          $("csvColWrap").hidden = false;
+        } catch {
+          csvTable = null;
+          $("csvColWrap").hidden = true;
+          clearChildren($("csvColSelect"));
+        }
+        syncControls();
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "al-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset.id));
+          btn.addEventListener("click", () => {
+            if (isLocked()) return;
+            applyPreset(p, { autoIndex: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoIndex = false } = {}) {
+        activePreset = preset;
+        runSeq += 1;
+        hasInputError = false;
+        $("formatSelect").value = preset.format;
+        $("corpusInput").value = preset.content;
+        $("searchInput").value = preset.defaultQuery;
+        refreshCsvPicker();
+        clearIndexVisuals();
+        renderPresetChips();
+        if (autoIndex && modelReady) void indexCorpus();
+      }
+
+      function parseCorpusInput() {
+        const fmt = $("formatSelect").value;
+        const raw = $("corpusInput").value;
+        if (!raw.trim()) {
+          throw new Error("Corpus source is empty.");
+        }
+        if (fmt === "csv") {
+          const table = inspectCsvTable(raw);
+          const colIdx = $("csvColSelect").value !== ""
+            ? Number($("csvColSelect").value)
+            : table.suggestedTextIdx;
+          return extractPassagesFromCsvTable(table, colIdx);
+        }
+        if (fmt === "jsonl") {
+          const trimmed = raw.trim();
+          const ext = trimmed.startsWith("[") || trimmed.startsWith("{") && !trimmed.includes("\n{")
+            ? (trimmed.includes("\n") && !trimmed.startsWith("[") ? "jsonl" : "json")
+            : "jsonl";
+          return parseUploadedPassages(`corpus.${ext}`, raw);
+        }
+        return parseUploadedPassages("corpus.txt", raw);
+      }
+
+      function renderSearch() {
+        if (!indexedState || !searchState) return;
+        const dim = Number($("mrlDimSelect").value) || EMBEDDING_DIM;
+        const ranked = rankByQuery(searchState.qVec, indexedState.docVecs, indexedState.items, { dim });
+        searchState.ranked = ranked;
+        searchState.activeDim = dim;
+
+        const scores = ranked.map((r) => r.score).sort((a, b) => a - b);
+        const median = scores.length ? scores[Math.floor(scores.length / 2)] : 0;
+        const topCos = ranked[0]?.score ?? 0;
+        const spread = topCos - median;
+        const totalNan = indexedState.nanCount + searchState.nanCount;
+
+        $("metricsRow").hidden = false;
+        $("mDocs").textContent = String(indexedState.items.length);
+        $("mIndexMs").textContent = `${indexedState.indexMs} ms`;
+        $("mQueryMs").textContent = `${searchState.queryMs} ms`;
+        $("mTopCos").textContent = topCos.toFixed(4);
+        $("mSpread").textContent = `${spread >= 0 ? "+" : ""}${spread.toFixed(4)}`;
+        $("mNan").textContent = `${totalNan} NaN`;
+        $("mNan").className = totalNan === 0 ? "is-good" : "is-bad";
+
+        const st = estimateVectorStorage(indexedState.items.length, EMBEDDING_DIM);
+        $("storageFootprint").textContent =
+          `Storage (${indexedState.items.length} docs): 1024-d FP32 ${formatBytes(st.fp32Bytes)} · 256-d MRL FP32 ${formatBytes(st.mrl256Fp32Bytes)} · 256-d Int4 ${formatBytes(st.mrl256Int4Bytes)}`;
+
+        $("searchMeta").textContent =
+          `Active ${dim}-d search · top hit ${ranked[0]?.item?.id} (${ranked[0]?.item?.lang}) cos ${topCos.toFixed(4)}`;
+
+        const frag = document.createDocumentFragment();
+        for (const r of ranked) {
+          const li = document.createElement("li");
+          li.className = r.rank === 1 ? "al-rank-item is-rel" : "al-rank-item";
+          const head = document.createElement("div");
+          head.className = "al-rank-head";
+          const ttl = document.createElement("strong");
+          const topic = r.item.topic ? ` [${r.item.topic}]` : "";
+          ttl.textContent = `#${r.rank} · ${r.item.id} (${r.item.lang})${topic}`;
+          const sc = document.createElement("span");
+          sc.className = "al-mono";
+          sc.textContent = `cos ${r.score.toFixed(4)} · ${r.angleDeg.toFixed(1)}°`;
+          head.append(ttl, sc);
+
+          const track = document.createElement("div");
+          track.className = "al-bar-track";
+          const fill = document.createElement("div");
+          fill.className = "al-bar-fill";
+          fill.style.inlineSize = `${Math.max(4, Math.min(100, Math.max(0, r.score) * 100)).toFixed(1)}%`;
+          track.append(fill);
+
+          const p = document.createElement("p");
+          p.style.margin = "0.35rem 0 0";
+          p.style.fontSize = "0.84rem";
+          p.dir = "auto";
+          p.textContent = r.item.text;
+          li.append(head, track, p);
+          frag.append(li);
+        }
+        $("searchResults").replaceChildren(frag);
+
+        const slice = indexedState.docVecs.slice(0, 12);
+        const labels = indexedState.items.slice(0, 12).map((it) => it.id);
+        renderSimilarityMatrixCanvas($("matrixCanvas"), cosineMatrix(slice, dim), labels);
+        syncControls();
+      }
+
+      async function runSearch() {
+        if (!modelReady || !indexedState || isLocked()) return;
+        const rawQuery = $("searchInput").value.trim();
+        if (!rawQuery) {
+          hasInputError = true;
+          searchState = null;
+          $("metricsRow").hidden = true;
+          clearChildren($("searchResults"));
+          setStatus("Enter a search query above.", { isError: true });
+          syncControls();
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        searching = true;
+        syncControls();
+        setStatus("Embedding query and scoring indexed passages…");
+
+        try {
+          const usePrefix = $("prefixToggle").checked;
+          const formatted = formatQuery(rawQuery, usePrefix);
+          const out = await engine.embed([formatted], {
+            pooling: POOLING,
+            seqLimit: MAX_CONTEXT_TOKENS,
+          });
+          if (mySeq !== runSeq || !modelReady || !indexedState) return;
+          searchState = {
+            rawQuery,
+            formatted,
+            usePrefix,
+            qVec: out.embeddings[0],
+            queryMs: out.ms,
+            nanCount: out.nanCount ?? 0,
+            ranked: [],
+            activeDim: Number($("mrlDimSelect").value) || EMBEDDING_DIM,
+          };
+          renderSearch();
+          setStatus(
+            `Searched ${indexedState.items.length} indexed passages in ${out.ms} ms (${searchState.nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          searchState = null;
+          $("metricsRow").hidden = true;
+          clearChildren($("searchResults"));
+          setStatus(`Search failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            searching = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function indexCorpus() {
+        if (!modelReady || isLocked()) return;
+        let items;
+        try {
+          items = parseCorpusInput().slice(0, 60);
+        } catch (err) {
+          hasInputError = true;
+          clearIndexVisuals();
+          setStatus(err?.message || "Invalid corpus input.", { isError: true });
+          return;
+        }
+
+        hasInputError = false;
+        cancelRequested = false;
+        const mySeq = ++runSeq;
+        indexing = true;
+        clearIndexVisuals();
+        $("batchProgress").max = items.length;
+        $("batchProgress").value = 0;
+        $("batchProgLabel").textContent = `0 / ${items.length}`;
+        syncControls();
+        setStatus(`Indexing ${items.length} multilingual passage(s) FIFO off-main-thread…`);
+
+        const docVecs = [];
+        const tokenCounts = [];
+        let totalMs = 0;
+        let nanCount = 0;
+
+        try {
+          for (let i = 0; i < items.length; i++) {
+            if (cancelRequested || mySeq !== runSeq || !modelReady) break;
+            const out = await engine.embed([items[i].text], {
+              pooling: POOLING,
+              seqLimit: MAX_CONTEXT_TOKENS,
+            });
+            if (cancelRequested || mySeq !== runSeq || !modelReady) break;
+            docVecs.push(out.embeddings[0]);
+            tokenCounts.push(out.tokenCounts[0] ?? 0);
+            totalMs += out.ms;
+            nanCount += out.nanCount ?? 0;
+            $("batchProgress").value = i + 1;
+            $("batchProgLabel").textContent = `${i + 1} / ${items.length}`;
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          if (cancelRequested) {
+            const doneCount = docVecs.length;
+            indexedState = null;
+            searchState = null;
+            $("batchProgress").value = 0;
+            $("batchProgLabel").textContent = `${doneCount} / ${items.length} (cancelled)`;
+            setStatus(`Batch indexing cancelled after ${doneCount} / ${items.length} passage(s).`);
+            return;
+          }
+
+          indexedState = {
+            items,
+            docVecs,
+            tokenCounts,
+            indexMs: totalMs,
+            nanCount,
+          };
+          $("batchProgLabel").textContent = `${items.length} / ${items.length} indexed`;
+          setStatus(`Indexed ${items.length} passages in ${totalMs} ms (${nanCount} NaN).`, {
+            isOk: true,
+          });
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          clearIndexVisuals();
+          setStatus(`Indexing failed: ${err?.message || err}`, { isError: true });
+          return;
+        } finally {
+          if (mySeq === runSeq) {
+            indexing = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+
+        if (indexedState && $("searchInput").value.trim() && !isLocked()) {
+          void runSearch();
+        }
+      }
+
+      async function handleFiles(files) {
+        if (isLocked()) return;
+        const list = Array.from(files || []);
+        if (!list.length) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        let shouldAutoIndex = false;
+        try {
+          if (list.length === 1 && list[0].name.toLowerCase().endsWith(".csv")) {
+            const raw = await readTextFile(list[0]);
+            if (myUpload !== uploadSeq) return;
+            inspectCsvTable(raw);
+            clearInputError();
+            $("formatSelect").value = "csv";
+            $("corpusInput").value = raw;
+            refreshCsvPicker();
+            clearIndexVisuals();
+            setStatus(`Loaded CSV "${list[0].name}". Select any column and click Index Corpus.`, {
+              isOk: true,
+            });
+            shouldAutoIndex = modelReady;
+          } else {
+            const staged = [];
+            for (const f of list) {
+              const raw = await readTextFile(f);
+              if (myUpload !== uploadSeq) return;
+              const parsed = parseUploadedPassages(f.name, raw);
+              staged.push(...parsed);
+            }
+            if (!staged.length) throw new Error("Uploaded files contained no passages.");
+            clearInputError();
+            $("formatSelect").value = "jsonl";
+            $("corpusInput").value = staged.slice(0, 60).map((it) => JSON.stringify(it)).join("\n");
+            refreshCsvPicker();
+            clearIndexVisuals();
+            setStatus(`Staged ${staged.length} passage(s) from ${list.length} file(s).`, {
+              isOk: true,
+            });
+            shouldAutoIndex = modelReady;
+          }
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            clearIndexVisuals();
+            setStatus(err?.message || "Failed to load uploaded file(s).", { isError: true });
+          }
+          return;
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+        if (shouldAutoIndex && !isLocked()) void indexCorpus();
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileInput"),
+        dropZone: $("dropzone"),
+        onFiles: handleFiles,
+        onTextPaste: async (txt) => {
+          if (isLocked()) return;
+          const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (!lines.length) return;
+          clearInputError();
+          $("formatSelect").value = "lines";
+          $("corpusInput").value = lines.slice(0, 60).join("\n");
+          refreshCsvPicker();
+          clearIndexVisuals();
+          setStatus(`Pasted ${lines.length} passage(s).`, { isOk: true });
+          if (modelReady) void indexCorpus();
+        },
+        isLocked,
+        onError: (msg) => {
+          hasInputError = true;
+          clearIndexVisuals();
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      $("formatSelect").addEventListener("change", () => {
+        clearInputError();
+        refreshCsvPicker();
+        clearIndexVisuals();
+      });
+      $("csvColSelect").addEventListener("change", () => {
+        clearInputError();
+        clearIndexVisuals();
+      });
+      $("corpusInput").addEventListener("input", () => {
+        clearInputError();
+        if ($("formatSelect").value === "csv") refreshCsvPicker();
+        if (indexedState) clearIndexVisuals();
+      });
+      $("searchInput").addEventListener("input", clearInputError);
+      $("searchInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && indexedState && !isLocked()) {
+          e.preventDefault();
+          void runSearch();
+        }
+      });
+      $("mrlDimSelect").addEventListener("change", () => {
+        if (indexedState && searchState) renderSearch();
+      });
+      $("prefixToggle").addEventListener("change", () => {
+        if (modelReady && indexedState && !isLocked()) void runSearch();
+      });
+      $("indexBtn").addEventListener("click", () => void indexCorpus());
+      $("searchBtn").addEventListener("click", () => void runSearch());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!indexing) return;
+        cancelRequested = true;
+        $("cancelBtn").disabled = true;
+        setStatus("Cancelling after current passage finishes…");
+      });
+
+      function buildExportRows() {
+        if (!searchState?.ranked?.length) return [];
+        return searchState.ranked.map((r) => ({
+          rank: r.rank,
+          id: r.item.id,
+          lang: r.item.lang || "",
+          topic: r.item.topic || "",
+          dim: searchState.activeDim,
+          cosine: r.score.toFixed(6),
+          angle_deg: r.angleDeg.toFixed(2),
+          tokens: indexedState?.tokenCounts?.[r.idx] ?? 0,
+          passage: r.item.text,
+        }));
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "snowflake-arctic-embed-l-v2-0-kb-search.csv",
+          formatExportCsv(rows, [
+            "rank",
+            "id",
+            "lang",
+            "topic",
+            "dim",
+            "cosine",
+            "angle_deg",
+            "tokens",
+            "passage",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!searchState?.ranked?.length) return;
+        triggerBlobDownload(
+          "snowflake-arctic-embed-l-v2-0-kb-search.json",
+          formatExportJson({
+            route: "practical",
+            query: searchState.rawQuery,
+            encodedQuery: searchState.formatted,
+            activeDim: searchState.activeDim,
+            docsIndexed: indexedState?.items?.length ?? 0,
+            indexMs: indexedState?.indexMs ?? 0,
+            queryMs: searchState.queryMs,
+            rows: buildExportRows(),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "snowflake-arctic-embed-l-v2-0-kb-search.md",
+          formatExportMarkdown(
+            "Snowflake Arctic-Embed-L v2.0 Knowledge-Base Search Report",
+            [
+              `Query: ${searchState.rawQuery}`,
+              `Active Dim: ${searchState.activeDim}-d`,
+              `Indexed Docs: ${indexedState?.items?.length ?? 0}`,
+            ],
+            ["rank", "id", "lang", "cosine", "tokens", "passage"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (indexedState && searchState) renderSearch();
+      });
+
+      applyPreset(PRACTICAL_PRESETS[0], { autoIndex: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        model: {
+          modelId: "Snowflake/snowflake-arctic-embed-l-v2.0",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !indexedState && !isLocked()) {
+            void indexCorpus();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          cancelRequested = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          cancelRequested = false;
+          engine.dispose("Arctic-Embed-L v2.0 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          cancelRequested = false;
+          clearIndexVisuals();
+          setStatus(reason ? `Model released (${reason}).` : "Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
