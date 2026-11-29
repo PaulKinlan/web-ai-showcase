@@ -626,6 +626,14 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy static contracts an
   assert.match(mmHtml, /let stage2Released = false;/);
   assert.match(mmHtml, /pendingStage2Run/);
   assert.match(mmHtml, /ticketsInputEl\.value !== rawTicketsText/);
+  assert.match(
+    mmHtml,
+    /ticketsInputEl\.addEventListener\("input",[\s\S]*?stage1Busy = false;[\s\S]*?stage2Busy = false;/,
+  );
+  assert.match(
+    mmHtml,
+    /searchQueryEl\.addEventListener\("input",[\s\S]*?stage2Busy = false;/,
+  );
 
   // Exact Show the code data-lines boundaries
   let totalShowCode = 0;
