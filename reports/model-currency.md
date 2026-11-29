@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:50:22.851Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:51:57.808Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **449** · scanned: **449** · unique HF repos health-checked: **556**
-  (445 cited · 424 weight-serving · 46 config/tokenizer-only)
+- Built routes: **450** · scanned: **450** · unique HF repos health-checked: **557**
+  (446 cited · 425 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -337,6 +337,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `bert-base-turkish-cased-ner` (transformers.js, fp32): no explicit model id in source · config-only: `akdeniz27/bert-base-turkish-cased-ner`
 - `pii-detection-redaction` (transformers.js, q8): `phatvo/deberta_finetuned_pii-ONNX`
 - `rtdetr-r50vd` (unknown, q8): `onnx-community/rtdetr_r50vd`
+- `deberta-v3-xsmall-zeroshot-v1-1-all-33` (transformers.js, q8): `MoritzLaurer/deberta-v3-xsmall-zeroshot-v1.1-all-33`
 - `mobilevit-small` (transformers.js, fp32): `Xenova/mobilevit-small`
 - `opus-mt-ja-en` (transformers.js, q8): `Xenova/opus-mt-ja-en`
 - `distilbert-base-uncased-distilled-squad` (unknown, q8): `Xenova/distilbert-base-uncased-distilled-squad`
