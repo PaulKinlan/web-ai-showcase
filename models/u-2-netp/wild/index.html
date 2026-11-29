@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/u-2-netp/wild/" />
+    <meta property="og:url" content="https://webai.show/models/u-2-netp/wild/" />
+    <title>Wild: Scale, Occlusion &amp; Noise Robustness Audit — U-2-Netp · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test BritishWerewolf/U-2-Netp (4.57 MB fp32 WASM) under controlled subject scale reduction, foreground occlusion, sensor noise, and low-light exposure crush — measuring real Mask IoU, Dice, and TP/FP/FN pixel diff maps."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../u2netp.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⚡</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">U-2-Netp</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="U-2-Netp use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: 7-Stage Pyramid</a>
+      <a href="../practical/">Practical: Batch Queue</a>
+      <a href="./" aria-current="page">Wild: Robustness Audit</a>
+      <a href="../multi-model/">Multi-model: Cutout → TinyCLIP</a>
+    </nav>
+
+    <header class="u2-header">
+      <p class="eyebrow">Wild · Controlled Stress-Test Lab · BritishWerewolf/U-2-Netp · WASM fp32 · 4.57 MB</p>
+      <h1>Scale, Occlusion &amp; Sensor-Noise Robustness Audit</h1>
+      <p class="lede">
+        Where does a 4.57 MB salient object detector hold firm — and where does its mask fracture? Perturb any photo with
+        deterministic scale-down, central occlusion, Gaussian sensor noise, or low-light crush, then run live
+        <code>BritishWerewolf/U-2-Netp</code> WASM inference to measure <strong>Mask IoU &amp; Dice retention</strong>
+        against the clean baseline mask.
+      </p>
+    </header>
+
+    <main>
+      <div class="u2-loader-bar" id="model-loader"></div>
+
+      <section class="u2-studio" aria-labelledby="compare-h">
+        <div class="u2-stage-col">
+          <div class="u2-compare-grid" id="drop-zone">
+            <div class="u2-compare-pane">
+              <h3 id="compare-h">1 · Perturbed input (live preview)</h3>
+              <canvas
+                id="perturbed-canvas"
+                width="480"
+                height="360"
+                role="img"
+                aria-label="Perturbed input image sent to U-2-Netp robustness audit"
+              ></canvas>
+            </div>
+            <div class="u2-compare-pane">
+              <h3>2 · TP / FP / FN diff vs clean baseline</h3>
+              <canvas
+                id="diff-canvas"
+                width="480"
+                height="360"
+                role="img"
+                aria-label="Binary mask diff map comparing stressed output against clean baseline"
+              ></canvas>
+              <div class="u2-legend">
+                <span><i class="u2-dot u2-dot-fg" aria-hidden="true"></i>Retained (TP)</span>
+                <span><i class="u2-dot u2-dot-miss" aria-hidden="true"></i>Dropped (FN)</span>
+                <span><i class="u2-dot u2-dot-edge" aria-hidden="true"></i>Bleed (FP)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="u2-card">
+            <h2>Live robustness metrics (stressed vs clean baseline)</h2>
+            <div class="u2-metrics" aria-label="Robustness telemetry">
+              <div class="u2-metric"><span>Mask IoU</span><strong id="m-iou">–</strong></div>
+              <div class="u2-metric"><span>Dice score</span><strong id="m-dice">–</strong></div>
+              <div class="u2-metric"><span>Alpha MAD</span><strong id="m-mad">–</strong></div>
+              <div class="u2-metric"><span>Precision</span><strong id="m-prec">–</strong></div>
+              <div class="u2-metric"><span>Recall</span><strong id="m-rec">–</strong></div>
+              <div class="u2-metric"><span>Infer ms</span><strong id="m-ms">–</strong></div>
+            </div>
+            <p id="status" class="status" role="status" aria-live="polite" style="margin-top:0.55rem">
+              Loading starter photograph…
+            </p>
+          </div>
+        </div>
+
+        <aside class="u2-side-col" aria-label="Perturbation controls and sweep runner">
+          <div class="u2-card">
+            <h2>Subject photo</h2>
+            <div class="sample-strip" id="sample-strip" role="group" aria-label="Sample photographs"></div>
+            <div class="u2-toolbar" style="margin-top:0.55rem">
+              <label class="u2-upload-btn" id="upload-label">
+                <span>Upload local image…</span>
+                <input
+                  id="file-input"
+                  type="file"
+                  accept="image/*"
+                  data-no-media-enhance
+                  aria-label="Upload a local image for robustness stress testing"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div class="u2-card">
+            <h2>Perturbation controls</h2>
+            <div class="u2-field">
+              <div class="u2-field-head">
+                <label for="scale-range">Subject scale (zoom out)</label>
+                <output id="scale-out" for="scale-range">100%</output>
+              </div>
+              <input id="scale-range" type="range" min="35" max="100" step="5" value="100" />
+            </div>
+            <div class="u2-field" style="margin-top:0.45rem">
+              <div class="u2-field-head">
+                <label for="occ-range">Center occlusion block</label>
+                <output id="occ-out" for="occ-range">0%</output>
+              </div>
+              <input id="occ-range" type="range" min="0" max="45" step="5" value="0" />
+            </div>
+            <div class="u2-field" style="margin-top:0.45rem">
+              <div class="u2-field-head">
+                <label for="noise-range">Gaussian sensor noise (σ)</label>
+                <output id="noise-out" for="noise-range">25</output>
+              </div>
+              <input id="noise-range" type="range" min="0" max="60" step="5" value="25" />
+            </div>
+            <div class="u2-field" style="margin-top:0.45rem">
+              <div class="u2-field-head">
+                <label for="bright-range">Low-light exposure</label>
+                <output id="bright-out" for="bright-range">100%</output>
+              </div>
+              <input id="bright-range" type="range" min="25" max="100" step="5" value="100" />
+            </div>
+
+            <div class="u2-toolbar" style="margin-top:0.65rem">
+              <button type="button" id="run-single-btn" disabled>Test current stress</button>
+              <button type="button" id="run-sweep-btn" class="secondary" disabled>Run 4-stress sweep</button>
+              <button type="button" id="cancel-btn" class="secondary" disabled hidden>Cancel sweep</button>
+            </div>
+            <div class="u2-toolbar" style="margin-top:0.5rem">
+              <button type="button" id="export-csv-btn" class="secondary" disabled>Export audit CSV</button>
+              <button type="button" id="export-json-btn" class="secondary" disabled>Export audit JSON</button>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <section class="panel" aria-labelledby="audit-h" style="margin-top:1rem">
+        <h2 id="audit-h" style="margin-top:0;border:0;padding:0">Robustness audit scoreboard</h2>
+        <div class="u2-table-wrap">
+          <table class="u2-table">
+            <caption>Measured IoU, Dice, and Alpha MAD retention vs clean U-2-Netp baseline</caption>
+            <thead>
+              <tr>
+                <th scope="col">Condition</th>
+                <th scope="col">Scale</th>
+                <th scope="col">Occlusion</th>
+                <th scope="col">Noise σ</th>
+                <th scope="col">Exposure</th>
+                <th scope="col">IoU vs Clean</th>
+                <th scope="col">Dice</th>
+                <th scope="col">Alpha MAD</th>
+                <th scope="col">Infer ms</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../u2netp-core.mjs" data-lines="504-539">
+          <summary>Show the code — Binary Mask IoU, Dice, Precision, Recall &amp; MAD (computeMaskIoU)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical: Batch Queue</a> ·
+      <a href="../multi-model/">Next: Multi-model Cutout → TinyCLIP →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        computeMaskIoU,
+        computeMaskMetrics,
+        DEFAULT_THRESHOLD,
+        DTYPE,
+        formatRobustnessCsv,
+        MODEL_ID,
+        MODEL_SIZE_MB,
+        SAMPLE_ASSETS,
+      } from "../u2netp-core.mjs";
+      import {
+        buildPerturbedCanvas,
+        exportTextFile,
+        loadImageElement,
+        loadUploadedImageFile,
+        prepareWorkingCanvas,
+        renderDiffMaskCanvas,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        U2NetpEngine,
+        wireImageDropAndPaste,
+        yieldToMain,
+      } from "../u2netp.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new U2NetpEngine();
+
+      const SWEEP_CONDITIONS = [
+        { label: "Clean baseline", scalePct: 100, occlusionPct: 0, noiseSigma: 0, brightnessPct: 100 },
+        { label: "Small scale (55%)", scalePct: 55, occlusionPct: 0, noiseSigma: 0, brightnessPct: 100 },
+        { label: "Center occlusion (30%)", scalePct: 100, occlusionPct: 30, noiseSigma: 0, brightnessPct: 100 },
+        { label: "Sensor noise (σ=40)", scalePct: 100, occlusionPct: 0, noiseSigma: 40, brightnessPct: 100 },
+        { label: "Low-light crush (35%)", scalePct: 100, occlusionPct: 0, noiseSigma: 15, brightnessPct: 35 },
+      ];
+
+      let modelReady = false;
+      let busy = false;
+      let sweepCancelled = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+
+      let currentName = SAMPLE_ASSETS[0].id;
+      let sourceBundle = null;
+      let cleanBaseline = null; // { activeMask, activeWidth, activeHeight, inferMs }
+      let auditRows = [];
+
+      const perturbedCanvas = $("perturbed-canvas");
+      const diffCanvas = $("diff-canvas");
+      const statusEl = $("status");
+
+      function setStatus(text, isError = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", Boolean(isError));
+      }
+
+      function readStressParams() {
+        return {
+          scalePct: Number($("scale-range").value),
+          occlusionPct: Number($("occ-range").value),
+          noiseSigma: Number($("noise-range").value),
+          brightnessPct: Number($("bright-range").value),
+        };
+      }
+
+      function syncControls() {
+        $("run-single-btn").disabled = !modelReady || busy || !sourceBundle;
+        $("run-sweep-btn").disabled = !modelReady || busy || !sourceBundle;
+        $("cancel-btn").disabled = !busy;
+        $("cancel-btn").hidden = !busy;
+        $("export-csv-btn").disabled = auditRows.length === 0;
+        $("export-json-btn").disabled = auditRows.length === 0;
+        $("file-input").disabled = busy;
+        $("upload-label").setAttribute("aria-disabled", String(busy));
+      }
+
+      function renderPerturbedPreview(params = readStressParams()) {
+        if (!sourceBundle) return null;
+        const perturbed = buildPerturbedCanvas(sourceBundle.canvas, params);
+        perturbedCanvas.width = perturbed.width;
+        perturbedCanvas.height = perturbed.height;
+        perturbedCanvas.getContext("2d").drawImage(perturbed, 0, 0);
+        return perturbed;
+      }
+
+      function renderAuditTable() {
+        const tbody = $("audit-tbody");
+        tbody.replaceChildren(
+          ...auditRows.map((r) => {
+            const tr = document.createElement("tr");
+            const cols = [
+              r.label,
+              `${r.scalePct}%`,
+              `${r.occlusionPct}%`,
+              String(r.noiseSigma),
+              `${r.brightnessPct}%`,
+              `${r.iou}%`,
+              `${r.dice}%`,
+              r.mad.toFixed(4),
+              `${r.inferMs} ms`,
+            ];
+            for (const text of cols) {
+              const td = document.createElement("td");
+              td.textContent = text;
+              tr.append(td);
+            }
+            return tr;
+          }),
+        );
+      }
+
+      function showDiffAndMetrics(stressedMask, w, h, inferMs) {
+        if (!cleanBaseline) return null;
+        const cmp = computeMaskIoU(cleanBaseline.activeMask, stressedMask, DEFAULT_THRESHOLD);
+        const metrics = computeMaskMetrics(stressedMask, w, h, DEFAULT_THRESHOLD);
+        diffCanvas.width = sourceBundle.width;
+        diffCanvas.height = sourceBundle.height;
+        renderDiffMaskCanvas(diffCanvas, cleanBaseline.activeMask, stressedMask, w, h, DEFAULT_THRESHOLD);
+
+        $("m-iou").textContent = `${(cmp.iou * 100).toFixed(1)}%`;
+        $("m-dice").textContent = `${(cmp.dice * 100).toFixed(1)}%`;
+        $("m-mad").textContent = cmp.mad.toFixed(4);
+        $("m-prec").textContent = `${(cmp.precision * 100).toFixed(1)}%`;
+        $("m-rec").textContent = `${(cmp.recall * 100).toFixed(1)}%`;
+        $("m-ms").textContent = `${inferMs} ms`;
+        return { cmp, metrics };
+      }
+
+      async function ensureCleanBaseline(myRun, myImg) {
+        if (cleanBaseline) return cleanBaseline;
+        setStatus(`Computing clean U-2-Netp baseline mask for ${currentName}…`);
+        const res = await engine.segmentSource(sourceBundle.canvas, {
+          mode: "letterbox",
+          includeStages: false,
+        });
+        if (myRun !== runSeq || myImg !== imgSeq) return null;
+        cleanBaseline = res;
+        return cleanBaseline;
+      }
+
+      async function runSingleStress() {
+        if (!modelReady || !sourceBundle || busy) return;
+        const myRun = ++runSeq;
+        const myImg = imgSeq;
+        busy = true;
+        sweepCancelled = false;
+        syncControls();
+        try {
+          const base = await ensureCleanBaseline(myRun, myImg);
+          if (!base) return;
+          const params = readStressParams();
+          const perturbed = renderPerturbedPreview(params);
+          setStatus(`Running stressed U-2-Netp inference (scale ${params.scalePct}%, occ ${params.occlusionPct}%, σ=${params.noiseSigma}, exp ${params.brightnessPct}%)…`);
+          const res = await engine.segmentSource(perturbed, { mode: "letterbox", includeStages: false });
+          if (myRun !== runSeq || myImg !== imgSeq) return;
+          const out = showDiffAndMetrics(res.activeMask, res.activeWidth, res.activeHeight, res.inferMs);
+          const row = {
+            label: "Custom stress",
+            ...params,
+            iou: Number((out.cmp.iou * 100).toFixed(1)),
+            dice: Number((out.cmp.dice * 100).toFixed(1)),
+            mad: out.cmp.mad,
+            fgPct: out.metrics.fgPct,
+            inferMs: res.inferMs,
+          };
+          auditRows = [row, ...auditRows.filter((r) => r.label !== "Custom stress")];
+          renderAuditTable();
+          setStatus(
+            `Stress run finished in ${res.inferMs} ms — IoU ${row.iou}% · Dice ${row.dice}% · Alpha MAD ${row.mad.toFixed(4)} vs clean baseline.`,
+          );
+        } catch (err) {
+          if (err?.cancelledByEpoch) return;
+          setStatus(`Stress test failed: ${err?.message || err}`, true);
+        } finally {
+          if (myRun === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFullSweep() {
+        if (!modelReady || !sourceBundle || busy) return;
+        const myRun = ++runSeq;
+        const myImg = imgSeq;
+        busy = true;
+        sweepCancelled = false;
+        auditRows = [];
+        renderAuditTable();
+        syncControls();
+
+        try {
+          const base = await ensureCleanBaseline(myRun, myImg);
+          if (!base) return;
+
+          for (let i = 0; i < SWEEP_CONDITIONS.length; i++) {
+            if (sweepCancelled || myRun !== runSeq || myImg !== imgSeq) break;
+            const cond = SWEEP_CONDITIONS[i];
+            setStatus(`Sweep ${i + 1}/${SWEEP_CONDITIONS.length}: ${cond.label}…`);
+            const perturbed = renderPerturbedPreview(cond);
+            await yieldToMain();
+            const res =
+              i === 0
+                ? base
+                : await engine.segmentSource(perturbed, { mode: "letterbox", includeStages: false });
+            if (sweepCancelled || myRun !== runSeq || myImg !== imgSeq) break;
+            const out = showDiffAndMetrics(res.activeMask, res.activeWidth, res.activeHeight, res.inferMs);
+            auditRows.push({
+              ...cond,
+              iou: Number((out.cmp.iou * 100).toFixed(1)),
+              dice: Number((out.cmp.dice * 100).toFixed(1)),
+              mad: out.cmp.mad,
+              fgPct: out.metrics.fgPct,
+              inferMs: res.inferMs,
+            });
+            renderAuditTable();
+            syncControls();
+            await yieldToMain();
+          }
+
+          if (myRun === runSeq && myImg === imgSeq) {
+            setStatus(
+              sweepCancelled
+                ? `Sweep cancelled after ${auditRows.length}/${SWEEP_CONDITIONS.length} conditions.`
+                : `Completed 5-condition robustness sweep (${auditRows.length} rows) on ${currentName}.`,
+            );
+          }
+        } catch (err) {
+          if (err?.cancelledByEpoch) return;
+          setStatus(`Robustness sweep failed: ${err?.message || err}`, true);
+        } finally {
+          if (myRun === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function applySource(img, name, sampleId = null) {
+        const myImg = ++imgSeq;
+        runSeq += 1;
+        currentName = name;
+        for (const b of $("sample-strip").querySelectorAll(".sample-btn")) {
+          b.setAttribute("aria-pressed", b.dataset.sample === sampleId ? "true" : "false");
+        }
+        sourceBundle = prepareWorkingCanvas(img, 640);
+        cleanBaseline = null;
+        auditRows = [];
+        renderAuditTable();
+        renderPerturbedPreview();
+        diffCanvas.width = sourceBundle.width;
+        diffCanvas.height = sourceBundle.height;
+        diffCanvas.getContext("2d").drawImage(sourceBundle.canvas, 0, 0);
+        syncControls();
+        if (modelReady && myImg === imgSeq) {
+          await runSingleStress();
+        } else {
+          setStatus(`Loaded ${name}. Initialise U-2-Netp above to run live perturbation tests.`);
+        }
+      }
+
+      async function selectSample(id) {
+        const sample = SAMPLE_ASSETS.find((s) => s.id === id) || SAMPLE_ASSETS[0];
+        const myImg = ++imgSeq;
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.file, 3));
+          if (myImg !== imgSeq) return;
+          await applySource(img, sample.id, sample.id);
+        } catch (err) {
+          setStatus(`Could not load sample: ${err?.message || err}`, true);
+        }
+      }
+
+      function renderSamples() {
+        $("sample-strip").replaceChildren(
+          ...SAMPLE_ASSETS.slice(0, 4).map((s, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "sample-btn";
+            btn.dataset.sample = s.id;
+            btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+            const img = document.createElement("img");
+            img.src = resolveMediaUrl(s.thumb, 3);
+            img.alt = s.alt;
+            if (idx === 0) img.fetchPriority = "high";
+            else img.loading = "lazy";
+            const lbl = document.createElement("span");
+            lbl.className = "sample-lbl";
+            lbl.textContent = s.label;
+            btn.append(img, lbl);
+            btn.addEventListener("click", () => selectSample(s.id));
+            return btn;
+          }),
+        );
+      }
+
+      for (const [id, outId, suffix] of [
+        ["scale-range", "scale-out", "%"],
+        ["occ-range", "occ-out", "%"],
+        ["noise-range", "noise-out", ""],
+        ["bright-range", "bright-out", "%"],
+      ]) {
+        $(id).addEventListener("input", (e) => {
+          $(outId).textContent = `${e.target.value}${suffix}`;
+          renderPerturbedPreview();
+        });
+      }
+
+      $("run-single-btn").addEventListener("click", () => runSingleStress());
+      $("run-sweep-btn").addEventListener("click", () => runFullSweep());
+      $("cancel-btn").addEventListener("click", () => {
+        sweepCancelled = true;
+      });
+
+      $("export-csv-btn").addEventListener("click", () => {
+        if (!auditRows.length) return;
+        const csv = formatRobustnessCsv(auditRows);
+        const bytes = exportTextFile(csv, `${currentName}-u2netp-robustness.csv`, "text/csv;charset=utf-8");
+        setStatus(`Exported robustness CSV (${bytes} bytes).`);
+      });
+
+      $("export-json-btn").addEventListener("click", () => {
+        if (!auditRows.length) return;
+        const payload = {
+          model: MODEL_ID,
+          license: "apache-2.0",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          source: currentName,
+          threshold: DEFAULT_THRESHOLD,
+          rows: auditRows,
+        };
+        const bytes = exportTextFile(
+          JSON.stringify(payload, null, 2),
+          `${currentName}-u2netp-robustness.json`,
+          "application/json;charset=utf-8",
+        );
+        setStatus(`Exported robustness JSON (${bytes} bytes).`);
+      });
+
+      wireImageDropAndPaste({
+        dropZone: $("drop-zone"),
+        fileInput: $("file-input"),
+        multiple: false,
+        onFiles: async (files) => {
+          if (busy || !files.length) return;
+          try {
+            const { img, name } = await loadUploadedImageFile(files[0]);
+            await applySource(img, name.replace(/\.[^.]+$/, ""), null);
+          } catch (err) {
+            setStatus(err?.message || String(err), true);
+          }
+        },
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "BritishWerewolf/U-2-Netp",
+          runtime: "onnxruntime-web · WASM",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (sourceBundle) runSingleStress();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          sweepCancelled = true;
+          modelReady = false;
+          busy = false;
+          engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Model released from memory. Click Initialise to continue stress testing.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose();
+        revokePendingDownloads();
+      });
+
+      renderSamples();
+      selectSample(SAMPLE_ASSETS[0].id);
+    </script>
+  </body>
+</html>
