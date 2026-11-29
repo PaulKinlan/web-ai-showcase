@@ -61,6 +61,18 @@ const LOCALIZATION_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const CLINICAL_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "text/plain": Object.freeze([".txt"]),
+      "text/markdown": Object.freeze([".md"]),
+      "application/json": Object.freeze([".json"]),
+      "text/csv": Object.freeze([".csv"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -274,6 +286,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🌐",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: LOCALIZATION_FILE_HANDLERS,
+  }),
+  "clinic.webai.show": Object.freeze({
+    host: "clinic.webai.show",
+    slug: "clinical-vault",
+    mount: "/showcases/clinical-vault",
+    name: "Clinical Vault — HIPAA Safe Harbor De-ID & Zero-PHI Chart Q&A · Web AI Showcase",
+    shortName: "Clinical Vault",
+    description:
+      "De-identify synthetic clinical notes locally with DeID-BERT i2b2 (108.5 MB) and query the zero-PHI redacted chart with MobileBERT SQuAD2 (26.9 MB) — 100% CPU WASM, 0 bytes uploaded.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🏥",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: CLINICAL_FILE_HANDLERS,
   }),
 });
 

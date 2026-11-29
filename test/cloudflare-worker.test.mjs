@@ -654,6 +654,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["application/json", "text/csv", "text/vtt", "application/x-subrip", "text/plain"],
     sampleLocalFile: "polyglot-studio.js",
   },
+  "clinic.webai.show": {
+    mount: "/showcases/clinical-vault",
+    name: "Clinical Vault — HIPAA Safe Harbor De-ID & Zero-PHI Chart Q&A · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json", "text/csv"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
