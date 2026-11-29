@@ -159,4 +159,6 @@ export const TINYLLAMA_CSS = `
   border-radius:4px; padding:.1rem .35rem; white-space:pre; overflow:hidden; text-overflow:ellipsis; }
 .topk-bar { block-size:.85rem; background:var(--accent); border-radius:3px; min-inline-size:2px; }
 .topk-pct { font-family:var(--font-mono); color:var(--muted); text-align:end; }
+.controls label.check-toggle, .check-toggle { display:inline-flex; flex-direction:row; align-items:center; gap:.5rem; min-block-size:44px; min-inline-size:44px; font-size:.82rem; color:var(--muted); cursor:pointer; }
+.check-toggle input[type="checkbox"] { flex:none; inline-size:1.5rem; block-size:1.5rem; min-inline-size:24px; min-block-size:24px; margin:0; cursor:pointer; }
 `;

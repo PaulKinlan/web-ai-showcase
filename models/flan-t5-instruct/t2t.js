@@ -169,4 +169,6 @@ export const FLAN_CSS = `
   padding:.55rem .7rem; cursor:pointer; font:inherit; }
 .preset:hover { border-color:var(--accent); }
 .preset .t { font-weight:600; font-size:.9rem; } .preset .d { color:var(--muted); font-size:.78rem; font-family:var(--font-mono); }
+.controls-grid label.check-toggle, .check-toggle { display:inline-flex; flex-direction:row; align-items:center; gap:.5rem; min-block-size:44px; min-inline-size:44px; font-size:.82rem; cursor:pointer; }
+.check-toggle input[type="checkbox"] { flex:none; inline-size:1.5rem; block-size:1.5rem; min-inline-size:24px; min-block-size:24px; margin:0; cursor:pointer; }
 `;

@@ -1435,17 +1435,27 @@ export const STRUCT_CSS = `
 .layer-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg-raised);
   color: var(--color);
   padding: 0.35rem 0.75rem;
   min-block-size: 44px;
+  min-inline-size: 44px;
   font-size: 0.82rem;
   cursor: pointer;
 }
-.layer-toggle input { margin: 0; accent-color: var(--accent); }
+.layer-toggle input[type="checkbox"] {
+  flex: none;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 .layer-swatch {
   inline-size: 11px;
   block-size: 11px;

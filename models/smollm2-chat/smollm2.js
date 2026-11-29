@@ -169,4 +169,6 @@ export const SMOLLM_CSS = `
 .msg { display:flex; flex-direction:column; gap:.15rem; max-inline-size:100%; }
 .msg .bubble { padding:.55rem .7rem; border-radius:10px; white-space:pre-wrap; line-height:1.6; overflow-wrap:anywhere; }
 .msg.assistant .bubble { background:var(--bg-secondary); border:1px solid var(--border); color:var(--color); }
+.controls label.check-toggle, .check-toggle { display:inline-flex; flex-direction:row; align-items:center; gap:.5rem; min-block-size:44px; min-inline-size:44px; font-size:.82rem; color:var(--muted); cursor:pointer; }
+.check-toggle input[type="checkbox"] { flex:none; inline-size:1.5rem; block-size:1.5rem; min-inline-size:24px; min-block-size:24px; margin:0; cursor:pointer; }
 `;
