@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Practical: Batch Clinical Abstract Triage &amp; Disease Lexicon · OpenMed DiseaseDetect 335M · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Process clinical abstracts and EHR triage queues (.txt, .md, .csv with ragged auto-column detection, .jsonl, .json) locally off the main thread with mid-batch cancel, deduplicated disease lexicon, and OWASP formula-safe CSV + JSON exports."
+    />
+    <link rel="canonical" href="https://webai.show/models/openmed-ner-diseasedetect-biomed-335m/practical/" />
+    <meta property="og:url" content="https://webai.show/models/openmed-ner-diseasedetect-biomed-335m/practical/" />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../openmed-disease.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">openmed-ner-diseasedetect-biomed-335m</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="OpenMed DiseaseDetect BioMed 335M use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · BIO &amp; thresholds</a>
+      <a href="./" aria-current="page">Practical · Batch lexicon</a>
+      <a href="../wild/">Wild · Edge probes</a>
+      <a href="../multi-model/">Multi-model · DeID → Disease NER</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · ragged CSV auto-column · mid-batch cancel · deduplicated lexicon</p>
+      <h1>Clinical abstract triage queue &amp; deduplicated disease lexicon</h1>
+      <p class="lede">
+        Drop a <code>.csv</code> (with automatic ragged-row &amp; text-column detection), <code>.jsonl</code>,
+        <code>.json</code>, <code>.md</code>, or <code>.txt</code> batch of clinical abstracts or synthetic EHR notes,
+        extract disease spans off-thread with cooperative mid-batch cancel, and export a deduplicated disease lexicon
+        as formula-safe CSV or provenance JSON.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="om-callout warn" role="note">
+        <strong>Local Batch Processing:</strong> All built-in notes are synthetic or literature excerpts. Uploaded
+        files stay inside your browser tab; CSV exports neutralize spreadsheet formulas (<code>=</code>, <code>+</code>,
+        <code>-</code>, <code>@</code>).
+      </div>
+
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h">1 · Model &amp; batch queue</h2>
+        <div id="model-loader"></div>
+
+        <label class="om-upload" id="dropzone" for="fileInput">
+          <strong>Drop .txt, .md, .csv, .jsonl, or .json abstracts/notes here, click to browse, or paste (Ctrl/Cmd+V)</strong>
+          <span class="muted">Ragged CSV rows supported with automatic text-column detection (max 200 records).</span>
+          <input
+            id="fileInput"
+            type="file"
+            accept=".txt,.md,.markdown,.csv,.jsonl,.ndjson,.json,text/plain,text/markdown,text/csv,application/json,application/x-ndjson"
+            aria-label="Upload a batch file of clinical abstracts or notes"
+          />
+        </label>
+
+        <div class="om-field">
+          <label for="batchInput">Queue notes (one document per line when editing directly)</label>
+          <textarea id="batchInput" spellcheck="false"></textarea>
+        </div>
+
+        <div class="om-toolbar">
+          <label class="om-range">Confidence threshold
+            <input id="thresholdRange" type="range" min="0.00" max="1.00" step="0.05" value="0.50" />
+            <output id="thresholdOut" for="thresholdRange">0.50</output>
+          </label>
+          <button id="runBatchBtn" type="button" disabled>Extract batch</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="resetQueueBtn" type="button" class="secondary">Reset starter queue</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export lexicon (.csv)</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export report (.json)</button>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite">
+          Prepare the model above to extract diseases from the queue.
+        </p>
+        <p class="om-mono muted" id="uploadMeta" hidden></p>
+
+        <div class="om-metrics" aria-label="Batch extraction diagnostics">
+          <div class="om-metric"><span>Documents processed</span><b id="mDocs">–</b></div>
+          <div class="om-metric"><span>Total mentions</span><b id="mMentions">–</b></div>
+          <div class="om-metric"><span>Unique diseases</span><b id="mUnique">–</b></div>
+          <div class="om-metric"><span>Clean docs (0 spans)</span><b id="mClean">–</b></div>
+          <div class="om-metric"><span>Batch latency</span><b id="mMs">–</b></div>
+          <div class="om-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="lex-h">
+        <h2 id="lex-h">2 · Deduplicated disease lexicon</h2>
+        <div class="om-table-wrap">
+          <table>
+            <caption class="om-sr-only">Deduplicated disease terms aggregated across the processed batch</caption>
+            <thead>
+              <tr>
+                <th scope="col">Canonical disease</th>
+                <th scope="col">Mentions</th>
+                <th scope="col">Docs</th>
+                <th scope="col">Mean score</th>
+                <th scope="col">Max score</th>
+                <th scope="col">Document IDs</th>
+              </tr>
+            </thead>
+            <tbody id="lexiconTbody">
+              <tr><td colspan="6" class="muted">Run the batch extractor to build the deduplicated disease lexicon.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="docs-h">
+        <h2 id="docs-h">3 · Per-document highlighted disease spans</h2>
+        <div class="om-batch-list" id="batchResults">
+          <p class="muted">Processed abstracts and notes will appear here with highlighted disease spans.</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">How it works</h2>
+        <details class="show-code" data-src="../openmed-disease-core.mjs" data-lines="680-737" data-label="openmed-disease-core.mjs — detectCsvColumns()">
+          <summary>Show the code — ragged CSV header &amp; longest-column auto-detection</summary>
+        </details>
+        <details class="show-code" data-src="../openmed-disease-core.mjs" data-lines="376-428" data-label="openmed-disease-core.mjs — deduplicateDiseaseLexicon()">
+          <summary>Show the code — case-normalized disease lexicon deduplication across documents</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../basics/">← Basics</a> · <a href="../wild/">Wild · Edge probes →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        deduplicateDiseaseLexicon,
+        formatExportCsv,
+        formatExportJson,
+        mergeDiseaseBioSpans,
+        parseUploadedDocuments,
+        PRACTICAL_BATCH_QUEUE,
+      } from "../openmed-disease-core.mjs";
+      import {
+        el,
+        OpenMedDiseaseEngine,
+        readUploadedTextFile,
+        renderHighlightedDiseases,
+        revokePendingDownloads,
+        triggerTextDownload,
+        wireDropzone,
+        wireWindowPaste,
+        yieldToMain,
+      } from "../openmed-disease-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new OpenMedDiseaseEngine();
+      let modelReady = false;
+      let processing = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let inputSeq = 0;
+      let batchVersion = 0;
+      let queueDocs = PRACTICAL_BATCH_QUEUE.map((d) => ({ ...d }));
+      let rawBatchResults = null;
+      let renderedSnapshot = null;
+
+      function isBusy() {
+        return processing || readingFile;
+      }
+
+      function setStatus(text, kind = "") {
+        const s = $("runStatus");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        setStatus(modelReady ? "Queue updated — ready to extract." : "Prepare the model above.");
+      }
+
+      function syncControls() {
+        const busy = isBusy();
+        $("runBatchBtn").disabled = !modelReady || busy || !queueDocs.length;
+        $("cancelBtn").disabled = !processing;
+        $("resetQueueBtn").disabled = busy;
+        $("exportCsvBtn").disabled = busy || !renderedSnapshot;
+        $("exportJsonBtn").disabled = busy || !renderedSnapshot;
+      }
+
+      function clearOutputs(msg = "Processed abstracts and notes will appear here with highlighted disease spans.") {
+        rawBatchResults = null;
+        renderedSnapshot = null;
+        $("batchResults").replaceChildren(el("p", { class: "muted", text: msg }));
+        $("lexiconTbody").replaceChildren(
+          el("tr", {}, el("td", { colspan: "6", class: "muted", text: "No lexicon entries yet." })),
+        );
+        $("mDocs").textContent = "–";
+        $("mMentions").textContent = "–";
+        $("mUnique").textContent = "–";
+        $("mClean").textContent = "–";
+        $("mMs").textContent = "–";
+        $("mNan").textContent = "–";
+        syncControls();
+      }
+
+      async function renderFromCache() {
+        if (!rawBatchResults?.length) return;
+        const myRender = ++renderSeq;
+        const myVersion = batchVersion;
+        const rawThr = Number($("thresholdRange").value);
+        const minScore = Number.isFinite(rawThr) ? rawThr : 0.5;
+
+        const items = rawBatchResults.map((r) => {
+          const merged = mergeDiseaseBioSpans(r.tokens, r.text, { minScore });
+          return { ...r, spans: merged.spans, bioStats: merged.bioStats };
+        });
+
+        await yieldToMain();
+        if (myRender !== renderSeq || myVersion !== batchVersion) return;
+
+        const lexicon = deduplicateDiseaseLexicon(items);
+        renderedSnapshot = { threshold: minScore, items, lexicon };
+
+        if (!lexicon.length) {
+          $("lexiconTbody").replaceChildren(
+            el("tr", {}, el("td", { colspan: "6", class: "muted", text: `No diseases above threshold ${minScore.toFixed(2)}.` })),
+          );
+        } else {
+          $("lexiconTbody").replaceChildren(
+            ...lexicon.map((row) =>
+              el("tr", {}, [
+                el("td", {}, el("strong", { text: row.canonicalText })),
+                el("td", { class: "om-mono", text: String(row.count) }),
+                el("td", { class: "om-mono", text: `${row.noteCount} / ${items.length}` }),
+                el("td", { class: "om-mono", text: `${(row.meanScore * 100).toFixed(1)}%` }),
+                el("td", { class: "om-mono", text: `${(row.maxScore * 100).toFixed(1)}%` }),
+                el("td", { class: "om-mono", text: row.noteIds.join(", ") }),
+              ]),
+            ),
+          );
+        }
+
+        $("batchResults").replaceChildren(
+          ...items.map((item) => {
+            const surface = el("div", { class: "om-surface" });
+            renderHighlightedDiseases(surface, item.text, item.spans);
+            return el("div", { class: "om-card" }, [
+              el("div", { class: "om-toolbar", style: "margin:0 0 0.45rem;justify-content:space-between" }, [
+                el("strong", { text: `${item.id} · ${item.title}` }),
+                el("span", {
+                  class: `om-pill ${item.spans.length ? "is-accent" : "is-good"}`,
+                  text: item.spans.length ? `${item.spans.length} disease(s)` : "0 diseases",
+                }),
+              ]),
+              surface,
+            ]);
+          }),
+        );
+
+        const totalMentions = items.reduce((acc, it) => acc + it.spans.length, 0);
+        const cleanDocs = items.filter((it) => it.spans.length === 0).length;
+        const totalMs = items.reduce((acc, it) => acc + (it.ms || 0), 0);
+        const totalNan = items.reduce((acc, it) => acc + (it.nanCount || 0), 0);
+
+        $("mDocs").textContent = `${items.length} / ${queueDocs.length}`;
+        $("mMentions").textContent = String(totalMentions);
+        $("mUnique").textContent = String(lexicon.length);
+        $("mClean").textContent = String(cleanDocs);
+        $("mMs").textContent = `${Math.round(totalMs)} ms`;
+        $("mNan").textContent = String(totalNan);
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || !queueDocs.length) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        const myVersion = batchVersion;
+        processing = true;
+        rawBatchResults = [];
+        renderedSnapshot = null;
+        syncControls();
+
+        try {
+          for (let i = 0; i < queueDocs.length; i++) {
+            if (mySeq !== runSeq || myVersion !== batchVersion) return;
+            const doc = queueDocs[i];
+            setStatus(`Processing ${i + 1} / ${queueDocs.length}: ${doc.id}…`);
+            const res = await engine.analyze(doc.text, { minScore: 0 });
+            if (mySeq !== runSeq || myVersion !== batchVersion) return;
+            rawBatchResults.push({ ...doc, ...res });
+            await renderFromCache();
+            await yieldToMain();
+          }
+          if (mySeq === runSeq && myVersion === batchVersion) {
+            const uniqueCount = renderedSnapshot?.lexicon.length ?? 0;
+            setStatus(
+              `Processed ${queueDocs.length}/${queueDocs.length} document(s) — ${uniqueCount} unique disease(s) extracted.`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Batch failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            processing = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || isBusy()) return;
+        const myInputSeq = ++inputSeq;
+        readingFile = true;
+        hasInputError = false;
+        syncControls();
+        setStatus(`Reading “${file.name}” locally…`);
+        try {
+          const raw = await readUploadedTextFile(file);
+          if (myInputSeq !== inputSeq) return;
+          const parsed = parseUploadedDocuments(raw, file.name);
+          queueDocs = parsed.docs;
+          batchVersion++;
+          $("batchInput").value = queueDocs.map((d) => d.text).join("\n");
+          const colPart = parsed.detectedColumn ? ` · text column: "${parsed.detectedColumn}"` : "";
+          const warnPart = parsed.warnings.length ? ` · ${parsed.warnings.join(" ")}` : "";
+          $("uploadMeta").hidden = false;
+          $("uploadMeta").textContent = `Loaded ${queueDocs.length} document(s) from ${file.name} (${parsed.format.toUpperCase()}${colPart}${warnPart}).`;
+          clearOutputs();
+          setStatus(`Loaded ${queueDocs.length} document(s) from “${file.name}”.`);
+          if (modelReady) void runBatch();
+        } catch (err) {
+          if (myInputSeq !== inputSeq) return;
+          hasInputError = true;
+          setStatus(err?.message || `Could not parse ${file.name}.`, "err");
+        } finally {
+          if (myInputSeq === inputSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      function syncFromTextarea() {
+        if (processing) runSeq++;
+        processing = false;
+        batchVersion++;
+        const lines = $("batchInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        queueDocs = lines.map((text, idx) => ({
+          id: `NOTE-${idx + 1}`,
+          title: `Note ${idx + 1}`,
+          text,
+        }));
+        $("uploadMeta").hidden = true;
+        clearOutputs("Queue edited — click Extract batch to re-process.");
+      }
+
+      function resetStarterQueue() {
+        if (processing) runSeq++;
+        processing = false;
+        batchVersion++;
+        clearInputError();
+        queueDocs = PRACTICAL_BATCH_QUEUE.map((d) => ({ ...d }));
+        $("batchInput").value = queueDocs.map((d) => d.text).join("\n");
+        $("uploadMeta").hidden = true;
+        clearOutputs();
+        if (modelReady) void runBatch();
+      }
+
+      $("batchInput").value = queueDocs.map((d) => d.text).join("\n");
+
+      wireDropzone($("dropzone"), $("fileInput"), {
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
+      });
+
+      wireWindowPaste(
+        {
+          onFiles: (files) => void handleFiles(files),
+          onText: (pasted) => {
+            clearInputError();
+            if (processing) runSeq++;
+            processing = false;
+            batchVersion++;
+            const lines = pasted.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            queueDocs = lines.map((text, idx) => ({
+              id: `PASTE-${idx + 1}`,
+              title: `Pasted Note ${idx + 1}`,
+              text,
+            }));
+            $("batchInput").value = queueDocs.map((d) => d.text).join("\n");
+            $("uploadMeta").hidden = true;
+            clearOutputs();
+            if (modelReady) void runBatch();
+          },
+        },
+        { isBusy },
+      );
+
+      $("batchInput").addEventListener("input", () => {
+        clearInputError();
+        syncFromTextarea();
+      });
+
+      $("thresholdRange").addEventListener("input", () => {
+        const val = Number($("thresholdRange").value);
+        $("thresholdOut").value = (Number.isFinite(val) ? val : 0.5).toFixed(2);
+        if (rawBatchResults?.length) void renderFromCache();
+      });
+
+      $("runBatchBtn").addEventListener("click", () => void runBatch());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!processing) return;
+        runSeq += 1;
+        processing = false;
+        syncControls();
+        const done = rawBatchResults?.length ?? 0;
+        setStatus(`Batch cancelled after ${done} / ${queueDocs.length} document(s).`);
+      });
+      $("resetQueueBtn").addEventListener("click", resetStarterQueue);
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        const rows = renderedSnapshot.lexicon.map((r) => ({
+          canonicalDisease: r.canonicalText,
+          normalizedKey: r.normalized,
+          mentionCount: r.count,
+          docCount: r.noteCount,
+          meanScore: r.meanScore.toFixed(4),
+          maxScore: r.maxScore.toFixed(4),
+          noteIds: r.noteIds.join("; "),
+          threshold: renderedSnapshot.threshold.toFixed(2),
+        }));
+        const csv = formatExportCsv(rows, [
+          "canonicalDisease",
+          "normalizedKey",
+          "mentionCount",
+          "docCount",
+          "meanScore",
+          "maxScore",
+          "noteIds",
+          "threshold",
+        ]);
+        triggerTextDownload(csv, "openmed-disease-lexicon.csv", "text/csv;charset=utf-8");
+        setStatus("Exported formula-safe openmed-disease-lexicon.csv.", "ok");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        triggerTextDownload(
+          formatExportJson(renderedSnapshot),
+          "openmed-disease-batch-report.json",
+          "application/json;charset=utf-8",
+        );
+        setStatus("Exported openmed-disease-batch-report.json.", "ok");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "OpenMed DiseaseDetect 335M",
+        model: {
+          modelId: "onnx-community/OpenMed-NER-DiseaseDetect-BioMed-335M-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 336.51,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          clearInputError();
+          syncControls();
+          void runBatch();
+        },
+        onError: (err) => {
+          modelReady = false;
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}`, "err");
+          syncControls();
+        },
+        dispose: (inst, reason) => {
+          runSeq += 1;
+          processing = false;
+          inst.dispose(reason);
+        },
+        onDispose: () => {
+          runSeq += 1;
+          processing = false;
+          modelReady = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model released from memory. Reload from cache above anytime.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        inputSeq += 1;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

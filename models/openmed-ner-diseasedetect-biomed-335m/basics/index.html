@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Basics: BIO Transitions, Threshold Sweep &amp; 512-Token Truncation · OpenMed DiseaseDetect 335M · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore BIO transition integrity (B-DISEASE vs orphan I-DISEASE repair ablation), live precision-recall threshold sweep (0.50 to 0.95), medical WordPiece subword splitting, and >512-token truncation with OpenMed-NER-DiseaseDetect-BioMed-335M."
+    />
+    <link rel="canonical" href="https://webai.show/models/openmed-ner-diseasedetect-biomed-335m/basics/" />
+    <meta property="og:url" content="https://webai.show/models/openmed-ner-diseasedetect-biomed-335m/basics/" />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../openmed-disease.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">openmed-ner-diseasedetect-biomed-335m</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="OpenMed DiseaseDetect BioMed 335M use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · BIO &amp; thresholds</a>
+      <a href="../practical/">Practical · Batch lexicon</a>
+      <a href="../wild/">Wild · Edge probes</a>
+      <a href="../multi-model/">Multi-model · DeID → Disease NER</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · BIO transition integrity · 0.50–0.95 sweep · 512 WordPiece check</p>
+      <h1>Inside BIO disease decoding: transitions, thresholds &amp; 512-token bounds</h1>
+      <p class="lede">
+        Test how <code>B-DISEASE</code> / <code>I-DISEASE</code> BIO transition repair handles orphan
+        <code>I-DISEASE</code> predictions and <code>##</code> subwords, sweep confidence from <code>0.50</code> to
+        <code>0.95</code> for precision vs recall, and observe real <code>&gt;512</code> WordPiece truncation.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h">1 · Model runtime</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="runStatus" role="status" aria-live="polite">
+          Prepare the model above to run live BIO ablation and threshold sweep probes.
+        </p>
+      </section>
+
+      <section class="panel" aria-labelledby="bio-h">
+        <h2 id="bio-h">2 · BIO transition integrity &amp; WordPiece / &gt;512-token probe</h2>
+        <p class="muted">
+          Standard BIO decoding expects <code>B-DISEASE</code> to start every span and <code>I-DISEASE</code> to
+          continue it. When an uncased WordPiece token emits an orphan <code>I-DISEASE</code> after <code>O</code>
+          (or an inner <code>##</code> piece flips to <code>O</code>), toggling repair ablation below reveals the
+          live difference between repaired vs strict BIO decoding — plus full <code>totalWordPieces &gt; 512</code>
+          truncation telemetry.
+        </p>
+
+        <div class="om-chips" id="bioChips" role="group" aria-label="BIO and truncation presets"></div>
+
+        <div class="om-field">
+          <label for="bioInput">Biomedical probe text (edit or pick a preset, including the &gt;512-token probe)</label>
+          <textarea id="bioInput" spellcheck="false" style="min-block-size:5.5rem"></textarea>
+        </div>
+
+        <div class="om-toolbar">
+          <label class="om-check">
+            <input id="repairOrphanToggle" type="checkbox" checked />
+            <span>Repair orphan <code>I-DISEASE</code> starts</span>
+          </label>
+          <label class="om-check">
+            <input id="mergeSubwordOToggle" type="checkbox" checked />
+            <span>Rescue adjacent <code>##</code> subword <code>O</code> tails</span>
+          </label>
+          <label class="om-check">
+            <input id="bridgeHyphensToggle" type="checkbox" checked />
+            <span>Bridge compound hyphens/apostrophes (<code>- / '</code>)</span>
+          </label>
+          <button id="runBioBtn" type="button" disabled>Run BIO &amp; truncation probe</button>
+        </div>
+
+        <div class="om-metrics" aria-label="BIO transition and truncation metrics">
+          <div class="om-metric"><span>Total WordPieces</span><b id="bWordPieces">–</b></div>
+          <div class="om-metric"><span>Truncated (&gt;512)</span><b id="bTruncated">–</b></div>
+          <div class="om-metric"><span>B / I / O counts</span><b id="bTagCounts">–</b></div>
+          <div class="om-metric"><span>Orphan I-DISEASE</span><b id="bOrphanI">–</b></div>
+          <div class="om-metric"><span>Strict dropped</span><b id="bStrictDrop">–</b></div>
+          <div class="om-metric"><span>Merged spans</span><b id="bSpans">–</b></div>
+        </div>
+
+        <div class="om-grid">
+          <div class="om-card">
+            <h3>Raw WordPiece BIO tokens (non-<code>O</code>)</h3>
+            <div class="om-toks" id="rawBioToks"><span class="muted">Waiting for model…</span></div>
+          </div>
+          <div class="om-card">
+            <h3>Decoded disease spans (current BIO rules)</h3>
+            <div class="om-surface" id="bioPreview"><span class="muted">Waiting for model…</span></div>
+            <div class="om-table-wrap">
+              <table>
+                <caption class="om-sr-only">Merged BIO disease spans with pattern and subword breakdown</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Span</th>
+                    <th scope="col">BIO Pattern</th>
+                    <th scope="col">Subwords</th>
+                    <th scope="col">Score</th>
+                  </tr>
+                </thead>
+                <tbody id="bioSpanTbody">
+                  <tr><td colspan="4" class="muted">Run the BIO probe to inspect merged spans.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h">3 · Precision vs recall confidence threshold sweep (0.50 → 0.95)</h2>
+        <p class="muted">
+          Raising the confidence cutoff eliminates borderline false positives at the cost of missed multi-word or rare
+          diseases. Inspect the live <code>0.50..0.95</code> precision/recall tradeoff on the 10-entity PubMed case
+          note below.
+        </p>
+
+        <div class="om-toolbar">
+          <label class="om-range">Inspect threshold
+            <input id="sweepSlider" type="range" min="0.50" max="0.95" step="0.05" value="0.50" />
+            <output id="sweepOut" for="sweepSlider">0.50</output>
+          </label>
+          <button id="runSweepBtn" type="button" disabled>Run 0.50–0.95 sweep</button>
+        </div>
+
+        <div class="om-metrics" aria-label="Selected threshold evaluation">
+          <div class="om-metric"><span>Threshold</span><b id="sThr">–</b></div>
+          <div class="om-metric"><span>Precision</span><b id="sPrec">–</b></div>
+          <div class="om-metric"><span>Recall</span><b id="sRec">–</b></div>
+          <div class="om-metric"><span>F1 Score</span><b id="sF1">–</b></div>
+          <div class="om-metric"><span>Missed (FN)</span><b id="sFn">–</b></div>
+        </div>
+
+        <div class="om-surface" id="sweepPreview">
+          <span class="muted">Run the threshold sweep to visualize kept disease spans.</span>
+        </div>
+        <p class="om-mono muted" id="sweepMissedNote" style="margin-top:0.5rem"></p>
+
+        <div class="om-table-wrap">
+          <table>
+            <caption class="om-sr-only">Confidence threshold sweep from 0.50 to 0.95 on annotated PubMed note</caption>
+            <thead>
+              <tr>
+                <th scope="col">Threshold</th>
+                <th scope="col">TP / Gold</th>
+                <th scope="col">FP</th>
+                <th scope="col">FN</th>
+                <th scope="col">Precision</th>
+                <th scope="col">Recall</th>
+                <th scope="col">F1</th>
+              </tr>
+            </thead>
+            <tbody id="sweepTbody">
+              <tr><td colspan="7" class="muted">Run the sweep above to populate live precision vs recall rows.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">How it works</h2>
+        <details class="show-code" data-src="../openmed-disease-core.mjs" data-lines="433-491" data-label="openmed-disease-core.mjs — evaluateDiseaseGold()">
+          <summary>Show the code — overlap-based gold span matching for Precision, Recall, and F1</summary>
+        </details>
+        <details class="show-code" data-src="../openmed-disease-core.mjs" data-lines="493-504" data-label="openmed-disease-core.mjs — sweepConfidenceThresholds()">
+          <summary>Show the code — sweeping 0.50..0.95 thresholds across cached BIO spans</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">← Overview</a> · <a href="../practical/">Practical · Batch lexicon →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_BIO_PRESETS,
+        BASICS_THRESHOLD_NOTE,
+        evaluateDiseaseGold,
+        MAX_POSITION_EMBEDDINGS,
+        mergeDiseaseBioSpans,
+        sweepConfidenceThresholds,
+        THRESHOLD_SWEEP_GRID,
+      } from "../openmed-disease-core.mjs";
+      import {
+        el,
+        OpenMedDiseaseEngine,
+        renderBioTokenStrip,
+        renderHighlightedDiseases,
+      } from "../openmed-disease-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new OpenMedDiseaseEngine();
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let activeBioPreset = BASICS_BIO_PRESETS[0].id;
+      let lastBioRes = null;
+      let lastSweepRes = null;
+
+      function setStatus(text, kind = "") {
+        const s = $("runStatus");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        setStatus(modelReady ? "Input updated — ready to run probes." : "Prepare the model above.");
+      }
+
+      function syncControls() {
+        $("runBioBtn").disabled = !modelReady || busy;
+        $("runSweepBtn").disabled = !modelReady || busy;
+        for (const b of document.querySelectorAll("#bioChips button")) b.disabled = busy;
+      }
+
+      function renderBioChips() {
+        $("bioChips").replaceChildren(
+          ...BASICS_BIO_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "om-chip",
+              "aria-pressed": String(p.id === activeBioPreset),
+              text: p.label,
+              onclick: () => {
+                clearInputError();
+                activeBioPreset = p.id;
+                $("bioInput").value = p.text;
+                renderBioChips();
+                if (modelReady) void runBioLab();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderBioOutputs() {
+        if (!lastBioRes) return;
+        const merged = mergeDiseaseBioSpans(lastBioRes.tokens, lastBioRes.text, {
+          minScore: 0.5,
+          repairOrphanI: $("repairOrphanToggle").checked,
+          mergeSubwordO: $("mergeSubwordOToggle").checked,
+          bridgeHyphens: $("bridgeHyphensToggle").checked,
+        });
+
+        $("bWordPieces").textContent = `${lastBioRes.totalWordPieces} / ${MAX_POSITION_EMBEDDINGS}`;
+        $("bTruncated").textContent = lastBioRes.truncated
+          ? `Yes (${lastBioRes.totalWordPieces - MAX_POSITION_EMBEDDINGS} overflow)`
+          : "No (within 512)";
+        $("bTagCounts").textContent =
+          `${merged.bioStats.bCount} / ${merged.bioStats.iCount} / ${merged.bioStats.oCount}`;
+        $("bOrphanI").textContent = String(merged.bioStats.orphanICount);
+        $("bStrictDrop").textContent = String(merged.bioStats.strictDroppedTokens);
+        $("bSpans").textContent = String(merged.spans.length);
+
+        renderBioTokenStrip($("rawBioToks"), lastBioRes.tokens, { includeO: false });
+        renderHighlightedDiseases($("bioPreview"), lastBioRes.text, merged.spans);
+
+        if (!merged.spans.length) {
+          $("bioSpanTbody").replaceChildren(
+            el("tr", {}, el("td", { colspan: "4", class: "muted", text: "No merged spans." })),
+          );
+        } else {
+          $("bioSpanTbody").replaceChildren(
+            ...merged.spans.map((s) =>
+              el("tr", {}, [
+                el("td", { class: "om-mono", text: s.text }),
+                el("td", {
+                  class: "om-mono",
+                  text: s.repairedOrphanI ? `${s.bioPattern} (repaired)` : s.bioPattern,
+                }),
+                el("td", { class: "om-mono", text: `${s.tokenCount} (${s.subwordCount} ##)` }),
+                el("td", { class: "om-mono", text: `${(s.score * 100).toFixed(1)}%` }),
+              ]),
+            ),
+          );
+        }
+      }
+
+      function renderSweepOutputs() {
+        if (!lastSweepRes) return;
+        const thr = Number($("sweepSlider").value);
+        const kept = (lastSweepRes.allSpans || []).filter((s) => s.score >= thr);
+        const cur = evaluateDiseaseGold(kept, BASICS_THRESHOLD_NOTE.gold, BASICS_THRESHOLD_NOTE.text);
+
+        $("sThr").textContent = thr.toFixed(2);
+        $("sPrec").textContent = `${(cur.precision * 100).toFixed(1)}%`;
+        $("sRec").textContent = `${(cur.recall * 100).toFixed(1)}% (${cur.tp}/${cur.totalGold})`;
+        $("sF1").textContent = `${(cur.f1 * 100).toFixed(1)}%`;
+        $("sFn").textContent = String(cur.fn);
+
+        renderHighlightedDiseases($("sweepPreview"), BASICS_THRESHOLD_NOTE.text, kept);
+        $("sweepMissedNote").textContent = cur.missed.length
+          ? `Missed gold diseases at ≥ ${thr.toFixed(2)}: ${cur.missed.map((m) => m.text).join(", ")}`
+          : `Zero missed gold diseases at threshold ≥ ${thr.toFixed(2)}.`;
+
+        const rows = sweepConfidenceThresholds(
+          lastSweepRes.allSpans,
+          BASICS_THRESHOLD_NOTE.gold,
+          BASICS_THRESHOLD_NOTE.text,
+          THRESHOLD_SWEEP_GRID,
+        );
+        $("sweepTbody").replaceChildren(
+          ...rows.map((r) =>
+            el("tr", { style: Math.abs(r.threshold - thr) < 0.025 ? "background:var(--bg-secondary)" : "" }, [
+              el("td", { class: "om-mono", text: r.threshold.toFixed(2) }),
+              el("td", { class: "om-mono", text: `${r.tp} / ${r.totalGold}` }),
+              el("td", { class: "om-mono", text: String(r.fp) }),
+              el("td", { class: `om-mono ${r.fn > 0 ? "om-bad" : "om-good"}`, text: String(r.fn) }),
+              el("td", { class: "om-mono", text: `${(r.precision * 100).toFixed(1)}%` }),
+              el("td", { class: "om-mono", text: `${(r.recall * 100).toFixed(1)}%` }),
+              el("td", { class: "om-mono", text: `${(r.f1 * 100).toFixed(1)}%` }),
+            ]),
+          ),
+        );
+      }
+
+      async function runBioLab() {
+        if (!modelReady) return;
+        const text = $("bioInput").value;
+        if (!text.trim()) {
+          hasInputError = true;
+          setStatus("Enter biomedical text to inspect BIO decoding.", "err");
+          return;
+        }
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running BIO transition & WordPiece truncation check…");
+        try {
+          const res = await engine.analyze(text, { minScore: 0 });
+          if (mySeq !== runSeq) return;
+          lastBioRes = res;
+          renderBioOutputs();
+          setStatus(
+            `Inspected ${res.totalWordPieces} WordPiece tokens (${res.truncated ? "truncated at 512" : "no truncation"}) in ${res.ms} ms.`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`BIO probe failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runSweepLab() {
+        if (!modelReady) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running 0.50–0.95 confidence threshold sweep…");
+        try {
+          const res = await engine.analyze(BASICS_THRESHOLD_NOTE.text, { minScore: 0 });
+          if (mySeq !== runSeq) return;
+          lastSweepRes = res;
+          renderSweepOutputs();
+          setStatus(`Threshold sweep populated from live model output (${res.ms} ms).`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Threshold sweep failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runInitialProbes() {
+        await runBioLab();
+        if (modelReady && !busy) await runSweepLab();
+      }
+
+      $("bioInput").value = BASICS_BIO_PRESETS[0].text;
+      renderBioChips();
+
+      $("bioInput").addEventListener("input", () => {
+        clearInputError();
+        activeBioPreset = "";
+        renderBioChips();
+      });
+
+      $("repairOrphanToggle").addEventListener("change", renderBioOutputs);
+      $("mergeSubwordOToggle").addEventListener("change", renderBioOutputs);
+      $("bridgeHyphensToggle").addEventListener("change", renderBioOutputs);
+      $("sweepSlider").addEventListener("input", () => {
+        const val = Number($("sweepSlider").value);
+        $("sweepOut").value = (Number.isFinite(val) ? val : 0.5).toFixed(2);
+        renderSweepOutputs();
+      });
+
+      $("runBioBtn").addEventListener("click", () => void runBioLab());
+      $("runSweepBtn").addEventListener("click", () => void runSweepLab());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "OpenMed DiseaseDetect 335M",
+        model: {
+          modelId: "onnx-community/OpenMed-NER-DiseaseDetect-BioMed-335M-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 336.51,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          clearInputError();
+          syncControls();
+          void runInitialProbes();
+        },
+        onError: (err) => {
+          modelReady = false;
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}`, "err");
+          syncControls();
+        },
+        dispose: (inst, reason) => {
+          runSeq += 1;
+          busy = false;
+          inst.dispose(reason);
+        },
+        onDispose: () => {
+          runSeq += 1;
+          busy = false;
+          modelReady = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model released from memory. Reload from cache above anytime.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
