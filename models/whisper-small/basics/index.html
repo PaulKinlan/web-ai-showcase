@@ -1,0 +1,789 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/whisper-small/basics/" />
+    <meta property="og:url" content="https://webai.show/models/whisper-small/basics/" />
+    <title>Basics: Task Tokens, Timestamp Resolution &amp; 30s Mel Timing — Whisper-Small · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore Whisper-Small's 12-layer d_model=768 encoder/decoder timing, live <|transcribe|> vs <|translate|> prefix-token conditioning, chunk/word-timestamp resolution sweep, and 30s Log-Mel padding invariance (2s/5s/8s/11s)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../whisper-small.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📐</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">whisper-small</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · 12+12 d_model=768 representation · task tokens, chunk/word timestamps &amp; 30s Mel timing · WASM q8 · 251.88 MB</p>
+      <h1>Inside Whisper-Small: <em>Task-Token Conditioning &amp; Encoder/Decoder Timing</em></h1>
+      <p class="lede">
+        Compare live <code>&lt;|transcribe|&gt;</code> vs <code>&lt;|translate|&gt;</code> prefix-token
+        conditioning across Whisper-Small's 12+12 <code>d_model=768</code> transformer stack, sweep
+        chunk &amp; word-timestamp modes, and benchmark 2 s–11 s slices across the fixed 30 s Log-Mel window.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Whisper-Small Multilingual use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Task Tokens &amp; Timing</a>
+      <a href="../practical/">Practical · Multi-File Transcriber</a>
+      <a href="../wild/">Wild · Acoustic &amp; Code-Switch Stress</a>
+      <a href="../multi-model/">Multi-model · Small vs Base Headroom</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0">1 · Whisper-Small Multilingual worker (251.88 MB q8 WASM)</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="cmp-h">
+        <h2 id="cmp-h" style="margin-top:0">2 · Live <code>&lt;|transcribe|&gt;</code> vs <code>&lt;|translate|&gt;</code> task-token conditioning lab</h2>
+
+        <div class="ws-row">
+          <label for="clipSelect">
+            Audio clip
+            <select id="clipSelect">
+              <option value="fra" selected>French · Rimbaud ‘Illuminations’ (11.0 s · PD)</option>
+              <option value="spa">Spanish · Bécquer ‘Rimas’ (12.0 s · PD)</option>
+              <option value="deu">German · VoxPopuli Parliament (7.2 s · CC0)</option>
+              <option value="ita">Italian · Collodi ‘Pinocchio’ (12.0 s · PD)</option>
+              <option value="jpn">Japanese · FLEURS (12.1 s · CC BY 4.0)</option>
+              <option value="nld">Dutch · VoxPopuli Parliament (6.9 s · CC0)</option>
+              <option value="jfk">English · JFK inaugural (11.0 s · PD)</option>
+            </select>
+          </label>
+          <label for="langHintSelect">
+            Language hint (<code>&lt;|lang|&gt;</code>)
+            <select id="langHintSelect"></select>
+          </label>
+          <label for="tsSelect">
+            Timestamp mode
+            <select id="tsSelect">
+              <option value="true" selected>Segment timestamps (return_timestamps: true)</option>
+              <option value="word">Word timestamps (return_timestamps: "word")</option>
+              <option value="false">Plain text (&lt;|notimestamps|&gt; id 50363)</option>
+            </select>
+          </label>
+          <label class="ws-file-zone" id="fileDropZone" for="fileInput">
+            <input
+              id="fileInput"
+              class="ws-file-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac"
+              aria-label="Upload, drop, or paste custom audio for task comparison and sweeps"
+            />
+            <span>Upload, drop, or paste audio</span>
+          </label>
+        </div>
+
+        <div class="ws-row">
+          <button id="compareBtn" type="button" disabled>Compare Transcribe vs Translate</button>
+          <button id="sweepBtn" type="button" class="secondary" disabled>Run 2s / 5s / 8s / 11s timing sweep</button>
+          <button id="chunkSweepBtn" type="button" class="secondary" disabled>Run chunk &amp; timestamp resolution sweep</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Whisper-Small above to compare <code>&lt;|transcribe|&gt;</code> vs <code>&lt;|translate|&gt;</code> and run the 30s Mel &amp; chunk-resolution sweeps.
+        </p>
+
+        <div class="ws-audio-bar">
+          <audio id="player" class="ws-audio" controls preload="metadata" aria-label="Selected audio playback"></audio>
+          <span class="muted" id="clipMeta" style="font-family:var(--font-mono);font-size:0.8rem">Loading clip…</span>
+        </div>
+
+        <div class="ws-grid-2">
+          <div class="ws-card">
+            <h3>Pass A · <code>task: "transcribe"</code> (<code>&lt;|transcribe|&gt;</code> id 50359)</h3>
+            <div id="promptA" class="ws-token-strip"></div>
+            <p id="textA" class="ws-transcript" style="margin:0.5rem 0">Run comparison above to decode in native language.</p>
+            <p id="metaA" class="ws-note" style="font-family:var(--font-mono)">–</p>
+          </div>
+          <div class="ws-card">
+            <h3>Pass B · <code>task: "translate"</code> → English (<code>&lt;|translate|&gt;</code> id 50358)</h3>
+            <div id="promptB" class="ws-token-strip"></div>
+            <p id="textB" class="ws-transcript" style="margin:0.5rem 0">Run comparison above to translate speech directly to English.</p>
+            <p id="metaB" class="ws-note" style="font-family:var(--font-mono)">–</p>
+          </div>
+        </div>
+
+        <div class="ws-card" style="margin-top:0.75rem">
+          <h3>Step-0 <code>&lt;|lang|&gt;</code> detection softmax on active clip</h3>
+          <div id="langBars" aria-live="polite">
+            <p class="muted">Run comparison to inspect Whisper-Small's 99-language softmax distribution.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="mel-h">
+        <h2 id="mel-h" style="margin-top:0">3 · Log-Mel 30s window &amp; encoder-vs-decoder token timing telemetry (2s / 5s / 8s / 11s)</h2>
+        <p class="muted" style="margin-top:0">
+          Every slice is zero-padded to 30.0 s (480,000 samples → 3,000 mel frames × 80 bins) before the
+          12-layer <code>d_model=768</code> encoder runs. Step-0 probe timing (<code>detectMs</code>) reflects
+          encoder + 1 decoder step; full latency minus <code>detectMs</code> approximates autoregressive token generation.
+        </p>
+
+        <canvas
+          id="melCanvas"
+          class="ws-mel-canvas"
+          width="820"
+          height="170"
+          role="img"
+          aria-label="80-bin Log-Mel spectrogram across Whisper-Small's 30-second zero-padded encoder window"
+        ></canvas>
+
+        <canvas
+          id="scalingCanvas"
+          class="ws-chart"
+          width="820"
+          height="220"
+          role="img"
+          aria-label="Measured Whisper-Small latency in milliseconds versus clip duration in seconds"
+        ></canvas>
+
+        <div class="ws-metrics" aria-label="Constant 30s window latency summary">
+          <div class="ws-metric"><span>2s vs 11s latency</span><strong id="mRange">–</strong></div>
+          <div class="ws-metric"><span>Mean latency</span><strong id="mMean">–</strong></div>
+          <div class="ws-metric"><span>Min–max spread</span><strong id="mSpread">–</strong></div>
+          <div class="ws-metric"><span>2s zero-pad waste</span><strong id="mPad">–</strong></div>
+          <div class="ws-metric"><span>NaN count</span><strong id="mNan">–</strong></div>
+        </div>
+
+        <div class="ws-table-wrap">
+          <table class="ws-table">
+            <caption class="ws-sr-only">Measured Whisper-Small encoder-vs-decoder timing, active frames, tokens, and transcript per sub-clip</caption>
+            <thead>
+              <tr>
+                <th scope="col">Sub-clip</th>
+                <th scope="col">Active frames / 3000</th>
+                <th scope="col">Zero-pad %</th>
+                <th scope="col">Step-0 / Full ms</th>
+                <th scope="col">Tokens · tok/s</th>
+                <th scope="col">Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="sweepBody">
+              <tr><td colspan="6" class="muted">Run the 2s / 5s / 8s / 11s timing sweep above to inspect real per-slice timings.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="chunk-h">
+        <h2 id="chunk-h" style="margin-top:0">4 · Chunk-stride &amp; timestamp resolution sweep</h2>
+        <p class="muted" style="margin-top:0">
+          Compare Whisper-Small across sliding chunk windows (30s/5s, 15s/3s, 8s/2s, 6s/0s) and timestamp
+          resolutions (<code>plain</code> vs <code>segments</code> vs <code>word</code>) on the active clip.
+        </p>
+
+        <div class="ws-table-wrap">
+          <table class="ws-table">
+            <caption class="ws-sr-only">Measured Whisper-Small chunk-stride and timestamp resolution sweep</caption>
+            <thead>
+              <tr>
+                <th scope="col">Window / mode</th>
+                <th scope="col">Measured ms</th>
+                <th scope="col">Chunks</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">NaN</th>
+                <th scope="col">Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="chunkBody">
+              <tr><td colspan="6" class="muted">Run the chunk &amp; timestamp resolution sweep above to compare configurations.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">5 · Inspect prefix token builder &amp; 80-bin Log-Mel code</h2>
+        <details class="show-code" data-src="../whisper-small-core.mjs" data-lines="205-231">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>whisper-small-core.mjs</code> — <code>buildWhisperPromptTokens()</code> (SOT + <code>&lt;|lang|&gt;</code> + task + timestamps)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../whisper-small-core.mjs" data-lines="896-969">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>whisper-small-core.mjs</code> — <code>computeLogMelPreview()</code> (512-pt FFT + 80-bin Mel filterbank)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/Xenova/whisper-small" target="_blank" rel="noopener">Xenova/whisper-small</a>
+      (<strong>Apache-2.0 / MIT</strong>) ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        CHUNKING_PRESETS,
+        computeFlatLatencyStats,
+        computeLogMelPreview,
+        encodeMonoWav,
+        estimatePaddingStats,
+        LANGUAGE_OPTIONS,
+        languageDisplayName,
+        MODEL_DTYPE,
+        MODEL_TOTAL_MB,
+        PRESET_CLIPS,
+        SAMPLE_RATE,
+        SCALING_DURATIONS,
+        sliceDurationSec,
+      } from "../whisper-small-core.mjs";
+      import {
+        decodeAudioToMono16k,
+        drawMelSpectrogram,
+        drawScalingChart,
+        el,
+        fetchPresetPcm,
+        formatDisposeStatus,
+        isDisposedError,
+        pcmToWavUrl,
+        renderLangBars,
+        renderPromptTokens,
+        revokeAudioUrl,
+        WhisperSmallEngine,
+        wireAudioDropAndPaste,
+      } from "../whisper-small.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new WhisperSmallEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let hasInputError = false;
+      let lastDisposeReason = "";
+      let cancelRequested = false;
+      let sourcePcm = null;
+      let sourceLabel = "French · Rimbaud";
+      let currentAudioUrl = null;
+      let hasComparison = false;
+      let sweepPoints = [];
+
+      function populateLanguageHints() {
+        const frag = document.createDocumentFragment();
+        for (const opt of LANGUAGE_OPTIONS) {
+          frag.append(el("option", { value: opt.code, textContent: opt.label }));
+        }
+        $("langHintSelect").replaceChildren(frag);
+        $("langHintSelect").value = "auto";
+      }
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("status").classList.contains("err")) {
+          setStatus(
+            modelReady
+              ? "Inputs updated — compare tasks or run the 30s Mel & chunk sweeps."
+              : "Initialise Whisper-Small above to compare tasks and run timing sweeps.",
+          );
+        }
+      }
+
+      function syncButtons() {
+        const locked = busy || readingSource;
+        const hasAudio = Boolean(sourcePcm && sourcePcm.length);
+        $("compareBtn").disabled = !modelReady || locked || !hasAudio;
+        $("sweepBtn").disabled = !modelReady || locked || !hasAudio;
+        $("chunkSweepBtn").disabled = !modelReady || locked || !hasAudio;
+        $("cancelBtn").disabled = !busy;
+        $("clipSelect").disabled = locked;
+        $("langHintSelect").disabled = locked;
+        $("tsSelect").disabled = locked;
+        $("fileInput").disabled = locked;
+        $("fileDropZone").classList.toggle("is-disabled", locked);
+      }
+
+      function resetOutputs() {
+        hasComparison = false;
+        sweepPoints = [];
+        renderPromptTokens($("promptA"), []);
+        renderPromptTokens($("promptB"), []);
+        renderLangBars($("langBars"), []);
+        $("textA").textContent = "Run comparison above to decode in native language.";
+        $("textB").textContent = "Run comparison above to translate speech directly to English.";
+        $("metaA").textContent = "–";
+        $("metaB").textContent = "–";
+        for (const id of ["mRange", "mMean", "mSpread", "mPad", "mNan"]) {
+          $(id).textContent = "–";
+        }
+        $("mNan").className = "";
+        $("sweepBody").replaceChildren(
+          el("tr", null, el("td", { colSpan: 6, className: "muted", textContent: "Run the 2s / 5s / 8s / 11s timing sweep above to inspect real per-slice timings." })),
+        );
+        $("chunkBody").replaceChildren(
+          el("tr", null, el("td", { colSpan: 6, className: "muted", textContent: "Run the chunk & timestamp resolution sweep above to compare configurations." })),
+        );
+        drawScalingChart($("scalingCanvas"), []);
+      }
+
+      function setSourceAudio(pcm, label) {
+        sourcePcm = pcm;
+        sourceLabel = label;
+        resetOutputs();
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+        currentAudioUrl = pcmToWavUrl(pcm, encodeMonoWav, SAMPLE_RATE);
+        $("player").src = currentAudioUrl;
+        $("clipMeta").textContent = `${label} · ${(pcm.length / SAMPLE_RATE).toFixed(2)} s`;
+        drawMelSpectrogram($("melCanvas"), computeLogMelPreview(pcm, { cols: 150, padTo30s: true }));
+        syncButtons();
+      }
+
+      function selectedTsOption() {
+        const v = $("tsSelect").value;
+        return v === "word" ? "word" : v === "false" ? false : true;
+      }
+
+      async function loadSelectedPreset(presetId) {
+        if (busy) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        clearInputError();
+        syncButtons();
+        const preset = PRESET_CLIPS.find((p) => p.id === presetId) || PRESET_CLIPS[1];
+        try {
+          const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
+          setSourceAudio(pcm, preset.shortLabel);
+          if (modelReady) void runCompare();
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          resetOutputs();
+          setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function handleUpload(file) {
+        if (!file || busy || readingSource) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        clearInputError();
+        syncButtons();
+        try {
+          const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
+          if (!pcm.length) throw new Error("Decoded file has 0 samples.");
+          readingSource = false;
+          setSourceAudio(pcm, file.name);
+          if (modelReady) void runCompare();
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          resetOutputs();
+          setStatus(`Could not decode ${file.name}: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runCompare() {
+        if (!modelReady || busy || readingSource || !sourcePcm || !sourcePcm.length) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        clearInputError();
+        syncButtons();
+        const language = $("langHintSelect").value || "auto";
+        const returnTimestamps = selectedTsOption();
+        const durSec = sourcePcm.length / SAMPLE_RATE;
+
+        try {
+          setStatus(`Pass A · Transcribing ${sourceLabel} (language: ${language})…`);
+          const resA = await engine.transcribe(sourcePcm, {
+            audioDur: durSec,
+            language,
+            task: "transcribe",
+            detectLanguage: true,
+            returnTimestamps,
+          });
+          if (mySeq !== runSeq || cancelRequested) {
+            if (cancelRequested) setStatus("Comparison cancelled after Pass A.");
+            return;
+          }
+
+          renderPromptTokens($("promptA"), resA.promptTokens || []);
+          renderLangBars($("langBars"), resA.langProbs || [], resA.usedLanguage);
+          $("textA").textContent = resA.text || "(no speech detected)";
+          const tpsA = resA.tokPerSec != null ? `${resA.tokPerSec.toFixed(1)} tok/s` : "–";
+          $("metaA").textContent = `${resA.ms} ms (step-0 ${resA.detectMs} ms) · ${resA.tokens ?? "–"} tok (${tpsA}) · ts=${resA.timestampMode} · lang=${resA.usedLanguage} · ${resA.nanCount} NaN`;
+
+          setStatus(`Pass B · Translating ${sourceLabel} → English…`);
+          const resB = await engine.transcribe(sourcePcm, {
+            audioDur: durSec,
+            language: language === "auto" ? (resA.detectedLang || "en") : language,
+            task: "translate",
+            detectLanguage: false,
+            returnTimestamps,
+          });
+          if (mySeq !== runSeq) return;
+
+          renderPromptTokens($("promptB"), resB.promptTokens || []);
+          $("textB").textContent = resB.text || "(no speech detected)";
+          const tpsB = resB.tokPerSec != null ? `${resB.tokPerSec.toFixed(1)} tok/s` : "–";
+          $("metaB").textContent = `${resB.ms} ms · ${resB.tokens ?? "–"} tok (${tpsB}) · ts=${resB.timestampMode} · lang=${resB.usedLanguage} · ${resB.nanCount} NaN`;
+          hasComparison = true;
+
+          const detSummary = resA.detectedLang
+            ? `${languageDisplayName(resA.detectedLang)} (${(resA.detectedProb * 100).toFixed(0)}%)`
+            : resA.usedLanguage;
+          setStatus(
+            `Compared transcribe (${resA.ms} ms) vs translate→EN (${resB.ms} ms) · detected ${detSummary}.`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          resetOutputs();
+          setStatus(`Comparison failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runSweep() {
+        if (!modelReady || busy || readingSource || !sourcePcm || !sourcePcm.length) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        clearInputError();
+        syncButtons();
+
+        const totalDur = sourcePcm.length / SAMPLE_RATE;
+        const targets = SCALING_DURATIONS.filter((d) => d <= totalDur + 0.05);
+        if (!targets.length) targets.push(Number(totalDur.toFixed(2)));
+
+        const language = $("langHintSelect").value || "auto";
+        const returnTimestamps = selectedTsOption();
+        const rows = [];
+        let totalNan = 0;
+
+        try {
+          for (const d of targets) {
+            if (cancelRequested || mySeq !== runSeq) break;
+            const sub = sliceDurationSec(sourcePcm, d, SAMPLE_RATE);
+            const actualDur = sub.length / SAMPLE_RATE;
+            const pad = estimatePaddingStats(actualDur);
+            setStatus(`Benchmarking ${actualDur.toFixed(1)} s slice (${pad.actualFrames} active / 3000 frames)…`);
+            const res = await engine.transcribe(sub, {
+              audioDur: actualDur,
+              language,
+              task: "transcribe",
+              detectLanguage: true,
+              returnTimestamps,
+            });
+            if (mySeq !== runSeq) return;
+            totalNan += res.nanCount || 0;
+            rows.push({
+              durationSec: Number(actualDur.toFixed(2)),
+              activeFrames: pad.actualFrames,
+              padPct: (pad.padFraction * 100).toFixed(1),
+              detectMs: res.detectMs ?? 0,
+              ms: res.ms,
+              tokens: res.tokens ?? "–",
+              tokPerSec: res.tokPerSec != null ? `${res.tokPerSec.toFixed(1)}` : "–",
+              text: res.text || "(no speech)",
+            });
+          }
+          if (mySeq !== runSeq) return;
+
+          sweepPoints = rows;
+          drawScalingChart($("scalingCanvas"), rows);
+
+          const stats = computeFlatLatencyStats(rows);
+          if (rows.length >= 2) {
+            $("mRange").textContent = `${rows[0].ms} ms → ${rows[rows.length - 1].ms} ms`;
+            $("mMean").textContent = `${Math.round(stats.meanMs)} ms`;
+            $("mSpread").textContent = `${Math.round(stats.spreadMs)} ms`;
+            $("mPad").textContent = `${rows[0].padPct}%`;
+          }
+          const nanEl = $("mNan");
+          nanEl.textContent = String(totalNan);
+          nanEl.className = totalNan === 0 ? "good" : "bad";
+
+          const frag = document.createDocumentFragment();
+          for (const r of rows) {
+            frag.append(
+              el(
+                "tr",
+                null,
+                el("td", { className: "mono", textContent: `${r.durationSec.toFixed(2)} s` }),
+                el("td", { className: "mono", textContent: `${r.activeFrames} / 3000` }),
+                el("td", { className: "mono", textContent: `${r.padPct}%` }),
+                el("td", { className: "mono", textContent: `${r.detectMs} ms / ${r.ms} ms` }),
+                el("td", { className: "mono", textContent: `${r.tokens} (${r.tokPerSec} tok/s)` }),
+                el("td", { textContent: r.text }),
+              ),
+            );
+          }
+          $("sweepBody").replaceChildren(frag);
+
+          if (cancelRequested) {
+            setStatus(`Sweep cancelled after ${rows.length} slice(s).`);
+          } else {
+            setStatus(
+              `Measured ${rows.length} slices: mean ${Math.round(stats.meanMs)} ms, spread ${Math.round(stats.spreadMs)} ms (${totalNan} NaN).`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          resetOutputs();
+          setStatus(`Sweep failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runChunkStrideSweep() {
+        if (!modelReady || busy || readingSource || !sourcePcm || !sourcePcm.length) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        clearInputError();
+        syncButtons();
+
+        const language = $("langHintSelect").value || "auto";
+        const durSec = sourcePcm.length / SAMPLE_RATE;
+        const configs = [
+          ...CHUNKING_PRESETS.map((c) => ({ ...c, ts: true })),
+          {
+            id: "word-30-5",
+            label: '30s · 5s stride · return_timestamps: "word"',
+            chunkLengthS: 30,
+            strideLengthS: 5,
+            ts: "word",
+          },
+          {
+            id: "plain-30-5",
+            label: "30s · 5s stride · plain (<|notimestamps|>)",
+            chunkLengthS: 30,
+            strideLengthS: 5,
+            ts: false,
+          },
+        ];
+        const rows = [];
+
+        try {
+          for (const cfg of configs) {
+            if (cancelRequested || mySeq !== runSeq) break;
+            setStatus(`Benchmarking ${cfg.label}…`);
+            const res = await engine.transcribe(sourcePcm, {
+              audioDur: durSec,
+              language,
+              task: "transcribe",
+              detectLanguage: false,
+              returnTimestamps: cfg.ts,
+              chunkLengthS: cfg.chunkLengthS,
+              strideLengthS: cfg.strideLengthS,
+            });
+            if (mySeq !== runSeq) return;
+            rows.push({
+              label: `${cfg.label} [${res.timestampMode}]`,
+              ms: res.ms,
+              chunks: res.chunks?.length ?? 0,
+              tokens: res.tokens ?? "–",
+              nanCount: res.nanCount || 0,
+              text: res.text || "(no speech)",
+            });
+          }
+          if (mySeq !== runSeq) return;
+
+          const frag = document.createDocumentFragment();
+          for (const r of rows) {
+            frag.append(
+              el(
+                "tr",
+                null,
+                el("td", { className: "mono", textContent: r.label }),
+                el("td", { className: "mono", textContent: `${r.ms} ms` }),
+                el("td", { className: "mono", textContent: String(r.chunks) }),
+                el("td", { className: "mono", textContent: String(r.tokens) }),
+                el("td", { className: "mono", textContent: String(r.nanCount) }),
+                el("td", { textContent: r.text }),
+              ),
+            );
+          }
+          $("chunkBody").replaceChildren(frag);
+
+          if (cancelRequested) {
+            setStatus(`Chunk & timestamp sweep cancelled after ${rows.length} config(s).`);
+          } else {
+            setStatus(`Chunk & timestamp resolution sweep complete across ${rows.length} configurations.`, "ok");
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          resetOutputs();
+          setStatus(`Chunk-stride sweep failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncButtons();
+          }
+        }
+      }
+
+      $("clipSelect").addEventListener("change", () => void loadSelectedPreset($("clipSelect").value));
+      $("langHintSelect").addEventListener("change", () => {
+        clearInputError();
+        resetOutputs();
+        if (modelReady && sourcePcm && !busy) void runCompare();
+      });
+      $("tsSelect").addEventListener("change", () => {
+        clearInputError();
+        resetOutputs();
+        if (modelReady && sourcePcm && !busy) void runCompare();
+      });
+      $("compareBtn").addEventListener("click", () => void runCompare());
+      $("sweepBtn").addEventListener("click", () => void runSweep());
+      $("chunkSweepBtn").addEventListener("click", () => void runChunkStrideSweep());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        setStatus("Cancelling after active slice completes…");
+      });
+
+      const unbindDrop = wireAudioDropAndPaste({
+        dropZone: $("fileDropZone"),
+        input: $("fileInput"),
+        isLocked: () => busy || readingSource,
+        onError: (msg) => {
+          hasInputError = true;
+          resetOutputs();
+          setStatus(msg, "err");
+        },
+        onFiles: async (files) => {
+          if (files[0]) await handleUpload(files[0]);
+        },
+      });
+
+      populateLanguageHints();
+      void loadSelectedPreset("fra");
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Whisper-Small Multilingual",
+        model: {
+          modelId: "Xenova/whisper-small",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_TOTAL_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (!busy && !readingSource && !hasInputError && sourcePcm && !hasComparison) {
+            void runCompare();
+          } else if (!busy && !readingSource && !hasInputError) {
+            setStatus("Whisper-Small Multilingual ready — compare tasks or run the 30s & chunk-resolution sweeps.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          resetOutputs();
+          syncButtons();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          resetOutputs();
+          engine.dispose(reason || "Whisper-Small released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          hasInputError = false;
+          resetOutputs();
+          syncButtons();
+          const msg = formatDisposeStatus("Whisper-Small Multilingual", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      const redrawBasicsCanvases = () => {
+        if (sourcePcm) {
+          drawMelSpectrogram($("melCanvas"), computeLogMelPreview(sourcePcm, { cols: 150, padTo30s: true }));
+          drawScalingChart($("scalingCanvas"), sweepPoints);
+        }
+      };
+      const darkSchemeQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+      window.addEventListener("resize", redrawBasicsCanvases);
+      darkSchemeQuery?.addEventListener?.("change", redrawBasicsCanvases);
+
+      window.addEventListener("pagehide", () => {
+        window.removeEventListener("resize", redrawBasicsCanvases);
+        darkSchemeQuery?.removeEventListener?.("change", redrawBasicsCanvases);
+        runSeq += 1;
+        sourceSeq += 1;
+        busy = false;
+        readingSource = false;
+        unbindDrop();
+        engine.dispose("Page unloading");
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+      });
+    </script>
+  </body>
+</html>
