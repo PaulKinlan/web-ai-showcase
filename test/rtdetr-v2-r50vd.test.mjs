@@ -48,6 +48,7 @@ import {
   LICENSE,
   matchDetectionsByIoU,
   MODEL_TYPE,
+  nextParityStage,
   normalizeDetections,
   NUM_CLASSES,
   NUM_QUERIES,
@@ -335,6 +336,15 @@ test("robustness crop remapping, IoU matching, and v2-vs-v1 parity diff", () => 
   assert.equal(diffJson.stage1.upstreamModel, "PekingU/rtdetr_v2_r50vd");
   assert.equal(diffJson.stage2.upstreamModel, "PekingU/rtdetr_r50vd");
   assert.equal(diffJson.summary.matchedCount, 1);
+
+  // Stage 2 finishing before Stage 1: Stage 2 runs first, then while Stage 2 is mid-inference
+  // Stage 1 becomes ready — nextParityStage() schedules Stage 1 before exiting.
+  assert.equal(nextParityStage({ s1Ready: false, s2Ready: true, s1Res: null, s2Res: null }), 2);
+  assert.equal(nextParityStage({ s1Ready: true, s2Ready: true, s1Res: null, s2Res: { ok: 1 } }), 1);
+  assert.equal(
+    nextParityStage({ s1Ready: true, s2Ready: true, s1Res: { ok: 1 }, s2Res: { ok: 1 } }),
+    0,
+  );
 });
 
 test("fitted-rect mapping, hit-testing, batch queue, and OWASP CSV/JSON exporters", () => {
@@ -799,6 +809,15 @@ test("worker, CSS, and all 5 routes satisfy lifecycle, hygiene, Show-the-code, a
   assert.match(multi, /let s2ReleasedAt = -Infinity/);
   assert.equal([...multi.matchAll(/operation === "clearing"/g)].length, 2);
   assert.ok(multi.indexOf("data-model-pack") < multi.indexOf('class="stage-cards"'));
+  assert.match(multi, /while\s*\(mySeq === runSeq && source && \(stage = nextParityStage\(/);
+  assert.match(multi, /else if \(s1Res && !s2Ready\)/);
+  assert.match(multi, /else if \(s2Res && !s1Ready\)/);
+  assert.match(multi, /\$\("sel-status"\)\.textContent =/);
+
+  const overview = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(overview, /\["m-ms", "m-raw", "m-shown", "m-classes", "m-dupes", "m-nan"\]/);
+  const basics = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
+  assert.match(basics, /\$\("sel-status"\)\.textContent =/);
 });
 
 test("conformance.json and _questions.json are schema-valid", () => {

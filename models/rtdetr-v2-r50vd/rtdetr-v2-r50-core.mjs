@@ -1286,3 +1286,14 @@ export function formatParityDiffJson(parity, meta = {}) {
     2,
   );
 }
+
+/**
+ * Determine the next pending detector stage for multi-model/ under concurrent pack loading.
+ * Ensures whichever worker finishes first (even Stage 2 before Stage 1) never leaves the other
+ * ready stage unrun.
+ */
+export function nextParityStage({ s1Ready, s2Ready, s1Res, s2Res } = {}) {
+  if (s1Ready && !s1Res) return 1;
+  if (s2Ready && !s2Res) return 2;
+  return 0;
+}

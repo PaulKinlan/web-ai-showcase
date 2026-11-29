@@ -198,6 +198,7 @@
         DETECTION_FLOOR,
         filterDetections,
         formatParityDiffJson,
+        nextParityStage,
         SAMPLE_PHOTOS,
         scaleDetections,
         SIZE_MB,
@@ -434,38 +435,39 @@
       }
 
       async function runComparison() {
-        if (!source || busy || (!s1Ready && !s2Ready)) return;
+        if (!source || busy || !nextParityStage({ s1Ready, s2Ready, s1Res, s2Res })) return;
         const mySeq = ++runSeq;
         busy = true;
         syncControls();
         try {
           const prep = prepareRgb(source, { maxEdge: 1280 });
           sourcePrep = prep;
-          if (s1Ready && !s1Res) {
-            activeStage = 1;
-            setStatus(`Stage 1: running RT-DETRv2 R50vd on ${sourceLabel}…`);
-            const res = await v2Engine.detect({
-              rgb: prep.rgb,
-              width: prep.width,
-              height: prep.height,
-              threshold: DETECTION_FLOOR,
-            });
-            if (mySeq !== runSeq) return;
-            s1Res = res;
-            renderAll();
-          }
-          if (s2Ready && !s2Res) {
-            activeStage = 2;
-            setStatus(`Stage 2: running RT-DETR v1 R50vd on ${sourceLabel}…`);
-            const res = await v1Engine.detect({
-              rgb: prep.rgb,
-              width: prep.width,
-              height: prep.height,
-              threshold: DETECTION_FLOOR,
-            });
-            if (mySeq !== runSeq) return;
-            s2Res = res;
-            renderAll();
+          let stage = 0;
+          while (mySeq === runSeq && source && (stage = nextParityStage({ s1Ready, s2Ready, s1Res, s2Res }))) {
+            activeStage = stage;
+            if (stage === 1) {
+              setStatus(`Stage 1: running RT-DETRv2 R50vd on ${sourceLabel}…`);
+              const res = await v2Engine.detect({
+                rgb: prep.rgb,
+                width: prep.width,
+                height: prep.height,
+                threshold: DETECTION_FLOOR,
+              });
+              if (mySeq !== runSeq) return;
+              s1Res = res;
+              renderAll();
+            } else if (stage === 2) {
+              setStatus(`Stage 2: running RT-DETR v1 R50vd on ${sourceLabel}…`);
+              const res = await v1Engine.detect({
+                rgb: prep.rgb,
+                width: prep.width,
+                height: prep.height,
+                threshold: DETECTION_FLOOR,
+              });
+              if (mySeq !== runSeq) return;
+              s2Res = res;
+              renderAll();
+            }
           }
           if (mySeq === runSeq) {
             const p = currentParity();
@@ -474,10 +476,12 @@
                 `Parity ready on ${sourceLabel}: ${p.matched.length} matched (mean IoU ${p.matched.length ? p.meanIoU.toFixed(3) : "–"}), ${p.v2Only.length} v2-only, ${p.v1Only.length} v1-only.`,
                 "ok",
               );
-            } else if (s1Res) {
+            } else if (s1Res && !s2Ready) {
               setStatus(`Stage 1 ready (${s1Res.ms} ms). Load Stage 2 (RT-DETR v1) to run the head-to-head parity diff.`);
-            } else if (s2Res) {
+            } else if (s2Res && !s1Ready) {
               setStatus(`Stage 2 ready (${s2Res.ms} ms). Load Stage 1 (RT-DETRv2) to run the head-to-head parity diff.`);
+            } else if (s1Ready && s2Ready) {
+              setStatus(`Both stages ready — press Run v2 vs v1 comparison on ${sourceLabel}.`);
             }
           }
         } catch (err) {
@@ -500,6 +504,7 @@
         sourcePrep = null;
         s1Res = null;
         s2Res = null;
+        $("sel-status").textContent = "Solid boxes show Stage 1 (RT-DETRv2); dashed orange boxes show Stage 2 (RT-DETR v1).";
         runSeq += 1;
         activeStage = 0;
         busy = false;
