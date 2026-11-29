@@ -184,4 +184,30 @@ test("showcases/privacy-redactor/index.html enforces design-system tokens, share
     "file upload must suppress dashed media-input enhancer",
   );
   assert.doesNotMatch(js, /\.innerHTML\s*=/, "redactor.js must never assign innerHTML");
+
+  const jsLines = js.split("\n");
+  const showCodeMatches = [
+    ...html.matchAll(
+      /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs,
+    ),
+  ];
+  assert.ok(
+    showCodeMatches.length >= 2,
+    "privacy-redactor must have exact data-lines show-code blocks",
+  );
+  for (const [, src, startStr, endStr] of showCodeMatches) {
+    assert.equal(src, "./redactor.js");
+    const startIdx = Number(startStr) - 1;
+    const endIdx = Number(endStr) - 1;
+    assert.match(
+      jsLines[startIdx],
+      /^\s*(?:async\s+)?function\s+\w+\(/,
+      `redactor.js:${startStr} must start on function declaration`,
+    );
+    assert.equal(
+      jsLines[endIdx].trim(),
+      "}",
+      `redactor.js:${endStr} must finish on closing brace`,
+    );
+  }
 });

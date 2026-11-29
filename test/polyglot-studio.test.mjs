@@ -575,6 +575,11 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
   assert.match(js, /activePipeToken/);
   assert.match(js, /readingSource/);
   assert.match(js, /capture:\s*true/);
+  assert.doesNotMatch(
+    js,
+    /\bstudioProgress\./,
+    "polyglot-studio.js must use declared progressEl rather than bare studioProgress global",
+  );
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage1)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage2)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage3)));

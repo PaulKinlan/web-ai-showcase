@@ -2023,8 +2023,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           setProgress(pct, 100);
           setStatus(`Downloading & initialising local translation models (${pct}%)…`);
         } else {
-          studioProgress.hidden = false;
-          studioProgress.removeAttribute("value");
+          progressEl.hidden = false;
+          progressEl.removeAttribute("value");
         }
       } else if (!state.packing && !state.busy.pipeline) {
         setProgress(0, 0);
@@ -2176,8 +2176,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       }
       const coreMb = Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB);
       setStatus(`Starting local model download (~${coreMb} MB, cached for offline reuse)…`);
-      studioProgress.hidden = false;
-      studioProgress.removeAttribute("value");
+      progressEl.hidden = false;
+      progressEl.removeAttribute("value");
       await corePack.triggerPrimaryAction();
       return;
     }
@@ -2209,8 +2209,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           Math.round(STAGE2_SIZE_MB)
         } MB, cached for offline reuse)…`,
       );
-      studioProgress.hidden = false;
-      studioProgress.removeAttribute("value");
+      progressEl.hidden = false;
+      progressEl.removeAttribute("value");
       await stage2Loader?.triggerPrimaryAction?.();
       return;
     }
