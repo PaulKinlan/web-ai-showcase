@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/multi-qa-mpnet-base-dot-v1/practical/" />
+    <meta property="og:url" content="https://webai.show/models/multi-qa-mpnet-base-dot-v1/practical/" />
+    <title>Practical: QA Knowledge-Base Matcher &amp; Coverage Auditor · multi-qa-mpnet-base-dot-v1</title>
+    <meta
+      name="description"
+      content="Local-first QA Knowledge-Base Matcher & Coverage Auditor powered by Xenova/multi-qa-mpnet-base-dot-v1 (110.80 MB WASM q8): multiple .txt/.csv/.json file upload, drag-drop, cancellable FIFO batching, dot-score gap detection, and OWASP-safe CSV/JSON/Markdown exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../multi-qa-mpnet.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔎</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multi-qa-mpnet-base-dot-v1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Local QA Knowledge-Base Matcher &amp; Coverage Auditor</p>
+      <h1>QA Knowledge-Base Matcher &amp; Coverage Auditor</h1>
+      <p class="lede">
+        Upload or paste documentation answers, test real customer or developer questions against them off the main thread
+        with <strong>multi-qa-mpnet-base-dot-v1</strong> (<code>cls</code> dot product), and audit which questions are
+        answered versus left as low-confidence documentation gaps.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="multi-qa-mpnet-base-dot-v1 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · CLS Dot vs Cosine &amp; 512-tok</a>
+      <a href="./" aria-current="page">Practical · QA Coverage Auditor</a>
+      <a href="../wild/">Wild · 6 QA Stress Probes</a>
+      <a href="../multi-model/">Multi-model · MPNet QA → Cross-Encoder</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="kb-h">
+        <h2 id="kb-h" style="margin-top:0">1. Knowledge-base answers &amp; test questions (off-main-thread FIFO)</h2>
+        <div id="model-loader"></div>
+
+        <div class="mq-chips" id="presetChips" role="group" aria-label="Knowledge-base presets"></div>
+
+        <div class="mq-dropzone" id="dropZone">
+          <div class="mq-toolbar" style="margin:0">
+            <label class="mq-upload-label" id="uploadLabel" for="fileUpload">
+              <span>Upload answer docs .txt / .csv / .json (multiple)</span>
+              <input
+                id="fileUpload"
+                type="file"
+                multiple
+                accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown,text/csv,application/json"
+              />
+            </label>
+            <span class="muted">Drop one or more files, or paste answer passages outside text boxes.</span>
+          </div>
+        </div>
+
+        <div class="mq-grid-2">
+          <div class="mq-field">
+            <label for="newTitleInput">Optional question label</label>
+            <input id="newTitleInput" type="text" placeholder="e.g. Webhook Timeout Retry" autocomplete="off" />
+          </div>
+          <div class="mq-field">
+            <label for="newQuestionInput">Add test question to audit</label>
+            <input id="newQuestionInput" type="text" placeholder="e.g. How quickly must webhook handlers respond?" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="mq-toolbar">
+          <button id="addQuestionBtn" type="button" class="secondary">Add question</button>
+          <label class="mq-range" for="thresholdRange">
+            Min dot threshold
+            <input id="thresholdRange" type="range" min="10.0" max="28.0" step="0.5" value="18.0" />
+            <output id="thresholdOut" for="thresholdRange">18.0</output>
+          </label>
+          <button id="runBtn" type="button" disabled>Audit QA coverage</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="clearBtn" type="button" class="secondary">Clear queues</button>
+        </div>
+
+        <div class="mq-progress-row">
+          <progress id="batchProgress" max="1" value="0" aria-label="QA embedding batch progress"></progress>
+          <span class="mq-mono" id="progressLabel">idle</span>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="mq-grid-2">
+          <details>
+            <summary id="answersSummary">Answer passages (0)</summary>
+            <ol id="answersList" style="margin:0.55rem 0 0;padding-inline-start:1.25rem"></ol>
+          </details>
+          <details>
+            <summary id="questionsSummary">Test questions (0)</summary>
+            <ol id="questionsList" style="margin:0.55rem 0 0;padding-inline-start:1.25rem"></ol>
+          </details>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="out-h">
+        <h2 id="out-h" style="margin-top:0">2. Live QA coverage report &amp; gap audit</h2>
+
+        <div class="mq-metrics" id="summaryMetrics" hidden>
+          <div class="mq-metric"><span>Questions / KB</span><b id="mCounts">–</b></div>
+          <div class="mq-metric"><span>Covered (≥ threshold)</span><b id="mCovered">–</b></div>
+          <div class="mq-metric"><span>Coverage gaps</span><b id="mGaps">–</b></div>
+          <div class="mq-metric"><span>Mean top dot</span><b id="mMeanDot">–</b></div>
+          <div class="mq-metric"><span>Mean top cos</span><b id="mMeanCos">–</b></div>
+          <div class="mq-metric"><span>Latency / NaN</span><b id="mLatency">–</b></div>
+        </div>
+
+        <div class="mq-toolbar">
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div class="mq-table-wrap">
+          <table class="mq-table">
+            <caption class="mq-sr-only">Question-by-question QA coverage audit using CLS dot-product retrieval</caption>
+            <thead>
+              <tr>
+                <th scope="col">Question</th>
+                <th scope="col">Status</th>
+                <th scope="col">Best dot (q · d)</th>
+                <th scope="col">Cosine</th>
+                <th scope="col">Dot margin</th>
+                <th scope="col">Matched KB answer</th>
+              </tr>
+            </thead>
+            <tbody id="auditTbody">
+              <tr><td colspan="6" class="muted">Initialise multi-qa-mpnet-base-dot-v1 above to run the QA coverage audit.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../multi-qa-mpnet-core.mjs" data-lines="348-419">
+          <summary>Show the code: CLS dot-product QA coverage &amp; gap evaluator (multi-qa-mpnet-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../multi-qa-mpnet-core.mjs" data-lines="469-594">
+          <summary>Show the code: multi-file .txt / .csv / .json / .md parser (multi-qa-mpnet-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../multi-qa-mpnet-core.mjs" data-lines="599-604">
+          <summary>Show the code: OWASP CSV formula injection sanitizer (multi-qa-mpnet-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to multi-qa-mpnet-base-dot-v1 →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        countNonFinite,
+        evaluateQaCoverage,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseUploadedItems,
+        PRACTICAL_PRESETS,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../multi-qa-mpnet-core.mjs";
+      import {
+        MultiQaMpnetClient,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../multi-qa-mpnet.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MultiQaMpnetClient();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let answerItems = [];
+      let questionItems = [];
+      let modelReady = false;
+      let busy = false;
+      let evaluating = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let snapshot = null; // { answers, questions, answerVecs, queryVecs, ms, nanCount, report }
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("runStatus");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        const el = $("runStatus");
+        if (el.classList.contains("err")) {
+          el.textContent = "";
+          el.classList.remove("err");
+          el.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        $("runBtn").disabled = !modelReady || locked || answerItems.length < 2 || questionItems.length < 1;
+        $("cancelBtn").disabled = !evaluating;
+        $("clearBtn").disabled = locked;
+        $("addQuestionBtn").disabled = locked;
+        $("newTitleInput").disabled = locked;
+        $("newQuestionInput").disabled = locked;
+        $("fileUpload").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("exportCsvBtn").disabled = locked || !snapshot?.report;
+        $("exportJsonBtn").disabled = locked || !snapshot?.report;
+        $("exportMdBtn").disabled = locked || !snapshot?.report;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mq-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset?.id));
+          btn.addEventListener("click", () => {
+            if (busy || readingFile) return;
+            clearInputError();
+            loadPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function renderQueues() {
+        $("answersSummary").textContent = `Answer passages (${answerItems.length})`;
+        const aFrag = document.createDocumentFragment();
+        for (const a of answerItems) {
+          const li = document.createElement("li");
+          const strong = document.createElement("strong");
+          strong.textContent = `${a.id} · ${a.title}: `;
+          const span = document.createElement("span");
+          span.textContent = a.text;
+          li.append(strong, span);
+          aFrag.append(li);
+        }
+        $("answersList").replaceChildren(aFrag);
+
+        $("questionsSummary").textContent = `Test questions (${questionItems.length})`;
+        const qFrag = document.createDocumentFragment();
+        for (const q of questionItems) {
+          const li = document.createElement("li");
+          const strong = document.createElement("strong");
+          strong.textContent = `${q.id} · ${q.title}: `;
+          const span = document.createElement("span");
+          span.textContent = q.text;
+          li.append(strong, span);
+          qFrag.append(li);
+        }
+        $("questionsList").replaceChildren(qFrag);
+        syncControls();
+      }
+
+      function clearReportPlaceholder(msg = "Initialise multi-qa-mpnet-base-dot-v1 above to run the QA coverage audit.") {
+        snapshot = null;
+        $("summaryMetrics").hidden = true;
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "muted";
+        td.textContent = msg;
+        tr.append(td);
+        $("auditTbody").replaceChildren(tr);
+        syncControls();
+      }
+
+      function loadPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        uploadSeq += 1;
+        runSeq += 1;
+        busy = false;
+        evaluating = false;
+        readingFile = false;
+        hasInputError = false;
+        answerItems = preset.answers.map((x) => ({ ...x }));
+        questionItems = preset.questions.map((x) => ({ ...x }));
+        $("thresholdRange").value = String(preset.threshold ?? 18.0);
+        $("thresholdOut").textContent = Number($("thresholdRange").value).toFixed(1);
+        const total = answerItems.length + questionItems.length;
+        $("batchProgress").value = 0;
+        $("batchProgress").max = Math.max(1, total);
+        $("progressLabel").textContent = "idle";
+        renderPresetChips();
+        renderQueues();
+        clearReportPlaceholder();
+        setStatus("");
+        if (autoRun && modelReady) void runBatch();
+      }
+
+      function renderCoverage() {
+        if (!snapshot) return;
+        const threshold = Number($("thresholdRange").value) || 18.0;
+        const report = evaluateQaCoverage(
+          snapshot.questions,
+          snapshot.queryVecs,
+          snapshot.answers,
+          snapshot.answerVecs,
+          { minDotScore: threshold, topK: 3 },
+        );
+        snapshot.report = report;
+
+        $("summaryMetrics").hidden = false;
+        $("mCounts").textContent = `${report.totalQuestions} Q · ${report.totalAnswers} KB`;
+        $("mCovered").textContent = `${report.coveredCount}/${report.totalQuestions} (${Math.round(report.coverageRate * 100)}%)`;
+        $("mCovered").className = report.coveredCount > 0 ? "is-good" : "";
+        $("mGaps").textContent = `${report.gapCount}`;
+        $("mGaps").className = report.gapCount > 0 ? "is-warn" : "is-good";
+        $("mMeanDot").textContent = report.meanTopDot.toFixed(2);
+        $("mMeanCos").textContent = report.meanTopCos.toFixed(4);
+        $("mLatency").textContent = `${snapshot.ms} ms · ${snapshot.nanCount} NaN`;
+        $("mLatency").className = snapshot.nanCount === 0 ? "is-good" : "is-bad";
+
+        const frag = document.createDocumentFragment();
+        for (const r of report.rows) {
+          const tr = document.createElement("tr");
+
+          const c0 = document.createElement("td");
+          const qHead = document.createElement("strong");
+          qHead.textContent = `${r.qId} · ${r.qTitle}`;
+          const qBody = document.createElement("div");
+          qBody.style.fontSize = "0.82rem";
+          qBody.style.marginTop = "0.2rem";
+          qBody.textContent = r.question;
+          c0.append(qHead, qBody);
+
+          const c1 = document.createElement("td");
+          const pill = document.createElement("span");
+          pill.className = r.covered ? "mq-pill is-good" : "mq-pill is-warn";
+          pill.textContent = r.covered ? "Covered" : "Gap";
+          c1.append(pill);
+
+          const c2 = document.createElement("td");
+          c2.className = "mq-mono";
+          c2.textContent = r.topDot.toFixed(3);
+
+          const c3 = document.createElement("td");
+          c3.className = "mq-mono";
+          c3.textContent = r.topCos.toFixed(4);
+
+          const c4 = document.createElement("td");
+          c4.className = "mq-mono";
+          c4.textContent = `+${r.margin.toFixed(2)}`;
+
+          const c5 = document.createElement("td");
+          const aHead = document.createElement("strong");
+          aHead.textContent = `${r.bestAnswerId} · ${r.bestAnswerTitle}`;
+          const aBody = document.createElement("div");
+          aBody.style.fontSize = "0.82rem";
+          aBody.style.marginTop = "0.2rem";
+          aBody.textContent = r.bestAnswerText;
+          c5.append(aHead, aBody);
+
+          tr.append(c0, c1, c2, c3, c4, c5);
+          frag.append(tr);
+        }
+        $("auditTbody").replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || readingFile) return;
+        if (answerItems.length < 2 || questionItems.length < 1) {
+          hasInputError = true;
+          setStatus("Provide at least 2 KB answer passages and 1 test question before auditing.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        evaluating = true;
+        syncControls();
+
+        const answers = answerItems.map((x) => ({ ...x }));
+        const questions = questionItems.map((x) => ({ ...x }));
+        const allItems = [
+          ...answers.map((x) => ({ kind: "answer", text: x.text })),
+          ...questions.map((x) => ({ kind: "question", text: x.text })),
+        ];
+        const total = allItems.length;
+        const batchSize = 2;
+        $("batchProgress").max = total;
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = `0/${total}`;
+        setStatus(`Embedding 0/${total} KB answers & test questions in FIFO batches…`);
+
+        const vectors = [];
+        let totalMs = 0;
+        let nanCount = 0;
+        try {
+          for (let i = 0; i < total; i += batchSize) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const slice = allItems.slice(i, i + batchSize).map((x) => x.text);
+            const res = await engine.embed(slice, { pooling: "cls", normalize: false });
+            if (mySeq !== runSeq || !modelReady) return;
+            vectors.push(...res.embeddings);
+            totalMs += res.ms;
+            nanCount += res.nanCount ?? 0;
+            const done = Math.min(total, i + slice.length);
+            $("batchProgress").value = done;
+            $("progressLabel").textContent = `${done}/${total}`;
+            setStatus(`Embedded ${done}/${total} items…`);
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady) return;
+          }
+
+          nanCount += countNonFinite(...vectors);
+          const answerVecs = vectors.slice(0, answers.length);
+          const queryVecs = vectors.slice(answers.length);
+          snapshot = {
+            answers,
+            questions,
+            answerVecs,
+            queryVecs,
+            ms: Math.round(totalMs * 10) / 10,
+            nanCount,
+            report: null,
+          };
+          renderCoverage();
+          setStatus(
+            `Audited ${snapshot.report.totalQuestions} questions against ${snapshot.report.totalAnswers} KB answers in ${snapshot.ms} ms (${snapshot.report.coveredCount} covered, ${snapshot.report.gapCount} gap(s), ${nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`QA audit failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            evaluating = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelBatch() {
+        if (!evaluating) return;
+        const done = Number($("batchProgress").value) || 0;
+        const total = Number($("batchProgress").max) || (answerItems.length + questionItems.length);
+        runSeq += 1;
+        busy = false;
+        evaluating = false;
+        hasInputError = false;
+        if (done < total) clearReportPlaceholder("Batch cancelled mid-run. Click Audit QA coverage to restart.");
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = "cancelled";
+        syncControls();
+        setStatus(`Batch cancelled after ${done} / ${total} items; ready.`);
+      }
+
+      async function handleUploadedFiles(files) {
+        if (busy || readingFile || !files?.length) return;
+        const myUpload = ++uploadSeq;
+        const myRun = runSeq;
+        readingFile = true;
+        syncControls();
+
+        const collected = [];
+        try {
+          for (const file of files) {
+            const raw = await readTextFile(file);
+            if (myUpload !== uploadSeq || myRun !== runSeq) return;
+            const parsed = parseUploadedItems(raw, file.name);
+            for (const item of parsed) {
+              collected.push({
+                ...item,
+                id: `${file.name.replace(/\.[^.]+$/, "").slice(0, 8)}-${collected.length + 1}`,
+              });
+            }
+          }
+          if (collected.length < 2) {
+            throw new Error("Uploaded files must yield at least 2 KB answer passages.");
+          }
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(`File upload failed: ${err?.message || err}`, { isError: true });
+          }
+          return;
+        } finally {
+          readingFile = false;
+          syncControls();
+        }
+
+        if (myUpload === uploadSeq && myRun === runSeq) {
+          clearInputError();
+          activePreset = null;
+          hasInputError = false;
+          answerItems = collected.slice(0, 32);
+          renderPresetChips();
+          renderQueues();
+          clearReportPlaceholder();
+          if (modelReady && questionItems.length >= 1) void runBatch();
+          else setStatus(`Loaded ${answerItems.length} KB answers from ${files.length} file(s). Initialise model to audit.`);
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileUpload"),
+        dropZone: $("dropZone"),
+        onFiles: handleUploadedFiles,
+        onTextPaste: async (text) => {
+          if (busy || readingFile) return;
+          try {
+            const parsed = parseUploadedItems(text, "pasted.txt");
+            if (parsed.length < 2) {
+              hasInputError = true;
+              setStatus("Paste at least 2 answer lines to replace the KB corpus.", { isError: true });
+              return;
+            }
+            clearInputError();
+            activePreset = null;
+            hasInputError = false;
+            answerItems = parsed.slice(0, 32);
+            renderPresetChips();
+            renderQueues();
+            clearReportPlaceholder();
+            if (modelReady && questionItems.length >= 1) void runBatch();
+            else setStatus(`Loaded ${answerItems.length} pasted KB answers. Initialise model to audit.`);
+          } catch (err) {
+            hasInputError = true;
+            setStatus(`Paste failed: ${err?.message || err}`, { isError: true });
+          }
+        },
+        isLocked: () => busy || readingFile,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      $("newTitleInput").addEventListener("input", clearInputError);
+      $("newQuestionInput").addEventListener("input", clearInputError);
+      $("fileUpload").addEventListener("change", clearInputError);
+
+      $("thresholdRange").addEventListener("input", () => {
+        $("thresholdOut").textContent = Number($("thresholdRange").value).toFixed(1);
+        clearInputError();
+        if (snapshot) renderCoverage();
+      });
+
+      $("addQuestionBtn").addEventListener("click", () => {
+        if (busy || readingFile) return;
+        const text = $("newQuestionInput").value.trim();
+        const title = $("newTitleInput").value.trim() || `Custom Q${questionItems.length + 1}`;
+        if (!text) {
+          hasInputError = true;
+          setStatus("Enter a test question before adding it to the audit queue.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        questionItems.push({ id: `CQ-${questionItems.length + 1}`, title, text });
+        $("newTitleInput").value = "";
+        $("newQuestionInput").value = "";
+        renderQueues();
+        setStatus(`Added test question (${questionItems.length} total). Click Audit QA coverage to score.`);
+      });
+
+      $("runBtn").addEventListener("click", () => void runBatch());
+      $("cancelBtn").addEventListener("click", cancelBatch);
+      $("clearBtn").addEventListener("click", () => {
+        if (busy || readingFile) return;
+        runSeq += 1;
+        uploadSeq += 1;
+        busy = false;
+        evaluating = false;
+        readingFile = false;
+        hasInputError = false;
+        activePreset = null;
+        answerItems = [];
+        questionItems = [];
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = "idle";
+        renderPresetChips();
+        renderQueues();
+        clearReportPlaceholder("Queues cleared. Pick a preset, upload answer files, or add test questions.");
+        setStatus("Cleared KB answers and test questions.");
+      });
+
+      function buildExportData() {
+        const r = snapshot.report;
+        const cols = ["qId", "question", "status", "bestDot", "bestCosine", "dotMargin", "bestAnswerId", "bestAnswerText"];
+        const rows = r.rows.map((row) => ({
+          qId: row.qId,
+          question: row.question,
+          status: row.covered ? "covered" : "gap",
+          bestDot: row.topDot.toFixed(6),
+          bestCosine: row.topCos.toFixed(6),
+          dotMargin: row.margin.toFixed(6),
+          bestAnswerId: row.bestAnswerId,
+          bestAnswerText: row.bestAnswerText,
+        }));
+        return { r, cols, rows };
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!snapshot?.report) return;
+        const { cols, rows } = buildExportData();
+        triggerBlobDownload("multi-qa-mpnet-base-dot-v1-qa-audit.csv", formatExportCsv(rows, cols), "text/csv;charset=utf-8");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!snapshot?.report) return;
+        const r = snapshot.report;
+        triggerBlobDownload(
+          "multi-qa-mpnet-base-dot-v1-qa-audit.json",
+          formatExportJson({
+            upstreamModel: "sentence-transformers/multi-qa-mpnet-base-dot-v1",
+            model: "Xenova/multi-qa-mpnet-base-dot-v1",
+            pooling: "cls",
+            normalize: false,
+            threshold: r.threshold,
+            totalQuestions: r.totalQuestions,
+            totalAnswers: r.totalAnswers,
+            coveredCount: r.coveredCount,
+            gapCount: r.gapCount,
+            meanTopDot: r.meanTopDot,
+            nanCount: snapshot.nanCount,
+            rows: r.rows,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        if (!snapshot?.report) return;
+        const { r, cols, rows } = buildExportData();
+        const md = formatExportMarkdown({
+          title: "QA Coverage Audit Report (multi-qa-mpnet-base-dot-v1)",
+          summaryLines: [
+            `Dot threshold: ${r.threshold.toFixed(1)}`,
+            `Covered: ${r.coveredCount}/${r.totalQuestions} (${Math.round(r.coverageRate * 100)}%, ${r.gapCount} gap(s))`,
+            `Latency: ${snapshot.ms} ms · NaN count: ${snapshot.nanCount}`,
+          ],
+          columns: cols,
+          rows,
+        });
+        triggerBlobDownload("multi-qa-mpnet-base-dot-v1-qa-audit.md", md, "text/markdown;charset=utf-8");
+      });
+
+      loadPreset(PRACTICAL_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "multi-qa-mpnet-base-dot-v1",
+        model: {
+          modelId: "Xenova/multi-qa-mpnet-base-dot-v1",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy && !readingFile && !snapshot && answerItems.length >= 2 && questionItems.length >= 1) {
+            void runBatch();
+          }
+        },
+        onError: (err) => {
+          runSeq += 1;
+          uploadSeq += 1;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          readingFile = false;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          uploadSeq += 1;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          readingFile = false;
+          engine.dispose("multi-qa-mpnet-base-dot-v1 released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          uploadSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          readingFile = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

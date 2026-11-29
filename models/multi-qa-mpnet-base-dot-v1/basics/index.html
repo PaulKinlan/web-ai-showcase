@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/multi-qa-mpnet-base-dot-v1/basics/" />
+    <meta property="og:url" content="https://webai.show/models/multi-qa-mpnet-base-dot-v1/basics/" />
+    <title>Basics: CLS Dot-Product vs Mean/Cosine Ablation &amp; 512-Token Ceiling · multi-qa-mpnet-base-dot-v1</title>
+    <meta
+      name="description"
+      content="Basics lab for sentence-transformers/multi-qa-mpnet-base-dot-v1 (110.80 MB WASM q8): live 4-mode CLS vs mean pooling and normalize ablation, dot-product magnitude vs cosine probe, and 128 to 512 MPNet token budget audit."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../multi-qa-mpnet.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔎</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multi-qa-mpnet-base-dot-v1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · CLS Dot-Product Ablation, Norm Magnitude &amp; 512-Token MPNet Ceiling</p>
+      <h1>Inside <em>multi-qa-mpnet-base-dot-v1</em>: <code>cls</code> dot-product vs <code>mean</code> &amp; cosine</h1>
+      <p class="lede">
+        <code>1_Pooling/config.json</code> selects <code>pooling_mode_cls_token: true</code> and
+        <code>pooling_mode_mean_tokens: false</code> with <strong>un-normalized dot-product scoring</strong>. Compare all
+        4 pooling/normalization modes live, inspect pre-norm vector lengths (<code>‖v‖</code>), and audit token retention
+        across the 512-token MPNet ceiling.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="multi-qa-mpnet-base-dot-v1 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · CLS Dot vs Cosine &amp; 512-tok</a>
+      <a href="../practical/">Practical · QA Coverage Auditor</a>
+      <a href="../wild/">Wild · 6 QA Stress Probes</a>
+      <a href="../multi-model/">Multi-model · MPNet QA → Cross-Encoder</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h" style="margin-top:0">Model status</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="globalStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="ablate-h">
+        <h2 id="ablate-h" style="margin-top:0">A · Live <code>cls</code> vs <code>mean</code> pooling &amp; <code>normalize</code> ablation</h2>
+        <p class="muted">
+          SentenceTransformers trained <code>multi-qa-mpnet-base-dot-v1</code> with <code>pooling: "cls"</code> and
+          <code>normalize: false</code>. Compare un-normalized dot-product margins against L2-normalized cosine margins
+          and watch how raw <code>‖v‖</code> norms differ between <code>&lt;s&gt;</code> (<code>[CLS]</code>) and token averages.
+        </p>
+
+        <div class="mq-chips" id="ablateChips" role="group" aria-label="Ablation presets"></div>
+
+        <div class="mq-field">
+          <label for="anchorInput">Anchor question</label>
+          <input id="anchorInput" type="text" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="mq-grid-2">
+          <div class="mq-field">
+            <label for="posInput">Positive answer passage</label>
+            <textarea id="posInput" rows="3" spellcheck="false" style="min-block-size:5rem"></textarea>
+          </div>
+          <div class="mq-field">
+            <label for="distInput">Topical distractor</label>
+            <textarea id="distInput" rows="3" spellcheck="false" style="min-block-size:5rem"></textarea>
+          </div>
+        </div>
+
+        <div class="mq-toolbar">
+          <button id="ablateBtn" type="button" disabled>Run 4-mode pooling &amp; norm ablation</button>
+        </div>
+
+        <div class="mq-table-wrap">
+          <table class="mq-table">
+            <caption class="mq-sr-only">CLS vs mean pooling and L2 normalization ablation table</caption>
+            <thead>
+              <tr>
+                <th scope="col">Pooling · Normalize</th>
+                <th scope="col">dot(Q, Pos)</th>
+                <th scope="col">dot(Q, Dist)</th>
+                <th scope="col">Active margin</th>
+                <th scope="col">cos(Q, Pos)</th>
+                <th scope="col">|dot − cos|</th>
+                <th scope="col">‖Q‖ / ‖Pos‖ norm</th>
+              </tr>
+            </thead>
+            <tbody id="ablateTbody">
+              <tr><td colspan="7" class="muted">Initialise multi-qa-mpnet-base-dot-v1 above to run the 4-mode pooling ablation.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <canvas id="ablationCanvas" class="mq-canvas" style="margin-top:0.85rem" aria-label="Ablation margin chart"></canvas>
+      </section>
+
+      <section class="panel" aria-labelledby="norm-h">
+        <h2 id="norm-h" style="margin-top:0">B · Magnitude &amp; specificity probe: why dot product ≠ cosine</h2>
+        <p class="muted">
+          Because <code>q · d = ‖q‖ · ‖d‖ · cos(θ)</code>, two candidates with similar cosine alignment can separate
+          sharply under dot product when their <code>‖d‖</code> vector norms differ. Compare dot rank vs cosine rank live.
+        </p>
+        <div class="mq-chips" id="normChips" role="group" aria-label="Dot magnitude presets"></div>
+        <div class="mq-toolbar">
+          <button id="normRunBtn" type="button" disabled>Score dot vs cosine preset</button>
+        </div>
+        <div class="mq-table-wrap">
+          <table class="mq-table">
+            <caption class="mq-sr-only">Live CLS dot product vs cosine similarity and L2 norm comparison</caption>
+            <thead>
+              <tr>
+                <th scope="col">Candidate</th>
+                <th scope="col">Role</th>
+                <th scope="col">Dot (q · d)</th>
+                <th scope="col">Cosine</th>
+                <th scope="col">‖d‖ L2 norm</th>
+                <th scope="col">Text</th>
+              </tr>
+            </thead>
+            <tbody id="normTbody">
+              <tr><td colspan="6" class="muted">Run a magnitude preset to compare live dot product, cosine, and L2 norm.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted" id="normNote"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="trunc-h">
+        <h2 id="trunc-h" style="margin-top:0">C · 512-token MPNet ceiling (128 → 512 tokens)</h2>
+        <p class="muted">
+          Adjust how many telemetry filler blocks precede the answer needle, then score across 128, 256, 384, and 512
+          token budgets. Unlike 256-capped MiniLM models, <code>multi-qa-mpnet-base-dot-v1</code> retains full signal up to
+          <strong>512 content tokens</strong> (<code>max_position_embeddings: 514</code>).
+        </p>
+        <div class="mq-field">
+          <label for="truncQuery">Target question</label>
+          <input id="truncQuery" type="text" value="How do I rotate the hardware security module root key?" autocomplete="off" />
+        </div>
+        <div class="mq-toolbar">
+          <label class="mq-range" for="fillerRange">
+            Filler blocks before needle
+            <input id="fillerRange" type="range" min="0" max="24" step="1" value="12" />
+            <output id="fillerOut" for="fillerRange">12</output>
+          </label>
+          <button id="truncBtn" type="button" disabled>Audit 128 → 512 budgets</button>
+        </div>
+        <div class="mq-table-wrap">
+          <table class="mq-table">
+            <caption class="mq-sr-only">Live CLS dot product and cosine score across 128, 256, 384, and 512 token budgets</caption>
+            <thead>
+              <tr>
+                <th scope="col">Budget cap</th>
+                <th scope="col">Full doc tokens</th>
+                <th scope="col">Kept tokens</th>
+                <th scope="col">dot(Q, Doc)</th>
+                <th scope="col">cos(Q, Doc)</th>
+                <th scope="col">Note</th>
+              </tr>
+            </thead>
+            <tbody id="truncTbody">
+              <tr><td colspan="6" class="muted">Click Audit 128 → 512 budgets to measure MPNet token retention.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="mq-toks" id="truncTokens"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="126-166">
+          <summary>Show the code: MPNet WordPiece token budget slicing up to 512 tokens (worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../multi-qa-mpnet-core.mjs" data-lines="131-146">
+          <summary>Show the code: un-normalized dot product vs cosine &amp; norm comparator (multi-qa-mpnet-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to multi-qa-mpnet-base-dot-v1 →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        buildTruncationProbeDoc,
+        compareDotAndCosine,
+        cosineSimilarity,
+        dot,
+        DOT_NORM_PROBE_PRESETS,
+        l2Norm,
+        POOLING_ABLATION_PRESETS,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../multi-qa-mpnet-core.mjs";
+      import { MultiQaMpnetClient, renderAblationCanvas, renderTokenPills, yieldToMain } from "../multi-qa-mpnet.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MultiQaMpnetClient();
+
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let activeAblate = POOLING_ABLATION_PRESETS[0];
+      let activeNormPreset = DOT_NORM_PROBE_PRESETS[0];
+      let lastAblationRows = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("globalStatus");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        const el = $("globalStatus");
+        if (el.classList.contains("err")) {
+          el.textContent = "";
+          el.classList.remove("err");
+          el.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        for (const id of ["ablateBtn", "normRunBtn", "truncBtn"]) {
+          $(id).disabled = !modelReady || busy;
+        }
+        for (const b of document.querySelectorAll("#ablateChips button, #normChips button")) {
+          b.disabled = busy;
+        }
+      }
+
+      function renderChips() {
+        const aFrag = document.createDocumentFragment();
+        for (const p of POOLING_ABLATION_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mq-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activeAblate.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            activeAblate = p;
+            $("anchorInput").value = p.anchor;
+            $("posInput").value = p.positive;
+            $("distInput").value = p.distractor;
+            renderChips();
+            if (modelReady) void runAblation();
+          });
+          aFrag.append(btn);
+        }
+        $("ablateChips").replaceChildren(aFrag);
+
+        const nFrag = document.createDocumentFragment();
+        for (const p of DOT_NORM_PROBE_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mq-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activeNormPreset.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            activeNormPreset = p;
+            renderChips();
+            if (modelReady) void runNormProbe();
+          });
+          nFrag.append(btn);
+        }
+        $("normChips").replaceChildren(nFrag);
+      }
+
+      async function runExclusive(label, fn) {
+        if (!modelReady || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`${label}…`);
+        try {
+          const msg = await fn(() => mySeq === runSeq && modelReady);
+          if (mySeq === runSeq) setStatus(msg, { isOk: true });
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`${label} failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAblation() {
+        const anchor = $("anchorInput").value.trim();
+        const pos = $("posInput").value.trim();
+        const dist = $("distInput").value.trim();
+        if (!anchor || !pos || !dist) {
+          hasInputError = true;
+          setStatus("Provide anchor question, positive answer, and distractor before running ablation.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        await runExclusive("Running 4-mode CLS vs mean ablation", async (alive) => {
+          const configs = [
+            { label: "cls · normalize:false", pooling: "cls", normalize: false, isCanonical: true },
+            { label: "cls · normalize:true", pooling: "cls", normalize: true, isCanonical: false },
+            { label: "mean · normalize:false", pooling: "mean", normalize: false, isCanonical: false },
+            { label: "mean · normalize:true", pooling: "mean", normalize: true, isCanonical: false },
+          ];
+          const rows = [];
+          for (const cfg of configs) {
+            const res = await engine.embed([anchor, pos, dist], { pooling: cfg.pooling, normalize: cfg.normalize });
+            if (!alive()) return "";
+            const [vA, vP, vD] = res.embeddings;
+            const eq = compareDotAndCosine(vA, vP);
+            const dotDist = dot(vA, vD);
+            const cosDist = cosineSimilarity(vA, vD);
+            const activeMargin = cfg.normalize ? (eq.cos - cosDist) : (eq.dot - dotDist);
+            rows.push({
+              ...cfg,
+              dotPos: eq.dot,
+              dotDist,
+              cosPos: eq.cos,
+              cosDist,
+              activeMargin,
+              absDiff: eq.absDiff,
+              normA: eq.normA,
+              normPos: eq.normB,
+            });
+            await yieldToMain();
+          }
+          lastAblationRows = rows;
+          const frag = document.createDocumentFragment();
+          for (const r of rows) {
+            const tr = document.createElement("tr");
+            const c0 = document.createElement("td");
+            c0.className = "mq-mono";
+            c0.textContent = r.isCanonical ? `${r.label} (canonical)` : r.label;
+            const c1 = document.createElement("td");
+            c1.className = "mq-mono";
+            c1.textContent = r.dotPos.toFixed(3);
+            const c2 = document.createElement("td");
+            c2.className = "mq-mono";
+            c2.textContent = r.dotDist.toFixed(3);
+            const c3 = document.createElement("td");
+            c3.className = "mq-mono";
+            c3.textContent = `${r.activeMargin >= 0 ? "+" : ""}${r.activeMargin.toFixed(3)}`;
+            const c4 = document.createElement("td");
+            c4.className = "mq-mono";
+            c4.textContent = r.cosPos.toFixed(4);
+            const c5 = document.createElement("td");
+            c5.className = "mq-mono";
+            c5.textContent = r.normalize ? r.absDiff.toExponential(1) : r.absDiff.toFixed(2);
+            const c6 = document.createElement("td");
+            c6.className = "mq-mono";
+            c6.textContent = `${r.normA.toFixed(2)} / ${r.normPos.toFixed(2)}`;
+            tr.append(c0, c1, c2, c3, c4, c5, c6);
+            frag.append(tr);
+          }
+          $("ablateTbody").replaceChildren(frag);
+          renderAblationCanvas($("ablationCanvas"), rows);
+          return `Ablation complete: canonical cls+un-normalized dot margin +${rows[0].activeMargin.toFixed(2)} (‖Q‖=${rows[0].normA.toFixed(2)}) vs cls+cos +${rows[1].activeMargin.toFixed(3)}.`;
+        });
+      }
+
+      async function runNormProbe() {
+        await runExclusive(`Scoring ${activeNormPreset.label}`, async (alive) => {
+          const texts = [activeNormPreset.query, ...activeNormPreset.candidates.map((c) => c.text)];
+          const res = await engine.embed(texts, { pooling: "cls", normalize: false });
+          if (!alive()) return "";
+          const qVec = res.embeddings[0];
+          const frag = document.createDocumentFragment();
+          const scores = activeNormPreset.candidates.map((c, idx) => {
+            const vec = res.embeddings[idx + 1];
+            return {
+              ...c,
+              dot: dot(qVec, vec),
+              cos: cosineSimilarity(qVec, vec),
+              norm: l2Norm(vec),
+            };
+          });
+          for (const s of scores) {
+            const tr = document.createElement("tr");
+            const c0 = document.createElement("td");
+            c0.className = "mq-mono";
+            c0.textContent = s.id;
+            const c1 = document.createElement("td");
+            c1.textContent = s.label;
+            const c2 = document.createElement("td");
+            c2.className = "mq-mono";
+            c2.textContent = s.dot.toFixed(3);
+            const c3 = document.createElement("td");
+            c3.className = "mq-mono";
+            c3.textContent = s.cos.toFixed(4);
+            const c4 = document.createElement("td");
+            c4.className = "mq-mono";
+            c4.textContent = s.norm.toFixed(3);
+            const c5 = document.createElement("td");
+            c5.textContent = s.text;
+            tr.append(c0, c1, c2, c3, c4, c5);
+            frag.append(tr);
+          }
+          $("normTbody").replaceChildren(frag);
+          $("normNote").textContent = activeNormPreset.note;
+          return `Norm probe complete (${res.ms} ms): direct match dot ${scores[0].dot.toFixed(2)} (‖d‖=${scores[0].norm.toFixed(2)}) vs decoy ${scores[2].dot.toFixed(2)}.`;
+        });
+      }
+
+      async function runTruncationAudit() {
+        const query = $("truncQuery").value.trim();
+        if (!query) {
+          hasInputError = true;
+          setStatus("Enter a target question before running the 512-token audit.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const blocks = Number($("fillerRange").value) || 0;
+        const doc = buildTruncationProbeDoc(blocks);
+        await runExclusive("Auditing 128 → 512 MPNet token budgets", async (alive) => {
+          const budgets = [128, 256, 384, 512];
+          const frag = document.createDocumentFragment();
+          let lastTokens = [];
+          const rows = [];
+          for (const b of budgets) {
+            const res = await engine.embed([query, doc], {
+              pooling: "cls",
+              normalize: false,
+              maxTokens: b,
+              inspectTokens: b === 512,
+            });
+            if (!alive()) return "";
+            const dScore = dot(res.embeddings[0], res.embeddings[1]);
+            const cosScore = cosineSimilarity(res.embeddings[0], res.embeddings[1]);
+            const fullLen = res.tokenCounts[1];
+            const usedLen = res.usedTokenCounts[1];
+            if (b === 512) lastTokens = res.tokens[1] || [];
+            rows.push({ b, fullLen, usedLen, dScore, cosScore });
+
+            const tr = document.createElement("tr");
+            const c0 = document.createElement("td");
+            c0.className = "mq-mono";
+            c0.textContent = b === 512 ? "512 (MPNet max)" : `${b} tok`;
+            const c1 = document.createElement("td");
+            c1.className = "mq-mono";
+            c1.textContent = `${fullLen}`;
+            const c2 = document.createElement("td");
+            c2.className = "mq-mono";
+            c2.textContent = `${usedLen}`;
+            const c3 = document.createElement("td");
+            c3.className = "mq-mono";
+            c3.textContent = dScore.toFixed(3);
+            const c4 = document.createElement("td");
+            c4.className = "mq-mono";
+            c4.textContent = cosScore.toFixed(4);
+            const c5 = document.createElement("td");
+            c5.textContent = fullLen > b ? `Truncated ${fullLen - b} tokens` : "Full document fits";
+            tr.append(c0, c1, c2, c3, c4, c5);
+            frag.append(tr);
+            await yieldToMain();
+          }
+          $("truncTbody").replaceChildren(frag);
+          renderTokenPills($("truncTokens"), lastTokens, { halfLimit: 256, maxSeqLimit: 512, maxShow: 160 });
+          return `Token audit done: 256-tok dot ${rows[1].dScore.toFixed(2)} vs 512-tok dot ${rows[3].dScore.toFixed(2)}.`;
+        });
+      }
+
+      $("anchorInput").value = activeAblate.anchor;
+      $("posInput").value = activeAblate.positive;
+      $("distInput").value = activeAblate.distractor;
+      renderChips();
+
+      $("anchorInput").addEventListener("input", clearInputError);
+      $("posInput").addEventListener("input", clearInputError);
+      $("distInput").addEventListener("input", clearInputError);
+      $("truncQuery").addEventListener("input", clearInputError);
+      $("fillerRange").addEventListener("input", () => {
+        $("fillerOut").textContent = $("fillerRange").value;
+        clearInputError();
+      });
+
+      $("ablateBtn").addEventListener("click", () => void runAblation());
+      $("normRunBtn").addEventListener("click", () => void runNormProbe());
+      $("truncBtn").addEventListener("click", () => void runTruncationAudit());
+
+      window.addEventListener("resize", () => {
+        if (lastAblationRows) renderAblationCanvas($("ablationCanvas"), lastAblationRows);
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "multi-qa-mpnet-base-dot-v1",
+        model: {
+          modelId: "Xenova/multi-qa-mpnet-base-dot-v1",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy && !lastAblationRows) void runAblation();
+        },
+        onError: (err) => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("multi-qa-mpnet-base-dot-v1 released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
