@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/vit-base-patch16-224-in21k/practical/" />
+    <meta property="og:url" content="https://webai.show/models/vit-base-patch16-224-in21k/practical/" />
+    <title>Practical: Few-Shot k-NN &amp; Visual Deduplication — ViT-Base IN21k · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Index a multi-photo album into 768-d ViT-Base IN21k embeddings sequentially off the main thread with mid-batch Cancel, evaluate Leave-One-Out few-shot k-NN classification without a 1k head, cluster near-duplicates, and export OWASP CSV/JSON."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../vit21k.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔎</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ViT-Base Patch16-224 IN21k</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="ViT-Base Patch16-224 IN21k use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Few-Shot k-NN &amp; Visual Deduplication · 87.45 MB WASM q8</p>
+      <h1>768-d Few-Shot k-NN Retrieval &amp; Near-Duplicate Clustering</h1>
+      <p class="lede">
+        Because <code>google/vit-base-patch16-224-in21k</code> omits the fixed ImageNet-1k head, teams use its
+        <code>768-d</code> embeddings directly as a zero-training <strong>few-shot k-NN classifier</strong> and
+        <strong>visual deduplicator</strong>. Index the gallery sequentially off-main-thread, cancel cleanly mid-batch,
+        inspect Leave-One-Out category accuracy, and export formula-safe CSV/JSON.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="idx-h">
+        <h2 id="idx-h" style="margin-top:0;border:0;padding:0">1. Album Indexer &amp; Multi-Photo Upload</h2>
+        <div id="model-loader"></div>
+
+        <div class="v-drop-zone" id="dropZone">
+          <div class="v-toolbar" style="margin:0">
+            <button type="button" id="embedAllBtn" disabled>Index Album</button>
+            <button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button>
+            <label class="v-upload-btn" for="uploadInput">
+              Add photos (multi)
+              <input id="uploadInput" type="file" accept="image/*" multiple aria-label="Upload multiple photos to the ViT-Base IN21k similarity index" />
+            </label>
+            <div class="v-field">
+              <label for="vectorModeSelect">Pooling vector</label>
+              <select id="vectorModeSelect">
+                <option value="cls" selected>[CLS] Token (768-d)</option>
+                <option value="mean">Mean Patch (768-d)</option>
+                <option value="fused">Fused [CLS] + Mean</option>
+              </select>
+            </div>
+            <div class="v-field">
+              <label for="threshRange">Cluster cosine threshold: <output id="threshOut" for="threshRange">0.54</output></label>
+              <input id="threshRange" type="range" min="0.40" max="0.95" step="0.02" value="0.54" />
+            </div>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin:0.45rem 0 0">
+            Drop multiple photos here or paste from clipboard (<code>Ctrl/⌘+V</code>). Click any thumbnail to query its nearest neighbors.
+          </p>
+        </div>
+
+        <div class="sample-strip" id="galleryStrip" role="group" aria-label="Album photos to index and query"></div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Initialise ViT-Base IN21k above to index the 10-photo starter gallery.
+        </p>
+
+        <div class="v-metrics" aria-label="Album indexing and k-NN metrics">
+          <div class="v-metric"><span>Indexed Photos</span><strong id="mIndexed">0 / 10</strong></div>
+          <div class="v-metric"><span>Mean Latency</span><strong id="mMeanMs">–</strong></div>
+          <div class="v-metric"><span>LOO 1-NN Accuracy</span><strong id="mKnnAcc">–</strong></div>
+          <div class="v-metric"><span>Duplicate Groups</span><strong id="mDupGroups">–</strong></div>
+          <div class="v-metric"><span>Top Match Cos</span><strong id="mTopSim">–</strong></div>
+          <div class="v-metric"><span>Tensor NaN Total</span><strong id="mNanTotal">–</strong></div>
+        </div>
+
+        <div class="v-stage-grid">
+          <div class="v-card">
+            <h3 id="nnHeading">Nearest Neighbors</h3>
+            <p class="muted" id="nnSubtitle" style="font-size:0.82rem;margin:0">
+              Index the album, then click any thumbnail above to rank cosine neighbors.
+            </p>
+            <div class="v-rank-list" id="rankList"></div>
+          </div>
+
+          <div class="v-card">
+            <h3>Near-Duplicate Clusters (&ge; <span id="clusterThreshSpan">0.54</span> cos)</h3>
+            <div class="v-cluster-list" id="clusterList"></div>
+          </div>
+        </div>
+
+        <div class="v-table-wrap">
+          <table class="v-table">
+            <caption>Pairwise Cosine Similarity Matrix (768-d ViT-Base IN21k)</caption>
+            <thead id="matrixHead"></thead>
+            <tbody id="matrixBody">
+              <tr><td class="muted">Index at least 2 photos to compute the pairwise cosine matrix.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="v-toolbar">
+          <button type="button" class="secondary" id="exportCsvBtn" disabled>Export Matrix CSV</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Clusters JSON</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../vit21k-core.mjs" data-lines="1031-1060">
+          <summary>Show the code — vit21k-core.mjs: evaluateLooKnn() (zero-training few-shot k-NN probe)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>ViT-Base Patch16-224 IN21k · Practical</strong> ·
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (196×196 Correspondence &amp; Invariance) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        buildSimilarityMatrixCsv,
+        clusterNearDuplicates,
+        evaluateLooKnn,
+        formatExportJson,
+        PRESET_IMAGES,
+        rankNearestNeighbors,
+        resolveMediaUrl,
+        WASM_SIZE_MB,
+      } from "../vit21k-core.mjs";
+      import {
+        loadImageElement,
+        loadUploadedImageFile,
+        prepareRgbBufferFromSource,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        Vit21kEngine,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../vit21k.js";
+
+      const $ = (id) => document.getElementById(id);
+      const STARTER_IDS = [
+        "face-woman-cup",
+        "face-woman-cup2",
+        "face-young-woman",
+        "obj-cat",
+        "dog-outdoor",
+        "food-pizza",
+        "food-salad",
+        "mountain-landscape",
+        "obj-river",
+        "bicycle-object",
+      ];
+      const engine = new Vit21kEngine();
+
+      const gallery = STARTER_IDS.map((id) => {
+        const p = PRESET_IMAGES.find((x) => x.id === id);
+        return {
+          id: p.id,
+          label: p.label,
+          category: p.category,
+          url: resolveMediaUrl(p.repoPath),
+          alt: p.alt,
+          width: p.width,
+          height: p.height,
+          clsUnit: null,
+          meanPatchUnit: null,
+          fusedUnit: null,
+          nanCount: 0,
+          ms: null,
+        };
+      });
+
+      const dropZone = $("dropZone");
+      const embedAllBtn = $("embedAllBtn");
+      const cancelBtn = $("cancelBtn");
+      const uploadInput = $("uploadInput");
+      const vectorModeSelect = $("vectorModeSelect");
+      const threshRange = $("threshRange");
+      const threshOut = $("threshOut");
+      const clusterThreshSpan = $("clusterThreshSpan");
+      const galleryStrip = $("galleryStrip");
+      const statusEl = $("statusEl");
+      const nnHeading = $("nnHeading");
+      const nnSubtitle = $("nnSubtitle");
+      const rankList = $("rankList");
+      const clusterList = $("clusterList");
+      const matrixHead = $("matrixHead");
+      const matrixBody = $("matrixBody");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let uploadSeq = 0;
+      let runSeq = 0;
+      let selectedQueryId = gallery[0].id;
+      const uploadedUrls = [];
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) {
+          statusEl.classList.remove("err");
+        }
+        syncControls();
+      }
+
+      function getVecForItem(item) {
+        const mode = vectorModeSelect.value;
+        if (mode === "mean") return item.meanPatchUnit;
+        if (mode === "fused") return item.fusedUnit;
+        return item.clsUnit;
+      }
+
+      function indexedItems() {
+        return gallery
+          .map((g) => ({ ...g, embedding: getVecForItem(g) }))
+          .filter((g) => Boolean(g.embedding));
+      }
+
+      function syncControls() {
+        const idxCount = indexedItems().length;
+        const remaining = gallery.filter((g) => !g.clsUnit).length;
+        embedAllBtn.disabled = !modelReady || busy;
+        embedAllBtn.textContent = remaining > 0 && idxCount > 0 ? "Resume Indexing" : "Index Album";
+        cancelBtn.disabled = !busy;
+        uploadInput.disabled = busy;
+        exportCsvBtn.disabled = idxCount < 2;
+        exportJsonBtn.disabled = idxCount < 2;
+        $("mIndexed").textContent = `${idxCount} / ${gallery.length}`;
+      }
+
+      function renderGallery() {
+        const frag = document.createDocumentFragment();
+        for (const item of gallery) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "v-sample-btn";
+          b.dataset.itemId = item.id;
+          b.setAttribute("aria-pressed", String(item.id === selectedQueryId));
+
+          const img = document.createElement("img");
+          img.src = item.url;
+          img.alt = item.alt;
+          img.width = item.width;
+          img.height = item.height;
+          img.loading = "lazy";
+
+          const name = document.createElement("span");
+          name.textContent = item.label;
+
+          const badge = document.createElement("span");
+          badge.className = item.clsUnit ? "v-gal-badge is-done" : "v-gal-badge";
+          badge.textContent = item.clsUnit ? `✓ ${item.ms} ms` : "Pending";
+
+          b.append(img, name, badge);
+          b.addEventListener("click", () => {
+            clearInputError();
+            selectedQueryId = item.id;
+            renderGallery();
+            renderAnalytics();
+          });
+          frag.append(b);
+        }
+        galleryStrip.replaceChildren(frag);
+      }
+
+      function renderAnalytics() {
+        const items = indexedItems();
+        const thresh = Number(threshRange.value);
+        threshOut.textContent = thresh.toFixed(2);
+        clusterThreshSpan.textContent = thresh.toFixed(2);
+
+        const times = items.map((i) => i.ms).filter((t) => Number.isFinite(t));
+        $("mMeanMs").textContent = times.length
+          ? `${Math.round(times.reduce((a, b) => a + b, 0) / times.length)} ms`
+          : "–";
+        $("mNanTotal").textContent = items.length
+          ? String(items.reduce((s, it) => s + (it.nanCount || 0), 0))
+          : "–";
+
+        if (items.length < 2) {
+          $("mKnnAcc").textContent = "–";
+          $("mDupGroups").textContent = "–";
+          $("mTopSim").textContent = "–";
+          nnHeading.textContent = "Nearest Neighbors";
+          nnSubtitle.textContent = "Index the album, then click any thumbnail above to rank cosine neighbors.";
+          const empty = document.createElement("p");
+          empty.className = "muted";
+          empty.style.fontSize = "0.84rem";
+          empty.textContent = "Index at least 2 photos to rank nearest neighbors and evaluate LOO k-NN.";
+          rankList.replaceChildren(empty);
+          clusterList.replaceChildren(empty.cloneNode(true));
+          matrixHead.replaceChildren();
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.className = "muted";
+          td.textContent = "Index at least 2 photos to compute the pairwise cosine matrix.";
+          tr.append(td);
+          matrixBody.replaceChildren(tr);
+          syncControls();
+          return;
+        }
+
+        const loo = evaluateLooKnn(items, 3);
+        $("mKnnAcc").textContent = loo.evaluated >= 2
+          ? `${Math.round(loo.top1Accuracy * 100)}% (${loo.top1Correct}/${loo.evaluated})`
+          : "–";
+
+        const query = items.find((i) => i.id === selectedQueryId) || items[0];
+        selectedQueryId = query.id;
+        nnHeading.textContent = `Nearest Neighbors for "${query.label}"`;
+        nnSubtitle.textContent = `Ranked by 768-d cosine similarity (${vectorModeSelect.options[vectorModeSelect.selectedIndex].text}).`;
+
+        const ranked = rankNearestNeighbors(query.embedding, items, { excludeId: query.id });
+        $("mTopSim").textContent = ranked[0] ? ranked[0].score.toFixed(3) : "–";
+
+        const rFrag = document.createDocumentFragment();
+        const byId = new Map(items.map((x) => [x.id, x]));
+        for (const r of ranked) {
+          const target = byId.get(r.id);
+          const row = document.createElement("div");
+          row.className = "v-rank-row";
+
+          const thumb = document.createElement("img");
+          thumb.src = target.url;
+          thumb.alt = target.alt;
+
+          const mid = document.createElement("div");
+          mid.className = "v-rank-mid";
+          const title = document.createElement("span");
+          title.className = "v-rank-title";
+          title.textContent = `#${r.rank} ${r.label} (${r.category})${r.score >= thresh ? " · Near-dup" : ""}`;
+          const track = document.createElement("span");
+          track.className = "v-rank-track";
+          const bar = document.createElement("span");
+          bar.className = r.score >= thresh ? "v-rank-bar is-dup" : "v-rank-bar";
+          bar.style.inlineSize = `${Math.max(2, Math.min(100, Math.max(0, r.score) * 100)).toFixed(1)}%`;
+          track.append(bar);
+          mid.append(title, track);
+
+          const sc = document.createElement("span");
+          sc.className = "v-rank-score";
+          sc.textContent = r.score.toFixed(3);
+
+          row.append(thumb, mid, sc);
+          rFrag.append(row);
+        }
+        rankList.replaceChildren(rFrag);
+
+        const { matrix, clusters } = clusterNearDuplicates(items, thresh);
+        const dupClusters = clusters.filter((c) => c.isDuplicateGroup);
+        $("mDupGroups").textContent = String(dupClusters.length);
+
+        const cFrag = document.createDocumentFragment();
+        for (let ci = 0; ci < clusters.length; ci++) {
+          const cl = clusters[ci];
+          const box = document.createElement("div");
+          box.className = cl.isDuplicateGroup ? "v-cluster is-dup" : "v-cluster";
+          const head = document.createElement("p");
+          head.className = "v-cluster-head";
+          head.textContent = cl.isDuplicateGroup
+            ? `Near-Duplicate Group #${ci + 1} (${cl.size} photos · max cos ${cl.maxPairSim.toFixed(3)})`
+            : `Unique Photo · ${cl.members[0].label}`;
+          const body = document.createElement("p");
+          body.className = "v-cluster-members";
+          body.textContent = cl.members.map((m) => m.label).join("  ↔  ");
+          box.append(head, body);
+          cFrag.append(box);
+        }
+        clusterList.replaceChildren(cFrag);
+
+        const hTr = document.createElement("tr");
+        const corner = document.createElement("th");
+        corner.scope = "col";
+        corner.textContent = "Photo";
+        hTr.append(corner);
+        for (const it of items) {
+          const th = document.createElement("th");
+          th.scope = "col";
+          th.textContent = it.label.slice(0, 12);
+          th.title = it.label;
+          hTr.append(th);
+        }
+        matrixHead.replaceChildren(hTr);
+
+        const bFrag = document.createDocumentFragment();
+        items.forEach((rowItem, rIdx) => {
+          const tr = document.createElement("tr");
+          const th = document.createElement("th");
+          th.scope = "row";
+          th.textContent = rowItem.label;
+          tr.append(th);
+          items.forEach((_, cIdx) => {
+            const td = document.createElement("td");
+            const v = matrix[rIdx][cIdx];
+            td.textContent = v.toFixed(2);
+            if (rIdx !== cIdx && v >= thresh) td.className = "v-cell-high";
+            tr.append(td);
+          });
+          bFrag.append(tr);
+        });
+        matrixBody.replaceChildren(bFrag);
+        syncControls();
+      }
+
+      async function embedPending({ forceAll = false } = {}) {
+        if (!modelReady || busy || hasInputError) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        const targets = forceAll ? [...gallery] : gallery.filter((g) => !g.clsUnit);
+        if (targets.length === 0) {
+          busy = false;
+          syncControls();
+          return;
+        }
+
+        let completed = 0;
+        try {
+          for (let i = 0; i < targets.length; i++) {
+            if (mySeq !== runSeq || !modelReady || hasInputError) return;
+            const item = targets[i];
+            setStatus(`Indexing ${i + 1} / ${targets.length}: "${item.label}"…`);
+
+            const img = await loadImageElement(item.url);
+            if (mySeq !== runSeq || !modelReady || hasInputError) return;
+            const prep = prepareRgbBufferFromSource(img, { maxEdge: 448 });
+            const res = await engine.extract({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              includePatches: false,
+            });
+            if (mySeq !== runSeq || !modelReady || hasInputError) return;
+
+            item.clsUnit = res.clsUnit;
+            item.meanPatchUnit = res.meanPatchUnit;
+            item.fusedUnit = res.fusedUnit;
+            item.nanCount = res.nanCount;
+            item.ms = res.ms;
+            completed += 1;
+
+            renderGallery();
+            renderAnalytics();
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady || hasInputError) return;
+          }
+
+          if (mySeq === runSeq && !hasInputError) {
+            setStatus(`Indexed ${completed} photo(s) cleanly. Click any thumbnail to rank neighbors.`);
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Indexing failed: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const list = Array.from(files || []).filter(Boolean);
+        if (!list.length || busy) return;
+        const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = true;
+        clearInputError();
+        setStatus(`Decoding ${list.length} uploaded photo(s)…`);
+
+        const decoded = [];
+        try {
+          for (let i = 0; i < list.length; i++) {
+            const { img, objectUrl, name } = await loadUploadedImageFile(list[i]);
+            if (myUploadSeq !== uploadSeq) {
+              try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+              for (const d of decoded) {
+                try { URL.revokeObjectURL(d.objectUrl); } catch { /* ignore */ }
+              }
+              return;
+            }
+            decoded.push({ img, objectUrl, name });
+          }
+
+          for (const d of decoded) {
+            uploadedUrls.push(d.objectUrl);
+            const id = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            gallery.unshift({
+              id,
+              label: d.name,
+              category: "User upload",
+              url: d.objectUrl,
+              alt: `Uploaded photo: ${d.name}`,
+              width: d.img.naturalWidth,
+              height: d.img.naturalHeight,
+              clsUnit: null,
+              meanPatchUnit: null,
+              fusedUnit: null,
+              nanCount: 0,
+              ms: null,
+            });
+            selectedQueryId = id;
+          }
+
+          renderGallery();
+          renderAnalytics();
+          if (modelReady && !busy && !hasInputError) {
+            await embedPending({ forceAll: false });
+          } else if (!hasInputError) {
+            setStatus(`Added ${decoded.length} photo(s). Initialise ViT-Base IN21k above to embed.`);
+          }
+        } catch (err) {
+          for (const d of decoded) {
+            try { URL.revokeObjectURL(d.objectUrl); } catch { /* ignore */ }
+          }
+          if (myUploadSeq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`Upload failed: ${err?.message || err}`, true);
+        } finally {
+          if (myUploadSeq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      embedAllBtn.addEventListener("click", () => {
+        clearInputError();
+        const remaining = gallery.filter((g) => !g.clsUnit).length;
+        void embedPending({ forceAll: remaining === 0 });
+      });
+
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        const idxCount = indexedItems().length;
+        syncControls();
+        setStatus(`Batch cancelled cleanly (${idxCount} of ${gallery.length} photos indexed).`, false);
+      });
+
+      vectorModeSelect.addEventListener("change", renderAnalytics);
+      threshRange.addEventListener("input", renderAnalytics);
+
+      wireDropZone({
+        dropZone,
+        fileInput: uploadInput,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          uploadSeq += 1;
+          runSeq += 1;
+          busy = false;
+          hasInputError = true;
+          setStatus(msg, true);
+        },
+        isLocked: () => busy,
+        multiple: true,
+      });
+
+      wirePasteImage({
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          uploadSeq += 1;
+          runSeq += 1;
+          busy = false;
+          hasInputError = true;
+          setStatus(msg, true);
+        },
+        isLocked: () => busy,
+        multiple: true,
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        const items = indexedItems();
+        const { matrix } = clusterNearDuplicates(items, Number(threshRange.value));
+        const csv = buildSimilarityMatrixCsv(items, matrix);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "vit-in21k-similarity-matrix.csv");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        const items = indexedItems();
+        if (items.length < 2) return;
+        const thresh = Number(threshRange.value);
+        const { matrix, clusters } = clusterNearDuplicates(items, thresh);
+        const loo = evaluateLooKnn(items, 3);
+        const json = formatExportJson({
+          descriptorMode: vectorModeSelect.value,
+          threshold: thresh,
+          looKnn: loo,
+          photos: items.map((it) => ({
+            id: it.id,
+            label: it.label,
+            category: it.category,
+            latencyMs: it.ms,
+            nanCount: it.nanCount,
+          })),
+          clusters,
+          matrix: matrix.map((row) => row.map((v) => Number(v.toFixed(4)))),
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "vit-in21k-clusters.json");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "ViT-Base Patch16-224 IN21k",
+        model: {
+          modelId: "Xenova/vit-base-patch16-224-in21k",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!readingFile && !hasInputError && indexedItems().length === 0) {
+            void embedPending({ forceAll: false });
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}`, true);
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("ViT-Base Patch16-224 IN21k released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          for (const g of gallery) {
+            g.clsUnit = null;
+            g.meanPatchUnit = null;
+            g.fusedUnit = null;
+            g.nanCount = 0;
+            g.ms = null;
+          }
+          renderGallery();
+          renderAnalytics();
+          syncControls();
+          setStatus("ViT-Base IN21k released from memory. Reload to re-index the album.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        for (const u of uploadedUrls) {
+          try { URL.revokeObjectURL(u); } catch { /* ignore */ }
+        }
+        uploadedUrls.length = 0;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderGallery();
+      renderAnalytics();
+    </script>
+  </body>
+</html>

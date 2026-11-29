@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/vit-base-patch16-224-in21k/basics/" />
+    <meta property="og:url" content="https://webai.show/models/vit-base-patch16-224-in21k/basics/" />
+    <title>Basics: 14×14 Patch RGB PCA &amp; Norm Profile — ViT-Base IN21k · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Dissect ViT-Base IN21k's 196 spatial patch tokens: compute 3-component RGB PCA for foreground discovery, inspect the 14x14 Patch L2-Norm profile, and compare [CLS] vs Mean-Patch vs Fused pooling."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../vit21k.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ViT-Base Patch16-224 IN21k</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="ViT-Base Patch16-224 IN21k use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · 14×14 Spatial PCA &amp; Norm Profile · 87.45 MB WASM q8</p>
+      <h1>14×14 Patch RGB PCA, Norm Profile &amp; Pooling Anatomy</h1>
+      <p class="lede">
+        Without an ImageNet-1k classification head, ViT-Base IN21k exposes <strong>196 spatial patch vectors</strong>
+        (16×16 px each) alongside the global <code>[CLS]</code> token. Run 3-component RGB PCA to separate foreground
+        structure, inspect patch L2 norms, and compare <code>[CLS]</code> vs <code>Mean Patch</code> vs
+        <code>Fused</code> pooling cosine similarity against any reference image.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0;border:0;padding:0">1. Model &amp; Photo Input</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sampleStrip" role="group" aria-label="Sample photos for PCA and norm inspection"></div>
+
+        <div class="v-drop-zone" id="dropZone">
+          <div class="v-toolbar" style="margin:0">
+            <button type="button" id="runBtn" disabled>Compute 14×14 PCA &amp; Norm Map</button>
+            <label class="v-upload-btn" for="fileInput">
+              Upload photo
+              <input id="fileInput" type="file" accept="image/*" aria-label="Upload photo for 14 by 14 PCA and norm analysis" />
+            </label>
+            <div class="v-field">
+              <label for="refSelect">Reference photo (pooling compare)</label>
+              <select id="refSelect"></select>
+            </div>
+            <div class="v-field">
+              <label for="fgThreshRange">PCA FG threshold: <output id="fgThreshOut" for="fgThreshRange">0.00</output></label>
+              <input id="fgThreshRange" type="range" min="-0.80" max="0.80" step="0.05" value="0.00" />
+            </div>
+            <label class="v-check-label" for="maskBgCheck">
+              <input type="checkbox" id="maskBgCheck" checked />
+              Mask background in PCA
+            </label>
+          </div>
+        </div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Initialise ViT-Base IN21k above to compute 3-component RGB PCA and Patch L2-Norm diagnostics.
+        </p>
+
+        <div class="v-metrics" aria-label="PCA and norm telemetry">
+          <div class="v-metric"><span>PCA Variance (3 PCs)</span><strong id="mPcaVar">–</strong></div>
+          <div class="v-metric"><span>FG Patches</span><strong id="mFgPatches">–</strong></div>
+          <div class="v-metric"><span>[CLS] L2 Norm</span><strong id="mClsNorm">–</strong></div>
+          <div class="v-metric"><span>Median / Max Norm</span><strong id="mNormRatio">–</strong></div>
+          <div class="v-metric"><span>Patches &gt; 1.5× Med</span><strong id="mOutliers">–</strong></div>
+          <div class="v-metric"><span>[CLS] vs Ref Cos</span><strong id="mPoolCls">–</strong></div>
+          <div class="v-metric"><span>Mean Patch vs Ref</span><strong id="mPoolMean">–</strong></div>
+          <div class="v-metric"><span>Tensor NaN Count</span><strong id="mNanCount">–</strong></div>
+        </div>
+
+        <div class="v-stage-grid">
+          <div class="v-card">
+            <h3>3-Component Patch RGB PCA (14×14)</h3>
+            <div class="v-canvas-wrap">
+              <canvas id="pcaCanvas" aria-label="3-component RGB PCA map over 196 ViT-IN21k patch tokens"></canvas>
+            </div>
+            <div class="v-caption-row">
+              <span id="pcaMeta">Waiting for forward pass…</span>
+            </div>
+          </div>
+
+          <div class="v-card">
+            <h3>Patch L2-Norm Profile (14×14)</h3>
+            <div class="v-canvas-wrap">
+              <canvas id="normCanvas" aria-label="Patch L2 norm map highlighting high-norm tokens"></canvas>
+            </div>
+            <div class="v-caption-row">
+              <span id="normMeta">Patches &gt; 1.5× median highlighted in gold</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="v-card" style="margin-top:0.85rem">
+          <h3>Pooling Strategy Comparison vs Reference (<code>[CLS]</code> vs Mean Patch vs Fused)</h3>
+          <p class="muted" style="font-size:0.82rem;margin:0 0 0.5rem">
+            Because supervised ImageNet-21k trains its classification probe directly on index <code>0</code> (<code>[CLS]</code>),
+            <code>[CLS]</code> cosine separates semantic categories cleanly while <code>Mean Patch</code> captures overall texture and layout.
+          </p>
+          <div class="v-bars" id="poolingBars"></div>
+        </div>
+
+        <div class="v-toolbar">
+          <button type="button" class="secondary" id="exportCsvBtn" disabled>Export 196-Patch PCA/Norm CSV</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Analysis JSON</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../vit21k-core.mjs" data-lines="524-680">
+          <summary>Show the code — vit21k-core.mjs: computePatchPcaRgb() (power-iteration 3-PC RGB projection)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>ViT-Base Patch16-224 IN21k · Basics</strong> ·
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Few-Shot k-NN &amp; Dedup) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        buildForegroundMask,
+        computeNormDiagnostics,
+        computePatchPcaRgb,
+        cosineSimilarity,
+        formatExportCsv,
+        formatExportJson,
+        PRESET_IMAGES,
+        resolveMediaUrl,
+        WASM_SIZE_MB,
+      } from "../vit21k-core.mjs";
+      import {
+        drawGridOverlayCanvas,
+        loadImageElement,
+        loadUploadedImageFile,
+        prepareRgbBufferFromSource,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        Vit21kEngine,
+        wireDropZone,
+        wirePasteImage,
+      } from "../vit21k.js";
+
+      const $ = (id) => document.getElementById(id);
+      const BASICS_PRESETS = PRESET_IMAGES.slice(0, 8);
+      const engine = new Vit21kEngine();
+
+      const sampleStrip = $("sampleStrip");
+      const dropZone = $("dropZone");
+      const runBtn = $("runBtn");
+      const fileInput = $("fileInput");
+      const refSelect = $("refSelect");
+      const fgThreshRange = $("fgThreshRange");
+      const fgThreshOut = $("fgThreshOut");
+      const maskBgCheck = $("maskBgCheck");
+      const statusEl = $("statusEl");
+      const pcaCanvas = $("pcaCanvas");
+      const normCanvas = $("normCanvas");
+      const poolingBars = $("poolingBars");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let imgSeq = 0;
+      let uploadSeq = 0;
+      let runSeq = 0;
+
+      let currentImg = null;
+      let currentLabel = BASICS_PRESETS[0].label;
+      let currentObjectUrl = null;
+      let currentRes = null;
+      let currentPca = null;
+      let currentMask = null;
+      let currentDiag = null;
+      const refCache = new Map();
+      let refRes = null;
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) {
+          statusEl.classList.remove("err");
+        }
+        syncControls();
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        runBtn.disabled = !modelReady || busy || !currentImg;
+        fileInput.disabled = busy;
+        refSelect.disabled = busy;
+        exportCsvBtn.disabled = !currentRes;
+        exportJsonBtn.disabled = !currentRes;
+      }
+
+      function renderSampleStrip() {
+        const frag = document.createDocumentFragment();
+        BASICS_PRESETS.forEach((p, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "v-sample-btn";
+          btn.dataset.presetId = p.id;
+          btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+
+          const img = document.createElement("img");
+          img.src = resolveMediaUrl(p.repoPath);
+          img.alt = p.alt;
+          img.width = p.width;
+          img.height = p.height;
+          img.loading = idx < 4 ? "eager" : "lazy";
+
+          const span = document.createElement("span");
+          span.textContent = p.label;
+          btn.append(img, span);
+          btn.addEventListener("click", () => void selectPreset(p));
+          frag.append(btn);
+        });
+        sampleStrip.replaceChildren(frag);
+
+        const opts = BASICS_PRESETS.map((p, idx) => {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = `${p.label} (${p.category})`;
+          if (idx === 1) opt.selected = true;
+          return opt;
+        });
+        refSelect.replaceChildren(...opts);
+      }
+
+      function markActivePreset(id) {
+        for (const btn of sampleStrip.querySelectorAll(".v-sample-btn")) {
+          btn.setAttribute("aria-pressed", btn.dataset.presetId === id ? "true" : "false");
+        }
+      }
+
+      function renderPoolingBars() {
+        if (!currentRes || !refRes) {
+          poolingBars.replaceChildren();
+          $("mPoolCls").textContent = "–";
+          $("mPoolMean").textContent = "–";
+          return;
+        }
+        const cosCls = cosineSimilarity(currentRes.clsUnit, refRes.clsUnit);
+        const cosMean = cosineSimilarity(currentRes.meanPatchUnit, refRes.meanPatchUnit);
+        const cosFused = cosineSimilarity(currentRes.fusedUnit, refRes.fusedUnit);
+        $("mPoolCls").textContent = cosCls.toFixed(3);
+        $("mPoolMean").textContent = cosMean.toFixed(3);
+
+        const rows = [
+          { label: "[CLS] (tok 0)", value: cosCls, tone: "cls" },
+          { label: "Mean Patch (196)", value: cosMean, tone: "patch" },
+          { label: "Fused [CLS]+Mean", value: cosFused, tone: "outlier" },
+        ];
+        const frag = document.createDocumentFragment();
+        for (const r of rows) {
+          const row = document.createElement("div");
+          row.className = "v-bar-row";
+          const lbl = document.createElement("span");
+          lbl.className = "v-bar-label";
+          lbl.textContent = r.label;
+          const track = document.createElement("span");
+          track.className = "v-bar-track";
+          const fill = document.createElement("span");
+          fill.className = r.tone === "outlier"
+            ? "v-bar-fill tone-outlier"
+            : r.tone === "patch"
+            ? "v-bar-fill tone-patch"
+            : "v-bar-fill";
+          fill.style.inlineSize = `${Math.max(4, Math.min(100, Math.max(0, r.value) * 100)).toFixed(1)}%`;
+          track.append(fill);
+          const val = document.createElement("span");
+          val.className = "v-bar-val";
+          val.textContent = r.value.toFixed(3);
+          row.append(lbl, track, val);
+          frag.append(row);
+        }
+        poolingBars.replaceChildren(frag);
+      }
+
+      function renderViews() {
+        fgThreshOut.textContent = Number(fgThreshRange.value).toFixed(2);
+        if (!currentImg) return;
+        if (!currentRes) {
+          drawGridOverlayCanvas(pcaCanvas, currentImg, { mode: "none", opacity: 0 });
+          drawGridOverlayCanvas(normCanvas, currentImg, { mode: "none", opacity: 0 });
+          $("mPcaVar").textContent = "–";
+          $("mFgPatches").textContent = "–";
+          $("mClsNorm").textContent = "–";
+          $("mNormRatio").textContent = "–";
+          $("mOutliers").textContent = "–";
+          $("mNanCount").textContent = "–";
+          $("pcaMeta").textContent = "Waiting for forward pass…";
+          $("normMeta").textContent = "Waiting for forward pass…";
+          renderPoolingBars();
+          return;
+        }
+
+        const initialPca = computePatchPcaRgb(currentRes.patchUnitFlat, currentRes.numPatches, currentRes.hidden);
+        currentMask = buildForegroundMask(initialPca.pc1, currentRes.gridSize, Number(fgThreshRange.value));
+        currentPca = maskBgCheck.checked
+          ? computePatchPcaRgb(currentRes.patchUnitFlat, currentRes.numPatches, currentRes.hidden, {
+            mask: currentMask.mask,
+          })
+          : initialPca;
+        currentDiag = computeNormDiagnostics({
+          clsNorm: currentRes.clsNorm,
+          patchNorms: currentRes.patchNorms,
+          gridSize: currentRes.gridSize,
+          outlierMultiplier: 1.5,
+        });
+
+        drawGridOverlayCanvas(pcaCanvas, currentImg, {
+          gridSize: currentRes.gridSize,
+          mode: "pca",
+          pcaRgb: currentPca.rgb,
+          fgMask: maskBgCheck.checked ? currentMask.mask : null,
+          opacity: 0.78,
+          smooth: true,
+        });
+
+        const outliers = new Set(currentDiag.topOutliers.filter((o) => o.isOutlier).map((o) => o.index));
+        drawGridOverlayCanvas(normCanvas, currentImg, {
+          gridSize: currentRes.gridSize,
+          mode: "patch-norm",
+          patchNorms: currentRes.patchNorms,
+          opacity: 0.72,
+          smooth: false,
+          gridLines: true,
+          outlierIndices: outliers,
+        });
+
+        const totalVar = currentPca.explainedVarianceRatios.reduce((a, b) => a + b, 0) * 100;
+        $("mPcaVar").textContent = `${totalVar.toFixed(1)}%`;
+        $("mFgPatches").textContent = `${currentMask.foregroundCount} / ${currentRes.numPatches}`;
+        $("mClsNorm").textContent = currentRes.clsNorm.toFixed(2);
+        $("mNormRatio").textContent = `${currentDiag.patchMedian.toFixed(1)} / ${currentDiag.patchMax.toFixed(1)}`;
+        $("mOutliers").textContent = `${currentDiag.outlierCount} (${currentDiag.maxToMedianRatio.toFixed(2)}×)`;
+        $("mNanCount").textContent = String(currentRes.nanCount);
+
+        $("pcaMeta").textContent =
+          `3-PC explained variance: ${totalVar.toFixed(1)}% · ${currentMask.foregroundCount}/${currentRes.numPatches} FG patches`;
+        const topSpike = currentDiag.topOutliers[0];
+        $("normMeta").textContent =
+          `Peak norm ${topSpike.norm.toFixed(1)} at (${topSpike.row}, ${topSpike.col}) = ${topSpike.ratioToMedian.toFixed(2)}× median`;
+
+        renderPoolingBars();
+        syncControls();
+      }
+
+      async function ensureReferenceFeatures(mySeq) {
+        const refId = refSelect.value || BASICS_PRESETS[1].id;
+        if (refCache.has(refId)) {
+          refRes = refCache.get(refId);
+          return;
+        }
+        const preset = BASICS_PRESETS.find((p) => p.id === refId) || BASICS_PRESETS[1];
+        const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+        if (mySeq !== runSeq || !modelReady) return;
+        const prep = prepareRgbBufferFromSource(img, { maxEdge: 448 });
+        const out = await engine.extract({
+          rgb: prep.rgb,
+          width: prep.width,
+          height: prep.height,
+          includePatches: false,
+        });
+        if (mySeq !== runSeq || !modelReady) return;
+        refCache.set(refId, out);
+        refRes = out;
+      }
+
+      async function runAnalysis() {
+        if (!modelReady || busy || !currentImg || hasInputError) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Extracting 196 spatial patches & pooling vectors for "${currentLabel}"…`);
+
+        try {
+          const prep = prepareRgbBufferFromSource(currentImg, { maxEdge: 448 });
+          const res = await engine.extract({
+            rgb: prep.rgb,
+            width: prep.width,
+            height: prep.height,
+            includePatches: true,
+          });
+          if (mySeq !== runSeq || !modelReady || hasInputError) return;
+          currentRes = res;
+          await ensureReferenceFeatures(mySeq);
+          if (mySeq !== runSeq || !modelReady || hasInputError) return;
+          renderViews();
+          const totalVar = currentPca.explainedVarianceRatios.reduce((a, b) => a + b, 0) * 100;
+          setStatus(
+            `Computed 3-PC RGB PCA (${totalVar.toFixed(1)}% variance, ${currentMask.foregroundCount}/${res.numPatches} FG patches) + norm profile (${currentDiag.outlierCount} >1.5× spikes, ${res.nanCount} NaN) in ${res.ms} ms.`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Analysis error: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function selectPreset(preset) {
+        const myImgSeq = ++imgSeq;
+        const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = false;
+        clearInputError();
+        currentRes = null;
+        markActivePreset(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq || myUploadSeq !== uploadSeq) return;
+          revokeCurrentObjectUrl();
+          currentImg = img;
+          currentLabel = preset.label;
+          renderViews();
+          syncControls();
+          if (modelReady) await runAnalysis();
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, true);
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || busy) return;
+        const myImgSeq = ++imgSeq;
+        const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = true;
+        clearInputError();
+        markActivePreset("");
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq || myUploadSeq !== uploadSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          revokeCurrentObjectUrl();
+          currentObjectUrl = objectUrl;
+          currentImg = img;
+          currentLabel = name;
+          currentRes = null;
+          renderViews();
+          if (modelReady) await runAnalysis();
+        } catch (err) {
+          if (myUploadSeq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, true);
+        } finally {
+          if (myUploadSeq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      runBtn.addEventListener("click", () => {
+        clearInputError();
+        void runAnalysis();
+      });
+      refSelect.addEventListener("change", () => {
+        clearInputError();
+        if (!modelReady || busy) return;
+        void runAnalysis();
+      });
+      fgThreshRange.addEventListener("input", renderViews);
+      maskBgCheck.addEventListener("change", renderViews);
+
+      wireDropZone({
+        dropZone,
+        fileInput,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+        },
+        isLocked: () => busy,
+      });
+
+      wirePasteImage({
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+        },
+        isLocked: () => busy,
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!currentRes || !currentPca || !currentMask) return;
+        const g = currentRes.gridSize;
+        const rows = [];
+        for (let i = 0; i < currentRes.numPatches; i++) {
+          rows.push({
+            patchIndex: i,
+            row: Math.floor(i / g),
+            col: i % g,
+            isForeground: currentMask.mask[i] ? 1 : 0,
+            patchNorm: Number(currentRes.patchNorms[i].toFixed(4)),
+            cosToCls: Number(currentRes.patchCosToCls[i].toFixed(4)),
+            pc1: Number(currentPca.pc1[i].toFixed(4)),
+            pc2: Number(currentPca.pc2[i].toFixed(4)),
+            pc3: Number(currentPca.pc3[i].toFixed(4)),
+          });
+        }
+        const csv = formatExportCsv(rows, [
+          "patchIndex",
+          "row",
+          "col",
+          "isForeground",
+          "patchNorm",
+          "cosToCls",
+          "pc1",
+          "pc2",
+          "pc3",
+        ]);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "vit-in21k-pca-norms.csv");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!currentRes || !currentPca || !currentDiag) return;
+        const json = formatExportJson({
+          image: currentLabel,
+          dims: currentRes.dims,
+          nanCount: currentRes.nanCount,
+          explainedVarianceRatios: currentPca.explainedVarianceRatios.map((v) => Number(v.toFixed(4))),
+          foregroundPatches: currentMask?.foregroundCount || 0,
+          clsNorm: Number(currentRes.clsNorm.toFixed(4)),
+          patchMedianNorm: Number(currentDiag.patchMedian.toFixed(4)),
+          patchMaxNorm: Number(currentDiag.patchMax.toFixed(4)),
+          outlierCount: currentDiag.outlierCount,
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "vit-in21k-basics.json");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "ViT-Base Patch16-224 IN21k",
+        model: {
+          modelId: "Xenova/vit-base-patch16-224-in21k",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentImg && !busy && !readingFile && !hasInputError) {
+            void runAnalysis();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}`, true);
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("ViT-Base Patch16-224 IN21k released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          currentRes = null;
+          refRes = null;
+          refCache.clear();
+          renderViews();
+          syncControls();
+          setStatus("ViT-Base IN21k released from memory. Reload to recompute PCA & norms.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderSampleStrip();
+      void selectPreset(BASICS_PRESETS[0]);
+    </script>
+  </body>
+</html>
