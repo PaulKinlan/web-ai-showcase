@@ -661,6 +661,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["text/plain", "text/markdown", "application/json", "text/csv"],
     sampleLocalFile: "app.js",
   },
+  "pulse.webai.show": {
+    mount: "/showcases/brand-pulse",
+    name: "Brand Pulse — Social vs Financial Divergence & Zero-Shot Topic Desk · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/csv", "application/json", "text/plain", "text/markdown"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {

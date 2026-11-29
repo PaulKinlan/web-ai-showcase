@@ -73,6 +73,18 @@ const CLINICAL_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const PULSE_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "text/csv": Object.freeze([".csv"]),
+      "application/json": Object.freeze([".json"]),
+      "text/plain": Object.freeze([".txt"]),
+      "text/markdown": Object.freeze([".md"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -300,6 +312,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🏥",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: CLINICAL_FILE_HANDLERS,
+  }),
+  "pulse.webai.show": Object.freeze({
+    host: "pulse.webai.show",
+    slug: "brand-pulse",
+    mount: "/showcases/brand-pulse",
+    name: "Brand Pulse — Social vs Financial Divergence & Zero-Shot Topic Desk · Web AI Showcase",
+    shortName: "Brand Pulse",
+    description:
+      "Compare Social Sentiment (Twitter-RoBERTa 125.9 MB) vs Financial Sentiment (DistilRoBERTa 82.8 MB) and Zero-Shot Topic Triage (DeBERTa-v3 87.3 MB) locally in CPU WebAssembly — 0 bytes uploaded.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "📊",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: PULSE_FILE_HANDLERS,
   }),
 });
 
