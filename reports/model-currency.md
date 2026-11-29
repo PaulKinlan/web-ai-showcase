@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T00:53:02.517Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T00:56:31.496Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **364** · scanned: **364** · unique HF repos health-checked: **409**
-  (361 cited · 346 weight-serving · 43 config/tokenizer-only)
+- Built routes: **365** · scanned: **365** · unique HF repos health-checked: **411**
+  (362 cited · 347 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -201,6 +201,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `silero-vad` (raw-ort, fp32): `onnx-community/silero-vad`
 - `pitch-detection` (raw-ort, fp32): `niobures/CREPE`
 - `speech-emotion-recognition` (transformers.js, q8): `onnx-community/wav2vec2-base-Speech_Emotion_Recognition-ONNX`
+- `roberta-base-squad2` (unknown, q8): `onnx-community/roberta-base-squad2-ONNX`
 - `smollm2-chat` (transformers.js, q4f16): `HuggingFaceTB/SmolLM2-360M-Instruct`
 - `smollm3` (transformers.js, q4f16): `HuggingFaceTB/SmolLM3-3B-ONNX`
 - `lfm2` (transformers.js, q4f16): `onnx-community/LFM2-350M-ONNX`
