@@ -261,6 +261,12 @@ test("robustness probe matcher, O365 vs COCO comparison, batch inventory, and OW
   assert.equal(inv.checklist.find((c) => c.label === "bed").found, true);
   assert.equal(inv.checklist.find((c) => c.label === "pizza").found, false);
 
+  const dupNameInv = aggregateInventory([
+    { id: 1, name: "snap.png", width: 640, height: 480, status: "done", detections: base },
+    { id: 2, name: "snap.png", width: 640, height: 480, status: "done", detections: base },
+  ], { threshold: 0.4 });
+  assert.equal(dupNameInv.classes.find((c) => c.label === "bed").images, 2);
+
   const csv = formatDetectionsCsv(inv.perImage, { threshold: 0.4 });
   assert.ok(csv.includes("'=SUM(A1:A2).jpg"));
   assert.equal(escapeCsvCell("@evil"), "'@evil");

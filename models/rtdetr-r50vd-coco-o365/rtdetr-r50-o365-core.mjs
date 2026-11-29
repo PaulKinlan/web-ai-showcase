@@ -1236,7 +1236,9 @@ export function aggregateInventory(items, { threshold = DEFAULT_THRESHOLD, targe
   const totals = new Map();
   const perImage = [];
   let totalFramePixels = 0;
-  for (const it of Array.isArray(items) ? items : []) {
+  const list = Array.isArray(items) ? items : [];
+  for (let idx = 0; idx < list.length; idx++) {
+    const it = list[idx];
     if (it?.status !== "done") continue;
     const W = Math.max(0, Number(it.width) || 0);
     const H = Math.max(0, Number(it.height) || 0);
@@ -1245,6 +1247,7 @@ export function aggregateInventory(items, { threshold = DEFAULT_THRESHOLD, targe
     const kept = filterDetections(it.detections || [], { threshold });
     const counts = {};
     let imageBoxArea = 0;
+    const imageKey = it.id != null ? String(it.id) : `${it.name}#${idx}`;
     for (const d of kept) {
       const k = normalizeLabel(d.label);
       const bArea = Number(d.area) || 0;
@@ -1259,7 +1262,7 @@ export function aggregateInventory(items, { threshold = DEFAULT_THRESHOLD, targe
         areaSum: 0,
       };
       t.count += 1;
-      t.images.add(it.name);
+      t.images.add(imageKey);
       t.maxScore = Math.max(t.maxScore, Number(d.score) || 0);
       t.areaSum += bArea;
       totals.set(k, t);
