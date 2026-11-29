@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/opus-mt-en-romance/basics/" />
+    <meta property="og:url" content="https://webai.show/models/opus-mt-en-romance/basics/" />
+    <title>Basics: Target-Tag Steering &amp; Missing-Tag Ablation · OPUS-MT EN→Romance — Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect how Xenova/opus-mt-en-ROMANCE (113.11 MB WASM q8, Apache-2.0) steers between >>fr<<, >>es<<, >>it<<, >>pt<<, and >>ro<< from one shared vocabulary, what happens when the tag is omitted, and how beam width 1/2/4 affects output."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../romance.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">opus-mt-en-romance</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · Target-Tag Steering (>>fr<< vs >>es<< vs >>it<< vs >>pt<< vs >>ro<<) · Missing-Tag Ablation · Apache-2.0
+      </p>
+      <h1>Inside Target-Tag Steering: <em>Control Tokens, Ablation &amp; Cognate Fertility</em></h1>
+      <p class="lede">
+        <code>Xenova/opus-mt-en-ROMANCE</code> (113.11 MB WASM <code>q8</code>, Apache-2.0) has no
+        separate language-head switch. Instead, its 65,001-piece SentencePiece vocabulary embeds
+        control tokens like <code>&gt;&gt;fr&lt;&lt;</code> (#14), <code>&gt;&gt;es&lt;&lt;</code> (#16),
+        <code>&gt;&gt;it&lt;&lt;</code> (#41), <code>&gt;&gt;pt&lt;&lt;</code> (#45), and
+        <code>&gt;&gt;ro&lt;&lt;</code> (#54) directly in the encoder input. Compare all five tags,
+        an extended Romance tag, and an <strong>untagged ablation</strong> side by side.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="OPUS-MT EN→Romance use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Tag Steering &amp; Ablation</a>
+      <a href="../practical/">Practical · i18n, .SRT &amp; CSV Batch</a>
+      <a href="../wild/">Wild · 5-Way Idiom &amp; UI Budgets</a>
+      <a href="../multi-model/">Multi-model · Semantic Fidelity Audit</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="ablate-h">
+        <h2 id="ablate-h" style="margin-top:0">1. Target-Tag Steering vs Missing-Tag Ablation</h2>
+
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0 0 0.35rem;font-size:0.84rem">
+          Choose an English test probe or write your own sentence to inspect tag steering and ablation:
+        </p>
+        <div class="or-chips" id="basicsPresets" role="group" aria-label="Target-tag steering presets"></div>
+
+        <div class="or-callout" id="presetNote">
+          Compare how valid >>lang<< control tokens steer one shared decoder while omitting the tag collapses target selection.
+        </div>
+
+        <div class="or-field">
+          <label for="basicsInput">English source sentence (without tag prefix — added automatically per row)</label>
+          <textarea
+            id="basicsInput"
+            class="or-textarea"
+            rows="3"
+            lang="en"
+            spellcheck="false"
+          ></textarea>
+        </div>
+
+        <div class="or-toolbar">
+          <button id="runAblationBtn" type="button" disabled>Run 5-Tag + Missing-Tag Ablation</button>
+          <div class="or-field" style="flex:0 1 11.5rem">
+            <label for="beamWidthSelect">Beam width (<code>num_beams</code>)</label>
+            <select id="beamWidthSelect" class="or-select">
+              <option value="1" selected>num_beams = 1 (greedy)</option>
+              <option value="2">num_beams = 2</option>
+              <option value="4">num_beams = 4 (beam default)</option>
+            </select>
+          </div>
+          <div class="or-field" style="flex:0 1 14rem">
+            <label for="extraTagSelect">Extra vocab.json Romance tag</label>
+            <select id="extraTagSelect" class="or-select"></select>
+          </div>
+          <label class="or-check-label" for="includeUntaggedCheck">
+            <input id="includeUntaggedCheck" type="checkbox" class="or-check-input" checked />
+            <span>Include missing-tag ablation</span>
+          </label>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="or-metrics" aria-label="Ablation diagnostics">
+          <div class="or-metric"><span>Total ablation time</span><b id="mTotalMs">–</b></div>
+          <div class="or-metric"><span>Beam width</span><b id="mBeams">1</b></div>
+          <div class="or-metric"><span>Highest fertility target</span><b id="mMaxFert">–</b></div>
+          <div class="or-metric"><span>Missing-tag behaviour</span><b id="mUntagged">–</b></div>
+          <div class="or-metric"><span>NaN check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="or-table-wrap">
+          <table class="or-table">
+            <caption class="or-sr-only">Target-tag steering matrix across FR, ES, IT, PT, RO, extended tag, and untagged ablation</caption>
+            <thead>
+              <tr>
+                <th scope="col">Target</th>
+                <th scope="col">Prefix Tag &amp; SP ID</th>
+                <th scope="col">Live MarianMT Output</th>
+                <th scope="col">Out Pieces / Fertility</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="ablationTbody">
+              <tr><td colspan="5" class="muted">Initialise OPUS-MT EN→Romance above to run the tag-steering ablation.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sp-h">
+        <h2 id="sp-h" style="margin-top:0">2. Cross-Romance Subword &amp; Control-Token Inspector</h2>
+        <p class="muted" style="margin-top:0">
+          Inspect the exact SentencePiece subword segmentation of the <strong>output</strong> or
+          <strong>tagged input</strong> for any row in the matrix above, including the leading control
+          token ID.
+        </p>
+
+        <div class="or-toolbar" style="align-items:center">
+          <div class="or-field" style="flex:0 1 14rem">
+            <label for="rowSelect">Matrix row to inspect</label>
+            <select id="rowSelect" class="or-select"></select>
+          </div>
+          <div class="or-legend" style="margin:0">
+            <span class="or-legend-item"><span class="or-swatch langtag" aria-hidden="true"></span> Control tag (<code>&gt;&gt;lang&lt;&lt;</code>)</span>
+            <span class="or-legend-item"><span class="or-swatch start" aria-hidden="true"></span> Word start (<code>▁</code>)</span>
+            <span class="or-legend-item"><span class="or-swatch subword" aria-hidden="true"></span> Subword piece (<code>+</code>)</span>
+          </div>
+        </div>
+
+        <p class="muted" id="rowMeta" style="margin:0 0 0.45rem;font-size:0.84rem">
+          Token breakdown will appear after the ablation finishes.
+        </p>
+        <h3 style="margin:0.45rem 0 0.35rem;font-size:0.95rem">Encoder Input Pieces (with Control Tag)</h3>
+        <div id="inPills" class="or-token-wrap" aria-label="Encoder input SentencePiece tokens">
+          <span class="muted">Waiting for live ablation…</span>
+        </div>
+
+        <h3 style="margin:0.75rem 0 0.35rem;font-size:0.95rem">Decoded Output Pieces</h3>
+        <div id="outPills" class="or-token-wrap" aria-label="Decoded output SentencePiece tokens">
+          <span class="muted">Waiting for live ablation…</span>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Tag-Prepending &amp; Ablation Worker Code</h2>
+
+        <details class="show-code" data-src="../romance-core.mjs" data-lines="130-138">
+          <summary>Show the code — romance-core.mjs buildTaggedInput() inline control-tag prepending</summary>
+        </details>
+
+        <details class="show-code" data-src="../worker.js" data-lines="399-476">
+          <summary>Show the code — worker.js ablateTags() 5-target + missing-tag ablation pass</summary>
+        </details>
+
+        <details class="show-code" data-src="../worker.js" data-lines="169-207">
+          <summary>Show the code — worker.js tokenizeSentencePiece() live SentencePiece ID lookup</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Weights <strong>Apache-2.0</strong> (<a href="https://huggingface.co/Xenova/opus-mt-en-ROMANCE" target="_blank" rel="noopener">Xenova/opus-mt-en-ROMANCE</a>).
+      <a href="../practical/">Next: Practical i18n, .SRT &amp; CSV Batch Localizer →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        ALL_TARGET_CODES,
+        BASICS_PRESETS,
+        clampNumBeams,
+        EXTRA_ROMANCE_TAGS,
+        formatDurationMs,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../romance-core.mjs";
+      import {
+        el,
+        OpusRomanceEngine,
+        renderTokenPills,
+      } from "../romance.js";
+
+      const engine = new OpusRomanceEngine();
+
+      const presetsEl = document.getElementById("basicsPresets");
+      const presetNoteEl = document.getElementById("presetNote");
+      const basicsInput = document.getElementById("basicsInput");
+      const runAblationBtn = document.getElementById("runAblationBtn");
+      const beamWidthSelect = document.getElementById("beamWidthSelect");
+      const extraTagSelect = document.getElementById("extraTagSelect");
+      const includeUntaggedCheck = document.getElementById("includeUntaggedCheck");
+      const runStatus = document.getElementById("runStatus");
+
+      const mTotalMs = document.getElementById("mTotalMs");
+      const mBeams = document.getElementById("mBeams");
+      const mMaxFert = document.getElementById("mMaxFert");
+      const mUntagged = document.getElementById("mUntagged");
+      const mNan = document.getElementById("mNan");
+      const ablationTbody = document.getElementById("ablationTbody");
+
+      const rowSelect = document.getElementById("rowSelect");
+      const rowMeta = document.getElementById("rowMeta");
+      const inPills = document.getElementById("inPills");
+      const outPills = document.getElementById("outPills");
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activePresetId = BASICS_PRESETS[0].id;
+      let lastRows = [];
+
+      function setStatus(text, isErr = false) {
+        runStatus.textContent = text;
+        runStatus.hidden = !text;
+        runStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        runAblationBtn.disabled = !modelReady || busy || !basicsInput.value.trim();
+      }
+
+      function abortActiveRun() {
+        runSeq += 1;
+        busy = false;
+        setStatus("", false);
+        syncControls();
+      }
+
+      function renderExtraTagOptions() {
+        extraTagSelect.replaceChildren(
+          el("option", { value: "", textContent: "(none — 5 primary targets only)" }),
+          ...EXTRA_ROMANCE_TAGS.map((t) =>
+            el("option", { value: t.code, textContent: `${t.name} (${t.tag} · #${t.tokenId})` }),
+          ),
+        );
+        extraTagSelect.value = "ca";
+      }
+
+      function renderPresets() {
+        presetsEl.replaceChildren();
+        for (const preset of BASICS_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "or-chip",
+            dataset: { preset: preset.id },
+            "aria-pressed": String(preset.id === activePresetId),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => {
+            abortActiveRun();
+            activePresetId = preset.id;
+            basicsInput.value = preset.text;
+            presetNoteEl.textContent = preset.note;
+            for (const b of presetsEl.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
+            }
+            syncControls();
+            if (modelReady) runAblation();
+          });
+          presetsEl.append(btn);
+        }
+      }
+
+      function renderSelectedRowTokens() {
+        if (!lastRows.length) return;
+        const code = rowSelect.value;
+        const row = lastRows.find((r) => r.code === code) || lastRows[0];
+        rowMeta.textContent = `${row.name} (${row.tag}${row.tagTokenId != null ? ` · ID #${row.tagTokenId}` : " · no control tag"}): input ${row.inTokens} pieces → output ${row.outTokens} pieces (fertility ${row.targetTokens.fertility.toFixed(2)}).`;
+        renderTokenPills(inPills, row.sourceTokens, { showSpecial: true });
+        renderTokenPills(outPills, row.targetTokens, { showSpecial: false });
+      }
+
+      async function runAblation() {
+        const text = basicsInput.value.trim();
+        if (!modelReady || !text) return;
+        const beamWidth = clampNumBeams(beamWidthSelect.value);
+        const extraCode = extraTagSelect.value;
+        const targetCodes = extraCode ? [...ALL_TARGET_CODES, extraCode] : [...ALL_TARGET_CODES];
+        const includeUntagged = Boolean(includeUntaggedCheck.checked);
+
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running target-tag steering across ${targetCodes.length} tags (num_beams=${beamWidth})…`, false);
+
+        try {
+          const res = await engine.ablateTags(text, {
+            targetCodes,
+            beamWidth,
+            maxNewTokens: 256,
+            includeUntagged,
+            onStep: (done, total, code) => {
+              if (mySeq !== runSeq) return;
+              setStatus(`Completed ${done} of ${total} runs (${code})…`, false);
+            },
+          });
+          if (mySeq !== runSeq) return;
+
+          const rows = [...res.runs, ...(res.untagged ? [res.untagged] : [])];
+          lastRows = rows;
+
+          const maxFertRow = res.runs.reduce(
+            (best, r) => (r.targetTokens.fertility > (best?.targetTokens?.fertility ?? -1) ? r : best),
+            null,
+          );
+
+          mTotalMs.textContent = formatDurationMs(res.ms);
+          mBeams.textContent = `num_beams=${beamWidth}`;
+          mMaxFert.textContent = maxFertRow
+            ? `${maxFertRow.code.toUpperCase()} (${maxFertRow.targetTokens.fertility.toFixed(2)}×)`
+            : "–";
+          mUntagged.textContent = res.untagged ? "Missing tag drifted/collapsed" : "Skipped";
+          mUntagged.className = res.untagged ? "warn" : "";
+          mNan.textContent = res.nanCount === 0 ? "0 NaN ✓" : `${res.nanCount} NaN`;
+          mNan.className = res.nanCount === 0 ? "good" : "bad";
+
+          ablationTbody.replaceChildren();
+          rowSelect.replaceChildren();
+          for (const row of rows) {
+            const isUntagged = row.code === "untagged";
+            ablationTbody.append(
+              el(
+                "tr",
+                {},
+                el(
+                  "td",
+                  {},
+                  el("span", {
+                    className: isUntagged ? "or-badge warn" : "or-badge good",
+                    textContent: isUntagged ? "No tag (ablation)" : `${row.name} (${row.code})`,
+                  }),
+                ),
+                el("td", {
+                  className: "mono",
+                  textContent: isUntagged ? "(none)" : `${row.tag} · #${row.tagTokenId ?? "–"}`,
+                }),
+                el("td", { lang: isUntagged ? "und" : row.bcp47, textContent: row.translation || "(empty)" }),
+                el("td", {
+                  className: "mono",
+                  textContent: `${row.outTokens} (${row.targetTokens.fertility.toFixed(2)}×)`,
+                }),
+                el("td", { className: "mono", textContent: formatDurationMs(row.ms) }),
+              ),
+            );
+            rowSelect.append(
+              el("option", {
+                value: row.code,
+                textContent: isUntagged ? "Untagged ablation (no >>lang<<)" : `${row.name} (${row.tag})`,
+              }),
+            );
+          }
+
+          renderSelectedRowTokens();
+          setStatus(
+            `Target-tag ablation complete in ${formatDurationMs(res.ms)} across ${rows.length} runs (${res.nanCount} NaN).`,
+            false,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Ablation failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      basicsInput.value = BASICS_PRESETS[0].text;
+      presetNoteEl.textContent = BASICS_PRESETS[0].note;
+      renderExtraTagOptions();
+      renderPresets();
+      syncControls();
+
+      basicsInput.addEventListener("input", () => {
+        abortActiveRun();
+        activePresetId = "";
+        for (const b of presetsEl.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        syncControls();
+      });
+
+      beamWidthSelect.addEventListener("change", () => {
+        if (modelReady && !busy && basicsInput.value.trim()) runAblation();
+      });
+      extraTagSelect.addEventListener("change", () => {
+        if (modelReady && !busy && basicsInput.value.trim()) runAblation();
+      });
+      includeUntaggedCheck.addEventListener("change", () => {
+        if (modelReady && !busy && basicsInput.value.trim()) runAblation();
+      });
+      rowSelect.addEventListener("change", () => renderSelectedRowTokens());
+      runAblationBtn.addEventListener("click", () => runAblation());
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        label: "Opus-MT EN→Romance",
+        model: {
+          modelId: "Xenova/opus-mt-en-ROMANCE",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runAblation();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Opus-MT EN→Romance released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setStatus("", false);
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
