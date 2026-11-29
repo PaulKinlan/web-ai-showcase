@@ -1,0 +1,755 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/twitter-roberta-base-sentiment-latest/practical/" />
+    <meta property="og:url" content="https://webai.show/models/twitter-roberta-base-sentiment-latest/practical/" />
+    <title>Practical: Batch Social Feed &amp; Brand Mention Sentiment Monitor · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Batch score .csv (with auto-column picker), .json, and .txt social feeds locally using cardiffnlp/twitter-roberta-base-sentiment-latest (CC-BY-4.0, 125.91 MB WASM q8): mid-batch Cancel, Net Sentiment Score, and formula-safe RFC 4180 CSV + JSON exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../twitter-roberta.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📊</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">twitter-roberta-base-sentiment-latest</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Practical · Batch Social Feed &amp; Brand Mention Monitor · 125.91 MB WASM q8 · CC-BY-4.0
+      </p>
+      <h1>Batch Social Feed Monitor — <em>CSV Column Picker, FIFO Queue &amp; Net Sentiment</em></h1>
+      <p class="lede">
+        Upload, drop, or paste <code>.csv</code>, <code>.json</code>, or <code>.txt</code> mention feeds.
+        <code>cardiffnlp/twitter-roberta-base-sentiment-latest</code> scores every post sequentially in a
+        cancellable off-main-thread FIFO queue, computes Net Sentiment Score (<code>% Pos − % Neg</code>),
+        and exports formula-safe RFC 4180 CSV and JSON reports.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Twitter-RoBERTa Sentiment use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Ternary Simplex Lab</a>
+      <a href="./" aria-current="page">Practical · Batch Feed Monitor</a>
+      <a href="../wild/">Wild · Sarcasm &amp; Emoji Flip</a>
+      <a href="../multi-model/">Multi-model · Sentiment × Topic Matrix</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="feed-h">
+        <h2 id="feed-h" style="margin-top:0">1. Feed Ingestion, CSV Column Picker &amp; Sequential Scorer</h2>
+
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0 0 0.35rem;font-size:0.84rem">
+          Load a curated feed preset, paste CSV / JSON / TXT posts below, or upload/drop a local file:
+        </p>
+        <div class="tr-chips" id="presetChips" role="group" aria-label="Feed presets"></div>
+
+        <div class="tr-field">
+          <label for="feedInput">Social feed input (.csv, .json array, or .txt lines)</label>
+          <textarea id="feedInput" class="tr-textarea mono" rows="7" spellcheck="false"></textarea>
+        </div>
+
+        <div class="tr-drop-zone" id="dropZone">
+          <p class="tr-drop-hint" id="dropHint">
+            Drop a <code>.csv</code>, <code>.json</code>, or <code>.txt</code> feed here, paste from clipboard, or choose a file.
+          </p>
+          <label class="tr-upload-label" for="fileUpload">
+            <span>Upload .csv / .json / .txt</span>
+            <input
+              id="fileUpload"
+              type="file"
+              accept=".csv,.json,.txt,.md,text/csv,application/json,text/plain"
+            />
+          </label>
+        </div>
+
+        <div class="tr-toolbar">
+          <div class="tr-field" id="colPickerWrap" style="min-inline-size:12rem" hidden>
+            <label for="colSelect">CSV text column</label>
+            <select id="colSelect" class="tr-select"></select>
+          </div>
+          <label class="tr-check-label" for="prepCheck">
+            <input id="prepCheck" type="checkbox" class="tr-check-input" checked />
+            <span>Apply <code>@user</code> / <code>http</code> preprocess</span>
+          </label>
+          <button id="runBatchBtn" type="button" disabled>Score Feed</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="tr-metrics" aria-label="Feed summary metrics">
+          <div class="tr-metric"><span>Posts scored</span><b id="mTotal">–</b></div>
+          <div class="tr-metric"><span>Net Sentiment Score</span><b id="mNetScore">–</b></div>
+          <div class="tr-metric"><span>Pos / Neu / Neg</span><b id="mSplit">–</b></div>
+          <div class="tr-metric"><span>Total latency</span><b id="mLatency">–</b></div>
+          <div class="tr-metric"><span>NaN check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="tr-card" style="margin-top:0.7rem">
+          <h3>Positive / Neutral / Negative Feed Share</h3>
+          <div class="tr-stack-bar" id="distBar" role="img" aria-label="Feed sentiment share across negative, neutral, and positive">
+            <div id="segNeg" class="tr-stack-seg tone-bad" style="inline-size:0%"></div>
+            <div id="segNeu" class="tr-stack-seg tone-warn" style="inline-size:0%"></div>
+            <div id="segPos" class="tr-stack-seg tone-good" style="inline-size:0%"></div>
+          </div>
+          <p id="distLegend" class="muted" style="margin:0.45rem 0 0;font-size:0.82rem">
+            Waiting for feed scoring to compute distribution bars.
+          </p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="table-h">
+        <h2 id="table-h" style="margin-top:0">2. Brand Mention Feed Results</h2>
+
+        <div class="tr-chips" id="filterChips" role="group" aria-label="Filter results by sentiment class">
+          <button type="button" class="tr-chip" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="tr-chip" data-filter="positive" aria-pressed="false">Positive</button>
+          <button type="button" class="tr-chip" data-filter="neutral" aria-pressed="false">Neutral</button>
+          <button type="button" class="tr-chip" data-filter="negative" aria-pressed="false">Negative</button>
+        </div>
+
+        <div class="tr-table-wrap">
+          <table class="tr-table">
+            <caption class="tr-sr-only">Scored social feed posts with author, channel, sentiment tier, 3-class probabilities, and net polarity</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Author</th>
+                <th scope="col">Channel</th>
+                <th scope="col">Post</th>
+                <th scope="col">Sentiment</th>
+                <th scope="col">Neg / Neu / Pos</th>
+                <th scope="col">Polarity</th>
+              </tr>
+            </thead>
+            <tbody id="feedTbody">
+              <tr><td colspan="7" class="muted">Score the feed above to populate mention sentiment rows.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Ragged CSV Column Picker &amp; Formula-Safe Export</h2>
+
+        <details class="show-code" data-src="../twitter-roberta-core.mjs" data-lines="620-810">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>twitter-roberta-core.mjs</code> — <code>detectTextColumn()</code> &amp; <code>parseFeedInput()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../twitter-roberta-core.mjs" data-lines="853-870">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>twitter-roberta-core.mjs</code> — <code>csvCell()</code> &amp; <code>formatExportCsv()</code> (formula-safe + explicit headers)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Weights <strong>CC-BY-4.0</strong> (<a href="https://huggingface.co/cardiffnlp/twitter-roberta-base-sentiment-latest" target="_blank" rel="noopener">CardiffNLP</a>).
+      <a href="../wild/">Next: Wild · Sarcasm &amp; Emoji Flip Stress Lab →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        formatExportCsv,
+        formatExportJson,
+        LABEL_META,
+        parseFeedInput,
+        PRACTICAL_PRESETS,
+        summarizeFeed,
+        UPSTREAM_MODEL_ID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../twitter-roberta-core.mjs";
+      import {
+        el,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        TwitterRobertaEngine,
+        wireDropAndPaste,
+        yieldToMain,
+      } from "../twitter-roberta.js";
+
+      const engine = new TwitterRobertaEngine();
+
+      const presetChips = document.getElementById("presetChips");
+      const feedInput = document.getElementById("feedInput");
+      const dropZone = document.getElementById("dropZone");
+      const dropHint = document.getElementById("dropHint");
+      const fileUpload = document.getElementById("fileUpload");
+      const colPickerWrap = document.getElementById("colPickerWrap");
+      const colSelect = document.getElementById("colSelect");
+      const prepCheck = document.getElementById("prepCheck");
+      const runBatchBtn = document.getElementById("runBatchBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const runStatus = document.getElementById("runStatus");
+
+      const mTotal = document.getElementById("mTotal");
+      const mNetScore = document.getElementById("mNetScore");
+      const mSplit = document.getElementById("mSplit");
+      const mLatency = document.getElementById("mLatency");
+      const mNan = document.getElementById("mNan");
+      const segNeg = document.getElementById("segNeg");
+      const segNeu = document.getElementById("segNeu");
+      const segPos = document.getElementById("segPos");
+      const distLegend = document.getElementById("distLegend");
+      const filterChips = document.getElementById("filterChips");
+      const feedTbody = document.getElementById("feedTbody");
+
+      const CSV_EXPORT_COLUMNS = [
+        "id",
+        "author",
+        "channel",
+        "topLabel",
+        "negative",
+        "neutral",
+        "positive",
+        "netPolarity",
+        "rawText",
+        "normalizedText",
+      ];
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let cancelRequested = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let uploadSeq = 0;
+      let activePresetId = PRACTICAL_PRESETS[0].id;
+      let activeFilter = "all";
+      let selectedColumn = null;
+      let feedRecords = [];
+      let batchSnapshot = null; // { sourceRaw, selectedColumn, preprocess, scoredRows, totalMs }
+
+      function setStatus(text, isErr = false) {
+        runStatus.textContent = text;
+        runStatus.hidden = !text;
+        runStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function resetPlaceholderView() {
+        batchSnapshot = null;
+        mTotal.textContent = "–";
+        mNetScore.textContent = "–";
+        mNetScore.className = "";
+        mSplit.textContent = "–";
+        mLatency.textContent = "–";
+        mNan.textContent = "–";
+        mNan.className = "";
+        segNeg.style.inlineSize = "0%";
+        segNeu.style.inlineSize = "0%";
+        segPos.style.inlineSize = "0%";
+        distLegend.textContent = "Waiting for feed scoring to compute distribution bars.";
+        feedTbody.replaceChildren(
+          el("tr", {}, [
+            el("td", {
+              colSpan: 7,
+              className: "muted",
+              textContent: "Score the feed above to populate mention sentiment rows.",
+            }),
+          ]),
+        );
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        runBatchBtn.disabled = !modelReady || locked || hasInputError || feedRecords.length === 0;
+        cancelBtn.disabled = !busy;
+        const hasSnap = Boolean(batchSnapshot);
+        exportCsvBtn.disabled = !hasSnap || busy;
+        exportJsonBtn.disabled = !hasSnap || busy;
+      }
+
+      function parseCurrentInput({ preserveCol = false, format = "auto" } = {}) {
+        try {
+          const parsed = parseFeedInput(feedInput.value, {
+            format,
+            selectedColumn: preserveCol ? selectedColumn : null,
+          });
+          if (!parsed.records.length) {
+            throw new Error("No non-empty posts found in the input.");
+          }
+          hasInputError = false;
+          feedRecords = parsed.records.slice(0, 60);
+          if (parsed.format === "csv" && parsed.columns.length > 1) {
+            selectedColumn = parsed.selectedColumn;
+            colSelect.replaceChildren(
+              ...parsed.columns.map((c) =>
+                el("option", { value: String(c.index), textContent: c.name }),
+              ),
+            );
+            colSelect.value = String(selectedColumn);
+            colPickerWrap.hidden = false;
+          } else {
+            selectedColumn = 0;
+            colPickerWrap.hidden = true;
+          }
+          return true;
+        } catch (err) {
+          hasInputError = true;
+          feedRecords = [];
+          colPickerWrap.hidden = true;
+          resetPlaceholderView();
+          setStatus(`Input parse error: ${err?.message ?? err}`, true);
+          syncControls();
+          return false;
+        }
+      }
+
+      function getFilteredRows() {
+        const rows = batchSnapshot?.scoredRows || [];
+        if (activeFilter === "all") return rows;
+        return rows.filter((r) => r.topLabel === activeFilter);
+      }
+
+      async function renderSnapshot() {
+        if (!batchSnapshot) return;
+        const myRender = ++renderSeq;
+        const allRows = batchSnapshot.scoredRows;
+        const summary = summarizeFeed(allRows);
+
+        mTotal.textContent = String(summary.total);
+        const sign = summary.netSentimentScore > 0 ? "+" : "";
+        mNetScore.textContent = `${sign}${summary.netSentimentScore.toFixed(1)}`;
+        mNetScore.className =
+          summary.netSentimentScore > 10 ? "good" : summary.netSentimentScore < -10 ? "bad" : "warn";
+        mSplit.textContent = `${summary.counts.positive} / ${summary.counts.neutral} / ${summary.counts.negative}`;
+        mLatency.textContent = `${batchSnapshot.totalMs} ms`;
+        mNan.textContent = summary.nanTotal === 0 ? "0 NaN" : `${summary.nanTotal} NaN`;
+        mNan.className = summary.nanTotal === 0 ? "good" : "bad";
+
+        segNeg.style.inlineSize = `${summary.percentages.negative}%`;
+        segNeu.style.inlineSize = `${summary.percentages.neutral}%`;
+        segPos.style.inlineSize = `${summary.percentages.positive}%`;
+        distLegend.textContent =
+          `Positive ${summary.percentages.positive}% (${summary.counts.positive}) · ` +
+          `Neutral ${summary.percentages.neutral}% (${summary.counts.neutral}) · ` +
+          `Negative ${summary.percentages.negative}% (${summary.counts.negative})`;
+
+        const visible = getFilteredRows();
+        if (!visible.length) {
+          feedTbody.replaceChildren(
+            el("tr", {}, [
+              el("td", {
+                colSpan: 7,
+                className: "muted",
+                textContent: `0 posts match the "${activeFilter}" filter.`,
+              }),
+            ]),
+          );
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        let sliceStart = performance.now();
+        for (let i = 0; i < visible.length; i++) {
+          if (myRender !== renderSeq) return;
+          const r = visible[i];
+          const meta = LABEL_META[r.topLabel] || LABEL_META.neutral;
+          const pNeg = (r.byLabel.negative * 100).toFixed(1);
+          const pNeu = (r.byLabel.neutral * 100).toFixed(1);
+          const pPos = (r.byLabel.positive * 100).toFixed(1);
+          const polSign = r.netPolarity > 0 ? "+" : "";
+
+          frag.append(
+            el("tr", {}, [
+              el("td", { textContent: String(r.id) }),
+              el("td", { textContent: r.author }),
+              el("td", {}, [el("code", { textContent: r.channel })]),
+              el("td", { textContent: r.rawText }),
+              el("td", {}, [
+                el("span", {
+                  className: `tr-pill tone-${meta.tone}`,
+                  textContent: `${meta.title} ${(r.topScore * 100).toFixed(1)}%`,
+                }),
+              ]),
+              el("td", {
+                style: { fontFamily: "var(--font-mono)", fontSize: "0.79rem" },
+                textContent: `${pNeg}% / ${pNeu}% / ${pPos}%`,
+              }),
+              el("td", {
+                style: { fontFamily: "var(--font-mono)" },
+                textContent: `${polSign}${r.netPolarity.toFixed(3)}`,
+              }),
+            ]),
+          );
+
+          if ((i + 1) % 12 === 0 && performance.now() - sliceStart >= 40) {
+            await yieldToMain();
+            if (myRender !== renderSeq) return;
+            sliceStart = performance.now();
+          }
+        }
+        if (myRender !== renderSeq) return;
+        feedTbody.replaceChildren(frag);
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || readingFile || hasInputError || !feedRecords.length) return;
+        const mySeq = ++runSeq;
+        const snapshotRecords = feedRecords.map((r) => ({ ...r }));
+        const usePrep = Boolean(prepCheck.checked);
+        cancelRequested = false;
+        busy = true;
+        resetPlaceholderView();
+        syncControls();
+
+        const t0 = performance.now();
+        const scoredRows = [];
+
+        try {
+          for (let i = 0; i < snapshotRecords.length; i++) {
+            if (cancelRequested || mySeq !== runSeq) break;
+            setStatus(`Scoring post ${i + 1}/${snapshotRecords.length} sequentially off the main thread…`);
+            const rec = snapshotRecords[i];
+            const res = await engine.classify(rec.text, { preprocess: usePrep });
+            if (cancelRequested || mySeq !== runSeq) break;
+            scoredRows.push({
+              id: rec.id,
+              author: rec.author,
+              channel: rec.channel,
+              ...res,
+            });
+          }
+
+          if (mySeq !== runSeq) {
+            if (cancelRequested && scoredRows.length === 0) {
+              resetPlaceholderView();
+              setStatus("Batch scoring cancelled.", false);
+            }
+            return;
+          }
+
+          if (cancelRequested) {
+            if (scoredRows.length === 0) {
+              resetPlaceholderView();
+              setStatus("Batch scoring cancelled.", false);
+            } else {
+              batchSnapshot = {
+                sourceRaw: feedInput.value,
+                selectedColumn,
+                preprocess: usePrep,
+                scoredRows,
+                totalMs: Math.round(performance.now() - t0),
+              };
+              await renderSnapshot();
+              if (mySeq !== runSeq) return;
+              setStatus(`Cancelled after scoring ${scoredRows.length} of ${snapshotRecords.length} posts.`, false);
+            }
+            return;
+          }
+
+          const totalMs = Math.round(performance.now() - t0);
+          batchSnapshot = {
+            sourceRaw: feedInput.value,
+            selectedColumn,
+            preprocess: usePrep,
+            scoredRows,
+            totalMs,
+          };
+          await renderSnapshot();
+          if (mySeq !== runSeq) return;
+          const summary = summarizeFeed(scoredRows);
+          const sign = summary.netSentimentScore > 0 ? "+" : "";
+          setStatus(
+            `Scored ${scoredRows.length} posts in ${totalMs} ms · Net Sentiment ${sign}${summary.netSentimentScore.toFixed(1)} (${summary.nanTotal} NaN).`,
+          );
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          if (cancelRequested) {
+            if (scoredRows.length === 0) resetPlaceholderView();
+            setStatus("Batch scoring cancelled.", false);
+            return;
+          }
+          setStatus(`Batch scoring failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function markPreset(id) {
+        activePresetId = id;
+        for (const b of presetChips.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", String(b.dataset.preset === id));
+        }
+      }
+
+      for (const p of PRACTICAL_PRESETS) {
+        const btn = el("button", {
+          type: "button",
+          className: "tr-chip",
+          dataset: { preset: p.id },
+          "aria-pressed": String(p.id === activePresetId),
+          textContent: p.label,
+        });
+        btn.addEventListener("click", () => {
+          if (busy || readingFile) return;
+          uploadSeq += 1;
+          runSeq += 1;
+          renderSeq += 1;
+          markPreset(p.id);
+          feedInput.value = p.content;
+          dropHint.textContent = "Drop a .csv, .json, or .txt feed here, paste from clipboard, or choose a file.";
+          if (parseCurrentInput({ preserveCol: false, format: p.format })) {
+            resetPlaceholderView();
+            syncControls();
+            if (modelReady) void runBatch();
+          }
+        });
+        presetChips.append(btn);
+      }
+
+      for (const chip of filterChips.querySelectorAll("button")) {
+        chip.addEventListener("click", () => {
+          activeFilter = chip.dataset.filter || "all";
+          for (const b of filterChips.querySelectorAll("button")) {
+            b.setAttribute("aria-pressed", String(b === chip));
+          }
+          if (batchSnapshot) void renderSnapshot();
+        });
+      }
+
+      feedInput.value = PRACTICAL_PRESETS[0].content;
+      parseCurrentInput({ format: "csv" });
+      syncControls();
+
+      feedInput.addEventListener("input", () => {
+        uploadSeq += 1;
+        readingFile = false;
+        markPreset("");
+        parseCurrentInput({ preserveCol: false });
+        syncControls();
+      });
+
+      colSelect.addEventListener("change", () => {
+        if (busy || readingFile) return;
+        selectedColumn = Number(colSelect.value);
+        if (parseCurrentInput({ preserveCol: true, format: "csv" })) {
+          resetPlaceholderView();
+          syncControls();
+          if (modelReady) void runBatch();
+        }
+      });
+
+      prepCheck.addEventListener("change", () => {
+        if (busy || readingFile) return;
+        if (modelReady && !hasInputError && feedRecords.length) void runBatch();
+      });
+
+      runBatchBtn.addEventListener("click", runBatch);
+
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        runSeq += 1;
+        busy = false;
+        if (!batchSnapshot) {
+          resetPlaceholderView();
+        }
+        setStatus("Batch scoring cancelled.", false);
+        syncControls();
+      });
+
+      async function ingestFile(file, sourceKind) {
+        if (!file || busy || readingFile) return;
+        const myUpload = ++uploadSeq;
+        const mySeq = runSeq;
+        readingFile = true;
+        syncControls();
+        let nextText = "";
+        let ok = false;
+
+        try {
+          const text = await readTextFile(file);
+          if (myUpload !== uploadSeq || mySeq !== runSeq || busy) return;
+          nextText = text.slice(0, 60_000);
+          markPreset("");
+          feedInput.value = nextText;
+          const lower = String(file.name || "").toLowerCase();
+          const fmt = lower.endsWith(".json") ? "json" : lower.endsWith(".csv") ? "csv" : "auto";
+          ok = parseCurrentInput({ preserveCol: false, format: fmt });
+          if (ok) {
+            dropHint.textContent = `Loaded (${sourceKind}): ${file.name} (${feedRecords.length} posts)`;
+            resetPlaceholderView();
+            if (!modelReady) {
+              setStatus(`Loaded ${file.name} locally (${feedRecords.length} posts). Initialize model above to score.`);
+            }
+          }
+        } catch (err) {
+          if (myUpload !== uploadSeq || mySeq !== runSeq) return;
+          hasInputError = true;
+          feedRecords = [];
+          colPickerWrap.hidden = true;
+          resetPlaceholderView();
+          setStatus(`Could not read ${file.name}: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+
+        if (ok && modelReady && !hasInputError && myUpload === uploadSeq && mySeq === runSeq) {
+          await runBatch();
+        }
+      }
+
+      fileUpload.addEventListener("change", async () => {
+        const file = fileUpload.files?.[0];
+        fileUpload.value = "";
+        await ingestFile(file, "upload");
+      });
+
+      const unwireDropPaste = wireDropAndPaste({
+        dropZone,
+        textInputEl: feedInput,
+        onFile: (file, how) => {
+          void ingestFile(file, how);
+        },
+        onPastedText: (text, how) => {
+          if (busy || readingFile) return;
+          uploadSeq += 1;
+          markPreset("");
+          feedInput.value = text.slice(0, 60_000);
+          if (parseCurrentInput({ preserveCol: false })) {
+            dropHint.textContent = `Loaded (${how}): ${feedRecords.length} pasted posts`;
+            resetPlaceholderView();
+            syncControls();
+            if (modelReady) void runBatch();
+          }
+        },
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!batchSnapshot) return;
+        const rows = getFilteredRows().map((r) => ({
+          id: r.id,
+          author: r.author,
+          channel: r.channel,
+          topLabel: r.topLabel,
+          negative: r.byLabel.negative.toFixed(6),
+          neutral: r.byLabel.neutral.toFixed(6),
+          positive: r.byLabel.positive.toFixed(6),
+          netPolarity: r.netPolarity.toFixed(6),
+          rawText: r.rawText,
+          normalizedText: r.normalizedText,
+        }));
+        // Explicit headers are emitted even when filtered rows.length === 0.
+        const csv = formatExportCsv(rows, CSV_EXPORT_COLUMNS);
+        triggerBlobDownload("twitter-roberta-feed-audit.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!batchSnapshot) return;
+        const rows = getFilteredRows();
+        const summary = summarizeFeed(rows);
+        triggerBlobDownload(
+          "twitter-roberta-feed-audit.json",
+          formatExportJson({
+            upstreamModel: UPSTREAM_MODEL_ID,
+            license: "CC-BY-4.0",
+            dtype: WASM_DTYPE,
+            filter: activeFilter,
+            summary,
+            rows: rows.map((r) => ({
+              id: r.id,
+              author: r.author,
+              channel: r.channel,
+              topLabel: r.topLabel,
+              scores: r.byLabel,
+              netPolarity: r.netPolarity,
+              rawText: r.rawText,
+              normalizedText: r.normalizedText,
+            })),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        label: "Twitter-RoBERTa Sentiment",
+        model: {
+          modelId: "Xenova/twitter-roberta-base-sentiment-latest",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy && !readingFile && feedRecords.length) {
+            void runBatch();
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          engine.dispose("Twitter-RoBERTa released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        unwireDropPaste();
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
