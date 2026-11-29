@@ -160,9 +160,9 @@ function buildCutoutBitmap(rgba, width, height) {
 }
 
 async function runMatting({ id, width, height, rgb, trimap }) {
-  const { model: activeModel, processor: activeProcessor } = await ensureLoaded({
-    emitReady: false,
-  });
+  const loaded = await ensureLoaded({ emitReady: false });
+  const activeModel = loaded.model;
+  const activeProcessor = loaded.processor;
   const myEpoch = loadEpoch;
 
   if (!RawImageCtor) {
@@ -171,7 +171,9 @@ async function runMatting({ id, width, height, rgb, trimap }) {
 
   const expectedPixels = width * height;
   if (!(rgb instanceof Uint8Array) || rgb.length !== expectedPixels * 3) {
-    throw new Error(`Invalid RGB buffer length: expected ${expectedPixels * 3}, got ${rgb?.length}`);
+    throw new Error(
+      `Invalid RGB buffer length: expected ${expectedPixels * 3}, got ${rgb?.length}`,
+    );
   }
   if (!(trimap instanceof Uint8Array) || trimap.length !== expectedPixels) {
     throw new Error(
@@ -294,7 +296,7 @@ self.addEventListener("message", async (e) => {
           height: data.height,
           rgb: data.rgb,
           trimap: data.trimap,
-        }),
+        })
       );
     } else if (type === "dispose") {
       // Increment epoch synchronously before queuing disposal so any in-flight load/run aborts cleanly.

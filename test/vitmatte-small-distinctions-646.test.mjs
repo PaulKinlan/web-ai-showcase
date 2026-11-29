@@ -170,7 +170,11 @@ test("paintTrimapStroke rasterizes capsule strokes and perturbTrimap produces di
   assert.equal(tri[0], TRIMAP_BG);
 
   // Add unknown halo around FG
-  const base = generateTrimapFromMask(tri, W, H, { threshold: 128, erodeRadius: 2, dilateRadius: 4 });
+  const base = generateTrimapFromMask(tri, W, H, {
+    threshold: 128,
+    erodeRadius: 2,
+    dilateRadius: 4,
+  });
   const wide = perturbTrimap(base, W, H, "wide-band", 1);
   const tight = perturbTrimap(base, W, H, "tight-band", 1);
   const shifted = perturbTrimap(base, W, H, "shift-offset", 1);
@@ -185,16 +189,40 @@ test("paintTrimapStroke rasterizes capsule strokes and perturbTrimap produces di
 
 test("analyzeAlphaMatte, calibrateAlphaMatte, compareAlphaMattes, and compositeAlphaRgba compute exact metrics", () => {
   const alpha = new Uint8Array([
-    0, 0, 0, 0,
-    0, 80, 255, 0,
-    0, 255, 190, 0,
-    0, 0, 5, 0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    80,
+    255,
+    0,
+    0,
+    255,
+    190,
+    0,
+    0,
+    0,
+    5,
+    0,
   ]);
   const tri = new Uint8Array([
-    0, 0, 0, 0,
-    0, 128, 255, 0,
-    0, 255, 128, 0,
-    0, 0, 0, 0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    128,
+    255,
+    0,
+    0,
+    255,
+    128,
+    0,
+    0,
+    0,
+    0,
+    0,
   ]);
 
   const m = analyzeAlphaMatte(alpha, 4, 4, tri);
@@ -208,7 +236,12 @@ test("analyzeAlphaMatte, calibrateAlphaMatte, compareAlphaMattes, and compositeA
   assert.equal(computeAlphaBoundingBox(new Uint8Array(16), 4, 4).empty, true);
 
   // Identity calibration preserves exact alpha
-  const idCal = calibrateAlphaMatte(alpha, { lowClip: 0, highClip: 1, gamma: 1, clampToTrimap: false });
+  const idCal = calibrateAlphaMatte(alpha, {
+    lowClip: 0,
+    highClip: 1,
+    gamma: 1,
+    clampToTrimap: false,
+  });
   assert.deepEqual(Array.from(idCal), Array.from(alpha));
 
   // Strict trimap clamping forces Definite BG=0 and Definite FG=255 while keeping Unknown soft
@@ -270,14 +303,21 @@ test("OWASP CSV escaping neutralizes formula prefixes and JSON exporters include
 test("static contract: zero .innerHTML, zero raw hex in CSS, [hidden] rule, createModelLoader, and multi-model pack ordering", () => {
   const css = fs.readFileSync(path.join(MODEL_DIR, "vitmatte.css"), "utf8");
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "vitmatte.css must contain zero raw hex colors");
-  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/i, "vitmatte.css must enforce [hidden] { display: none !important; }");
+  assert.match(
+    css,
+    /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/i,
+    "vitmatte.css must enforce [hidden] { display: none !important; }",
+  );
 
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "media", "manifest.json"), "utf8"));
   const validAssets = new Set(
     manifest.assets.flatMap((a) => Object.values(a.formats || {}).map((f) => f.path)),
   );
   for (const s of SAMPLE_PHOTOS) {
-    assert.ok(validAssets.has(s.asset), `sample asset ${s.asset} must exist in media/manifest.json`);
+    assert.ok(
+      validAssets.has(s.asset),
+      `sample asset ${s.asset} must exist in media/manifest.json`,
+    );
   }
 
   for (const rel of [...ROUTES, "worker.js", "vitmatte-core.mjs", "vitmatte-client.js"]) {
@@ -288,25 +328,58 @@ test("static contract: zero .innerHTML, zero raw hex in CSS, [hidden] rule, crea
   for (const rel of ROUTES) {
     const html = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
     assert.match(html, /createModelLoader\(/, `${rel} must use createModelLoader`);
-    assert.match(html, /"Xenova\/vitmatte-small-distinctions-646"/, `${rel} must quote literal modelId`);
-    assert.match(html, /dispose:\s*async/, `${rel} must provide genuine memory release dispose callback`);
+    assert.match(
+      html,
+      /"Xenova\/vitmatte-small-distinctions-646"/,
+      `${rel} must quote literal modelId`,
+    );
+    assert.match(
+      html,
+      /dispose:\s*async/,
+      `${rel} must provide genuine memory release dispose callback`,
+    );
     assert.match(html, /public\/image-credit\.js/, `${rel} must include image-credit.js`);
     assert.match(html, /lib\/show-code\.js/, `${rel} must include show-code.js`);
-    assert.match(html, /<main id="content" tabindex="-1">/, `${rel} must provide focusable skip target`);
-    assert.match(html, /role="status"[^>]*aria-live="polite"/, `${rel} must expose accessible live status`);
+    assert.match(
+      html,
+      /<main id="content" tabindex="-1">/,
+      `${rel} must provide focusable skip target`,
+    );
+    assert.match(
+      html,
+      /role="status"[^>]*aria-live="polite"/,
+      `${rel} must expose accessible live status`,
+    );
   }
 
   const mmHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   const packIdx = mmHtml.indexOf("<div data-model-pack></div>");
   const stripIdx = mmHtml.indexOf('class="loaders-strip"');
-  assert.ok(packIdx > 0 && stripIdx > packIdx, "multi-model/ must place <div data-model-pack></div> before .loaders-strip");
+  assert.ok(
+    packIdx > 0 && stripIdx > packIdx,
+    "multi-model/ must place <div data-model-pack></div> before .loaders-strip",
+  );
   assert.match(mmHtml, /tuckIndividual:\s*true/, "multi-model/ must set tuckIndividual: true");
-  assert.match(mmHtml, /"onnx-community\/ormbg-ONNX"/, "multi-model/ must quote Stage 1 ORMBG modelId");
+  assert.match(
+    mmHtml,
+    /"onnx-community\/ormbg-ONNX"/,
+    "multi-model/ must quote Stage 1 ORMBG modelId",
+  );
 
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
-  assert.match(workerSrc, /from "\.\.\/\.\.\/lib\/webai\.js"/, "worker.js must import shared TRANSFORMERS_URL");
-  assert.match(workerSrc, /VitMatteForImageMatting\.from_pretrained\(\s*"Xenova\/vitmatte-small-distinctions-646"/);
-  assert.match(workerSrc, /AutoProcessor\.from_pretrained\(\s*"Xenova\/vitmatte-small-distinctions-646"/);
+  assert.match(
+    workerSrc,
+    /from "\.\.\/\.\.\/lib\/webai\.js"/,
+    "worker.js must import shared TRANSFORMERS_URL",
+  );
+  assert.match(
+    workerSrc,
+    /VitMatteForImageMatting\.from_pretrained\(\s*"Xenova\/vitmatte-small-distinctions-646"/,
+  );
+  assert.match(
+    workerSrc,
+    /AutoProcessor\.from_pretrained\(\s*"Xenova\/vitmatte-small-distinctions-646"/,
+  );
 });
 
 test("critique artifact _questions.json passes validateCritique with zero errors", () => {
@@ -315,4 +388,70 @@ test("critique artifact _questions.json passes validateCritique with zero errors
   const critique = JSON.parse(fs.readFileSync(qPath, "utf8"));
   const errs = validateCritique(critique);
   assert.deepEqual(errs, [], `validateCritique errors: ${errs.join("; ")}`);
+});
+
+test("NON_LITERAL_STAGE_PATTERNS and exact show-code data-lines boundaries pass across all routes", () => {
+  const NON_LITERAL_STAGE_PATTERNS = [
+    /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+    /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+  ];
+
+  const filesToScan = [...ROUTES, "worker.js", "vitmatte-core.mjs", "vitmatte-client.js"];
+  for (const rel of filesToScan) {
+    const raw = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
+    const codeOnly = rel.endsWith(".html")
+      ? [...raw.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n")
+      : raw;
+    // Strip JS block and line comments identically to check-portfolio-acceptance.mjs blankStringsAndComments
+    const scanTarget = codeOnly.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
+    for (const re of NON_LITERAL_STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      const hit = re.exec(scanTarget);
+      assert.equal(
+        hit,
+        null,
+        `NON_LITERAL_STAGE_PATTERNS hit in ${rel}: ${
+          hit ? scanTarget.slice(hit.index, hit.index + 60) : ""
+        }`,
+      );
+    }
+  }
+
+  // Verify every <details class="show-code" data-src="..." data-lines="start-end"> aligns to exact function bounds
+  let checkedCount = 0;
+  for (const rel of ROUTES) {
+    const htmlPath = path.join(MODEL_DIR, rel);
+    const html = fs.readFileSync(htmlPath, "utf8");
+    for (
+      const m of html.matchAll(
+        /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/g,
+      )
+    ) {
+      const [, srcRel, startStr, endStr] = m;
+      const start = Number(startStr);
+      const end = Number(endStr);
+      const targetPath = path.resolve(path.dirname(htmlPath), srcRel);
+      const lines = fs.readFileSync(targetPath, "utf8").split("\n");
+      assert.ok(
+        start >= 1 && end <= lines.length && start < end,
+        `${rel} invalid range ${start}-${end}`,
+      );
+      const firstLine = lines[start - 1].trim();
+      const lastLine = lines[end - 1].trim();
+      assert.match(
+        firstLine,
+        /^(?:export\s+)?(?:async\s+)?function\s+\w+/,
+        `${rel} slice must start on a function declaration (got: ${firstLine})`,
+      );
+      assert.equal(
+        lastLine,
+        "}",
+        `${rel} slice must end on exact closing brace '}' (got: ${lastLine})`,
+      );
+      checkedCount += 1;
+    }
+  }
+  assert.equal(checkedCount, 6, "expected 6 show-code slices across the 5 routes");
 });

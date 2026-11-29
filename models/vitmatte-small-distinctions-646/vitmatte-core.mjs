@@ -157,9 +157,27 @@ export const BACKDROP_PRESETS = Object.freeze([
   Object.freeze({ id: "checker", label: "Transparent", kind: "checker" }),
   Object.freeze({ id: "paper", label: "Warm Paper", kind: "solid", rgb: [249, 248, 244] }),
   Object.freeze({ id: "slate", label: "Dark Slate", kind: "solid", rgb: [26, 25, 23] }),
-  Object.freeze({ id: "indigo", label: "Studio Indigo", kind: "gradient", top: [56, 48, 178], bottom: [25, 22, 72] }),
-  Object.freeze({ id: "sand", label: "Editorial Sand", kind: "gradient", top: [244, 237, 224], bottom: [219, 206, 186] }),
-  Object.freeze({ id: "sage", label: "Botanical Sage", kind: "gradient", top: [217, 229, 220], bottom: [165, 188, 173] }),
+  Object.freeze({
+    id: "indigo",
+    label: "Studio Indigo",
+    kind: "gradient",
+    top: [56, 48, 178],
+    bottom: [25, 22, 72],
+  }),
+  Object.freeze({
+    id: "sand",
+    label: "Editorial Sand",
+    kind: "gradient",
+    top: [244, 237, 224],
+    bottom: [219, 206, 186],
+  }),
+  Object.freeze({
+    id: "sage",
+    label: "Botanical Sage",
+    kind: "gradient",
+    top: [217, 229, 220],
+    bottom: [165, 188, 173],
+  }),
   Object.freeze({ id: "alpha", label: "Alpha Matte", kind: "alpha" }),
 ]);
 
@@ -835,7 +853,9 @@ export function compositeAlphaRgba(
         bb = isDark ? 206 : 237;
       } else if (kind === "solid" && Array.isArray(backdrop.rgb)) {
         [br, bg, bb] = backdrop.rgb;
-      } else if (kind === "gradient" && Array.isArray(backdrop.top) && Array.isArray(backdrop.bottom)) {
+      } else if (
+        kind === "gradient" && Array.isArray(backdrop.top) && Array.isArray(backdrop.bottom)
+      ) {
         br = backdrop.top[0] + (backdrop.bottom[0] - backdrop.top[0]) * ty;
         bg = backdrop.top[1] + (backdrop.bottom[1] - backdrop.top[1]) * ty;
         bb = backdrop.top[2] + (backdrop.bottom[2] - backdrop.top[2]) * ty;

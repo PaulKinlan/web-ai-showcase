@@ -53,7 +53,9 @@ export async function loadSamplePhoto(sample, depthToRoot = "../../") {
   try {
     return await loadImageElement(resolveMediaUrl(sample.asset, depthToRoot));
   } catch {
-    return await loadImageElement(resolveMediaUrl(sample.fallbackAsset || sample.asset, depthToRoot));
+    return await loadImageElement(
+      resolveMediaUrl(sample.fallbackAsset || sample.asset, depthToRoot),
+    );
   }
 }
 
@@ -168,7 +170,14 @@ export function renderSampleStrip(
 }
 
 /** Draw source photo with calm, legible translucent trimap tint overlay. */
-export function renderTrimapCanvas(canvas, srcCanvas, trimap, width, height, overlayOpacity = 0.52) {
+export function renderTrimapCanvas(
+  canvas,
+  srcCanvas,
+  trimap,
+  width,
+  height,
+  overlayOpacity = 0.52,
+) {
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
@@ -295,16 +304,25 @@ export function renderAlphaHistogram(container, hist) {
   const wrap = document.createElement("div");
   wrap.className = "vm-hist";
   wrap.setAttribute("role", "img");
-  wrap.setAttribute("aria-label", "16-bin alpha distribution histogram from 0.0 background to 1.0 foreground");
+  wrap.setAttribute(
+    "aria-label",
+    "16-bin alpha distribution histogram from 0.0 background to 1.0 foreground",
+  );
 
   hist.forEach((count, bin) => {
     const col = document.createElement("div");
     col.className = "vm-hist-col";
     const pct = Math.max(2, Math.round((count / maxVal) * 100));
     const bar = document.createElement("div");
-    bar.className = bin === 0 ? "vm-hist-bar is-bg" : bin === 15 ? "vm-hist-bar is-fg" : "vm-hist-bar is-soft";
+    bar.className = bin === 0
+      ? "vm-hist-bar is-bg"
+      : bin === 15
+      ? "vm-hist-bar is-fg"
+      : "vm-hist-bar is-soft";
     bar.style.blockSize = `${pct}%`;
-    bar.title = `Bin ${bin} (${Math.round((bin / 16) * 100)}–${Math.round(((bin + 1) / 16) * 100)}%): ${count.toLocaleString()} px`;
+    bar.title = `Bin ${bin} (${Math.round((bin / 16) * 100)}–${
+      Math.round(((bin + 1) / 16) * 100)
+    }%): ${count.toLocaleString()} px`;
     col.append(bar);
     wrap.append(col);
   });
@@ -323,7 +341,13 @@ export function renderAlphaHistogram(container, hist) {
 }
 
 /** Export true transparent RGBA PNG using canvas.toBlob with deterministic URL cleanup. */
-export async function exportTransparentPng(srcRgba, alpha, width, height, filename = "vitmatte-cutout.png") {
+export async function exportTransparentPng(
+  srcRgba,
+  alpha,
+  width,
+  height,
+  filename = "vitmatte-cutout.png",
+) {
   const c = document.createElement("canvas");
   c.width = width;
   c.height = height;
@@ -378,7 +402,9 @@ export function wireDropZone(zoneEl, onFiles) {
   const onDrop = (e) => {
     e.preventDefault();
     zoneEl.classList.remove("is-drag");
-    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type?.startsWith("image/"));
+    const files = Array.from(e.dataTransfer?.files || []).filter((f) =>
+      f.type?.startsWith("image/")
+    );
     if (files.length) onFiles(files);
   };
   zoneEl.addEventListener("dragover", onDragOver);
@@ -442,7 +468,17 @@ export function createTrimapPainter(canvas, { getState, onStrokeUpdate, onStroke
     const { x, y } = toCanvasCoords(e);
     lastX = x;
     lastY = y;
-    paintTrimapStroke(st.trimap, st.width, st.height, x, y, x, y, st.brushRadius, brushValue(st.tool));
+    paintTrimapStroke(
+      st.trimap,
+      st.width,
+      st.height,
+      x,
+      y,
+      x,
+      y,
+      st.brushRadius,
+      brushValue(st.tool),
+    );
     onStrokeUpdate?.();
   };
 
@@ -452,7 +488,17 @@ export function createTrimapPainter(canvas, { getState, onStrokeUpdate, onStroke
     if (!st || !st.trimap || st.locked) return;
     e.preventDefault();
     const { x, y } = toCanvasCoords(e);
-    paintTrimapStroke(st.trimap, st.width, st.height, lastX, lastY, x, y, st.brushRadius, brushValue(st.tool));
+    paintTrimapStroke(
+      st.trimap,
+      st.width,
+      st.height,
+      lastX,
+      lastY,
+      x,
+      y,
+      st.brushRadius,
+      brushValue(st.tool),
+    );
     lastX = x;
     lastY = y;
     onStrokeUpdate?.();
