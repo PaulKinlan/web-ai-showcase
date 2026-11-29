@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T01:20:18.020Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T01:27:03.189Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **372** · scanned: **372** · unique HF repos health-checked: **422**
-  (369 cited · 354 weight-serving · 43 config/tokenizer-only)
+- Built routes: **374** · scanned: **374** · unique HF repos health-checked: **426**
+  (371 cited · 356 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -440,3 +440,5 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `dfine-small-obj365` (unknown, q8): `onnx-community/dfine_s_obj365-ONNX`
 - `polite-guard` (unknown, q8): `Intel/polite-guard`
 - `mobilebert-squad2` (unknown, q8): `onnx-community/mobilebert-uncased-squad-v2-ONNX`
+- `opus-mt-en-romance` (unknown, q8): `Xenova/opus-mt-en-ROMANCE`
+- `deid-bert-i2b2` (unknown, q8): `onnx-community/deid_bert_i2b2-ONNX`
