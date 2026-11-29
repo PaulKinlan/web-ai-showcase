@@ -117,7 +117,7 @@
       document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new SiglipEngine();
-      let ready = false, busy = false, imgSeq = 0, userImg = null, camInFlight = null, pendingStill = false;
+      let ready = false, busy = false, imgSeq = 0, userImg = null, camInFlight = null, pendingStill = false, starting = false;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       const SAMPLES = ["../sample-cats.jpg", "../sample-room.jpg", "../sample-river.jpg"];
       const ALTS = ["Two cats on a couch", "A cozy bedroom", "A riverside at golden hour"];
@@ -145,9 +145,11 @@
         const vibe = $("vibe").value.trim();
         if (!vibe) { $("vibeStatus").textContent = "Type a vibe word."; return; }
         if (!ready || busy) return;
-        busy = true; uploadFile.disabled = true;
+        busy = true; uploadFile.disabled = true; $("camStart").disabled = true;
+        ++imgSeq;
         $("runVibe").disabled = true; $("vibeStatus").classList.remove("err", "ok"); $("vibeStatus").textContent = "Scoring images…";
         try {
+          if (camInFlight) await camInFlight.catch(() => {});
           const urls = await Promise.all(SAMPLES.map(async (s) => {
             const blob = await (await fetch(s)).blob();
             return fileToDataURL(new File([blob], "s", { type: blob.type }));
@@ -161,7 +163,7 @@
           $("vibeGrid").replaceChildren(...srcs.map((s, i) => vibeCard(s, alts[i], scores[i], scores[i] === max, 1)));
           $("vibeStatus").textContent = `Done — highest "${vibe}" score is highlighted.`; $("vibeStatus").classList.add("ok");
         } catch (err) { $("vibeStatus").textContent = "Failed: " + err.message; $("vibeStatus").classList.add("err"); }
-        finally { busy = false; uploadFile.disabled = false; $("runVibe").disabled = !ready; }
+        finally { busy = false; uploadFile.disabled = false; $("runVibe").disabled = !ready; $("camStart").disabled = !ready || starting; }
       }
 
       function decodeImageUrl(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
@@ -209,12 +211,21 @@
       const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
       $("camStart").addEventListener("click", async () => {
         if (!navigator.mediaDevices?.getUserMedia) { $("camStatus").textContent = "This browser/device has no camera API — the aesthetic meter above still works."; $("camStatus").classList.add("err"); return; }
+        if (busy || starting || stream) return;
+        starting = true;
+        const seq = ++imgSeq;
+        const superseded = () => seq !== imgSeq || busy;
+        $("camStart").disabled = true;
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          if (superseded()) { for (const t of s.getTracks()) t.stop(); return; }
+          stream = s;
           video.srcObject = stream; await video.play();
+          if (superseded()) { stopCam(); return; }
           $("camWrap").hidden = false; $("camStop").hidden = false; $("camStart").hidden = true; $("camStatus").textContent = "Scoring live…"; $("camStatus").classList.remove("err");
           scoreLoop();
-        } catch (err) { $("camStatus").textContent = "Camera unavailable: " + err.message + " — the aesthetic meter above still works."; $("camStatus").classList.add("err"); }
+        } catch (err) { if (superseded()) return; $("camStatus").textContent = "Camera unavailable: " + err.message + " — the aesthetic meter above still works."; $("camStatus").classList.add("err"); }
+        finally { starting = false; $("camStart").disabled = !ready || busy; }
       });
       $("camStop").addEventListener("click", stopCam);
       function stopCam() {
@@ -225,11 +236,12 @@
       async function scoreLoop() {
         if (!stream || !ready) return;
         if (busy) { loopTimer = setTimeout(scoreLoop, 250); return; }
+        let job = null;
         try {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           const url = canvas.toDataURL("image/jpeg", 0.85);
           const vibe = $("camVibe").value.trim() || "a well-lit scene";
-          const job = engine.classify(url, [vibe]);
+          job = engine.classify(url, [vibe]);
           camInFlight = job;
           const r = await job;
           if (!stream) return;
@@ -237,7 +249,7 @@
           $("camScore").textContent = (p * 100).toFixed(0) + "%";
           $("camFill").style.inlineSize = (p * 100).toFixed(0) + "%";
           $("camReadout").textContent = `"${vibe}" · cos ${r.cosines ? r.cosines[0].toFixed(3) : "–"} · ${r.ms} ms · ${r.device.toUpperCase()}`;
-        } catch { /* frame skipped */ } finally { camInFlight = null; }
+        } catch { /* frame skipped */ } finally { if (camInFlight === job) camInFlight = null; }
         if (stream) loopTimer = setTimeout(scoreLoop, 250);
       }
       addEventListener("pagehide", stopCam);

@@ -106,7 +106,7 @@
       const style = document.createElement("style"); style.textContent = YOLOS_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new YolosEngine();
-      let stream = null, running = false, busy = false, lastT = 0, camInFlight = null, imgSeq = 0, pendingStill = false;
+      let stream = null, running = false, busy = false, lastT = 0, camInFlight = null, imgSeq = 0, pendingStill = false, starting = false;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       const frameCanvas = document.createElement("canvas");
       const thresh = $("thresh");
@@ -132,11 +132,21 @@
       }
 
       $("startCam").addEventListener("click", async () => {
-        if (!(await ensureModel()) || busy) return;
-        try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); }
-        catch (err) { $("fallback").hidden = false; $("status").textContent = "Camera unavailable — scan a sample instead."; $("status").classList.add("err"); return; }
-        const cam = $("cam"); cam.srcObject = stream; await cam.play();
-        $("startCam").hidden = true; $("stopCam").hidden = false; running = true; loop();
+        if (!(await ensureModel()) || busy || starting || running) return;
+        starting = true;
+        const seq = ++imgSeq;
+        const superseded = () => seq !== imgSeq || busy;
+        $("startCam").disabled = true;
+        try {
+          let s;
+          try { s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }); }
+          catch (err) { if (superseded()) return; $("fallback").hidden = false; $("status").textContent = "Camera unavailable — scan a sample instead."; $("status").classList.add("err"); return; }
+          if (superseded()) { for (const t of s.getTracks()) t.stop(); return; }
+          stream = s;
+          const cam = $("cam"); cam.srcObject = stream; await cam.play();
+          if (superseded()) { stopCam(); return; }
+          $("startCam").hidden = true; $("stopCam").hidden = false; running = true; loop();
+        } finally { starting = false; $("startCam").disabled = !engine.ready || busy; }
       });
       $("stopCam").addEventListener("click", stopCam);
       function stopCam() { running = false; stream?.getTracks().forEach((t) => t.stop()); stream = null; $("stopCam").hidden = true; $("startCam").hidden = false; }
@@ -148,7 +158,7 @@
           const url = frameCanvas.toDataURL("image/jpeg", 0.85); const now = performance.now();
           const job = scoreURL(url, frameCanvas, lastT ? now - lastT : 0);
           camInFlight = job;
-          try { await job; } catch (e) { if (running) $("status").textContent = "Frame failed: " + e.message; } finally { camInFlight = null; }
+          try { await job; } catch (e) { if (running) $("status").textContent = "Frame failed: " + e.message; } finally { if (camInFlight === job) camInFlight = null; }
           lastT = now;
         }
         if (running) setTimeout(loop, 100);
@@ -170,12 +180,14 @@
       $("scanStill").addEventListener("click", () => scanStillNow("sample"));
       async function scanStillNow(what) {
         if (!(await ensureModel())) return; if (!stillURL || busy) return;
-        if (running) stopCam();
-        if (camInFlight) await camInFlight.catch(() => {});
-        const seq = imgSeq;
         busy = true; uploadFile.disabled = true; $("startCam").disabled = true;
         $("scanStill").disabled = true; $("status").textContent = `Scanning ${what}…`; $("status").classList.remove("err", "ok");
-        try { await scoreURL(stillURL, stillImg, 0, seq); if (seq === imgSeq) { $("status").textContent = "Done."; $("status").classList.add("ok"); } }
+        const seq = ++imgSeq;
+        try {
+          if (running) stopCam();
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq) return;
+          await scoreURL(stillURL, stillImg, 0, seq); if (seq === imgSeq) { $("status").textContent = "Done."; $("status").classList.add("ok"); } }
         catch (e) { $("status").textContent = "Failed: " + e.message; $("status").classList.add("err"); }
         finally { busy = false; uploadFile.disabled = false; $("scanStill").disabled = !engine.ready; $("startCam").disabled = !engine.ready; }
       }
@@ -197,7 +209,8 @@
           if (camInFlight) await camInFlight.catch(() => {});
           if (seq !== imgSeq || busy) return;
           const name = file.name || "pasted image";
-          stillURL = imageToDataURL(im); stillImg = im;
+          stillURL = imageToDataURL(im);
+          stillImg = document.createElement("canvas"); stillImg.width = im.naturalWidth; stillImg.height = im.naturalHeight; stillImg.getContext("2d").drawImage(im, 0, 0);
           for (const t of $("samples").children) t.classList.remove("active");
           $("uploadLabel").textContent = name;
           const c = $("stage"); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext("2d").drawImage(im, 0, 0);

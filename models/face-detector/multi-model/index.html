@@ -86,8 +86,8 @@
       function setStatus(m, c) { $("status").textContent = m; $("status").classList.remove("err","ok"); if (c) $("status").classList.add(c); }
       function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
       function setImage(im) { currentImg = im; const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight; c.getContext("2d").drawImage(currentImg, 0, 0); $("readout").hidden = true; maybeEnable(); }
-      async function useURL(url) { const seq = imgSeq; const im = await decode(url); if (seq !== imgSeq) return; setImage(im); }
-      async function pickSample(el) { stopCam(); ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); await useURL(el.dataset.src); }
+      async function useURL(url) { if (busy) return; const seq = imgSeq; const im = await decode(url); if (seq !== imgSeq || busy) return; setImage(im); }
+      async function pickSample(el) { if (busy) return; stopCam(); ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); await useURL(el.dataset.src); }
       for (const thumb of $("samples").children) { thumb.addEventListener("click", () => pickSample(thumb)); thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(thumb); } }); }
 
       // Detector runs OFF the main thread (worker); the landmarker stays on its own main-thread task
@@ -125,15 +125,19 @@
         $("rDelegate").textContent = det.delegate; $("rBoxes").textContent = d.detections.length; $("rMesh").textContent = f.landmarks.length; $("rMs").textContent = Math.round(performance.now() - t0) + " ms"; $("readout").hidden = false;
         setStatus(`Boxes: ${d.detections.length} · Meshed: ${f.landmarks.length}.`, "ok");
       }
-      async function runStill() { if (!ready() || !currentImg || busy) return; setBusy(true); setStatus("Running both models…"); try { if (camInFlight) await camInFlight.catch(() => {}); await detectStill(); } catch (e) { setStatus("Failed: " + e.message, "err"); } finally { setBusy(false); } }
+      async function runStill() { if (!ready() || !currentImg || busy) return; stopCam(); ++imgSeq; setBusy(true); setStatus("Running both models…"); try { if (camInFlight) await camInFlight.catch(() => {}); await detectStill(); } catch (e) { setStatus("Failed: " + e.message, "err"); } finally { setBusy(false); } }
       $("run").addEventListener("click", runStill);
 
       function stopCam() { if (!camOn) return; camOn = false; cancelAnimationFrame(rafId); const v = $("video"); v.srcObject?.getTracks().forEach(t => t.stop()); v.srcObject = null; v.hidden = true; $("camBtn").textContent = "Use webcam"; $("camState").textContent = ""; }
+      let starting = false;
       async function startCam() {
+        if (busy || starting) return; starting = true; const seq = ++imgSeq; let stream = null; const v = $("video");
+        const abandon = () => { stream?.getTracks().forEach(t => t.stop()); if (v.srcObject === stream) v.srcObject = null; };
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-          const v = $("video"); v.srcObject = stream; await v.play();
-          if (busy) { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; return; }
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+          if (seq !== imgSeq || busy) { abandon(); return; }
+          v.srcObject = stream; await v.play();
+          if (seq !== imgSeq || busy) { abandon(); return; }
           camOn = true; $("camBtn").textContent = "Stop webcam"; $("camState").innerHTML = '<span class="rec-dot"></span>Live';
           const nextFrame = (cb) => { if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => cb()); else rafId = requestAnimationFrame(() => cb()); };
           const loop = async () => {
@@ -145,7 +149,7 @@
             nextFrame(loop);
           };
           nextFrame(loop);
-        } catch (e) { $("camState").textContent = "Camera blocked: " + e.message; }
+        } catch (e) { if (!camOn) abandon(); if (seq === imgSeq) { $("camState").textContent = "Camera blocked: " + e.message; } } finally { starting = false; }
       }
       $("camBtn").addEventListener("click", () => { camOn ? stopCam() : startCam(); });
       async function handleFile(file) {

@@ -81,6 +81,7 @@
       // A still photo: show the hand landmarks + the pinch distance the pen would react to (no drawing).
       async function runStill(im) {
         if (!hand || busy) return;
+        stopCam(); ++imgSeq;
         setBusy(true); setStatus("Reading the photo…");
         try {
           if (camInFlight) await camInFlight.catch(() => {});
@@ -120,14 +121,18 @@
 
       function cancelFrame(v) { if (rafId == null) return; if (v?.cancelVideoFrameCallback) v.cancelVideoFrameCallback(rafId); else cancelAnimationFrame(rafId); rafId = null; }
       function stopCam() { if (!camOn) return; camOn = false; inFlight = false; const v = $("video"); cancelFrame(v); v.srcObject?.getTracks().forEach(t => t.stop()); v.srcObject = null; v.hidden = true; $("camBtn").textContent = "Start webcam"; $("camState").textContent = ""; }
+      let starting = false;
       async function startCam() {
+        if (busy || starting) return; starting = true; const seq = ++imgSeq; let stream = null; const v = $("video");
+        const abandon = () => { stream?.getTracks().forEach(t => t.stop()); if (v.srcObject === stream) v.srcObject = null; };
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-          const v = $("video"); v.srcObject = stream; await v.play();
-          if (busy) { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; return; }
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+          if (seq !== imgSeq || busy) { abandon(); return; }
+          v.srcObject = stream; await v.play();
+          if (seq !== imgSeq || busy) { abandon(); return; }
           camOn = true; $("camBtn").textContent = "Stop webcam"; $("camState").innerHTML = '<span class="rec-dot"></span>Live';
           scheduleFrame(v);
-        } catch (e) { $("camState").textContent = "Camera blocked: " + e.message; setStatus("This demo needs a webcam. " + e.message, "err"); }
+        } catch (e) { if (!camOn) abandon(); if (seq === imgSeq) { $("camState").textContent = "Camera blocked: " + e.message; setStatus("This demo needs a webcam. " + e.message, "err"); } } finally { starting = false; }
       }
       // One frame in flight; detection runs in the worker so pinch-to-draw stays smooth.
       function scheduleFrame(v) {

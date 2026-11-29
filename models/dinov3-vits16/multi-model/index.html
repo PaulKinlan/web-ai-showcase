@@ -555,7 +555,7 @@
             loadImageElement(resolveMediaUrl(pA.repoPath)),
             loadImageElement(resolveMediaUrl(pB.repoPath)),
           ]);
-          if (mySeq !== imgSeq) return;
+          if (mySeq !== imgSeq || anyBusy()) return;
           imgA = loadedA;
           imgB = loadedB;
           if (!lastV3 || lastV3.pairId !== selectedPairId) {
@@ -1017,11 +1017,28 @@
           const name = file.name || "uploaded photo";
           const key = uploadTarget.value === "B" ? "B" : "A";
           const prev = currentPair();
+          // Upload landed before the initial pair finished loading: fetch the partner preset here.
+          const otherKey = key === "A" ? "B" : "A";
+          let partner = null;
+          if (!(otherKey === "A" ? imgA : imgB)) {
+            const base = prev.sides ? MULTIMODEL_PAIRS[0] : prev;
+            const partnerPreset = presetById.get(otherKey === "A" ? base.imageA : base.imageB);
+            partner = await loadImageElement(resolveMediaUrl(partnerPreset.repoPath));
+            if (seq !== imgSeq || busy || anyBusy()) return;
+          }
           const sides = { A: previewSide(prev, "A"), B: previewSide(prev, "B") };
-          im.alt = `Uploaded photo: ${name}`;
-          im.width = im.naturalWidth;
-          im.height = im.naturalHeight;
-          sides[key] = { label: name, el: im };
+          // Snapshot the preview to a data: URL so #pairStrip never holds the soon-revoked blob: URL.
+          const scale = Math.min(1, 640 / Math.max(im.naturalWidth, im.naturalHeight));
+          const snap = document.createElement("canvas");
+          snap.width = Math.max(1, Math.round(im.naturalWidth * scale));
+          snap.height = Math.max(1, Math.round(im.naturalHeight * scale));
+          snap.getContext("2d").drawImage(im, 0, 0, snap.width, snap.height);
+          const previewEl = new Image();
+          previewEl.src = snap.toDataURL("image/png");
+          previewEl.alt = `Uploaded photo: ${name}`;
+          previewEl.width = snap.width;
+          previewEl.height = snap.height;
+          sides[key] = { label: name, el: previewEl };
           customPair = {
             id: `upload-${seq}`,
             label: `Upload: ${sides.A.label} vs ${sides.B.label}`,
@@ -1032,6 +1049,10 @@
           queuedPairId = null;
           if (key === "A") imgA = im;
           else imgB = im;
+          if (partner) {
+            if (otherKey === "A") imgA = partner;
+            else imgB = partner;
+          }
           for (const b of pairBar.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           renderPairPreview();
           uploadLabel.textContent = name;

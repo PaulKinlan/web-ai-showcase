@@ -83,7 +83,7 @@
       const $ = (id) => document.getElementById(id);
       const engine = new MobileClipEngine();
       let ready = false, running = false, stream = null, mode = "camera";
-      let busy = false, imgSeq = 0, camInFlight = null, stillURL = null, stillName = "";
+      let busy = false, imgSeq = 0, camInFlight = null, stillURL = null, stillName = "", starting = false;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       const samples = ["../sample-cats.jpg", "../sample-room.jpg", "../sample-river.jpg"];
       let sampleURLs = [], sampleIdx = 0;
@@ -103,26 +103,42 @@
       $("sampleMode").addEventListener("click", () => { mode = "samples"; startSamples(); });
 
       async function startCamera() {
-        if (!ready || busy) return;
+        if (!ready || busy || starting || running) return;
+        starting = true;
+        const seq = ++imgSeq;
+        const superseded = () => seq !== imgSeq || busy;
+        $("start").disabled = true;
         mode = "camera";
+        let fallback = false;
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          if (superseded()) { for (const t of s.getTracks()) t.stop(); return; }
+          stream = s;
           const v = $("video"); v.srcObject = stream; await v.play();
+          if (superseded()) { stop(); return; }
           $("sampleImg").hidden = true; v.hidden = false;
           $("start").disabled = true; $("stop").disabled = false;
           $("status").classList.remove("err"); $("status").textContent = "Scoring the live feed…";
           running = true; loop();
         } catch (err) {
+          if (superseded()) return;
           $("status").textContent = "No camera available (" + err.message + ") — using samples instead.";
           $("status").classList.add("err");
-          mode = "samples"; startSamples();
+          mode = "samples"; fallback = true;
+        } finally {
+          starting = false;
+          if (!running && !busy) $("start").disabled = !ready;
         }
+        if (fallback) await startSamples();
       }
 
-      function startSamples() {
+      async function startSamples() {
         if (!ready) { $("status").textContent = "Model still loading…"; return; }
-        if (busy) return;
+        if (busy || starting) return;
+        const seq = ++imgSeq;
         stop(false);
+        if (camInFlight) await camInFlight.catch(() => {});
+        if (seq !== imgSeq || busy || running) return;
         $("video").hidden = true; $("sampleImg").hidden = false;
         $("stop").disabled = false; $("start").disabled = true;
         $("status").classList.remove("err"); $("status").textContent = "Cycling the sample images…";
@@ -140,7 +156,7 @@
         if (!running) return;
         const labels = parseLabels($("labels").value);
         if (labels.length < 2) { $("status").textContent = "Give at least two vibes."; running = false; $("start").disabled = !ready; $("stop").disabled = true; return; }
-        let url;
+        let url, job = null;
         try {
           if (mode === "camera") {
             const v = $("video");
@@ -153,7 +169,7 @@
             if (!s) { requestAnimationFrame(loop); return; }
             $("sampleImg").src = s.src; url = s.url; sampleIdx++;
           }
-          const job = engine.classify(url, labels);
+          job = engine.classify(url, labels);
           camInFlight = job;
           const r = await job;
           if (!running) return;
@@ -163,7 +179,7 @@
         } catch (err) {
           if (!running) return;
           $("status").textContent = "Scoring failed: " + err.message; $("status").classList.add("err"); running = false; return;
-        } finally { camInFlight = null; }
+        } finally { if (camInFlight === job) camInFlight = null; }
         if (mode === "samples") await new Promise((res) => setTimeout(res, 900));
         requestAnimationFrame(loop);
       }

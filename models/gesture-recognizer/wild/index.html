@@ -95,7 +95,7 @@
       function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
 
       function setImage(im) { currentImg = im; const c = $("stage"); c.width = currentImg.naturalWidth; c.height = currentImg.naturalHeight; c.getContext("2d").drawImage(currentImg, 0, 0); $("sampleBtn").disabled = !rec || throwing; }
-      async function pickSample(el) { const seq = ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); const im = await decode(el.dataset.src); if (seq !== imgSeq) return; setImage(im); }
+      async function pickSample(el) { if (busy) return; stopCam(); const seq = ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); const im = await decode(el.dataset.src); if (seq !== imgSeq || busy) return; setImage(im); }
       for (const thumb of $("samples").children) { thumb.addEventListener("click", () => pickSample(thumb)); thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(thumb); } }); }
 
       createModelLoader({
@@ -124,18 +124,23 @@
       function moveFromResult(result) { const g = result.top; if (g && g.score > 0.4 && MOVES[g.categoryName]) return MOVES[g.categoryName]; return null; }
 
       async function countdownThrow(getResult, source, mirror) {
-        if (throwing) return; throwing = true; $("throwBtn").disabled = true; $("sampleBtn").disabled = true;
-        for (const t of ["✊ Rock…", "✋ Paper…", "✌️ Scissors…", "Shoot!"]) { $("countdown").textContent = t; await new Promise(r => setTimeout(r, 550)); }
-        const result = await getResult();
-        if (source) drawHands($("stage"), source, result, { mirror });
-        judge(moveFromResult(result));
-        $("countdown").textContent = "✊✋✌️";
-        throwing = false; $("throwBtn").disabled = !camOn; $("sampleBtn").disabled = !(rec && currentImg);
+        if (throwing) return; throwing = true; setBusy(true); $("throwBtn").disabled = true; $("sampleBtn").disabled = true;
+        try {
+          for (const t of ["✊ Rock…", "✋ Paper…", "✌️ Scissors…", "Shoot!"]) { $("countdown").textContent = t; await new Promise(r => setTimeout(r, 550)); if (mirror && !camOn) return; }
+          const result = await getResult();
+          if (mirror && !camOn) return;
+          if (source) drawHands($("stage"), source, result, { mirror });
+          judge(moveFromResult(result));
+        } finally {
+          $("countdown").textContent = "✊✋✌️";
+          throwing = false; setBusy(false); $("throwBtn").disabled = !camOn; $("sampleBtn").disabled = !(rec && currentImg);
+        }
       }
 
-      $("throwBtn").addEventListener("click", () => { if (!camOn) return; countdownThrow(() => rec.recognizeVideo($("video"), performance.now()), $("video"), true); });
+      $("throwBtn").addEventListener("click", () => { if (!camOn || busy) return; countdownThrow(() => rec.recognizeVideo($("video"), performance.now()), $("video"), true).catch((e) => { if (e.name !== "SupersededError" && e.name !== "AbortError") setStatus("Throw failed: " + e.message, "err"); }); });
       async function throwStill() {
         if (!rec || !currentImg || busy || throwing) return;
+        stopCam(); ++imgSeq;
         setBusy(true);
         try { if (camInFlight) await camInFlight.catch(() => {}); await countdownThrow(() => rec.recognizeImage(currentImg), currentImg, false); }
         catch (e) { setStatus("Failed: " + e.message, "err"); }
@@ -145,11 +150,15 @@
 
       function cancelFrame(v) { if (rafId == null) return; if (usingRvfc && v && typeof v.cancelVideoFrameCallback === "function") v.cancelVideoFrameCallback(rafId); else cancelAnimationFrame(rafId); rafId = null; }
       function stopCam() { if (!camOn) return; camOn = false; const v = $("video"); cancelFrame(v); v.srcObject?.getTracks().forEach(t => t.stop()); v.srcObject = null; v.hidden = true; $("camBtn").textContent = "Start webcam"; $("throwBtn").disabled = true; $("camState").textContent = ""; }
+      let starting = false;
       async function startCam() {
+        if (busy || starting) return; starting = true; const seq = ++imgSeq; let stream = null; const v = $("video");
+        const abandon = () => { stream?.getTracks().forEach(t => t.stop()); if (v.srcObject === stream) v.srcObject = null; };
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-          const v = $("video"); v.srcObject = stream; await v.play();
-          if (busy) { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; return; }
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+          if (seq !== imgSeq || busy) { abandon(); return; }
+          v.srcObject = stream; await v.play();
+          if (seq !== imgSeq || busy) { abandon(); return; }
           camOn = true; $("camBtn").textContent = "Stop webcam"; $("throwBtn").disabled = false; $("camState").innerHTML = '<span class="rec-dot"></span>Live';
           usingRvfc = typeof v.requestVideoFrameCallback === "function"; // per-frame callback, rAF fallback
           // Completion-paced preview loop (paused during a throw): recognise OFF the main thread, draw hands.
@@ -157,14 +166,14 @@
             if (!camOn) return;
             if (!throwing && !busy) {
               const p = rec.recognizeVideo(v, performance.now()); camInFlight = p;
-              try { const r = await p; drawHands($("stage"), v, r, { mirror: true }); }
+              try { const r = await p; if (!camOn) return; drawHands($("stage"), v, r, { mirror: true }); }
               catch (e) { if (e.name !== "SupersededError" && e.name !== "AbortError") setStatus("Webcam error: " + e.message, "err"); }
               finally { if (camInFlight === p) camInFlight = null; }
             }
             if (camOn) rafId = usingRvfc ? v.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
           };
           rafId = usingRvfc ? v.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
-        } catch (e) { $("camState").textContent = "Camera blocked: " + e.message; setStatus("This game is best with a webcam. " + e.message, "err"); }
+        } catch (e) { if (!camOn) abandon(); if (seq === imgSeq) { $("camState").textContent = "Camera blocked: " + e.message; setStatus("This game is best with a webcam. " + e.message, "err"); } } finally { starting = false; }
       }
       $("camBtn").addEventListener("click", () => { camOn ? stopCam() : startCam(); });
       async function handleFile(file) {

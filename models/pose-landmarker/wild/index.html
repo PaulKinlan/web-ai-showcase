@@ -106,19 +106,28 @@
 
       function decode(url) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("decode failed")); im.src = url; }); }
       async function setTarget(el) {
-        stopCam();
+        if (busy) return;
+        stopCam(); const seq = ++imgSeq;
         for (const t of $("targets").children) t.classList.toggle("active", t === el);
         if (!pose) return;
-        const img = await decode(el.dataset.src);
-        const r = await pose.detectImage(img);
-        drawPoses($("targetCanvas"), img, r, { minVisibility: 0.4, color: "#1a7a3a" });
-        targetNorm = r.landmarks[0] ? normalize(r.landmarks[0]) : null;
-        best = 0; $("rBest").textContent = 0;
-        setStatus(targetNorm ? "Target set — now match it." : "Couldn't read the target pose.", targetNorm ? "ok" : "err");
+        setBusy(true);
+        try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          const img = await decode(el.dataset.src);
+          if (seq !== imgSeq) return;
+          const r = await pose.detectImage(img);
+          if (seq !== imgSeq) return;
+          drawPoses($("targetCanvas"), img, r, { minVisibility: 0.4, color: "#1a7a3a" });
+          targetNorm = r.landmarks[0] ? normalize(r.landmarks[0]) : null;
+          best = 0; $("rBest").textContent = 0;
+          setStatus(targetNorm ? "Target set — now match it." : "Couldn't read the target pose.", targetNorm ? "ok" : "err");
+        } catch (e) { if (seq === imgSeq) { targetNorm = null; setStatus("Couldn't load the target: " + e.message, "err"); } }
+        finally { setBusy(false); }
       }
       // Score an uploaded photo of you (or anyone) against the current target pose.
       async function scoreStill(im) {
         if (!pose || busy) return;
+        stopCam(); ++imgSeq;
         setBusy(true); setStatus("Scoring your photo…");
         try {
           if (camInFlight) await camInFlight.catch(() => {});
@@ -141,13 +150,21 @@
       });
 
       $("scoreSample").addEventListener("click", async () => {
-        if (!pose || !targetNorm) return;
-        const other = [...$("targets").children].find((t) => !t.classList.contains("active")) || $("targets").children[0];
-        const img = await decode(other.dataset.src);
-        const r = await pose.detectImage(img);
-        drawPoses($("stage"), img, r, { minVisibility: 0.4 });
-        $("rDelegate").textContent = pose.delegate;
-        showScore(matchScore(targetNorm, r.landmarks[0] ? normalize(r.landmarks[0]) : null));
+        if (!pose || !targetNorm || busy) return;
+        stopCam(); const seq = ++imgSeq;
+        setBusy(true);
+        try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          const other = [...$("targets").children].find((t) => !t.classList.contains("active")) || $("targets").children[0];
+          const img = await decode(other.dataset.src);
+          if (seq !== imgSeq) return;
+          const r = await pose.detectImage(img);
+          if (seq !== imgSeq) return;
+          drawPoses($("stage"), img, r, { minVisibility: 0.4 });
+          $("rDelegate").textContent = pose.delegate;
+          showScore(matchScore(targetNorm, r.landmarks[0] ? normalize(r.landmarks[0]) : null));
+        } catch (e) { if (seq === imgSeq) setStatus("Failed: " + e.message, "err"); }
+        finally { setBusy(false); }
       });
 
       function stopLoop() { const v = $("video"); if (rafId == null) return; if (usingRvfc && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(rafId); else cancelAnimationFrame(rafId); rafId = null; }
@@ -169,14 +186,18 @@
         if (camOn) scheduleFrame();
       }
       function stopCam() { if (!camOn) return; camOn = false; stopLoop(); const v = $("video"); v.srcObject?.getTracks().forEach(t => t.stop()); v.srcObject = null; v.hidden = true; $("camBtn").textContent = "Play with webcam"; $("camState").textContent = ""; }
+      let starting = false;
       async function startCam() {
+        if (busy || starting) return; starting = true; const seq = ++imgSeq; let stream = null; const v = $("video");
+        const abandon = () => { stream?.getTracks().forEach(t => t.stop()); if (v.srcObject === stream) v.srcObject = null; };
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-          const v = $("video"); v.srcObject = stream; await v.play();
-          if (busy) { stream.getTracks().forEach(t => t.stop()); v.srcObject = null; return; }
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+          if (seq !== imgSeq || busy) { abandon(); return; }
+          v.srcObject = stream; await v.play();
+          if (seq !== imgSeq || busy) { abandon(); return; }
           camOn = true; $("camBtn").textContent = "Stop"; $("camState").innerHTML = '<span class="rec-dot"></span>Live';
           scheduleFrame();
-        } catch (e) { $("camState").textContent = "Camera blocked: " + e.message; }
+        } catch (e) { if (!camOn) abandon(); if (seq === imgSeq) { $("camState").textContent = "Camera blocked: " + e.message; } } finally { starting = false; }
       }
       $("camBtn").addEventListener("click", () => { camOn ? stopCam() : startCam(); });
       async function handleFile(file) {

@@ -84,7 +84,7 @@
       const $ = (id) => document.getElementById(id);
       const engine = new FaceEngine();
       const cam = new Webcam($("cam"));
-      let ready = false, running = false, frames = 0, t0 = 0, busy = false, imgSeq = 0, camInFlight = null;
+      let ready = false, running = false, frames = 0, t0 = 0, busy = false, imgSeq = 0, camInFlight = null, starting = false, pendingStill = null;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       function setBusy(b) { busy = b; uploadFile.disabled = busy; }
 
@@ -141,31 +141,53 @@
       function stopCam() { running = false; cam.stop(); $("cam").hidden = true; $("preview").hidden = false; $("camBtn").textContent = "▶ Start live tracking"; }
       $("camBtn").addEventListener("click", async () => {
         if (running) { stopCam(); setStatus("Stopped.", ""); return; }
-        if (busy) return;
+        if (busy || starting) return;
         if (!ready) { setStatus("Model still loading…"); return; }
-        try { setStatus("Starting camera…"); await cam.start(); $("cam").hidden = false; $("preview").hidden = true; $("camBtn").textContent = "■ Stop"; running = true; frames = 0; t0 = performance.now(); setStatus("Tracking live — watch the lines move. Nothing uploaded.", "ok"); loop(); }
-        catch (e) { setStatus("Camera unavailable: " + e.message, "err"); }
+        starting = true; const seq = ++imgSeq; pendingStill = null; $("camBtn").disabled = true;
+        try { setStatus("Starting camera…"); await cam.start(); if (seq !== imgSeq || busy) { cam.stop(); return; } $("cam").hidden = false; $("preview").hidden = true; $("camBtn").textContent = "■ Stop"; running = true; frames = 0; t0 = performance.now(); setStatus("Tracking live — watch the lines move. Nothing uploaded.", "ok"); loop(); }
+        catch (e) { if (seq === imgSeq) setStatus("Camera unavailable: " + e.message, "err"); }
+        finally { starting = false; $("camBtn").disabled = busy || !Webcam.supported(); }
       });
 
       // camera-free demo: cycle sample faces through the timeline
       $("seqBtn").addEventListener("click", async () => {
         if (!ready) { setStatus("Model still loading…"); return; }
         if (busy) return;
+        const seq = ++imgSeq; pendingStill = null; if (running) stopCam();
         $("seqBtn").disabled = true; setBusy(true); setStatus("Running sample sequence…");
         const samples = ["../sample-smile.jpg","../sample-soft.jpg","../sample-shades.jpg","../sample-serious.jpg","../sample-smile.jpg","../sample-soft.jpg"];
         frames = 0; t0 = performance.now();
         try {
+          if (camInFlight) await camInFlight.catch(() => {});
           for (const s of samples) {
+            if (seq !== imgSeq) return;
             $("preview").src = s;
             const blob = await (await fetch(s)).blob();
             const url = await fileToDataURL(new File([blob], "s", { type: blob.type }));
-            pushResult(await engine.classify(url));
+            const r = await engine.classify(url);
+            if (seq !== imgSeq) return;
+            pushResult(r);
             await new Promise(r => setTimeout(r, 350));
           }
           setStatus("Sample sequence done — this is what the live graph does per webcam frame.", "ok");
         } catch (e) { setStatus("Failed: " + e.message, "err"); }
         finally { setBusy(false); $("seqBtn").disabled = false; }
       });
+
+      // Read one still (upload) as a timeline frame. Also used by onReady for a pre-ready upload.
+      async function readStill(seq, dataUrl) {
+        setBusy(true); $("camBtn").disabled = true; $("seqBtn").disabled = true;
+        try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq) return;
+          setStatus("Reading uploaded photo…");
+          if (!frames) t0 = performance.now();
+          const r = await engine.classify(dataUrl);
+          if (seq !== imgSeq) return;
+          pushResult(r);
+          setStatus("Added your photo as one frame on the timeline.", "ok");
+        } catch (e) { if (seq === imgSeq) setStatus("Read failed: " + e.message, "err"); } finally { setBusy(false); $("camBtn").disabled = !Webcam.supported(); $("seqBtn").disabled = false; }
+      }
 
       async function handleFile(file) {
         if (!file || busy || uploadFile.disabled) return;
@@ -181,16 +203,9 @@
           if (running) stopCam();
           $("preview").src = dataUrl;
           $("uploadLabel").textContent = file.name || "uploaded photo";
-          if (!ready) { setStatus("Photo loaded — it will be read once the model is ready."); return; }
-          setBusy(true); $("camBtn").disabled = true; $("seqBtn").disabled = true;
-          try {
-            if (camInFlight) await camInFlight.catch(() => {});
-            if (seq !== imgSeq) return;
-            setStatus("Reading uploaded photo…");
-            if (!frames) t0 = performance.now();
-            pushResult(await engine.classify(dataUrl));
-            setStatus("Added your photo as one frame on the timeline.", "ok");
-          } catch (e) { if (seq === imgSeq) setStatus("Read failed: " + e.message, "err"); } finally { setBusy(false); $("camBtn").disabled = !Webcam.supported(); $("seqBtn").disabled = false; }
+          if (!ready) { pendingStill = { seq, dataUrl }; setStatus("Photo loaded — it will be read once the model is ready."); return; }
+          pendingStill = null;
+          await readStill(seq, dataUrl);
         } catch (err) {
           if (seq !== imgSeq) return;
           setStatus("Could not read image: " + (err?.message || "unsupported file"), "err");
@@ -213,7 +228,7 @@
         mount: $("model-loader"),
         model: { modelId: "Xenova/facial_emotions_image_detection", runtime: "transformers.js", dtype: "q8", sizeMB: 88, requiresWebGPU: false },
         load: (onProgress) => engine.load(onProgress),
-        onReady: () => { ready = true; },
+        onReady: () => { ready = true; const p = pendingStill; pendingStill = null; if (p && p.seq === imgSeq && !busy && !running && !starting) readStill(p.seq, p.dataUrl); },
       });
     </script>
       <script type="module" src="/web-ai-showcase/public/image-credit.js"></script>

@@ -350,7 +350,7 @@
       let storyReady = false;
       let generating = false;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
-      let imgSeq = 0, busy = false;
+      let imgSeq = 0, busy = false, batchRunning = false;
 
       const slots = [0, 1, 2].map((i) => {
         const canvas = $(`pad-${i}`);
@@ -403,7 +403,7 @@
       }
 
       async function recognizeSlot(slot) {
-        if (!sketchReady) return null;
+        if (!sketchReady || busy) return null;
         const gray = canvasToGray28(slot.canvas);
         if (!gray) {
           slot.label = null;
@@ -430,7 +430,7 @@
           return null;
         } finally {
           busy = false;
-          uploadFile.disabled = false;
+          uploadFile.disabled = batchRunning;
         }
       }
 
@@ -446,6 +446,7 @@
           };
         };
         slot.canvas.addEventListener("pointerdown", (e) => {
+          ++imgSeq;
           drawing = true;
           last = pos(e);
           slot.canvas.setPointerCapture(e.pointerId);
@@ -474,6 +475,7 @@
         if (!btn) return;
         const slot = slots[Number(btn.dataset.slot)];
         if (!slot) return;
+        ++imgSeq;
         if (btn.dataset.clear) {
           clearSlot(slot);
           return;
@@ -595,13 +597,21 @@
       }
 
       $("sampleAllBtn").addEventListener("click", async () => {
-        if (!sketchReady) return;
+        if (!sketchReady || batchRunning) return;
+        ++imgSeq;
         const picks = ["cat", "umbrella", "house"];
         setStatus("Drawing 3 sample doodles and running Stage 1 MobileViT on each…");
-        for (let i = 0; i < 3; i++) {
-          clearSlot(slots[i]);
-          drawPresetStrokes(slots[i].ctx, slots[i].canvas.width, slots[i].canvas.height, PRESET_SKETCHES[picks[i]], Infinity, 10);
-          await recognizeSlot(slots[i]);
+        batchRunning = true;
+        uploadFile.disabled = true;
+        try {
+          for (let i = 0; i < 3; i++) {
+            clearSlot(slots[i]);
+            drawPresetStrokes(slots[i].ctx, slots[i].canvas.width, slots[i].canvas.height, PRESET_SKETCHES[picks[i]], Infinity, 10);
+            await recognizeSlot(slots[i]);
+          }
+        } finally {
+          batchRunning = false;
+          uploadFile.disabled = busy;
         }
         if (storyReady) {
           await generateStory();
@@ -611,10 +621,19 @@
       });
 
       $("recognizeAllBtn").addEventListener("click", async () => {
-        for (const s of slots) await recognizeSlot(s);
+        if (batchRunning) return;
+        batchRunning = true;
+        uploadFile.disabled = true;
+        try {
+          for (const s of slots) await recognizeSlot(s);
+        } finally {
+          batchRunning = false;
+          uploadFile.disabled = busy;
+        }
         setStatus("Re-recognized all non-empty doodle panels.");
       });
       $("clearAllBtn").addEventListener("click", () => {
+        ++imgSeq;
         slots.forEach(clearSlot);
         $("rStage1").textContent = "—";
       });

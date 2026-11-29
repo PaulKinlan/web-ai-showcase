@@ -100,7 +100,7 @@
       const $ = (id) => document.getElementById(id);
       const engine = new FaceEngine();
       const cam = new Webcam($("cam"));
-      let ready = false, sampleURL = null, busy = false, imgSeq = 0, camInFlight = null;
+      let ready = false, sampleURL = null, busy = false, imgSeq = 0, camInFlight = null, starting = false;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       function setBusy(b) { busy = b; uploadFile.disabled = busy; }
 
@@ -121,12 +121,14 @@
 
       // samples act as a no-camera single reaction
       async function pickSample(el) {
+        if (busy) return;
         const seq = ++imgSeq;
+        if (cam.running()) stopCam();
         $("uploadLabel").textContent = "Upload or drop a photo";
         for (const t of $("samples").children) t.classList.toggle("active", t === el);
         const blob = await (await fetch(el.dataset.src)).blob();
         const url = await fileToDataURL(new File([blob], "s", { type: blob.type }));
-        if (seq !== imgSeq) return;
+        if (seq !== imgSeq || busy) return;
         sampleURL = url;
         $("preview").src = el.dataset.src;
         $("readSample").disabled = !ready;
@@ -137,8 +139,11 @@
       function stopCam() { cam.stop(); $("cam").hidden = true; $("preview").hidden = false; $("burstBtn").disabled = true; $("camBtn").textContent = "📷 Use camera"; }
       $("camBtn").addEventListener("click", async () => {
         if (cam.running()) { stopCam(); return; }
-        try { setStatus("Starting camera…"); await cam.start(); $("cam").hidden = false; $("preview").hidden = true; $("burstBtn").disabled = !ready; $("camBtn").textContent = "■ Stop camera"; setStatus("Camera on — react to the content, then record. Nothing uploaded.", "ok"); }
-        catch (e) { setStatus("Camera unavailable: " + e.message, "err"); }
+        if (busy || starting) return;
+        starting = true; const seq = ++imgSeq; $("camBtn").disabled = true;
+        try { setStatus("Starting camera…"); await cam.start(); if (seq !== imgSeq || busy) { cam.stop(); return; } $("cam").hidden = false; $("preview").hidden = true; $("burstBtn").disabled = !ready; $("camBtn").textContent = "■ Stop camera"; setStatus("Camera on — react to the content, then record. Nothing uploaded.", "ok"); }
+        catch (e) { if (seq === imgSeq) setStatus("Camera unavailable: " + e.message, "err"); }
+        finally { starting = false; $("camBtn").disabled = busy || !Webcam.supported(); }
       });
 
       function aggregate(results) {
@@ -179,8 +184,16 @@
 
       async function readReaction() {
         if (!sampleURL || busy) return;
+        const seq = ++imgSeq, url = sampleURL;
+        if (cam.running()) stopCam();
         $("readSample").disabled = true; setBusy(true); $("camBtn").disabled = true; setStatus("Reading reaction…");
-        try { showAggregate([await engine.classify(sampleURL)]); setStatus(`Reaction: ${$("vText").textContent}.`, "ok"); }
+        try {
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq) return;
+          const r = await engine.classify(url);
+          if (seq !== imgSeq) return;
+          showAggregate([r]); setStatus(`Reaction: ${$("vText").textContent}.`, "ok");
+        }
         catch (e) { setStatus("Read failed: " + e.message, "err"); }
         finally { setBusy(false); $("camBtn").disabled = !Webcam.supported(); $("readSample").disabled = false; }
       }

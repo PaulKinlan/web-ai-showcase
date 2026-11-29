@@ -119,21 +119,24 @@
       const $ = (id) => document.getElementById(id);
       const engine = new AgeEngine();
       const cam = new Webcam($("cam"));
-      let currentImageURL = null, ready = false, busy = false, imgSeq = 0;
+      let currentImageURL = null, ready = false, busy = false, imgSeq = 0, camInFlight = null, starting = false, pendingSuggest = 0;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       function setBusy(b) { busy = b; uploadFile.disabled = busy; }
 
       function setStatus(m, cls) { $("status").textContent = m || ""; $("status").classList.remove("err","ok"); if (cls) $("status").classList.add(cls); }
       async function useURL(url, previewSrc) { currentImageURL = url; $("preview").src = previewSrc ?? url; $("preview").hidden = false; $("run").disabled = !ready; }
-      async function pickSample(el) { const seq = ++imgSeq; stopCam(); $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); const blob = await (await fetch(el.dataset.src)).blob(); const url = await fileToDataURL(new File([blob], "s", { type: blob.type })); if (seq !== imgSeq) return; await useURL(url, el.dataset.src); }
+      async function pickSample(el) { if (busy) return; const seq = ++imgSeq; stopCam(); $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); const blob = await (await fetch(el.dataset.src)).blob(); const url = await fileToDataURL(new File([blob], "s", { type: blob.type })); if (seq !== imgSeq || busy) return; await useURL(url, el.dataset.src); }
       for (const thumb of $("samples").children) { thumb.addEventListener("click", () => pickSample(thumb)); thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(thumb); } }); }
 
       if (!Webcam.supported()) { $("camBtn").disabled = true; $("camBtn").textContent = "No camera API here"; }
       function stopCam() { if (cam.running()) { cam.stop(); $("cam").hidden = true; $("preview").hidden = false; $("grabBtn").hidden = true; $("camBtn").textContent = "📷 Use camera"; } }
       $("camBtn").addEventListener("click", async () => {
         if (cam.running()) { stopCam(); return; }
-        try { setStatus("Starting camera…"); await cam.start(); $("cam").hidden = false; $("preview").hidden = true; $("grabBtn").hidden = false; $("camBtn").textContent = "■ Stop camera"; setStatus("Camera on — capture a frame. Nothing is uploaded.", "ok"); }
-        catch (e) { setStatus("Camera unavailable: " + e.message, "err"); }
+        if (busy || starting) return;
+        starting = true; const seq = ++imgSeq; $("camBtn").disabled = true;
+        try { setStatus("Starting camera…"); await cam.start(); if (seq !== imgSeq || busy) { cam.stop(); return; } $("cam").hidden = false; $("preview").hidden = true; $("grabBtn").hidden = false; $("camBtn").textContent = "■ Stop camera"; setStatus("Camera on — capture a frame. Nothing is uploaded.", "ok"); }
+        catch (e) { if (seq === imgSeq) setStatus("Camera unavailable: " + e.message, "err"); }
+        finally { starting = false; $("camBtn").disabled = !Webcam.supported(); }
       });
       $("grabBtn").addEventListener("click", async () => { if (busy) return; ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; const url = cam.grab(); if (!url) { setStatus("Camera not ready.", "err"); return; } for (const t of $("samples").children) t.classList.remove("active"); currentImageURL = url; await suggest(); });
 
@@ -144,7 +147,7 @@
         mount: $("model-loader"),
         model: { modelId: "jdp8/vit-age-classifier", runtime: "transformers.js", dtype: "q8", sizeMB: 88, requiresWebGPU: false },
         load: (onProgress) => engine.load(onProgress),
-        onReady: () => { ready = true; $("run").disabled = !currentImageURL; },
+        onReady: () => { ready = true; $("run").disabled = !currentImageURL; const p = pendingSuggest; pendingSuggest = 0; if (p && p === imgSeq && currentImageURL && !busy) suggest(); },
       });
       pickSample($("samples").firstElementChild);
 
@@ -169,11 +172,13 @@
           const dataUrl = await fileToDataURL(file);
           if (seq !== imgSeq || busy || uploadFile.disabled) return;
           stopCam();
+          if (camInFlight) await camInFlight.catch(() => {});
+          if (seq !== imgSeq || busy) return;
           for (const t of $("samples").children) t.classList.remove("active");
           $("uploadLabel").textContent = file.name || "uploaded photo";
           await useURL(dataUrl);
-          if (ready) await suggest();
-          else setStatus("Photo loaded — it will be estimated once the model is ready.");
+          if (ready) { pendingSuggest = 0; await suggest(); }
+          else { pendingSuggest = seq; setStatus("Photo loaded — it will be estimated once the model is ready."); }
         } catch (err) {
           if (seq !== imgSeq) return;
           setStatus("Could not read image: " + (err?.message || "unsupported file"), "err");
@@ -198,7 +203,8 @@
         setBusy(true); $("grabBtn").disabled = true;
         $("run").disabled = true; setStatus("Estimating…"); $("decision").textContent = ""; $("decision").classList.remove("ok");
         try {
-          const r = await engine.estimate(currentImageURL);
+          const p = engine.estimate(currentImageURL); camInFlight = p;
+          let r; try { r = await p; } finally { if (camInFlight === p) camInFlight = null; }
           const confident = r.entropy < 0.6 || r.margin > 0.35;
           $("estLine").hidden = false;
           $("estAge").textContent = `≈ ${r.expectedAge.toFixed(0)} yrs`;

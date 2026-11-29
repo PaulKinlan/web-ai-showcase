@@ -93,7 +93,7 @@
       const canvas = document.createElement("canvas"); canvas.width = 224; canvas.height = 224;
       const cctx = canvas.getContext("2d");
       let stream = null, running = false, usingSample = false, busy = false, ready = false;
-      let camInFlight = null, imgSeq = 0, stillName = "", pendingStill = false;
+      let camInFlight = null, imgSeq = 0, stillName = "", pendingStill = false, starting = false;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       let frames = 0, lastFpsT = performance.now();
 
@@ -117,20 +117,33 @@
       });
 
       async function start() {
-        if (busy) return;
+        if (busy || starting || running) return;
+        starting = true;
+        const seq = ++imgSeq;
+        const superseded = () => seq !== imgSeq || busy;
         pendingStill = false; $("still").hidden = true; video.hidden = false;
         $("start").disabled = true; $("camStatus").classList.remove("err");
         try {
-          $("camStatus").textContent = "Requesting camera…";
-          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-          video.srcObject = stream; await video.play();
-          usingSample = false; $("camStatus").textContent = "Live — tagging frames.";
-        } catch (err) {
-          usingSample = true;
-          $("camStatus").textContent = "No camera available — looping a sample image instead. (" + err.name + ")";
-          await sampleImg.decode().catch(() => {});
+          try {
+            $("camStatus").textContent = "Requesting camera…";
+            const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+            if (superseded()) { for (const t of s.getTracks()) t.stop(); return; }
+            stream = s;
+            video.srcObject = stream; await video.play();
+            if (superseded()) { stop(); return; }
+            usingSample = false; $("camStatus").textContent = "Live — tagging frames.";
+          } catch (err) {
+            if (superseded()) return;
+            usingSample = true;
+            $("camStatus").textContent = "No camera available — looping a sample image instead. (" + err.name + ")";
+            await sampleImg.decode().catch(() => {});
+            if (superseded()) return;
+          }
+          running = true; $("stop").disabled = false; $("overlay").hidden = false; loop();
+        } finally {
+          starting = false;
+          if (!running && !busy) $("start").disabled = !ready;
         }
-        running = true; $("stop").disabled = false; $("overlay").hidden = false; loop();
       }
       function stop() {
         running = false;
@@ -170,7 +183,7 @@
             if (now - lastFpsT > 700) { $("rFps").textContent = (frames * 1000 / (now - lastFpsT)).toFixed(1); frames = 0; lastFpsT = now; }
           } catch (err) {
             $("camStatus").textContent = "Inference error: " + err.message; $("camStatus").classList.add("err");
-          } finally { camInFlight = null; }
+          } finally { if (camInFlight === p) camInFlight = null; }
         }
         requestAnimationFrame(loop);
       }
@@ -189,7 +202,9 @@
           const im = await decodeImageUrl(objUrl);
           if (seq !== imgSeq || busy || uploadFile.disabled) return;
           if (running) stop();
-          if (camInFlight) await camInFlight.catch(() => {});
+          $("start").disabled = true; // stays locked while the last webcam frame drains
+          try { if (camInFlight) await camInFlight.catch(() => {}); }
+          finally { if (!busy) $("start").disabled = !ready || running || starting; }
           if (seq !== imgSeq || busy) return;
           stillName = file.name || "pasted image";
           $("uploadLabel").textContent = stillName;

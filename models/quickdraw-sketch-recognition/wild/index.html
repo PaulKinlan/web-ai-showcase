@@ -374,6 +374,7 @@
       const gallery = [];
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
       let imgSeq = 0;
+      let autoDrawing = false;
 
       function setStatus(msg, isErr = false) {
         const el = $("status");
@@ -478,6 +479,7 @@
       function beginRound() {
         const target = rounds[roundIdx];
         const icon = lookupQuickDrawIcon(target);
+        ++imgSeq;
         roundLocked = false;
         lastTop = [];
         clearPad();
@@ -504,6 +506,7 @@
 
       function startGame() {
         if (!ready) return;
+        ++imgSeq;
         // Prioritize prompts that also have preset recipes so Auto-Draw works reliably
         const presetKeys = Object.keys(PRESET_SKETCHES);
         const picked = pickChallengeRounds(TOTAL_ROUNDS).sort((a, b) =>
@@ -549,7 +552,7 @@
           setStatus(`Inference error: ${err.message}`, true);
         } finally {
           busy = false;
-          uploadFile.disabled = busy;
+          uploadFile.disabled = busy || autoDrawing;
         }
       }
 
@@ -565,6 +568,7 @@
       };
       pad.addEventListener("pointerdown", (e) => {
         if (!playing || roundLocked) return;
+        ++imgSeq;
         drawing = true;
         last = pos(e);
         pad.setPointerCapture(e.pointerId);
@@ -594,26 +598,38 @@
         if (!playing || roundLocked) return;
         const target = rounds[roundIdx];
         const preset = PRESET_SKETCHES[target];
-        if (!preset) return;
+        if (!preset || autoDrawing) return;
+        const seq = ++imgSeq;
         clearPad();
         $("autoDrawBtn").disabled = true;
-        for (let i = 1; i <= preset.strokes.length; i++) {
-          if (!playing || roundLocked) break;
-          drawPresetStrokes(ctx, pad.width, pad.height, preset, i, 12);
-          await classifyLive();
-          if (roundLocked) break;
-          await new Promise((r) => setTimeout(r, 150));
+        autoDrawing = true;
+        uploadFile.disabled = true;
+        try {
+          for (let i = 1; i <= preset.strokes.length; i++) {
+            if (!playing || roundLocked || seq !== imgSeq) break;
+            drawPresetStrokes(ctx, pad.width, pad.height, preset, i, 12);
+            await classifyLive();
+            if (roundLocked || seq !== imgSeq) break;
+            await new Promise((r) => setTimeout(r, 150));
+          }
+        } finally {
+          autoDrawing = false;
+          uploadFile.disabled = busy;
         }
       });
 
       $("startBtn").addEventListener("click", startGame);
       $("clearBtn").addEventListener("click", () => {
         if (roundLocked) return;
+        ++imgSeq;
         clearPad();
         $("ticker").textContent = playing ? `Canvas cleared — keep drawing "${rounds[roundIdx]}"!` : "Canvas cleared.";
       });
       $("skipBtn").addEventListener("click", () => {
-        if (playing && !roundLocked) finishRound(false, performance.now() - roundStart);
+        if (playing && !roundLocked) {
+          ++imgSeq;
+          finishRound(false, performance.now() - roundStart);
+        }
       });
       $("modeCasual").addEventListener("click", () => {
         strictTop1 = false;
