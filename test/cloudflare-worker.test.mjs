@@ -1455,6 +1455,29 @@ test("buildCloudflareSite emits newsletter-feed.json from real showcases + model
   assert.equal(aiLens.thumb, "https://webai.show/showcases/thumbs/ai-lens.webp");
   assert.equal(aiLens.subdomain, "lens.webai.show");
 
+  // Every real showcase card must have normalized slugs/hrefs/thumbs with zero '..' segments and valid WebP on disk.
+  for (const s of showcases) {
+    assert.equal(s.slug.includes(".."), false, `slug must not contain ..: ${s.slug}`);
+    assert.equal(s.slug.includes("/"), false, `slug must not contain /: ${s.slug}`);
+    assert.equal(s.href.includes(".."), false, `href must not contain ..: ${s.href}`);
+    assert.equal(s.thumb.includes(".."), false, `thumb must not contain ..: ${s.thumb}`);
+    const thumbPath = new URL(s.thumb).pathname.replace(/^\/+/, "");
+    assert.equal(existsSync(join(ROOT, thumbPath)), true, `missing showcase thumb on disk: ${thumbPath}`);
+  }
+
+  // Upward ../models/... card fixture normalizes cleanly
+  const upward = extractShowcasesFromHtml(
+    `<a class="idea" href="../models/functiongemma-270m/practical/" data-cat="workflows">
+      <div class="idea-media"><img src="thumbs/functiongemma-agent.webp" alt="x" /></div>
+      <div class="idea-body"><p class="idea-kicker">Kicker</p><h3>Tool Agent</h3><p class="idea-desc">Desc</p></div>
+    </a>`,
+    SUBDOMAIN_APPS,
+  );
+  assert.equal(upward.length, 1);
+  assert.equal(upward[0].slug, "models--functiongemma-270m--practical");
+  assert.equal(upward[0].href, "https://webai.show/models/functiongemma-270m/practical/");
+  assert.equal(upward[0].thumb, "https://webai.show/showcases/thumbs/functiongemma-agent.webp");
+
   const feed = buildNewsletterFeedPayload({
     showcasesHtml: realShowcasesHtml,
     catalogue: realModels,

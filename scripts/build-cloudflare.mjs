@@ -111,6 +111,7 @@ function decodeHtmlEntities(value) {
 
 export function extractShowcasesFromHtml(html, subdomainApps = SUBDOMAIN_APPS) {
   if (!html || typeof html !== "string") return [];
+  const showcasesBase = `${CANONICAL_ORIGIN}/showcases/`;
   const subdomainByMount = new Map(
     Object.entries(subdomainApps || {}).map(([host, app]) => [app.mount, host]),
   );
@@ -122,11 +123,34 @@ export function extractShowcasesFromHtml(html, subdomainApps = SUBDOMAIN_APPS) {
     const body = match[2];
     const hrefRaw = /\bhref=["']([^"']+)["']/i.exec(attrs)?.[1] || "";
     const catRaw = /\bdata-cat=["']([^"']+)["']/i.exec(attrs)?.[1] || "workflows";
-    const slug = hrefRaw.replace(/^\.\//, "").replace(/^\/+|\/+$/g, "");
-    if (!slug) continue;
+
+    let resolvedHref;
+    try {
+      resolvedHref = new URL(hrefRaw, showcasesBase);
+    } catch {
+      continue;
+    }
+    if (resolvedHref.origin !== CANONICAL_ORIGIN) continue;
+
+    const cleanPathname = resolvedHref.pathname.replace(/\/+$/, "") || "/";
+    const slug = cleanPathname.startsWith("/showcases/")
+      ? cleanPathname.slice("/showcases/".length)
+      : cleanPathname.replace(/^\/+/, "").replaceAll("/", "--");
+    if (!slug || slug.includes("..")) continue;
 
     const thumbRel = /<img\b[^>]*\bsrc=["']([^"']+)["']/i.exec(body)?.[1] || "";
-    const thumbClean = thumbRel.replace(/^\.\//, "").replace(/^\/+/, "");
+    let thumb = `${CANONICAL_ORIGIN}/showcases/thumbs/${encodeURIComponent(slug)}.webp`;
+    if (thumbRel) {
+      try {
+        const resolvedThumb = new URL(thumbRel, showcasesBase);
+        if (resolvedThumb.origin === CANONICAL_ORIGIN) {
+          thumb = resolvedThumb.href;
+        }
+      } catch {
+        /* keep fallback */
+      }
+    }
+
     const kicker = decodeHtmlEntities(
       /<p\b[^>]*\bclass=["'][^"']*\bidea-kicker\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i.exec(body)?.[1] ||
         "",
@@ -140,19 +164,16 @@ export function extractShowcasesFromHtml(html, subdomainApps = SUBDOMAIN_APPS) {
       .map((m) => decodeHtmlEntities(m[1]))
       .filter(Boolean);
 
-    const mount = `/showcases/${slug}`;
     showcases.push({
       slug,
-      href: `${CANONICAL_ORIGIN}${mount}/`,
-      path: `${mount}/`,
+      href: resolvedHref.href,
+      path: resolvedHref.pathname,
       title,
       kicker,
       description,
-      thumb: thumbClean
-        ? `${CANONICAL_ORIGIN}/showcases/${thumbClean}`
-        : `${CANONICAL_ORIGIN}/showcases/thumbs/${encodeURIComponent(slug)}.webp`,
+      thumb,
       category: decodeHtmlEntities(catRaw),
-      subdomain: subdomainByMount.get(mount) || null,
+      subdomain: subdomainByMount.get(cleanPathname) || null,
       tags,
     });
   }

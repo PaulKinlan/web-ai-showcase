@@ -17,12 +17,14 @@ import {
   getIsoWeekKey,
   renderConfirmEmail,
   renderWeeklyDigestEmail,
+  sanitizeHeaderText,
 } from "../lib/newsletter-template.mjs";
 import {
   deliverIssueToSubscriberIds,
   handleInboundEmail,
   neutralizeCsvCell,
   runWeeklyDigest,
+  SUBSCRIBE_SUCCESS_MESSAGE,
 } from "../lib/newsletter-service.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -31,6 +33,7 @@ const SCHEMA_SQL = readFileSync(join(ROOT, "migrations", "0001_newsletter.sql"),
 function createMockD1() {
   const db = new DatabaseSync(":memory:");
   db.exec(SCHEMA_SQL);
+  let batchCalls = 0;
 
   function makeStmt(sql) {
     const stmt = db.prepare(sql);
@@ -39,6 +42,9 @@ function createMockD1() {
       bind(...params) {
         args = params;
         return this;
+      },
+      _execSync() {
+        return stmt.run(...args);
       },
       async first() {
         const row = stmt.get(...args);
@@ -60,8 +66,30 @@ function createMockD1() {
 
   return {
     rawDb: db,
+    get batchCalls() {
+      return batchCalls;
+    },
     prepare(sql) {
       return makeStmt(sql);
+    },
+    async batch(stmts) {
+      batchCalls++;
+      const results = [];
+      db.exec("BEGIN");
+      try {
+        for (const s of stmts) {
+          const info = s._execSync();
+          results.push({
+            success: true,
+            meta: { changes: info.changes, last_row_id: info.lastInsertRowid },
+          });
+        }
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+      return results;
     },
   };
 }
@@ -205,7 +233,7 @@ test("end-to-end subscriber lifecycle, weekly cron diff, rate-limit skip, idempo
   );
   assert.equal(badSub.status, 400);
 
-  // 1b. Honeypot filled -> silent 200, zero DB writes, zero emails
+  // 1b. Honeypot filled -> silent 200 with IDENTICAL message, zero DB writes, zero emails
   const botSub = await handle(
     new Request("https://webai.show/api/newsletter/subscribe", {
       method: "POST",
@@ -214,6 +242,7 @@ test("end-to-end subscriber lifecycle, weekly cron diff, rate-limit skip, idempo
     }),
   );
   assert.equal(botSub.status, 200);
+  assert.equal((await botSub.json()).message, SUBSCRIBE_SUCCESS_MESSAGE);
   assert.equal(sentEmails.length, 0);
 
   // 1c. Real subscribe -> sends double opt-in confirmation email & stores salted ip_hash (not raw IP)
@@ -225,6 +254,7 @@ test("end-to-end subscriber lifecycle, weekly cron diff, rate-limit skip, idempo
     }),
   );
   assert.equal(subRes.status, 200);
+  assert.equal((await subRes.json()).message, SUBSCRIBE_SUCCESS_MESSAGE);
   assert.equal(sentEmails.length, 1);
   assert.equal(sentEmails[0].to, "alice@example.com");
   assert.match(sentEmails[0].html, /Confirm subscription/);
@@ -256,7 +286,7 @@ test("end-to-end subscriber lifecycle, weekly cron diff, rate-limit skip, idempo
   assert.equal(rowActive.status, "active");
   assert.equal(rowActive.confirm_token_hash, null);
 
-  // Privacy: re-subscribing an already-active address returns 200 without sending duplicate mail
+  // Privacy: re-subscribing an already-active address returns 200 with IDENTICAL message (no oracle)
   const dupRes = await handle(
     new Request("https://webai.show/api/newsletter/subscribe", {
       method: "POST",
@@ -265,6 +295,7 @@ test("end-to-end subscriber lifecycle, weekly cron diff, rate-limit skip, idempo
     }),
   );
   assert.equal(dupRes.status, 200);
+  assert.equal((await dupRes.json()).message, SUBSCRIBE_SUCCESS_MESSAGE);
   assert.equal(sentEmails.length, 1);
 
   // Add a second pending subscriber (must NOT receive digests)
@@ -570,6 +601,7 @@ test("verifyAdminRequest fails closed, verifies real RS256 Cloudflare Access JWT
 
   // Valid JWT -> accepted
   const goodJwt = await signJwt({
+    iss: "https://myteam.cloudflareaccess.com",
     aud: ["aud-tag-123"],
     email: "Paul.Kinlan@gmail.com",
     exp: nowSec + 3600,
@@ -586,8 +618,26 @@ test("verifyAdminRequest fails closed, verifies real RS256 Cloudflare Access JWT
   assert.equal(okRes.method, "cloudflare-access");
   assert.equal(okRes.email, "paul.kinlan@gmail.com");
 
+  // Wrong issuer -> 403
+  const wrongIssJwt = await signJwt({
+    iss: "https://evilteam.cloudflareaccess.com",
+    aud: ["aud-tag-123"],
+    email: "paul.kinlan@gmail.com",
+    exp: nowSec + 3600,
+  });
+  const badIssRes = await verifyAdminRequest(
+    new Request("https://webai.show/admin/", {
+      headers: { "cf-access-jwt-assertion": wrongIssJwt },
+    }),
+    env,
+    { fetchFn: mockFetch, nowSec },
+  );
+  assert.equal(badIssRes.ok, false);
+  assert.equal(badIssRes.status, 403);
+
   // Wrong email -> 403
   const wrongEmailJwt = await signJwt({
+    iss: "https://myteam.cloudflareaccess.com",
     aud: "aud-tag-123",
     email: "intruder@example.com",
     exp: nowSec + 3600,
@@ -604,6 +654,7 @@ test("verifyAdminRequest fails closed, verifies real RS256 Cloudflare Access JWT
 
   // Wrong audience -> 403
   const wrongAudJwt = await signJwt({
+    iss: "https://myteam.cloudflareaccess.com",
     aud: "other-aud",
     email: "paul.kinlan@gmail.com",
     exp: nowSec + 3600,
@@ -620,6 +671,7 @@ test("verifyAdminRequest fails closed, verifies real RS256 Cloudflare Access JWT
 
   // Expired -> 403
   const expiredJwt = await signJwt({
+    iss: "https://myteam.cloudflareaccess.com",
     aud: "aud-tag-123",
     email: "paul.kinlan@gmail.com",
     exp: nowSec - 10,
@@ -798,6 +850,207 @@ test("newsletter/ and admin/ frontend files enforce zero .innerHTML, token-only 
 
   const adminHtml = readFileSync(join(ROOT, "admin/index.html"), "utf8");
   assert.match(adminHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
-  assert.match(adminHtml, /sandbox=""/);
+  assert.match(adminHtml, /sandbox="allow-same-origin"/);
+  assert.doesNotMatch(adminHtml, /allow-scripts/i);
   assert.match(adminHtml, /<main id="content" tabindex="-1">/);
+});
+
+// ── 6. Batch Seeding, Login Rate-Limit, Header Sanitization & SW Admin/No-Store Bypass ────────
+
+test("baseline catalog seed uses D1 batching for 500+ items, login rate-limits brute force, and subject headers strip newlines", async () => {
+  const DB = createMockD1();
+  const largeFeed = {
+    stats: { builtCount: 500, showcaseCount: 40, subdomainCount: 25 },
+    showcases: Array.from({ length: 40 }, (_, i) => ({
+      slug: `sc-${i}`,
+      title: `Showcase ${i}`,
+      href: `https://webai.show/showcases/sc-${i}/`,
+      thumb: `https://webai.show/showcases/thumbs/sc-${i}.webp`,
+    })),
+    models: Array.from({ length: 500 }, (_, i) => ({
+      slug: `m-${i}`,
+      name: `Model ${i}`,
+      hfId: `org/m-${i}`,
+      task: "text-generation",
+      modality: "text",
+      backend: "wasm",
+      sizeMB: 25,
+      href: `https://webai.show/models/m-${i}/`,
+    })),
+  };
+  const ASSETS = makeMockAssets(() => largeFeed);
+  const env = {
+    DB,
+    ASSETS,
+    ADMIN_API_TOKEN: "batch-test-token",
+    NEWSLETTER_SECRET: "batch-secret",
+  };
+  const handle = createHandler((req) => ASSETS.fetch(req), { env });
+
+  const seedRes = await handle(
+    new Request("https://webai.show/api/admin/catalog/seed", {
+      method: "POST",
+      headers: { authorization: "Bearer batch-test-token" },
+    }),
+  );
+  assert.equal(seedRes.status, 200);
+  const seedBody = await seedRes.json();
+  assert.equal(seedBody.seededCount, 540);
+  assert.ok(
+    DB.batchCalls >= 1 && DB.batchCalls <= 8,
+    `expected chunked batch calls (<=8) for 540 items, got ${DB.batchCalls}`,
+  );
+  const countRow = await DB.prepare("SELECT COUNT(*) AS cnt FROM newsletter_catalog_items").first();
+  assert.equal(countRow.cnt, 540);
+
+  // Brute-force login rate limit returns 429 after 10 attempts
+  for (let i = 0; i < 10; i++) {
+    const attempt = await handle(
+      new Request("https://webai.show/api/admin/login", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.99" },
+        body: JSON.stringify({ token: "wrong-token" }),
+      }),
+    );
+    assert.equal(attempt.status, 401);
+  }
+  const locked = await handle(
+    new Request("https://webai.show/api/admin/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "198.51.100.99" },
+      body: JSON.stringify({ token: "batch-test-token" }),
+    }),
+  );
+  assert.equal(locked.status, 429);
+
+  // Header injection stripping
+  assert.equal(
+    sanitizeHeaderText("Hello\r\nBcc: evil@example.com\nX: 1"),
+    "Hello Bcc: evil@example.com X: 1",
+  );
+});
+
+test("sw.js never intercepts /admin/, /api/, or token routes and never caches no-store/private responses", async () => {
+  const swSrc = readFileSync(join(ROOT, "sw.js"), "utf8");
+  const start = swSrc.indexOf("// >>> runtime-integrity");
+  const end = swSrc.indexOf("// <<< runtime-integrity");
+  const patched = `${swSrc.slice(0, start)}const RUNTIME_INTEGRITY = {};${swSrc.slice(end)}`;
+
+  const shellPutCalls = [];
+  const listeners = new Map();
+  const prevSelf = globalThis.self;
+  const prevCaches = globalThis.caches;
+  const prevFetch = globalThis.fetch;
+
+  globalThis.self = {
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    skipWaiting: () => {},
+    clients: { claim: async () => {} },
+    location: { origin: "https://webai.show" },
+  };
+  globalThis.caches = {
+    open: async () => ({
+      put: async (req, res) => {
+        shellPutCalls.push({
+          url: typeof req === "string" ? req : req.url,
+          cc: res.headers.get("cache-control"),
+        });
+      },
+      match: async () => undefined,
+    }),
+  };
+  globalThis.fetch = async (req) => {
+    const url = typeof req === "string" ? req : req.url;
+    if (url.endsWith("/no-store-page/")) {
+      return new Response("secret", {
+        status: 200,
+        headers: { "content-type": "text/html", "cache-control": "no-store" },
+      });
+    }
+    if (url.endsWith("/private-page/")) {
+      return new Response("private", {
+        status: 200,
+        headers: { "content-type": "text/html", "cache-control": "private, max-age=60" },
+      });
+    }
+    return new Response("public", {
+      status: 200,
+      headers: { "content-type": "text/html", "cache-control": "public, max-age=0" },
+    });
+  };
+
+  try {
+    new Function(patched)();
+    const onFetch = listeners.get("fetch");
+
+    // 1. Sensitive paths must NOT trigger event.respondWith
+    for (
+      const path of [
+        "/admin",
+        "/admin/",
+        "/admin/admin.js",
+        "/internal-admin/",
+        "/api/admin/overview",
+        "/api/newsletter/subscribe",
+        "/newsletter/confirm?token=secret",
+        "/newsletter/unsubscribe?token=secret",
+        "/web-ai-showcase/admin/",
+        "/web-ai-showcase/api/admin/overview",
+      ]
+    ) {
+      let intercepted = false;
+      onFetch({
+        request: new Request(`https://webai.show${path}`),
+        respondWith: () => {
+          intercepted = true;
+        },
+        waitUntil: () => {},
+      });
+      assert.equal(intercepted, false, `sw.js must bypass ${path}`);
+    }
+
+    // 2. Public route with Cache-Control: no-store or private must NOT be stored in SHELL_CACHE
+    for (const path of ["/no-store-page/", "/private-page/"]) {
+      let promise;
+      const pending = [];
+      onFetch({
+        request: new Request(`https://webai.show${path}`),
+        respondWith: (p) => {
+          promise = p;
+        },
+        waitUntil: (p) => pending.push(p),
+      });
+      const res = await promise;
+      await Promise.all(pending);
+      assert.equal(res.status, 200);
+    }
+    assert.equal(
+      shellPutCalls.length,
+      0,
+      "no-store/private responses must never enter SHELL_CACHE",
+    );
+
+    // 3. Normal public shell page IS cached
+    let pubPromise;
+    const pubPending = [];
+    onFetch({
+      request: new Request("https://webai.show/newsletter/"),
+      respondWith: (p) => {
+        pubPromise = p;
+      },
+      waitUntil: (p) => pubPending.push(p),
+    });
+    const pubRes = await pubPromise;
+    await Promise.all(pubPending);
+    assert.equal(pubRes.status, 200);
+    assert.equal(shellPutCalls.length, 1);
+    assert.equal(shellPutCalls[0].url, "https://webai.show/newsletter/");
+  } finally {
+    if (prevSelf === undefined) delete globalThis.self;
+    else globalThis.self = prevSelf;
+    if (prevCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = prevCaches;
+    if (prevFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = prevFetch;
+  }
 });

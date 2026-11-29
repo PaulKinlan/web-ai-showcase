@@ -309,10 +309,36 @@ self.addEventListener("activate", (e) => {
   );
 });
 
+function isSensitiveOrUncacheablePath(pathname) {
+  let norm = String(pathname || "/");
+  if (norm === "/web-ai-showcase" || norm === "/web-ai-showcase/") {
+    norm = "/";
+  } else if (norm.startsWith("/web-ai-showcase/")) {
+    norm = norm.slice("/web-ai-showcase".length);
+  }
+  return (
+    norm === "/admin" ||
+    norm.startsWith("/admin/") ||
+    norm === "/internal-admin" ||
+    norm.startsWith("/internal-admin/") ||
+    norm === "/api" ||
+    norm.startsWith("/api/") ||
+    norm === "/newsletter/confirm" ||
+    norm.startsWith("/newsletter/confirm/") ||
+    norm === "/newsletter/unsubscribe" ||
+    norm.startsWith("/newsletter/unsubscribe/")
+  );
+}
+
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+
+  // Never intercept or cache protected admin routes, API endpoints, or token confirm/unsubscribe flows.
+  if (url.origin === self.location.origin && isSensitiveOrUncacheablePath(url.pathname)) {
+    return;
+  }
 
   // Model blobs (Hugging Face, LFS, Xet CDN): do NOT intercept. Returning immediately lets the
   // browser stream multi-GB Range/206 transfers and `cache: "no-store"` API checks directly while
@@ -351,7 +377,8 @@ self.addEventListener("fetch", (e) => {
             }
           }
           const res = preloaded || (await fetch(req));
-          if (res.ok && res.status === 200) {
+          const cc = (res.headers.get("cache-control") || "").toLowerCase();
+          if (res.ok && res.status === 200 && !/\b(?:no-store|private)\b/.test(cc)) {
             const copy = res.clone();
             const write = caches.open(SHELL_CACHE).then((shell) => shell.put(req, copy)).catch(() => {});
             if (typeof e.waitUntil === "function") e.waitUntil(write);

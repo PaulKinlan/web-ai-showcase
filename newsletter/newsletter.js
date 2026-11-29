@@ -194,7 +194,10 @@ function renderShowcasesPreview(container, showcases) {
     const media = document.createElement("div");
     media.className = "preview-showcase-media";
     const img = document.createElement("img");
-    img.src = `../showcases/thumbs/${encodeURIComponent(s.slug)}.webp`;
+    img.src = resolvePreviewHref(
+      s.thumb,
+      `../showcases/thumbs/${encodeURIComponent(s.slug)}.webp`,
+    );
     img.width = 720;
     img.height = 480;
     img.loading = "lazy";
@@ -207,11 +210,11 @@ function renderShowcasesPreview(container, showcases) {
     const kicker = document.createElement("p");
     kicker.className = "eyebrow";
     kicker.textContent = s.kicker || "Signature Showcase";
-    const h3 = document.createElement("h3");
-    h3.textContent = s.title || s.slug;
+    const h4 = document.createElement("h4");
+    h4.textContent = s.title || s.slug;
     const desc = document.createElement("p");
     desc.textContent = s.description || "";
-    copy.append(kicker, h3, desc);
+    copy.append(kicker, h4, desc);
 
     card.append(media, copy);
     return card;
@@ -225,8 +228,8 @@ function renderModelsPreview(container, models) {
     card.className = "preview-model-card";
     card.href = resolvePreviewHref(m.href, `../models/${encodeURIComponent(m.slug)}/`);
 
-    const h3 = document.createElement("h3");
-    h3.textContent = m.name || m.slug;
+    const h4 = document.createElement("h4");
+    h4.textContent = m.name || m.slug;
 
     const tags = document.createElement("div");
     tags.className = "tags";
@@ -247,7 +250,7 @@ function renderModelsPreview(container, models) {
     const blurb = document.createElement("p");
     blurb.textContent = m.blurb || m.unlocks || m.hfId || "";
 
-    card.append(h3, tags, blurb);
+    card.append(h4, tags, blurb);
     return card;
   });
   container.replaceChildren(...cards);

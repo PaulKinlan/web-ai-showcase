@@ -311,10 +311,16 @@ async function loadDigestPreview() {
       : "No new changes since last digest — showing fallback sample preview.";
 
     metaEl.textContent = `${data.subject} · ${baselineNote}`;
-    frame.srcdoc = data.html || "";
+    let previewHtml = data.html || "";
+    if (location.origin !== "https://webai.show") {
+      previewHtml = previewHtml.replaceAll("https://webai.show/", `${location.origin}/`);
+    }
+    frame.srcdoc = previewHtml;
     textEl.textContent = data.text || "";
+    return true;
   } catch (err) {
     metaEl.textContent = err.message;
+    throw err;
   }
 }
 
@@ -532,8 +538,12 @@ function wireDigestActions() {
 
   refreshBtn?.addEventListener("click", async () => {
     setStatus(actionStatus, "Refreshing preview…");
-    await loadDigestPreview();
-    setStatus(actionStatus, "Preview updated.", "ok");
+    try {
+      await loadDigestPreview();
+      setStatus(actionStatus, "Preview updated.", "ok");
+    } catch (err) {
+      setStatus(actionStatus, err.message || "Failed to refresh preview.", "err");
+    }
   });
 
   testBtn?.addEventListener("click", async () => {
