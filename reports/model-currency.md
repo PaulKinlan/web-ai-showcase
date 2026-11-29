@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T21:40:57.903Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T21:56:54.213Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **489** · scanned: **489** · unique HF repos health-checked: **632**
-  (485 cited · 463 weight-serving · 50 config/tokenizer-only)
+- Built routes: **494** · scanned: **494** · unique HF repos health-checked: **640**
+  (490 cited · 468 weight-serving · 53 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 18 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
 
 ### Recorded vocabulary equivalences (40 routes)
@@ -238,7 +238,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `language-identification` (transformers.js, q8): `onnx-community/xlm-roberta-base-language-detection-ONNX`
 - `multilingual-sentiment` (transformers.js, q8): `onnx-community/twitter-xlm-roberta-base-sentiment-ONNX`
 - `chinese-spell-check` (transformers.js, fp32): `shibing624/macbert4csc-base-chinese`
-- `albert-fill-mask` (transformers.js, q8): `Xenova/albert-base-v2`
+- `albert-fill-mask` (transformers.js, q8): `Xenova/albert-base-v2` · config-only: `Xenova/albert-base-v2`
 - `ast-audio-classification` (transformers.js, q8): `Xenova/ast-finetuned-audioset-10-10-0.4593`
 - `silero-vad` (raw-ort, fp32): `onnx-community/silero-vad`
 - `pitch-detection` (raw-ort, fp32): `niobures/CREPE`
@@ -277,6 +277,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `clap-zero-shot-audio` (transformers.js, q8): `Xenova/clap-htsat-unfused`
 - `segformer-semantic` (transformers.js, q8): `Xenova/segformer-b0-finetuned-ade-512-512`
 - `mdeberta-zero-shot` (transformers.js, q8): `MoritzLaurer/mDeBERTa-v3-base-mnli-xnli`
+- `wav2vec2-xlsr-53-espeak-cv-ft` (transformers.js, q4): `air-air/xlsr-53-espeak-student-ONNX`
 - `nomic-embed-text-v1-5` (unknown, q8): `nomic-ai/nomic-embed-text-v1.5`
 - `e5-large-v2` (transformers.js, q8): `Xenova/e5-large-v2`
 - `yolos-small` (unknown, q8): `Xenova/yolos-small`
@@ -558,3 +559,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `ai-anime-image-detector` (transformers.js, q8): `onnx-community/AI-Anime-Image-Detector-ViT-ONNX`
 - `modernbert-large` (transformers.js, q8): `onnx-community/ModernBERT-large-ONNX` · config-only: `onnx-community/ModernBERT-large-ONNX`
 - `opus-mt-en-nl` (transformers.js, q8): `Xenova/opus-mt-en-nl`
+- `zlm-v1-iab-classify-edge` (transformers.js, q8): `zgpu-ai/zlm-v1-iab-classify-edge` · config-only: `zgpu-ai/zlm-v1-iab-classify-edge`
+- `vitmatte-small-distinctions-646` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/vitmatte-small-distinctions-646`
+- `u-2-netp` (raw-ort, fp32): `BritishWerewolf/U-2-Netp`
+- `deberta-v2-tiny-japanese-ime-web` (transformers.js, q8): `limoXD/deberta-v2-tiny-japanese-ime-web`
