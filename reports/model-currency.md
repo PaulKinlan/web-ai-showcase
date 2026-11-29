@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T05:37:28.762Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T05:38:56.757Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **429** · scanned: **429** · unique HF repos health-checked: **518**
-  (425 cited · 406 weight-serving · 46 config/tokenizer-only)
+- Built routes: **430** · scanned: **430** · unique HF repos health-checked: **519**
+  (426 cited · 406 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -119,6 +119,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `bge-sentence-similarity` (transformers.js, q8): `Xenova/bge-small-en-v1.5`
 - `all-mpnet-base-v2` (transformers.js, q8): `Xenova/all-mpnet-base-v2`, `Xenova/ms-marco-MiniLM-L-6-v2`
 - `t5-small` (unknown, q8): `Xenova/t5-small`
+- `qwen3-0-6b` (unknown, q8): `onnx-community/Qwen3-0.6B-ONNX`
 - `mobilenetv3-small-100-lamb-in1k` (transformers.js, fp32): `onnx-community/mobilenetv3_small_100.lamb_in1k`
 - `xlm-roberta-base` (transformers.js, q8): `Xenova/xlm-roberta-base`
 - `opt-125m` (transformers.js, q4): `Xenova/opt-125m`

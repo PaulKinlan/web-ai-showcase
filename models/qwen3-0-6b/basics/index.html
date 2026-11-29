@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/qwen3-0-6b/basics/" />
+    <meta property="og:url" content="https://webai.show/models/qwen3-0-6b/basics/" />
+    <title>Basics: Thinking ON vs /no_think Latency &amp; Token Lab — Qwen3-0.6B · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare Qwen3-0.6B Thinking ON (&lt;think&gt; reasoning chain) against /no_think direct mode side by side in CPU WebAssembly: TTFT, decode tok/s, think-vs-answer token breakdown, and sampling parameter controls."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../qwen3.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧪</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Qwen3-0.6B</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · Hybrid Reasoning Mode Ablation · Thinking ON vs /no_think · WASM q8
+      </p>
+      <h1>Thinking ON vs <code>/no_think</code>: <em>Side-by-Side Latency &amp; Token Lab</em></h1>
+      <p class="lede">
+        The same <code>onnx-community/Qwen3-0.6B-ONNX</code> weights run in two distinct
+        modes: <strong>Thinking ON</strong> emits an internal <code>&lt;think&gt;…&lt;/think&gt;</code>
+        chain before answering, while <strong><code>/no_think</code></strong> suppresses reasoning
+        for low-latency replies. Run one prompt through both paths with identical sampling parameters
+        and measure the exact token and latency trade-off.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Qwen3-0.6B use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Thinking vs /no_think</a>
+      <a href="../practical/">Practical · Batch Q&amp;A Studio</a>
+      <a href="../wild/">Wild · 6-Probe Stress Lab</a>
+      <a href="../multi-model/">Multi-model · Consistency Audit</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h" style="margin-top:0">1. Configure Prompt &amp; Sampling Parameters</h2>
+
+        <div id="model-loader"></div>
+
+        <p class="muted" style="margin:0 0 0.35rem;font-size:0.84rem">
+          Pick a reasoning-sensitive preset (e.g. decimal trap or algebra riddle):
+        </p>
+        <div class="q3-chips" id="presetChips" role="group" aria-label="Comparison presets"></div>
+
+        <div class="q3-field">
+          <label for="promptInput">Shared comparison prompt</label>
+          <textarea
+            id="promptInput"
+            class="q3-textarea"
+            rows="3"
+            lang="en"
+            spellcheck="false"
+          ></textarea>
+        </div>
+
+        <div class="q3-toolbar">
+          <div class="q3-field" style="flex:1 1 9.5rem">
+            <label for="methodSelect">Toggle mechanism</label>
+            <select id="methodSelect" class="q3-select">
+              <option value="template" selected>Chat template (enable_thinking)</option>
+              <option value="directive">Soft switch (/think vs /no_think)</option>
+            </select>
+          </div>
+          <label class="q3-check-label" for="sampleCheck">
+            <input id="sampleCheck" type="checkbox" />
+            <span>Stochastic sampling (unchecked = greedy)</span>
+          </label>
+          <div class="q3-field" style="flex:1 1 8rem">
+            <label for="tempSlider">Temperature: <strong id="tempVal">0.60</strong></label>
+            <input id="tempSlider" type="range" min="0" max="1.5" step="0.05" value="0.6" />
+          </div>
+          <div class="q3-field" style="flex:1 1 8rem">
+            <label for="topPSlider">Top-P: <strong id="topPVal">0.95</strong></label>
+            <input id="topPSlider" type="range" min="0.1" max="1.0" step="0.05" value="0.95" />
+          </div>
+          <div class="q3-field" style="flex:1 1 7.5rem">
+            <label for="topKSlider">Top-K: <strong id="topKVal">20</strong></label>
+            <input id="topKSlider" type="range" min="1" max="100" step="1" value="20" />
+          </div>
+          <div class="q3-field" style="flex:1 1 8.5rem">
+            <label for="repSlider">Rep penalty: <strong id="repVal">1.05</strong></label>
+            <input id="repSlider" type="range" min="1.0" max="1.5" step="0.05" value="1.05" />
+          </div>
+          <div class="q3-field" style="flex:1 1 8.5rem">
+            <label for="maxTokSlider">Max new tokens: <strong id="maxTokVal">320</strong></label>
+            <input id="maxTokSlider" type="range" min="32" max="512" step="16" value="320" />
+          </div>
+        </div>
+
+        <div class="q3-toolbar">
+          <button id="runCompareBtn" type="button" disabled>Compare Thinking ON vs /no_think</button>
+          <button id="cancelBtn" type="button" class="secondary" hidden>Cancel</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Comparison JSON</button>
+        </div>
+
+        <p class="status" id="basicsStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="q3-metrics" aria-label="Comparison delta diagnostics">
+          <div class="q3-metric"><span>Token savings (/no_think)</span><b id="mTokenDelta">–</b></div>
+          <div class="q3-metric"><span>Latency savings</span><b id="mTimeDelta">–</b></div>
+          <div class="q3-metric"><span>Think budget share</span><b id="mThinkShare">–</b></div>
+          <div class="q3-metric"><span>NaN / invalid</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="side-h">
+        <h2 id="side-h" style="margin-top:0">2. Side-by-Side Output &amp; Token Breakdown</h2>
+
+        <div class="q3-grid-2">
+          <article class="q3-card" aria-live="polite">
+            <div class="q3-card-head">
+              <h3>Path A · Thinking ON (<code>&lt;think&gt;</code>)</h3>
+              <span class="q3-badge accent" id="thinkBadge">Idle</span>
+            </div>
+            <div class="q3-metrics">
+              <div class="q3-metric"><span>TTFT</span><b id="tTtft">–</b></div>
+              <div class="q3-metric"><span>Total ms</span><b id="tMs">–</b></div>
+              <div class="q3-metric"><span>Think / Ans tok</span><b id="tTok">–</b></div>
+              <div class="q3-metric"><span>Decode tok/s</span><b id="tTps">–</b></div>
+            </div>
+            <details class="q3-think-details" id="thinkDetails" open hidden>
+              <summary id="thinkSummary">Internal &lt;think&gt; reasoning</summary>
+              <div class="q3-think-body" id="thinkTrace"></div>
+            </details>
+            <div class="q3-output-box" id="thinkAnswer">
+              <span class="muted">Awaiting Thinking ON run…</span>
+            </div>
+          </article>
+
+          <article class="q3-card" aria-live="polite">
+            <div class="q3-card-head">
+              <h3>Path B · Direct Mode (<code>/no_think</code>)</h3>
+              <span class="q3-badge" id="directBadge">Idle</span>
+            </div>
+            <div class="q3-metrics">
+              <div class="q3-metric"><span>TTFT</span><b id="dTtft">–</b></div>
+              <div class="q3-metric"><span>Total ms</span><b id="dMs">–</b></div>
+              <div class="q3-metric"><span>Answer tokens</span><b id="dTok">–</b></div>
+              <div class="q3-metric"><span>Decode tok/s</span><b id="dTps">–</b></div>
+            </div>
+            <div class="q3-output-box" id="directAnswer">
+              <span class="muted">Awaiting /no_think run…</span>
+            </div>
+          </article>
+        </div>
+
+        <div class="q3-grid-2" style="margin-top:0.85rem">
+          <article class="q3-card">
+            <div class="q3-card-head">
+              <h3>Formatted Prompt · Thinking ON</h3>
+            </div>
+            <pre class="q3-tmpl-box" id="thinkTemplatePre">Prompt preview appears when comparison runs.</pre>
+          </article>
+          <article class="q3-card">
+            <div class="q3-card-head">
+              <h3>Formatted Prompt · <code>/no_think</code></h3>
+            </div>
+            <pre class="q3-tmpl-box" id="directTemplatePre">Prompt preview appears when comparison runs.</pre>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. See inside the code</h2>
+        <details class="show-code" data-src="../qwen3-core.mjs" data-lines="139-159">
+          <summary>Show the code — qwen3-core.mjs: formatPromptWithThinkingMode() (/think vs /no_think)</summary>
+        </details>
+        <details class="show-code" data-src="../qwen3-core.mjs" data-lines="332-356">
+          <summary>Show the code — qwen3-core.mjs: computeThinkBudgetStats() (reasoning share accounting)</summary>
+        </details>
+        <details class="show-code" data-src="../worker.js" data-lines="370-397">
+          <summary>Show the code — worker.js: handleGenerate() (FIFO opQueue + epoch guard)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Batch Q&amp;A Studio) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_PRESETS,
+        buildChatMessages,
+        clampMaxNewTokens,
+        clampRepetitionPenalty,
+        clampTemperature,
+        clampTopK,
+        clampTopP,
+        formatDurationMs,
+        formatExportJson,
+        formatPromptWithThinkingMode,
+        MODEL_SIZE_MB,
+        parseStreamingThinkBuffer,
+      } from "../qwen3-core.mjs";
+      import {
+        downloadText,
+        el,
+        Qwen3Engine,
+        revokePendingDownloads,
+      } from "../qwen3.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Qwen3Engine();
+
+      const presetChips = $("presetChips");
+      const promptInput = $("promptInput");
+      const methodSelect = $("methodSelect");
+      const sampleCheck = $("sampleCheck");
+      const tempSlider = $("tempSlider");
+      const tempVal = $("tempVal");
+      const topPSlider = $("topPSlider");
+      const topPVal = $("topPVal");
+      const topKSlider = $("topKSlider");
+      const topKVal = $("topKVal");
+      const repSlider = $("repSlider");
+      const repVal = $("repVal");
+      const maxTokSlider = $("maxTokSlider");
+      const maxTokVal = $("maxTokVal");
+      const runCompareBtn = $("runCompareBtn");
+      const cancelBtn = $("cancelBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+      const basicsStatus = $("basicsStatus");
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activePresetId = BASICS_PRESETS[0].id;
+      let lastComparison = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        basicsStatus.textContent = text;
+        basicsStatus.hidden = !text;
+        basicsStatus.classList.toggle("ok", ok);
+        basicsStatus.classList.toggle("err", err);
+      }
+
+      function clearInputError() {
+        if (basicsStatus.classList.contains("err")) setStatus("");
+        syncControls();
+      }
+
+      function syncControls() {
+        const hasPrompt = promptInput.value.trim().length > 0;
+        runCompareBtn.disabled = !modelReady || busy || !hasPrompt;
+        cancelBtn.hidden = !busy;
+        cancelBtn.disabled = !busy;
+        exportJsonBtn.disabled = busy || !lastComparison;
+        tempSlider.disabled = !sampleCheck.checked;
+        topPSlider.disabled = !sampleCheck.checked;
+        topKSlider.disabled = !sampleCheck.checked;
+      }
+
+      function selectPreset(preset) {
+        activePresetId = preset.id;
+        promptInput.value = preset.prompt;
+        for (const b of presetChips.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", b.dataset.presetId === activePresetId ? "true" : "false");
+        }
+        clearInputError();
+      }
+
+      presetChips.replaceChildren(
+        ...BASICS_PRESETS.map((p) => {
+          const btn = el("button", {
+            type: "button",
+            className: "q3-chip",
+            "data-preset-id": p.id,
+            "aria-pressed": p.id === activePresetId ? "true" : "false",
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            selectPreset(p);
+          });
+          return btn;
+        }),
+      );
+      selectPreset(BASICS_PRESETS[0]);
+
+      tempSlider.addEventListener("input", () => {
+        tempVal.textContent = Number(tempSlider.value).toFixed(2);
+      });
+      topPSlider.addEventListener("input", () => {
+        topPVal.textContent = Number(topPSlider.value).toFixed(2);
+      });
+      topKSlider.addEventListener("input", () => {
+        topKVal.textContent = topKSlider.value;
+      });
+      repSlider.addEventListener("input", () => {
+        repVal.textContent = Number(repSlider.value).toFixed(2);
+      });
+      maxTokSlider.addEventListener("input", () => {
+        maxTokVal.textContent = maxTokSlider.value;
+      });
+      sampleCheck.addEventListener("change", syncControls);
+      promptInput.addEventListener("input", clearInputError);
+
+      async function runComparison() {
+        if (!modelReady || busy) return;
+        const rawPrompt = promptInput.value.trim();
+        if (!rawPrompt) {
+          setStatus("Enter a prompt to compare.", { err: true });
+          return;
+        }
+
+        const mySeq = ++runSeq;
+        busy = true;
+        lastComparison = null;
+        syncControls();
+
+        const method = methodSelect.value;
+        const doSample = sampleCheck.checked && Number(tempSlider.value) > 0;
+        const temperature = clampTemperature(tempSlider.value);
+        const topP = clampTopP(topPSlider.value);
+        const topK = clampTopK(topKSlider.value);
+        const repetitionPenalty = clampRepetitionPenalty(repSlider.value);
+        const maxNewTokens = clampMaxNewTokens(maxTokSlider.value);
+
+        const thinkFmt = formatPromptWithThinkingMode(rawPrompt, true, { method });
+        const directFmt = formatPromptWithThinkingMode(rawPrompt, false, { method });
+
+        $("thinkBadge").textContent = "Running…";
+        $("thinkBadge").className = "q3-badge accent";
+        $("directBadge").textContent = "Queued";
+        $("directBadge").className = "q3-badge";
+        $("thinkDetails").hidden = false;
+        $("thinkDetails").open = true;
+        $("thinkTrace").textContent = "…";
+        $("thinkAnswer").textContent = "Thinking inside <think>…";
+        $("directAnswer").textContent = "Waiting for Thinking ON pass…";
+        setStatus("Running Path A (Thinking ON) then Path B (/no_think)…");
+
+        try {
+          let thinkBuf = "";
+          const thinkRes = await engine.generate({
+            messages: buildChatMessages({ userPrompt: thinkFmt.text }),
+            thinking: true,
+            doSample,
+            temperature,
+            topP,
+            topK,
+            repetitionPenalty,
+            maxNewTokens,
+            onPrompt: (tmpl) => {
+              if (mySeq === runSeq) $("thinkTemplatePre").textContent = tmpl;
+            },
+            onToken: ({ chunk }) => {
+              if (mySeq !== runSeq) return;
+              thinkBuf += chunk;
+              const p = parseStreamingThinkBuffer(thinkBuf, true);
+              $("thinkTrace").textContent = p.thinkText || "…";
+              if (p.phase === "answer") {
+                $("thinkAnswer").textContent = p.answerText;
+              }
+            },
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          $("tTtft").textContent = thinkRes.ttftMs != null ? formatDurationMs(thinkRes.ttftMs) : "–";
+          $("tMs").textContent = formatDurationMs(thinkRes.ms);
+          $("tTok").textContent = `${thinkRes.thinkTokens} / ${thinkRes.answerTokens}`;
+          $("tTps").textContent = `${thinkRes.decodeTokensPerSec}`;
+          $("thinkTrace").textContent = thinkRes.think || "(no <think> trace emitted)";
+          $("thinkAnswer").textContent = thinkRes.answer ||
+            (thinkRes.budgetExhaustedInThink ? "[Budget exhausted inside <think>]" : thinkRes.text);
+          $("thinkTemplatePre").textContent = thinkRes.template;
+          $("thinkBadge").textContent = thinkRes.cancelled ? "Cancelled" : "Complete";
+          $("thinkBadge").className = thinkRes.cancelled ? "q3-badge warn" : "q3-badge good";
+
+          if (thinkRes.cancelled) {
+            $("directBadge").textContent = "Cancelled";
+            $("directAnswer").textContent = "Comparison cancelled before /no_think pass.";
+            setStatus("Comparison cancelled cleanly.");
+            return;
+          }
+
+          // Run Path B: /no_think
+          $("directBadge").textContent = "Running…";
+          $("directBadge").className = "q3-badge accent";
+          $("directAnswer").textContent = "Streaming…";
+          setStatus("Running Path B (/no_think direct mode)…");
+
+          let directBuf = "";
+          const directRes = await engine.generate({
+            messages: buildChatMessages({ userPrompt: directFmt.text }),
+            thinking: false,
+            doSample,
+            temperature,
+            topP,
+            topK,
+            repetitionPenalty,
+            maxNewTokens,
+            onPrompt: (tmpl) => {
+              if (mySeq === runSeq) $("directTemplatePre").textContent = tmpl;
+            },
+            onToken: ({ chunk }) => {
+              if (mySeq !== runSeq) return;
+              directBuf += chunk;
+              const p = parseStreamingThinkBuffer(directBuf, false);
+              $("directAnswer").textContent = p.answerText;
+            },
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          $("dTtft").textContent = directRes.ttftMs != null ? formatDurationMs(directRes.ttftMs) : "–";
+          $("dMs").textContent = formatDurationMs(directRes.ms);
+          $("dTok").textContent = `${directRes.tokens}`;
+          $("dTps").textContent = `${directRes.decodeTokensPerSec}`;
+          $("directAnswer").textContent = directRes.answer || directRes.text;
+          $("directTemplatePre").textContent = directRes.template;
+          $("directBadge").textContent = directRes.cancelled ? "Cancelled" : "Complete";
+          $("directBadge").className = directRes.cancelled ? "q3-badge warn" : "q3-badge good";
+
+          const tokDelta = thinkRes.tokens - directRes.tokens;
+          const tokPct = thinkRes.tokens > 0 ? Math.round((tokDelta / thinkRes.tokens) * 100) : 0;
+          const msDelta = thinkRes.ms - directRes.ms;
+          const sharePct = thinkRes.tokens > 0
+            ? Math.round((thinkRes.thinkTokens / thinkRes.tokens) * 100)
+            : 0;
+          const totalNan = (thinkRes.nanCount || 0) + (directRes.nanCount || 0);
+
+          $("mTokenDelta").textContent = `${tokDelta >= 0 ? "-" : "+"}${Math.abs(tokDelta)} tok (${tokPct}%)`;
+          $("mTimeDelta").textContent = `${msDelta >= 0 ? "-" : "+"}${formatDurationMs(Math.abs(msDelta))}`;
+          $("mThinkShare").textContent = `${sharePct}% (${thinkRes.thinkTokens}/${thinkRes.tokens})`;
+          $("mNan").textContent = String(totalNan);
+
+          lastComparison = {
+            prompt: rawPrompt,
+            method,
+            sampling: { doSample, temperature, topP, topK, repetitionPenalty, maxNewTokens },
+            thinkingOn: {
+              think: thinkRes.think,
+              answer: thinkRes.answer,
+              thinkTokens: thinkRes.thinkTokens,
+              answerTokens: thinkRes.answerTokens,
+              tokens: thinkRes.tokens,
+              ttftMs: thinkRes.ttftMs,
+              ms: thinkRes.ms,
+              decodeTokensPerSec: thinkRes.decodeTokensPerSec,
+            },
+            noThink: {
+              answer: directRes.answer,
+              tokens: directRes.tokens,
+              ttftMs: directRes.ttftMs,
+              ms: directRes.ms,
+              decodeTokensPerSec: directRes.decodeTokensPerSec,
+            },
+            tokenSavings: tokDelta,
+            latencySavingsMs: msDelta,
+            nanCount: totalNan,
+          };
+
+          setStatus(
+            `Comparison complete: Thinking ON used ${thinkRes.tokens} tok (${formatDurationMs(thinkRes.ms)}) ` +
+              `vs /no_think ${directRes.tokens} tok (${formatDurationMs(directRes.ms)}).`,
+            { ok: !directRes.cancelled },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Comparison failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      runCompareBtn.addEventListener("click", runComparison);
+      cancelBtn.addEventListener("click", () => {
+        if (busy) {
+          runSeq += 1;
+          engine.cancel();
+          busy = false;
+          setStatus("Comparison cancelled.");
+          syncControls();
+        }
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!lastComparison) return;
+        downloadText(
+          "qwen3-0-6b-think-vs-nothink.json",
+          formatExportJson(lastComparison),
+          "application/json",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/Qwen3-0.6B-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setStatus("Qwen3-0.6B ready on CPU WASM q8.", { ok: true });
+        },
+        dispose: async () => {
+          engine.dispose("Model released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setStatus("Qwen3-0.6B released from memory. Click Initialise to reload from cache.");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
