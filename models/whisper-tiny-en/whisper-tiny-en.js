@@ -526,7 +526,7 @@ export function createMicRecorder({
   }
 
   async function start({ onTick, onFinish, onError } = {}) {
-    if (recording || starting || decoding) return false;
+    if (recording || starting || stopping || decoding) return false;
     const md = mediaDevices || (typeof navigator !== "undefined" ? navigator.mediaDevices : null);
     if (!md || typeof md.getUserMedia !== "function") {
       throw new Error(
