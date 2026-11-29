@@ -151,19 +151,29 @@ export function splitSentences(text) {
  * are marked `.pass` (bold + badge). Colour encodes the affective group. `limit` caps visible rows.
  */
 export function renderScores(container, scores, threshold = 0.3, limit = 28) {
-  const rows = scores.slice(0, limit).map(({ label, score }) => {
+  const frag = document.createDocumentFragment();
+  for (const { label, score } of scores.slice(0, limit)) {
     const pass = score >= threshold;
     const pct = (score * 100).toFixed(1);
-    return `
-      <div class="emo-row${pass ? " pass" : ""}">
-        <span class="emo-name">${escapeHTML(label)}</span>
-        <span class="emo-bar"><span class="emo-fill" style="inline-size:${pct}%;background:${
-      colorOf(label)
-    }"></span></span>
-        <span class="emo-score">${pct}%</span>
-      </div>`;
-  });
-  container.innerHTML = rows.join("");
+    const row = document.createElement("div");
+    row.className = `emo-row${pass ? " pass" : ""}`;
+    const nameEl = document.createElement("span");
+    nameEl.className = "emo-name";
+    nameEl.textContent = label;
+    const bar = document.createElement("span");
+    bar.className = "emo-bar";
+    const fill = document.createElement("span");
+    fill.className = "emo-fill";
+    fill.style.inlineSize = `${pct}%`;
+    fill.style.background = colorOf(label);
+    bar.appendChild(fill);
+    const scoreEl = document.createElement("span");
+    scoreEl.className = "emo-score";
+    scoreEl.textContent = `${pct}%`;
+    row.append(nameEl, bar, scoreEl);
+    frag.appendChild(row);
+  }
+  container.replaceChildren(frag);
 }
 
 /** Render the top emotions (those above threshold, else the single top) as coloured pills. */
@@ -173,20 +183,23 @@ export function renderTop(container, scores, threshold = 0.3) {
   container.replaceChildren(...top.map(({ label, score }) => {
     const el = document.createElement("span");
     el.className = "emo-pill " + groupOf(label);
-    el.innerHTML = `${escapeHTML(label)} <b>${(score * 100).toFixed(0)}%</b>`;
+    const b = document.createElement("b");
+    b.textContent = `${(score * 100).toFixed(0)}%`;
+    el.append(`${label} `, b);
     return el;
   }));
   return top;
 }
 
 export const EMOTION_CSS = `
+[hidden] { display: none !important; }
 .emo-list { display:flex; flex-direction:column; gap:.32rem; margin-top:.6rem; }
-.emo-row { display:grid; grid-template-columns:8.5rem 1fr 3.4rem; gap:.55rem; align-items:center; }
+.emo-row { display:grid; grid-template-columns:minmax(0, 8.5rem) minmax(2.5rem, 1fr) minmax(3.8rem, auto); gap:.55rem; align-items:center; }
 .emo-name { font-size:.85rem; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .emo-bar { block-size:.72rem; background:var(--bg-secondary); border:1px solid var(--border);
   border-radius:999px; overflow:hidden; }
 .emo-fill { display:block; block-size:100%; border-radius:999px; transition:inline-size .18s ease; }
-.emo-score { font-family:var(--font-mono); font-size:.76rem; color:var(--muted); text-align:end; }
+.emo-score { font-family:var(--font-mono); font-size:.76rem; color:var(--muted); text-align:end; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .emo-row.pass .emo-name { color:var(--color); font-weight:600; }
 .emo-row.pass .emo-score { color:var(--color); }
 .emo-pills { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.5rem; }
@@ -205,19 +218,20 @@ export const EMOTION_CSS = `
 .readout { display:flex; flex-wrap:wrap; gap:1rem; font-family:var(--font-mono); font-size:.78rem;
   color:var(--muted); margin-top:.6rem; }
 .readout b { color:var(--color); font-weight:600; }
-.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; border:1px solid var(--border);
-  background:var(--bg-raised); color:var(--color); cursor:pointer; }
-.chip:hover { border-color:var(--accent); }
-.controls-grid { display:grid; gap:.9rem 1.2rem; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));
+.chip { font:inherit; font-size:.78rem; padding:.35rem .75rem; border-radius:999px; border:1px solid var(--border);
+  background:var(--bg-raised); color:var(--color); cursor:pointer; display:inline-flex; align-items:center;
+  justify-content:center; min-block-size:44px; min-inline-size:44px; }
+.chip:hover, .chip:focus-visible { border-color:var(--accent); }
+.controls-grid { display:grid; gap:.9rem 1.2rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   align-items:end; margin:.6rem 0; }
 .controls-grid label { display:flex; flex-direction:column; gap:.3rem; font-size:.82rem; }
-.stat-row { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); margin-top:.6rem; }
+.stat-row { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 120px), 1fr)); margin-top:.6rem; }
 .stat { border:1px solid var(--border); border-radius:8px; background:var(--bg-secondary); padding:.5rem .7rem; }
 .stat .k { font-family:var(--font-mono); font-size:.66rem; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
 .stat .v { font-family:var(--font-display); font-size:1.3rem; text-transform:capitalize; }
 .ticket { border:1px solid var(--border); border-radius:8px; background:var(--bg-raised); padding:.55rem .75rem;
-  display:flex; justify-content:space-between; gap:.6rem; align-items:center; margin-top:.5rem; }
-.ticket .msg { flex:1 1 auto; }
+  display:flex; flex-wrap:wrap; justify-content:space-between; gap:.6rem; align-items:center; margin-top:.5rem; }
+.ticket .msg { flex:1 1 auto; min-inline-size:0; overflow-wrap:anywhere; }
 .ticket.route-urgent { border-inline-start:4px solid var(--bad); }
 .ticket.route-praise { border-inline-start:4px solid var(--good); }
 .ticket.route-help { border-inline-start:4px solid var(--warn); }
@@ -226,5 +240,11 @@ export const EMOTION_CSS = `
 .arc-step { border:1px solid var(--border); border-radius:8px; background:var(--bg-raised); padding:.5rem .7rem;
   margin-top:.5rem; border-inline-start:4px solid var(--muted); }
 .arc-step .meta { font-family:var(--font-mono); font-size:.72rem; margin-bottom:.2rem; }
-.arc-sentence { font-size:.95rem; }
+.arc-sentence { font-size:.95rem; overflow-wrap:anywhere; }
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing:border-box; max-inline-size:100%;
+}
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size:44px; }
+body :is(button, .button, .chip, select, input[type="number"]) { min-inline-size:44px; }
+input[type="range"] { block-size:44px; margin:0; accent-color:var(--accent); cursor:pointer; max-inline-size:100%; }
 `;

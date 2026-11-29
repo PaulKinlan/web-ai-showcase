@@ -146,27 +146,35 @@ export function renderStats(els, r) {
 }
 
 export const MARIAN_CSS = `
-.tr-io { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); }
+[hidden] { display: none !important; }
+.tr-io { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 .tr-io textarea { inline-size:100%; min-block-size:130px; resize:vertical; font-family:var(--font-body); }
 .tr-out { border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-raised);
-  padding:.8rem 1rem; min-block-size:130px; white-space:pre-wrap; font-size:1.05rem; }
+  padding:.8rem 1rem; min-block-size:130px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:1.05rem; }
 .tr-out:empty::before { content:"The translation will stream in here."; color:var(--muted); font-size:.95rem; }
-.pair-row { display:grid; gap:.9rem 1.2rem; grid-template-columns:1fr auto; align-items:end; margin:.6rem 0; }
+.pair-row { display:grid; gap:.9rem 1.2rem; grid-template-columns:minmax(0, 1fr) auto; align-items:end; margin:.6rem 0; }
 .pair-row label { display:flex; flex-direction:column; gap:.3rem; font-size:.82rem; }
 .pair-row select { inline-size:100%; }
-.controls-grid { display:grid; gap:.9rem 1.2rem; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); align-items:end; margin:.6rem 0; }
+.controls-grid { display:grid; gap:.9rem 1.2rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 180px), 1fr)); align-items:end; margin:.6rem 0; }
 .controls-grid label { display:flex; flex-direction:column; gap:.3rem; font-size:.82rem; }
-.stat-row { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); margin-top:.6rem; }
+.stat-row { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 120px), 1fr)); margin-top:.6rem; }
 .stat { border:1px solid var(--border); border-radius:8px; background:var(--bg-secondary); padding:.5rem .7rem; }
 .stat .k { font-family:var(--font-mono); font-size:.66rem; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
 .stat .v { font-family:var(--font-display); font-size:1.3rem; }
 .readout { display:flex; flex-wrap:wrap; gap:1rem; font-family:var(--font-mono); font-size:.78rem; color:var(--muted); margin-top:.6rem; }
 .readout b { color:var(--color); font-weight:600; }
-.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; border:1px solid var(--border);
-  background:var(--bg-raised); color:var(--color); cursor:pointer; }
-.chip:hover { border-color:var(--accent); }
+.chip { font:inherit; font-size:.78rem; padding:.35rem .75rem; border-radius:999px; border:1px solid var(--border);
+  background:var(--bg-raised); color:var(--color); cursor:pointer; display:inline-flex; align-items:center;
+  justify-content:center; min-block-size:44px; min-inline-size:44px; }
+.chip:hover, .chip:focus-visible { border-color:var(--accent); }
 .rt-flag { font-family:var(--font-mono); font-size:.72rem; } .rt-ok { color:var(--good); } .rt-warn { color:var(--warn); }
 .strings-table { inline-size:100%; border-collapse:collapse; font-size:.9rem; margin-top:.6rem; }
-.strings-table th, .strings-table td { text-align:start; padding:.45rem .5rem; border-block-end:1px solid var(--border); vertical-align:top; }
+.strings-table th, .strings-table td { text-align:start; padding:.45rem .5rem; border-block-end:1px solid var(--border); vertical-align:top; overflow-wrap:anywhere; }
 .strings-table th { font-family:var(--font-mono); font-size:.72rem; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing:border-box; max-inline-size:100%;
+}
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size:44px; }
+body :is(button, .button, .chip, select, input[type="number"]) { min-inline-size:44px; }
+input[type="range"] { block-size:44px; margin:0; accent-color:var(--accent); cursor:pointer; max-inline-size:100%; }
 `;

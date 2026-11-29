@@ -103,9 +103,17 @@ export function renderVerdict(container, dist, label) {
   const meta = CLASS_META[label];
   const conf = dist[label];
   container.className = "senti-verdict is-" + label;
-  container.innerHTML = `<span class="senti-emoji" aria-hidden="true">${meta.emoji}</span>` +
-    `<span class="senti-vlabel">${meta.label}</span>` +
-    `<span class="senti-vconf">${(conf * 100).toFixed(1)}%</span>`;
+  const emoji = document.createElement("span");
+  emoji.className = "senti-emoji";
+  emoji.setAttribute("aria-hidden", "true");
+  emoji.textContent = meta.emoji;
+  const vlabel = document.createElement("span");
+  vlabel.className = "senti-vlabel";
+  vlabel.textContent = meta.label;
+  const vconf = document.createElement("span");
+  vconf.className = "senti-vconf";
+  vconf.textContent = `${(conf * 100).toFixed(1)}%`;
+  container.replaceChildren(emoji, vlabel, vconf);
 }
 
 /** Render the full 3-class probability distribution as labelled bars (the "see inside" surface). */
@@ -115,11 +123,23 @@ export function renderProbs(container, dist, label) {
     const pct = dist[c] * 100;
     const row = document.createElement("div");
     row.className = "prob-row" + (c === label ? " is-top" : "");
-    row.innerHTML =
-      `<span class="prob-name"><span aria-hidden="true">${meta.emoji}</span> ${meta.label}</span>` +
-      `<span class="prob-track"><span class="prob-fill" style="inline-size:${pct.toFixed(1)}%;` +
-      `background:var(${meta.varName})"></span></span>` +
-      `<span class="prob-val">${pct.toFixed(1)}%</span>`;
+    const name = document.createElement("span");
+    name.className = "prob-name";
+    const em = document.createElement("span");
+    em.setAttribute("aria-hidden", "true");
+    em.textContent = meta.emoji;
+    name.append(em, ` ${meta.label}`);
+    const track = document.createElement("span");
+    track.className = "prob-track";
+    const fill = document.createElement("span");
+    fill.className = "prob-fill";
+    fill.style.inlineSize = `${pct.toFixed(1)}%`;
+    fill.style.background = `var(${meta.varName})`;
+    track.appendChild(fill);
+    const val = document.createElement("span");
+    val.className = "prob-val";
+    val.textContent = `${pct.toFixed(1)}%`;
+    row.append(name, track, val);
     return row;
   }));
 }
@@ -153,6 +173,7 @@ export function renderAttribution(container, words, attributions, target) {
 }
 
 export const SENTI_CSS = `
+[hidden] { display: none !important; }
 .senti-verdict { display: inline-flex; align-items: center; gap: .5rem; border: 1px solid var(--border);
   border-radius: 999px; padding: .35rem .9rem; background: var(--bg-raised); font-family: var(--font-display);
   font-size: 1.15rem; }
@@ -174,12 +195,25 @@ export const SENTI_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .3rem .7rem; border-radius: 999px;
+.chip { font: inherit; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
-  min-block-size: 2.2rem; }
-.chip:hover { border-color: var(--accent); }
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; min-inline-size: 44px; }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .chip .chip-lang { font-family: var(--font-mono); color: var(--muted); font-size: .72rem; margin-inline-end: .3rem; }
 .senti-input { inline-size: 100%; font: inherit; padding: .5rem .6rem; border: 1px solid var(--border);
   border-radius: 8px; background: var(--bg-raised); color: var(--color); resize: vertical; }
 .sample-row { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing: border-box; max-inline-size: 100%;
+}
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+body :is(button, .button, .chip, select, input[type="number"]) { min-inline-size: 44px; }
+.check-toggle {
+  display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px;
+  font-size: .82rem; cursor: pointer;
+}
+.check-toggle input[type="checkbox"], .check-toggle input[type="radio"] {
+  flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px;
+  margin: 0; cursor: pointer;
+}
 `;

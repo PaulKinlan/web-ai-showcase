@@ -20,23 +20,33 @@ export const ENTITY_META = {
   VENDOR: { label: "Vendor / product", css: "vendor", color: "#8a6d1a" },
 };
 
-export const LEGEND_HTML = Object.entries(ENTITY_META)
-  .map(([k, m]) => `<span class="ent-chip ${m.css}">${m.label}</span>`)
-  .join("");
+export function renderLegend(container) {
+  const frag = document.createDocumentFragment();
+  for (const m of Object.values(ENTITY_META)) {
+    const chip = document.createElement("span");
+    chip.className = `ent-chip ${m.css}`;
+    chip.textContent = m.label;
+    frag.appendChild(chip);
+  }
+  container.replaceChildren(frag);
+}
 
 export const DEIDENT_CSS = `
+[hidden] { display: none !important; }
 .phl { position: relative; }
 textarea.phl-input, input.phl-input { inline-size: 100%; font: inherit; padding: .6rem .7rem;
-  border-radius: 8px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); }
+  border-radius: 8px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--color);
+  box-sizing: border-box; max-inline-size: 100%; }
 textarea.phl-input { min-block-size: 5rem; resize: vertical; }
 .sample-row { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.chip { font: inherit; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; min-inline-size: 44px; }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .controls { display: flex; flex-wrap: wrap; gap: 1rem 1.4rem; align-items: center; margin: .6rem 0; }
-.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; max-inline-size: 100%; }
 .seg button { border: none; border-radius: 0; background: var(--bg-raised); color: var(--color);
-  padding: .34rem .8rem; font-size: .8rem; cursor: pointer; }
+  padding: .4rem .85rem; font-size: .8rem; cursor: pointer; min-block-size: 44px; min-inline-size: 44px; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem;
   color: var(--muted); margin-top: .6rem; }
@@ -63,16 +73,23 @@ mark.phi.vendor { background: color-mix(in srgb, #8a6d1a 28%, transparent); text
 .token-chain { display: flex; flex-wrap: wrap; gap: 3px; margin-top: .6rem; line-height: 2; }
 .token-chain .t { font-family: var(--font-mono); font-size: .78rem; padding: .05rem .2rem;
   border-radius: 3px; border: 1px solid var(--border); background: var(--bg-raised); }
+.token-chain .t.low { border-color: var(--bad); }
 .token-chain .t b { font-weight: 600; }
-.copy-btn { font: inherit; font-size: .8rem; padding: .34rem .8rem; border-radius: 8px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.copy-btn { font: inherit; font-size: .8rem; padding: .4rem .85rem; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  min-block-size: 44px; min-inline-size: 44px; }
 .copy-btn:hover, .copy-btn:focus-visible { border-color: var(--accent); }
-.counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .45rem;
+.counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .45rem;
   margin: .6rem 0; }
 .counts .c { border: 1px solid var(--border); border-radius: 8px; padding: .35rem .55rem;
   background: var(--bg-raised); font-size: .82rem; }
 .counts .c b { font-size: 1.05rem; display: inline-block; min-inline-size: 1.6rem; }
 .legend-note { font-size: .78rem; color: var(--muted); }
+body :is(button, .button, .chip, .copy-btn, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing: border-box; max-inline-size: 100%;
+}
+body :is(button, .button, .chip, .copy-btn, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+body :is(button, .button, .chip, .copy-btn, select, input[type="number"]) { min-inline-size: 44px; }
 @media (max-width: 560px){ .doc { font-size: .92rem; } .token-chain .t { font-size: .72rem; } }
 `;
 
@@ -104,7 +121,10 @@ export class DeidentEngine {
       this._loadWaiters = [];
     } else if (msg.type === "result" || msg.type === "many") {
       const p = this._pending.get(msg.id);
-      if (p) { this._pending.delete(msg.id); p.resolve(msg); }
+      if (p) {
+        this._pending.delete(msg.id);
+        p.resolve(msg);
+      }
     } else if (msg.type === "error") {
       if (msg.id != null && this._pending.has(msg.id)) {
         this._pending.get(msg.id).reject(new Error(msg.message));
@@ -227,7 +247,9 @@ export function renderRedacted(container, text, spans, style = "redact") {
     .map((s) => ({
       start: s.start,
       end: s.end,
-      text: style === "category" ? `[${ENTITY_META[s.type]?.label.toUpperCase() ?? s.type}]` : "[REDACTED]",
+      text: style === "category"
+        ? `[${ENTITY_META[s.type]?.label.toUpperCase() ?? s.type}]`
+        : "[REDACTED]",
       cls: "phi " + (ENTITY_META[s.type]?.css ?? "id"),
     }));
   assemble(container, text, runs);
@@ -251,18 +273,55 @@ export function renderSurrogates(container, text, spans, seed = 1) {
 // -- synthetic surrogates (clearly fictional, never real patient data) ----------------------------
 
 const SURROGATES = {
-  PATIENT: ["Jamie Rivera", "Alex Chen", "Morgan Lee", "Sam Patel", "Casey Nguyen", "Jordan Kim", "Taylor Brooks", "Riley Morgan"],
-  HCW: ["Dr. Alan Reyes", "Dr. Priya Nair", "Dr. Evan Cole", "Dr. Lena Novak", "Dr. Omar Haddad", "Dr. Grace Lindholm"],
-  HOSPITAL: ["St. Mary's General", "Riverside Medical Center", "Northgate Hospital", "Mercy Regional Medical", "Lakeview Health Center", "Cedar Hill Medical"],
-  DATE: ["02/14/2023", "June 9, 2023", "11/03/2022", "August 22, 2023", "05/30/2022", "December 4, 2023"],
+  PATIENT: [
+    "Jamie Rivera",
+    "Alex Chen",
+    "Morgan Lee",
+    "Sam Patel",
+    "Casey Nguyen",
+    "Jordan Kim",
+    "Taylor Brooks",
+    "Riley Morgan",
+  ],
+  HCW: [
+    "Dr. Alan Reyes",
+    "Dr. Priya Nair",
+    "Dr. Evan Cole",
+    "Dr. Lena Novak",
+    "Dr. Omar Haddad",
+    "Dr. Grace Lindholm",
+  ],
+  HOSPITAL: [
+    "St. Mary's General",
+    "Riverside Medical Center",
+    "Northgate Hospital",
+    "Mercy Regional Medical",
+    "Lakeview Health Center",
+    "Cedar Hill Medical",
+  ],
+  DATE: [
+    "02/14/2023",
+    "June 9, 2023",
+    "11/03/2022",
+    "August 22, 2023",
+    "05/30/2022",
+    "December 4, 2023",
+  ],
   ID: ["MRN 441089", "ID 7392041", "MRN 118573", "ID 903226", "MRN 552647", "ID 318408"],
   PHONE: ["(555) 014-2277", "(555) 010-8843", "(555) 019-5512", "(555) 016-9038"],
-  VENDOR: ["Acme Diagnostics", "MedSystems Ltd.", "Aurora Health Software", "Vertex Medical Tools", "Nimbus Records Inc."],
+  VENDOR: [
+    "Acme Diagnostics",
+    "MedSystems Ltd.",
+    "Aurora Health Software",
+    "Vertex Medical Tools",
+    "Nimbus Records Inc.",
+  ],
 };
 
 function mulberry32(a) {
   return function () {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
@@ -295,7 +354,9 @@ export async function copyText(text, button, live) {
     }
     if (live) live.textContent = "Copied to clipboard.";
     if (button) button.textContent = "Copied ✓";
-    setTimeout(() => { if (button) button.textContent = "Copy"; }, 1600);
+    setTimeout(() => {
+      if (button) button.textContent = "Copy";
+    }, 1600);
   } catch (err) {
     if (live) live.textContent = "Copy failed — select and copy manually.";
     if (button) button.textContent = "Copy failed";

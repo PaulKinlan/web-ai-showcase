@@ -63,22 +63,29 @@ export class CscEngine {
 }
 
 export const CSC_CSS = `
+[hidden] { display: none !important; }
 textarea.prompt { inline-size: 100%; font: inherit; padding: .6rem .7rem; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); min-block-size: 4.2rem; resize: vertical; }
 .gen-out { font-size: 1.15rem; line-height: 2; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--bg-raised); padding: .7rem .8rem; margin-top: .6rem; min-block-size: 3rem; }
+  background: var(--bg-raised); padding: .7rem .8rem; margin-top: .6rem; min-block-size: 3rem; overflow-wrap: anywhere; }
 .gen-out .fix { background: color-mix(in srgb, var(--good) 28%, transparent); border-radius: 4px; padding: 0 .12rem; }
 .gen-out .fix-old { color: var(--muted); text-decoration: line-through; }
 .controls { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: .6rem 0; }
 .sample-row { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.chip { font: inherit; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; min-inline-size: 44px; }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
 .changes { display: flex; flex-direction: column; gap: .3rem; margin-top: .6rem; font-size: .9rem; }
-.changes .c { display: flex; gap: .5rem; align-items: baseline; }
+.changes .c { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
 .changes .c .from { color: var(--muted); text-decoration: line-through; }
 .changes .c .to { color: var(--good); font-weight: 600; }
 .changes .c .conf { font-family: var(--font-mono); font-size: .74rem; color: var(--muted); }
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing: border-box; max-inline-size: 100%;
+}
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+body :is(button, .button, .chip, select, input[type="number"]) { min-inline-size: 44px; }
 `;

@@ -198,45 +198,66 @@ export function renderTokenStrip(container, tokens) {
 export function renderStructure(container, words) {
   const counts = {};
   for (const w of words) counts[w.group] = (counts[w.group] ?? 0) + 1;
-  const ribbon = words.map((w) =>
-    `<span class="ribbon-cell pg-${w.group}" title="${escapeHTML(w.surface)} — ${
-      GROUPS[w.group]?.label ?? w.group
-    }" style="flex:${Math.max(1, w.surface.length)}"></span>`
-  ).join("");
+  const ribbon = document.createElement("div");
+  ribbon.className = "pos-ribbon";
+  ribbon.setAttribute("role", "img");
+  ribbon.setAttribute("aria-label", "Sequence of part-of-speech tags across the sentence");
+  for (const w of words) {
+    const cell = document.createElement("span");
+    cell.className = `ribbon-cell pg-${w.group}`;
+    cell.title = `${w.surface} — ${GROUPS[w.group]?.label ?? w.group}`;
+    cell.style.flex = String(Math.max(1, w.surface.length));
+    ribbon.appendChild(cell);
+  }
   const total = words.length || 1;
-  const bars = Object.keys(GROUPS)
+  const dist = document.createElement("div");
+  dist.className = "dist";
+  Object.keys(GROUPS)
     .filter((g) => counts[g])
     .sort((a, b) => counts[b] - counts[a])
-    .map((g) => {
+    .forEach((g) => {
       const pct = (counts[g] / total) * 100;
-      return `<div class="dist-row">
-        <span class="dist-label"><span class="dist-sw pg-${g}"></span>${GROUPS[g].label}</span>
-        <span class="dist-bar"><span class="dist-fill pg-${g}" style="inline-size:${
-        pct.toFixed(0)
-      }%"></span></span>
-        <span class="dist-n">${counts[g]}</span>
-      </div>`;
-    }).join("");
-  container.innerHTML =
-    `<div class="pos-ribbon" role="img" aria-label="Sequence of part-of-speech tags across the sentence">${ribbon}</div>
-     <div class="dist">${bars}</div>`;
+      const row = document.createElement("div");
+      row.className = "dist-row";
+      const lbl = document.createElement("span");
+      lbl.className = "dist-label";
+      const sw = document.createElement("span");
+      sw.className = `dist-sw pg-${g}`;
+      lbl.append(sw, GROUPS[g].label);
+      const bar = document.createElement("span");
+      bar.className = "dist-bar";
+      const fill = document.createElement("span");
+      fill.className = `dist-fill pg-${g}`;
+      fill.style.inlineSize = `${pct.toFixed(0)}%`;
+      bar.appendChild(fill);
+      const n = document.createElement("span");
+      n.className = "dist-n";
+      n.textContent = String(counts[g]);
+      row.append(lbl, bar, n);
+      dist.appendChild(row);
+    });
+  container.replaceChildren(ribbon, dist);
 }
 
 /** Legend of the universal groups actually present (or all of them). */
 export function renderLegend(container, groups = Object.keys(GROUPS)) {
   container.replaceChildren(...groups.map((g) => {
     const s = document.createElement("span");
-    s.innerHTML = `<span class="sw pg-${g}"></span>${GROUPS[g].label}`;
+    const sw = document.createElement("span");
+    sw.className = `sw pg-${g}`;
+    s.append(sw, GROUPS[g].label);
     return s;
   }));
 }
 
 export const POS_CSS = `
+[hidden] { display: none !important; }
 .pos-input { font: inherit; inline-size: 100%; padding: .6rem .7rem; border-radius: 8px; min-block-size: 4.5rem;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); resize: vertical; }
 .pos-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.pos-chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.pos-chip { font: inherit; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; min-inline-size: 44px; }
 .pos-chip:hover, .pos-chip:focus-visible { border-color: var(--accent); }
 .pos-out { line-height: 2.6; font-size: 1.05rem; margin-top: .6rem; }
 .pos-word { display: inline-flex; align-items: center; gap: .3rem; border-radius: 6px; padding: .1rem .25rem .1rem .4rem;
@@ -260,7 +281,7 @@ export const POS_CSS = `
   border: 1px solid var(--border); }
 .ribbon-cell { background: var(--pg); min-inline-size: 3px; }
 .dist { display: grid; gap: .3rem; }
-.dist-row { display: grid; grid-template-columns: 8.5rem 1fr 2rem; align-items: center; gap: .5rem; font-size: .82rem; }
+.dist-row { display: grid; grid-template-columns: minmax(0, 8.5rem) minmax(2.5rem, 1fr) minmax(2rem, auto); align-items: center; gap: .5rem; font-size: .82rem; }
 .dist-label { display: flex; align-items: center; }
 .dist-bar { block-size: .7rem; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
 .dist-fill { display: block; block-size: 100%; background: var(--pg); }
@@ -272,9 +293,9 @@ export const POS_CSS = `
 .keyword-list, .pill-row { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 .kw-pill { font-family: var(--font-mono); font-size: .82rem; padding: .18rem .55rem; border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--pg) 45%, transparent); background: color-mix(in srgb, var(--pg) 14%, transparent); }
-.madlib-input { font: inherit; font-size: .95rem; inline-size: 7rem; padding: .05rem .3rem; border-radius: 5px;
+.madlib-input { font: inherit; font-size: .95rem; inline-size: 7rem; min-block-size: 44px; min-inline-size: 44px; padding: .25rem .45rem; border-radius: 5px;
   border: 1px dashed var(--accent); background: var(--bg-raised); color: var(--accent); text-align: center; }
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; margin-top: .6rem; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: .6rem; margin-top: .6rem; }
 .stat-card { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); padding: .6rem .8rem; }
 .stat-card b { display: block; font-family: var(--font-display); font-size: 1.5rem; }
 .stat-card span { font-size: .76rem; color: var(--muted); }
@@ -304,4 +325,9 @@ export const POS_CSS = `
   .pg-punct { --pg: #b8b0a6; --pg-ink: #14110d; }
   .pg-other { --pg: #c2bbb0; --pg-ink: #14120d; }
 }
+body :is(button, .button, .pos-chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing: border-box; max-inline-size: 100%;
+}
+body :is(button, .button, .pos-chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+body :is(button, .button, .pos-chip, select, input[type="number"]) { min-inline-size: 44px; }
 `;

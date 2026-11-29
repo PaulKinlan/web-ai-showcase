@@ -244,28 +244,46 @@ export function renderProjection(container, points, labels, { groups = null } = 
     "var(--bad)",
     "var(--warn)",
   ];
-  const dots = points.map((p, i) => {
+  const NS = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs = {}, text = null) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (text !== null) el.textContent = text;
+    return el;
+  };
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "proj-svg",
+    role: "img",
+    "aria-label": "2D PCA projection of the sentence embeddings",
+  });
+  svg.append(
+    svgEl("line", { x1: pad, y1: H - pad, x2: W - pad, y2: H - pad, class: "proj-axis" }),
+    svgEl("line", { x1: pad, y1: pad, x2: pad, y2: H - pad, class: "proj-axis" }),
+    svgEl(
+      "text",
+      { x: W - pad, y: H - pad + 20, "text-anchor": "end", class: "proj-axis-label" },
+      "PC1 →",
+    ),
+    svgEl("text", { x: pad - 6, y: pad - 10, class: "proj-axis-label" }, "PC2 ↑"),
+  );
+  points.forEach((p, i) => {
     const cx = sx(p.x), cy = sy(p.y);
     const fill = groups ? palette[groups[i] % palette.length] : "var(--accent)";
-    const label = (labels[i] || "").replace(/[<>&]/g, "");
+    const label = labels[i] || "";
     const clipped = label.length > 22 ? label.slice(0, 21) + "…" : label;
-    return `<g>
-      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="${fill}"></circle>
-      <text x="${(cx + 9).toFixed(1)}" y="${(cy + 4).toFixed(1)}" class="proj-label">S${
-      i + 1
-    } ${clipped}</text>
-    </g>`;
-  }).join("");
-  container.innerHTML =
-    `<svg viewBox="0 0 ${W} ${H}" class="proj-svg" role="img" aria-label="2D PCA projection of the sentence embeddings">
-      <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" class="proj-axis"></line>
-      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" class="proj-axis"></line>
-      <text x="${W - pad}" y="${
-      H - pad + 20
-    }" text-anchor="end" class="proj-axis-label">PC1 →</text>
-      <text x="${pad - 6}" y="${pad - 10}" class="proj-axis-label">PC2 ↑</text>
-      ${dots}
-    </svg>`;
+    const g = svgEl("g");
+    g.append(
+      svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 6, fill }),
+      svgEl(
+        "text",
+        { x: (cx + 9).toFixed(1), y: (cy + 4).toFixed(1), class: "proj-label" },
+        `S${i + 1} ${clipped}`,
+      ),
+    );
+    svg.appendChild(g);
+  });
+  container.replaceChildren(svg);
 }
 
 /** Render a ranked semantic-search result list into `container`. `hits` = [{text, score, group?}]. */
@@ -314,6 +332,7 @@ export const EMBEDDING_CSS = `
 .sim-matrix { border-collapse: collapse; font-family: var(--font-mono); font-size: .8rem; margin-top: .5rem; }
 .sim-matrix th, .sim-matrix td {
   border: 1px solid var(--border); padding: .3rem .45rem; text-align: center; min-inline-size: 3rem;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .sim-matrix thead th, .sim-matrix tbody th { color: var(--muted); background: var(--bg-raised); font-weight: 600; }
 .sim-matrix td.diag { outline: 2px solid var(--border-strong); outline-offset: -2px; }
@@ -343,13 +362,29 @@ export const EMBEDDING_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
+[hidden] { display: none !important; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; align-items: start; }
 .cmp-table { border-collapse: collapse; font-family: var(--font-mono); font-size: .82rem; margin-top: .6rem; inline-size: 100%; }
 .cmp-table th, .cmp-table td { border: 1px solid var(--border); padding: .35rem .55rem; text-align: center; }
 .cmp-table th:first-child, .cmp-table td:first-child { text-align: start; }
 .cmp-table thead th { background: var(--bg-raised); color: var(--muted); }
 .cmp-pair { color: var(--color); }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--border);
-  background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.chip { font: inherit; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--bg-raised); color: var(--color); cursor: pointer; display: inline-flex; align-items: center;
+  justify-content: center; min-block-size: 44px; min-inline-size: 44px; }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing: border-box; max-inline-size: 100%;
+}
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+body :is(button, .button, .chip, select, input[type="number"]) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; max-inline-size: 100%; }
+.check-toggle {
+  display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px;
+  font-size: .82rem; cursor: pointer;
+}
+.check-toggle input[type="checkbox"], .check-toggle input[type="radio"] {
+  flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px;
+  margin: 0; cursor: pointer;
+}
 `;

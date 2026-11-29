@@ -95,12 +95,23 @@ export function renderScores(container, scored, multiLabel) {
     row.className = "zs-row" + (i === 0 ? " top" : "");
     // Single-label: softmax across labels (sum 1); multi-label: each independent.
     const w = (multiLabel ? s.score : s.score / max) * 100;
-    row.innerHTML =
-      `<div class="zs-head"><span class="zs-label" dir="auto">${escapeHTML(s.label)}</span>` +
-      `<span class="zs-score">${(s.score * 100).toFixed(1)}%</span></div>` +
-      `<div class="zs-bar"><span class="zs-fill" style="inline-size:${
-        w.toFixed(1)
-      }%"></span></div>`;
+    const head = document.createElement("div");
+    head.className = "zs-head";
+    const lbl = document.createElement("span");
+    lbl.className = "zs-label";
+    lbl.dir = "auto";
+    lbl.textContent = s.label;
+    const sc = document.createElement("span");
+    sc.className = "zs-score";
+    sc.textContent = `${(s.score * 100).toFixed(1)}%`;
+    head.append(lbl, sc);
+    const bar = document.createElement("div");
+    bar.className = "zs-bar";
+    const fill = document.createElement("span");
+    fill.className = "zs-fill";
+    fill.style.inlineSize = `${w.toFixed(1)}%`;
+    bar.appendChild(fill);
+    row.append(head, bar);
     return row;
   }));
 }
@@ -119,21 +130,43 @@ export function renderNLI(container, nli, classNames) {
     const row = document.createElement("div");
     row.className = "nli-row";
     const ent = entIdx >= 0 ? n.probs[entIdx] : 0;
-    const seg = n.probs.map((p, i) =>
-      `<span class="nli-seg" style="inline-size:${(p * 100).toFixed(1)}%;background:${
-        colorFor(classNames[i])
-      }" title="${escapeHTML(classNames[i])}: ${(p * 100).toFixed(1)}%"></span>`
-    ).join("");
-    const legend = classNames.map((c, i) =>
-      `<span class="nli-k">${escapeHTML(c)} ${(n.probs[i] * 100).toFixed(0)}%</span>`
-    ).join("");
-    const hyp = n.hypothesis
-      ? `<p class="nli-hyp" dir="auto">hypothesis: “${escapeHTML(n.hypothesis)}”</p>`
-      : "";
-    row.innerHTML =
-      `<div class="nli-head"><span class="nli-label" dir="auto">${escapeHTML(n.label)}</span>` +
-      `<span class="nli-ent">entailment ${(ent * 100).toFixed(1)}%</span></div>` +
-      hyp + `<div class="nli-stack">${seg}</div><div class="nli-legend">${legend}</div>`;
+    const head = document.createElement("div");
+    head.className = "nli-head";
+    const lbl = document.createElement("span");
+    lbl.className = "nli-label";
+    lbl.dir = "auto";
+    lbl.textContent = n.label;
+    const entEl = document.createElement("span");
+    entEl.className = "nli-ent";
+    entEl.textContent = `entailment ${(ent * 100).toFixed(1)}%`;
+    head.append(lbl, entEl);
+    row.appendChild(head);
+    if (n.hypothesis) {
+      const hyp = document.createElement("p");
+      hyp.className = "nli-hyp";
+      hyp.dir = "auto";
+      hyp.textContent = `hypothesis: “${n.hypothesis}”`;
+      row.appendChild(hyp);
+    }
+    const stack = document.createElement("div");
+    stack.className = "nli-stack";
+    n.probs.forEach((p, i) => {
+      const seg = document.createElement("span");
+      seg.className = "nli-seg";
+      seg.style.inlineSize = `${(p * 100).toFixed(1)}%`;
+      seg.style.background = colorFor(classNames[i]);
+      seg.title = `${classNames[i]}: ${(p * 100).toFixed(1)}%`;
+      stack.appendChild(seg);
+    });
+    const legend = document.createElement("div");
+    legend.className = "nli-legend";
+    classNames.forEach((c, i) => {
+      const item = document.createElement("span");
+      item.className = "nli-k";
+      item.textContent = `${c} ${(n.probs[i] * 100).toFixed(0)}%`;
+      legend.appendChild(item);
+    });
+    row.append(stack, legend);
     return row;
   }));
 }
@@ -179,6 +212,7 @@ export const LANG_SAMPLES = [
 ];
 
 export const MZEROSHOT_CSS = `
+[hidden] { display: none !important; }
 .zs-list { display: flex; flex-direction: column; gap: .5rem; margin-top: .5rem; }
 .zs-row { border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); padding: .45rem .7rem; }
 .zs-row.top { border-color: var(--accent); border-inline-start: 4px solid var(--accent); }
@@ -202,13 +236,19 @@ export const MZEROSHOT_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .25rem .6rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.chip { font: inherit; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; min-inline-size: 44px; }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: .25rem; font-size: .82rem; margin-top: .6rem; }
 .field textarea, .field input[type=text] { font: inherit; padding: .45rem .55rem; border: 1px solid var(--border);
   border-radius: 6px; background: var(--bg-raised); color: var(--color); inline-size: 100%; box-sizing: border-box; }
 .sample-row { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
 .check-toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .82rem; cursor: pointer; }
-.check-toggle input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
+.check-toggle input[type="checkbox"], .check-toggle input[type="radio"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing: border-box; max-inline-size: 100%;
+}
+body :is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+body :is(button, .button, .chip, select, input[type="number"]) { min-inline-size: 44px; }
 `;

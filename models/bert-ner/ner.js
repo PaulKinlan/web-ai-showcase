@@ -153,11 +153,12 @@ export const NER_CSS = `
 .ner-input { font: inherit; inline-size: 100%; padding: .6rem .7rem; border-radius: 8px; min-block-size: 4.5rem;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); resize: vertical; }
 .ner-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ner-chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.ner-chip { font: inherit; font-size: .78rem; padding: .35rem .75rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px; min-inline-size: 44px; }
 .ner-chip:hover, .ner-chip:focus-visible { border-color: var(--accent); }
-.ner-out { line-height: 2.3; font-size: 1.05rem; margin-top: .5rem; }
-.ent { border-radius: 5px; padding: .08rem .2rem .08rem .3rem; white-space: nowrap;
+.ner-out { line-height: 2.3; font-size: 1.05rem; margin-top: .5rem; overflow-wrap: anywhere; }
+.ent { border-radius: 5px; padding: .08rem .2rem .08rem .3rem; overflow-wrap: anywhere;
   border: 1px solid transparent; }
 .ent-tag { font-family: var(--font-mono); font-size: .6rem; font-weight: 700; vertical-align: .12em;
   margin-inline-start: .28rem; padding: .02rem .22rem; border-radius: 4px; letter-spacing: .04em; }
@@ -200,4 +201,19 @@ export const NER_CSS = `
 .readout b { color: var(--color); font-weight: 600; }
 .graph-wrap { margin-top: .6rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); overflow: hidden; }
 .graph-wrap svg { display: block; inline-size: 100%; block-size: auto; }
+[hidden] { display: none !important; }
+body :is(button, .button, .ner-chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) {
+  box-sizing: border-box; max-inline-size: 100%;
+}
+body :is(button, .button, .ner-chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+body :is(button, .button, .ner-chip, select, input[type="number"]) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; max-inline-size: 100%; }
+.check-toggle {
+  display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px;
+  font-size: .82rem; cursor: pointer;
+}
+.check-toggle input[type="checkbox"], .check-toggle input[type="radio"] {
+  flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px;
+  margin: 0; cursor: pointer;
+}
 `;
