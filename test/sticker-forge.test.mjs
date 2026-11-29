@@ -564,7 +564,12 @@ test("sticker-forge satisfies app-shell, zero hex/innerHTML/pins, vm.Script show
   assert.match(html, /closedby="any"/);
   assert.match(html, /accept="image\/\*"/);
   assert.doesNotMatch(html, /type="file"[^>]*\bhidden\b/);
-  assert.equal((html.match(/public\/image-credit\.js/g) || []).length, 1);
+  assert.doesNotMatch(
+    html,
+    /public\/image-credit\.js/,
+    "must not load image-credit.js alongside renderSampleCredit() to prevent duplicate .img-credit at root origin",
+  );
+  assert.match(html, /class="sf-sample-strip"/);
   assert.match(html, /initStudioBar/);
   assert.match(html, /modern-web-guidance consulted/);
 
@@ -594,8 +599,12 @@ test("sticker-forge satisfies app-shell, zero hex/innerHTML/pins, vm.Script show
   assert.match(js, /s2ReleasedAt\s*=\s*-Infinity/);
   assert.match(js, /getSnapshot\?\.\(\)/);
   assert.match(js, /function clearInputError\(\)/);
+  assert.match(js, /title:\s*plate\.attribution/);
+  assert.match(js, /!state\.busy\.detect/);
+  assert.match(js, /function paintStickerCanvas\(/);
 
   const css = files.find(([n]) => n === "styles.css")[1];
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);

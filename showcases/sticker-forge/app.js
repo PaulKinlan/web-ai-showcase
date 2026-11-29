@@ -1100,20 +1100,11 @@ export function initStickerForge({
     cutCtx = cutCanvas.getContext("2d");
     cutCtx.putImageData(new ImageData(sticker.rgba, sticker.width, sticker.height), 0, 0);
 
-    previewCanvas.width = sticker.width;
-    previewCanvas.height = sticker.height;
-    const pctx = previewCanvas.getContext("2d");
-    pctx.clearRect(0, 0, sticker.width, sticker.height);
-    if (state.shadowElevation) {
-      pctx.save();
-      pctx.shadowColor = "rgb(25 24 22 / 0.28)";
-      pctx.shadowBlur = Math.max(4, Math.round(Math.min(sticker.width, sticker.height) * 0.04));
-      pctx.shadowOffsetY = 4;
-      pctx.drawImage(cutCanvas, 0, 0);
-      pctx.restore();
-    } else {
-      pctx.drawImage(cutCanvas, 0, 0);
-    }
+    paintStickerCanvas(previewCanvas, cutCanvas, {
+      width: sticker.width,
+      height: sticker.height,
+      shadowElevation: state.shadowElevation,
+    });
 
     const theme = getVinylThemeById(state.vinylThemeId);
     previewMetaEl.textContent =
@@ -1121,6 +1112,34 @@ export function initStickerForge({
     updateDiagnostics();
     scheduleWorkbenchRender();
     syncControls();
+  }
+
+  function paintStickerCanvas(
+    targetCanvas,
+    sourceStickerCanvas,
+    { width, height, shadowElevation },
+  ) {
+    if (shadowElevation) {
+      const blur = Math.max(4, Math.round(Math.min(width, height) * 0.04));
+      const offsetY = 4;
+      const pad = blur + offsetY + 2;
+      targetCanvas.width = width + pad * 2;
+      targetCanvas.height = height + pad * 2;
+      const ctx = targetCanvas.getContext("2d");
+      ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+      ctx.save();
+      ctx.shadowColor = "rgb(25 24 22 / 0.28)";
+      ctx.shadowBlur = blur;
+      ctx.shadowOffsetY = offsetY;
+      ctx.drawImage(sourceStickerCanvas, pad, pad);
+      ctx.restore();
+    } else {
+      targetCanvas.width = width;
+      targetCanvas.height = height;
+      const ctx = targetCanvas.getContext("2d");
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(sourceStickerCanvas, 0, 0);
+    }
   }
 
   // ── Canvas Rendering: Workbench + Collage Board ────────────────────────────
@@ -1510,8 +1529,11 @@ export function initStickerForge({
 
   // ── Stage 1: RT-DETRv2 Automatic Object Proposals ──────────────────────────
 
-  async function runProposalScan() {
+  async function runProposalScan({ force = false } = {}) {
     if (!state.ready.stage1 || !state.sourceRgba || state.hasInputError || state.readingFile) {
+      return null;
+    }
+    if (!force && state.busy.detect) {
       return null;
     }
     const mySeq = ++state.detectSeq;
@@ -1884,9 +1906,14 @@ export function initStickerForge({
     updateDiagnostics();
     syncControls();
     if (state.hasInputError || state.readingFile || !state.sourceRgba) return;
-    if (stageId === "stage1" && !state.rtdetrMetrics) {
+    if (stageId === "stage1" && !state.rtdetrMetrics && !state.busy.detect) {
       void runProposalScan();
-    } else if (stageId === "stage2" && !state.packing && state.embeddedKey !== state.imageKey) {
+    } else if (
+      stageId === "stage2" &&
+      !state.packing &&
+      state.embeddedKey !== state.imageKey &&
+      !state.busy.embed
+    ) {
       void ensureSamEmbedded().then((ok) => {
         if (ok && state.proposals.length && !state.points.length) {
           void activateProposal(state.proposals[0]);
@@ -2003,10 +2030,10 @@ export function initStickerForge({
           if (state.packing || state.hasInputError || state.readingFile || !state.sourceRgba) {
             return;
           }
-          if (state.ready.stage1 && !state.rtdetrMetrics) {
+          if (state.ready.stage1 && !state.rtdetrMetrics && !state.busy.detect) {
             void runProposalScan();
           }
-          if (state.ready.stage2 && state.embeddedKey !== state.imageKey) {
+          if (state.ready.stage2 && state.embeddedKey !== state.imageKey && !state.busy.embed) {
             void ensureSamEmbedded().then((ok) => {
               if (ok && state.proposals.length && !state.points.length) {
                 void activateProposal(state.proposals[0]);
@@ -2213,6 +2240,7 @@ export function initStickerForge({
       const img = el("img", {
         src: plate.relSrc,
         alt: plate.alt,
+        title: plate.attribution,
         width: "52",
         height: "40",
         loading: "lazy",
@@ -2290,7 +2318,7 @@ export function initStickerForge({
     syncControls();
   });
 
-  rescanBtn.addEventListener("click", () => void runProposalScan());
+  rescanBtn.addEventListener("click", () => void runProposalScan({ force: true }));
 
   for (const btn of toolGroupEl.querySelectorAll("button[data-tool]")) {
     btn.addEventListener("click", () => {
@@ -2448,6 +2476,9 @@ export function initStickerForge({
     state.boardItems = state.boardHistory.entries[state.boardHistory.index].map((it) => ({
       ...it,
     }));
+    if (state.selectedBoardId && !state.boardItems.some((it) => it.id === state.selectedBoardId)) {
+      state.selectedBoardId = state.boardItems[state.boardItems.length - 1]?.id || null;
+    }
     updateDiagnostics();
     scheduleBoardRender();
     syncControls();
@@ -2464,7 +2495,13 @@ export function initStickerForge({
   downloadStickerPngBtn.addEventListener("click", async () => {
     if (!state.cutSticker) return;
     try {
-      const encoded = await encodeCanvasBlob(previewCanvas, { mime: "image/png" });
+      const exportCanvas = document.createElement("canvas");
+      paintStickerCanvas(exportCanvas, cutCanvas, {
+        width: state.cutSticker.width,
+        height: state.cutSticker.height,
+        shadowElevation: state.shadowElevation,
+      });
+      const encoded = await encodeCanvasBlob(exportCanvas, { mime: "image/png" });
       triggerBlobDownload(
         `sticker-forge-${state.sampleId || "cutout"}.png`,
         encoded.blob,
