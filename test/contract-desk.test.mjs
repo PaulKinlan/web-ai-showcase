@@ -551,6 +551,11 @@ test("contract-desk satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design toke
   assert.match(html, /<nav class="studio-brand crumbs" aria-label="Breadcrumb">/);
   assert.match(html, /<main id="content" tabindex="-1">/);
   assert.match(html, /<div data-model-pack><\/div>/);
+  assert.doesNotMatch(html, /class="studio-pills"/, "must not clutter .studio-bar with pill badges");
+  assert.ok(
+    html.indexOf('class="studio-workspace"') < html.indexOf("<div data-model-pack></div>"),
+    "studio-workspace must sit above Engine & Local Models pack bar",
+  );
   assert.ok(
     html.indexOf("<div data-model-pack></div>") < html.indexOf("cd-stage-cards"),
     "Pack Bar must sit above .cd-stage-cards",
@@ -623,7 +628,9 @@ test("contract-desk satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design toke
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage2)));
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.stage3)));
 
+  assert.match(js, /tuckIndividual:\s*true/);
   const css = files.find(([n]) => n === "styles.css")[1];
+  assert.doesNotMatch(css, /\.file-btn\s*\{[^}]*dashed/s, ".file-btn must use solid border, not dashed");
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);

@@ -1121,16 +1121,16 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
     const sim = state.simResult;
     if (!sim) {
       simSocialScore.textContent = state.ready.stage1
-        ? "Click Simulate Signal"
-        : "Stage 1 not loaded";
+        ? "Click Simulate"
+        : "Model not loaded";
       simFinancialScore.textContent = state.ready.stage2
-        ? "Click Simulate Signal"
-        : "Stage 2 not loaded";
+        ? "Click Simulate"
+        : "Model not loaded";
       simDivergenceCard.dataset.tier = "idle";
       simDivergenceHeadline.textContent = "Awaiting simulation";
       simDivergenceDetail.textContent =
-        "Edit the text above or click 'Inspect in Simulator' on any signal card to compare Social vs Financial polarity and NLI topic entailment.";
-      simNliOrder.textContent = "classNames: –";
+        "Edit the text above or click Inspect on any signal to compare social vs. financial framing.";
+      simNliOrder.textContent = "Ready when loaded";
       simNliBody.replaceChildren(
         el(
           "tr",
@@ -1138,7 +1138,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
           el("td", {
             colspan: "5",
             class: "muted",
-            textContent: "Run Stage 3 (DeBERTa-v3 NLI) to inspect live entailment probabilities.",
+            textContent: "Load local models below to score topic confidence.",
           }),
         ),
       );
@@ -1153,7 +1153,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
         (s.netPolarity * 100).toFixed(1)
       } pts · ${sim.socialMs} ms${sim.socialPreprocess?.changed ? " · @user/http" : ""})`;
     } else {
-      simSocialScore.textContent = "Stage 1 not loaded";
+      simSocialScore.textContent = "Model not loaded";
     }
 
     if (sim.financial) {
@@ -1164,7 +1164,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
         (f.netPolarity * 100).toFixed(1)
       } pts · ${sim.financialMs} ms)`;
     } else {
-      simFinancialScore.textContent = "Stage 2 not loaded";
+      simFinancialScore.textContent = "Model not loaded";
     }
 
     const div = computeSignalDivergence(sim.social, sim.financial);
@@ -1173,7 +1173,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
     simDivergenceDetail.textContent = div.framing;
 
     if (sim.nliMapped) {
-      simNliOrder.textContent = `classNames: ${sim.nliMapped.classNames.join(" / ")}`;
+      simNliOrder.textContent = sim.nliMapped.classNames.join(" / ");
       const scoreMap = new Map((sim.topicScored || []).map((t) => [t.label, t.score]));
       simNliBody.replaceChildren(
         ...sim.nliMapped.rows.map((row) =>
@@ -1198,7 +1198,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
         ),
       );
     } else {
-      simNliOrder.textContent = "classNames: –";
+      simNliOrder.textContent = "Topic model not loaded";
       simNliBody.replaceChildren(
         el(
           "tr",
@@ -1206,7 +1206,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
           el("td", {
             colspan: "5",
             class: "muted",
-            textContent: "Stage 3 (DeBERTa-v3 NLI) not loaded.",
+            textContent: "Topic classifier not loaded yet.",
           }),
         ),
       );
@@ -1282,7 +1282,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
       void runSignalPipeline();
     } else {
       setStatus(
-        `${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} signals). Load the 3 models above to score sentiment & divergence locally.`,
+        `${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} signals). Load the local models in Engine & Local Models below to score sentiment & divergence.`,
       );
     }
   }
@@ -1759,10 +1759,10 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2, loaders.stage3],
-      title: "Brand Pulse 3-Model CPU WASM Stack (~295.9 MB · Zero WebGPU Required)",
+      title: "Brand Pulse Local Model Pack (~295.9 MB · CPU WASM)",
       description:
         "Downloads & initialises Social Sentiment (Twitter-RoBERTa), Financial Sentiment (DistilRoBERTa), and Zero-Shot Topic Triage (DeBERTa-v3 NLI) strictly off the main thread.",
-      tuckIndividual: false,
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {

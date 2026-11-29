@@ -1016,7 +1016,7 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     } else if (clause.riskStatus === "cancelled") {
       inspectorScorePill.textContent = "Cancelled — partial";
     } else {
-      inspectorScorePill.textContent = `${clause.wordCount} words · Awaiting NLI`;
+      inspectorScorePill.textContent = `${clause.wordCount} words · Not audited yet`;
     }
 
     const entitySpans = clause.entities?.spans || [];
@@ -1028,9 +1028,7 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     const hlRes = applyClauseHighlights(clauseHighlightSurface, clause.text, highlightSpans, {
       preferCustomHighlights: state.preferCustomHighlights,
     });
-    highlightModePill.textContent = hlRes.mode === "css-highlights"
-      ? `CSS.highlights (${hlRes.rangeCount} ranges)`
-      : `<mark> DOM fallback (${hlRes.rangeCount} spans)`;
+    highlightModePill.textContent = `${hlRes.rangeCount} highlight${hlRes.rangeCount === 1 ? "" : "s"}`;
 
     if (posture) {
       const sorted = [...posture.entries].sort((a, b) => b.score - a.score);
@@ -1083,7 +1081,7 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
           class: "cd-empty-msg",
           textContent: clause.riskStatus === "cancelled"
             ? "Cancelled — partial audit."
-            : "Run Stage 2 (Clause Risk NLI) to inspect entailment probabilities per risk label.",
+            : "Load local models below and click Audit Clauses to score clause risks.",
         }),
       );
       inspectorRedlines.replaceChildren();
@@ -1095,9 +1093,9 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     if (!res) {
       qaVerdictCard.dataset.state = "idle";
       qaAnswerText.textContent = state.ready.stage3
-        ? "Pick a preset due-diligence question or type your own to extract an exact span."
-        : "Load Stage 3 (DistilBERT SQuAD, 66.98 MB) above to run extractive contract Q&A.";
-      qaMetricsMeta.textContent = "SQuAD v1.1 span + logit margin + token audit";
+        ? "Pick a common legal question or type your own to extract an exact answer."
+        : "Load local models in Engine & Local Models below to extract answers from the contract.";
+      qaMetricsMeta.textContent = "Extractive answer span and confidence score";
     } else {
       qaVerdictCard.dataset.state = res.logitMargin >= 1 ? "answered" : "low-margin";
       qaAnswerText.textContent = res.answer
@@ -1228,7 +1226,7 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
       void runContractAudit();
     } else {
       setStatus(
-        `${title} loaded (${state.clauses.length} clauses). Initialise the 3 models above to audit clauses locally.`,
+        `${title} loaded (${state.clauses.length} clauses). Load the local models in Engine & Local Models below to audit clauses.`,
       );
     }
   }
@@ -1846,10 +1844,10 @@ export function initContractDesk({ createModelLoader, createModelPack, initStudi
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2, loaders.stage3],
-      title: "Contract Desk 3-Model CPU WASM Stack (~220 MB · Zero WebGPU Required)",
+      title: "Contract Desk Local Model Pack (~220 MB · CPU WASM)",
       description:
         "Downloads & initialises DistilBERT-NER (65.8 MB), DeBERTa-v3 Clause Risk NLI (87.3 MB), and DistilBERT SQuAD Q&A (67.0 MB) strictly off the main thread.",
-      tuckIndividual: false,
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {

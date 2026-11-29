@@ -790,6 +790,12 @@ test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero i
   assert.match(html, /rel="canonical" href="https:\/\/webai\.show\/showcases\/photo-darkroom\/"/);
   assert.match(html, /<body class="app-shell">/, "must adopt Wave 10 full-bleed body.app-shell");
   assert.match(html, /class="studio-bar"/, "must adopt .studio-bar header");
+  assert.doesNotMatch(html, /class="studio-pills"/, "must not clutter .studio-bar with pill badges");
+  assert.match(html, /id="studio-app-popover"[\s\S]*https:\/\/darkroom\.webai\.show/, "must keep standalone popover");
+  assert.ok(
+    html.indexOf('class="studio-workspace"') < html.indexOf('id="models-section"'),
+    "studio-workspace must sit above Engine & Local Models section",
+  );
   assert.match(html, /<main[\s>][\s\S]*<\/main>/, "must include <main> landmark");
   assert.match(html, /class="skip-link/, "must include skip link");
   assert.match(html, /min-block-size:\s*44px/, "must enforce >=44px tap target height");

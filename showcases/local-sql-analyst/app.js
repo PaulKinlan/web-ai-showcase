@@ -1406,7 +1406,7 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
       return null;
     }
     if (!state.ready.embed && !state.ready.sql) {
-      setStatus("Load Stage 1 (BGE-Small) and/or Stage 2 (T5-Small) above first.", "err");
+      setStatus("Load the local AI models in Engine & Local Models below first.", "err");
       return null;
     }
 
@@ -1775,10 +1775,10 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.embed, loaders.sql],
-      title: "Local SQL Analyst 2-Model Pack",
+      title: "Local SQL Analyst Model Pack (~115.25 MB · CPU WASM)",
       description:
         `Downloads & initialises BGE-Small schema linker (${EMBED_SIZE_MB} MB ${EMBED_LICENSE}) + T5-Small Text-to-SQL (${SQL_SIZE_MB} MB ${SQL_LICENSE}) in CPU WASM (~${TOTAL_PACK_SIZE_MB} MB total, zero WebGPU required).`,
-      tuckIndividual: false,
+      tuckIndividual: true,
     });
     packBar.subscribe((packSnap) => {
       state.packing = packSnap.state === "busy";
@@ -1883,7 +1883,7 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
   clearOpfsBtn.addEventListener("click", async () => {
     await opfsStore.clear();
     state.hasSavedOpfs = false;
-    opfsStatusPill.textContent = opfsStore.isSupported() ? "OPFS ready" : "OPFS unavailable";
+    opfsStatusPill.textContent = opfsStore.isSupported() ? "Local storage ready" : "Local storage unavailable";
     syncControls();
     setStatus("Cleared OPFS saved table workspace.");
   });
@@ -2071,7 +2071,7 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
     state.hasSavedOpfs = Boolean(existing?.tables?.length);
     opfsStatusPill.textContent = state.hasSavedOpfs
       ? `OPFS saved (${existing.tables.length} tbl)`
-      : "OPFS ready";
+      : "Local storage ready";
     syncControls();
   })();
 

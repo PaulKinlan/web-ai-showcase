@@ -481,6 +481,17 @@ test("static hygiene: zero innerHTML, zero raw hex, [hidden] rule, worker epoch 
   assert.match(html, /sql\.webai\.show/);
   assert.match(html, /data-model-pack/);
   assert.match(html, /class="loaders-strip stage-cards"/);
+  assert.doesNotMatch(html, /class="studio-pills"/, "must not clutter .studio-bar with pill badges");
+  assert.ok(
+    html.indexOf('class="studio-workspace"') < html.indexOf("<div data-model-pack></div>"),
+    "studio-workspace must sit above Engine & Local Models pack bar",
+  );
+  assert.ok(
+    html.indexOf("<div data-model-pack></div>") < html.indexOf('class="loaders-strip stage-cards"'),
+    "Pack Bar must sit above .loaders-strip.stage-cards",
+  );
+  assert.match(read("showcases/local-sql-analyst/app.js"), /tuckIndividual:\s*true/);
+  assert.doesNotMatch(css, /\.file-btn\s*\{[^}]*dashed/s, ".file-btn must use solid border, not dashed");
   assert.match(html, /Xenova\/bge-small-en-v1\.5/);
   assert.match(html, /Xenova\/t5-small-awesome-text-to-sql/);
 

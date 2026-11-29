@@ -938,22 +938,22 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     const hasSource = Boolean(state.degradedRgba);
 
     if (fastLoaded === 2) {
-      fastPackBtn.textContent = "Fast Pack Ready (5 MB)";
+      fastPackBtn.textContent = `Fast Pack Ready (${FAST_PACK_SIZE_MB} MB)`;
       fastPackBtn.disabled = true;
     } else {
       fastPackBtn.textContent = state.packing
         ? "Loading Fast Pack…"
-        : `Download Fast Pack (Low-Light + Dehaze · ${FAST_PACK_SIZE_MB} MB)`;
+        : `Download Fast Pack (${FAST_PACK_SIZE_MB} MB)`;
       fastPackBtn.disabled = state.busy || state.packing;
     }
 
     if (allLoaded === 4) {
-      allPackBtn.textContent = `All 4 Stages Ready (~${ALL_STAGES_SIZE_MB} MB)`;
+      allPackBtn.textContent = `All 4 Models Ready (~${ALL_STAGES_SIZE_MB} MB)`;
       allPackBtn.disabled = true;
     } else {
       allPackBtn.textContent = state.packing
-        ? "Loading Stages…"
-        : `Download All 4 Stages (~${ALL_STAGES_SIZE_MB} MB)`;
+        ? "Loading Models…"
+        : `All 4 Models (~${ALL_STAGES_SIZE_MB} MB)`;
       allPackBtn.disabled = state.busy || state.packing;
     }
 
@@ -1017,13 +1017,13 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
       ui.card.dataset.enabled = cfg.enabled ? "true" : "false";
 
       if (!ready) {
-        ui.badge.textContent = `${STAGE_BY_ID[id].sizeMB} MB · Load`;
+        ui.badge.textContent = `${STAGE_BY_ID[id].sizeMB} MB`;
         ui.badge.className = "stage-pill";
       } else if (step?.action === "reuse" && cached) {
         ui.badge.textContent = `Cached · ${cached.ms} ms`;
         ui.badge.className = "stage-pill is-ready";
       } else if (cfg.enabled) {
-        ui.badge.textContent = "Ready · Queued";
+        ui.badge.textContent = "Ready";
         ui.badge.className = "stage-pill is-ready";
       } else {
         ui.badge.textContent = "Ready · Off";
@@ -1827,7 +1827,9 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
         syncPackAndActionButtons();
         await runRestorationPipeline();
       } else if (failedCount > 0) {
-        setStatus(`One or more stages in ${label} could not load. Check the stage loader panels below to retry.`, "err");
+        const modelsDisclosure = $("modelsDisclosure");
+        if (modelsDisclosure) modelsDisclosure.open = true;
+        setStatus(`One or more models in ${label} could not load. Expand Engine & Local Models below to retry.`, "err");
       }
     } finally {
       state.packing = false;
@@ -1892,14 +1894,14 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     const meta = document.createElement("div");
     meta.className = "recipe-meta";
     const title = document.createElement("strong");
-    title.textContent = stage.title;
+    title.textContent = stage.title.replace(/^Stage \d+\s*·\s*/, "");
     const sub = document.createElement("span");
-    sub.textContent = `${stage.modelName} · ${stage.sizeMB} MB · ${stage.license}`;
+    sub.textContent = stage.modelName;
     meta.append(title, sub);
 
     const badge = document.createElement("span");
     badge.className = "stage-pill";
-    badge.textContent = `${stage.sizeMB} MB · Load`;
+    badge.textContent = `${stage.sizeMB} MB`;
 
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
@@ -1916,7 +1918,7 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     const blendLabel = document.createElement("label");
     const blendId = `blend-${stage.id}`;
     blendLabel.setAttribute("for", blendId);
-    blendLabel.textContent = "Wet/Dry";
+    blendLabel.textContent = "Strength";
 
     const blendInput = document.createElement("input");
     blendInput.type = "range";
