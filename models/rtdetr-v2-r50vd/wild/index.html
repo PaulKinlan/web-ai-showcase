@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/rtdetr-v2-r50vd/wild/" />
+    <meta property="og:url" content="https://webai.show/models/rtdetr-v2-r50vd/wild/" />
+    <title>RT-DETRv2 R50vd Wild — Robustness Stress Lab (Scale, Crop, Blur, Low-Light, JPEG) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test Baidu RT-DETRv2 R50vd (onnx-community/rtdetr_v2_r50vd-ONNX, 44.33 MB q8 WASM) live in your browser across 50% downscale, 65% centre crop, defocus blur, low-light contrast, and heavy JPEG compression — measuring live IoU and confidence drift."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../rtdetr-v2-r50.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">RT-DETRv2 R50vd</a>
+      <span aria-hidden="true">/</span>
+      <span>Wild</span>
+    </nav>
+
+    <header>
+      <div class="rd-badges">
+        <span class="rd-badge">use case · wild</span>
+        <span class="rd-badge">onnx-community/rtdetr_v2_r50vd-ONNX · q8 WASM</span>
+        <span class="rd-badge">IoU &amp; confidence drift probes</span>
+        <span class="rd-badge">Apache-2.0</span>
+      </div>
+      <h1>Wild Robustness Stress Lab: Scale, Crop, Blur, Contrast &amp; JPEG</h1>
+      <p class="lede">
+        Real-world camera frames are rarely clean studio photos. Apply real offscreen-canvas transforms —
+        <strong>50% downscale</strong>, <strong>65% centre crop</strong>, <strong>2.5 px defocus blur</strong>,
+        <strong>low-light / low-contrast</strong>, and <strong>q=0.18 JPEG compression</strong> — then measure
+        RT-DETRv2 R50vd's live bounding-box IoU, recall, and confidence drift against the clean baseline pass.
+      </p>
+      <nav class="ladder-nav" aria-label="RT-DETRv2 R50vd use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="../basics/">Basics: Inside RT-DETRv2</a>
+        <a href="../practical/">Practical: Batch Scene Audit</a>
+        <a href="./" aria-current="page">Wild: Robustness Stress Lab</a>
+        <a href="../multi-model/">Multi-model: v2 vs v1 Parity</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h">1 · Choose a photo &amp; run robustness probes</h2>
+        <div id="model-loader"></div>
+        <div class="rd-samples sample-strip" id="samples" role="group" aria-label="Curated zero-person sample scenes"></div>
+
+        <label class="rd-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop, paste, or choose your own photo</strong>
+          <span class="muted">Processed locally — nothing leaves this device.</span>
+          <input id="file-input" type="file" accept="image/*" data-no-media-enhance aria-label="Choose a photo for RT-DETRv2 R50vd robustness testing" />
+        </label>
+
+        <div class="rd-row">
+          <button id="paste-btn" type="button" class="secondary">Paste image</button>
+          <button id="cam-btn" type="button" class="secondary">Take photo</button>
+          <button id="snap-btn" type="button" hidden>Capture photo</button>
+          <button id="cam-cancel" type="button" class="secondary" hidden>Cancel camera</button>
+        </div>
+        <video id="cam-video" class="rd-video" playsinline muted hidden aria-label="Live camera preview"></video>
+
+        <div class="rd-row">
+          <div class="rd-field">
+            <label for="probe-select">Single probe</label>
+            <select id="probe-select"></select>
+          </div>
+          <div class="rd-field">
+            <label for="thresh">Evaluation threshold: <output id="thresh-out" for="thresh">0.40</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.90" step="0.05" value="0.40" />
+          </div>
+        </div>
+
+        <div class="rd-row">
+          <button id="run-suite" type="button" disabled>Run all 6 robustness probes</button>
+          <button id="run-one" type="button" class="secondary" disabled>Run selected probe</button>
+          <button id="cancel-btn" type="button" class="secondary" hidden>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading a curated zero-person scene…</p>
+
+        <div class="rd-stage">
+          <div class="rd-frame">
+            <canvas id="stage" role="img" aria-label="Active probe frame with RT-DETRv2 R50vd bounding boxes"></canvas>
+            <div class="rd-layer" id="box-layer" role="group" aria-label="Detected objects on the active probe"></div>
+          </div>
+        </div>
+        <p id="view-caption" class="muted" role="status" aria-live="polite">Showing clean frame. Dashed orange boxes show baseline when inspecting a perturbation.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h">2 · Live IoU &amp; confidence drift results</h2>
+        <div class="rd-metrics" aria-label="Robustness summary">
+          <div class="rd-metric"><span>Probes run</span><strong id="m-count">0 / 6</strong></div>
+          <div class="rd-metric"><span>Baseline boxes</span><strong id="m-base">–</strong></div>
+          <div class="rd-metric"><span>Worst IoU probe</span><strong id="m-worst-iou">–</strong></div>
+          <div class="rd-metric"><span>Largest score drop</span><strong id="m-worst-drift">–</strong></div>
+        </div>
+
+        <div class="rd-table-wrap">
+          <table class="rd-table">
+            <caption>Measured robustness against the clean baseline (select a row to view its perturbed frame)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Probe</th>
+                <th scope="col">Frame dims</th>
+                <th scope="col">Boxes ≥ thr</th>
+                <th scope="col">Recall vs base</th>
+                <th scope="col">Mean IoU</th>
+                <th scope="col">Mean conf drift</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="probe-tbody">
+              <tr><td colspan="8" class="muted">Run the robustness suite (or a single probe) to record live measurements.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../rtdetr-v2-r50-core.mjs" data-lines="897-940" data-label="rtdetr-v2-r50-core.mjs — matchDetectionsByIoU()">
+          <summary>Show the code — greedy bipartite same-class IoU &amp; score-drift matcher</summary>
+        </details>
+        <details class="show-code" data-src="../rtdetr-v2-r50-client.js" data-lines="489-551" data-label="rtdetr-v2-r50-client.js — preparePerturbedCanvas()">
+          <summary>Show the code — offscreen downscale, crop, blur, low-light &amp; JPEG generator</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        computeBoundedDimensions,
+        DEFAULT_THRESHOLD,
+        DETECTION_FLOOR,
+        filterDetections,
+        matchDetectionsByIoU,
+        remapCropDetections,
+        ROBUSTNESS_PROBES,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+      } from "../rtdetr-v2-r50-core.mjs";
+      import {
+        createCamGuard,
+        describeCameraError,
+        drawScene,
+        loadImageElement,
+        loadImageFile,
+        preparePerturbedCanvas,
+        readClipboardImage,
+        renderBoxButtons,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        RtDetrV2Engine,
+        snapshotVideo,
+        sourceSize,
+        wireImageInput,
+        yieldToMain,
+      } from "../rtdetr-v2-r50-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const canvas = $("stage");
+      const layer = $("box-layer");
+      const fileInput = $("file-input");
+      const probeSelect = $("probe-select");
+      const thresh = $("thresh");
+      const camBtn = $("cam-btn");
+      const snapBtn = $("snap-btn");
+      const camCancel = $("cam-cancel");
+      const video = $("cam-video");
+      const cancelBtn = $("cancel-btn");
+
+      const engine = new RtDetrV2Engine();
+      const cam = createCamGuard();
+      let modelReady = false;
+      let busy = false;
+      let isReading = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let imgSeq = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let activeProbeId = "baseline";
+      const probeResults = new Map(); // probeId -> { probe, canvas, width, height, fullWidth, fullHeight, detections, mappedDets, ms, jpegBytes }
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function syncControls() {
+        const locked = busy || isReading;
+        fileInput.disabled = locked;
+        $("paste-btn").disabled = locked;
+        camBtn.disabled = locked;
+        for (const b of document.querySelectorAll(".rd-sample")) b.disabled = locked;
+        $("run-suite").disabled = !modelReady || locked || !source;
+        $("run-one").disabled = !modelReady || locked || !source;
+        cancelBtn.hidden = !busy;
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+
+      const emptyRow = (tbody, cols, text) => {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      };
+
+      function scaleToBase(dets, fromW, fromH, toW, toH) {
+        const sx = toW / Math.max(1, fromW);
+        const sy = toH / Math.max(1, fromH);
+        return dets.map((d) => ({
+          ...d,
+          box: {
+            xmin: d.box.xmin * sx,
+            ymin: d.box.ymin * sy,
+            xmax: d.box.xmax * sx,
+            ymax: d.box.ymax * sy,
+          },
+        }));
+      }
+
+      function evaluateProbe(rec, baseVis, baseRec, thr) {
+        const vis = filterDetections(rec.detections, { threshold: thr });
+        if (!baseRec || rec.probe.id === "baseline") {
+          return { vis, match: null };
+        }
+        let comparable = vis;
+        if (rec.probe.cropFrac < 1) {
+          comparable = remapCropDetections(vis, {
+            cropFrac: rec.probe.cropFrac,
+            cropW: rec.width,
+            cropH: rec.height,
+            fullW: baseRec.width,
+            fullH: baseRec.height,
+          });
+        } else if (rec.width !== baseRec.width || rec.height !== baseRec.height) {
+          comparable = scaleToBase(vis, rec.width, rec.height, baseRec.width, baseRec.height);
+        }
+        const match = matchDetectionsByIoU(baseVis, comparable, { iouThresh: 0.25 });
+        return { vis, comparable, match };
+      }
+
+      function render() {
+        const thr = Number(thresh.value);
+        $("thresh-out").textContent = thr.toFixed(2);
+        if (!source) return;
+
+        const baseRec = probeResults.get("baseline") || null;
+        const baseVis = baseRec ? filterDetections(baseRec.detections, { threshold: thr }) : [];
+        const activeRec = probeResults.get(activeProbeId) || baseRec;
+
+        if (activeRec) {
+          const vis = filterDetections(activeRec.detections, { threshold: thr });
+          const showBase = baseRec && activeRec.probe.id !== "baseline" && activeRec.probe.cropFrac === 1;
+          const compareDets = showBase
+            ? scaleToBase(baseVis, baseRec.width, baseRec.height, activeRec.width, activeRec.height)
+            : null;
+          drawScene(canvas, activeRec.canvas, vis, {
+            width: activeRec.width,
+            height: activeRec.height,
+            compareDets,
+            compareTag: "base",
+            primaryTag: activeRec.probe.id,
+            showCompareTags: Boolean(compareDets),
+          });
+          renderBoxButtons(layer, vis, {
+            width: activeRec.width,
+            height: activeRec.height,
+            onSelect: (d) => {
+              $("view-caption").textContent = `${activeRec.probe.label}: ${d.label} ${(d.score * 100).toFixed(1)}% [${Math.round(d.box.xmin)}, ${Math.round(d.box.ymin)}, ${Math.round(d.box.xmax)}, ${Math.round(d.box.ymax)}]`;
+            },
+          });
+          const jpegInfo = activeRec.jpegBytes ? ` · ${(activeRec.jpegBytes / 1024).toFixed(1)} KB JPEG` : "";
+          $("view-caption").textContent =
+            `Inspecting ${activeRec.probe.label} (${activeRec.width}×${activeRec.height}${jpegInfo}) — ${vis.length} box(es) ≥ ${thr.toFixed(2)}.`;
+        } else {
+          const dims = computeBoundedDimensions(sourceSize(source).width, sourceSize(source).height, 1280);
+          drawScene(canvas, source, [], { width: dims.width, height: dims.height });
+          layer.replaceChildren();
+          $("view-caption").textContent = "Showing clean photo. Run a probe to measure IoU & confidence drift.";
+        }
+
+        $("m-count").textContent = `${probeResults.size} / ${ROBUSTNESS_PROBES.length}`;
+        $("m-base").textContent = baseRec ? String(baseVis.length) : "–";
+
+        let worstIou = null;
+        let worstDrift = null;
+        const rows = [];
+        for (const p of ROBUSTNESS_PROBES) {
+          const rec = probeResults.get(p.id);
+          if (!rec) continue;
+          const { vis, match } = evaluateProbe(rec, baseVis, baseRec, thr);
+          if (match && match.matched.length > 0) {
+            if (!worstIou || match.meanIoU < worstIou.val) worstIou = { label: p.label, val: match.meanIoU };
+            if (!worstDrift || match.meanScoreDelta < worstDrift.val) {
+              worstDrift = { label: p.label, val: match.meanScoreDelta };
+            }
+          }
+          rows.push({ rec, vis, match });
+        }
+
+        $("m-worst-iou").textContent = worstIou ? `${worstIou.val.toFixed(3)} (${worstIou.label.split(" ")[0]})` : "–";
+        $("m-worst-drift").textContent = worstDrift
+          ? `${(worstDrift.val * 100).toFixed(1)} pp (${worstDrift.label.split(" ")[0]})`
+          : "–";
+
+        if (!rows.length) {
+          emptyRow($("probe-tbody"), 8, "Run the robustness suite (or a single probe) to record live measurements.");
+        } else {
+          $("probe-tbody").replaceChildren(...rows.map(({ rec, vis, match }) => {
+            const tr = document.createElement("tr");
+            if (rec.probe.id === activeProbeId) tr.setAttribute("aria-current", "true");
+            const tdBtn = document.createElement("td");
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "secondary";
+            btn.textContent = rec.probe.id === activeProbeId ? "Viewing" : "View";
+            btn.addEventListener("click", () => {
+              activeProbeId = rec.probe.id;
+              render();
+            });
+            tdBtn.append(btn);
+
+            const recallTxt = !match
+              ? "baseline"
+              : match.recall == null
+                ? "n/a"
+                : `${Math.round(match.recall * 100)}% (${match.matched.length}/${baseVis.length})`;
+            const iouTxt = !match
+              ? "1.000"
+              : match.matched.length
+                ? match.meanIoU.toFixed(3)
+                : "0.000";
+            const driftTxt = !match
+              ? "0.0 pp"
+              : match.matched.length
+                ? `${match.meanScoreDelta >= 0 ? "+" : ""}${(match.meanScoreDelta * 100).toFixed(1)} pp`
+                : "–";
+            const driftCls = !match
+              ? "rd-mono"
+              : match.meanScoreDelta < -0.05
+                ? "rd-mono rd-bad"
+                : "rd-mono";
+
+            tr.append(
+              cell(rec.probe.label),
+              cell(`${rec.width}×${rec.height}`, "rd-mono"),
+              cell(String(vis.length), "rd-mono"),
+              cell(recallTxt, "rd-mono"),
+              cell(iouTxt, "rd-mono"),
+              cell(driftTxt, driftCls),
+              cell(`${rec.ms} ms`, "rd-mono"),
+              tdBtn,
+            );
+            return tr;
+          }));
+        }
+      }
+
+      async function runProbeList(probes) {
+        if (!modelReady || !source || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          for (const probe of probes) {
+            if (mySeq !== runSeq) break;
+            setStatus(`Generating & running "${probe.label}" on ${sourceLabel}…`);
+            const prep = await preparePerturbedCanvas(source, {
+              scale: probe.scale,
+              cropFrac: probe.cropFrac,
+              filter: probe.filter,
+              jpegQuality: probe.jpegQuality,
+              maxEdge: 1280,
+            });
+            if (mySeq !== runSeq) break;
+            const res = await engine.detect({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              threshold: DETECTION_FLOOR,
+            });
+            if (mySeq !== runSeq) break;
+            probeResults.set(probe.id, {
+              probe,
+              canvas: prep.canvas,
+              width: res.width,
+              height: res.height,
+              fullWidth: prep.fullWidth,
+              fullHeight: prep.fullHeight,
+              detections: res.detections,
+              ms: res.ms,
+              jpegBytes: prep.jpegBytes,
+            });
+            activeProbeId = probe.id;
+            render();
+            await yieldToMain();
+          }
+          if (mySeq === runSeq) {
+            setStatus(`Completed ${probes.length} probe(s) on ${sourceLabel} (${probeResults.size} total cached).`, "ok");
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Probe failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function setSource(newSource, label, url = null) {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        probeResults.clear();
+        activeProbeId = "baseline";
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        render();
+        if (modelReady) {
+          // Run baseline + first perturbation or baseline automatically so live output appears immediately.
+          await runProbeList([ROBUSTNESS_PROBES[0]]);
+        } else {
+          setStatus(`"${label}" is ready — download/load RT-DETRv2 R50vd above to run probes.`);
+        }
+      }
+
+      function markSample(id) {
+        for (const b of document.querySelectorAll(".rd-sample")) {
+          b.setAttribute("aria-pressed", b.dataset.id === id ? "true" : "false");
+        }
+      }
+
+      async function selectSample(sample) {
+        clearInputError();
+        const my = ++imgSeq;
+        stopCamera();
+        markSample(sample.id);
+        $("drop-title").textContent = "Drop, paste, or choose your own photo";
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          }
+        }
+      }
+
+      async function handleFiles(files, how) {
+        const file = files[0];
+        if (!file) return;
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        stopCamera();
+        markSample("");
+        setStatus(`Decoding ${how === "paste" ? "pasted image" : `"${file.name}"`}…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) {
+            hasInputError = true;
+            setStatus(`Image error: ${err?.message || err}`, "err");
+          }
+        } finally {
+          isReading = false;
+          syncControls();
+        }
+      }
+
+      function renderSamples() {
+        $("samples").replaceChildren(...SAMPLE_PHOTOS.map((s, i) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "rd-sample";
+          b.dataset.id = s.id;
+          b.setAttribute("aria-pressed", i === 0 ? "true" : "false");
+          const img = document.createElement("img");
+          img.src = resolveMediaUrl(s.path);
+          img.alt = s.alt;
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.width = 160;
+          img.height = 107;
+          const span = document.createElement("span");
+          span.textContent = s.label;
+          b.append(img, span);
+          b.addEventListener("click", () => void selectSample(s));
+          return b;
+        }));
+      }
+
+      function stopCamera() {
+        cam.stop();
+        video.hidden = true;
+        snapBtn.hidden = true;
+        camCancel.hidden = true;
+        camBtn.hidden = false;
+      }
+
+      camBtn.addEventListener("click", async () => {
+        clearInputError();
+        imgSeq += 1;
+        setStatus("Requesting camera permission — video stays on this device…");
+        try {
+          video.hidden = false;
+          const res = await cam.start(video);
+          if (res.aborted) {
+            video.hidden = true;
+            return;
+          }
+          camBtn.hidden = true;
+          snapBtn.hidden = false;
+          camCancel.hidden = false;
+          setStatus("Camera live. Frame a scene and press Capture photo.");
+          snapBtn.focus();
+        } catch (err) {
+          stopCamera();
+          hasInputError = true;
+          setStatus(describeCameraError(err), "err");
+        }
+      });
+
+      snapBtn.addEventListener("click", async () => {
+        clearInputError();
+        try {
+          const shot = snapshotVideo(video);
+          stopCamera();
+          markSample("");
+          $("drop-title").textContent = `Camera photo (${shot.width}×${shot.height})`;
+          await setSource(shot, "camera photo");
+        } catch (err) {
+          hasInputError = true;
+          setStatus(err?.message || String(err), "err");
+        }
+      });
+
+      camCancel.addEventListener("click", () => {
+        stopCamera();
+        setStatus("Camera stopped.");
+      });
+
+      $("paste-btn").addEventListener("click", async () => {
+        clearInputError();
+        try {
+          const file = await readClipboardImage();
+          await handleFiles([file], "paste");
+        } catch (err) {
+          hasInputError = true;
+          setStatus(err?.message || String(err), "err");
+        }
+      });
+
+      for (const p of ROBUSTNESS_PROBES) {
+        const o = document.createElement("option");
+        o.value = p.id;
+        o.textContent = p.label;
+        probeSelect.append(o);
+      }
+      probeSelect.value = "jpeg";
+
+      $("run-suite").addEventListener("click", () => void runProbeList(ROBUSTNESS_PROBES));
+      $("run-one").addEventListener("click", () => {
+        const chosen = ROBUSTNESS_PROBES.find((p) => p.id === probeSelect.value) || ROBUSTNESS_PROBES[0];
+        const list = probeResults.has("baseline") || chosen.id === "baseline"
+          ? [chosen]
+          : [ROBUSTNESS_PROBES[0], chosen];
+        void runProbeList(list);
+      });
+      cancelBtn.addEventListener("click", () => {
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        setStatus(`Stress suite cancelled (${probeResults.size} probe(s) kept).`);
+      });
+
+      wireImageInput({
+        input: fileInput,
+        dropZone: $("drop-zone"),
+        onFiles: handleFiles,
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
+        isLocked: () => busy || isReading,
+      });
+
+      thresh.addEventListener("input", () => {
+        clearInputError();
+        render();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "RT-DETRv2 R50vd",
+        model: {
+          modelId: "onnx-community/rtdetr_v2_r50vd-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setStatus("RT-DETRv2 R50vd ready (WASM q8, 44.33 MB).");
+          if (source && !hasInputError && !probeResults.size) void runProbeList([ROBUSTNESS_PROBES[0]]);
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+          }
+        },
+        dispose: async (_inst, reason = "RT-DETRv2 R50vd released from memory") => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose(reason);
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("RT-DETRv2 R50vd released from memory. Reload it above to run probes.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        cam.destroy();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        revokePendingDownloads();
+        engine.dispose("Page closed");
+      });
+
+      thresh.value = String(DEFAULT_THRESHOLD);
+      renderSamples();
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>

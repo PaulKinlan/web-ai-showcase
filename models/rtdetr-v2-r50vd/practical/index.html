@@ -1,0 +1,897 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/rtdetr-v2-r50vd/practical/" />
+    <meta property="og:url" content="https://webai.show/models/rtdetr-v2-r50vd/practical/" />
+    <title>RT-DETRv2 R50vd Practical — Multi-Scene Batch Audit &amp; Inventory · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Queue curated zero-person scenes or your own photos and run Baidu RT-DETRv2 R50vd (onnx-community/rtdetr_v2_r50vd-ONNX, 44.33 MB q8 WASM) sequentially in a Web Worker. Track per-class inventory, check target classes, cancel cleanly mid-batch, and export formula-safe CSV or COCO JSON."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../rtdetr-v2-r50.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">RT-DETRv2 R50vd</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="rd-badges">
+        <span class="rd-badge">use case · practical</span>
+        <span class="rd-badge">onnx-community/rtdetr_v2_r50vd-ONNX · q8 WASM</span>
+        <span class="rd-badge">FIFO batch · CSV / COCO JSON</span>
+        <span class="rd-badge">Apache-2.0</span>
+      </div>
+      <h1>Multi-Scene Batch Audit &amp; Inventory Counter</h1>
+      <p class="lede">
+        Queue curated zero-person scenes or drop, paste, upload, or capture a batch of photos. RT-DETRv2 R50vd
+        analyses each frame sequentially in a strict FIFO Web Worker queue, tracks per-class totals against an
+        editable target checklist, supports instant mid-batch Cancel, and exports OWASP formula-safe CSV and
+        COCO-format JSON.
+      </p>
+      <nav class="ladder-nav" aria-label="RT-DETRv2 R50vd use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="../basics/">Basics: Inside RT-DETRv2</a>
+        <a href="./" aria-current="page">Practical: Batch Scene Audit</a>
+        <a href="../wild/">Wild: Robustness Stress Lab</a>
+        <a href="../multi-model/">Multi-model: v2 vs v1 Parity</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1 · Build &amp; run the FIFO audit queue</h2>
+        <div id="model-loader"></div>
+
+        <label class="rd-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop photos here, or click / tap to choose several</strong>
+          <span class="muted">Supports multi-file upload, drag-and-drop, Ctrl/⌘ + V paste, and camera snapshot. Everything stays on-device.</span>
+          <input id="file-input" type="file" accept="image/*" multiple data-no-media-enhance aria-label="Add multiple photos to the RT-DETRv2 R50vd batch audit queue" />
+        </label>
+
+        <div class="rd-row">
+          <button id="paste-btn" type="button" class="secondary">Paste image</button>
+          <button id="cam-btn" type="button" class="secondary">Take photo</button>
+          <button id="snap-btn" type="button" hidden>Add camera snapshot</button>
+          <button id="cam-cancel" type="button" class="secondary" hidden>Cancel camera</button>
+        </div>
+        <video id="cam-video" class="rd-video" playsinline muted hidden aria-label="Live camera preview"></video>
+
+        <div class="rd-row" role="group" aria-label="Curated zero-person scene presets">
+          <span class="muted">Zero-person scenes:</span>
+          <button type="button" class="secondary" data-preset="interiors">Interiors &amp; pets (2)</button>
+          <button type="button" class="secondary" data-preset="food">Food &amp; dining (3)</button>
+          <button type="button" class="secondary" data-preset="outdoor">Outdoor &amp; city (3)</button>
+          <button type="button" class="secondary" data-preset="all">All 8 scenes</button>
+        </div>
+
+        <div class="rd-row">
+          <button id="run-btn" type="button">Run queue</button>
+          <button id="stop-btn" type="button" class="secondary" disabled>Cancel</button>
+          <button id="retry-btn" type="button" class="secondary" disabled>Re-queue failed / cancelled</button>
+          <button id="clear-btn" type="button" class="secondary">Clear queue</button>
+        </div>
+
+        <progress id="queue-progress" class="rd-progress" max="1" value="0" aria-label="Batch audit progress"></progress>
+        <p id="status" class="status" role="status" aria-live="polite">Adding the "Interiors &amp; pets" starter batch…</p>
+
+        <div class="rd-metrics" aria-label="Queue telemetry">
+          <div class="rd-metric"><span>Images</span><strong id="m-total">0</strong></div>
+          <div class="rd-metric"><span>Done</span><strong id="m-done">0</strong></div>
+          <div class="rd-metric"><span>Queued / running</span><strong id="m-pending">0</strong></div>
+          <div class="rd-metric"><span>Failed / cancelled</span><strong id="m-failed">0</strong></div>
+          <div class="rd-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+          <div class="rd-metric"><span>Objects ≥ threshold</span><strong id="m-objects">0</strong></div>
+        </div>
+
+        <div class="rd-table-wrap">
+          <table class="rd-table pr-queue-table">
+            <caption>Batch audit queue — select a completed photo to inspect its boxes</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="pr-col-opt">#</th>
+                <th scope="col">Image</th>
+                <th scope="col" class="pr-col-opt">Size</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="pr-col-opt">Latency</th>
+                <th scope="col"><span class="visually-hidden">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody">
+              <tr><td colspan="6" class="muted">The queue is empty.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inv-h">
+        <h2 id="inv-h">2 · Per-class inventory &amp; target checklist</h2>
+        <div class="rd-row">
+          <div class="rd-field">
+            <label for="thresh">Confidence threshold: <output id="thresh-out" for="thresh">0.40</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.90" step="0.01" value="0.40" />
+          </div>
+        </div>
+        <p class="muted">
+          Each image is analysed once at the <code>0.15</code> floor, so dragging the threshold recalculates
+          every batch count and checklist match instantly on the main thread.
+        </p>
+
+        <h3>Target checklist</h3>
+        <div class="pr-target-row">
+          <div class="rd-field">
+            <label for="target-select">Add any of the 80 COCO classes</label>
+            <select id="target-select"></select>
+          </div>
+          <button id="target-add" type="button" class="secondary">Add to checklist</button>
+          <button id="target-home" type="button" class="secondary">Interior set</button>
+          <button id="target-food" type="button" class="secondary">Food set</button>
+          <button id="target-clear" type="button" class="secondary">Clear checklist</button>
+        </div>
+        <div class="rd-chips" id="target-chips" role="group" aria-label="Checklist targets — press to remove"></div>
+        <p id="checklist-summary" class="muted" role="status" aria-live="polite"></p>
+        <div class="rd-chips" id="suggest-chips" role="group" aria-label="Detected classes not yet on checklist — press to add"></div>
+
+        <div class="rd-table-wrap">
+          <table class="rd-table">
+            <caption>Per-class inventory across all completed images</caption>
+            <thead>
+              <tr>
+                <th scope="col">Class</th>
+                <th scope="col">COCO name</th>
+                <th scope="col">Group</th>
+                <th scope="col">Count</th>
+                <th scope="col">Images</th>
+                <th scope="col">Best score</th>
+              </tr>
+            </thead>
+            <tbody id="inv-tbody">
+              <tr><td colspan="6" class="muted">Run the queue to build the per-class inventory.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Export formula-safe audit</h3>
+        <p class="muted">
+          Exports capture a clean snapshot at the active threshold in original source pixels. Spreadsheet formula
+          prefixes (<code>= + - @</code>) are neutralised per RFC 4180 / OWASP CSV guidelines.
+        </p>
+        <div class="rd-exports">
+          <button id="exp-csv" type="button" class="secondary" disabled>Detections CSV</button>
+          <button id="exp-inv" type="button" class="secondary" disabled>Inventory CSV</button>
+          <button id="exp-coco" type="button" class="secondary" disabled>COCO JSON</button>
+          <button id="exp-json" type="button" class="secondary" disabled>Audit JSON</button>
+        </div>
+        <p id="export-status" class="muted" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="preview-h">
+        <h2 id="preview-h">3 · Preview selected photo</h2>
+        <p id="preview-caption" class="muted">Select a photo in the queue above to inspect its detections.</p>
+        <div class="rd-stage">
+          <div class="rd-frame">
+            <canvas id="preview" role="img" aria-label="Selected batch photo with RT-DETRv2 R50vd bounding boxes" width="640" height="360"></canvas>
+            <div class="rd-layer" id="box-layer" role="group" aria-label="Detected objects in the selected preview"></div>
+          </div>
+        </div>
+        <p id="sel-status" class="muted" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h">See inside — FIFO batch queue &amp; checklist aggregation</h2>
+        <details class="show-code" data-src="../rtdetr-v2-r50-core.mjs" data-lines="1009-1058" data-label="rtdetr-v2-r50-core.mjs — aggregateInventory()">
+          <summary>Show the code — batch per-class tally &amp; target checklist aggregation</summary>
+        </details>
+        <details class="show-code" data-src="../worker.js" data-lines="118-159" data-label="worker.js — detect()">
+          <summary>Show the code — epoch-guarded RGB worker inference</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        aggregateInventory,
+        canonicalCocoName,
+        COCO_LABELS,
+        colorForLabel,
+        DEFAULT_THRESHOLD,
+        DETECTION_FLOOR,
+        filterDetections,
+        formatCocoJson,
+        formatDetectionsCsv,
+        formatDetectionsJson,
+        formatInventoryCsv,
+        SAMPLE_PHOTOS,
+        scaleDetections,
+        SIZE_MB,
+        summarizeQueue,
+      } from "../rtdetr-v2-r50-core.mjs";
+      import {
+        createCamGuard,
+        describeCameraError,
+        drawScene,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        readClipboardImage,
+        renderBoxButtons,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        RtDetrV2Engine,
+        snapshotVideo,
+        triggerBlobDownload,
+        wireImageInput,
+        yieldToMain,
+      } from "../rtdetr-v2-r50-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const thresh = $("thresh");
+      const camBtn = $("cam-btn");
+      const snapBtn = $("snap-btn");
+      const camCancel = $("cam-cancel");
+      const video = $("cam-video");
+      const preview = $("preview");
+      const boxLayer = $("box-layer");
+
+      const engine = new RtDetrV2Engine();
+      const cam = createCamGuard();
+      let modelReady = false;
+      let running = false;
+      let isReading = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let nextItemId = 1;
+      let selectedItemId = null;
+      let selectedDetId = null;
+
+      const queue = [];
+      let targets = new Set(["bed", "chair", "cat", "sofa"]);
+
+      const PRESETS = {
+        interiors: ["obj-room", "obj-cat"],
+        food: ["food-pizza", "food-salad", "fruit-still-life"],
+        outdoor: ["dog-outdoor", "bicycle-object", "night-city"],
+        all: SAMPLE_PHOTOS.map((s) => s.id),
+      };
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function cell(text, cls) {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      }
+
+      function emptyRow(tbody, cols, text) {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      }
+
+      function cleanupItem(item) {
+        if (item?.objectUrl) URL.revokeObjectURL(item.objectUrl);
+      }
+
+      function syncButtons() {
+        const q = summarizeQueue(queue);
+        fileInput.disabled = isReading;
+        $("paste-btn").disabled = isReading;
+        camBtn.disabled = isReading;
+        $("run-btn").disabled = !modelReady || running || q.queued === 0;
+        $("stop-btn").disabled = !running;
+        $("retry-btn").disabled = running || (q.error + q.cancelled) === 0;
+        $("clear-btn").disabled = running || queue.length === 0;
+        const canExport = q.done > 0;
+        for (const id of ["exp-csv", "exp-inv", "exp-coco", "exp-json"]) $(id).disabled = !canExport;
+      }
+
+      function renderPreview() {
+        const item = queue.find((x) => x.id === selectedItemId) || queue.find((x) => x.status === "done") || queue[0] || null;
+        if (!item || !item.img) {
+          const ctx = preview.getContext("2d");
+          ctx.clearRect(0, 0, preview.width, preview.height);
+          boxLayer.replaceChildren();
+          $("preview-caption").textContent = "Select a photo in the queue above to inspect its detections.";
+          $("sel-status").textContent = "";
+          return;
+        }
+        selectedItemId = item.id;
+        const t = Number(thresh.value);
+        const shown = item.status === "done" ? filterDetections(item.detections, { threshold: t }) : [];
+        if (selectedDetId && !shown.some((d) => d.id === selectedDetId)) selectedDetId = null;
+        const w = item.frameWidth || item.width || 640;
+        const h = item.frameHeight || item.height || 360;
+        drawScene(preview, item.img, shown, { width: w, height: h, selectedId: selectedDetId });
+        renderBoxButtons(boxLayer, shown, {
+          width: w,
+          height: h,
+          selectedId: selectedDetId,
+          onSelect: (d) => {
+            selectedDetId = selectedDetId === d.id ? null : d.id;
+            renderPreview();
+            $("sel-status").textContent = selectedDetId
+              ? `${d.label} (${(d.score * 100).toFixed(1)}%) · [${Math.round(d.box.xmin)}, ${Math.round(d.box.ymin)}, ${Math.round(d.box.xmax)}, ${Math.round(d.box.ymax)}]`
+              : "";
+          },
+        });
+        $("preview-caption").textContent = item.status === "done"
+          ? `${item.name} — ${shown.length} object(s) ≥ ${t.toFixed(2)} (${item.ms} ms).`
+          : `${item.name} — status: ${item.status}.`;
+      }
+
+      function renderInventory() {
+        const t = Number(thresh.value);
+        $("thresh-out").textContent = t.toFixed(2);
+        const inv = aggregateInventory(queue, { threshold: t, targets });
+        $("m-objects").textContent = String(inv.totalObjects);
+
+        $("target-chips").replaceChildren(...[...targets].map((label) => {
+          const hit = inv.checklist.find((c) => c.label === label);
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = `rd-chip ${hit?.found ? "pr-chip-found" : "pr-chip-missing"}`;
+          b.textContent = hit?.found ? `✓ ${label} ×${hit.total}` : `✕ ${label}`;
+          b.setAttribute("aria-label", `Remove ${label} from checklist`);
+          b.addEventListener("click", () => {
+            targets.delete(label);
+            renderInventory();
+          });
+          return b;
+        }));
+
+        const foundN = inv.checklist.filter((c) => c.found).length;
+        $("checklist-summary").textContent = inv.checklist.length
+          ? `${foundN} of ${inv.checklist.length} target classes found at ≥ ${t.toFixed(2)}.`
+          : "Checklist is empty — add target classes above.";
+
+        const suggestions = inv.classes.filter((c) => !targets.has(c.label)).slice(0, 8);
+        $("suggest-chips").replaceChildren(...suggestions.map((c) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "rd-chip";
+          b.textContent = `+ ${c.label} (${c.count})`;
+          b.addEventListener("click", () => {
+            targets.add(c.label);
+            renderInventory();
+          });
+          return b;
+        }));
+
+        if (!inv.classes.length) {
+          emptyRow($("inv-tbody"), 6, "No detections above this threshold yet.");
+        } else {
+          $("inv-tbody").replaceChildren(...inv.classes.map((c) => {
+            const tr = document.createElement("tr");
+            const name = cell("");
+            const sw = document.createElement("span");
+            sw.className = "rd-swatch";
+            sw.style.background = colorForLabel(c.label);
+            name.append(sw, document.createTextNode(c.label));
+            tr.append(
+              name,
+              cell(canonicalCocoName(c.label)),
+              cell(c.group),
+              cell(String(c.count), "rd-mono"),
+              cell(String(c.images), "rd-mono"),
+              cell(`${(c.maxScore * 100).toFixed(1)}%`, "rd-mono"),
+            );
+            return tr;
+          }));
+        }
+      }
+
+      function renderQueue() {
+        const q = summarizeQueue(queue);
+        $("m-total").textContent = String(q.total);
+        $("m-done").textContent = String(q.done);
+        $("m-pending").textContent = String(q.pending);
+        $("m-failed").textContent = String(q.error + q.cancelled);
+        $("m-ms").textContent = q.done ? `${q.meanMs} ms` : "–";
+        $("queue-progress").value = q.progress;
+
+        if (!queue.length) {
+          emptyRow($("queue-tbody"), 6, "The queue is empty. Add curated scenes or drop your own photos.");
+        } else {
+          $("queue-tbody").replaceChildren(...queue.map((item, idx) => {
+            const tr = document.createElement("tr");
+            const tdName = document.createElement("td");
+            const selBtn = document.createElement("button");
+            selBtn.type = "button";
+            selBtn.className = "secondary pr-name";
+            selBtn.setAttribute("aria-pressed", item.id === selectedItemId ? "true" : "false");
+            if (item.thumbSrc) {
+              const img = document.createElement("img");
+              img.className = "pr-thumb";
+              img.src = item.thumbSrc;
+              img.alt = item.alt || item.name;
+              selBtn.append(img);
+            }
+            const span = document.createElement("span");
+            span.textContent = item.name;
+            selBtn.append(span);
+            selBtn.addEventListener("click", () => {
+              selectedItemId = item.id;
+              selectedDetId = null;
+              renderQueue();
+              renderPreview();
+            });
+            tdName.append(selBtn);
+
+            const tdStatus = cell("");
+            const stText = item.status === "done"
+              ? `done (${filterDetections(item.detections, { threshold: Number(thresh.value) }).length})`
+              : item.status;
+            tdStatus.textContent = stText;
+            if (item.status === "done") tdStatus.className = "rd-good";
+            else if (item.status === "error") {
+              tdStatus.className = "rd-bad";
+              if (item.error) {
+                const errSpan = document.createElement("span");
+                errSpan.className = "pr-err-text";
+                errSpan.textContent = item.error;
+                tdStatus.append(errSpan);
+              }
+            } else if (item.status === "cancelled") tdStatus.className = "rd-warn";
+
+            const tdDel = document.createElement("td");
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "secondary pr-remove";
+            delBtn.textContent = "Remove";
+            delBtn.disabled = running && item.status === "running";
+            delBtn.setAttribute("aria-label", `Remove ${item.name} from queue`);
+            delBtn.addEventListener("click", () => {
+              const i = queue.indexOf(item);
+              if (i >= 0) {
+                cleanupItem(item);
+                queue.splice(i, 1);
+                if (selectedItemId === item.id) selectedItemId = queue[0]?.id || null;
+                renderAll();
+              }
+            });
+            tdDel.append(delBtn);
+
+            tr.append(
+              cell(String(idx + 1), "rd-mono pr-col-opt"),
+              tdName,
+              cell(item.width ? `${item.width}×${item.height}` : "–", "rd-mono pr-col-opt"),
+              tdStatus,
+              cell(item.ms ? `${item.ms} ms` : "–", "rd-mono pr-col-opt"),
+              tdDel,
+            );
+            return tr;
+          }));
+        }
+        syncButtons();
+      }
+
+      function renderAll() {
+        renderQueue();
+        renderInventory();
+        renderPreview();
+      }
+
+      async function addCuratedPreset(key) {
+        clearInputError();
+        const ids = PRESETS[key] || [];
+        let added = 0;
+        let failed = 0;
+        for (const id of ids) {
+          const sample = SAMPLE_PHOTOS.find((s) => s.id === id);
+          if (!sample) continue;
+          try {
+            const url = resolveMediaUrl(sample.path);
+            const img = await loadImageElement(url);
+            queue.push({
+              id: nextItemId++,
+              name: `${sample.id}.jpg`,
+              alt: sample.alt,
+              thumbSrc: url,
+              img,
+              width: img.naturalWidth,
+              height: img.naturalHeight,
+              status: "queued",
+              detections: [],
+              ms: 0,
+              error: null,
+            });
+            added += 1;
+          } catch {
+            failed += 1;
+          }
+        }
+        if (!selectedItemId && queue.length) selectedItemId = queue[0].id;
+        renderAll();
+        if (failed) setStatus(`Added ${added} curated scene(s); ${failed} failed to decode.`, "err");
+        else if (added) setStatus(`Added ${added} curated zero-person scene(s) to the queue.`);
+        if (modelReady && !running && !hasInputError) void runQueue();
+      }
+
+      async function handleFiles(files) {
+        if (!files.length) return;
+        clearInputError();
+        isReading = true;
+        syncButtons();
+        let added = 0;
+        let failed = 0;
+        let firstErr = "";
+        try {
+          for (const file of files) {
+            try {
+              const { img, objectUrl: url, name } = await loadImageFile(file);
+              queue.push({
+                id: nextItemId++,
+                name,
+                alt: name,
+                thumbSrc: url,
+                objectUrl: url,
+                img,
+                width: img.naturalWidth,
+                height: img.naturalHeight,
+                status: "queued",
+                detections: [],
+                ms: 0,
+                error: null,
+              });
+              added += 1;
+            } catch (err) {
+              failed += 1;
+              if (!firstErr) firstErr = err?.message || String(err);
+            }
+          }
+          if (!selectedItemId && queue.length) selectedItemId = queue[0].id;
+          renderAll();
+          if (failed) {
+            hasInputError = true;
+            setStatus(`Queued ${added} image(s); ${failed} could not be decoded (${firstErr}).`, "err");
+          } else if (added) {
+            setStatus(`Queued ${added} uploaded image(s).`);
+          }
+          if (modelReady && !running && added > 0 && !failed) void runQueue();
+        } finally {
+          isReading = false;
+          syncButtons();
+        }
+      }
+
+      async function runQueue() {
+        if (!modelReady || running) return;
+        const mySeq = ++runSeq;
+        running = true;
+        syncButtons();
+        try {
+          for (const item of queue) {
+            if (mySeq !== runSeq || !modelReady) break;
+            if (item.status !== "queued") continue;
+            item.status = "running";
+            item.error = null;
+            renderQueue();
+            setStatus(`Detecting objects in ${item.name}…`);
+            try {
+              const prep = prepareRgb(item.img, { maxEdge: 1280 });
+              const res = await engine.detect({
+                rgb: prep.rgb,
+                width: prep.width,
+                height: prep.height,
+                threshold: DETECTION_FLOOR,
+              });
+              if (mySeq !== runSeq) {
+                item.status = "cancelled";
+                break;
+              }
+              item.detections = res.detections;
+              item.frameWidth = res.width;
+              item.frameHeight = res.height;
+              item.toSource = prep.toSource;
+              item.ms = res.ms;
+              item.status = "done";
+              selectedItemId = item.id;
+              renderAll();
+              await yieldToMain();
+            } catch (err) {
+              if (mySeq !== runSeq || err?.isDisposed) {
+                item.status = "cancelled";
+                break;
+              }
+              item.status = "error";
+              item.error = err?.message || String(err);
+              renderAll();
+            }
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            running = false;
+            const q = summarizeQueue(queue);
+            renderAll();
+            if (q.cancelled > 0) {
+              setStatus(`Batch cancelled — ${q.done} completed, ${q.cancelled} cancelled.`);
+            } else if (q.error > 0) {
+              setStatus(`Batch finished with ${q.error} failure(s) and ${q.done} completed.`, "err");
+            } else if (q.done > 0) {
+              setStatus(`Batch complete: ${q.done} image(s) analysed (${q.meanMs} ms/image mean).`, "ok");
+            }
+          }
+        }
+      }
+
+      function cancelBatch() {
+        runSeq += 1;
+        running = false;
+        for (const item of queue) {
+          if (item.status === "queued" || item.status === "running") item.status = "cancelled";
+        }
+        const q = summarizeQueue(queue);
+        renderAll();
+        setStatus(`Batch cancelled (${q.done} completed, ${q.cancelled} cancelled).`);
+      }
+
+      function batchSnapshot() {
+        const t = Number(thresh.value);
+        return queue
+          .filter((x) => x.status === "done")
+          .map((x) => ({
+            name: x.name,
+            width: x.width,
+            height: x.height,
+            detections: scaleDetections(filterDetections(x.detections, { threshold: t }), x.toSource || 1),
+          }));
+      }
+
+      function stopCamera() {
+        cam.stop();
+        video.hidden = true;
+        snapBtn.hidden = true;
+        camCancel.hidden = true;
+        camBtn.hidden = false;
+      }
+
+      camBtn.addEventListener("click", async () => {
+        clearInputError();
+        setStatus("Requesting camera permission — video stays on this device…");
+        try {
+          video.hidden = false;
+          const res = await cam.start(video);
+          if (res.aborted) {
+            video.hidden = true;
+            return;
+          }
+          camBtn.hidden = true;
+          snapBtn.hidden = false;
+          camCancel.hidden = false;
+          setStatus("Camera live. Press Add camera snapshot to queue a frame.");
+          snapBtn.focus();
+        } catch (err) {
+          stopCamera();
+          hasInputError = true;
+          setStatus(describeCameraError(err), "err");
+        }
+      });
+
+      snapBtn.addEventListener("click", () => {
+        clearInputError();
+        try {
+          const shot = snapshotVideo(video);
+          stopCamera();
+          queue.push({
+            id: nextItemId++,
+            name: `camera-${nextItemId}.png`,
+            alt: "Camera snapshot",
+            thumbSrc: shot.toDataURL("image/png"),
+            img: shot,
+            width: shot.width,
+            height: shot.height,
+            status: "queued",
+            detections: [],
+            ms: 0,
+            error: null,
+          });
+          selectedItemId = queue.at(-1).id;
+          renderAll();
+          setStatus("Camera snapshot added to the batch queue.");
+          if (modelReady && !running) void runQueue();
+        } catch (err) {
+          hasInputError = true;
+          setStatus(err?.message || String(err), "err");
+        }
+      });
+
+      camCancel.addEventListener("click", () => {
+        stopCamera();
+        setStatus("Camera stopped.");
+      });
+
+      $("paste-btn").addEventListener("click", async () => {
+        clearInputError();
+        try {
+          const file = await readClipboardImage();
+          await handleFiles([file]);
+        } catch (err) {
+          hasInputError = true;
+          setStatus(err?.message || String(err), "err");
+        }
+      });
+
+      for (const b of document.querySelectorAll("[data-preset]")) {
+        b.addEventListener("click", () => void addCuratedPreset(b.dataset.preset));
+      }
+      $("run-btn").addEventListener("click", () => void runQueue());
+      $("stop-btn").addEventListener("click", cancelBatch);
+      $("retry-btn").addEventListener("click", () => {
+        for (const it of queue) {
+          if (it.status === "error" || it.status === "cancelled") {
+            it.status = "queued";
+            it.error = null;
+          }
+        }
+        renderAll();
+        if (modelReady) void runQueue();
+      });
+      $("clear-btn").addEventListener("click", () => {
+        runSeq += 1;
+        running = false;
+        while (queue.length) cleanupItem(queue.pop());
+        selectedItemId = null;
+        selectedDetId = null;
+        renderAll();
+        setStatus("Queue cleared.");
+      });
+
+      for (const label of COCO_LABELS) {
+        const o = document.createElement("option");
+        o.value = label;
+        o.textContent = label;
+        $("target-select").append(o);
+      }
+      $("target-add").addEventListener("click", () => {
+        targets.add($("target-select").value);
+        renderInventory();
+      });
+      $("target-home").addEventListener("click", () => {
+        targets = new Set(["bed", "chair", "cat", "sofa", "pottedplant"]);
+        renderInventory();
+      });
+      $("target-food").addEventListener("click", () => {
+        targets = new Set(["pizza", "fork", "knife", "bowl", "carrot", "orange"]);
+        renderInventory();
+      });
+      $("target-clear").addEventListener("click", () => {
+        targets.clear();
+        renderInventory();
+      });
+
+      $("exp-csv").addEventListener("click", () => {
+        const snap = batchSnapshot();
+        const csv = formatDetectionsCsv(snap);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "rtdetr-v2-r50vd-batch-detections.csv");
+        $("export-status").textContent = `Exported Detections CSV (${snap.length} image(s)).`;
+      });
+      $("exp-inv").addEventListener("click", () => {
+        const inv = aggregateInventory(queue, { threshold: Number(thresh.value), targets });
+        const csv = formatInventoryCsv(inv);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "rtdetr-v2-r50vd-inventory.csv");
+        $("export-status").textContent = `Exported Inventory CSV (${inv.classes.length} class(es)).`;
+      });
+      $("exp-coco").addEventListener("click", () => {
+        const snap = batchSnapshot();
+        const json = formatCocoJson(snap, { threshold: Number(thresh.value) });
+        triggerBlobDownload(new Blob([json], { type: "application/json" }), "rtdetr-v2-r50vd-coco.json");
+        $("export-status").textContent = `Exported COCO JSON (${snap.length} image(s)).`;
+      });
+      $("exp-json").addEventListener("click", () => {
+        const snap = batchSnapshot();
+        const json = formatDetectionsJson(snap, { threshold: Number(thresh.value) });
+        triggerBlobDownload(new Blob([json], { type: "application/json" }), "rtdetr-v2-r50vd-audit.json");
+        $("export-status").textContent = `Exported Audit JSON (${snap.length} image(s)).`;
+      });
+
+      wireImageInput({
+        input: fileInput,
+        dropZone: $("drop-zone"),
+        multiple: true,
+        onFiles: handleFiles,
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
+        isLocked: () => isReading,
+      });
+
+      thresh.addEventListener("input", () => {
+        clearInputError();
+        renderAll();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "RT-DETRv2 R50vd",
+        model: {
+          modelId: "onnx-community/rtdetr_v2_r50vd-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          setStatus("RT-DETRv2 R50vd ready (WASM q8, 44.33 MB).");
+          if (summarizeQueue(queue).queued > 0 && !running && !hasInputError) void runQueue();
+        },
+        onError: (err) => {
+          modelReady = false;
+          running = false;
+          syncButtons();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+          }
+        },
+        dispose: async (_inst, reason = "RT-DETRv2 R50vd released from memory") => {
+          runSeq += 1;
+          modelReady = false;
+          running = false;
+          engine.dispose(reason);
+        },
+        onDispose: () => {
+          modelReady = false;
+          running = false;
+          hasInputError = false;
+          for (const it of queue) {
+            if (it.status === "running") it.status = "queued";
+          }
+          renderAll();
+          setStatus("RT-DETRv2 R50vd released from memory. Reload it above to continue.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        cam.destroy();
+        while (queue.length) cleanupItem(queue.pop());
+        revokePendingDownloads();
+        engine.dispose("Page closed");
+      });
+
+      thresh.value = String(DEFAULT_THRESHOLD);
+      void addCuratedPreset("interiors");
+    </script>
+  </body>
+</html>
