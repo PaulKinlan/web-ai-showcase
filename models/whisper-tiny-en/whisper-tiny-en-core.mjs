@@ -727,7 +727,10 @@ export function normalizeTimestampChunks(chunks, durationSec = 0) {
     const hasEnd = rawEnd != null && rawEnd !== "";
     if (hasStart && !Number.isFinite(Number(rawStart))) nanTimestamps += 1;
     if (hasEnd && !Number.isFinite(Number(rawEnd))) nanTimestamps += 1;
-    const start = hasStart && Number.isFinite(Number(rawStart)) ? Math.max(0, Number(rawStart)) : 0;
+    const rawStartVal = hasStart && Number.isFinite(Number(rawStart))
+      ? Math.max(0, Number(rawStart))
+      : 0;
+    const start = safeDur > 0 ? Math.min(safeDur, rawStartVal) : rawStartVal;
     const endCandidate = hasEnd && Number.isFinite(Number(rawEnd))
       ? Math.max(start, Number(rawEnd))
       : Math.max(start + 0.2, safeDur || start + 1);
@@ -1093,9 +1096,9 @@ export function formatSrt(items) {
     const dur = Math.max(0.2, Number(item?.durationSec) || 1.0);
     const start = Number.isFinite(item?.startSec) ? item.startSec : cursor;
     const end = Number.isFinite(item?.endSec) ? item.endSec : start + dur;
-    const body = sanitizeExportText(item?.text || "(no speech detected)", {
+    const body = sanitizeExportText(item?.text, {
       collapseBlankLines: true,
-    });
+    }) || "(no speech detected)";
     cues.push(`${idx}\n${formatCueTime(start, ",")} --> ${formatCueTime(end, ",")}\n${body}`);
     cursor = end;
     idx += 1;
@@ -1111,7 +1114,7 @@ export function formatVtt(items) {
     const dur = Math.max(0.2, Number(item?.durationSec) || 1.0);
     const start = Number.isFinite(item?.startSec) ? item.startSec : cursor;
     const end = Number.isFinite(item?.endSec) ? item.endSec : start + dur;
-    const body = escapeVttBody(item?.text || "(no speech detected)");
+    const body = escapeVttBody(item?.text) || "(no speech detected)";
     cues.push(`${formatCueTime(start, ".")} --> ${formatCueTime(end, ".")}\n${body}`);
     cursor = end;
   }

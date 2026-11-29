@@ -169,7 +169,7 @@
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
         </details>
-        <details class="show-code" data-src="../whisper-tiny-en.js" data-lines="937-1017">
+        <details class="show-code" data-src="../whisper-tiny-en.js" data-lines="940-1020">
           <summary>
             <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>whisper-tiny-en.js</code> — <code>renderNliResults()</code> (dynamic <code>res.classNames</code> table)</span>
@@ -333,10 +333,21 @@
         $("routerPresetBar").replaceChildren(rFrag);
       }
 
+      function clearStage2Outputs() {
+        s2Snapshot = null;
+        renderNliResults($("scoresBox"), $("nliBox"), null);
+        $("mS2").textContent = "–";
+        $("mTop").textContent = "–";
+        $("mNan").textContent = `${s1Snapshot ? s1Snapshot.nanCount : "–"} / –`;
+      }
+
       function setAudioClip(pcm, label) {
         currentPcm = pcm;
         currentLabel = label;
         s1Snapshot = null;
+        $("transcriptInput").value = "";
+        $("mS1").textContent = "–";
+        clearStage2Outputs();
         if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
         currentAudioUrl = pcmToWavUrl(pcm, encodeMonoWav, SAMPLE_RATE);
         $("player").src = currentAudioUrl;
@@ -359,10 +370,8 @@
           if (mySource !== sourceSeq) return;
           readingSource = false;
           setAudioClip(pcm, preset.shortLabel);
-          if (s1Ready && s2Ready && !micPending && !recorder.isRecording) {
-            void runFullPipeline();
-          } else if (s1Ready && !micPending && !recorder.isRecording) {
-            void runStage1({ seq: pipelineSeq });
+          if (s1Ready && !micPending && !recorder.isRecording) {
+            void runAvailablePipeline();
           }
         } catch (err) {
           if (mySource !== sourceSeq) return;
@@ -473,10 +482,9 @@
         }
       }
 
-      async function runFullPipeline() {
+      async function runAvailablePipeline() {
         if (
           !s1Ready ||
-          !s2Ready ||
           s1Busy ||
           s2Busy ||
           readingSource ||
@@ -487,10 +495,16 @@
         ) return;
         const seq = ++pipelineSeq;
         // Stage 1 resolves AFTER its finally block clears s1Busy = false.
+        // Re-check s2Ready AFTER Stage 1 so warm-cache out-of-order Stage 2 init still chains.
         const s1 = await runStage1({ seq });
-        if (s1 && seq === pipelineSeq && s2Ready && !s1Busy && !s2Busy && s1.text.trim()) {
+        if (s1 && seq === pipelineSeq && s2Ready && !s1Busy && !s2Busy && !s2Snapshot && s1.text.trim()) {
           await runStage2({ seq });
         }
+      }
+
+      async function runFullPipeline() {
+        if (!s2Ready) return;
+        await runAvailablePipeline();
       }
 
       $("runFullBtn").addEventListener("click", () => {
@@ -529,8 +543,7 @@
           if (!pcm.length) throw new Error("Decoded file has 0 samples.");
           readingSource = false;
           setAudioClip(pcm, file.name);
-          if (s1Ready && s2Ready && !micPending && !recorder.isRecording) void runFullPipeline();
-          else if (s1Ready && !micPending && !recorder.isRecording) void runStage1({ seq: pipelineSeq });
+          if (s1Ready && !micPending && !recorder.isRecording) void runAvailablePipeline();
         } catch (err) {
           if (mySource !== sourceSeq) return;
           hasInputError = true;
@@ -588,8 +601,7 @@
                 b.setAttribute("aria-pressed", "false");
               }
               setAudioClip(pcm, `Mic voice ticket (${(pcm.length / SAMPLE_RATE).toFixed(1)} s)`);
-              if (s1Ready && s2Ready && !s1Busy && !s2Busy && !readingSource) void runFullPipeline();
-              else if (s1Ready && !s1Busy && !s2Busy && !readingSource) void runStage1({ seq: pipelineSeq });
+              if (s1Ready && !s1Busy && !s2Busy && !readingSource) void runAvailablePipeline();
             },
             onError: (err) => {
               micPending = false;
@@ -677,7 +689,6 @@
           s1Ready = true;
           updateReadyCopy();
           if (
-            s2Ready &&
             !s1Busy &&
             !s2Busy &&
             !readingSource &&
@@ -688,7 +699,7 @@
             currentPcm &&
             !s1Snapshot
           ) {
-            void runFullPipeline();
+            void runAvailablePipeline();
           }
         },
         onError: (err) => {
@@ -704,6 +715,8 @@
           s1Busy = false;
           if (activeStage === 1) activeStage = 0;
           s1Snapshot = null;
+          $("mS1").textContent = "–";
+          $("mNan").textContent = `– / ${s2Snapshot ? s2Snapshot.nanCount : "–"}`;
           asrEngine.dispose(reason || "Whisper-Tiny EN Stage 1 released");
         },
         onDispose: () => {
@@ -713,6 +726,8 @@
           s1Busy = false;
           if (activeStage === 1) activeStage = 0;
           s1Snapshot = null;
+          $("mS1").textContent = "–";
+          $("mNan").textContent = `– / ${s2Snapshot ? s2Snapshot.nanCount : "–"}`;
           hasInputError = false;
           syncControls();
           const msg = formatDisposeStatus(
@@ -748,7 +763,7 @@
           ) {
             return;
           }
-          if (s1Ready && currentPcm && !s1Snapshot) void runFullPipeline();
+          if (s1Ready && currentPcm && !s1Snapshot) void runAvailablePipeline();
           else if ($("transcriptInput").value.trim() && !s2Snapshot) void runStage2({ seq: pipelineSeq });
         },
         onError: (err) => {
@@ -763,7 +778,7 @@
           s2Ready = false;
           s2Busy = false;
           if (activeStage === 2) activeStage = 0;
-          s2Snapshot = null;
+          clearStage2Outputs();
           nliClient.dispose(reason || "DeBERTa-v3 NLI Stage 2 released");
         },
         onDispose: () => {
@@ -772,7 +787,7 @@
           s2Ready = false;
           s2Busy = false;
           if (activeStage === 2) activeStage = 0;
-          s2Snapshot = null;
+          clearStage2Outputs();
           hasInputError = false;
           syncControls();
           const msg = formatDisposeStatus(

@@ -274,12 +274,15 @@ test("computeLogMelPreview, estimatePaddingStats, computeFlatLatencyStats, and n
   const norm = normalizeTimestampChunks([
     { text: " Hello world ", timestamp: [0.0, 2.5] },
     { text: "Next", timestamp: [2.5, null] },
+    { text: "Clamped", timestamp: [15.0, 20.0] },
     { text: "Bad", timestamp: [Number.NaN, 5.0] },
   ], 11.0);
-  assert.equal(norm.chunks.length, 3);
+  assert.equal(norm.chunks.length, 4);
   assert.equal(norm.nanTimestamps, 1);
   assert.equal(norm.chunks[0].text, "Hello world");
   assert.equal(norm.chunks[1].end, 11.0);
+  assert.equal(norm.chunks[2].start, 11.0);
+  assert.equal(norm.chunks[2].end, 11.0);
 });
 
 // ── 4. DSP Degradations, Hallucination Traps & Levenshtein WER Diff ──────────
@@ -345,12 +348,16 @@ test("escapeCsvCell, formatCsvRows (0-row headers), formatSrt([]), VTT/MD/JSON e
   assert.equal(sanitizeExportText("a ---> b"), "a -> b");
   const srt = formatSrt([{ startSec: 0, endSec: 2.5, text: "Hello ---> world\n  \nSecond line" }]);
   assert.match(srt, /^1\n00:00:00,000 --> 00:00:02,500\nHello -> world\nSecond line\n$/);
+  const srtCtrl = formatSrt([{ startSec: 0, endSec: 1.0, text: "\u0007\n  " }]);
+  assert.match(srtCtrl, /\(no speech detected\)/);
 
   const vtt = formatVtt([{ startSec: 0, endSec: 2.5, text: "<v Eve> A ---> B & C\n\nLine 2" }]);
   assert.match(
     vtt,
     /^WEBVTT\n\n00:00:00\.000 --> 00:00:02\.500\n&lt;v Eve&gt; A -&gt; B &amp; C\nLine 2\n$/,
   );
+  const vttCtrl = formatVtt([{ startSec: 0, endSec: 1.0, text: "\u0007 \n" }]);
+  assert.match(vttCtrl, /\(no speech detected\)/);
 
   const md = formatMarkdown([{
     label: "Clip | 1\nNext",
@@ -565,6 +572,35 @@ test("createMicRecorder stops tracks on stop/error/abort and clears decoding bef
   });
   await chunkRec.stop();
   assert.equal(pendingDuringError, false);
+
+  // Verify stopping flag keeps isPending true between rec.stop() and async "stop" event
+  let finishAsyncStop = null;
+  const asyncStopRec = createMicRecorder({
+    maxDurationSec: 10,
+    mediaDevices: {
+      getUserMedia: async () => ({
+        getTracks: () => [{
+          stop: () => {
+            tracksStopped += 1;
+          },
+        }],
+      }),
+    },
+    MediaRecorderCtor: class extends FakeMediaRecorder {
+      stop() {
+        finishAsyncStop = () => {
+          this.state = "inactive";
+          this.emit("stop", {});
+        };
+      }
+    },
+  });
+  await asyncStopRec.start({});
+  const stopWait = asyncStopRec.stop();
+  assert.equal(asyncStopRec.isPending, true);
+  finishAsyncStop();
+  await stopWait;
+  assert.equal(asyncStopRec.isPending, false);
 
   assert.equal(formatDisposeStatus("Whisper-Tiny EN", "Model load failed"), null);
   assert.match(formatDisposeStatus("Whisper-Tiny EN", "Cache cleared"), /cached files cleared/i);

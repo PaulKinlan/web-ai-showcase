@@ -484,6 +484,7 @@ export function createMicRecorder({
   let chunks = [];
   let recording = false;
   let starting = false;
+  let stopping = false;
   let decoding = false;
   let sessionGen = 0;
   let tickTimer = null;
@@ -521,6 +522,7 @@ export function createMicRecorder({
     }
     recording = false;
     starting = false;
+    stopping = false;
   }
 
   async function start({ onTick, onFinish, onError } = {}) {
@@ -677,6 +679,7 @@ export function createMicRecorder({
       cleanupHardware();
       return null;
     }
+    stopping = true;
     try {
       if (rec.state !== "inactive") {
         rec.stop();
@@ -709,7 +712,7 @@ export function createMicRecorder({
       return recording;
     },
     get isPending() {
-      return starting || decoding;
+      return starting || stopping || decoding;
     },
     start,
     stop,
