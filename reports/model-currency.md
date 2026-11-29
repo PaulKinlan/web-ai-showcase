@@ -1,6 +1,6 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T17:58:22.349Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T18:13:50.579Z by `scripts/audit-model-currency.mjs`.
 
 - Built routes: **486** · scanned: **486** · unique HF repos health-checked: **628**
   (482 cited · 461 weight-serving · 50 config/tokenizer-only)
@@ -154,7 +154,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `clip-vit-b-32-laion2b-s34b-b79k` (transformers.js, q8): `onnx-community/CLIP-ViT-B-32-laion2B-s34B-b79K-ONNX`
 - `bge-small-zh-v1-5` (transformers.js, q8): `Xenova/bge-small-zh-v1.5`
 - `distilbert-base-uncased-finetuned-sst-2-english` (transformers.js, q8): `Xenova/distilbert-base-uncased-finetuned-sst-2-english`
-- `bart-zero-shot` (transformers.js, q4f16): `Xenova/bart-large-mnli`
+- `bart-zero-shot` (transformers.js, q4f16): `Xenova/bart-large-mnli`, `Xenova/nli-deberta-v3-xsmall`
 - `all-minilm-l12-v2` (transformers.js, q8): `Xenova/all-MiniLM-L12-v2`
 - `bert-base-cased` (transformers.js, q8): `Xenova/bert-base-cased`
 - `e5-embeddings` (transformers.js, q8): `Xenova/e5-small-v2`
