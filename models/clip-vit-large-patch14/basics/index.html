@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/clip-vit-large-patch14/basics/" />
+    <meta property="og:url" content="https://webai.show/models/clip-vit-large-patch14/basics/" />
+    <title>Basics: Patch-14 Grid, Prompt Framing &amp; Temperature Calibration (CLIP ViT-Large/14) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore CLIP ViT-Large/14's 16x16 (256-token) 14x14px patch grid, prompt-framing sensitivity across 5 templates, and T=1.0 raw cosine vs learned logit_scale (100.0x) softmax calibration."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../clip-large.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a> ·
+      <a href="../">CLIP ViT-Large/14</a>
+    </nav>
+
+    <header>
+      <div class="clp-badges">
+        <span class="clp-badge clp-badge-accent">Basics</span>
+        <span class="clp-badge">16×16 = 256 Patch-14 Tokens</span>
+        <span class="clp-badge">Prompt-Framing Sensitivity</span>
+        <span class="clp-badge clp-badge-warn">432.09 MB WASM q8</span>
+      </div>
+      <h1>Basics: Patch-14 Grid, Prompt Framing &amp; Temperature Calibration</h1>
+      <p class="lede">
+        ViT-Large/14 slices a 224×224 center crop into <strong>256 patches of 14×14px</strong>
+        (vs 196 in ViT-B/16 and 49 in ViT-B/32). Below, inspect the exact token grid, compare five
+        prompt wrappers on the same scene, and watch how CLIP's <code>logit_scale</code>
+        (<code>≈100×</code>) sharpens a nearly flat <code>T = 1.0</code> cosine distribution.
+      </p>
+      <nav class="ladder-nav" aria-label="CLIP ViT-Large/14 use-case ladder">
+        <a href="../">Overview &amp; Live Classifier</a>
+        <a href="./" aria-current="page">Basics: Patch-14 &amp; Calibration</a>
+        <a href="../practical/">Practical: FIFO Album Tagger</a>
+        <a href="../wild/">Wild: Adversarial Prompt Traps</a>
+        <a href="../multi-model/">Multi-model: ViT-L/14 vs ViT-B/16</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h">1 · Model, study photo &amp; 16×16 Patch-14 grid</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="samples" role="group" aria-label="Curated zero-person starter scenes"></div>
+
+        <label class="clp-upload-zone" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop a photo here, or click / tap to choose one</strong>
+          <span class="muted">Ctrl/⌘+V paste or Take Photo work too · processed locally in WebAssembly.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image for Patch-14 and calibration study" />
+        </label>
+
+        <div class="clp-toolbar">
+          <button id="paste-btn" type="button" class="secondary">Paste image</button>
+          <button id="cam-btn" type="button" class="secondary">Take Photo</button>
+        </div>
+
+        <div class="clp-cam-box" id="cam-box" hidden>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+          <div class="clp-toolbar">
+            <button id="snap-btn" type="button">Capture frame</button>
+            <button id="cam-close-btn" type="button" class="secondary">Close camera</button>
+          </div>
+        </div>
+
+        <div class="clp-split">
+          <div class="clp-col">
+            <div class="clp-toolbar">
+              <div class="clp-field">
+                <label for="grid-select">Patch grid overlay</label>
+                <select id="grid-select">
+                  <option value="16" selected>ViT-L/14 · 16×16 = 256 tokens (14×14px)</option>
+                  <option value="14">ViT-B/16 · 14×14 = 196 tokens (16×16px)</option>
+                  <option value="7">ViT-B/32 · 7×7 = 49 tokens (32×32px)</option>
+                  <option value="0">Hide patch grid</option>
+                </select>
+              </div>
+            </div>
+            <div class="clp-stage-wrap">
+              <canvas id="patch-canvas" role="img" aria-label="224x224 center-cropped view with interactive Patch-14 token grid"></canvas>
+            </div>
+            <p id="patch-readout" class="clp-mono muted">Click or hover a cell on the 224×224 crop to inspect its Patch-14 token index.</p>
+          </div>
+
+          <div class="clp-col">
+            <div class="clp-field">
+              <label for="labels-input">Candidate labels (comma or newline separated)</label>
+              <textarea id="labels-input" rows="4">a dog standing on grass, a wolf, a fox, a cat on a sofa, a pizza on a plate</textarea>
+            </div>
+            <div class="clp-toolbar">
+              <button id="run-lab-btn" type="button" disabled>Run Framing + Calibration Lab</button>
+            </div>
+            <div class="clp-metrics" aria-label="Patch-14 token budget">
+              <div class="clp-metric"><span>Active grid</span><strong id="p-grid">16×16 (256)</strong></div>
+              <div class="clp-metric"><span>Sequence (+CLS)</span><strong id="p-seq">257 tokens</strong></div>
+              <div class="clp-metric"><span>Projection dim</span><strong>768-d</strong></div>
+              <div class="clp-metric"><span>Fitted logit_scale</span><strong id="p-scale">–</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading curated starter photo…</p>
+      </section>
+
+      <section class="panel" aria-labelledby="temp-h">
+        <h2 id="temp-h">2 · Cosine vs Softmax Temperature Calibration (T = 1.0 vs logit_scale)</h2>
+        <p class="muted">
+          Because 768-d unit cosines typically sit in <code>[0.15, 0.35]</code>, passing raw cosines
+          straight into <code>softmax()</code> at <code>T = 1.0</code> produces nearly uniform
+          probabilities. Drag the temperature multiplier below or compare the three calibration regimes
+          computed directly from your live 768-d cosines:
+        </p>
+
+        <div class="clp-toolbar">
+          <div class="clp-field">
+            <label for="scale-range">Interactive scale multiplier (<code>1/T</code>): <output id="scale-out" for="scale-range">100.0</output>×</label>
+            <input id="scale-range" type="range" min="1" max="150" step="1" value="100" />
+          </div>
+        </div>
+
+        <div class="clp-bars" id="temp-bars" aria-live="polite" aria-label="Temperature-scaled probability distribution"></div>
+
+        <div class="clp-table-wrap">
+          <table class="clp-table">
+            <caption>Temperature calibration comparison from live 768-d cosines</caption>
+            <thead>
+              <tr>
+                <th scope="col">Calibration regime</th>
+                <th scope="col">Top-1</th>
+                <th scope="col">Top-1 %</th>
+                <th scope="col">Margin vs #2</th>
+                <th scope="col">Entropy (bits)</th>
+              </tr>
+            </thead>
+            <tbody id="temp-rows">
+              <tr><td colspan="5" class="muted">Run the lab above to compare T=1.0, T=0.05, and CLIP logit_scale.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../clip-large-core.mjs" data-lines="737-769">
+          <summary>Show the code — computeTemperatureLadder() T=1.0 vs logit_scale calibration</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="tpl-h">
+        <h2 id="tpl-h">3 · Prompt-Framing Sensitivity across 5 Templates</h2>
+        <p class="muted">
+          CLIP was pretrained on image captions, not bare nouns. Watch how wrapping the exact same
+          candidate labels in five prompt templates shifts 768-d cosines, top-1 confidence, and margin.
+        </p>
+
+        <div class="clp-metrics" aria-label="Prompt framing summary">
+          <div class="clp-metric"><span>Consensus top-1</span><strong id="t-consensus">–</strong></div>
+          <div class="clp-metric"><span>Agreement</span><strong id="t-agree">–</strong></div>
+          <div class="clp-metric"><span>Best margin template</span><strong id="t-best">–</strong></div>
+          <div class="clp-metric"><span>NaN count</span><strong id="t-nan">–</strong></div>
+        </div>
+
+        <div class="clp-table-wrap">
+          <table class="clp-table">
+            <caption>Live ViT-Large/14 metrics across 5 prompt templates</caption>
+            <thead>
+              <tr>
+                <th scope="col">Template</th>
+                <th scope="col">Top-1</th>
+                <th scope="col">Top-1 %</th>
+                <th scope="col">Margin vs #2</th>
+                <th scope="col">Top cosine</th>
+                <th scope="col">Entropy (bits)</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="tpl-rows">
+              <tr><td colspan="7" class="muted">Run the lab above to compare prompt wrappers.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../clip-large.js" data-lines="910-958">
+          <summary>Show the code — drawPatch14GridCanvas() 224×224 center-crop &amp; 16×16 token grid</summary>
+        </details>
+        <details class="show-code" data-src="../clip-large-core.mjs" data-lines="771-819">
+          <summary>Show the code — comparePromptTemplateRuns() consensus &amp; margin aggregation</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Back to Overview</a> ·
+      <a href="../practical/">Next: Practical FIFO Album Tagger →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        LOGIT_SCALE_TRAINED,
+        PRESET_IMAGES,
+        PROMPT_TEMPLATES,
+        Q8_SIZE_MB,
+        comparePromptTemplateRuns,
+        computeTemperatureLadder,
+        parseCandidateLabels,
+        softmaxFromCosines,
+      } from "../clip-large-core.mjs";
+      import {
+        ClipLargeEngine,
+        clearActiveMetrics,
+        clearInputError,
+        createCamGuard,
+        describeCameraError,
+        drawPatch14GridCanvas,
+        loadImageElement,
+        loadUploadedImageFile,
+        prepareRgbBufferFromSource,
+        readClipboardImage,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        snapshotVideoFrame,
+        wireImageInput,
+        yieldToMain,
+      } from "../clip-large.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const dropZone = $("drop-zone");
+      const patchCanvas = $("patch-canvas");
+      const gridSelect = $("grid-select");
+      const labelsInput = $("labels-input");
+      const runLabBtn = $("run-lab-btn");
+      const scaleRange = $("scale-range");
+      const scaleOut = $("scale-out");
+      const pasteBtn = $("paste-btn");
+      const camBtn = $("cam-btn");
+      const camBox = $("cam-box");
+      const camVideo = $("cam-video");
+      const snapBtn = $("snap-btn");
+      const camCloseBtn = $("cam-close-btn");
+
+      const engine = new ClipLargeEngine();
+      const cam = createCamGuard();
+      let modelReady = false;
+      let busy = false;
+      let camStarting = false;
+      let camReqSeq = 0;
+      let pasteReading = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let currentSource = null;
+      let currentLabel = "";
+      let currentObjectUrl = null;
+      let hasInputError = false;
+      let highlightCell = null;
+      let lastBaselineRun = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", Boolean(ok));
+        statusEl.classList.toggle("err", Boolean(err));
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        }
+        currentObjectUrl = null;
+      }
+
+      function resetLabUi() {
+        lastBaselineRun = null;
+        clearActiveMetrics({
+          metricIds: ["p-scale", "t-consensus", "t-agree", "t-best", "t-nan"],
+          containers: [$("temp-bars")],
+          tableBodies: [$("tpl-rows")],
+          placeholderCols: 7,
+          placeholderText: "Run the lab above to compare prompt wrappers.",
+        });
+        const tBody = $("temp-rows");
+        if (tBody) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 5;
+          td.className = "muted";
+          td.textContent = "Run the lab above to compare T=1.0, T=0.05, and CLIP logit_scale.";
+          tr.append(td);
+          tBody.replaceChildren(tr);
+        }
+      }
+
+      function syncControls() {
+        const locked = busy || camStarting || pasteReading;
+        fileInput.disabled = locked;
+        pasteBtn.disabled = locked;
+        camBtn.disabled = locked;
+        snapBtn.disabled = locked;
+        runLabBtn.disabled = !modelReady || locked || !currentSource;
+        for (const btn of document.querySelectorAll(".clp-sample-btn")) {
+          btn.disabled = locked;
+        }
+      }
+
+      function redrawPatchCanvas() {
+        if (!currentSource) return;
+        const side = Number(gridSelect.value) || 0;
+        $("p-grid").textContent = side ? `${side}×${side} (${side * side})` : "Hidden";
+        $("p-seq").textContent = side ? `${side * side + 1} tokens` : "257 tokens";
+        drawPatch14GridCanvas(patchCanvas, currentSource, {
+          gridSide: side || 16,
+          showGrid: side > 0,
+          highlightCell,
+        });
+      }
+
+      function renderInteractiveTempBars() {
+        const scale = Number(scaleRange.value) || 100;
+        scaleOut.textContent = scale.toFixed(1);
+        if (!lastBaselineRun?.items?.length) {
+          $("temp-bars").replaceChildren();
+          return;
+        }
+        const cosines = lastBaselineRun.items.map((it) => it.cosine ?? 0);
+        const probs = softmaxFromCosines(cosines, scale);
+        const ranked = lastBaselineRun.items
+          .map((it, idx) => ({ label: it.label, score: probs[idx] }))
+          .sort((a, b) => b.score - a.score);
+        renderProbabilityBars($("temp-bars"), ranked);
+      }
+
+      function renderTemperatureTable(res) {
+        const fitted = res.scaleFit?.scale && res.scaleFit.scale > 1
+          ? res.scaleFit.scale
+          : LOGIT_SCALE_TRAINED;
+        $("p-scale").textContent = `${fitted.toFixed(2)}×`;
+        const ladder = computeTemperatureLadder(res.items, fitted);
+        const rows = ladder.map((r) => {
+          const tr = document.createElement("tr");
+          const cReg = document.createElement("td");
+          cReg.textContent = r.label;
+          const cTop = document.createElement("td");
+          cTop.textContent = r.top1;
+          const cPct = document.createElement("td");
+          cPct.className = "clp-mono";
+          cPct.textContent = `${(r.top1Score * 100).toFixed(1)}%`;
+          const cMargin = document.createElement("td");
+          cMargin.className = "clp-mono";
+          cMargin.textContent = `Δ+${(r.margin * 100).toFixed(1)}%`;
+          const cEnt = document.createElement("td");
+          cEnt.className = "clp-mono";
+          cEnt.textContent = `${r.entropyBits.toFixed(2)} bits`;
+          tr.append(cReg, cTop, cPct, cMargin, cEnt);
+          return tr;
+        });
+        $("temp-rows").replaceChildren(...rows);
+      }
+
+      async function runLab() {
+        if (!modelReady || busy || !currentSource) return;
+        const labels = parseCandidateLabels(labelsInput.value);
+        if (labels.length < 2) {
+          setStatus("Enter at least 2 candidate labels to compare prompt templates and calibration.", { err: true });
+          return;
+        }
+        const mySeq = ++runSeq;
+        const snapSource = currentSource;
+        const snapLabel = currentLabel;
+        busy = true;
+        syncControls();
+
+        try {
+          const prep = prepareRgbBufferFromSource(snapSource, { maxEdge: 640 });
+          const templates = PROMPT_TEMPLATES.slice(0, 5);
+          const runs = [];
+          for (let i = 0; i < templates.length; i++) {
+            if (mySeq !== runSeq || !modelReady || snapSource !== currentSource) return;
+            const tpl = templates[i];
+            setStatus(`Testing prompt template ${i + 1}/${templates.length}: "${tpl.template}" on "${snapLabel}"…`);
+            const res = await engine.classify({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              labels,
+              template: tpl.template,
+            });
+            if (mySeq !== runSeq || !modelReady || snapSource !== currentSource) return;
+            runs.push({ ...res, templateId: tpl.id, template: tpl.template });
+            if (i === 0) {
+              lastBaselineRun = res;
+              renderInteractiveTempBars();
+              renderTemperatureTable(res);
+            }
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady || snapSource !== currentSource) return;
+          }
+
+          const cmp = comparePromptTemplateRuns(runs);
+          $("t-consensus").textContent = cmp.consensusLabel || "–";
+          $("t-agree").textContent = `${Math.round(cmp.agreementRate * 100)}% (${runs.length}/${runs.length})`;
+          $("t-best").textContent = cmp.bestMarginTemplate || "–";
+          $("t-nan").textContent = String(cmp.totalNan);
+
+          const rows = cmp.rows.map((r) => {
+            const tr = document.createElement("tr");
+            const cTpl = document.createElement("td");
+            cTpl.className = "clp-mono";
+            cTpl.textContent = r.template;
+            const cTop = document.createElement("td");
+            cTop.textContent = r.topLabel;
+            const cPct = document.createElement("td");
+            cPct.className = "clp-mono";
+            cPct.textContent = `${(r.topScore * 100).toFixed(1)}%`;
+            const cMar = document.createElement("td");
+            cMar.className = "clp-mono";
+            cMar.textContent = `Δ+${(r.margin * 100).toFixed(1)}%`;
+            const cCos = document.createElement("td");
+            cCos.className = "clp-mono";
+            cCos.textContent = r.topCosine != null ? r.topCosine.toFixed(4) : "–";
+            const cEnt = document.createElement("td");
+            cEnt.className = "clp-mono";
+            cEnt.textContent = `${r.entropyBits.toFixed(2)} b`;
+            const cMs = document.createElement("td");
+            cMs.className = "clp-mono";
+            cMs.textContent = `${r.ms} ms`;
+            tr.append(cTpl, cTop, cPct, cMar, cCos, cEnt, cMs);
+            return tr;
+          });
+          $("tpl-rows").replaceChildren(...rows);
+
+          setStatus(
+            `Basics lab complete on "${snapLabel}": consensus "${cmp.consensusLabel}" (${Math.round(cmp.agreementRate * 100)}% agreement, ${cmp.totalNan} NaN).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          resetLabUi();
+          setStatus(`Lab error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function renderSamples() {
+        const nodes = PRESET_IMAGES.slice(0, 6).map((preset, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "clp-sample-btn";
+          btn.dataset.presetId = preset.id;
+          btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+
+          const img = document.createElement("img");
+          img.src = resolveMediaUrl(preset.repoPath);
+          img.alt = preset.alt;
+          img.loading = idx < 4 ? "eager" : "lazy";
+          img.decoding = "async";
+
+          const span = document.createElement("span");
+          span.textContent = preset.label;
+          btn.append(img, span);
+          btn.addEventListener("click", () => void selectPreset(preset));
+          return btn;
+        });
+        $("samples").replaceChildren(...nodes);
+      }
+
+      function markActivePreset(id) {
+        for (const btn of document.querySelectorAll(".clp-sample-btn")) {
+          btn.setAttribute("aria-pressed", btn.dataset.presetId === id ? "true" : "false");
+        }
+      }
+
+      async function setActiveSource(source, label, objectUrl = null) {
+        runSeq += 1;
+        busy = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentSource = source;
+        currentLabel = label;
+        highlightCell = null;
+        redrawPatchCanvas();
+        resetLabUi();
+        syncControls();
+        if (modelReady) {
+          await runLab();
+        } else {
+          setStatus(`"${label}" loaded. Download or wait for CLIP ViT-Large/14 above.`);
+        }
+      }
+
+      async function selectPreset(preset) {
+        if (busy) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        clearInputError({ statusEl, setHasInputError: (v) => { hasInputError = v; } });
+        markActivePreset(preset.id);
+        labelsInput.value = [preset.basePair[0], ...preset.nearDistractors.slice(0, 3), preset.basePair[1]].join(", ");
+        $("drop-title").textContent = "Drop a photo here, or click / tap to choose one";
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          await setActiveSource(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          resetLabUi();
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      async function handleFiles(files, sourceKind) {
+        const file = files?.[0];
+        if (!file || busy) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        clearInputError({ statusEl, setHasInputError: (v) => { hasInputError = v; } });
+        setStatus(`Decoding ${sourceKind === "paste" ? "pasted image" : `"${file.name}"`}…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          clearInputError({ statusEl, setHasInputError: (v) => { hasInputError = v; } });
+          markActivePreset("");
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setActiveSource(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          resetLabUi();
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      patchCanvas.addEventListener("mousemove", (e) => {
+        const side = Number(gridSelect.value) || 0;
+        if (!side || !currentSource) return;
+        const rect = patchCanvas.getBoundingClientRect();
+        const col = Math.max(0, Math.min(side - 1, Math.floor(((e.clientX - rect.left) / rect.width) * side)));
+        const row = Math.max(0, Math.min(side - 1, Math.floor(((e.clientY - rect.top) / rect.height) * side)));
+        highlightCell = { row, col };
+        const tokenId = row * side + col + 1;
+        const px = Math.round(224 / side);
+        $("patch-readout").textContent = `Token #${tokenId}/${side * side} (row ${row + 1}, col ${col + 1}) · ~${px}×${px}px patch in 224×224 crop`;
+        redrawPatchCanvas();
+      });
+      patchCanvas.addEventListener("mouseleave", () => {
+        highlightCell = null;
+        redrawPatchCanvas();
+      });
+
+      gridSelect.addEventListener("change", () => {
+        highlightCell = null;
+        redrawPatchCanvas();
+      });
+      scaleRange.addEventListener("input", renderInteractiveTempBars);
+      runLabBtn.addEventListener("click", () => void runLab());
+
+      wireImageInput({
+        input: fileInput,
+        dropZone,
+        onFiles: (files, sourceKind) => void handleFiles(files, sourceKind),
+        onReject: (msg) => {
+          imgSeq += 1;
+          runSeq += 1;
+          hasInputError = true;
+          resetLabUi();
+          setStatus(msg, { err: true });
+          syncControls();
+        },
+        isLocked: () => busy || camStarting || pasteReading,
+      });
+
+      pasteBtn.addEventListener("click", async () => {
+        if (busy || camStarting || pasteReading) return;
+        pasteReading = true;
+        syncControls();
+        try {
+          const file = await readClipboardImage();
+          await handleFiles([file], "paste");
+        } catch (err) {
+          setStatus(err?.message || String(err), { err: true });
+        } finally {
+          pasteReading = false;
+          syncControls();
+        }
+      });
+
+      camBtn.addEventListener("click", async () => {
+        if (busy || camStarting || pasteReading) return;
+        const myCamReq = ++camReqSeq;
+        camStarting = true;
+        syncControls();
+        setStatus("Starting camera…");
+        try {
+          camBox.hidden = false;
+          const res = await cam.start(camVideo);
+          if (res.aborted || myCamReq !== camReqSeq) return;
+          clearInputError({ statusEl, setHasInputError: (v) => { hasInputError = v; } });
+          setStatus("Camera ready — press Capture frame to inspect Patch-14.");
+        } catch (err) {
+          camBox.hidden = true;
+          setStatus(describeCameraError(err), { err: true });
+        } finally {
+          if (myCamReq === camReqSeq) {
+            camStarting = false;
+            syncControls();
+          }
+        }
+      });
+
+      function closeCamera() {
+        camReqSeq += 1;
+        camStarting = false;
+        cam.stop();
+        camBox.hidden = true;
+        syncControls();
+      }
+      camCloseBtn.addEventListener("click", closeCamera);
+
+      snapBtn.addEventListener("click", async () => {
+        if (busy) return;
+        try {
+          const snap = snapshotVideoFrame(camVideo);
+          closeCamera();
+          clearInputError({ statusEl, setHasInputError: (v) => { hasInputError = v; } });
+          imgSeq += 1;
+          markActivePreset("");
+          $("drop-title").textContent = `Camera snapshot (${snap.width}×${snap.height})`;
+          await setActiveSource(snap, "Camera snapshot");
+        } catch (err) {
+          closeCamera();
+          setStatus(err?.message || String(err), { err: true });
+        }
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "CLIP ViT-Large/14",
+        model: {
+          modelId: "Xenova/clip-vit-large-patch14",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentSource && !hasInputError && !busy) {
+            void runLab();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+          }
+        },
+        dispose: async () => {
+          modelReady = false;
+          runSeq += 1;
+          busy = false;
+          engine.dispose("CLIP ViT-Large/14 released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          runSeq += 1;
+          busy = false;
+          resetLabUi();
+          syncControls();
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        cam.destroy();
+        revokeCurrentObjectUrl();
+        engine.dispose("Page closed");
+      });
+
+      renderSamples();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>

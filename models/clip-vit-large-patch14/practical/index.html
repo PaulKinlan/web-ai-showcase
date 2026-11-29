@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/clip-vit-large-patch14/practical/" />
+    <meta property="og:url" content="https://webai.show/models/clip-vit-large-patch14/practical/" />
+    <title>Practical: Cancellable FIFO Zero-Shot Asset Tagger &amp; Concept Search (CLIP ViT-Large/14) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Batch-tag multi-photo albums, webcam snapshots, and curated scenes off the main thread with CLIP ViT-Large/14 (432.09 MB WASM q8), cancellable FIFO queue, concept search, and CSV/Markdown/JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../clip-large.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗂️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a> ·
+      <a href="../">CLIP ViT-Large/14</a>
+    </nav>
+
+    <header>
+      <div class="clp-badges">
+        <span class="clp-badge clp-badge-accent">Practical</span>
+        <span class="clp-badge">Cancellable FIFO Queue</span>
+        <span class="clp-badge">Concept-Search Album</span>
+        <span class="clp-badge clp-badge-warn">432.09 MB WASM q8</span>
+      </div>
+      <h1>Practical: Zero-Shot Asset Tagger &amp; Concept-Search Album</h1>
+      <p class="lede">
+        Load a local photo batch (multi-file upload, drag-drop, Ctrl/⌘+V paste, webcam snapshot, or
+        all 12 curated scenes), tag every item sequentially in a cancellable FIFO queue off the main
+        thread, search by concept or low-margin triage, and export CSV, Markdown, or JSON.
+      </p>
+      <nav class="ladder-nav" aria-label="CLIP ViT-Large/14 use-case ladder">
+        <a href="../">Overview &amp; Live Classifier</a>
+        <a href="../basics/">Basics: Patch-14 &amp; Calibration</a>
+        <a href="./" aria-current="page">Practical: FIFO Album Tagger</a>
+        <a href="../wild/">Wild: Adversarial Prompt Traps</a>
+        <a href="../multi-model/">Multi-model: ViT-L/14 vs ViT-B/16</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h">1 · Taxonomy, multi-input album &amp; FIFO runner</h2>
+        <div id="model-loader"></div>
+
+        <label class="clp-upload-zone" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop multiple photos here, or click / tap to choose files</strong>
+          <span class="muted">Supports multi-file upload, drag-and-drop, Ctrl/⌘+V paste, and webcam snaps · 100% local.</span>
+          <input id="file-input" type="file" accept="image/*" multiple aria-label="Upload one or more photos for CLIP ViT-Large/14 album tagging" />
+        </label>
+
+        <div class="clp-toolbar">
+          <button id="add-all-btn" type="button" class="secondary">All curated scenes</button>
+          <button id="paste-btn" type="button" class="secondary">Paste photo</button>
+          <button id="cam-btn" type="button" class="secondary">Take Photo</button>
+          <button id="clear-btn" type="button" class="secondary">Clear album</button>
+        </div>
+
+        <div class="clp-cam-box" id="cam-box" hidden>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for album snapshot"></video>
+          <div class="clp-toolbar">
+            <button id="snap-btn" type="button">Add webcam snapshot</button>
+            <button id="cam-close-btn" type="button" class="secondary">Close camera</button>
+          </div>
+        </div>
+
+        <div class="clp-split">
+          <div class="clp-col">
+            <div class="clp-field">
+              <label for="taxonomy-input">Asset taxonomy categories (comma or newline separated)</label>
+              <textarea id="taxonomy-input" rows="4"></textarea>
+            </div>
+          </div>
+          <div class="clp-col">
+            <div class="clp-toolbar">
+              <div class="clp-field">
+                <label for="template-select">Prompt template</label>
+                <select id="template-select"></select>
+              </div>
+              <div class="clp-field">
+                <label for="margin-range">Needs-review margin floor: <output id="margin-out" for="margin-range">0.15</output></label>
+                <input id="margin-range" type="range" min="0.02" max="0.60" step="0.02" value="0.15" />
+              </div>
+            </div>
+
+            <div class="clp-toolbar">
+              <button id="run-btn" type="button" disabled>Tag album queue</button>
+              <button id="cancel-btn" type="button" class="secondary" hidden>Cancel batch</button>
+            </div>
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Preparing starter album…</p>
+
+        <div class="clp-metrics" aria-label="Album triage telemetry">
+          <div class="clp-metric"><span>Album items</span><strong id="m-total">0</strong></div>
+          <div class="clp-metric"><span>Tagged</span><strong id="m-tagged">0</strong></div>
+          <div class="clp-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+          <div class="clp-metric"><span>Mean entropy</span><strong id="m-ent">–</strong></div>
+          <div class="clp-metric"><span>Needs review</span><strong id="m-low">0</strong></div>
+        </div>
+
+        <div class="clp-toolbar">
+          <button id="export-csv-btn" type="button" class="secondary">Export CSV</button>
+          <button id="export-md-btn" type="button" class="secondary" disabled>Export Markdown</button>
+          <button id="export-json-btn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="gallery-h">
+        <h2 id="gallery-h">2 · Concept search, category pills &amp; tagged gallery</h2>
+        <search>
+          <div class="clp-field">
+            <label for="search-input">Concept search (filter by photo name, top category, runner-up, or source)</label>
+            <input id="search-input" type="search" placeholder="e.g. sneaker, bicycle, sushi, animal, webcam…" />
+          </div>
+        </search>
+        <div class="clp-chips" id="filter-pills" role="group" aria-label="Filter tagged album by category"></div>
+        <div class="clp-album-grid" id="album-grid" aria-live="polite"></div>
+        <p id="album-empty" class="muted" hidden>No photos match the current concept search or filter.</p>
+
+        <details class="show-code" data-src="../clip-large-core.mjs" data-lines="891-921">
+          <summary>Show the code — aggregateAlbumTriage() summary &amp; low-margin triage</summary>
+        </details>
+        <details class="show-code" data-src="../clip-large-core.mjs" data-lines="946-974">
+          <summary>Show the code — OWASP formula-safe CSV &amp; Markdown album report formatters</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild Adversarial Prompt Traps →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        ALBUM_TAXONOMY_CATEGORIES,
+        PRESET_IMAGES,
+        PROMPT_TEMPLATES,
+        Q8_SIZE_MB,
+        aggregateAlbumTriage,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseCandidateLabels,
+      } from "../clip-large-core.mjs";
+      import {
+        ClipLargeEngine,
+        clearInputError,
+        createCamGuard,
+        describeCameraError,
+        loadImageElement,
+        prepareRgbBufferFromSource,
+        readClipboardImage,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        snapshotVideoFrame,
+        triggerBlobDownload,
+        wireImageInput,
+        yieldToMain,
+      } from "../clip-large.js";
+
+      const MAX_ALBUM = 24;
+      const CSV_COLUMNS = [
+        "photo",
+        "source",
+        "category",
+        "confidence",
+        "margin",
+        "runnerUp",
+        "entropyBits",
+        "ms",
+        "nanCount",
+      ];
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const dropZone = $("drop-zone");
+      const taxonomyInput = $("taxonomy-input");
+      const templateSelect = $("template-select");
+      const marginRange = $("margin-range");
+      const marginOut = $("margin-out");
+      const searchInput = $("search-input");
+      const runBtn = $("run-btn");
+      const cancelBtn = $("cancel-btn");
+      const addAllBtn = $("add-all-btn");
+      const pasteBtn = $("paste-btn");
+      const camBtn = $("cam-btn");
+      const camBox = $("cam-box");
+      const camVideo = $("cam-video");
+      const snapBtn = $("snap-btn");
+      const camCloseBtn = $("cam-close-btn");
+      const clearBtn = $("clear-btn");
+      const exportCsvBtn = $("export-csv-btn");
+      const exportMdBtn = $("export-md-btn");
+      const exportJsonBtn = $("export-json-btn");
+      const filterPillsEl = $("filter-pills");
+      const albumGridEl = $("album-grid");
+      const albumEmptyEl = $("album-empty");
+
+      const engine = new ClipLargeEngine();
+      const cam = createCamGuard();
+      let modelReady = false;
+      let busy = false;
+      let camStarting = false;
+      let camReqSeq = 0;
+      let pasteReading = false;
+      let runSeq = 0;
+      let nextItemId = 1;
+      let activeFilter = "__all__";
+      let uploadErrorSticky = false;
+      let lastTagConfigKey = "";
+      const items = [];
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", Boolean(ok));
+        statusEl.classList.toggle("err", Boolean(err));
+      }
+
+      function releaseItem(item) {
+        if (item?.objectUrl) {
+          try { URL.revokeObjectURL(item.objectUrl); } catch { /* ignore */ }
+          item.objectUrl = null;
+        }
+      }
+
+      function marginFloor() {
+        return Math.max(0.02, Math.min(0.60, Number(marginRange.value) || 0.15));
+      }
+
+      function getFilteredItems() {
+        const floor = marginFloor();
+        const query = searchInput.value.trim().toLowerCase();
+        return items.filter((it) => {
+          if (activeFilter === "__review__") {
+            if (!(it.status === "done" && it.result?.entropy?.top1Margin < floor)) return false;
+          } else if (activeFilter !== "__all__") {
+            if (!(it.status === "done" && it.result?.ranked?.[0]?.label === activeFilter)) return false;
+          }
+          if (!query) return true;
+          const haystack = [
+            it.name,
+            it.source,
+            it.result?.ranked?.[0]?.label || "",
+            it.result?.ranked?.[1]?.label || "",
+          ].join(" ").toLowerCase();
+          return haystack.includes(query);
+        });
+      }
+
+      function syncControls() {
+        marginOut.textContent = marginFloor().toFixed(2);
+        const locked = busy || camStarting || pasteReading;
+        fileInput.disabled = locked;
+        addAllBtn.disabled = locked;
+        pasteBtn.disabled = locked;
+        camBtn.disabled = locked;
+        snapBtn.disabled = locked;
+        clearBtn.disabled = locked || items.length === 0;
+        runBtn.disabled = !modelReady || locked || items.length === 0;
+        cancelBtn.hidden = !busy;
+        const taggedCount = items.filter((it) => it.status === "done").length;
+        exportMdBtn.disabled = taggedCount === 0;
+        exportJsonBtn.disabled = taggedCount === 0;
+      }
+
+      function renderFilterPills(summary) {
+        const pills = [];
+        const makePill = (id, text) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "clp-cat-pill";
+          btn.textContent = text;
+          btn.setAttribute("aria-pressed", activeFilter === id ? "true" : "false");
+          btn.addEventListener("click", () => {
+            activeFilter = id;
+            renderAll();
+          });
+          return btn;
+        };
+
+        pills.push(makePill("__all__", `All (${items.length})`));
+        for (const c of summary.categories) {
+          pills.push(makePill(c.label, `${c.label} (${c.count})`));
+        }
+        pills.push(makePill("__review__", `Needs review (${summary.lowMarginCount})`));
+        filterPillsEl.replaceChildren(...pills);
+      }
+
+      function renderAlbumGrid() {
+        const floor = marginFloor();
+        const visible = getFilteredItems();
+        albumEmptyEl.hidden = visible.length > 0;
+
+        const cards = visible.map((it) => {
+          const card = document.createElement("article");
+          card.className = "clp-album-card";
+
+          const img = document.createElement("img");
+          img.src = it.src;
+          img.alt = it.alt;
+          img.loading = "lazy";
+          img.decoding = "async";
+
+          const h = document.createElement("h3");
+          h.textContent = it.name;
+
+          const meta = document.createElement("p");
+          meta.className = "clp-mono muted";
+
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.className = "secondary";
+          removeBtn.textContent = "Remove";
+          removeBtn.disabled = busy;
+          removeBtn.setAttribute("aria-label", `Remove ${it.name} from album`);
+          removeBtn.addEventListener("click", () => {
+            if (busy) return;
+            const idx = items.indexOf(it);
+            if (idx >= 0) {
+              releaseItem(it);
+              items.splice(idx, 1);
+              renderAll();
+            }
+          });
+
+          if (it.status === "done" && it.result?.ranked?.length) {
+            const top1 = it.result.ranked[0];
+            const top2 = it.result.ranked[1];
+            const margin = it.result.entropy.top1Margin;
+            const low = margin < floor;
+
+            const pill = document.createElement("span");
+            pill.className = "clp-tag-pill";
+            pill.textContent = `${top1.label} · ${(top1.score * 100).toFixed(1)}%`;
+
+            meta.textContent = `Δ+${(margin * 100).toFixed(1)}%${top2 ? ` vs ${top2.label}` : ""} · ${it.result.ms} ms` +
+              (low ? " · Needs review" : "");
+
+            card.append(img, h, pill, meta, removeBtn);
+          } else if (it.status === "failed") {
+            meta.className = "clp-mono clp-bad";
+            meta.textContent = `Failed: ${it.error || "decode error"}`;
+            card.append(img, h, meta, removeBtn);
+          } else if (it.status === "running") {
+            meta.textContent = "Tagging…";
+            card.append(img, h, meta, removeBtn);
+          } else {
+            meta.textContent = "Queued — ready to tag";
+            card.append(img, h, meta, removeBtn);
+          }
+
+          return card;
+        });
+
+        albumGridEl.replaceChildren(...cards);
+      }
+
+      function renderAll() {
+        const summary = aggregateAlbumTriage(items, marginFloor());
+        $("m-total").textContent = String(summary.totalItems);
+        $("m-tagged").textContent = String(summary.taggedCount);
+        $("m-ms").textContent = summary.taggedCount ? `${summary.meanLatencyMs} ms` : "–";
+        $("m-ent").textContent = summary.taggedCount ? `${summary.meanEntropyBits.toFixed(2)} bits` : "–";
+        $("m-low").textContent = String(summary.lowMarginCount);
+
+        if (
+          activeFilter !== "__all__" &&
+          activeFilter !== "__review__" &&
+          !summary.categories.some((c) => c.label === activeFilter)
+        ) {
+          activeFilter = "__all__";
+        }
+        renderFilterPills(summary);
+        renderAlbumGrid();
+        syncControls();
+      }
+
+      function addCuratedScenes({ limit = PRESET_IMAGES.length } = {}) {
+        if (busy) return;
+        clearInputError({ statusEl, setHasInputError: (v) => { uploadErrorSticky = v; } });
+        const existing = new Set(items.map((it) => it.presetId).filter(Boolean));
+        let added = 0;
+        for (const p of PRESET_IMAGES.slice(0, limit)) {
+          if (items.length >= MAX_ALBUM) break;
+          if (existing.has(p.id)) continue;
+          items.push({
+            id: `preset-${nextItemId++}`,
+            presetId: p.id,
+            name: p.label,
+            source: "preset",
+            src: resolveMediaUrl(p.repoPath),
+            alt: p.alt,
+            objectUrl: null,
+            status: "queued",
+            result: null,
+            error: null,
+          });
+          added += 1;
+        }
+        renderAll();
+        setStatus(
+          added > 0
+            ? `Added ${added} curated scene(s) to the album queue.`
+            : "All curated scenes are already in the album.",
+        );
+      }
+
+      async function handleUploadedFiles(files, sourceKind) {
+        if (busy) return;
+        const list = [...(files || [])];
+        const images = list.filter((f) => !f.type || f.type.startsWith("image/"));
+        if (!images.length) {
+          uploadErrorSticky = true;
+          setStatus(
+            `Upload error: "${list[0]?.name || "file"}" is not a supported image (PNG/JPEG/WebP).`,
+            { err: true },
+          );
+          return;
+        }
+        clearInputError({ statusEl, setHasInputError: (v) => { uploadErrorSticky = v; } });
+        const room = Math.max(0, MAX_ALBUM - items.length);
+        const accepted = images.slice(0, room);
+        for (const f of accepted) {
+          const objectUrl = URL.createObjectURL(f);
+          items.push({
+            id: `upload-${nextItemId++}`,
+            presetId: null,
+            name: f.name || (sourceKind === "paste" ? "Pasted photo" : "Uploaded photo"),
+            source: sourceKind,
+            src: objectUrl,
+            alt: `Album photo ${f.name || ""}`.trim(),
+            objectUrl,
+            status: "queued",
+            result: null,
+            error: null,
+          });
+        }
+        renderAll();
+        const skipped = list.length - images.length;
+        setStatus(
+          `Added ${accepted.length} photo(s) to album` +
+            (images.length > accepted.length ? ` (${images.length - accepted.length} skipped at ${MAX_ALBUM}-photo cap)` : "") +
+            (skipped ? `; ${skipped} non-image file(s) ignored` : "") +
+            ".",
+        );
+        if (modelReady && accepted.length > 0 && !busy) {
+          await tagQueue({ onlyPending: true });
+        }
+      }
+
+      async function tagQueue({ onlyPending = false } = {}) {
+        if (!modelReady || busy || !items.length) return;
+        const labels = parseCandidateLabels(taxonomyInput.value);
+        if (!labels.length) {
+          setStatus("Enter at least one taxonomy category before tagging.", { err: true });
+          return;
+        }
+        clearInputError({ statusEl, setHasInputError: (v) => { uploadErrorSticky = v; } });
+        const configKey = `${labels.join("\n")}\0${templateSelect.value}`;
+        const configChanged = Boolean(lastTagConfigKey && lastTagConfigKey !== configKey);
+        lastTagConfigKey = configKey;
+        const mySeq = ++runSeq;
+        busy = true;
+        if (!onlyPending || configChanged) {
+          for (const it of items) {
+            it.status = "queued";
+            it.result = null;
+            it.error = null;
+          }
+        }
+        renderAll();
+
+        let done = 0;
+        let failed = 0;
+        const planned = items.filter((x) => x.status === "queued").length;
+
+        try {
+          let item;
+          while ((item = items.find((x) => x.status === "queued"))) {
+            if (mySeq !== runSeq || !modelReady) return;
+            item.status = "running";
+            renderAll();
+            setStatus(`Tagging ${done + failed + 1} of ${planned}: "${item.name}"…`);
+            try {
+              const img = await loadImageElement(item.src);
+              if (mySeq !== runSeq || !modelReady) return;
+              const prep = prepareRgbBufferFromSource(img, { maxEdge: 640 });
+              const res = await engine.classify({
+                rgb: prep.rgb,
+                width: prep.width,
+                height: prep.height,
+                labels,
+                template: templateSelect.value,
+              });
+              if (mySeq !== runSeq || !modelReady) return;
+              item.result = res;
+              item.status = "done";
+              done += 1;
+            } catch (err) {
+              if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+              item.status = "failed";
+              item.error = err?.message || String(err);
+              failed += 1;
+            }
+            renderAll();
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady) return;
+          }
+          const summary = aggregateAlbumTriage(items, marginFloor());
+          setStatus(
+            `Batch complete: ${done} tagged${failed ? `, ${failed} failed` : ""} · ${summary.meanLatencyMs} ms mean · ${summary.lowMarginCount} flagged for review.`,
+            { ok: failed === 0, err: failed > 0 && done === 0 },
+          );
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            for (const it of items) if (it.status === "running") it.status = "queued";
+            renderAll();
+          }
+        }
+      }
+
+      function cancelBatch() {
+        runSeq += 1;
+        busy = false;
+        for (const it of items) if (it.status === "running") it.status = "queued";
+        renderAll();
+        const tagged = items.filter((it) => it.status === "done").length;
+        setStatus(`Batch cancelled cleanly (${tagged} tagged photo(s) kept). Press Tag album queue to resume.`);
+      }
+
+      function buildExportRows() {
+        return getFilteredItems()
+          .filter((it) => it.status === "done" && it.result?.ranked?.length)
+          .map((it) => {
+            const top1 = it.result.ranked[0];
+            const top2 = it.result.ranked[1];
+            return {
+              photo: it.name,
+              source: it.source,
+              category: top1.label,
+              confidence: Number(top1.score.toFixed(4)),
+              margin: Number(it.result.entropy.top1Margin.toFixed(4)),
+              runnerUp: top2 ? top2.label : "",
+              entropyBits: Number(it.result.entropy.entropyBits.toFixed(4)),
+              ms: it.result.ms,
+              nanCount: it.result.nanCount,
+            };
+          });
+      }
+
+      wireImageInput({
+        input: fileInput,
+        dropZone,
+        multiple: true,
+        onFiles: (files, sourceKind) => void handleUploadedFiles(files, sourceKind),
+        onReject: (msg) => {
+          uploadErrorSticky = true;
+          setStatus(msg, { err: true });
+        },
+        isLocked: () => busy || camStarting || pasteReading,
+      });
+
+      pasteBtn.addEventListener("click", async () => {
+        if (busy || camStarting || pasteReading) return;
+        pasteReading = true;
+        syncControls();
+        try {
+          const file = await readClipboardImage();
+          await handleUploadedFiles([file], "paste");
+        } catch (err) {
+          setStatus(err?.message || String(err), { err: true });
+        } finally {
+          pasteReading = false;
+          syncControls();
+        }
+      });
+
+      camBtn.addEventListener("click", async () => {
+        if (busy || camStarting || pasteReading) return;
+        const myCamReq = ++camReqSeq;
+        camStarting = true;
+        syncControls();
+        setStatus("Starting camera…");
+        try {
+          camBox.hidden = false;
+          const res = await cam.start(camVideo);
+          if (res.aborted || myCamReq !== camReqSeq) return;
+          clearInputError({ statusEl, setHasInputError: (v) => { uploadErrorSticky = v; } });
+          setStatus("Camera ready — press Add webcam snapshot to append to the album.");
+        } catch (err) {
+          camBox.hidden = true;
+          setStatus(describeCameraError(err), { err: true });
+        } finally {
+          if (myCamReq === camReqSeq) {
+            camStarting = false;
+            syncControls();
+          }
+        }
+      });
+
+      function closeCamera() {
+        camReqSeq += 1;
+        camStarting = false;
+        cam.stop();
+        camBox.hidden = true;
+        syncControls();
+      }
+      camCloseBtn.addEventListener("click", closeCamera);
+
+      snapBtn.addEventListener("click", async () => {
+        if (busy) return;
+        try {
+          const snap = snapshotVideoFrame(camVideo);
+          closeCamera();
+          const blob = await new Promise((resolve, reject) => {
+            snap.toBlob((b) => (b ? resolve(b) : reject(new Error("Webcam snapshot failed."))), "image/jpeg", 0.9);
+          });
+          const file = new File([blob], `webcam-snap-${nextItemId}.jpg`, { type: "image/jpeg" });
+          await handleUploadedFiles([file], "webcam");
+        } catch (err) {
+          closeCamera();
+          setStatus(err?.message || String(err), { err: true });
+        }
+      });
+
+      runBtn.addEventListener("click", () => {
+        const configKey = `${parseCandidateLabels(taxonomyInput.value).join("\n")}\0${templateSelect.value}`;
+        const hasQueued = items.some((it) => it.status === "queued");
+        const resumePending = hasQueued && (!lastTagConfigKey || lastTagConfigKey === configKey);
+        void tagQueue({ onlyPending: resumePending });
+      });
+      cancelBtn.addEventListener("click", cancelBatch);
+      addAllBtn.addEventListener("click", () => addCuratedScenes());
+      clearBtn.addEventListener("click", () => {
+        if (busy) return;
+        clearInputError({ statusEl, setHasInputError: (v) => { uploadErrorSticky = v; } });
+        for (const it of items) releaseItem(it);
+        items.length = 0;
+        activeFilter = "__all__";
+        renderAll();
+        setStatus("Album cleared.");
+      });
+      marginRange.addEventListener("input", renderAll);
+      searchInput.addEventListener("input", renderAlbumGrid);
+
+      exportCsvBtn.addEventListener("click", () => {
+        const rows = buildExportRows();
+        const csv = formatExportCsv(rows, CSV_COLUMNS);
+        triggerBlobDownload(
+          new Blob([csv], { type: "text/csv;charset=utf-8" }),
+          "clip-vit-large-patch14-album.csv",
+        );
+        setStatus(
+          rows.length
+            ? `Exported ${rows.length} row(s) to formula-safe CSV.`
+            : "Exported header-only CSV (0 matching rows in current filter).",
+          { ok: true },
+        );
+      });
+
+      exportMdBtn.addEventListener("click", () => {
+        const rows = buildExportRows();
+        const md = formatExportMarkdown(rows, {
+          taxonomy: parseCandidateLabels(taxonomyInput.value),
+        });
+        triggerBlobDownload(
+          new Blob([md], { type: "text/markdown;charset=utf-8" }),
+          "clip-vit-large-patch14-album.md",
+        );
+        setStatus(`Exported ${rows.length} row(s) to Markdown report.`, { ok: true });
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        const visible = getFilteredItems().filter((it) => it.status === "done" && it.result?.ranked?.length);
+        const summary = aggregateAlbumTriage(items, marginFloor());
+        const json = formatExportJson({
+          filter: activeFilter,
+          conceptQuery: searchInput.value.trim(),
+          taxonomy: parseCandidateLabels(taxonomyInput.value),
+          summary,
+          photos: visible.map((it) => ({
+            photo: it.name,
+            source: it.source,
+            top1: it.result.ranked[0],
+            margin: Number(it.result.entropy.top1Margin.toFixed(4)),
+            entropyBits: Number(it.result.entropy.entropyBits.toFixed(4)),
+            ms: it.result.ms,
+            nanCount: it.result.nanCount,
+          })),
+        });
+        triggerBlobDownload(
+          new Blob([json], { type: "application/json" }),
+          "clip-vit-large-patch14-album.json",
+        );
+        setStatus(`Exported ${visible.length} tagged photo(s) to JSON.`, { ok: true });
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "CLIP ViT-Large/14",
+        model: {
+          modelId: "Xenova/clip-vit-large-patch14",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!uploadErrorSticky && items.some((it) => it.status === "queued") && !busy) {
+            void tagQueue({ onlyPending: true });
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+          }
+        },
+        dispose: async () => {
+          modelReady = false;
+          runSeq += 1;
+          busy = false;
+          engine.dispose("CLIP ViT-Large/14 released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          runSeq += 1;
+          busy = false;
+          for (const it of items) if (it.status === "running") it.status = "queued";
+          renderAll();
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        cam.destroy();
+        for (const it of items) releaseItem(it);
+        revokePendingDownloads();
+        engine.dispose("Page closed");
+      });
+
+      taxonomyInput.value = ALBUM_TAXONOMY_CATEGORIES.join(", ");
+      const opts = PROMPT_TEMPLATES.map((t) => {
+        const opt = document.createElement("option");
+        opt.value = t.template;
+        opt.textContent = t.label;
+        return opt;
+      });
+      templateSelect.replaceChildren(...opts);
+      templateSelect.value = "a photo of {}";
+
+      addCuratedScenes({ limit: 4 });
+    </script>
+  </body>
+</html>
