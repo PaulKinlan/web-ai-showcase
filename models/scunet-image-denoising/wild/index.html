@@ -89,8 +89,17 @@
       const reveal = new RevealCompare($("reveal"));
       const state = { bmp: null, noisy: null };
       let imgSeq = 0, ready = false, busy = false;
-      async function preview() { if (!state.bmp) return; state.noisy = await addNoise(await createImageBitmap(state.bmp), { sigma: +$("sigma").value }); drawBitmapFit($("before"), state.noisy); drawBitmapFit($("after"), state.noisy); $("resultWrap").hidden = true; $("verdict").textContent = ""; }
-      async function setImage(b) { state.bmp = b; await preview(); }
+      let previewSeq = 0;
+      // Atomic: compute the noisy preview first, then commit bmp + noisy together only if still current and idle.
+      async function setImage(b) {
+        const pseq = ++previewSeq;
+        const noisy = await addNoise(await createImageBitmap(b), { sigma: +$("sigma").value });
+        if (pseq !== previewSeq || busy) return false;
+        state.bmp = b; state.noisy = noisy;
+        drawBitmapFit($("before"), noisy); drawBitmapFit($("after"), noisy); $("resultWrap").hidden = true; $("verdict").textContent = "";
+        return true;
+      }
+      async function preview() { if (state.bmp) await setImage(state.bmp); }
       async function handleFile(file) {
         if (!file || busy) return;
         if (file.type && !file.type.startsWith("image/")) {
@@ -101,14 +110,14 @@
         const objUrl = URL.createObjectURL(file);
         try {
           const bmp = await urlToBitmap(objUrl);
-          if (seq !== imgSeq) return;
+          if (seq !== imgSeq || busy) return;
           $("uploadLabel").textContent = file.name || "Uploaded photo";
           await setImage(bmp);
-          if (seq !== imgSeq) return;
+          if (seq !== imgSeq || busy) return;
           $("status").classList.remove("err", "ok");
           $("status").textContent = ready ? `Loaded ${file.name || "photo"} — click Denoise at this noise.` : `Loaded ${file.name || "photo"} — load the model to denoise.`;
         } catch (err) {
-          if (seq !== imgSeq) return;
+          if (seq !== imgSeq || busy) return;
           $("status").textContent = "Could not read image: " + (err?.message || "unsupported file");
           $("status").classList.remove("ok"); $("status").classList.add("err");
         } finally { URL.revokeObjectURL(objUrl); }
@@ -126,13 +135,13 @@
         const f = item?.getAsFile();
         if (f) { e.preventDefault(); handleFile(f); }
       });
-      createExampleGallery({ mount: $("gallery"), manifestUrl: "/web-ai-showcase/media/manifest.json", filter: (a) => /mountain|street|market|fruit|dog|bicycle/.test(a.id), onSelect: async (a) => { if (busy) return; const seq = ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; const bmp = await urlToBitmap(a.url); if (seq !== imgSeq) return; await setImage(bmp); } }).then((g) => { if (g?.assets?.length) g.selectId(g.assets[0].id); });
+      createExampleGallery({ mount: $("gallery"), manifestUrl: "/web-ai-showcase/media/manifest.json", filter: (a) => /mountain|street|market|fruit|dog|bicycle/.test(a.id), onSelect: async (a) => { if (busy) return; const seq = ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; const bmp = await urlToBitmap(a.url); if (seq !== imgSeq || busy) return; await setImage(bmp); } }).then((g) => { if (g?.assets?.length) g.selectId(g.assets[0].id); });
       $("sigma").addEventListener("input", () => { $("sigmaVal").textContent = $("sigma").value; if (!busy) preview(); });
       const autoRun = new URLSearchParams(location.search).has("auto");
       createModelLoader({ mount: $("model-loader"), model: { modelId: "Heliosoph/scunet-onnx", runtime: "onnxruntime-web", dtype: "fp32", sizeMB: 75, requiresWebGPU: false }, load: (p) => engine.load(p), onReady: () => { ready = true; $("run").disabled = busy; if (autoRun) $("run").click(); } });
       $("run").addEventListener("click", async () => {
         if (!state.noisy || busy) return;
-        busy = true; $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Denoising at σ " + $("sigma").value + "…";
+        busy = true; ++imgSeq; ++previewSeq; $("run").disabled = true; uploadFile.disabled = true; $("status").classList.remove("err", "ok"); $("status").textContent = "Denoising at σ " + $("sigma").value + "…";
         try {
           const res = await engine.denoise(await createImageBitmap(state.noisy));
           reveal.set(await createImageBitmap(state.noisy), res.denoisedBmp);

@@ -131,6 +131,26 @@ describe("Wave 11 Media Input UX Shard (vision-inputs-batch3)", () => {
         );
       });
 
+      it("re-checks staleness AND busy/reading after every await, and invalidates in-flight loads on run start", () => {
+        if (route.multiFile) {
+          // fashion-clip handleFiles holds its own busy refcount; staleness is imgSeq-only by design.
+          assert.match(html, /if \(seq !== imgSeq\) return;/);
+          return;
+        }
+        assert.doesNotMatch(
+          html,
+          /if \(seq !== imgSeq\) return;/,
+          "Bare post-await staleness check must also reject results that land while busy",
+        );
+        assert.match(
+          html,
+          /seq !== imgSeq \|\| (?:busy|reading)|seq !== \(isB \? imgSeqB : imgSeq\) \|\| busy|seq!==imgSeq\|\|busy/,
+          "Missing post-await `|| busy` (or `|| reading`) guard",
+        );
+        const bumps = html.split("++imgSeq").length - 1;
+        assert.ok(bumps >= 2, `Expected ++imgSeq on load AND on run/source switch, found ${bumps}`);
+      });
+
       it("introduces zero .innerHTML inside newly added upload handlers", () => {
         const handlerMatch = html.match(/async function handleFile[s]?\([\s\S]*?document\.addEventListener\("paste"[\s\S]*?\}\);/);
         assert.ok(handlerMatch, "Missing handleFile/handleFiles + paste block");
@@ -200,4 +220,94 @@ describe("Wave 11 Media Input UX Shard (vision-inputs-batch3)", () => {
       });
     });
   }
+
+  describe("async concurrency regressions (review 331ec674)", () => {
+    const read = (p) => readFileSync(p, "utf8");
+
+    for (const p of [
+      "models/fashion-clip-search/index.html",
+      "models/fashion-clip-search/basics/index.html",
+      "models/fashion-clip-search/practical/index.html",
+      "models/fashion-clip-search/wild/index.html",
+    ]) {
+      it(`${p} serializes catalog embedding so embedCatalog() never overlaps`, () => {
+        const html = read(p);
+        assert.match(html, /if \(embedding\) \{ reembedRequested = true; return; \}/);
+        assert.match(html, /\} while \(reembedRequested\);/);
+        assert.match(html, /finally \{ pendingNote = ""; embedding = false; endBusy\(\); \}/);
+        assert.equal(html.split("engine.embedCatalog(").length - 1, 1, "exactly one embedCatalog call site (inside the serialized loop)");
+        assert.match(html, /if \(skipped\.length\) pendingNote = /, "skip notes are carried into the serialized embed, not appended racily");
+      });
+    }
+
+    for (const p of [
+      "models/raft-optical-flow/index.html",
+      "models/raft-optical-flow/basics/index.html",
+      "models/raft-optical-flow/practical/index.html",
+      "models/raft-optical-flow/wild/index.html",
+    ]) {
+      it(`${p} preserves uploaded Frame 2 on boot, mutates only after await, and invalidates imgSeqB on clear`, () => {
+        const html = read(p);
+        assert.match(html, /\{ keepFrame2: true \}\);/, "boot sample must keep an uploaded Frame 2");
+        assert.match(html, /const (?:b|bmp) = await urlToBitmap\(src\);\n\s+if \(seq !== imgSeq \|\| busy\) return;\n\s+for \(const c of samplesEl\.children\)/, "sample state/DOM mutations must follow the awaited decode + guard");
+        assert.match(html, /if \(!keepFrame2\) \{\n\s+\+\+imgSeqB;/);
+        assert.match(html, /if \(busy\) return;\n\s+\+\+imgSeqB;\n\s+customFrame2Bmp = null;/, "clearing Frame 2 must bump imgSeqB");
+        assert.equal(html.split("if (seq !== (isB ? imgSeqB : imgSeq) || busy) return;").length - 1, 2);
+      });
+    }
+
+    for (const p of ["models/aliked-lightglue-matching/basics/index.html", "models/aliked-lightglue-matching/wild/index.html"]) {
+      it(`${p} guards makeB() with imgSeqB and keeps uploaded B through boot`, () => {
+        const html = read(p);
+        assert.match(html, /const seqB=\+\+imgSeqB;/);
+        assert.match(html, /if\(seqB!==imgSeqB\|\|busy\|\|src!==baseImg\)return false;/);
+        assert.match(html, /\{boot:true\}\);/);
+        assert.match(html, /const im=await decodeImage\(s\.src\);\n\s+if\(seq!==imgSeq\|\|busy\)return;\n\s+for\(const t of/, "pick() mutations must follow the awaited decode + guard");
+        assert.equal(html.split("if (seq !== (isB ? imgSeqB : imgSeq) || busy) return;").length - 1, 2);
+        assert.match(html, /busy=true;\+\+imgSeq;\+\+imgSeqB;/);
+      });
+    }
+
+    it("models/vit-gpt2-captioning/wild keeps Auto-narrate stoppable mid-caption and locks Start while busy", () => {
+      const html = read("models/vit-gpt2-captioning/wild/index.html");
+      assert.match(html, /\$\("loop"\)\.disabled = !stream \|\| \(busy && !looping\);/);
+      assert.match(html, /\$\("start"\)\.disabled = busy;/);
+      assert.match(html, /if \(!stream \|\| busy\) return;\n\s+\+\+imgSeq;\n\s+inputMode = "camera";/);
+      assert.match(html, /\$\("start"\)\.addEventListener\("click", async \(\) => \{\n\s+if \(busy\) return;\n\s+\+\+imgSeq;/);
+    });
+
+    for (const p of [
+      "models/scunet-image-denoising/basics/index.html",
+      "models/scunet-image-denoising/wild/index.html",
+      "models/scunet-image-denoising/multi-model/index.html",
+    ]) {
+      it(`${p} commits bmp + noisy preview atomically and invalidates previews on run start`, () => {
+        const html = read(p);
+        assert.match(html, /if \(pseq !== previewSeq \|\| busy\) return false;\n\s+state\.bmp = b; state\.noisy = noisy;/);
+        assert.match(html, /busy = true; \+\+imgSeq; \+\+previewSeq;/);
+      });
+    }
+
+    it("models/math-formula-ocr/wild invalidates uploads on draw/clear/preset and rejects zero-size images", () => {
+      const html = read("models/math-formula-ocr/wild/index.html");
+      assert.match(html, /addEventListener\("pointerdown", \(e\) => \{\n\s+\+\+imgSeq;/);
+      assert.match(html, /\$\("clearBtn"\)\.addEventListener\("click", \(\) => \{\n\s+\+\+imgSeq;/);
+      assert.match(html, /btn\.addEventListener\("click", \(\) => \{\n\s+\+\+imgSeq;/);
+      assert.match(html, /if \(!img\.naturalWidth \|\| !img\.naturalHeight\) throw/);
+    });
+
+    it("models/manga-ocr/wild invalidates pending uploads when a camera frame is read", () => {
+      const html = read("models/manga-ocr/wild/index.html");
+      assert.match(html, /if \(reading\) \{ r\.cleanup\(\); return; \}\n\s+\+\+imgSeq;/);
+      assert.match(html, /if \(seq !== imgSeq \|\| reading\) \{ bmp\.close\?\.\(\); return; \}/);
+    });
+
+    for (const p of ["models/trocr-handwriting/wild/index.html", "models/trocr-ocr/wild/index.html"]) {
+      it(`${p} blocks camera switches while busy and never flips source mid-run`, () => {
+        const html = read(p);
+        assert.match(html, /\$\("camBtn"\)\.addEventListener\("click", async \(\) => \{\n\s+if \(busy\) return;\n\s+\+\+imgSeq;/);
+        assert.match(html, /if \(busy\) \{ syncControls\(\); return; \}\n\s+inputMode = "camera";/);
+      });
+    }
+  });
 });

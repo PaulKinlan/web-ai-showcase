@@ -114,15 +114,30 @@
         bar.append(fill); meta.append(scoreEl, bar); card.append(img, meta);
         return card;
       }
+      // Serialized + coalescing: worker.js is not queued, so two embedCatalog() calls must never overlap.
+      // A request that arrives mid-embed sets reembedRequested and the running loop re-embeds the latest catalog.
+      let embedding = false, reembedRequested = false, pendingNote = "";
       async function embedCurrentCatalog(msg = "Embedding the catalog…") {
-        beginBusy(); embedded = false;
-        $("status").hidden = false; $("status").classList.remove("err", "ok"); $("status").textContent = msg;
+        if (!ready) return;
+        if (embedding) { reembedRequested = true; return; }
+        embedding = true;
+        beginBusy();
         try {
-          await engine.embedCatalog(catalog.map((c) => c.url));
-          embedded = true;
-          $("status").textContent = `Ready (${catalog.length} photos).`; $("status").classList.add("ok");
-        } catch (err) { $("status").textContent = "Embedding failed: " + err.message; $("status").classList.add("err"); }
-        finally { endBusy(); }
+          do {
+            reembedRequested = false;
+            embedded = false;
+            const urls = catalog.map((c) => c.url);
+            $("status").hidden = false; $("status").classList.remove("err", "ok"); $("status").textContent = msg;
+            try {
+              await engine.embedCatalog(urls);
+              if (reembedRequested) continue;
+              embedded = true;
+              $("status").textContent = `Ready (${urls.length} photos).` + pendingNote;
+              $("status").classList.add(pendingNote ? "err" : "ok");
+            } catch (err) { $("status").textContent = "Embedding failed: " + err.message; $("status").classList.add("err"); }
+            msg = `Re-embedding catalog (${catalog.length} photos)…`;
+          } while (reembedRequested);
+        } finally { pendingNote = ""; embedding = false; endBusy(); }
       }
       async function handleFiles(fileList) {
         const files = Array.from(fileList || []).filter(Boolean);
@@ -152,11 +167,8 @@
           catalog.push(...staged);
           $("uploadLabel").textContent = staged.length === 1 ? `Added ${staged[0].label} (${catalog.length} total)` : `Added ${staged.length} photos (${catalog.length} total)`;
           if (ready) {
+            if (skipped.length) pendingNote = ` Skipped ${skipped.length}: ${skipped.join(", ")}.`;
             await embedCurrentCatalog(`Re-embedding catalog (${catalog.length} photos)…`);
-            if (skipped.length) {
-              $("status").textContent += ` Skipped ${skipped.length}: ${skipped.join(", ")}.`;
-              $("status").classList.remove("ok"); $("status").classList.add("err");
-            }
           } else {
             $("results").replaceChildren(...staged.map((item) => {
               const card = document.createElement("div"); card.className = "result-card";
