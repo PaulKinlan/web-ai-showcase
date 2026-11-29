@@ -488,6 +488,11 @@ test("All 5 SmolLM2-360M Base routes pass pin hygiene, literal modelId, Apache-2
   assert.doesNotMatch(css, /var\(--(?:ok|err)\b/, "smollm2-base.css must never use --ok/--err");
   assert.match(css, /\.smol-ctrl\[hidden\][\s\S]*?display:\s*none(?:\s*!important)?\s*;/);
   assert.match(css, /\.smol-check-label\[hidden\][\s\S]*?display:\s*none(?:\s*!important)?\s*;/);
+  assert.match(
+    css,
+    /\.smol-check-label input\[type="checkbox"\][\s\S]*?inline-size:\s*44px;[\s\S]*?block-size:\s*44px;/,
+    "Checkbox input itself must have a 44x44px hitbox",
+  );
 
   const clientJs = fs.readFileSync(path.join(dir, "smollm2-base-client.js"), "utf8");
   assert.doesNotMatch(clientJs, /#[0-9a-fA-F]{3,8}\b/);
@@ -496,6 +501,7 @@ test("All 5 SmolLM2-360M Base routes pass pin hygiene, literal modelId, Apache-2
   assert.match(worker, /import\s*\{\s*TRANSFORMERS_URL\s*\}\s*from\s*"\.\.\/\.\.\/lib\/webai\.js"/);
   assert.doesNotMatch(worker, /cdn\.jsdelivr\.net\/npm\/@huggingface\/transformers/);
   assert.match(worker, /pipelineFn\("text-generation",\s*"onnx-community\/SmolLM2-360M-ONNX"/);
+  assert.match(worker, /post\(\{\s*type:\s*"token"/);
   assert.match(worker, /reqDisposeEpoch/);
   assert.match(worker, /cancelledByEpoch/);
   assert.match(worker, /opQueue/);
@@ -523,6 +529,29 @@ test("All 5 SmolLM2-360M Base routes pass pin hygiene, literal modelId, Apache-2
     assert.match(html, /clearInputError/);
     assert.doesNotMatch(html, /#[0-9a-fA-F]{3,8}\b/, `${rel} must contain zero raw hex`);
     assert.doesNotMatch(html, /\binst\.dispose\b/, `${rel} must call engine.dispose directly`);
+
+    if (rel === "models/smollm2-360m/index.html") {
+      assert.match(
+        html,
+        /\$\("outBadge"\)\.textContent\s*=\s*"Error"/,
+        "index.html must reset outBadge on error",
+      );
+      assert.match(html, /syncControls\(\)/);
+    } else if (rel === "models/smollm2-360m/basics/index.html") {
+      assert.match(html, /clearInputError\(\)[\s\S]*?samplingStatus[\s\S]*?primingStatus/);
+    } else if (rel === "models/smollm2-360m/wild/index.html") {
+      assert.match(html, /clearInputError\(\)[\s\S]*?\$\("status"\)\.classList\.contains\("err"\)/);
+    } else if (rel === "models/smollm2-360m/multi-model/index.html") {
+      assert.match(html, /clearInputError\(\)[\s\S]*?\$\("status"\)\.classList\.contains\("err"\)/);
+      assert.match(
+        html,
+        /s1Loader\s*=\s*createModelLoader[\s\S]*?onReady:[\s\S]*?setStage1Status\("",\s*false\)/,
+      );
+      assert.match(
+        html,
+        /s2Loader\s*=\s*createModelLoader[\s\S]*?onReady:[\s\S]*?setStage2Status\("",\s*false\)/,
+      );
+    }
 
     const routePath = path.join(ROOT, rel);
     const detailsBlocks = [...html.matchAll(/<details\b([^>]*class="show-code"[^>]*)>/g)];

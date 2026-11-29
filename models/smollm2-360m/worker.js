@@ -367,7 +367,7 @@ async function handleGenerate(id, payload, reqDisposeEpoch) {
     myLoadEpoch,
     reqDisposeEpoch,
     id,
-    (ev) => post({ type: "stream", id, ...ev }),
+    (ev) => post({ type: "token", id, ...ev }),
   );
   assertEpoch(myLoadEpoch, reqDisposeEpoch);
 

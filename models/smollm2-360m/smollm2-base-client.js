@@ -153,7 +153,7 @@ export class SmolLM2BaseEngine {
       this._loadWaiters = [];
       for (const w of waiters) w.resolve(this);
       this._pumpQueue();
-    } else if (msg.type === "token") {
+    } else if (msg.type === "token" || msg.type === "stream") {
       if (msg.id != null && this._pending.has(msg.id)) {
         this._pending.get(msg.id).onStream?.(msg);
       }
