@@ -1,20 +1,20 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T00:02:43.027Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T00:28:58.168Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **360** · scanned: **360** · unique HF repos health-checked: **403**
-  (357 cited · 342 weight-serving · 43 config/tokenizer-only)
+- Built routes: **361** · scanned: **361** · unique HF repos health-checked: **404**
+  (358 cited · 343 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
 
-### Recorded vocabulary equivalences (34 routes)
+### Recorded vocabulary equivalences (35 routes)
 
 The transformers.js task a demo drives and the Hub `pipeline_tag` on the card are two vocabularies for the same work. These pairs are recorded in `scripts/model-task-vocabulary.mjs` as equivalent, with the reason, so they are reported as neither drift nor a defect — and an unrecorded mismatch is still reported:
 
 - `text-to-speech -> text-to-audio` × 10 — same behaviour — TJS task name vs card tag
 - `text-classification -> text-ranking` × 7 — reranker driven as a classification pipeline (TJS has no text-ranking task)
-- `feature-extraction -> sentence-similarity` × 4 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
+- `feature-extraction -> sentence-similarity` × 5 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
 - `audio-feature-extraction -> feature-extraction` × 2 — same behaviour — TJS audio task name vs card tag
 - `sentence-similarity -> feature-extraction` × 2 — same behaviour — TJS pipeline name vs card tag; the embedding is the retrieval model
 - `fill-mask -> text-generation` × 1 — spell-correction checkpoint driven as fill-mask over masked spans
@@ -237,6 +237,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `pos-tagging` (transformers.js, q8): `Xenova/french-camembert-postag-model`
 - `jina-embeddings` (transformers.js, q8): `Xenova/jina-embeddings-v2-base-en`
 - `table-transformer-structure` (transformers.js, q8): no explicit model id in source
+- `modernbert-embed-base` (transformers.js, q8): `nomic-ai/modernbert-embed-base`
 - `code-embeddings` (transformers.js, q8): `jinaai/jina-embeddings-v2-base-code`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
