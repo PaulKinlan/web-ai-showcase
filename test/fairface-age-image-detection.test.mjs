@@ -512,6 +512,8 @@ test("all 5 routes, worker, client, and manifests satisfy static invariants and 
   assert.match(workerSrc, /validateImageDimensions\(width, height\)/);
   assert.match(workerSrc, /flattenRgbaToWhiteRgb\(rgba/);
   assert.match(workerSrc, /const reqDisposeEpoch = disposeEpoch;\s*await enqueueOp\(\(\) => classifyImage\(data, reqDisposeEpoch\)\)/);
+  assert.match(workerSrc, /async function disposeLoaded\(\) \{\s*loadingPromise = null;\s*await releaseCurrentPipe\(\);\s*\}/);
+  assert.equal([...workerSrc.matchAll(/disposeEpoch \+= 1;/g)].length, 1, "disposeEpoch bumped only once synchronously on dispose receipt");
 
   const routes = ["", "basics/", "practical/", "wild/", "multi-model/"];
   const fileLines = new Map();
@@ -571,6 +573,9 @@ test("all 5 routes, worker, client, and manifests satisfy static invariants and 
     });
   }
 
+  const indexHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(indexHtml, /async function adoptImage\([\s\S]*?runSeq \+= 1;\s*busy = false;/);
+
   const multi = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
   assert.equal([...multi.matchAll(/createModelLoader\(/g)].length, 2);
   assert.match(multi, /modelId:\s*"opencv\/face_detection_yunet"/);
@@ -580,6 +585,7 @@ test("all 5 routes, worker, client, and manifests satisfy static invariants and 
   assert.match(multi, /<\/div>\s*<p id="det-err" class="status"[^>]*hidden><\/p>\s*<p id="age-err" class="status"/, "stage errors outside cards");
   assert.match(multi, /function clearStage2\(\)/);
   assert.match(multi, /let s1Busy = false;\s*let s2Busy = false;\s*const isBusy = \(\) => s1Busy \|\| s2Busy;/);
+  assert.match(multi, /await yieldToMain\(\);\s*if \(myAge !== ageSeq \|\| myDet !== detSeq \|\| !s2Ready\) return;/);
   assert.match(multi, /detSeq/);
   assert.match(multi, /ageSeq/);
 
@@ -589,11 +595,14 @@ test("all 5 routes, worker, client, and manifests satisfy static invariants and 
   assert.match(wild, /const camBusy = camRunning \|\| camStarting;/);
   assert.match(wild, /async function handleFiles\(files\) \{\s*const file = files\[0\];\s*if \(!file\) return;\s*stopCam\(\);/, "upload stops the webcam");
   assert.match(wild, /ctx\.filter = buildCanvasFilter\(values\)/);
+  assert.match(wild, /await yieldToMain\(\);\s*if \(mySeq !== runSeq \|\| !modelReady\) return;/);
 
   const practical = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
   assert.match(practical, /type="file" accept="image\/\*" multiple/);
   assert.match(practical, /lastSnapshot = \{ items, agg, rows: buildBatchCsvRows\(items\)/, "export aligned to rendered snapshot");
   assert.match(practical, /formatExportCsv\(lastSnapshot\.rows, BATCH_CSV_COLUMNS\)/);
+  assert.match(practical, /const img = await loadImageElement\(it\.src\);\s*if \(mySeq !== runSeq \|\| !modelReady\) return;/);
+  assert.match(practical, /await yieldToMain\(\);\s*if \(mySeq !== runSeq \|\| !modelReady\) return;/);
 
   const basics = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
   assert.match(basics, /computeFramingCrops\(/);

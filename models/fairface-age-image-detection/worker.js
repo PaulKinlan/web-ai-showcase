@@ -58,8 +58,6 @@ async function releaseCurrentPipe() {
 }
 
 async function disposeLoaded() {
-  disposeEpoch += 1;
-  loadEpoch += 1;
   loadingPromise = null;
   await releaseCurrentPipe();
 }
