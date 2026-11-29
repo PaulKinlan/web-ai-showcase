@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/showcases/photo-3d/" />
+    <meta property="og:url" content="https://webai.show/showcases/photo-3d/" />
+    <title>Photo 3D Studio — Depth Anything V3 + EdgeTAM 3D Photo, Point Cloud &amp; Cutout · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Turn any photo into an explorable 3D scene entirely on-device: Depth Anything V3 Small (~105 MB) estimates depth, confidence and camera intrinsics, then orbit a 3D parallax photo or RGBD point cloud, inspect Turbo/Viridis depth, tap any object for a Meta EdgeTAM floating cutout, and export PLY, 16-bit depth PNG, snapshot and cutout PNG files."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="photo-3d.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⛰</text></svg>"
+    />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        break-up-long-tasks (scheduler.yield + setTimeout fallback between depth post-processing / export steps),
+        declarative-dialog-popover-control (commandfor/command invokers + initStudioBar fallback for the
+        standalone [popover]), size-aware-styling + css-layout (container-query studio panes, no horizontal
+        overflow), spinner (prefers-reduced-motion gates the cinema wobble). Exception: the 3D stage uses a
+        deterministic software z-buffer renderer on <canvas> 2D instead of WebGL2 so it renders identically on
+        headless SwiftShader and real GPUs.
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#main-content" class="skip-link studio-skip-link">Skip to Photo 3D Studio</a>
+
+    <header class="studio-bar" data-studio-bar>
+      <div class="studio-brand">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Photo 3D Studio</h1>
+      </div>
+      <div class="studio-pills" aria-label="Local pipeline summary">
+        <span class="tag tag-run">105 MB Depth Pack</span>
+        <span class="tag">+31 MB Cutout</span>
+        <span class="tag">0 Uploads</span>
+      </div>
+      <div class="studio-actions" role="group" aria-label="Documentation and standalone app options">
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/photo-3d/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Full Showcase · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div id="studio-app-popover" class="studio-popover" popover="auto" aria-labelledby="studio-app-popover-title">
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Open <strong>Photo 3D Studio</strong> on its own origin to install it as a desktop or mobile app that can
+        open image files directly from your file manager.
+      </p>
+      <a class="button studio-popover-cta" href="https://3d.webai.show" rel="noopener">Open 3d.webai.show ↗</a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers partition storage per origin, so 3d.webai.show keeps its own ~105–136 MB model
+        cache. Staying on webai.show shares Depth Anything V3 and EdgeTAM weights with their model pages.
+      </p>
+    </div>
+
+    <main id="main-content" tabindex="-1">
+      <section class="studio-loaders-region" aria-labelledby="packs-h">
+        <h2 id="packs-h" class="studio-sr-only">Model packs (shared Cache Storage)</h2>
+        <div class="p3d-packbar" role="group" aria-label="One-click model packs">
+          <button type="button" id="startStudioBtn">Start 3D Studio (~105 MB)</button>
+          <button type="button" class="secondary" id="cutoutPackBtn">Add EdgeTAM Cutout Pack (+~31 MB)</button>
+          <p class="status p3d-pack-status" id="packStatus" role="status" aria-live="polite">Checking local model cache…</p>
+        </div>
+        <div class="loaders-strip">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · Depth Anything V3 Small (~105.3 MB · Apache-2.0)</p>
+            <div id="loader-da3"></div>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · Meta EdgeTAM (20.6–31.1 MB · Apache-2.0)</p>
+            <div id="loader-edgetam"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="studio-workspace" aria-label="Interactive 3D photo studio">
+        <div class="p3d-panes">
+          <div class="p3d-col">
+            <div class="mode-bar" id="modeBar" role="group" aria-label="3D view mode"></div>
+            <div class="stage-frame" id="stageFrame">
+              <div class="stage-box">
+                <canvas
+                  id="stageCanvas"
+                  class="stage-canvas"
+                  width="640"
+                  height="480"
+                  tabindex="0"
+                  role="img"
+                  aria-label="Interactive 3D stage. Drag or use Arrow keys to orbit, plus and minus to zoom, 0 to reset."
+                ></canvas>
+                <p class="stage-hint" id="stageHint">Loading sample photo…</p>
+                <p class="stage-hud" id="stageHud" aria-hidden="true">2D preview</p>
+              </div>
+            </div>
+            <div class="view-toolbar" role="group" aria-label="Camera rig">
+              <button type="button" class="secondary" id="resetViewBtn">Reset view</button>
+              <button type="button" class="secondary" id="wobbleBtn" aria-pressed="true">Cinema wobble: on</button>
+              <button type="button" class="secondary" id="copyLinkBtn">Copy bookmark link</button>
+            </div>
+            <p class="status studio-status" id="studioStatus" role="status" aria-live="polite">
+              Pick a photo, then press Start 3D Studio to lift it into 3D on your device.
+            </p>
+            <div class="source-row" role="group" aria-label="Choose a photo">
+              <label class="file-btn" id="fileLabel">
+                <span>Upload photo</span>
+                <input type="file" id="fileInput" accept="image/*" aria-label="Upload a local photo" />
+              </label>
+              <button type="button" class="secondary" id="cameraOpenBtn">📷 Take photo</button>
+              <span class="muted source-tip">or drop / paste (Ctrl/Cmd+V) an image</span>
+            </div>
+            <div class="sample-strip preset-strip" id="presetStrip" role="group" aria-label="Rights-cleared sample photos"></div>
+            <p class="source-caption" id="sourceCaption"></p>
+          </div>
+
+          <div class="p3d-col">
+            <div class="deck-card">
+              <h2 class="deck-head">3D rig</h2>
+              <div class="ctl-row">
+                <label for="zoomRange">Zoom</label>
+                <input type="range" id="zoomRange" min="0.5" max="3" step="0.01" value="1" />
+                <output id="zoomRangeOut" for="zoomRange">1.00×</output>
+              </div>
+              <div class="ctl-row">
+                <label for="reliefRange">Depth relief</label>
+                <input type="range" id="reliefRange" min="0" max="3" step="0.01" value="1" />
+                <output id="reliefRangeOut" for="reliefRange">1.00×</output>
+              </div>
+              <div class="ctl-row" data-mode-panel="parallax cutout">
+                <label for="focusRange">Focus plane</label>
+                <input type="range" id="focusRange" min="0" max="1" step="0.01" value="0.4" />
+                <output id="focusRangeOut" for="focusRange">40%</output>
+              </div>
+              <div class="ctl-group" data-mode-panel="cloud">
+                <div class="ctl-row">
+                  <label for="densityRange">Point stride</label>
+                  <input type="range" id="densityRange" min="1" max="6" step="1" value="2" />
+                  <output id="densityRangeOut" for="densityRange">1 / 2</output>
+                </div>
+                <div class="ctl-row">
+                  <label for="confRange">Prune low confidence</label>
+                  <input type="range" id="confRange" min="0" max="90" step="1" value="10" />
+                  <output id="confRangeOut" for="confRange">10%</output>
+                </div>
+                <div class="ctl-row">
+                  <label for="sizeRange">Point size</label>
+                  <input type="range" id="sizeRange" min="0.5" max="4" step="0.1" value="2" />
+                  <output id="sizeRangeOut" for="sizeRange">2.0 px</output>
+                </div>
+              </div>
+              <div class="ctl-group" data-mode-panel="depth">
+                <div class="ctl-row">
+                  <label for="paletteSelect">Palette</label>
+                  <select id="paletteSelect">
+                    <option value="turbo">Turbo</option>
+                    <option value="viridis">Viridis</option>
+                  </select>
+                </div>
+                <div class="ctl-row">
+                  <label for="overlayRange">Confidence overlay</label>
+                  <input type="range" id="overlayRange" min="0" max="100" step="1" value="0" />
+                  <output id="overlayRangeOut" for="overlayRange">0%</output>
+                </div>
+                <p class="legend" aria-hidden="true">
+                  <span>Far</span><canvas id="legendCanvas" width="256" height="1"></canvas><span>Near</span>
+                </p>
+              </div>
+              <div class="ctl-row">
+                <label for="resSelect">Depth detail</label>
+                <select id="resSelect">
+                  <option value="280">Fast · 280 px grid</option>
+                  <option value="392">Detail · 392 px grid</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="deck-card">
+              <h2 class="deck-head">Object cutout · EdgeTAM</h2>
+              <div class="ctl-row">
+                <label for="popRange">Pop-out</label>
+                <input type="range" id="popRange" min="0" max="1.5" step="0.01" value="0.6" />
+                <output id="popRangeOut" for="popRange">0.60</output>
+              </div>
+              <div class="chip-row" role="group" aria-label="Tap point type">
+                <button type="button" class="secondary chip-btn" data-pick-label="1" aria-pressed="true">＋ Include</button>
+                <button type="button" class="secondary chip-btn" data-pick-label="0" aria-pressed="false">− Exclude</button>
+                <button type="button" class="secondary chip-btn" id="autoPickBtn" disabled>Auto-pick subject</button>
+                <button type="button" class="secondary chip-btn" id="clearPointsBtn" disabled>Clear points</button>
+              </div>
+              <div class="chip-row" id="candidateBar" role="group" aria-label="EdgeTAM mask candidates"></div>
+              <p class="status" id="cutoutStatus" role="status" aria-live="polite">
+                Add the EdgeTAM pack, then tap any object on the stage to float it out in 3D.
+              </p>
+            </div>
+
+            <div class="deck-card">
+              <h2 class="deck-head">Export (local files)</h2>
+              <div class="ctl-row">
+                <label for="plyFormat">PLY format</label>
+                <select id="plyFormat">
+                  <option value="binary">Binary little-endian</option>
+                  <option value="ascii">ASCII</option>
+                </select>
+              </div>
+              <div class="export-grid" role="group" aria-label="Download or copy exports">
+                <button type="button" id="plyBtn" disabled>Download .PLY point cloud</button>
+                <button type="button" class="secondary" id="depth16Btn" disabled>16-bit depth PNG</button>
+                <button type="button" class="secondary" id="depth8Btn" disabled>8-bit depth PNG</button>
+                <button type="button" class="secondary" id="snapshotBtn" disabled>3D snapshot PNG</button>
+                <button type="button" class="secondary" id="cutoutDownloadBtn" disabled>Download cutout PNG</button>
+                <button type="button" class="secondary" id="cutoutCopyBtn" disabled>Copy cutout PNG</button>
+              </div>
+              <p class="status" id="exportStatus" role="status" aria-live="polite"></p>
+            </div>
+
+            <details class="deck-card diag-card">
+              <summary>Diagnostics · tensors, intrinsics &amp; timings</summary>
+              <dl class="diag-list">
+                <dt>Backends</dt><dd id="dStages">—</dd>
+                <dt>DA3 timing</dt><dd id="dTiming">—</dd>
+                <dt>DA3 grid · depth shape</dt><dd id="dGrid">—</dd>
+                <dt>Intrinsics (grid px)</dt><dd id="dIntr">—</dd>
+                <dt>Field of view</dt><dd id="dFov">—</dd>
+                <dt>Depth percentiles</dt><dd id="dDepth">—</dd>
+                <dt>Confidence</dt><dd id="dConf">—</dd>
+                <dt>Point cloud</dt><dd id="dCloud">—</dd>
+                <dt>EdgeTAM mask</dt><dd id="dMask">—</dd>
+                <dt>Renderer</dt><dd id="dFrame">—</dd>
+              </dl>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Photo 3D Studio works</h2>
+          <p class="lede">
+            Two audited on-device models, reused verbatim from their model pages: Depth Anything V3 Small lifts a
+            single photo into metric-style depth with per-pixel confidence and a pinhole camera, and Meta EdgeTAM
+            turns one tap into a pixel-accurate subject mask. Everything — inference, 3D rendering and every export —
+            happens in this tab.
+          </p>
+        </div>
+
+        <aside class="question-box" aria-labelledby="question-h">
+          <strong id="question-h">The engineering question</strong>
+          <p>
+            Can a zero-server page turn an ordinary photo into an explorable 3D scene — parallax flythrough,
+            orbitable RGBD point cloud, inspectable depth/confidence, and a tap-to-float object cutout — and export
+            files a 3D tool can actually open, using only a ~105 MB depth model plus an optional ~31 MB segmenter?
+          </p>
+        </aside>
+
+        <div class="findings-grid">
+          <article class="finding-card">
+            <h3>Real camera geometry</h3>
+            <p>
+              DA3 returns <code>intrinsics [1, 1, 3, 3]</code> alongside depth, so the point cloud is unprojected with
+              the model's own focal length and principal point — at zero orbit it reproduces your photo exactly.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Deterministic software 3D</h3>
+            <p>
+              A z-buffered point splatter and a fixed-point inverse-depth warp render on plain canvas 2D, so the
+              stage looks the same on SwiftShader, integrated GPUs and phones.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Honest, verifiable exports</h3>
+            <p>
+              PLY files are self-checked (header vertex count + payload length) before download, and 16-bit depth
+              PNGs are encoded by hand with the native <code>CompressionStream</code> zlib deflate.
+            </p>
+          </article>
+        </div>
+        <div class="model-links" aria-label="Underlying model pages">
+          <a class="model-link-pill" href="../../models/depth-anything-v3-small/">Depth Anything V3 Small →</a>
+          <a class="model-link-pill" href="../../models/edgetam-segmentation/">Meta EdgeTAM →</a>
+        </div>
+
+        <h2 class="code-head">Inspect the code</h2>
+        <details
+          class="show-code"
+          data-src="./photo-3d-core.mjs"
+          data-lines="412-513"
+          data-label="showcases/photo-3d/photo-3d-core.mjs — buildPointCloud()"
+        >
+          <summary>Show the code — RGBD point-cloud unprojection with DA3 intrinsics &amp; confidence pruning</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="./photo-3d-core.mjs"
+          data-lines="539-626"
+          data-label="showcases/photo-3d/photo-3d-core.mjs — renderPointCloud()"
+        >
+          <summary>Show the code — software z-buffered perspective point splatter</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="./photo-3d-core.mjs"
+          data-lines="665-713"
+          data-label="showcases/photo-3d/photo-3d-core.mjs — parallaxWarp()"
+        >
+          <summary>Show the code — depth-displaced parallax inverse warp</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="./photo-3d-core.mjs"
+          data-lines="1000-1021"
+          data-label="showcases/photo-3d/photo-3d-core.mjs — serializePlyBinary()"
+        >
+          <summary>Show the code — standard binary little-endian PLY serializer</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="./photo-3d-core.mjs"
+          data-lines="1091-1138"
+          data-label="showcases/photo-3d/photo-3d-core.mjs — encodePngGray()"
+        >
+          <summary>Show the code — hand-rolled 16-bit grayscale PNG encoder</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="./photo-3d.js"
+          data-lines="81-244"
+          data-label="showcases/photo-3d/photo-3d.js — StageWorkerClient"
+        >
+          <summary>Show the code — FIFO-serialised stage worker client with disposal-safe Release</summary>
+        </details>
+        <details
+          class="show-code"
+          data-src="./photo-3d.js"
+          data-lines="248-350"
+          data-label="showcases/photo-3d/photo-3d.js — createCamGuard()"
+        >
+          <summary>Show the code — camera guard aborting late getUserMedia streams</summary>
+        </details>
+      </section>
+    </main>
+
+    <dialog id="cameraDialog" class="camera-dialog" closedby="any" aria-labelledby="cameraDialogTitle">
+      <div class="camera-head">
+        <h2 id="cameraDialogTitle">Take a photo</h2>
+        <button type="button" class="secondary" id="cameraCloseBtn" aria-label="Close camera dialog">Close</button>
+      </div>
+      <p class="camera-rationale">
+        Your camera is only accessed after you press <em>Enable Camera</em>. Frames never leave this tab and every
+        track stops as soon as you capture, close the dialog or leave the page.
+      </p>
+      <div class="camera-preview">
+        <video id="cameraVideo" playsinline muted autoplay></video>
+      </div>
+      <p class="camera-alert" id="cameraAlert" role="alert" hidden></p>
+      <p class="status" id="cameraStatus" role="status" aria-live="polite"></p>
+      <div class="camera-actions" role="group" aria-label="Camera controls">
+        <button type="button" id="cameraStartBtn">Enable Camera</button>
+        <button type="button" class="secondary" id="cameraFlipBtn" disabled>Flip</button>
+        <button type="button" id="cameraSnapBtn" disabled>Capture</button>
+        <button type="button" class="secondary" id="cameraStopBtn" disabled>Stop</button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <p>
+        Part of the <a href="../../">Web AI Showcase</a> · <a href="../">Visual Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>. Models:
+        <a href="../../models/depth-anything-v3-small/">Depth Anything V3 Small</a> (Apache-2.0) ·
+        <a href="../../models/edgetam-segmentation/">Meta EdgeTAM</a> (Apache-2.0). Both run strictly on-device in
+        Web Workers.
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { initPhoto3dStudio } from "./photo-3d.js";
+      initPhoto3dStudio({ createModelLoader, initStudioBar });
+    </script>
+    <script type="module" src="../../lib/show-code.js"></script>
+    <script type="module" src="../../public/image-credit.js"></script>
+  </body>
+</html>
