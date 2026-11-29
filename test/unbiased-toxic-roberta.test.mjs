@@ -43,6 +43,7 @@ import {
   PRACTICAL_PRESETS,
   PROBLEM_TYPE,
   reconcileToxicityWithPolicy,
+  selectTopStage1Heads,
   sigmoid,
   softmaxLogits,
   STAGE2_DTYPE,
@@ -409,6 +410,37 @@ test("RFC 4180 ragged CSV, OWASP formula neutralization, Markdown digest & Stage
   );
   assert.equal(quotedOverride.status, "Context Review (Quoted / Critique)");
   assert.equal(quotedOverride.severity, "warn");
+
+  // Tail heads (threat, sexual_explicit, muslim, psychiatric_or_mental_illness) must not be sliced off before sorting.
+  const tailNorm = normalizeToxicScores([
+    -5.0,
+    -6.0,
+    -5.5,
+    -5.8,
+    -5.4,
+    2.5,
+    1.8, // threat (idx 5) & sexual_explicit (idx 6) high
+    -5.0,
+    -5.0,
+    -5.0,
+    -5.0,
+    -5.0,
+    3.8,
+    -5.0,
+    -5.0,
+    2.1, // muslim (idx 12) & mental_illness (idx 15) high
+  ]);
+  const topHeads = selectTopStage1Heads(tailNorm);
+  const topNames = topHeads.map((h) => h.label);
+  assert.equal(topHeads.length, 9);
+  assert.ok(topNames.includes("muslim"), "muslim tail head must be retained");
+  assert.ok(
+    topNames.includes("psychiatric_or_mental_illness"),
+    "mental_illness tail head must be retained",
+  );
+  assert.ok(topNames.includes("threat"), "threat tail head must be retained");
+  assert.ok(topNames.includes("sexual_explicit"), "sexual_explicit tail head must be retained");
+  assert.equal(topNames[0], "muslim");
 });
 
 // ── 5. Mocked Web Worker FIFO & Dispose Lifecycle Tests ──────────────────────

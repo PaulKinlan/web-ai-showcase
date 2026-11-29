@@ -1393,3 +1393,24 @@ export function reconcileToxicityWithPolicy(
     rationale,
   };
 }
+
+/**
+ * Select top-scoring toxicity and identity subgroup heads from an unsorted schema-order result,
+ * sorting copies descending BEFORE slicing so tail heads (e.g. threat, muslim, mental_illness) are never dropped.
+ */
+export function selectTopStage1Heads(
+  result,
+  { toxicityLimit = 5, identityLimit = 4 } = {},
+) {
+  const toxList = Array.isArray(result?.toxicityScores) ? result.toxicityScores : [];
+  const idList = Array.isArray(result?.identityScores) ? result.identityScores : [];
+  const topTox = [...toxList]
+    .sort((a, b) => Number(b?.score ?? 0) - Number(a?.score ?? 0))
+    .slice(0, toxicityLimit);
+  const topId = [...idList]
+    .sort((a, b) => Number(b?.score ?? 0) - Number(a?.score ?? 0))
+    .slice(0, identityLimit);
+  return [...topTox, ...topId].sort(
+    (a, b) => Number(b?.score ?? 0) - Number(a?.score ?? 0),
+  );
+}
