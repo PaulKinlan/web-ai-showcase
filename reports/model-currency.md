@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T11:20:08.353Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T11:24:07.438Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **462** · scanned: **462** · unique HF repos health-checked: **581**
-  (458 cited · 437 weight-serving · 47 config/tokenizer-only)
+- Built routes: **463** · scanned: **463** · unique HF repos health-checked: **583**
+  (459 cited · 438 weight-serving · 47 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -359,6 +359,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `swin-base-patch4-window7-224` (transformers.js, q8): `Xenova/swin-base-patch4-window7-224`
 - `gliner-zero-shot-ner` (raw-ort, q8): `onnx-community/gliner_small-v2.1`
 - `neobert` (transformers.js, q8): `onnx-community/NeoBERT-ONNX`
+- `opus-mt-en-ar` (transformers.js, q8): `Xenova/opus-mt-en-ar`
 - `detr-panoptic` (transformers.js, q8): `Xenova/detr-resnet-50-panoptic`
 - `mobileclip-zero-shot` (transformers.js, fp16/q8): `Xenova/mobileclip_s0`
 - `facial-expression` (transformers.js, q8): `Xenova/facial_emotions_image_detection`
