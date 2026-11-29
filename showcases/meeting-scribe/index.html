@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/showcases/meeting-scribe/" />
+    <meta property="og:url" content="https://webai.show/showcases/meeting-scribe/" />
+    <title>Meeting Scribe Studio — Local ASR, Speaker Diarization &amp; PII Scrub · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Transcribe meetings with Moonshine Base ASR, diarize speakers via WeSpeaker ResNet34-LM 256-d x-vectors, and scrub 35-label PII locally with Rampart before exporting Markdown, SRT, VTT, or JSON — 100% on-device."
+    />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="./meeting-scribe.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📝</text></svg>"
+    />
+  </head>
+  <body class="app-shell">
+    <a href="#main-content" class="skip-link studio-skip-link">Skip to Meeting Scribe Studio</a>
+
+    <header class="studio-bar" data-studio-bar>
+      <div class="studio-brand">
+        <a class="studio-back" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Meeting Scribe Studio</h1>
+      </div>
+      <div class="studio-actions">
+        <a class="button secondary" href="#about-showcase">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/meeting-scribe/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Launch <strong>Meeting Scribe Studio</strong> as an installable standalone PWA at
+        <code>scribe.webai.show</code> with audio <code>file_handlers</code>, isolated microphone
+        permissions, and dedicated browser storage (downloads its own ~86.4 MB local cache once).
+      </p>
+      <a class="button studio-popover-cta" href="https://scribe.webai.show" rel="noopener">
+        Open scribe.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Staying on <strong>webai.show</strong> shares 100% of cached Moonshine Base, WeSpeaker ResNet34-LM,
+        and Rampart PII weights with the standalone model pages.
+      </p>
+    </div>
+
+    <main id="main-content" tabindex="-1">
+      <!-- Immediate Above-the-Fold Audio Source, Two-Tier Pack Starters & Loaders -->
+      <section class="workbench-top" aria-label="Meeting audio selection and local model packs">
+        <div class="source-bar">
+          <div class="preset-row" id="presetRow" role="group" aria-label="Curated meeting presets"></div>
+          <div class="input-actions" role="group" aria-label="Record or upload local meeting audio">
+            <button type="button" class="secondary mic-btn" id="micBtn" aria-pressed="false">
+              🎙 Record Meeting
+            </button>
+            <label class="file-btn" id="audioFileLabel">
+              <span>Drop / Upload Audio</span>
+              <input
+                type="file"
+                id="audioFileInput"
+                accept="audio/*"
+                aria-label="Upload local audio file for transcription and diarization"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div class="pack-row" role="group" aria-label="One-click local model pack starters">
+          <button type="button" id="loadFullPackBtn">
+            Load Full Scribe Studio (~86.4 MB · ASR + Speakers + PII)
+          </button>
+          <button type="button" class="secondary" id="loadTranscribePackBtn">
+            Load Transcribe Pack (~65 MB)
+          </button>
+          <button type="button" class="secondary" id="runPipelineBtn" disabled>
+            Run Scribe Pipeline
+          </button>
+          <div class="pack-status-wrap">
+            <p class="status" id="studioStatus" role="status" aria-live="polite">
+              Pick a meeting preset, drop audio, or record with your mic — then click Load Full Scribe Studio (~86.4 MB).
+            </p>
+          </div>
+        </div>
+
+        <div class="loaders-strip scribe-loaders" aria-label="Individual local model cache loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · Moonshine Base ASR (65 MB · q8 · MIT)</p>
+            <div id="loader-moonshine"></div>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · WeSpeaker ResNet34-LM (6.69 MB · q8 · CC-BY-4.0)</p>
+            <div id="loader-wespeaker"></div>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 3 · Rampart PII (14.7 MB · q4 · CC-BY-4.0)</p>
+            <div id="loader-rampart"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Dual Synchronized Visual Stage -->
+      <section class="studio-workspace" id="workspaceFrame" aria-label="Interactive meeting transcription, speaker diarization, and PII redaction studio">
+        <div class="scribe-panes">
+          <!-- Left Primary Pane: Speaker Waveform Timeline, Playback, Live Diarization & Similarity Matrix -->
+          <section class="panel scribe-pane" aria-labelledby="timeline-h">
+            <div class="pane-head">
+              <h2 id="timeline-h" class="pane-title">Speaker Waveform Timeline &amp; Voiceprints</h2>
+            </div>
+
+            <div class="stage-frame">
+              <canvas
+                id="timelineCanvas"
+                class="timeline-canvas"
+                width="680"
+                height="220"
+                tabindex="0"
+                role="slider"
+                aria-label="Synchronized speaker-colored audio waveform timeline. Click or drag to scrub playback; use Left or Right Arrow to seek and Space to play or pause."
+                aria-valuemin="0"
+                aria-valuemax="15"
+                aria-valuenow="0"
+                aria-valuetext="00:00.0"
+              ></canvas>
+              <div class="scrub-bar" id="scrubReadout" aria-live="off">Playhead 00:00.0 / 00:00.0</div>
+            </div>
+
+            <div class="audio-deck">
+              <audio id="audioPlayer" controls aria-label="Meeting audio playback"></audio>
+              <div class="transport-strip" role="group" aria-label="Playback and turn navigation">
+                <button type="button" class="secondary" id="playPauseBtn" disabled>Play</button>
+                <button type="button" class="secondary" id="prevTurnBtn" disabled>← Prev Turn</button>
+                <button type="button" class="secondary" id="nextTurnBtn" disabled>Next Turn →</button>
+              </div>
+              <p class="clip-caption" id="clipCaption"></p>
+            </div>
+
+            <div class="diarization-box" aria-label="Speaker clustering and rename controls">
+              <div class="slider-row">
+                <label for="diarThreshSlider">Speaker Cosine Merge Threshold</label>
+                <input
+                  type="range"
+                  id="diarThreshSlider"
+                  min="0.20"
+                  max="0.85"
+                  step="0.02"
+                  value="0.48"
+                  disabled
+                />
+                <span class="mono-val" id="diarThreshVal">0.48</span>
+              </div>
+
+              <div class="speaker-list" id="speakerList" aria-label="Discovered speakers and live rename inputs"></div>
+
+              <div class="matrix-wrap">
+                <p class="section-subhead">Turn-by-Turn 256-d Voiceprint Cosine Matrix</p>
+                <canvas
+                  id="simMatrixCanvas"
+                  class="matrix-canvas"
+                  width="460"
+                  height="126"
+                  role="img"
+                  aria-label="Pairwise cosine similarity matrix across detected speech turns"
+                ></canvas>
+              </div>
+            </div>
+
+            <div class="metrics-strip" aria-label="Live inference telemetry">
+              <div class="metric-tile"><span>Moonshine ASR</span><strong id="mAsrLatency">—</strong></div>
+              <div class="metric-tile"><span>WeSpeaker Embed</span><strong id="mDiarLatency">—</strong></div>
+              <div class="metric-tile"><span>Rampart PII</span><strong id="mPiiLatency">—</strong></div>
+              <div class="metric-tile"><span>Diagnostics</span><strong id="mNanTotal">0 NaNs</strong></div>
+            </div>
+          </section>
+
+          <!-- Right Companion Pane: Live Editable Transcript, Rampart PII Scrub & Exports -->
+          <section class="panel scribe-pane" aria-labelledby="transcript-h">
+            <div class="pane-head">
+              <h2 id="transcript-h" class="pane-title">Transcript Editor &amp; 35-Label PII Scrub</h2>
+            </div>
+
+            <div class="pii-toolbar" aria-label="Rampart PII redaction controls">
+              <div class="mode-group" id="modeGroup" role="group" aria-label="PII redaction display and export mode">
+                <button type="button" class="mode-btn" data-mode="original" aria-pressed="false">Original</button>
+                <button type="button" class="mode-btn active" data-mode="tag" aria-pressed="true">Redact [TAG]</button>
+                <button type="button" class="mode-btn" data-mode="block" aria-pressed="false">Block ███</button>
+                <button type="button" class="mode-btn" data-mode="pseudonym" aria-pressed="false">Synthetic Surrogate</button>
+              </div>
+
+              <div class="slider-row">
+                <label for="piiThreshSlider">PII Confidence Cutoff</label>
+                <input
+                  type="range"
+                  id="piiThreshSlider"
+                  min="0.25"
+                  max="0.90"
+                  step="0.05"
+                  value="0.50"
+                  disabled
+                />
+                <span class="mono-val" id="piiThreshVal">0.50</span>
+              </div>
+
+              <div class="risk-banner">
+                <span class="risk-pill" id="piiRiskPill" data-severity="good">0 PII span(s) · Low</span>
+                <span class="muted" id="piiRegimeNote">No regulated PII flagged at current threshold.</span>
+              </div>
+            </div>
+
+            <div class="turn-actions-row" role="group" aria-label="Transcript PII testing and re-scan">
+              <button type="button" class="secondary" id="addSamplePiiBtn" disabled>
+                + Add Sample PII Turn (Live Rampart Test)
+              </button>
+              <button type="button" class="secondary" id="rescanPiiBtn" disabled>
+                Re-scan PII
+              </button>
+            </div>
+
+            <div class="turn-list" id="turnList" aria-label="Speaker-attributed transcript turns"></div>
+
+            <div class="export-strip" role="group" aria-label="Local file exports">
+              <button type="button" id="exportMdBtn" disabled>Download Minutes (.md)</button>
+              <button type="button" class="secondary" id="exportSrtBtn" disabled>Download .SRT</button>
+              <button type="button" class="secondary" id="exportVttBtn" disabled>Download .VTT</button>
+              <button type="button" class="secondary" id="exportJsonBtn" disabled>Download .JSON</button>
+              <p class="status" id="exportStatus" role="status" aria-live="polite"></p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- Below-the-Fold Engineering Context, Verified Findings, Licenses & Show-the-Code -->
+      <section id="about-showcase" class="studio-about" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <p class="eyebrow" id="about-h">signature showcase #13 · 3 local models · ~86.4 mb tier-1 · zero uploads</p>
+          <p class="lede">
+            Turn any spoken recording or live mic meeting into speaker-separated, PII-redacted minutes
+            inside your browser. <strong>Moonshine Base</strong> transcribes silence-segmented speech turns
+            without 30 s padding overhead, <strong>WeSpeaker ResNet34-LM</strong> extracts 256-d x-vectors
+            for instant agglomerative speaker clustering, and <strong>Rampart PII</strong> scrubs 17 entity
+            types across 7 languages before you export Markdown, SRT, VTT, or JSON.
+          </p>
+        </div>
+
+        <aside class="question-box" aria-labelledby="q-h">
+          <strong id="q-h">Engineering question</strong>
+          <p>
+            Can a static browser tab chain real automatic speech recognition (65 MB), neural speaker
+            voiceprints (6.69 MB), and 35-label BIO PII redaction (14.7 MB) in under 90 MB total — giving
+            visitors interactive cosine clustering, live speaker renaming, reversible pseudonymization,
+            and clean subtitles without a single byte leaving the device?
+          </p>
+        </aside>
+
+        <section class="panel" aria-labelledby="findings-h">
+          <h2 id="findings-h" style="margin-top:0;border-bottom:0;padding-bottom:0">
+            Architecture Highlights &amp; Model License Disclosures
+          </h2>
+          <div class="findings-grid">
+            <article class="finding-card">
+              <h3>Silence-Segmented Turn Pipeline</h3>
+              <p>
+                Adaptive RMS energy segmentation splits multi-speaker recordings into clean turns first,
+                letting Moonshine Base decode each utterance swiftly while giving WeSpeaker clean
+                monologue windows for stable 256-d x-vector extraction.
+              </p>
+            </article>
+            <article class="finding-card">
+              <h3>Zero-Latency Threshold Re-Clustering</h3>
+              <p>
+                Dragging the cosine merge threshold or switching Rampart redaction modes
+                (<code>Original</code> / <code>[TAG]</code> / <code>███</code> / <code>Surrogate</code>)
+                re-evaluates cached embeddings and raw BIO tokens on the spot in &lt; 1 ms without
+                re-running ONNX workers.
+              </p>
+            </article>
+            <article class="finding-card">
+              <h3>Shared Workers &amp; Origin Cache</h3>
+              <p>
+                All three <code>createModelLoader({ group: false })</code> slots reuse the exact
+                standalone model workers and cache keys via FIFO <code>StudioStageClient</code>
+                queues with calm <code>err.isDisposed</code> release handling.
+              </p>
+            </article>
+          </div>
+
+          <h3 style="margin-top:0.85rem">Model &amp; Audio Attributions</h3>
+          <ul class="license-list">
+            <li>
+              <strong>Moonshine Base ASR</strong> (<code>onnx-community/moonshine-base-ONNX</code>,
+              65 MB q8 WASM): licensed under <strong>MIT</strong> (upstream <code>UsefulSensors/moonshine-base</code>).
+            </li>
+            <li>
+              <strong>WeSpeaker ResNet34-LM</strong> (<code>onnx-community/wespeaker-voxceleb-resnet34-LM</code>,
+              6.69 MB q8 WASM): licensed under <strong>CC-BY-4.0</strong> (upstream <code>Wespeaker/wespeaker-voxceleb-resnet34-LM</code>).
+            </li>
+            <li>
+              <strong>Rampart PII</strong> (<code>nationaldesignstudio/rampart</code>,
+              14.7 MB q4 WASM): licensed under <strong>CC-BY-4.0</strong> (35 BIO tags across 7 Latin-script languages).
+            </li>
+            <li>
+              <strong>Curated Meeting Audio Sources</strong>: John F. Kennedy 1961 inaugural excerpt
+              (Public Domain, 17 U.S.C. § 105) &amp; LibriSpeech <code>test-clean</code> utterance
+              <code>61-70968-0000</code> by Paul-Gabriel Wiener (OpenSLR SLR12, <strong>CC BY 4.0</strong>).
+            </li>
+          </ul>
+
+          <div class="model-links" aria-label="Standalone model documentation pages">
+            <a class="model-link-pill" href="../../models/moonshine-asr/">Moonshine Base ASR (65 MB) →</a>
+            <a class="model-link-pill" href="../../models/wespeaker-resnet34-lm/">WeSpeaker ResNet34-LM (6.69 MB) →</a>
+            <a class="model-link-pill" href="../../models/rampart-pii/">Rampart PII (14.7 MB) →</a>
+          </div>
+        </section>
+
+        <!-- </> Show the Code Disclosures (Exact Verified Function/Class Line Boundaries) -->
+        <section class="panel" aria-labelledby="code-h">
+          <h2 id="code-h" style="margin-top:0;border-bottom:0;padding-bottom:0">
+            Inspect the Real Diarization, Redaction, Multi-Worker &amp; WebMCP Code
+          </h2>
+          <details
+            class="show-code"
+            data-src="./meeting-scribe-core.mjs"
+            data-lines="611-735"
+            data-label="showcases/meeting-scribe/meeting-scribe-core.mjs — buildDiarizedTimeline()"
+          >
+            <summary>Show the code — Agglomerative speaker clustering &amp; talk-time breakdown (meeting-scribe-core.mjs)</summary>
+          </details>
+          <details
+            class="show-code"
+            data-src="./meeting-scribe-core.mjs"
+            data-lines="943-987"
+            data-label="showcases/meeting-scribe/meeting-scribe-core.mjs — formatMeetingMarkdown()"
+          >
+            <summary>Show the code — PII-aware Markdown meeting minutes exporter (meeting-scribe-core.mjs)</summary>
+          </details>
+          <details
+            class="show-code"
+            data-src="./meeting-scribe-core.mjs"
+            data-lines="999-1056"
+            data-label="showcases/meeting-scribe/meeting-scribe-core.mjs — resolvePipelineStatus()"
+          >
+            <summary>Show the code — Calm multi-stage status resolver &amp; release guard (meeting-scribe-core.mjs)</summary>
+          </details>
+          <details
+            class="show-code"
+            data-src="./meeting-scribe.js"
+            data-lines="88-279"
+            data-label="showcases/meeting-scribe/meeting-scribe.js — StudioStageClient"
+          >
+            <summary>Show the code — Hardened FIFO multi-worker client with err.isDisposed teardown (meeting-scribe.js)</summary>
+          </details>
+          <details
+            class="show-code"
+            data-src="./meeting-scribe.js"
+            data-lines="283-402"
+            data-label="showcases/meeting-scribe/meeting-scribe.js — driveLoaderElement()"
+          >
+            <summary>Show the code — Unified MutationObserver pack loader driver (meeting-scribe.js)</summary>
+          </details>
+          <details
+            class="show-code"
+            data-src="./meeting-scribe.js"
+            data-lines="406-577"
+            data-label="showcases/meeting-scribe/meeting-scribe.js — ScribeMicRecorder"
+          >
+            <summary>Show the code — Generation-guarded microphone recorder with track cleanup (meeting-scribe.js)</summary>
+          </details>
+          <details
+            class="show-code"
+            data-src="./meeting-scribe.js"
+            data-lines="581-640"
+            data-label="showcases/meeting-scribe/meeting-scribe.js — registerScribeWebMcpTools()"
+          >
+            <summary>Show the code — WebMCP tool registration with AbortController cleanup (meeting-scribe.js)</summary>
+          </details>
+        </section>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Part of <a href="../../">Web AI Showcase</a> · <a href="../">Visual Showcases</a> ·
+      Models: <a href="../../models/moonshine-asr/">Moonshine Base</a> (MIT) ·
+      <a href="../../models/wespeaker-resnet34-lm/">WeSpeaker ResNet34-LM</a> (CC-BY-4.0) ·
+      <a href="../../models/rampart-pii/">Rampart PII</a> (CC-BY-4.0).
+    </footer>
+
+    <script type="module">
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import { initMeetingScribeStudio } from "./meeting-scribe.js";
+      initStudioBar();
+      initMeetingScribeStudio({ createModelLoader });
+    </script>
+    <script type="module" src="../../lib/show-code.js"></script>
+  </body>
+</html>
