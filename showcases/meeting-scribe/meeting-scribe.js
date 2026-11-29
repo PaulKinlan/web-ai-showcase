@@ -375,7 +375,7 @@ export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObs
         }
         return;
       }
-      if (cur === "download-required" || cur === "partial") {
+      if (cur === "download-required" || cur === "partial" || cur === "update") {
         if (sawActiveLoad || triggeredPrimary) {
           finish(cur);
           return;
@@ -505,7 +505,12 @@ export class ScribeMicRecorder {
         this._rec = null;
         const captured = this._chunks;
         this._chunks = [];
-        if (myGen !== this._startGen || !captured.length) {
+        if (myGen !== this._startGen) {
+          resolveStop?.(null);
+          return;
+        }
+        if (!captured.length) {
+          onFinish?.(null);
           resolveStop?.(null);
           return;
         }
@@ -619,7 +624,7 @@ export function registerScribeWebMcpTools(api, { nav = globalThis.navigator, con
   const registered = [];
   for (const def of toolDefs) {
     try {
-      mc.registerTool({ ...def, signal });
+      mc.registerTool(def, { signal });
       registered.push(def.name);
     } catch { /* ignore browser-specific registration differences */ }
   }
@@ -813,10 +818,14 @@ export function initMeetingScribeStudio({ createModelLoader }) {
 
     stageStates: { moonshine: "checking", wespeaker: "checking", rampart: "checking" },
     stageErrors: { moonshine: null, wespeaker: null, rampart: null },
+    sourceError: null,
     disposing: { moonshine: false, wespeaker: false, rampart: false },
     timingsMs: { moonshine: null, wespeaker: null, rampart: null },
     busy: false,
     packing: false,
+    readingSource: false,
+    activeStageId: null,
+    pendingDiarCatchup: false,
     runSeq: 0,
     sourceSeq: 0,
     loadedSourceCache: new Map(),
@@ -830,7 +839,13 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   }
 
   function isIdle() {
-    return !state.busy && !state.packing && !micRecorder.recording && !micRecorder.micPending;
+    return (
+      !state.busy &&
+      !state.packing &&
+      !state.readingSource &&
+      !micRecorder.recording &&
+      !micRecorder.micPending
+    );
   }
 
   function getThemePalette() {
@@ -863,8 +878,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     const resolved = resolvePipelineStatus({
       stageStates: state.stageStates,
       stageErrors: state.stageErrors,
+      sourceError: state.sourceError,
       busy: state.busy,
       packing: state.packing,
+      readingSource: state.readingSource,
       isDisposing: anyDisposing,
       activeClipLabel: state.clipTitle,
       turnCount: state.scrubbedTurns.length,
@@ -879,32 +896,47 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   }
 
   function syncControls() {
-    const busyOrPack = state.busy || state.packing;
+    const micActive = micRecorder.recording || micRecorder.micPending;
+    const busyOrPack = state.busy || state.packing || state.readingSource || micActive;
     const moonshineReady = state.stageStates.moonshine === "ready";
     const rampartReady = state.stageStates.rampart === "ready";
     const allReady = FULL_STUDIO_PACK_IDS.every((id) => state.stageStates[id] === "ready");
     const hasTurns = state.scrubbedTurns.length > 0;
+    const hasAudioTurns = state.scrubbedTurns.some((t) => !t.isManual);
 
     loadFullPackBtn.disabled = busyOrPack || allReady;
     loadTranscribePackBtn.disabled = busyOrPack || moonshineReady;
     runPipelineBtn.disabled = busyOrPack || !moonshineReady || !state.pcm;
 
-    audioFileInput.disabled = busyOrPack || micRecorder.recording;
+    audioFileInput.disabled = busyOrPack;
     if (audioFileInput.disabled) audioFileLabel.setAttribute("data-disabled", "true");
     else audioFileLabel.removeAttribute("data-disabled");
 
-    micBtn.disabled = busyOrPack || !ScribeMicRecorder.supported();
+    // Keep micBtn enabled while actively recording so Stop is never trapped.
+    micBtn.disabled =
+      state.busy ||
+      state.packing ||
+      state.readingSource ||
+      micRecorder.micPending ||
+      !ScribeMicRecorder.supported();
     for (const btn of presetRow.querySelectorAll("button")) {
-      btn.disabled = busyOrPack || micRecorder.recording;
+      btn.disabled = busyOrPack;
     }
 
-    playPauseBtn.disabled = !state.durationSec;
-    prevTurnBtn.disabled = !hasTurns;
-    nextTurnBtn.disabled = !hasTurns;
-    diarThreshSlider.disabled = busyOrPack || !hasTurns || state.stageStates.wespeaker !== "ready";
+    playPauseBtn.disabled = !state.durationSec || micActive;
+    prevTurnBtn.disabled = !hasAudioTurns || micActive;
+    nextTurnBtn.disabled = !hasAudioTurns || micActive;
+    diarThreshSlider.disabled = busyOrPack || !hasAudioTurns || state.stageStates.wespeaker !== "ready";
     piiThreshSlider.disabled = busyOrPack || !hasTurns || !rampartReady;
     addSamplePiiBtn.disabled = busyOrPack || !rampartReady;
     rescanPiiBtn.disabled = busyOrPack || !rampartReady || !hasTurns;
+
+    for (const inp of speakerListEl.querySelectorAll(".speaker-rename-input")) {
+      inp.disabled = busyOrPack;
+    }
+    for (const ta of turnListEl.querySelectorAll(".turn-editor")) {
+      ta.disabled = busyOrPack;
+    }
 
     for (const btn of modeGroup.querySelectorAll("button")) {
       const m = btn.dataset.mode;
@@ -922,12 +954,40 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     setStatusDisplay();
   }
 
-  function recomputeTimelineAndPii() {
+  function updateTurnCardsInPlace() {
+    const cards = [...turnListEl.querySelectorAll(".turn-card")];
+    if (cards.length !== state.scrubbedTurns.length) return false;
+    for (let idx = 0; idx < state.scrubbedTurns.length; idx++) {
+      const turn = state.scrubbedTurns[idx];
+      const card = cards[idx];
+      card.className = `turn-card${idx === state.activeTurnIndex ? " is-active" : ""}`;
+      card.dataset.token = turn.token || "--accent";
+      const spkPill = card.querySelector(".speaker-pill");
+      if (spkPill) {
+        spkPill.dataset.token = turn.token || "--accent";
+        spkPill.textContent = turn.isManual ? `${turn.speakerLabel} · Note` : turn.speakerLabel;
+      }
+      const piiCount = turn.spans?.length || 0;
+      const piiBadge = card.querySelector(".turn-pii-badge");
+      if (piiBadge) {
+        piiBadge.className = `turn-pii-badge${piiCount > 0 ? " has-pii" : ""}`;
+        piiBadge.textContent = piiCount > 0 ? `${piiCount} PII` : "Clean";
+      }
+      const preview = card.querySelector(".turn-preview");
+      if (preview) preview.replaceChildren(...buildHighlightedPreviewNodes(turn));
+      const editor = card.querySelector(".turn-editor");
+      if (editor && document.activeElement !== editor && editor.value !== turn.text) {
+        editor.value = turn.text;
+      }
+    }
+    return true;
+  }
+
+  function recomputeTimelineAndPii({ preserveEditors = false } = {}) {
     const embeddings = state.rawTurns.map((t) => t.embedding);
-    const hasAllEmbeds = state.rawTurns.length > 0 && embeddings.every((e) => e && e.length > 0);
     const diar = buildDiarizedTimeline({
       turns: state.rawTurns,
-      embeddings: hasAllEmbeds ? embeddings : [],
+      embeddings,
       threshold: state.diarizationThreshold,
       speakerNames: state.speakerNames,
     });
@@ -946,7 +1006,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     renderSpeakersPanel();
     renderSimilarityMatrixCanvas();
     renderPiiSummary();
-    renderTurnList();
+    if (!preserveEditors || !updateTurnCardsInPlace()) {
+      renderTurnList();
+    }
     renderTimelineCanvas();
     updateTelemetryTiles();
     syncControls();
@@ -982,9 +1044,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     const dur = Math.max(0.01, state.durationSec || 1);
     const midY = geom.padTop + geom.plotH / 2;
 
-    // Draw diarized speaker turn bands behind waveform
+    // Draw diarized speaker turn bands behind waveform (skip text-only manual notes)
     for (let i = 0; i < state.scrubbedTurns.length; i++) {
       const turn = state.scrubbedTurns[i];
+      if (turn.isManual) continue;
       const x0 = geom.padX + (Math.max(0, turn.startSec) / dur) * geom.plotW;
       const x1 = geom.padX + (Math.min(dur, turn.endSec) / dur) * geom.plotW;
       const bw = Math.max(6, x1 - x0);
@@ -1106,8 +1169,12 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     if (!simMatrixCanvas) return;
     const palette = getThemePalette();
     const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    const mat = state.similarityMatrix;
+    const n = mat?.length || 0;
+    const targetCssH = n > 0 ? Math.min(320, Math.max(126, 30 + n * 24)) : 126;
+    simMatrixCanvas.style.blockSize = `${targetCssH}px`;
     const w = simMatrixCanvas.clientWidth || 420;
-    const h = simMatrixCanvas.clientHeight || 126;
+    const h = targetCssH;
     if (simMatrixCanvas.width !== Math.round(w * dpr) || simMatrixCanvas.height !== Math.round(h * dpr)) {
       simMatrixCanvas.width = Math.round(w * dpr);
       simMatrixCanvas.height = Math.round(h * dpr);
@@ -1118,8 +1185,6 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     ctx.fillStyle = palette.bgRaised;
     ctx.fillRect(0, 0, w, h);
 
-    const mat = state.similarityMatrix;
-    const n = mat?.length || 0;
     if (n === 0) {
       ctx.fillStyle = palette.muted;
       ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, monospace";
@@ -1127,7 +1192,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       return;
     }
 
-    const padL = 56;
+    const padL = w < 420 ? 34 : 56;
     const padT = 20;
     const padR = 12;
     const padB = 10;
@@ -1227,10 +1292,9 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         state.speakerNames[sp.speakerKey] = input.value;
         // Update turn badges, timeline, and risk summary without blowing away input focus
         const embeddings = state.rawTurns.map((t) => t.embedding);
-        const hasAll = state.rawTurns.length > 0 && embeddings.every((e) => e && e.length > 0);
         const diar = buildDiarizedTimeline({
           turns: state.rawTurns,
-          embeddings: hasAll ? embeddings : [],
+          embeddings,
           threshold: state.diarizationThreshold,
           speakerNames: state.speakerNames,
         });
@@ -1241,7 +1305,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
           minScore: state.piiThreshold,
         });
         state.scrubbedTurns = scrubbed.turns;
-        renderTurnList();
+        if (!updateTurnCardsInPlace()) renderTurnList();
         renderTimelineCanvas();
       });
 
@@ -1346,9 +1410,21 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       const seekBtn = document.createElement("button");
       seekBtn.type = "button";
       seekBtn.className = "seek-btn";
-      seekBtn.textContent = `${formatDisplayTime(turn.startSec)} – ${formatDisplayTime(turn.endSec)}`;
-      seekBtn.setAttribute("aria-label", `Seek playback to turn ${idx + 1} (${turn.speakerLabel})`);
+      seekBtn.textContent = turn.isManual
+        ? "Text Note"
+        : `${formatDisplayTime(turn.startSec)} – ${formatDisplayTime(turn.endSec)}`;
+      seekBtn.setAttribute(
+        "aria-label",
+        turn.isManual
+          ? `Select note turn ${idx + 1} (${turn.speakerLabel})`
+          : `Seek playback to turn ${idx + 1} (${turn.speakerLabel})`,
+      );
       seekBtn.addEventListener("click", () => {
+        if (turn.isManual) {
+          state.activeTurnIndex = idx;
+          updateTurnCardsInPlace();
+          return;
+        }
         seekTo(turn.startSec, { play: true, turnIndex: idx });
       });
 
@@ -1385,7 +1461,8 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         raw.text = editor.value;
         raw.rawPiiTokens = null;
         raw.piiSpans = [];
-        preview.replaceChildren(...buildHighlightedPreviewNodes({ ...turn, text: editor.value, spans: [], replacements: [], redactedText: editor.value }));
+        raw.piiNanCount = 0;
+        recomputeTimelineAndPii({ preserveEditors: true });
         if (state.stageStates.rampart === "ready") {
           scheduleRescanPii();
         }
@@ -1410,6 +1487,16 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   }
 
   function applyLoadedAudio({ pcm, title, attribution, presetId = null, defaultSpeakerNames = null }) {
+    if (state.rescanTimer) {
+      clearTimeout(state.rescanTimer);
+      state.rescanTimer = null;
+    }
+    state.runSeq += 1;
+    state.busy = false;
+    state.activeStageId = null;
+    state.pendingDiarCatchup = false;
+    state.sourceError = null;
+    state.stageErrors = { moonshine: null, wespeaker: null, rampart: null };
     clearAudioUrl();
     state.pcm = pcm;
     state.durationSec = pcm.length / SAMPLE_RATE;
@@ -1465,6 +1552,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   async function selectPreset(presetId) {
     const seq = ++state.sourceSeq;
     const preset = getPresetById(presetId);
+    state.readingSource = true;
+    state.sourceError = null;
+    syncControls();
+    let loadedOk = false;
     try {
       const neededKeys = [...new Set(preset.timeline.filter((x) => x.type === "clip").map((x) => x.source))];
       const sourceMap = {};
@@ -1482,22 +1573,28 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         presetId: preset.id,
         defaultSpeakerNames: preset.defaultSpeakerNames,
       });
-      if (state.stageStates.moonshine === "ready") {
-        await runFullPipeline();
-      }
+      loadedOk = true;
     } catch (err) {
       if (seq !== state.sourceSeq) return;
-      studioStatus.textContent = `Could not prepare preset audio: ${err?.message ?? err}`;
-      studioStatus.classList.remove("ok", "warn");
-      studioStatus.classList.add("err");
+      state.sourceError = `Could not prepare preset audio: ${err?.message ?? err}`;
+    } finally {
+      if (seq === state.sourceSeq) {
+        state.readingSource = false;
+      }
+      syncControls();
+    }
+    if (loadedOk && seq === state.sourceSeq && state.stageStates.moonshine === "ready" && !state.packing) {
+      await runFullPipeline();
     }
   }
 
   async function ingestUploadedFile(file) {
     if (!file || !isIdle()) return;
     const seq = ++state.sourceSeq;
-    state.busy = true;
+    state.readingSource = true;
+    state.sourceError = null;
     syncControls();
+    let decodedOk = false;
     try {
       const buf = await file.arrayBuffer();
       const decoded = await decodeAnyAudioTo16k(buf);
@@ -1512,17 +1609,24 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         attribution: `Local file: ${file.name} · ${decoded.durationSec.toFixed(1)} s @ 16 kHz mono${truncNote} · zero bytes uploaded.`,
         presetId: null,
       });
+      decodedOk = true;
     } catch (err) {
       if (seq === state.sourceSeq) {
-        studioStatus.textContent = `Audio import failed: ${err?.message ?? err}`;
-        studioStatus.classList.remove("ok", "warn");
-        studioStatus.classList.add("err");
+        state.sourceError = `Audio import failed: ${err?.message ?? err}`;
       }
     } finally {
-      state.busy = false;
+      if (seq === state.sourceSeq) {
+        state.readingSource = false;
+      }
       syncControls();
     }
-    if (seq === state.sourceSeq && state.stageStates.moonshine === "ready" && state.pcm) {
+    if (
+      decodedOk &&
+      seq === state.sourceSeq &&
+      state.stageStates.moonshine === "ready" &&
+      state.pcm &&
+      !state.packing
+    ) {
       await runFullPipeline();
     }
   }
@@ -1551,7 +1655,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
 
   // ── 10. Chained 3-Model Inference Pipeline ─────────────────────────────────
 
-  async function runRampartOnRawTurns(mySeq) {
+  async function runRampartOnRawTurns(mySeq, myRampartDispose) {
     if (state.stageStates.rampart !== "ready" || state.rawTurns.length === 0) return;
     const texts = state.rawTurns.map((t) => String(t.text || ""));
     const res = await clients.rampart.request((id) => ({
@@ -1560,7 +1664,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       texts,
       minScore: state.piiThreshold,
     }));
-    if (mySeq !== state.runSeq) return;
+    if (mySeq !== state.runSeq || myRampartDispose !== clients.rampart.disposeSeq) return;
     const results = Array.isArray(res?.results) ? res.results : [];
     for (let i = 0; i < state.rawTurns.length; i++) {
       const r = results[i];
@@ -1572,11 +1676,52 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     state.timingsMs.rampart = res?.ms ?? 0;
   }
 
+  async function runWeSpeakerOnRawTurns(mySeq, myWeSpeakerDispose) {
+    const audioTurns = state.rawTurns.filter((t) => !t.isManual);
+    if (state.stageStates.wespeaker !== "ready" || audioTurns.length === 0 || !state.pcm) return;
+    const clips = audioTurns.map((t, idx) => ({
+      key: `turn-${idx + 1}`,
+      audio: state.pcm.slice(t.startSample, t.endSample),
+    }));
+    const embRes = await clients.wespeaker.request((id) => ({
+      type: "embed",
+      id,
+      clips,
+    }));
+    if (mySeq !== state.runSeq || myWeSpeakerDispose !== clients.wespeaker.disposeSeq) return;
+    const embeddings = Array.isArray(embRes?.embeddings) ? embRes.embeddings : [];
+    for (let i = 0; i < audioTurns.length; i++) {
+      audioTurns[i].embedding = embeddings[i] || null;
+    }
+    state.timingsMs.wespeaker = embRes?.ms ?? 0;
+  }
+
+  function finishActiveRun(mySeq) {
+    if (mySeq === state.runSeq) {
+      state.busy = false;
+      state.activeStageId = null;
+      syncControls();
+      if (
+        state.pendingDiarCatchup &&
+        !state.packing &&
+        !state.readingSource &&
+        state.stageStates.wespeaker === "ready" &&
+        state.rawTurns.some((t) => !t.isManual && !t.embedding)
+      ) {
+        state.pendingDiarCatchup = false;
+        queueMicrotask(() => void runDiarizationCatchup());
+      }
+    }
+  }
+
   async function runFullPipeline() {
     if (!state.pcm || state.stageStates.moonshine !== "ready") return;
-    if (state.busy) return;
+    if (state.busy || state.packing || state.readingSource) return;
     const mySeq = ++state.runSeq;
+    const myMoonDispose = clients.moonshine.disposeSeq;
     state.busy = true;
+    state.sourceError = null;
+    state.pendingDiarCatchup = false;
     state.stageErrors = { moonshine: null, wespeaker: null, rampart: null };
     syncControls();
 
@@ -1587,10 +1732,17 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       }
 
       // Stage 1: Moonshine Base ASR per speech turn
+      state.activeStageId = "moonshine";
       const tAsr0 = performance.now();
       const rawTurns = [];
       for (let i = 0; i < turns.length; i++) {
-        if (mySeq !== state.runSeq || state.stageStates.moonshine !== "ready") return;
+        if (
+          mySeq !== state.runSeq ||
+          myMoonDispose !== clients.moonshine.disposeSeq ||
+          state.stageStates.moonshine !== "ready"
+        ) {
+          return;
+        }
         const t = turns[i];
         const slice = state.pcm.slice(t.startSample, t.endSample);
         const audioDur = slice.length / SAMPLE_RATE;
@@ -1598,7 +1750,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
           (id) => ({ type: "run", id, audio: slice, audioDur }),
           { transfer: [slice.buffer] },
         );
-        if (mySeq !== state.runSeq) return;
+        if (mySeq !== state.runSeq || myMoonDispose !== clients.moonshine.disposeSeq) return;
         rawTurns.push({
           turnIndex: i,
           startSec: t.startSec,
@@ -1615,66 +1767,109 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         });
         await yieldToMain();
       }
+      if (mySeq !== state.runSeq || myMoonDispose !== clients.moonshine.disposeSeq) return;
       state.timingsMs.moonshine = Math.round(performance.now() - tAsr0);
       state.rawTurns = rawTurns;
       recomputeTimelineAndPii();
-
-      // Stage 2: WeSpeaker ResNet34-LM 256-d x-vectors for speaker diarization
-      if (state.stageStates.wespeaker === "ready") {
-        const clips = rawTurns.map((t, idx) => ({
-          key: `turn-${idx + 1}`,
-          audio: state.pcm.slice(t.startSample, t.endSample),
-        }));
-        const embRes = await clients.wespeaker.request((id) => ({
-          type: "embed",
-          id,
-          clips,
-        }));
-        if (mySeq !== state.runSeq) return;
-        const embeddings = Array.isArray(embRes?.embeddings) ? embRes.embeddings : [];
-        for (let i = 0; i < state.rawTurns.length; i++) {
-          state.rawTurns[i].embedding = embeddings[i] || null;
-        }
-        state.timingsMs.wespeaker = embRes?.ms ?? 0;
-        recomputeTimelineAndPii();
+    } catch (err) {
+      if (!isDisposedError(err) && mySeq === state.runSeq && myMoonDispose === clients.moonshine.disposeSeq) {
+        state.stageErrors.moonshine = err?.message || "Transcription failed.";
       }
+      finishActiveRun(mySeq);
+      return;
+    }
 
-      // Stage 3: Rampart PII 35-label BIO scan across all transcript turns
-      if (state.stageStates.rampart === "ready") {
-        await runRampartOnRawTurns(mySeq);
-        if (mySeq !== state.runSeq) return;
-        recomputeTimelineAndPii();
+    // Stage 2: WeSpeaker ResNet34-LM 256-d x-vectors (failure never blocks Stage 3 PII scrub)
+    if (state.stageStates.wespeaker === "ready" && mySeq === state.runSeq) {
+      const myWeDispose = clients.wespeaker.disposeSeq;
+      state.activeStageId = "wespeaker";
+      try {
+        await runWeSpeakerOnRawTurns(mySeq, myWeDispose);
+        if (mySeq === state.runSeq && myWeDispose === clients.wespeaker.disposeSeq) {
+          recomputeTimelineAndPii();
+        }
+      } catch (err) {
+        if (!isDisposedError(err) && mySeq === state.runSeq && myWeDispose === clients.wespeaker.disposeSeq) {
+          state.stageErrors.wespeaker = err?.message || "Speaker embedding failed.";
+        }
+      }
+    }
+
+    // Stage 3: Rampart PII 35-label BIO scan across all transcript turns
+    if (state.stageStates.rampart === "ready" && mySeq === state.runSeq) {
+      const myRampartDispose = clients.rampart.disposeSeq;
+      state.activeStageId = "rampart";
+      try {
+        await runRampartOnRawTurns(mySeq, myRampartDispose);
+        if (mySeq === state.runSeq && myRampartDispose === clients.rampart.disposeSeq) {
+          recomputeTimelineAndPii({ preserveEditors: true });
+        }
+      } catch (err) {
+        if (!isDisposedError(err) && mySeq === state.runSeq && myRampartDispose === clients.rampart.disposeSeq) {
+          state.stageErrors.rampart = err?.message || "Rampart PII scan failed.";
+        }
+      }
+    }
+
+    finishActiveRun(mySeq);
+  }
+
+  async function runDiarizationCatchup() {
+    if (
+      state.busy ||
+      state.packing ||
+      state.readingSource ||
+      state.stageStates.wespeaker !== "ready" ||
+      !state.rawTurns.some((t) => !t.isManual && !t.embedding)
+    ) {
+      return;
+    }
+    const mySeq = ++state.runSeq;
+    const myWeDispose = clients.wespeaker.disposeSeq;
+    state.busy = true;
+    state.activeStageId = "wespeaker";
+    state.stageErrors.wespeaker = null;
+    syncControls();
+    try {
+      await runWeSpeakerOnRawTurns(mySeq, myWeDispose);
+      if (mySeq === state.runSeq && myWeDispose === clients.wespeaker.disposeSeq) {
+        recomputeTimelineAndPii({ preserveEditors: true });
       }
     } catch (err) {
-      if (isDisposedError(err) || mySeq !== state.runSeq) return;
-      state.stageErrors.moonshine = err?.message || "Pipeline execution failed.";
-    } finally {
-      if (mySeq === state.runSeq) {
-        state.busy = false;
-        syncControls();
+      if (!isDisposedError(err) && mySeq === state.runSeq && myWeDispose === clients.wespeaker.disposeSeq) {
+        state.stageErrors.wespeaker = err?.message || "Speaker embedding failed.";
       }
+    } finally {
+      finishActiveRun(mySeq);
     }
   }
 
   async function rescanPiiOnly() {
-    if (state.busy || state.stageStates.rampart !== "ready" || state.rawTurns.length === 0) return;
+    if (
+      state.busy ||
+      state.packing ||
+      state.readingSource ||
+      state.stageStates.rampart !== "ready" ||
+      state.rawTurns.length === 0
+    ) {
+      return;
+    }
     const mySeq = ++state.runSeq;
+    const myRampartDispose = clients.rampart.disposeSeq;
     state.busy = true;
+    state.activeStageId = "rampart";
     state.stageErrors.rampart = null;
     syncControls();
     try {
-      await runRampartOnRawTurns(mySeq);
-      if (mySeq !== state.runSeq) return;
-      recomputeTimelineAndPii();
+      await runRampartOnRawTurns(mySeq, myRampartDispose);
+      if (mySeq !== state.runSeq || myRampartDispose !== clients.rampart.disposeSeq) return;
+      recomputeTimelineAndPii({ preserveEditors: true });
     } catch (err) {
-      if (!isDisposedError(err) && mySeq === state.runSeq) {
+      if (!isDisposedError(err) && mySeq === state.runSeq && myRampartDispose === clients.rampart.disposeSeq) {
         state.stageErrors.rampart = err?.message || "Rampart PII scan failed.";
       }
     } finally {
-      if (mySeq === state.runSeq) {
-        state.busy = false;
-        syncControls();
-      }
+      finishActiveRun(mySeq);
     }
   }
 
@@ -1695,7 +1890,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   };
 
   function wireStageLoader({ id, model, client }) {
-    return createModelLoader({
+    const controller = createModelLoader({
       mount: stageMounts[id],
       group: false,
       model,
@@ -1705,23 +1900,22 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         await client.load(onProgress);
         return client;
       },
-      onStateChange: (nextState) => {
-        state.stageStates[id] = nextState;
-        if (nextState === "released" || nextState === "checking") {
-          state.stageErrors[id] = null;
-        }
-        syncControls();
-      },
       onReady: async () => {
         state.stageStates[id] = "ready";
         state.stageErrors[id] = null;
         state.disposing[id] = false;
         syncControls();
-        if (!state.packing && !state.busy && state.pcm) {
+        if (!state.packing && !state.readingSource && state.pcm) {
+          if (state.busy) {
+            if (id === "wespeaker" && state.rawTurns.some((t) => !t.isManual && !t.embedding)) {
+              state.pendingDiarCatchup = true;
+            }
+            return;
+          }
           if (id === "moonshine" && state.rawTurns.length === 0) {
             await runFullPipeline();
-          } else if (id === "wespeaker" && state.rawTurns.length > 0 && !state.rawTurns[0].embedding) {
-            await runFullPipeline();
+          } else if (id === "wespeaker" && state.rawTurns.some((t) => !t.isManual && !t.embedding)) {
+            await runDiarizationCatchup();
           } else if (id === "rampart" && state.rawTurns.length > 0) {
             await rescanPiiOnly();
           }
@@ -1734,7 +1928,11 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       },
       dispose: async () => {
         state.disposing[id] = true;
-        state.runSeq += 1;
+        if (state.activeStageId === id || id === "moonshine") {
+          state.runSeq += 1;
+          state.busy = false;
+          state.activeStageId = null;
+        }
         client.dispose(`${STAGE_BY_ID[id]?.shortLabel || id} released from memory`);
       },
       onDispose: () => {
@@ -1744,6 +1942,8 @@ export function initMeetingScribeStudio({ createModelLoader }) {
         state.timingsMs[id] = null;
         if (id === "moonshine") {
           state.rawTurns = [];
+          state.timingsMs.wespeaker = null;
+          state.timingsMs.rampart = null;
           recomputeTimelineAndPii();
         } else if (id === "wespeaker") {
           for (const t of state.rawTurns) t.embedding = null;
@@ -1754,11 +1954,25 @@ export function initMeetingScribeStudio({ createModelLoader }) {
             t.piiSpans = [];
             t.piiNanCount = 0;
           }
-          recomputeTimelineAndPii();
+          recomputeTimelineAndPii({ preserveEditors: true });
         }
         syncControls();
       },
     });
+
+    const initialSnap = controller.getSnapshot?.();
+    if (initialSnap?.state) {
+      state.stageStates[id] = initialSnap.state;
+    }
+    controller.subscribe?.((snap) => {
+      if (!snap?.state) return;
+      state.stageStates[id] = snap.state;
+      if (snap.state === "released" || snap.state === "checking") {
+        state.stageErrors[id] = null;
+      }
+      syncControls();
+    });
+    return controller;
   }
 
   wireStageLoader({
@@ -1903,8 +2117,10 @@ export function initMeetingScribeStudio({ createModelLoader }) {
     e.preventDefault();
     workspaceFrame.setAttribute("data-drop-hover", "true");
   });
-  workspaceFrame.addEventListener("dragleave", () => {
-    workspaceFrame.removeAttribute("data-drop-hover");
+  workspaceFrame.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget || !workspaceFrame.contains(e.relatedTarget)) {
+      workspaceFrame.removeAttribute("data-drop-hover");
+    }
   });
   workspaceFrame.addEventListener("drop", (e) => {
     e.preventDefault();
@@ -1923,6 +2139,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       syncControls();
       return;
     }
+    state.sourceError = null;
     try {
       micBtn.setAttribute("aria-pressed", "true");
       micBtn.textContent = "■ Stop Recording (0.0 s)";
@@ -1934,28 +2151,50 @@ export function initMeetingScribeStudio({ createModelLoader }) {
           micBtn.classList.remove("is-recording");
           micBtn.setAttribute("aria-pressed", "false");
           micBtn.textContent = "🎙 Record Meeting";
+          if (!blob) {
+            syncControls();
+            return;
+          }
+          const seq = ++state.sourceSeq;
+          state.readingSource = true;
+          state.sourceError = null;
+          syncControls();
+          let decodedOk = false;
           try {
             const buf = await blob.arrayBuffer();
             const decoded = await decodeAnyAudioTo16k(buf);
+            if (seq !== state.sourceSeq) return;
             applyLoadedAudio({
               pcm: decoded.pcm,
               title: "Microphone Recording",
               attribution: `Local microphone capture · ${decoded.durationSec.toFixed(1)} s @ 16 kHz mono · zero bytes uploaded.`,
               presetId: null,
             });
-            if (state.stageStates.moonshine === "ready") await runFullPipeline();
+            decodedOk = true;
           } catch (err) {
-            studioStatus.textContent = `Recording decode failed: ${err?.message ?? err}`;
-            studioStatus.classList.add("err");
+            if (seq === state.sourceSeq) {
+              state.sourceError = `Recording decode failed: ${err?.message ?? err}`;
+            }
+          } finally {
+            if (seq === state.sourceSeq) {
+              state.readingSource = false;
+            }
+            syncControls();
           }
-          syncControls();
+          if (
+            decodedOk &&
+            seq === state.sourceSeq &&
+            state.stageStates.moonshine === "ready" &&
+            !state.packing
+          ) {
+            await runFullPipeline();
+          }
         },
         onError: (err) => {
           micBtn.classList.remove("is-recording");
           micBtn.setAttribute("aria-pressed", "false");
           micBtn.textContent = "🎙 Record Meeting";
-          studioStatus.textContent = `Microphone error: ${err?.message ?? err}`;
-          studioStatus.classList.add("err");
+          state.sourceError = `Microphone error: ${err?.message ?? err}`;
           syncControls();
         },
       });
@@ -1970,9 +2209,7 @@ export function initMeetingScribeStudio({ createModelLoader }) {
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "false");
       micBtn.textContent = "🎙 Record Meeting";
-      studioStatus.textContent = `Microphone unavailable: ${err?.message ?? err}`;
-      studioStatus.classList.remove("ok");
-      studioStatus.classList.add("err");
+      state.sourceError = `Microphone unavailable: ${err?.message ?? err}`;
       syncControls();
     }
   });
@@ -1999,6 +2236,11 @@ export function initMeetingScribeStudio({ createModelLoader }) {
   });
   timelineCanvas.addEventListener("pointerup", () => {
     state.isScrubbing = false;
+  });
+  timelineCanvas.addEventListener("pointercancel", () => {
+    state.isScrubbing = false;
+    state.hoverSec = null;
+    renderTimelineCanvas();
   });
   timelineCanvas.addEventListener("pointerleave", () => {
     state.isScrubbing = false;
@@ -2069,28 +2311,24 @@ export function initMeetingScribeStudio({ createModelLoader }) {
 
   for (const modeBtn of modeGroup.querySelectorAll("button")) {
     modeBtn.addEventListener("click", () => {
-      if (state.busy || state.packing) return;
+      if (!isIdle()) return;
       state.redactionMode = modeBtn.dataset.mode || "tag";
-      recomputeTimelineAndPii();
+      recomputeTimelineAndPii({ preserveEditors: true });
     });
   }
 
   addSamplePiiBtn.addEventListener("click", () => {
-    if (state.busy || state.stageStates.rampart !== "ready") return;
-    const lastEnd = state.rawTurns.length
-      ? state.rawTurns[state.rawTurns.length - 1].endSec
-      : state.durationSec;
+    if (!isIdle() || state.stageStates.rampart !== "ready") return;
     const nextIdx = state.rawTurns.length;
-    const secondEmbed = state.rawTurns.find((t, i) => i > 0 && t.embedding)?.embedding || state.rawTurns[0]?.embedding || null;
     state.rawTurns.push({
       turnIndex: nextIdx,
-      startSec: lastEnd,
-      endSec: lastEnd + 3.5,
-      durationSec: 3.5,
+      startSec: state.durationSec,
+      endSec: state.durationSec,
+      durationSec: 0,
       startSample: 0,
       endSample: 0,
       text: SAMPLE_PII_TURN_TEXT,
-      embedding: secondEmbed,
+      embedding: null,
       rawPiiTokens: null,
       piiSpans: [],
       piiNanCount: 0,

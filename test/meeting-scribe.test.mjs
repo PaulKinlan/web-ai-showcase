@@ -461,21 +461,150 @@ test("ScribeMicRecorder cleans up tracks on start() throw & abort(), and registe
   const registered = [];
   const handle = registerScribeWebMcpTools(
     { getSnapshot: () => ({}), setRedactionMode: () => ({}), renameSpeaker: () => ({}) },
-    { nav: { modelContext: { registerTool: (t) => registered.push(t) } } },
+    {
+      nav: {
+        modelContext: {
+          registerTool: (def, opts) => registered.push({ def, opts }),
+        },
+      },
+    },
   );
   assert.equal(registered.length, 3);
-  assert.equal(registered[0].signal.aborted, false);
+  assert.equal(registered[0].opts.signal.aborted, false);
   handle.cleanup();
-  assert.equal(registered[0].signal.aborted, true);
+  assert.equal(registered[0].opts.signal.aborted, true);
+
+  // 0-chunk stop invokes onFinish(null) cleanly
+  let emptyFinishCalled = false;
+  class EmptyRecorder {
+    constructor() {
+      this._listeners = {};
+      this.state = "recording";
+    }
+    addEventListener(t, fn) {
+      (this._listeners[t] ||= []).push(fn);
+    }
+    start() {}
+    stop() {
+      this.state = "inactive";
+      for (const fn of this._listeners.stop || []) fn();
+    }
+  }
+  const rec2 = new ScribeMicRecorder({
+    nav: { mediaDevices: { getUserMedia: async () => fakeStream } },
+    MediaRecorderCtor: EmptyRecorder,
+  });
+  await rec2.start({
+    onFinish: (b) => {
+      assert.equal(b, null);
+      emptyFinishCalled = true;
+    },
+  });
+  await rec2.stop();
+  assert.equal(emptyFinishCalled, true);
 
   const geom = computeTimelineGeometry(340, 200);
   assert.ok(geom.plotW > 200);
   assert.equal(projectXToTime(geom.padX + geom.plotW / 2, geom, 10), 5);
 });
 
-test("resolvePipelineStatus preserves errors, surfaces ready summaries, and stays calm on release", () => {
+test("parseWavToFloat32 decodes 24-bit PCM and throws on unsupported encodings; manual notes stay out of diarization matrix", () => {
+  // Build minimal 24-bit PCM WAV (2 frames: +0.5 and -0.5)
+  const buf24 = new ArrayBuffer(44 + 6);
+  const v24 = new DataView(buf24);
+  const wStr = (off, s) => {
+    for (let i = 0; i < s.length; i++) v24.setUint8(off + i, s.charCodeAt(i));
+  };
+  wStr(0, "RIFF");
+  v24.setUint32(4, 36 + 6, true);
+  wStr(8, "WAVE");
+  wStr(12, "fmt ");
+  v24.setUint32(16, 16, true);
+  v24.setUint16(20, 1, true);
+  v24.setUint16(22, 1, true);
+  v24.setUint32(24, 16000, true);
+  v24.setUint32(28, 16000 * 3, true);
+  v24.setUint16(32, 3, true);
+  v24.setUint16(34, 24, true);
+  wStr(36, "data");
+  v24.setUint32(40, 6, true);
+  // Frame 0: 0x400000 (+0.5)
+  v24.setUint8(44, 0x00);
+  v24.setUint8(45, 0x00);
+  v24.setUint8(46, 0x40);
+  // Frame 1: 0xC00000 (-0.5)
+  v24.setUint8(47, 0x00);
+  v24.setUint8(48, 0x00);
+  v24.setUint8(49, 0xc0);
+  const parsed24 = parseWavToFloat32(buf24);
+  assert.equal(parsed24.pcm.length, 2);
+  assert.ok(Math.abs(parsed24.pcm[0] - 0.5) < 1e-5);
+  assert.ok(Math.abs(parsed24.pcm[1] + 0.5) < 1e-5);
+
+  // Unsupported format (mu-law format=7) must throw for AudioContext fallback
+  const badBuf = buf24.slice(0);
+  new DataView(badBuf).setUint16(20, 7, true);
+  assert.throws(() => parseWavToFloat32(badBuf), /Unsupported WAV encoding/);
+
+  // Manual note turn excluded from similarityMatrix & audio talk-time stats
+  const spkA = makeUnitVec(11);
+  const spkB = makeUnitVec(22);
+  const diar = buildDiarizedTimeline({
+    turns: [
+      { turnIndex: 0, startSec: 0.4, endSec: 2.4, durationSec: 2.0, text: "Hello", isManual: false },
+      { turnIndex: 1, startSec: 3.0, endSec: 5.0, durationSec: 2.0, text: "World", isManual: false },
+      { turnIndex: 2, startSec: 5.0, endSec: 5.0, durationSec: 0, text: SAMPLE_PII_TURN_TEXT, isManual: true },
+    ],
+    embeddings: [spkA, spkB, null],
+  });
+  assert.equal(diar.similarityMatrix.length, 2);
+  assert.equal(diar.turns[2].speakerKey, "note");
+  assert.equal(diar.speakers.length, 2);
+  assert.equal(diar.speakers.reduce((s, x) => s + x.turnCount, 0), 2);
+});
+
+test("subtitle/markdown exporters sanitize pipes, blank lines, --> arrows, VTT tags, and exported piiCount", () => {
+  const dirtyTurns = [
+    {
+      speakerLabel: "Alex | Lead\nTeam",
+      startSec: 0.5,
+      endSec: 2.0,
+      text: "Check A --> B\n\n<script> & co",
+      redactedText: "Check A --> B\n\n<script> & co",
+      piiCount: 2,
+    },
+  ];
+  const srt = formatMeetingSrt(dirtyTurns, { redacted: true });
+  assert.doesNotMatch(srt, /-->\s*B/);
+  assert.doesNotMatch(srt, /\n\n<script>/);
+
+  const vtt = formatMeetingVtt(dirtyTurns, { redacted: true });
+  assert.match(vtt, /&lt;script&gt; &amp; co/);
+  assert.doesNotMatch(vtt, /-->\s*B/);
+
+  const md = formatMeetingMarkdown(
+    {
+      title: "Sync",
+      durationSec: 2.0,
+      speakers: [{ speakerLabel: "Alex | Lead", turnCount: 1, totalDurationSec: 1.5, sharePct: 100 }],
+      turns: dirtyTurns,
+    },
+    { redacted: true },
+  );
+  assert.match(md, /Alex \\\| Lead/);
+  assert.match(md, /2 PII span\(s\)/);
+});
+
+test("resolvePipelineStatus preserves errors, surfaces sourceError, and stays calm on release", () => {
   const rel = resolvePipelineStatus({ isDisposing: true, stageStates: { moonshine: "ready" } });
   assert.equal(rel.tone, "muted");
+
+  const srcErr = resolvePipelineStatus({
+    sourceError: "Audio import failed: corrupt header",
+    stageStates: { moonshine: "ready" },
+  });
+  assert.equal(srcErr.tone, "err");
+  assert.match(srcErr.text, /corrupt header/);
 
   const err = resolvePipelineStatus({
     stageStates: { moonshine: "ready", wespeaker: "error", rampart: "ready" },
@@ -555,8 +684,18 @@ test("showcases/meeting-scribe/ satisfies app-shell, studio-bar, zero hex, zero 
   assert.match(js, /modelId:\s*"onnx-community\/wespeaker-voxceleb-resnet34-LM"/);
   assert.match(js, /modelId:\s*"nationaldesignstudio\/rampart"/);
   assert.match(js, /createModelLoader\(\{[\s\S]{0,200}group:\s*false/);
+  assert.match(js, /controller\.subscribe\?\.\(/);
+  assert.doesNotMatch(js, /\bonStateChange\s*:/, "must use controller.subscribe(), not nonexistent onStateChange");
+  assert.match(js, /decodedOk\s*&&\s*seq\s*===\s*state\.sourceSeq/);
   const stageConfigs = js.match(/^\s+wireStageLoader\(\{/gm) || [];
   assert.equal(stageConfigs.length, 3, "all 3 model stages must call wireStageLoader with group: false");
+
+  // NON_LITERAL_STAGE_PATTERNS guard across core & controller
+  const nonLiteralModelIdRe = /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/;
+  const strippedCore = core.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const strippedJs = js.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(strippedCore, nonLiteralModelIdRe, "core must not assign non-literal modelId");
+  assert.doesNotMatch(strippedJs, nonLiteralModelIdRe, "js must not assign non-literal modelId");
 
   // Show the code data-lines verification
   const fileLineMap = {

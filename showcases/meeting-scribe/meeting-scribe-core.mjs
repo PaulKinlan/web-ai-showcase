@@ -65,7 +65,7 @@ export const STAGE_SPECS = Object.freeze([
     order: 1,
     title: "Speech-to-Text ASR",
     shortLabel: "Moonshine Base",
-    modelId: MOONSHINE_MODEL_ID,
+    modelId: "onnx-community/moonshine-base-ONNX",
     upstream: "UsefulSensors/moonshine-base",
     runtime: "transformers.js",
     dtype: MOONSHINE_DTYPE,
@@ -78,7 +78,7 @@ export const STAGE_SPECS = Object.freeze([
     order: 2,
     title: "Speaker Voiceprints",
     shortLabel: "WeSpeaker ResNet34-LM",
-    modelId: WESPEAKER_MODEL_ID,
+    modelId: "onnx-community/wespeaker-voxceleb-resnet34-LM",
     upstream: "Wespeaker/wespeaker-voxceleb-resnet34-LM",
     runtime: "transformers.js",
     dtype: WESPEAKER_DTYPE,
@@ -91,7 +91,7 @@ export const STAGE_SPECS = Object.freeze([
     order: 3,
     title: "35-Label PII Scrub",
     shortLabel: "Rampart PII",
-    modelId: RAMPART_MODEL_ID,
+    modelId: "nationaldesignstudio/rampart",
     upstream: "nationaldesignstudio/rampart",
     runtime: "transformers.js",
     dtype: RAMPART_DTYPE,
@@ -315,6 +315,15 @@ export function parseWavToFloat32(arrayBuffer) {
     offset = bodyStart + chunkSize + (chunkSize % 2);
   }
   if (dataOffset < 0 || dataLength <= 0) throw new Error("WAV file missing data chunk.");
+  if (numChannels < 1 || sampleRate <= 0 || bitsPerSample <= 0) {
+    throw new Error("Invalid WAV format metadata.");
+  }
+
+  const isIntPcm = audioFormat === 1 && (bitsPerSample === 8 || bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32);
+  const isFloat32 = audioFormat === 3 && bitsPerSample === 32;
+  if (!isIntPcm && !isFloat32) {
+    throw new Error(`Unsupported WAV encoding (format=${audioFormat}, bits=${bitsPerSample}).`);
+  }
 
   const bytesPerSample = bitsPerSample / 8;
   const frameCount = Math.floor(dataLength / (bytesPerSample * numChannels));
@@ -323,11 +332,20 @@ export function parseWavToFloat32(arrayBuffer) {
     let sum = 0;
     for (let c = 0; c < numChannels; c++) {
       const pos = dataOffset + (i * numChannels + c) * bytesPerSample;
-      if (audioFormat === 3 && bitsPerSample === 32) {
+      if (isFloat32) {
         sum += view.getFloat32(pos, true);
+      } else if (bitsPerSample === 32) {
+        sum += view.getInt32(pos, true) / 2147483648;
+      } else if (bitsPerSample === 24) {
+        const b0 = view.getUint8(pos);
+        const b1 = view.getUint8(pos + 1);
+        const b2 = view.getUint8(pos + 2);
+        let val = b0 | (b1 << 8) | (b2 << 16);
+        if (val & 0x800000) val |= ~0xffffff;
+        sum += val / 8388608;
       } else if (bitsPerSample === 16) {
         sum += view.getInt16(pos, true) / 32768;
-      } else if (bitsPerSample === 8) {
+      } else {
         sum += (view.getUint8(pos) - 128) / 128;
       }
     }
@@ -616,11 +634,6 @@ export function buildDiarizedTimeline({
   maxClusters = 6,
 } = {}) {
   const turnList = Array.isArray(turns) ? turns : [];
-  const hasEmbeddings =
-    Array.isArray(embeddings) &&
-    embeddings.length === turnList.length &&
-    embeddings.every((e) => e && e.length > 0);
-
   if (turnList.length === 0) {
     return {
       turns: [],
@@ -631,8 +644,34 @@ export function buildDiarizedTimeline({
     };
   }
 
-  if (!hasEmbeddings) {
+  // Separate audio-backed speech turns from appended manual/synthetic text-only notes.
+  const audioIndices = [];
+  const audioEmbeddings = [];
+  for (let i = 0; i < turnList.length; i++) {
+    const t = turnList[i];
+    if (t?.isManual) continue;
+    const emb = Array.isArray(embeddings) ? embeddings[i] : t?.embedding;
+    if (emb && emb.length > 0) {
+      audioIndices.push(i);
+      audioEmbeddings.push(emb);
+    }
+  }
+  const totalAudioTurns = turnList.filter((t) => !t?.isManual).length;
+  const hasAudioEmbeddings = totalAudioTurns > 0 && audioIndices.length === totalAudioTurns;
+
+  if (!hasAudioEmbeddings) {
     const fallbackTurns = turnList.map((t, idx) => {
+      if (t?.isManual) {
+        return {
+          ...t,
+          turnIndex: idx,
+          clusterId: -1,
+          speakerKey: "note",
+          speakerLabel: speakerNames.note?.trim() || "Meeting Note",
+          token: "--warn",
+          centroidCosine: null,
+        };
+      }
       const slot = speakerSlotFor(0);
       const customName = speakerNames[slot.key];
       return {
@@ -641,26 +680,30 @@ export function buildDiarizedTimeline({
         clusterId: 0,
         speakerKey: slot.key,
         speakerLabel: customName?.trim() || slot.defaultName,
+        token: slot.token,
         centroidCosine: 1,
       };
     });
-    const totalDur = fallbackTurns.reduce((s, t) => s + (t.durationSec || 0), 0);
+    const audioTurns = fallbackTurns.filter((t) => !t.isManual);
+    const totalDur = audioTurns.reduce((s, t) => s + (t.durationSec || 0), 0);
     const slot0 = speakerSlotFor(0);
     return {
       turns: fallbackTurns,
-      speakers: [
-        {
-          clusterId: 0,
-          speakerKey: slot0.key,
-          defaultName: slot0.defaultName,
-          speakerLabel: speakerNames[slot0.key]?.trim() || slot0.defaultName,
-          token: slot0.token,
-          turnCount: fallbackTurns.length,
-          totalDurationSec: totalDur,
-          sharePct: totalDur > 0 ? 100 : 0,
-          meanCentroidCosine: 1,
-        },
-      ],
+      speakers: audioTurns.length
+        ? [
+            {
+              clusterId: 0,
+              speakerKey: slot0.key,
+              defaultName: slot0.defaultName,
+              speakerLabel: speakerNames[slot0.key]?.trim() || slot0.defaultName,
+              token: slot0.token,
+              turnCount: audioTurns.length,
+              totalDurationSec: totalDur,
+              sharePct: totalDur > 0 ? 100 : 0,
+              meanCentroidCosine: 1,
+            },
+          ]
+        : [],
       similarityMatrix: [],
       intraClusterCosine: 1,
       diarized: false,
@@ -668,16 +711,34 @@ export function buildDiarizedTimeline({
   }
 
   const thr = clampNumber(threshold, 0.1, 0.95, DEFAULT_DIARIZATION_THRESHOLD);
-  const clustering = agglomerativeCluster(embeddings, { threshold: thr, maxClusters });
-  const simMatrix = cosineMatrix(embeddings);
+  const clustering = agglomerativeCluster(audioEmbeddings, { threshold: thr, maxClusters });
+  const simMatrix = cosineMatrix(audioEmbeddings);
+  const clusterByTurn = new Map();
+  const embedPosByTurn = new Map();
+  for (let k = 0; k < audioIndices.length; k++) {
+    clusterByTurn.set(audioIndices[k], clustering.labels[k] ?? 0);
+    embedPosByTurn.set(audioIndices[k], k);
+  }
 
   const annotatedTurns = turnList.map((t, idx) => {
-    const clusterId = clustering.labels[idx] ?? 0;
+    if (t?.isManual) {
+      return {
+        ...t,
+        turnIndex: idx,
+        clusterId: -1,
+        speakerKey: "note",
+        speakerLabel: speakerNames.note?.trim() || "Meeting Note",
+        token: "--warn",
+        centroidCosine: null,
+      };
+    }
+    const clusterId = clusterByTurn.get(idx) ?? 0;
+    const embPos = embedPosByTurn.get(idx) ?? 0;
     const slot = speakerSlotFor(clusterId);
     const speakerKey = `spk-${clusterId}`;
     const customName = speakerNames[speakerKey];
     const centroid = clustering.centroids[clusterId];
-    const centroidCosine = centroid ? cosineSimilarity(embeddings[idx], centroid) : 1;
+    const centroidCosine = centroid ? cosineSimilarity(audioEmbeddings[embPos], centroid) : 1;
     return {
       ...t,
       turnIndex: idx,
@@ -689,9 +750,10 @@ export function buildDiarizedTimeline({
     };
   });
 
-  const totalSpeechSec = annotatedTurns.reduce((s, t) => s + (t.durationSec || 0), 0);
+  const audioAnnotated = annotatedTurns.filter((t) => !t.isManual);
+  const totalSpeechSec = audioAnnotated.reduce((s, t) => s + (t.durationSec || 0), 0);
   const byCluster = new Map();
-  for (const t of annotatedTurns) {
+  for (const t of audioAnnotated) {
     if (!byCluster.has(t.clusterId)) {
       const slot = speakerSlotFor(t.clusterId);
       byCluster.set(t.clusterId, {
@@ -773,7 +835,7 @@ export function scrubTranscriptTurns(
         rescueSubwordTail: true,
       });
       spans = merged.spans;
-      nanCount = merged.nanCount;
+      nanCount = Math.max(nanCount, merged.nanCount);
     } else if (Array.isArray(t?.piiSpans)) {
       spans = t.piiSpans.filter(
         (s) => s && s.score >= thr && (!allowedTypes || allowedTypes.has(s.type)),
@@ -910,13 +972,35 @@ export function formatVttTime(seconds) {
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
+function sanitizeSubtitleText(text) {
+  return String(text ?? "")
+    .replace(/\r?\n{2,}/g, "\n")
+    .replace(/-->/g, "->")
+    .trim();
+}
+
+function escapeVttText(text) {
+  return sanitizeSubtitleText(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function sanitizeMarkdownSpeaker(name) {
+  return String(name ?? "Speaker A")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\|/g, "\\|")
+    .trim() || "Speaker A";
+}
+
 export function formatMeetingSrt(turns, { redacted = true } = {}) {
   const blocks = [];
   let cueNum = 1;
   for (const t of turns || []) {
-    const body = String(redacted ? (t.redactedText ?? t.text) : t.text).trim();
+    const rawBody = redacted ? (t.redactedText ?? t.text) : t.text;
+    const body = sanitizeSubtitleText(rawBody);
     if (!body) continue;
-    const speaker = String(t.speakerLabel || "Speaker A").trim();
+    const speaker = String(t.speakerLabel || "Speaker A").replace(/[\r\n]+/g, " ").trim();
     const start = formatSrtTime(t.startSec);
     const end = formatSrtTime(Math.max((t.startSec || 0) + 0.2, t.endSec || 0));
     blocks.push(`${cueNum}\n${start} --> ${end}\n[${speaker}] ${body}`);
@@ -929,9 +1013,15 @@ export function formatMeetingVtt(turns, { redacted = true } = {}) {
   const blocks = ["WEBVTT"];
   let cueNum = 1;
   for (const t of turns || []) {
-    const body = String(redacted ? (t.redactedText ?? t.text) : t.text).trim();
+    const rawBody = redacted ? (t.redactedText ?? t.text) : t.text;
+    const body = escapeVttText(rawBody);
     if (!body) continue;
-    const speaker = String(t.speakerLabel || "Speaker A").replace(/[<>]/g, "").trim();
+    const speaker = String(t.speakerLabel || "Speaker A")
+      .replace(/[\r\n]+/g, " ")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .trim();
     const start = formatVttTime(t.startSec);
     const end = formatVttTime(Math.max((t.startSec || 0) + 0.2, t.endSec || 0));
     blocks.push(`${cueNum}\n${start} --> ${end}\n<v ${speaker}>${body}</v>`);
@@ -964,7 +1054,7 @@ export function formatMeetingMarkdown(snapshot, { redacted = true } = {}) {
     lines.push("| --- | ---: | ---: | ---: |");
     for (const sp of speakers) {
       lines.push(
-        `| ${sp.speakerLabel} | ${sp.turnCount} | ${sp.totalDurationSec.toFixed(2)} s | ${sp.sharePct.toFixed(1)}% |`,
+        `| ${sanitizeMarkdownSpeaker(sp.speakerLabel)} | ${sp.turnCount} | ${sp.totalDurationSec.toFixed(2)} s | ${sp.sharePct.toFixed(1)}% |`,
       );
     }
   }
@@ -976,8 +1066,9 @@ export function formatMeetingMarkdown(snapshot, { redacted = true } = {}) {
     for (const t of turns) {
       const body = String(redacted ? (t.redactedText ?? t.text) : t.text).trim() || "_(empty)_";
       const ts = `${formatDisplayTime(t.startSec)} – ${formatDisplayTime(t.endSec)}`;
-      const piiTag = t.spans?.length ? ` · _${t.spans.length} PII span(s)_` : "";
-      lines.push(`### ${t.speakerLabel || "Speaker A"} (\`${ts}\`${piiTag})`);
+      const piiCount = Number(t.piiCount ?? t.piiSpans?.length ?? t.spans?.length ?? 0);
+      const piiTag = piiCount > 0 ? ` · _${piiCount} PII span(s)_` : "";
+      lines.push(`### ${sanitizeMarkdownSpeaker(t.speakerLabel)} (\`${ts}\`${piiTag})`);
       lines.push("");
       lines.push(body);
       lines.push("");
@@ -999,8 +1090,10 @@ export function formatMeetingJson(snapshot) {
 export function resolvePipelineStatus({
   stageStates = {},
   stageErrors = {},
+  sourceError = null,
   busy = false,
   packing = false,
+  readingSource = false,
   isDisposing = false,
   activeClipLabel = "",
   turnCount = 0,
@@ -1013,11 +1106,16 @@ export function resolvePipelineStatus({
       text: "Releasing model workers from memory… cached files remain on your device.",
     };
   }
-  const errMsgs = Object.entries(stageErrors || {})
-    .filter(([, msg]) => Boolean(msg))
-    .map(([id, msg]) => `${STAGE_BY_ID[id]?.shortLabel || id}: ${msg}`);
+  const errMsgs = [];
+  if (sourceError) errMsgs.push(String(sourceError));
+  for (const [id, msg] of Object.entries(stageErrors || {})) {
+    if (msg) errMsgs.push(`${STAGE_BY_ID[id]?.shortLabel || id}: ${msg}`);
+  }
   if (errMsgs.length > 0) {
     return { tone: "err", text: errMsgs.join(" · ") };
+  }
+  if (readingSource) {
+    return { tone: "muted", text: "Decoding and resampling audio to 16 kHz mono…" };
   }
   if (packing) {
     return { tone: "muted", text: "Initialising local Meeting Scribe model pack…" };
