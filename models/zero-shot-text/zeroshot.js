@@ -87,11 +87,22 @@ export function renderScores(container, scored, multiLabel) {
     row.className = "zs-row" + (i === 0 ? " top" : "");
     // In single-label mode scores sum to 1 (softmax across labels); in multi-label each is independent.
     const w = (multiLabel ? s.score : s.score / max) * 100;
-    row.innerHTML = `<div class="zs-head"><span class="zs-label">${escapeHTML(s.label)}</span>` +
-      `<span class="zs-score">${(s.score * 100).toFixed(1)}%</span></div>` +
-      `<div class="zs-bar"><span class="zs-fill" style="inline-size:${
-        w.toFixed(1)
-      }%"></span></div>`;
+    const head = document.createElement("div");
+    head.className = "zs-head";
+    const lbl = document.createElement("span");
+    lbl.className = "zs-label";
+    lbl.textContent = s.label;
+    const sc = document.createElement("span");
+    sc.className = "zs-score";
+    sc.textContent = `${(s.score * 100).toFixed(1)}%`;
+    head.append(lbl, sc);
+    const bar = document.createElement("div");
+    bar.className = "zs-bar";
+    const fill = document.createElement("span");
+    fill.className = "zs-fill";
+    fill.style.inlineSize = `${w.toFixed(1)}%`;
+    bar.append(fill);
+    row.append(head, bar);
     return row;
   }));
 }
@@ -109,17 +120,34 @@ export function renderNLI(container, nli, classNames) {
     const row = document.createElement("div");
     row.className = "nli-row";
     const ent = entIdx >= 0 ? n.probs[entIdx] : 0;
-    const seg = n.probs.map((p, i) =>
-      `<span class="nli-seg" style="inline-size:${(p * 100).toFixed(1)}%;background:${
-        colorFor(classNames[i])
-      }" title="${escapeHTML(classNames[i])}: ${(p * 100).toFixed(1)}%"></span>`
-    ).join("");
-    const legend = classNames.map((c, i) =>
-      `<span class="nli-k">${escapeHTML(c)} ${(n.probs[i] * 100).toFixed(0)}%</span>`
-    ).join("");
-    row.innerHTML = `<div class="nli-head"><span class="nli-label">${escapeHTML(n.label)}</span>` +
-      `<span class="nli-ent">entailment ${(ent * 100).toFixed(1)}%</span></div>` +
-      `<div class="nli-stack">${seg}</div><div class="nli-legend">${legend}</div>`;
+    const head = document.createElement("div");
+    head.className = "nli-head";
+    const lbl = document.createElement("span");
+    lbl.className = "nli-label";
+    lbl.textContent = n.label;
+    const entEl = document.createElement("span");
+    entEl.className = "nli-ent";
+    entEl.textContent = `entailment ${(ent * 100).toFixed(1)}%`;
+    head.append(lbl, entEl);
+    const stack = document.createElement("div");
+    stack.className = "nli-stack";
+    n.probs.forEach((p, i) => {
+      const seg = document.createElement("span");
+      seg.className = "nli-seg";
+      seg.style.inlineSize = `${(p * 100).toFixed(1)}%`;
+      seg.style.background = colorFor(classNames[i]);
+      seg.title = `${classNames[i]}: ${(p * 100).toFixed(1)}%`;
+      stack.append(seg);
+    });
+    const legend = document.createElement("div");
+    legend.className = "nli-legend";
+    classNames.forEach((c, i) => {
+      const sp = document.createElement("span");
+      sp.className = "nli-k";
+      sp.textContent = `${c} ${(n.probs[i] * 100).toFixed(0)}%`;
+      legend.append(sp);
+    });
+    row.append(head, stack, legend);
     return row;
   }));
 }
@@ -147,10 +175,15 @@ export const ZEROSHOT_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .label-pills { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
 .check-toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .82rem; cursor: pointer; }
 .check-toggle input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

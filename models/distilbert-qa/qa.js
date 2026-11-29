@@ -92,9 +92,10 @@ export function renderHighlighted(container, context, start, end) {
   const before = context.slice(0, start);
   const span = context.slice(start, end);
   const after = context.slice(end);
-  container.innerHTML = `${escapeHTML(before)}<mark class="qa-span">${escapeHTML(span)}</mark>${
-    escapeHTML(after)
-  }`;
+  const mark = document.createElement("mark");
+  mark.className = "qa-span";
+  mark.textContent = span;
+  container.replaceChildren(before, mark, after);
 }
 
 /** Render the ranked candidate answers with their probabilities. */
@@ -104,12 +105,22 @@ export function renderCandidates(container, answers) {
     const row = document.createElement("div");
     row.className = "cand-row" + (i === 0 ? " top" : "");
     const t = a.score / max;
-    row.innerHTML = `<span class="cand-rank">${i + 1}</span>` +
-      `<span class="cand-text">${escapeHTML(a.answer || "(empty)")}</span>` +
-      `<span class="cand-score">${(a.score * 100).toFixed(1)}%</span>` +
-      `<span class="cand-bar"><span class="cand-fill" style="inline-size:${
-        (t * 100).toFixed(1)
-      }%"></span></span>`;
+    const rk = document.createElement("span");
+    rk.className = "cand-rank";
+    rk.textContent = String(i + 1);
+    const tx = document.createElement("span");
+    tx.className = "cand-text";
+    tx.textContent = a.answer || "(empty)";
+    const sc = document.createElement("span");
+    sc.className = "cand-score";
+    sc.textContent = `${(a.score * 100).toFixed(1)}%`;
+    const bar = document.createElement("span");
+    bar.className = "cand-bar";
+    const fill = document.createElement("span");
+    fill.className = "cand-fill";
+    fill.style.inlineSize = `${(t * 100).toFixed(1)}%`;
+    bar.append(fill);
+    row.append(rk, tx, sc, bar);
     return row;
   }));
 }
@@ -130,12 +141,19 @@ export function renderTokenStrip(container, tokens, startProbs, endProbs, argSta
     if (i === argEnd) cell.classList.add("is-end");
     const sH = (startProbs[i] / maxS) * 100;
     const eH = (endProbs[i] / maxE) * 100;
-    cell.innerHTML =
-      `<span class="tok-bars"><span class="tok-bar s" style="block-size:${
-        sH.toFixed(0)
-      }%"></span>` +
-      `<span class="tok-bar e" style="block-size:${eH.toFixed(0)}%"></span></span>` +
-      `<span class="tok-label">${escapeHTML(tokTxt)}</span>`;
+    const bars = document.createElement("span");
+    bars.className = "tok-bars";
+    const sBar = document.createElement("span");
+    sBar.className = "tok-bar s";
+    sBar.style.blockSize = `${sH.toFixed(0)}%`;
+    const eBar = document.createElement("span");
+    eBar.className = "tok-bar e";
+    eBar.style.blockSize = `${eH.toFixed(0)}%`;
+    bars.append(sBar, eBar);
+    const lbl = document.createElement("span");
+    lbl.className = "tok-label";
+    lbl.textContent = tokTxt;
+    cell.append(bars, lbl);
     cell.title = `"${tokTxt}"  P(start)=${(startProbs[i] * 100).toFixed(1)}%  P(end)=${
       (endProbs[i] * 100).toFixed(1)
     }%`;
@@ -178,11 +196,16 @@ export const QA_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .qa-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;
   align-items: start; }
 .unanswerable-note { border-inline-start: 4px solid var(--warn); background: var(--bg-raised);
   padding: .5rem .7rem; border-radius: 6px; margin-top: .5rem; font-size: .88rem; }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

@@ -31,7 +31,7 @@ async function ensureLoaded() {
   post({ type: "ready", device });
 }
 
-// Normalize a text-classification result row to the POSITIVE probability. Note: with topk the pipeline
+// Normalize a text-classification result row to the POSITIVE probability. Note: with top_k the pipeline
 // may return only the winning label, so we recover POSITIVE from NEGATIVE when needed.
 function posProb(row) {
   const arr = Array.isArray(row) ? row : [row];
@@ -52,7 +52,7 @@ function logit(p) {
 async function classify(id, text) {
   await ensureLoaded();
   const t0 = performance.now();
-  const out = await pipe(text, { topk: 2 });
+  const out = await pipe(text, { top_k: 2 });
   const pos = posProb(out);
   const ms = Math.round(performance.now() - t0);
   post({
@@ -77,12 +77,22 @@ async function attribute(id, text) {
   const t0 = performance.now();
   const words = tokenize(text);
   if (words.length === 0) {
-    post({ type: "attr", id, text, words: [], attributions: [], pos: 0.5, label: "NEUTRAL", ms: 0, device });
+    post({
+      type: "attr",
+      id,
+      text,
+      words: [],
+      attributions: [],
+      pos: 0.5,
+      label: "NEUTRAL",
+      ms: 0,
+      device,
+    });
     return;
   }
   // Batch: the full text plus one variant per word with that word removed.
   const variants = [text, ...words.map((_, i) => words.filter((_, j) => j !== i).join(" "))];
-  const out = await pipe(variants, { topk: 2 });
+  const out = await pipe(variants, { top_k: 2 });
   const fullPos = posProb(out[0]);
   const fullLogit = logit(fullPos);
   // attribution_i = logit_pos(full) - logit_pos(without word i), in log-odds so near-saturated scores

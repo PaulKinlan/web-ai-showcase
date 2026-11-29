@@ -66,18 +66,23 @@ export const NLI_CSS = `
 textarea.prompt { inline-size: 100%; font: inherit; padding: .6rem .7rem; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); min-block-size: 3rem; resize: vertical; }
 .results { display: flex; flex-direction: column; gap: .5rem; margin-top: .7rem; }
-.nli-row { display: grid; grid-template-columns: 7rem 1fr 4rem; align-items: center; gap: .6rem; font-size: .9rem; }
-.nli-row .label { font-weight: 600; }
+.nli-row { display: grid; grid-template-columns: minmax(8.5rem, auto) 1fr 4rem; align-items: center; gap: .6rem; font-size: .9rem; }
+.nli-row .label { font-weight: 600; white-space: nowrap; }
 .nli-row .bar { block-size: .8rem; border-radius: 999px; background: var(--bg-secondary); border: 1px solid var(--border); overflow: hidden; }
 .nli-row .fill { display: block; block-size: 100%; background: var(--accent); }
 .nli-row.top .fill { background: var(--good); }
 .nli-row .score { font-family: var(--font-mono); font-size: .8rem; text-align: end; }
 .controls { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: .6rem 0; }
 .sample-row { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-@media (max-width: 560px){ .nli-row { grid-template-columns: 5.5rem 1fr 3.2rem; } }
+@media (max-width: 560px){ .nli-row { grid-template-columns: minmax(7.8rem, auto) 1fr 3.2rem; } }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

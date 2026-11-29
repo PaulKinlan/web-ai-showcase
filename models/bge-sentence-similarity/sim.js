@@ -258,8 +258,15 @@ export function renderRanked(container, items, { max = 999 } = {}) {
     const head = document.createElement("div");
     head.className = "result-head";
     const label = document.createElement("span");
-    label.innerHTML = `<strong>#${rank + 1}</strong> ${escapeHTML(it.text)}` +
-      (it.tag ? ` <span class="tone">${escapeHTML(it.tag)}</span>` : "");
+    const strong = document.createElement("strong");
+    strong.textContent = `#${rank + 1}`;
+    label.append(strong, ` ${it.text}`);
+    if (it.tag) {
+      const tone = document.createElement("span");
+      tone.className = "tone";
+      tone.textContent = it.tag;
+      label.append(" ", tone);
+    }
     const score = document.createElement("span");
     score.className = "result-score";
     score.textContent = it.score.toFixed(3);
@@ -290,31 +297,53 @@ export function renderProjection(container, points, labels, { groups = null } = 
     "var(--good)",
     "var(--bad)",
     "var(--warn)",
-    "#0e7490",
-    "#9333ea",
-    "#be185d",
-    "#0369a1",
+    "color-mix(in srgb, var(--accent) 60%, var(--good))",
+    "color-mix(in srgb, var(--accent) 60%, var(--bad))",
+    "color-mix(in srgb, var(--warn) 55%, var(--bad))",
+    "color-mix(in srgb, var(--accent) 70%, var(--color))",
   ];
-  const dots = points.map((p, i) => {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, text) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  const svg = el("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "proj-svg",
+    role: "img",
+    "aria-label": "2D PCA projection of the sentence embeddings",
+  });
+  svg.append(
+    el("line", { x1: pad, y1: H - pad, x2: W - pad, y2: H - pad, class: "proj-axis" }),
+    el("line", { x1: pad, y1: pad, x2: pad, y2: H - pad, class: "proj-axis" }),
+    el(
+      "text",
+      { x: W - pad, y: H - pad + 20, "text-anchor": "end", class: "proj-axis-label" },
+      "PC1 →",
+    ),
+    el("text", { x: pad - 6, y: pad - 10, class: "proj-axis-label" }, "PC2 ↑"),
+  );
+  points.forEach((p, i) => {
     const cx = sx(p.x), cy = sy(p.y);
     const fill = groups ? palette[groups[i] % palette.length] : "var(--accent)";
     const label = (labels[i] || "").replace(/[<>&]/g, "");
     const clipped = label.length > 22 ? label.slice(0, 21) + "…" : label;
-    return `<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="${fill}"></circle>` +
-      `<text x="${(cx + 9).toFixed(1)}" y="${(cy + 4).toFixed(1)}" class="proj-label">S${
-        i + 1
-      } ${clipped}</text></g>`;
-  }).join("");
-  container.innerHTML =
-    `<svg viewBox="0 0 ${W} ${H}" class="proj-svg" role="img" aria-label="2D PCA projection of the sentence embeddings">
-      <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" class="proj-axis"></line>
-      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" class="proj-axis"></line>
-      <text x="${W - pad}" y="${
-      H - pad + 20
-    }" text-anchor="end" class="proj-axis-label">PC1 →</text>
-      <text x="${pad - 6}" y="${pad - 10}" class="proj-axis-label">PC2 ↑</text>
-      ${dots}
-    </svg>`;
+    const g = el("g", {});
+    const circle = el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 6 });
+    circle.style.fill = fill;
+    g.append(
+      circle,
+      el(
+        "text",
+        { x: (cx + 9).toFixed(1), y: (cy + 4).toFixed(1), class: "proj-label" },
+        `S${i + 1} ${clipped}`,
+      ),
+    );
+    svg.append(g);
+  });
+  container.replaceChildren(svg);
 }
 
 export function escapeHTML(s) {
@@ -360,4 +389,12 @@ export const BGE_CSS = `
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
 .prefix-toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .82rem; cursor: pointer; }
 .prefix-toggle input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

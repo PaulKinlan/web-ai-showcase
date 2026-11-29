@@ -24,7 +24,7 @@ async function ensureLoaded() {
   if (pipe) return;
   const loaded = await loadPipeline({
     task: "zero-shot-classification",
-    model: MODEL_ID,
+    model: "Xenova/nli-deberta-v3-xsmall",
     backend: "wasm",
     dtype: "q8",
     onProgress: (p) => post({ type: "progress", p }),

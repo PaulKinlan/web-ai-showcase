@@ -243,27 +243,57 @@ export function renderProjection(container, points, labels, { groups = null } = 
   const sx = (x) => pad + ((x - minX) / spanX) * (W - 2 * pad);
   const sy = (y) => H - pad - ((y - minY) / spanY) * (H - 2 * pad);
   const palette = [
-    "var(--accent)", "var(--good)", "var(--bad)", "var(--warn)",
-    "#0e7490", "#9333ea", "#be185d", "#0369a1",
+    "var(--accent)",
+    "var(--good)",
+    "var(--bad)",
+    "var(--warn)",
+    "color-mix(in srgb, var(--accent) 60%, var(--good))",
+    "color-mix(in srgb, var(--accent) 60%, var(--bad))",
+    "color-mix(in srgb, var(--warn) 55%, var(--bad))",
+    "color-mix(in srgb, var(--accent) 70%, var(--color))",
   ];
-  const dots = points.map((p, i) => {
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs, text) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  const svg = el("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "proj-svg",
+    role: "img",
+    "aria-label": "2D PCA projection of the sentence embeddings",
+  });
+  svg.append(
+    el("line", { x1: pad, y1: H - pad, x2: W - pad, y2: H - pad, class: "proj-axis" }),
+    el("line", { x1: pad, y1: pad, x2: pad, y2: H - pad, class: "proj-axis" }),
+    el(
+      "text",
+      { x: W - pad, y: H - pad + 20, "text-anchor": "end", class: "proj-axis-label" },
+      "PC1 →",
+    ),
+    el("text", { x: pad - 6, y: pad - 10, class: "proj-axis-label" }, "PC2 ↑"),
+  );
+  points.forEach((p, i) => {
     const cx = sx(p.x), cy = sy(p.y);
     const fill = groups ? palette[groups[i] % palette.length] : "var(--accent)";
     const label = (labels[i] || "").replace(/[<>&]/g, "");
     const clipped = label.length > 22 ? label.slice(0, 21) + "…" : label;
-    return `<g>
-      <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="${fill}"></circle>
-      <text x="${(cx + 9).toFixed(1)}" y="${(cy + 4).toFixed(1)}" class="proj-label">S${i + 1} ${clipped}</text>
-    </g>`;
-  }).join("");
-  container.innerHTML =
-    `<svg viewBox="0 0 ${W} ${H}" class="proj-svg" role="img" aria-label="2D PCA projection of the sentence embeddings">
-      <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" class="proj-axis"></line>
-      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" class="proj-axis"></line>
-      <text x="${W - pad}" y="${H - pad + 20}" text-anchor="end" class="proj-axis-label">PC1 →</text>
-      <text x="${pad - 6}" y="${pad - 10}" class="proj-axis-label">PC2 ↑</text>
-      ${dots}
-    </svg>`;
+    const g = el("g", {});
+    const circle = el("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 6 });
+    circle.style.fill = fill;
+    g.append(
+      circle,
+      el(
+        "text",
+        { x: (cx + 9).toFixed(1), y: (cy + 4).toFixed(1), class: "proj-label" },
+        `S${i + 1} ${clipped}`,
+      ),
+    );
+    svg.append(g);
+  });
+  container.replaceChildren(svg);
 }
 
 /** Render a ranked semantic-search result list into `container`. `hits` = [{text, score, group?}]. */
@@ -344,10 +374,17 @@ export const GTE_CSS = `
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
 .cmp-table { border-collapse: collapse; font-family: var(--font-mono); font-size: .82rem; margin-top: .6rem; inline-size: 100%; }
 .cmp-table th, .cmp-table td { border: 1px solid var(--border); padding: .35rem .55rem; text-align: center; }
-.cmp-table th:first-child, .cmp-table td:first-child { text-align: start; }
+.cmp-table th:first-child, .cmp-table td:first-child { text-align: start; min-inline-size: 13rem; }
 .cmp-table thead th { background: var(--bg-raised); color: var(--muted); }
 .cmp-pair { color: var(--color); }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--border);
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px; border: 1px solid var(--border);
   background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
+.check-toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .82rem; cursor: pointer; }
+.check-toggle input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

@@ -187,16 +187,16 @@ export function renderPredictions(container, predictions, onPick) {
 }
 
 export const ALBERT_CSS = `
-.mask-input { font: inherit; inline-size: 100%; padding: .6rem .7rem; border-radius: 8px;
+.mask-input { font: inherit; inline-size: 100%; padding: .6rem .7rem; border-radius: 8px; min-block-size: 44px; box-sizing: border-box;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); }
 .mask-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .hint-mask { font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .3rem; }
-.mask-chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.mask-chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; min-block-size: 44px; min-inline-size: 44px; }
 .mask-chip:hover, .mask-chip:focus-visible { border-color: var(--accent); }
 .pred-list { display: flex; flex-direction: column; gap: .3rem; margin-top: .5rem; }
 .pred-head { font-family: var(--font-display); font-size: 1.05rem; margin: .6rem 0 .1rem; }
-.pred-row { display: grid; grid-template-columns: 2.2rem 8rem 1fr 3.4rem 5.2rem; align-items: center;
+.pred-row { display: grid; grid-template-columns: 2.2rem 8rem 1fr 3.4rem 5.2rem; align-items: center; min-block-size: 44px; box-sizing: border-box;
   gap: .5rem; text-align: start; font: inherit; padding: .25rem .35rem; border-radius: 6px;
   border: 1px solid transparent; background: transparent; color: var(--color); }
 button.pred-row { cursor: pointer; }
@@ -243,7 +243,7 @@ button.pred-row:hover, button.pred-row:focus-visible { border-color: var(--accen
 .tag-shared { font-size: .64rem; padding: .05rem .35rem; border-radius: 999px; border: 1px solid var(--accent);
   color: var(--accent); font-family: var(--font-mono); }
 .arch-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; margin-bottom: .7rem; }
-.arch-toggle button { font: inherit; font-size: .78rem; padding: .28rem .8rem; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.arch-toggle button { font: inherit; font-size: .78rem; padding: .35rem .85rem; border: 0; background: transparent; color: var(--muted); cursor: pointer; min-block-size: 44px; min-inline-size: 44px; }
 .arch-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
 .param-line { font-family: var(--font-mono); font-size: .82rem; margin: .5rem 0 0; }
 .param-line b { color: var(--accent); }
@@ -257,4 +257,9 @@ button.pred-row:hover, button.pred-row:focus-visible { border-color: var(--accen
 .factor-flow .box { padding: .25rem .55rem; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
 .factor-flow .box.small { border-color: var(--accent); color: var(--accent); }
 .factor-flow .arrow { color: var(--muted); }
+[hidden] { display: none !important; }
+:is(button, .button, .mask-chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .mask-chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .mask-chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

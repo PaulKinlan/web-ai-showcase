@@ -218,9 +218,9 @@ export const PHISH_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .35rem .7rem; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .triage-board { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   margin-top: .8rem; }
 .triage-col { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-secondary);
@@ -247,8 +247,14 @@ export const PHISH_CSS = `
 .controls-grid input[type=range] { inline-size: 100%; }
 .controls-grid .val { font-family: var(--font-mono); color: var(--muted); font-size: .78rem; }
 .obf-toggles { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .6rem 0; }
-.obf-toggles label { display: flex; align-items: center; gap: .4rem; font-size: .84rem; }
+.obf-toggles label { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .84rem; cursor: pointer; }
+.obf-toggles input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
 .obf-out { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised);
   padding: .7rem .9rem; min-block-size: 3rem; white-space: pre-wrap; overflow-wrap: anywhere;
   font-family: var(--font-mono); font-size: .9rem; margin-top: .3rem; }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

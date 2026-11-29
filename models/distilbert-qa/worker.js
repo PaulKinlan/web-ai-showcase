@@ -23,7 +23,7 @@ async function ensureLoaded() {
   if (pipe) return;
   const loaded = await loadPipeline({
     task: "question-answering",
-    model: MODEL_ID,
+    model: "Xenova/distilbert-base-cased-distilled-squad",
     backend: "wasm",
     dtype: "q8",
     onProgress: (p) => post({ type: "progress", p }),

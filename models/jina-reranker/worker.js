@@ -24,7 +24,7 @@ async function ensureLoaded() {
   if (pipe) return;
   const loaded = await loadPipeline({
     task: "text-classification",
-    model: MODEL_ID,
+    model: "jinaai/jina-reranker-v1-tiny-en",
     backend: "wasm",
     dtype: "q8",
     onProgress: (p) => post({ type: "progress", p }),

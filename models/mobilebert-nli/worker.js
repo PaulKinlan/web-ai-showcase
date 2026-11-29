@@ -23,8 +23,8 @@ async function ensureLoaded() {
   mod = await import(TRANSFORMERS_URL);
   const { pipeline } = mod;
   classifier = await pipeline("text-classification", "Xenova/mobilebert-uncased-mnli", {
-    device,
-    dtype: DTYPE,
+    device: "wasm",
+    dtype: "int8",
     progress_callback: (p) => post({ type: "progress", p }),
   });
   post({ type: "ready", device });

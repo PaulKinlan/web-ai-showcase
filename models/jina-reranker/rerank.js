@@ -88,16 +88,33 @@ export function renderResults(container, ranked) {
     const row = document.createElement("div");
     row.className = "rr-row" + (rank === 0 ? " top" : "");
     const w = ((r.logit - lo) / span) * 100;
-    row.innerHTML = `<div class="rr-head"><span class="rr-rank">#${rank + 1}` +
-      `<span class="rr-was"> (was #${r.idx + 1})</span></span>` +
-      `<span class="rr-logit">logit ${r.logit.toFixed(2)}</span></div>` +
-      `<div class="rr-text">${escapeHTML(r.passage)}</div>` +
-      `<div class="rr-bar"><span class="rr-fill" style="inline-size:${
-        w.toFixed(1)
-      }%"></span></div>` +
-      `<div class="rr-meta">relative relevance (rank-scaled) · sigmoid ${
-        (r.prob * 100).toFixed(1)
-      }% · lexical overlap ${(r.lexical * 100).toFixed(0)}%</div>`;
+    const head = document.createElement("div");
+    head.className = "rr-head";
+    const rk = document.createElement("span");
+    rk.className = "rr-rank";
+    const was = document.createElement("span");
+    was.className = "rr-was";
+    was.textContent = ` (was #${r.idx + 1})`;
+    rk.append(`#${rank + 1}`, was);
+    const lg = document.createElement("span");
+    lg.className = "rr-logit";
+    lg.textContent = `logit ${r.logit.toFixed(2)}`;
+    head.append(rk, lg);
+    const txt = document.createElement("div");
+    txt.className = "rr-text";
+    txt.textContent = r.passage;
+    const bar = document.createElement("div");
+    bar.className = "rr-bar";
+    const fill = document.createElement("span");
+    fill.className = "rr-fill";
+    fill.style.inlineSize = `${w.toFixed(1)}%`;
+    bar.append(fill);
+    const meta = document.createElement("div");
+    meta.className = "rr-meta";
+    meta.textContent = `relative relevance (rank-scaled) · sigmoid ${
+      (r.prob * 100).toFixed(1)
+    }% · lexical overlap ${(r.lexical * 100).toFixed(0)}%`;
+    row.append(head, txt, bar, meta);
     return row;
   }));
 }
@@ -106,38 +123,92 @@ export function renderResults(container, ranked) {
 export function renderBeforeAfter(container, results, ranked) {
   const shorten = (s) => (s.length > 52 ? s.slice(0, 51) + "…" : s);
   const rankOf = new Map(ranked.map((r, i) => [r.idx, i]));
-  const before = results.map((r, i) => {
-    const to = rankOf.get(r.idx);
-    const moved = to !== i;
-    const dir = to < i ? "up" : to > i ? "down" : "same";
-    return `<div class="ba-item ${dir}"><span class="ba-rank">${i + 1}</span>` +
-      `<span class="ba-text">${escapeHTML(shorten(r.passage))}</span>` +
-      `<span class="ba-move">${moved ? (to < i ? "▲" : "▼") + " #" + (to + 1) : "–"}</span></div>`;
-  }).join("");
-  const after = ranked.map((r, i) => {
-    const from = r.idx;
-    const moved = from !== i;
-    return `<div class="ba-item ${i === 0 ? "top" : ""}"><span class="ba-rank">${i + 1}</span>` +
-      `<span class="ba-text">${escapeHTML(shorten(r.passage))}</span>` +
-      `<span class="ba-move">${moved ? "was #" + (from + 1) : "–"}</span></div>`;
-  }).join("");
-  container.innerHTML = `<div class="ba-col"><h4>Before — retrieval order</h4>${before}</div>` +
-    `<div class="ba-col"><h4>After — cross-encoder reranked</h4>${after}</div>`;
+  const makeItem = (cls, rankNum, text, move) => {
+    const item = document.createElement("div");
+    item.className = cls;
+    const rEl = document.createElement("span");
+    rEl.className = "ba-rank";
+    rEl.textContent = String(rankNum);
+    const tEl = document.createElement("span");
+    tEl.className = "ba-text";
+    tEl.textContent = shorten(text);
+    const mEl = document.createElement("span");
+    mEl.className = "ba-move";
+    mEl.textContent = move;
+    item.append(rEl, tEl, mEl);
+    return item;
+  };
+  const bCol = document.createElement("div");
+  bCol.className = "ba-col";
+  const bH = document.createElement("h4");
+  bH.textContent = "Before — retrieval order";
+  bCol.append(
+    bH,
+    ...results.map((r, i) => {
+      const to = rankOf.get(r.idx);
+      const moved = to !== i;
+      const dir = to < i ? "up" : to > i ? "down" : "same";
+      return makeItem(
+        `ba-item ${dir}`,
+        i + 1,
+        r.passage,
+        moved ? (to < i ? "▲" : "▼") + " #" + (to + 1) : "–",
+      );
+    }),
+  );
+  const aCol = document.createElement("div");
+  aCol.className = "ba-col";
+  const aH = document.createElement("h4");
+  aH.textContent = "After — cross-encoder reranked";
+  aCol.append(
+    aH,
+    ...ranked.map((r, i) => {
+      const from = r.idx;
+      const moved = from !== i;
+      return makeItem(
+        `ba-item${i === 0 ? " top" : ""}`,
+        i + 1,
+        r.passage,
+        moved ? "was #" + (from + 1) : "–",
+      );
+    }),
+  );
+  container.replaceChildren(bCol, aCol);
 }
 
 /** Cross-encoder rank vs naive lexical-overlap rank. */
 export function renderContrast(container, ranked) {
   const byLex = [...ranked].sort((a, b) => b.lexical - a.lexical || b.logit - a.logit);
   const shorten = (s) => (s.length > 46 ? s.slice(0, 45) + "…" : s);
-  const col = (title, list, scoreFn) =>
-    `<div class="ct-col"><h4>${title}</h4>` +
-    list.map((r, i) =>
-      `<div class="ct-item"><span class="ct-rank">${i + 1}</span>` +
-      `<span class="ct-text">${escapeHTML(shorten(r.passage))}</span>` +
-      `<span class="ct-score">${scoreFn(r)}</span></div>`
-    ).join("") + `</div>`;
-  container.innerHTML = col("Cross-encoder rank", ranked, (r) => r.logit.toFixed(1)) +
-    col("Lexical-overlap rank", byLex, (r) => (r.lexical * 100).toFixed(0) + "%");
+  const makeCol = (title, list, scoreFn) => {
+    const col = document.createElement("div");
+    col.className = "ct-col";
+    const h4 = document.createElement("h4");
+    h4.textContent = title;
+    col.append(
+      h4,
+      ...list.map((r, i) => {
+        const item = document.createElement("div");
+        item.className = "ct-item";
+        const rk = document.createElement("span");
+        rk.className = "ct-rank";
+        rk.textContent = String(i + 1);
+        const tx = document.createElement("span");
+        tx.className = "ct-text";
+        tx.textContent = shorten(r.passage);
+        const sc = document.createElement("span");
+        sc.className = "ct-score";
+        sc.textContent = scoreFn(r);
+        item.append(rk, tx, sc);
+        return item;
+      }),
+    );
+    return col;
+  };
+  container.replaceChildren(
+    makeCol("Cross-encoder rank", ranked, (r) => r.logit.toFixed(1)),
+    makeCol("Lexical-overlap rank", byLex, (r) => (r.lexical * 100).toFixed(0) + "%"),
+  );
 }
 
 export const RERANK_CSS = `
@@ -175,7 +246,12 @@ export const RERANK_CSS = `
 .speed-tile { border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); padding: .6rem .7rem; }
 .speed-tile .n { font-family: var(--font-display); font-size: 1.5rem; color: var(--color); display: block; }
 .speed-tile .l { font-family: var(--font-mono); font-size: .72rem; color: var(--muted); }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;
