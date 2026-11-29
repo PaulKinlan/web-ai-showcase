@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T04:34:12.707Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T04:50:00.508Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **417** · scanned: **417** · unique HF repos health-checked: **501**
-  (414 cited · 399 weight-serving · 45 config/tokenizer-only)
+- Built routes: **418** · scanned: **418** · unique HF repos health-checked: **502**
+  (415 cited · 400 weight-serving · 45 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 16 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
 
 ### Recorded vocabulary equivalences (38 routes)
@@ -486,3 +486,4 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mms-tts-akan` (transformers.js, q4): `onnx-community/mms-tts-aka-ONNX`
 - `mms-tts-maithili` (transformers.js, fp32): `naklitechie/mms-tts-mai-ONNX`
 - `document-moire-detector` (transformers.js, q8): `onnx-community/document-moire-detector-ONNX`
+- `ai-anime-image-detector` (transformers.js, q8): `onnx-community/AI-Anime-Image-Detector-ViT-ONNX`

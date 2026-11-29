@@ -1,0 +1,815 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/ai-anime-image-detector/basics/" />
+    <meta property="og:url" content="https://webai.show/models/ai-anime-image-detector/basics/" />
+    <title>Basics: 16×16 ViT Patch Sensitivity &amp; Threshold Calibration · AI Anime Image Detector · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore AI-Anime-Image-Detector-ViT's 16x16 grid of 32x32 pixel patches: run a live Patch Occlusion Sensitivity sweep showing which facial/linework/shading regions drive ai vs real logits, plus a P(ai) Confidence Calibration Histogram and threshold tuner."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../anime.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+    <style>
+      #heat-canvas {
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .an-cal-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        padding: 0.75rem 0.85rem;
+        margin-block-start: 0.75rem;
+        min-inline-size: 0;
+      }
+      .an-cal-card h3 {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+      }
+    </style>
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">AI Anime Image Detector ViT</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="an-badges">
+        <span class="an-badge">image-classification · basics</span>
+        <span class="an-badge an-badge-accent">32×32 Patches · 16×16 Token Grid · Calibration</span>
+        <span class="an-badge">WASM q8 · 88.94 MB</span>
+        <span class="an-badge an-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Inside 16×16 ViT Patch Sensitivity &amp; Threshold Calibration</h1>
+      <p class="lede">
+        <code>AI-Anime-Image-Detector-ViT</code> divides a <code>512×512</code> illustration into
+        <code>16×16 = 256</code> non-overlapping <strong>32×32 pixel patches</strong>. Sweep a live
+        <strong>Patch Occlusion Sensitivity Grid</strong> to measure which facial, linework, or shading
+        blocks shift <code>P(ai)</code> vs <code>P(real)</code>, then calibrate the decision threshold
+        against a live <strong>Confidence Calibration Histogram</strong>.
+      </p>
+      <nav class="ladder-nav" aria-label="AI Anime Image Detector ViT use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: 16×16 Patch Sensitivity &amp; Calibration</a>
+        <a href="../practical/">Practical: Art-Contest Provenance Queue</a>
+        <a href="../wild/">Wild: OOD Photos, Compression &amp; Lineart Lab</a>
+        <a href="../multi-model/">Multi-model: ViT Authenticity → TinyCLIP Forensics</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="occ-h">
+        <h2 id="occ-h">1 · Live ViT Patch Occlusion Sensitivity Grid</h2>
+        <p class="muted">
+          Pick a procedural anime plate or ledgered sample, or upload/drop/paste your own artwork.
+          Each masked pass occludes one super-patch aligned to the ViT's <code>32×32</code> token
+          boundaries and records the exact signed shift in <code>P(ai)</code>.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Procedural anime plates and gallery samples"></div>
+
+        <label class="an-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop an image, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Runs 1 baseline + N masked passes locally in your Web Worker</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an illustration for ViT patch occlusion sensitivity" />
+        </label>
+
+        <div class="an-toolbar">
+          <div class="an-field">
+            <label for="grid-select">Occlusion grid resolution</label>
+            <select id="grid-select">
+              <option value="2">2×2 quadrants (4 passes · 8×8 ViT patches each)</option>
+              <option value="4" selected>4×4 super-patches (16 passes · 4×4 ViT patches each)</option>
+            </select>
+          </div>
+          <div class="an-field">
+            <label for="mask-select">Occlusion mask fill</label>
+            <select id="mask-select">
+              <option value="neutral" selected>Neutral mid-gray (128, 128, 128)</option>
+              <option value="black">Solid black (0, 0, 0)</option>
+            </select>
+          </div>
+          <button id="overlay-btn" class="an-chip" type="button" aria-pressed="true">Sensitivity tint: On</button>
+          <button id="patch-grid-btn" class="an-chip" type="button" aria-pressed="true">16×16 ViT grid: On</button>
+          <button id="run-btn" class="primary" type="button" disabled>Run patch occlusion sweep</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="an-grid-2">
+          <div class="an-stage">
+            <canvas
+              id="heat-canvas"
+              width="512"
+              height="512"
+              aria-label="512 by 512 patch occlusion sensitivity grid over 16 by 16 ViT patches; click any cell to inspect"
+            ></canvas>
+            <div class="an-heatmap-legend">
+              <span>Supported Real (P(ai) rose when masked)</span>
+              <span class="an-heat-bar" aria-hidden="true"></span>
+              <span>Drove AI (P(ai) dropped when masked)</span>
+            </div>
+            <p class="an-stage-note" id="heat-note">Click any cell after running to inspect that masked pass.</p>
+          </div>
+
+          <div>
+            <div class="an-metrics" aria-label="Patch occlusion diagnostics">
+              <div class="an-metric"><span>Baseline verdict</span><strong id="m-base">–</strong></div>
+              <div class="an-metric"><span>Baseline P(ai)</span><strong id="m-base-ai">–</strong></div>
+              <div class="an-metric"><span>Peak |Δ P(ai)|</span><strong id="m-peak">–</strong></div>
+              <div class="an-metric"><span>Verdict flips</span><strong id="m-flips">–</strong></div>
+              <div class="an-metric"><span>Mean pass ms</span><strong id="m-ms">–</strong></div>
+              <div class="an-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+            </div>
+
+            <div class="an-stage" id="cell-inspector">
+              <p class="an-stage-note" id="cell-detail">Selected region details appear here after running.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="an-table-wrap">
+          <table class="an-table">
+            <caption>Patch region sensitivity ranking (sorted by absolute P(ai) shift when masked)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Cell</th>
+                <th scope="col">512×512 bounds</th>
+                <th scope="col">Masked P(ai)</th>
+                <th scope="col">Δ P(ai)</th>
+                <th scope="col">Masked verdict</th>
+                <th scope="col">Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="occ-tbody">
+              <tr><td colspan="6" class="muted">Run the patch occlusion sweep to populate region sensitivity scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="cal-h">
+        <h2 id="cal-h">2 · Confidence Calibration Histogram &amp; Decision Threshold Tuner</h2>
+        <p class="muted">
+          Score the 6-item starter benchmark (4 procedural anime plates + 2 out-of-domain photos) live
+          in the Web Worker, then tune the <code>P(ai)</code> threshold slider to inspect how sharply
+          the binary head separates inputs and which samples sit near the decision boundary.
+        </p>
+
+        <div class="an-toolbar">
+          <div class="an-field">
+            <label for="thresh-range">Decision threshold T (flag as AI when P(ai) ≥ T): <output id="thresh-out" for="thresh-range">50%</output></label>
+            <input id="thresh-range" type="range" min="0.10" max="0.90" step="0.05" value="0.50" />
+          </div>
+          <button id="cal-btn" class="primary" type="button" disabled>Run 6-sample calibration sweep</button>
+        </div>
+
+        <p id="cal-status" class="status" role="status" aria-live="polite">Ready once model loads.</p>
+
+        <div class="an-metrics" aria-label="Calibration summary">
+          <div class="an-metric"><span>Scored samples</span><strong id="c-total">0</strong></div>
+          <div class="an-metric"><span>Flagged AI (≥ T)</span><strong id="c-ai">0</strong></div>
+          <div class="an-metric"><span>Cleared Real (&lt; T)</span><strong id="c-real">0</strong></div>
+          <div class="an-metric"><span>Near boundary (±15%)</span><strong id="c-edge">0</strong></div>
+          <div class="an-metric"><span>Mean entropy</span><strong id="c-ent">–</strong></div>
+        </div>
+
+        <div class="an-cal-card">
+          <h3>P(ai) Confidence Calibration Histogram (0–100% in 5 bins)</h3>
+          <div id="cal-hist"></div>
+        </div>
+
+        <div class="an-table-wrap">
+          <table class="an-table">
+            <caption>Live calibration samples vs tuned decision threshold</caption>
+            <thead>
+              <tr>
+                <th scope="col">Sample</th>
+                <th scope="col">Domain</th>
+                <th scope="col">P(ai)</th>
+                <th scope="col">Logit margin</th>
+                <th scope="col">Entropy</th>
+                <th scope="col">Decision @ T</th>
+              </tr>
+            </thead>
+            <tbody id="cal-tbody">
+              <tr><td colspan="6" class="muted">Click "Run 6-sample calibration sweep" above to populate real calibration scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../anime-core.mjs" data-lines="542-625">
+          <summary>Show the code — anime-core.mjs: computeOcclusionGrid() &amp; computeOcclusionSaliency()</summary>
+        </details>
+        <details class="show-code" data-src="../anime-core.mjs" data-lines="628-678">
+          <summary>Show the code — anime-core.mjs: buildConfidenceHistogram() &amp; evaluateThresholdCalibration()</summary>
+        </details>
+        <details class="show-code" data-src="../anime.js" data-lines="705-783">
+          <summary>Show the code — anime.js: drawOcclusionHeatmap() (16×16 ViT grid + signed Δ P(ai) tint)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/legekka/AI-Anime-Image-Detector-ViT" target="_blank" rel="noopener">legekka/AI-Anime-Image-Detector-ViT (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/onnx-community/AI-Anime-Image-Detector-ViT-ONNX/blob/main/config.json" target="_blank" rel="noopener">onnx-community/AI-Anime-Image-Detector-ViT-ONNX config.json (512×512, patch_size 32)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Art-Contest Provenance Queue) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        ALL_PRESETS,
+        buildConfidenceHistogram,
+        computeCenterCropRect,
+        computeOcclusionGrid,
+        computeOcclusionSaliency,
+        evaluateThresholdCalibration,
+        formatPct,
+        INPUT_SIZE,
+        Q8_SIZE_MB,
+      } from "../anime-core.mjs";
+      import {
+        AnimeDetectorEngine,
+        drawOcclusionHeatmap,
+        getPresetSrc,
+        getSourceDimensions,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderConfidenceHistogram,
+        renderPerturbedInput,
+        renderPresetStrip,
+        sourceToRgba,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../anime.js";
+
+      const BASICS_PRESETS = ALL_PRESETS.filter((p) =>
+        [
+          "plate-cel-portrait",
+          "plate-manga-ink",
+          "plate-neon-shrine",
+          "plate-watercolor-hill",
+          "statistics-chart",
+          "portrait-person",
+        ].includes(p.id),
+      );
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const calStatusEl = $("cal-status");
+      const fileInput = $("file-input");
+      const gridSelect = $("grid-select");
+      const maskSelect = $("mask-select");
+      const overlayBtn = $("overlay-btn");
+      const patchGridBtn = $("patch-grid-btn");
+      const runBtn = $("run-btn");
+      const stopBtn = $("stop-btn");
+      const calBtn = $("cal-btn");
+      const threshRange = $("thresh-range");
+      const heatCanvas = $("heat-canvas");
+
+      let showOverlay = true;
+      let showPatchGrid = true;
+
+      const engine = new AnimeDetectorEngine();
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let hasInputError = false;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentLabel = "";
+      let saliency = null;
+      let selectedCellIdx = -1;
+      let calSamples = [];
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function setCalStatus(text, { ok = false, err = false } = {}) {
+        calStatusEl.textContent = text;
+        calStatusEl.classList.toggle("ok", ok);
+        calStatusEl.classList.toggle("err", err);
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        runBtn.disabled = !modelReady || locked || !currentImg;
+        calBtn.disabled = !modelReady || locked;
+        stopBtn.disabled = !busy;
+        strip.setDisabled(locked);
+        fileInput.disabled = locked;
+        gridSelect.disabled = locked;
+        maskSelect.disabled = locked;
+      }
+
+      async function renderHeatmapCanvas() {
+        if (!currentImg) {
+          const ctx = heatCanvas.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, heatCanvas.width, heatCanvas.height);
+          return;
+        }
+        const n = Number(gridSelect.value) || 4;
+        const { width, height } = getSourceDimensions(currentImg);
+        const crop = computeCenterCropRect(width, height, 1);
+        const basePreview = (await renderPerturbedInput(currentImg, { size: INPUT_SIZE, crop })).canvas;
+        const cells = saliency?.cells || computeOcclusionGrid(n, INPUT_SIZE, INPUT_SIZE);
+        drawOcclusionHeatmap(heatCanvas, basePreview, cells, {
+          size: INPUT_SIZE,
+          selectedIndex: selectedCellIdx,
+          showHeat: Boolean(saliency) && showOverlay,
+          showPatchGrid,
+        });
+      }
+
+      function selectCell(idx) {
+        selectedCellIdx = idx;
+        void renderHeatmapCanvas();
+        const cell = saliency?.cells?.find((c) => c.index === idx);
+        if (!cell) {
+          $("cell-detail").textContent = "Run the patch occlusion sweep to inspect individual 32×32 token blocks.";
+          return;
+        }
+        const sign = cell.aiDrop >= 0 ? "-" : "+";
+        const note = cell.aiDrop >= 0
+          ? "Masking lowered P(ai) — this region contributed to AI detection."
+          : "Masking raised P(ai) — this region supported Human/real cues.";
+        $("cell-detail").textContent =
+          `Cell [${cell.row + 1}, ${cell.col + 1}] (${cell.x}..${cell.x + cell.w}, ${cell.y}..${cell.y + cell.h}): ` +
+          `P(ai) went ${formatPct(saliency.baselineAiScore)} → ${formatPct(cell.aiScore)} ` +
+          `(${sign}${formatPct(Math.abs(cell.aiDrop))}) · Verdict: ${cell.top1Label}` +
+          (cell.labelFlipped ? " [FLIPPED]. " : ". ") + note;
+      }
+
+      function renderOcclusionTable() {
+        const tbody = $("occ-tbody");
+        if (!saliency || !saliency.cells.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = "Run the patch occlusion sweep to populate region sensitivity scores.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const sorted = [...saliency.cells].sort((a, b) => b.absShift - a.absShift);
+        const rows = sorted.map((c) => {
+          const tr = document.createElement("tr");
+          const sign = c.aiDrop >= 0 ? "-" : "+";
+          const cols = [
+            `[${c.row + 1}, ${c.col + 1}]`,
+            `(${c.x},${c.y}) ${c.w}×${c.h}`,
+            formatPct(c.aiScore),
+            `${sign}${formatPct(Math.abs(c.aiDrop))}`,
+            `${c.top1Label} (${formatPct(c.top1Score)})${c.labelFlipped ? " · flip" : ""}`,
+          ];
+          cols.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i > 0) td.className = "mono";
+            if (i === 3 && Math.abs(c.aiDrop) > 0.05) {
+              td.classList.add(c.aiDrop >= 0 ? "is-bad" : "is-good");
+            }
+            if (i === 4 && c.labelFlipped) td.classList.add("is-warn");
+            td.textContent = txt;
+            tr.append(td);
+          });
+          const actTd = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary an-row-btn";
+          btn.textContent = "Focus";
+          btn.setAttribute("aria-label", `Focus cell ${c.row + 1}, ${c.col + 1}`);
+          btn.addEventListener("click", () => selectCell(c.index));
+          actTd.append(btn);
+          tr.append(actTd);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      function renderCalibration() {
+        const t = Number(threshRange.value) || 0.5;
+        $("thresh-out").textContent = `${Math.round(t * 100)}%`;
+        const summary = evaluateThresholdCalibration(calSamples, t);
+        $("c-total").textContent = String(summary.total);
+        $("c-ai").textContent = String(summary.flaggedAi);
+        $("c-real").textContent = String(summary.clearedHuman);
+        $("c-edge").textContent = String(summary.nearBoundary);
+        $("c-ent").textContent = summary.meanEntropyBits == null ? "–" : `${summary.meanEntropyBits.toFixed(3)} b`;
+
+        renderConfidenceHistogram($("cal-hist"), buildConfidenceHistogram(calSamples, { useAiProb: true }), {
+          ariaLabel: "P(ai) confidence calibration histogram",
+        });
+
+        const tbody = $("cal-tbody");
+        if (!calSamples.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = 'Click "Run 6-sample calibration sweep" above to populate real calibration scores.';
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const rows = calSamples.map((s) => {
+          const tr = document.createElement("tr");
+          const a = s.analysis;
+          const isAi = a.aiScore >= t;
+          const cols = [
+            s.label,
+            s.domain,
+            formatPct(a.aiScore),
+            a.logitMargin == null ? "–" : `${a.logitMargin >= 0 ? "+" : ""}${a.logitMargin.toFixed(2)}`,
+            `${a.entropyBits.toFixed(3)} b`,
+          ];
+          cols.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i >= 2) td.className = "mono";
+            td.textContent = txt;
+            tr.append(td);
+          });
+          const decTd = document.createElement("td");
+          const tag = document.createElement("span");
+          tag.className = "an-tag";
+          tag.dataset.tier = isAi ? "ai-flagged" : "human-clear";
+          tag.textContent = isAi ? "AI @ T" : "Real @ T";
+          decTd.append(tag);
+          tr.append(decTd);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      function clearOcclusionResults() {
+        saliency = null;
+        selectedCellIdx = -1;
+        for (const id of ["m-base", "m-base-ai", "m-peak", "m-flips", "m-ms"]) $(id).textContent = "–";
+        $("m-nan").textContent = "0";
+        $("cell-detail").textContent = "Click any cell after running to inspect that masked pass.";
+        renderOcclusionTable();
+      }
+
+      async function runOcclusionSweep() {
+        if (!modelReady || busy || readingFile || !currentImg) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        saliency = null;
+        selectedCellIdx = -1;
+        syncControls();
+        await renderHeatmapCanvas();
+
+        try {
+          const n = Number(gridSelect.value) || 4;
+          const { width, height } = getSourceDimensions(currentImg);
+          const crop = computeCenterCropRect(width, height, 1);
+          setStatus(`Running baseline 512×512 pass for "${currentLabel}"…`);
+          const baseInput = await renderPerturbedInput(currentImg, { size: INPUT_SIZE, crop });
+          if (mySeq !== runSeq || !modelReady) return;
+          const baseRes = await engine.classify(baseInput);
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const baseA = baseRes.analysis;
+          if (!baseA.valid || !baseA.top1) throw new Error("Baseline pass returned no valid scores.");
+          $("m-base").textContent = baseA.top1.label;
+          $("m-base-ai").textContent = formatPct(baseA.aiScore);
+
+          let totalMs = baseRes.ms;
+          let totalNan = baseRes.nanCount;
+          const grid = computeOcclusionGrid(n, INPUT_SIZE, INPUT_SIZE);
+          const cellRuns = [];
+          const maskMode = maskSelect.value === "black" ? "black" : "neutral";
+
+          for (let i = 0; i < grid.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const cell = grid[i];
+            setStatus(`Patch occlusion ${i + 1} / ${grid.length} (cell [${cell.row + 1}, ${cell.col + 1}])…`);
+            const masked = await renderPerturbedInput(currentImg, {
+              size: INPUT_SIZE,
+              crop,
+              maskRect: cell,
+              maskMode,
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+            const res = await engine.classify(masked);
+            if (mySeq !== runSeq || !modelReady) return;
+
+            totalMs += res.ms;
+            totalNan += res.nanCount;
+            cellRuns.push({
+              ...cell,
+              aiScore: res.analysis.aiScore,
+              realScore: res.analysis.realScore,
+              top1Label: res.analysis.top1?.label || "",
+              top1Score: res.analysis.top1?.score || 0,
+              ms: res.ms,
+            });
+            saliency = computeOcclusionSaliency(baseA.aiScore, baseA.top1.label, cellRuns);
+            await renderHeatmapCanvas();
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          saliency = computeOcclusionSaliency(baseA.aiScore, baseA.top1.label, cellRuns);
+          const meanMs = Math.round(totalMs / (grid.length + 1));
+          const pk = saliency.mostSensitive;
+          $("m-peak").textContent = pk
+            ? `${pk.aiDrop >= 0 ? "-" : "+"}${formatPct(pk.absShift)} [${pk.row + 1},${pk.col + 1}]`
+            : "–";
+          $("m-flips").textContent = `${saliency.flipCount} / ${grid.length}`;
+          $("m-ms").textContent = `${meanMs} ms`;
+          $("m-nan").textContent = String(totalNan);
+          renderOcclusionTable();
+          selectCell(pk ? pk.index : 0);
+
+          setStatus(
+            `${n}×${n} patch occlusion complete (${grid.length} passes, ${meanMs} ms/pass): ` +
+              `peak Δ P(ai) at [${(pk?.row ?? 0) + 1}, ${(pk?.col ?? 0) + 1}], ${saliency.flipCount} flip(s).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Occlusion sweep failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCalibrationSweep() {
+        if (!modelReady || busy || readingFile) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        calSamples = [];
+        renderCalibration();
+        syncControls();
+
+        try {
+          for (let i = 0; i < BASICS_PRESETS.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const p = BASICS_PRESETS[i];
+            setCalStatus(`Calibration ${i + 1} / ${BASICS_PRESETS.length}: "${p.label}"…`);
+            const img = await loadImageElement(getPresetSrc(p));
+            if (mySeq !== runSeq || !modelReady) return;
+            const prep = sourceToRgba(img);
+            const res = await engine.classify(prep);
+            if (mySeq !== runSeq || !modelReady) return;
+            calSamples.push({
+              id: p.id,
+              label: p.label,
+              domain: p.domain,
+              state: "done",
+              analysis: res.analysis,
+              ms: res.ms,
+            });
+            renderCalibration();
+            await yieldToMain();
+          }
+          if (mySeq !== runSeq || !modelReady) return;
+          setCalStatus(
+            `Calibration sweep complete across ${calSamples.length} inputs — adjust threshold T to inspect separation.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setCalStatus(`Calibration sweep failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelActiveRun() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        if (saliency?.cells?.length) renderOcclusionTable();
+        setStatus(
+          saliency
+            ? `Sweep cancelled after ${saliency.cells.length} masked pass(es).`
+            : "Operation cancelled.",
+        );
+      }
+
+      async function adoptImage(img, label, objectUrl = null) {
+        hasInputError = false;
+        runSeq += 1;
+        busy = false;
+        readingFile = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        clearOcclusionResults();
+        await renderHeatmapCanvas();
+        $("heat-note").textContent = `${label} · 512×512 input (click any cell after sweep)`;
+        syncControls();
+        if (modelReady) await runOcclusionSweep();
+        else setStatus(`Loaded "${label}". Download or initialise the model above to run occlusion.`);
+      }
+
+      async function selectPreset(preset) {
+        if (busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(getPresetSrc(preset));
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          syncControls();
+          await adoptImage(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "image"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          readingFile = false;
+          syncControls();
+          strip.markActive("");
+          await adoptImage(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          readingFile = false;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      heatCanvas.addEventListener("click", (evt) => {
+        if (!saliency?.cells?.length) return;
+        const n = Math.round(Math.sqrt(saliency.cells.length)) || 4;
+        const rect = heatCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const col = Math.min(n - 1, Math.max(0, Math.floor(((evt.clientX - rect.left) / rect.width) * n)));
+        const row = Math.min(n - 1, Math.max(0, Math.floor(((evt.clientY - rect.top) / rect.height) * n)));
+        selectCell(row * n + col);
+      });
+
+      const strip = renderPresetStrip($("sample-strip"), BASICS_PRESETS, (p) => void selectPreset(p), {
+        activeId: BASICS_PRESETS[0].id,
+      });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked: () => busy || readingFile,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          imgSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: () => busy || readingFile });
+
+      overlayBtn.addEventListener("click", () => {
+        showOverlay = !showOverlay;
+        overlayBtn.setAttribute("aria-pressed", showOverlay ? "true" : "false");
+        overlayBtn.textContent = showOverlay ? "Sensitivity tint: On" : "Sensitivity tint: Off";
+        void renderHeatmapCanvas();
+      });
+      patchGridBtn.addEventListener("click", () => {
+        showPatchGrid = !showPatchGrid;
+        patchGridBtn.setAttribute("aria-pressed", showPatchGrid ? "true" : "false");
+        patchGridBtn.textContent = showPatchGrid ? "16×16 ViT grid: On" : "16×16 ViT grid: Off";
+        void renderHeatmapCanvas();
+      });
+      gridSelect.addEventListener("change", () => {
+        clearOcclusionResults();
+        void renderHeatmapCanvas();
+      });
+      threshRange.addEventListener("input", renderCalibration);
+      runBtn.addEventListener("click", () => void runOcclusionSweep());
+      stopBtn.addEventListener("click", cancelActiveRun);
+      calBtn.addEventListener("click", () => void runCalibrationSweep());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "AI Anime Image Detector ViT",
+        model: {
+          modelId: "onnx-community/AI-Anime-Image-Detector-ViT-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setCalStatus('Ready — click "Run 6-sample calibration sweep" to populate P(ai) histogram.');
+          if (currentImg && !busy && !readingFile && !hasInputError) {
+            void runOcclusionSweep();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("AI Anime Image Detector ViT released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearOcclusionResults();
+          void renderHeatmapCanvas();
+          syncControls();
+          setStatus("Model released from memory. Reload above whenever you're ready.");
+          setCalStatus("Model released from memory. Reload above to run calibration.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      renderCalibration();
+      hydrateShowCode();
+      void selectPreset(BASICS_PRESETS[0]);
+    </script>
+  </body>
+</html>
