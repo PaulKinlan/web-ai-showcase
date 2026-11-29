@@ -315,7 +315,9 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
 
       let modelReady = false;
       let busy = false;
+      let readingFile = false;
       let runSeq = 0;
+      let uploadSeq = 0;
       let activePreset = OVERVIEW_PRESETS[0].id;
       let lastResult = null;
       const activeTypes = new Set(ENTITY_TYPES);
@@ -327,11 +329,12 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
       }
 
       function syncControls() {
-        runBtn.disabled = !modelReady || busy || !inputText.value.trim();
-        clearBtn.disabled = busy;
-        fileInput.disabled = busy;
-        uploadLabel.classList.toggle("is-disabled", busy);
-        for (const b of presetsEl.querySelectorAll("button")) b.disabled = busy;
+        const locked = busy || readingFile;
+        runBtn.disabled = !modelReady || locked || !inputText.value.trim();
+        clearBtn.disabled = locked;
+        fileInput.disabled = locked;
+        uploadLabel.classList.toggle("is-disabled", locked);
+        for (const b of presetsEl.querySelectorAll("button")) b.disabled = locked;
       }
 
       function renderPresets() {
@@ -344,7 +347,8 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
               dataset: { preset: p.id },
               textContent: p.label,
               onclick: () => {
-                if (busy) return;
+                if (busy || readingFile) return;
+                uploadSeq += 1;
                 activePreset = p.id;
                 inputText.value = p.text;
                 for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.preset === p.id));
@@ -420,9 +424,10 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
       }
 
       async function runExtract() {
-        if (!modelReady || busy) return;
+        if (!modelReady || busy || readingFile) return;
         const text = inputText.value;
         if (!text.trim()) return;
+        uploadSeq += 1;
         const seq = ++runSeq;
         busy = true;
         syncControls();
@@ -451,13 +456,15 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
       syncControls();
 
       inputText.addEventListener("input", () => {
+        uploadSeq += 1;
         activePreset = "";
         for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
         syncControls();
       });
       runBtn.addEventListener("click", () => runExtract());
       clearBtn.addEventListener("click", () => {
-        if (busy) return;
+        if (busy || readingFile) return;
+        uploadSeq += 1;
         inputText.value = "";
         lastResult = null;
         activePreset = "";
@@ -480,9 +487,14 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
       fileInput.addEventListener("change", async () => {
         const file = fileInput.files?.[0];
         fileInput.value = "";
-        if (!file) return;
+        if (!file || busy || readingFile) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
         try {
           const text = await readTextFile(file, 512 * 1024);
+          if (myUpload !== uploadSeq || busy) return;
+          readingFile = false;
           inputText.value = text.slice(0, 12000);
           activePreset = "";
           for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
@@ -490,7 +502,13 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
           if (modelReady) await runExtract();
           else setStatus(`Loaded ${file.name} (${text.length} chars). Initialise the model to tag it.`);
         } catch (err) {
+          if (myUpload !== uploadSeq) return;
           setStatus(`Could not read file: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
         }
       });
       thresholdVal.textContent = DEFAULT_THRESHOLD.toFixed(2);
@@ -516,12 +534,16 @@ const tokens = await ner("Marie Curie worked in Paris.", { ignore_labels: [] });
         },
         dispose: async () => {
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           engine.dispose("DistilBERT-NER released from memory");
         },
         onDispose: () => {
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           setStatus("");

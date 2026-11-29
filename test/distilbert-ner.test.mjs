@@ -74,13 +74,19 @@ import {
   WASM_SIZE_MB,
   wordTokenize,
 } from "../models/distilbert-ner/ner-core.mjs";
-import { makeDisposedError, NerEngine, NliStageClient } from "../models/distilbert-ner/ner.js";
+import { makeDisposedError, NerEngine, NliStageClient, placeGraphLabels } from "../models/distilbert-ner/ner.js";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const MODEL_DIR = path.join(ROOT, "models/distilbert-ner");
 
-// Exact NON_LITERAL_STAGE_PATTERNS from scripts/check-portfolio-acceptance.mjs
+// Exact STAGE_PATTERNS & NON_LITERAL_STAGE_PATTERNS from scripts/check-portfolio-acceptance.mjs
+const STAGE_PATTERNS = [
+  /\bmodelId\s*:\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/g,
+  /\bmodel\s*:\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/g,
+  /\bpipeline\(\s*["'`][^"'`]*["'`]\s*,\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/g,
+  /\bfrom_?pretrained\(\s*["'`][^"'`]*["'`]\s*,\s*["'`]([A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+)["'`]/gi,
+];
 const NON_LITERAL_STAGE_PATTERNS = [
   /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
   /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
@@ -342,6 +348,17 @@ test("RFC 4180 parsing + parseBatchInput across CSV / TSV / JSON / TXT / Markdow
   const headerless = parseBatchInput("raw.csv", "1,This is a long sentence about Berlin and Munich in Germany.\n2,Another long sentence that mentions London.\n");
   assert.equal(headerless.length, 2);
   assert.match(headerless[0].text, /Berlin/);
+  // 1-row headerless CSV (all cells < 40 chars) must keep its single row and not swallow it as a header
+  const oneRow = parseBatchInput("one.csv", "name,Paris\n");
+  assert.equal(oneRow.length, 1);
+  assert.equal(oneRow[0].text, "Paris");
+  assert.equal(oneRow[0].title, "one · row 1");
+  // Large ragged CSV (12,000 rows, varying column counts) must not overflow the call stack
+  const raggedLines = Array.from({ length: 12000 }, (_, i) =>
+    i % 3 === 0 ? `a,b,Marie Curie ${i}` : i % 3 === 1 ? `x` : `k,l,m,n,Paris ${i}`
+  ).join("\n");
+  const raggedDocs = parseBatchInput("ragged.csv", raggedLines, { maxDocs: 200 });
+  assert.equal(raggedDocs.length, 200);
   const json = parseBatchInput("d.json", JSON.stringify({ documents: [{ title: "T", content: "Lionel Messi" }, "Plain string doc", { other: 1 }] }));
   assert.deepEqual(json.map((d) => d.text), ["Lionel Messi", "Plain string doc"]);
   assert.throws(() => parseBatchInput("bad.json", "{oops"), /Invalid JSON in bad\.json/);
@@ -394,7 +411,8 @@ test("formula-safe CSV, entity/index CSV, CoNLL BIO and JSON exports align to th
   assert.equal(lines[parisIdx + 1], "");
   assert.deepEqual(wordTokenize("Don't stop, Élysée!").map((t) => t.text), ["Don't", "stop", ",", "Élysée", "!"]);
   const json = JSON.parse(formatExportJson({ docs }));
-  assert.equal(json.model, "dslim/distilbert-NER");
+  assert.equal(json.upstreamModel, "dslim/distilbert-NER");
+  assert.equal(json.model, undefined);
   assert.equal(json.onnx, "onnx-community/distilbert-NER-ONNX");
   assert.equal(json.license, "Apache-2.0");
   assert.equal(json.docs[0].spans.length, 3);
@@ -430,6 +448,33 @@ test("buildCooccurrence links entities sharing a sentence; layouts are determini
   const a = [rnd(), rnd()];
   assert.ok(a.every((x) => x >= 0 && x < 1));
   assert.equal(layoutGraph({ nodes: [], edges: [] }).size, 0);
+
+  // 19-node Apollo-style graph on narrow 294x300 mobile canvas: 0 label rect overlaps, prioritized hubs/selected
+  const apollo19 = Array.from({ length: 19 }, (_, i) => ({
+    id: `N::e${i}`,
+    type: ENTITY_TYPES[i % 4],
+    text: i === 0 ? "Neil Armstrong" : i === 1 ? "Manned Spacecraft Center" : `Entity ${i} Long Name`,
+    mentions: i < 3 ? 3 : 1,
+    degree: 19 - i,
+  }));
+  const apolloGraph = { nodes: apollo19, edges: [] };
+  const apolloPos = layoutGraph(apolloGraph, { mode: "force", seed: 7 });
+  const placed = placeGraphLabels(apollo19, apolloPos, 294, 300, (s) => s.length * 6.5, {
+    selectedId: "N::e10",
+    focusedId: "N::e11",
+    neighborIds: new Set(["N::e12"]),
+  });
+  assert.ok(placed.length >= 4);
+  assert.ok(placed.some((p) => p.id === "N::e10"), "selected node keeps its label");
+  assert.ok(placed.some((p) => p.id === "N::e11"), "focused node keeps its label");
+  assert.ok(placed.every((p) => p.label.length <= 14), "narrow canvas truncates long labels");
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = i + 1; j < placed.length; j++) {
+      const A = placed[i], B = placed[j];
+      const overlap = A.x < B.x + B.w && A.x + A.w > B.x && A.y < B.y + B.h && A.y + A.h > B.y;
+      assert.equal(overlap, false, `Label overlap between ${A.id} and ${B.id} at 294x300`);
+    }
+  }
 });
 
 test("redactEntities: selective classes, tag / block / consistent pseudonyms with offsets", () => {
@@ -625,6 +670,22 @@ test("all 5 routes, workers, controller and manifests satisfy static invariants"
     }
   }
 
+  // Verify exact STAGE_PATTERNS extraction across the family (zero phantom stages)
+  const extractedStages = new Set();
+  for (const f of files) {
+    if (!/\.(js|mjs|html)$/.test(f)) continue;
+    const src = fs.readFileSync(f, "utf8");
+    for (const re of STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(src))) extractedStages.add(m[1]);
+    }
+  }
+  assert.deepEqual([...extractedStages].sort(), [
+    "Xenova/nli-deberta-v3-xsmall",
+    "onnx-community/distilbert-NER-ONNX",
+  ]);
+
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
   assert.match(workerSrc, /from "\.\.\/\.\.\/lib\/webai\.js"/);
   assert.doesNotMatch(workerSrc, /@huggingface\/transformers@/, "worker.js must use the shared pin");
@@ -703,10 +764,13 @@ test("all 5 routes, workers, controller and manifests satisfy static invariants"
   for (const r of ["", "basics", "practical", "wild"]) {
     const html = page(r);
     assert.match(html, /let runSeq = 0;/);
+    assert.match(html, /let uploadSeq = 0;/);
     assert.match(html, /let busy = false;/);
-    assert.match(html, /b\.disabled = busy;|for \(const b of presetsEl\.querySelectorAll\("button"\)\) b\.disabled = busy;|dropZone\.classList\.toggle\("is-disabled", busy\)/);
+    assert.match(html, /b\.disabled = (?:busy|locked);|for \(const b of presetsEl\.querySelectorAll\("button"\)\) b\.disabled = (?:busy|locked);|dropZone\.classList\.toggle\("is-disabled", (?:busy|locked)\)/);
   }
   assert.match(page("practical"), /let renderSeq = 0;[\s\S]*await yieldToMain\(\);\s*if \(mySeq !== renderSeq\) return;/);
+  assert.match(page("practical"), /function setDocs\([\s\S]*?renderSeq \+= 1;/);
+  assert.match(page("practical"), /await renderResults\(\);\s*if \(seq !== runSeq\) return;/);
   assert.match(page("practical"), /const snapshotDocs = docs\.map/);
   assert.match(page("practical"), /exportSnapshot = \{ threshold: minScore/);
   assert.match(page("practical"), /addEventListener\("drop"/);
@@ -714,6 +778,7 @@ test("all 5 routes, workers, controller and manifests satisfy static invariants"
   assert.match(page("basics"), /analyzeCaseFragility\(spanRuns\)/);
   assert.match(page("wild"), /role="application"/);
   assert.match(page("wild"), /addEventListener\("keydown"/);
+  assert.match(page("wild"), /focusedIdx <= 0 \? vis\.length - 1 : focusedIdx - 1/);
   assert.match(page("wild"), /new ResizeObserver/);
 
   const multi = page("multi-model");
@@ -729,8 +794,12 @@ test("all 5 routes, workers, controller and manifests satisfy static invariants"
   assert.doesNotMatch(cardsBlock, /class="status"/);
   assert.match(multi, /let s1Seq = 0;/);
   assert.match(multi, /let s2Seq = 0;/);
-  assert.match(multi, /function clearStage2\(/);
-  assert.match(multi, /if \(s1Snap && s1Snap\.sourceText !== mmText\.value\) \{\s*clearStage1\(\);\s*clearStage2\(/);
+  assert.match(multi, /let uploadSeq = 0;/);
+  assert.match(multi, /function clearStage1\(\)\s*\{\s*s1Seq \+= 1;\s*s1Busy = false;/);
+  assert.match(multi, /function clearStage2\([\s\S]*?s2Seq \+= 1;\s*s2Busy = false;/);
+  assert.match(multi, /if \(!tasks\.size\)/);
+  assert.match(multi, /snapshot\.nanCount \+ nanCount/);
+  assert.match(multi, /if \(s1Busy \|\| s2Busy \|\| \(s1Snap && s1Snap\.sourceText !== mmText\.value\)\) \{\s*clearStage1\(\);\s*clearStage2\(/);
   assert.match(multi, /s2Snap\.complete && s2Snap\.sourceText === s1Snap\.sourceText/);
 
   const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));

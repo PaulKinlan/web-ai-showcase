@@ -240,7 +240,9 @@
 
       let modelReady = false;
       let busy = false;
+      let readingFile = false;
       let runSeq = 0;
+      let uploadSeq = 0;
       let activePreset = CASE_PRESETS[0].id;
       let runs = null; // { text, results: { variantId: { text, res } } }
 
@@ -251,10 +253,11 @@
       }
 
       function syncControls() {
-        compareBtn.disabled = !modelReady || busy || !caseText.value.trim();
-        fileInput.disabled = busy;
-        uploadLabel.classList.toggle("is-disabled", busy);
-        for (const b of presetsEl.querySelectorAll("button")) b.disabled = busy;
+        const locked = busy || readingFile;
+        compareBtn.disabled = !modelReady || locked || !caseText.value.trim();
+        fileInput.disabled = locked;
+        uploadLabel.classList.toggle("is-disabled", locked);
+        for (const b of presetsEl.querySelectorAll("button")) b.disabled = locked;
       }
 
       function renderLabelTable() {
@@ -346,9 +349,10 @@
       }
 
       async function runCompare() {
-        if (!modelReady || busy) return;
+        if (!modelReady || busy || readingFile) return;
         const base = caseText.value.trim();
         if (!base) return;
+        uploadSeq += 1;
         const seq = ++runSeq;
         busy = true;
         syncControls();
@@ -385,7 +389,8 @@
             dataset: { preset: p.id },
             textContent: p.label,
             onclick: () => {
-              if (busy) return;
+              if (busy || readingFile) return;
+              uploadSeq += 1;
               activePreset = p.id;
               caseText.value = p.text;
               for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.preset === p.id));
@@ -400,6 +405,7 @@
       syncControls();
 
       caseText.addEventListener("input", () => {
+        uploadSeq += 1;
         activePreset = "";
         for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
         syncControls();
@@ -414,16 +420,27 @@
       fileInput.addEventListener("change", async () => {
         const file = fileInput.files?.[0];
         fileInput.value = "";
-        if (!file) return;
+        if (!file || busy || readingFile) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
         try {
           const text = await readTextFile(file, 64 * 1024);
+          if (myUpload !== uploadSeq || busy) return;
+          readingFile = false;
           caseText.value = text.trim().slice(0, 1200);
           activePreset = "";
           for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           syncControls();
           if (modelReady) await runCompare();
         } catch (err) {
+          if (myUpload !== uploadSeq) return;
           setStatus(`Could not read file: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
         }
       });
 
@@ -449,12 +466,16 @@
         },
         dispose: async () => {
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           engine.dispose("DistilBERT-NER released from memory");
         },
         onDispose: () => {
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           setStatus("");

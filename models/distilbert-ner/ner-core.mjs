@@ -873,14 +873,21 @@ function docsFromRows(rows, baseName) {
   if (!rows.length) return [];
   const header = rows[0].map((h) => String(h).trim().toLowerCase());
   let textCol = header.findIndex((h) => TEXT_COLUMNS.includes(h));
-  const titleCol = header.findIndex((h) => TITLE_COLUMNS.includes(h));
+  let titleCol = header.findIndex((h) => TITLE_COLUMNS.includes(h));
   let body = rows.slice(1);
   if (textCol < 0) {
-    // No recognised header: if the first row looks like data, keep it; pick the longest column.
-    const looksLikeHeader = rows[0].every((c) => String(c).length < 40);
-    if (!looksLikeHeader) body = rows;
-    const widths = new Array(Math.max(...rows.map((r) => r.length))).fill(0);
-    for (const r of body) r.forEach((c, i) => (widths[i] += String(c).length));
+    // No recognised header: require >= 2 rows before treating row 0 as a header; keep all rows otherwise.
+    const looksLikeHeader = rows.length > 1 && rows[0].every((c) => String(c).length < 40);
+    if (!looksLikeHeader) {
+      body = rows;
+      titleCol = -1;
+    }
+    let maxCols = 0;
+    for (const r of rows) if (r.length > maxCols) maxCols = r.length;
+    const widths = new Array(maxCols).fill(0);
+    for (const r of body) {
+      for (let i = 0; i < r.length; i++) widths[i] += String(r[i] ?? "").length;
+    }
     textCol = argmax(widths);
   }
   return body
@@ -1076,8 +1083,8 @@ export function formatExportJson(payload) {
   return JSON.stringify(
     {
       generator: "webai.show · DistilBERT-NER",
-      model: "dslim/distilbert-NER",
-      onnx: "onnx-community/distilbert-NER-ONNX",
+      upstreamModel: UPSTREAM_MODEL,
+      onnx: ONNX_MODEL_ID,
       license: LICENSE_NAME,
       runtime: "Transformers.js 3.7.5 · WASM q8",
       ...payload,

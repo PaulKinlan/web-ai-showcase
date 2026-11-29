@@ -163,7 +163,7 @@
           Label sets are type-specific (people get occupations, organizations get institution kinds). Scores are
           relative among the offered labels, not calibrated probabilities.
         </div>
-        <details class="show-code" data-src="../ner-core.mjs" data-lines="1348-1400">
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="1355-1407">
           <summary>Show the code — ner-core.mjs: buildStage2Jobs() (entity-conditioned NLI hypotheses)</summary>
         </details>
         <details class="show-code" data-src="../nli-worker.js" data-lines="107-138">
@@ -216,8 +216,10 @@
       let s2Ready = false;
       let s1Busy = false;
       let s2Busy = false;
+      let readingFile = false;
       let s1Seq = 0;
       let s2Seq = 0;
+      let uploadSeq = 0;
       let activePreset = MULTI_MODEL_PRESETS[0].id;
       let s1Snap = null; // { sourceText, spans, ms, nanCount }
       let s2Snap = null; // { sourceText, rows, topics, ms, calls, nanCount, complete }
@@ -239,7 +241,7 @@
 
       function syncControls() {
         const hasText = Boolean(mmText.value.trim());
-        const anyBusy = s1Busy || s2Busy;
+        const anyBusy = s1Busy || s2Busy || readingFile;
         runS1Btn.disabled = !s1Ready || anyBusy || !hasText;
         runS2Btn.disabled = !s2Ready || anyBusy || !s1Aligned() || !s1Snap.spans.length || !tasks.size;
         runAllBtn.disabled = !s1Ready || !s2Ready || anyBusy || !hasText || !tasks.size;
@@ -253,6 +255,7 @@
 
       function clearStage2(note = "Run the full pipeline to classify entities.") {
         s2Seq += 1;
+        s2Busy = false;
         s2Snap = null;
         $("s2Body").replaceChildren(el("tr", {}, [el("td", { colSpan: 6, className: "muted", textContent: note })]));
         $("mCalls").textContent = "–";
@@ -262,12 +265,15 @@
 
       function clearStage1() {
         s1Seq += 1;
+        s1Busy = false;
+        chainAfterS1 = false;
         s1Snap = null;
         $("s1Out").replaceChildren(el("span", { className: "muted", textContent: "Stage 1 output will appear here." }));
         $("mEntities").textContent = "–";
         $("mS1").textContent = "–";
         $("mNan").textContent = "–";
         $("mNan").className = "";
+        setStatus(stage1Status, "");
       }
 
       function scoreCell(top) {
@@ -300,9 +306,10 @@
       }
 
       async function runStage1() {
-        if (!s1Ready || s1Busy || s2Busy) return null;
+        if (!s1Ready || s1Busy || s2Busy || readingFile) return null;
         const text = mmText.value;
         if (!text.trim()) return null;
+        uploadSeq += 1;
         const seq = ++s1Seq;
         clearStage2();
         s1Busy = true;
@@ -337,7 +344,11 @@
       }
 
       async function runStage2(snapshot = s1Snap) {
-        if (!s2Ready || s2Busy || s1Busy || !snapshot) return;
+        if (!s2Ready || s2Busy || s1Busy || readingFile || !snapshot) return;
+        if (!tasks.size) {
+          setStatus(stage2Status, "Select at least one Stage 2 question above.");
+          return;
+        }
         if (!snapshot.spans.length) {
           setStatus(stage2Status, "Stage 1 found no entities, so Stage 2 has nothing to classify.");
           return;
@@ -347,6 +358,10 @@
           sentiment: tasks.has("sentiment"),
           topic: tasks.has("topic"),
         });
+        if (!jobs.length) {
+          setStatus(stage2Status, "No Stage 2 jobs to run.");
+          return;
+        }
         const seq = ++s2Seq;
         s2Busy = true;
         syncControls();
@@ -370,8 +385,8 @@
           }
           s2Snap = { ...s2Snap, complete: true, jobs: results };
           renderStage2();
-          $("mNan").textContent = s1Snap.nanCount + nanCount === 0 ? "0 NaN" : `${s1Snap.nanCount + nanCount} NaN`;
-          $("mNan").className = s1Snap.nanCount + nanCount === 0 ? "good" : "bad";
+          $("mNan").textContent = snapshot.nanCount + nanCount === 0 ? "0 NaN" : `${snapshot.nanCount + nanCount} NaN`;
+          $("mNan").className = snapshot.nanCount + nanCount === 0 ? "good" : "bad";
           setStatus(stage2Status, `Stage 2 complete — ${results.length} entity-conditioned NLI calls in ${s2Snap.ms} ms.`);
         } catch (err) {
           if (seq !== s2Seq || err?.isDisposed) return;
@@ -399,7 +414,8 @@
             dataset: { preset: p.id },
             textContent: p.label,
             onclick: () => {
-              if (s1Busy || s2Busy) return;
+              if (s1Busy || s2Busy || readingFile) return;
+              uploadSeq += 1;
               activePreset = p.id;
               mmText.value = p.text;
               for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.preset === p.id));
@@ -428,10 +444,11 @@
       syncControls();
 
       mmText.addEventListener("input", () => {
+        uploadSeq += 1;
         activePreset = "";
         for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
-        // Stale-output guard: any edit invalidates Stage 1 + Stage 2 results for export.
-        if (s1Snap && s1Snap.sourceText !== mmText.value) {
+        // Stale-output guard: any edit cancels in-flight Stage 1/2 and invalidates cached outputs.
+        if (s1Busy || s2Busy || (s1Snap && s1Snap.sourceText !== mmText.value)) {
           clearStage1();
           clearStage2("Text changed — run the pipeline again.");
         }
@@ -443,9 +460,14 @@
       fileInput.addEventListener("change", async () => {
         const file = fileInput.files?.[0];
         fileInput.value = "";
-        if (!file) return;
+        if (!file || s1Busy || s2Busy || readingFile) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
         try {
           const text = await readTextFile(file, 256 * 1024);
+          if (myUpload !== uploadSeq || s1Busy || s2Busy) return;
+          readingFile = false;
           mmText.value = text.slice(0, 4000);
           activePreset = "";
           for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
@@ -455,7 +477,13 @@
           if (s1Ready && s2Ready) await runAll();
           else if (s1Ready) await runStage1();
         } catch (err) {
+          if (myUpload !== uploadSeq) return;
           setStatus(stage1Status, `Could not read file: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
         }
       });
 
@@ -515,12 +543,18 @@
         },
         dispose: async () => {
           s1Seq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          chainAfterS1 = false;
           s1Ready = false;
           s1Busy = false;
           ner.dispose("Stage 1 DistilBERT-NER released from memory");
         },
         onDispose: () => {
           s1Seq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          chainAfterS1 = false;
           s1Ready = false;
           s1Busy = false;
           setStatus(stage1Status, "");

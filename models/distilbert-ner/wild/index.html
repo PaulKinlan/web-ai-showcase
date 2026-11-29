@@ -183,13 +183,13 @@
           <button id="downloadBtn" type="button" class="secondary" disabled>Download .txt</button>
           <span class="muted" id="redactCount"></span>
         </div>
-        <details class="show-code" data-src="../ner-core.mjs" data-lines="1096-1144">
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="1103-1151">
           <summary>Show the code — ner-core.mjs: buildCooccurrence() (sentence-level entity links)</summary>
         </details>
-        <details class="show-code" data-src="../ner-core.mjs" data-lines="1172-1259">
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="1179-1266">
           <summary>Show the code — ner-core.mjs: layoutGraph() (seeded force / circle layout)</summary>
         </details>
-        <details class="show-code" data-src="../ner-core.mjs" data-lines="1285-1327">
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="1292-1334">
           <summary>Show the code — ner-core.mjs: redactEntities() (tag / block / pseudonym)</summary>
         </details>
       </section>
@@ -245,7 +245,9 @@
 
       let modelReady = false;
       let busy = false;
+      let readingFile = false;
       let runSeq = 0;
+      let uploadSeq = 0;
       let activePreset = STORY_PRESETS[0].id;
       let lastResult = null;
       let graph = null;
@@ -263,10 +265,11 @@
       }
 
       function syncControls() {
-        runBtn.disabled = !modelReady || busy || !storyText.value.trim();
-        fileInput.disabled = busy;
-        uploadLabel.classList.toggle("is-disabled", busy);
-        for (const b of presetsEl.querySelectorAll("button")) b.disabled = busy;
+        const locked = busy || readingFile;
+        runBtn.disabled = !modelReady || locked || !storyText.value.trim();
+        fileInput.disabled = locked;
+        uploadLabel.classList.toggle("is-disabled", locked);
+        for (const b of presetsEl.querySelectorAll("button")) b.disabled = locked;
         $("copyBtn").disabled = !redaction;
         $("downloadBtn").disabled = !redaction;
       }
@@ -389,9 +392,10 @@
       }
 
       async function runBuild() {
-        if (!modelReady || busy) return;
+        if (!modelReady || busy || readingFile) return;
         const text = storyText.value;
         if (!text.trim()) return;
+        uploadSeq += 1;
         const seq = ++runSeq;
         busy = true;
         syncControls();
@@ -444,7 +448,8 @@
             dataset: { preset: p.id },
             textContent: p.label,
             onclick: () => {
-              if (busy) return;
+              if (busy || readingFile) return;
+              uploadSeq += 1;
               activePreset = p.id;
               storyText.value = p.text;
               for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.preset === p.id));
@@ -468,6 +473,7 @@
       redraw();
 
       storyText.addEventListener("input", () => {
+        uploadSeq += 1;
         activePreset = "";
         for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
         syncControls();
@@ -497,7 +503,7 @@
         if (["ArrowRight", "ArrowDown"].includes(e.key)) {
           focusedIdx = (focusedIdx + 1) % vis.length;
         } else if (["ArrowLeft", "ArrowUp"].includes(e.key)) {
-          focusedIdx = (focusedIdx - 1 + vis.length) % vis.length;
+          focusedIdx = focusedIdx <= 0 ? vis.length - 1 : focusedIdx - 1;
         } else if (e.key === "Home") {
           focusedIdx = 0;
         } else if (e.key === "End") {
@@ -535,16 +541,27 @@
       fileInput.addEventListener("change", async () => {
         const file = fileInput.files?.[0];
         fileInput.value = "";
-        if (!file) return;
+        if (!file || busy || readingFile) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
         try {
           const text = await readTextFile(file, 512 * 1024);
+          if (myUpload !== uploadSeq || busy) return;
+          readingFile = false;
           storyText.value = text.slice(0, 12000);
           activePreset = "";
           for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           syncControls();
           if (modelReady) await runBuild();
         } catch (err) {
+          if (myUpload !== uploadSeq) return;
           setStatus(`Could not read file: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
         }
       });
 
@@ -569,12 +586,16 @@
         },
         dispose: async () => {
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           engine.dispose("DistilBERT-NER released from memory");
         },
         onDispose: () => {
           runSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           setStatus("");

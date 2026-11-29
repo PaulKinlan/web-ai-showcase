@@ -162,13 +162,13 @@
           <span class="dn-legend-item"><span class="dn-swatch dn-misc" aria-hidden="true"></span>MISC</span>
         </div>
         <div class="dn-grid-2" id="docCards"></div>
-        <details class="show-code" data-src="../ner-core.mjs" data-lines="965-983">
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="972-990">
           <summary>Show the code — ner-core.mjs: parseBatchInput() (CSV / TSV / JSON / TXT / Markdown)</summary>
         </details>
         <details class="show-code" data-src="../ner-core.mjs" data-lines="712-747">
           <summary>Show the code — ner-core.mjs: buildEntityIndex() (cross-document dedup)</summary>
         </details>
-        <details class="show-code" data-src="../ner-core.mjs" data-lines="1052-1073">
+        <details class="show-code" data-src="../ner-core.mjs" data-lines="1059-1080">
           <summary>Show the code — ner-core.mjs: toConllBio() (snapshot-aligned CoNLL export)</summary>
         </details>
       </section>
@@ -213,8 +213,10 @@
 
       let modelReady = false;
       let busy = false;
+      let readingFile = false;
       let runSeq = 0;
       let renderSeq = 0;
+      let uploadSeq = 0;
       let docs = [];
       let batch = null; // { docsKey, results, ms, totalNan }
       let exportSnapshot = null;
@@ -233,12 +235,13 @@
       }
 
       function syncControls() {
-        runBtn.disabled = !modelReady || busy || !docs.length;
-        corpusBtn.disabled = busy;
-        clearBtn.disabled = busy || !docs.length;
-        fileInput.disabled = busy;
-        dropZone.classList.toggle("is-disabled", busy);
-        for (const b of exportBtns) b.disabled = busy || !exportSnapshot;
+        const locked = busy || readingFile;
+        runBtn.disabled = !modelReady || locked || !docs.length;
+        corpusBtn.disabled = locked;
+        clearBtn.disabled = locked || !docs.length;
+        fileInput.disabled = locked;
+        dropZone.classList.toggle("is-disabled", locked);
+        for (const b of exportBtns) b.disabled = locked || !exportSnapshot;
       }
 
       function renderDocTable() {
@@ -259,6 +262,9 @@
 
       function setDocs(list, note) {
         runSeq += 1; // a new corpus invalidates any in-flight batch
+        renderSeq += 1;
+        uploadSeq += 1;
+        readingFile = false;
         busy = false;
         docs = list;
         batch = null;
@@ -335,7 +341,8 @@
       }
 
       async function runBatch() {
-        if (!modelReady || busy || !docs.length) return;
+        if (!modelReady || busy || readingFile || !docs.length) return;
+        uploadSeq += 1;
         const seq = ++runSeq;
         const snapshotDocs = docs.map((d) => ({ ...d }));
         const key = docsKey(snapshotDocs);
@@ -355,6 +362,7 @@
           batch = { results: res.results, ms: res.ms, totalNan: res.totalNanCount };
           progress.value = 1;
           await renderResults();
+          if (seq !== runSeq) return;
           setStatus(runStatus, `Extracted entities from ${res.results.length} document(s) in ${res.ms} ms (DistilBERT-NER, WASM q8).`);
         } catch (err) {
           if (seq !== runSeq || err?.isDisposed) return;
@@ -369,32 +377,45 @@
 
       async function ingestFiles(fileList) {
         const files = [...(fileList || [])];
-        if (!files.length || busy) return;
+        if (!files.length || busy || readingFile) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
         const collected = [];
         const notes = [];
-        for (const f of files) {
-          try {
-            const text = await readTextFile(f);
-            const parsed = parseBatchInput(f.name, text);
-            collected.push(...parsed);
-            notes.push(`${f.name}: ${parsed.length} doc(s)`);
-          } catch (err) {
-            setStatus(docStatus, `Could not read ${f.name}: ${err?.message ?? err}`, true);
+        try {
+          for (const f of files) {
+            try {
+              const text = await readTextFile(f);
+              if (myUpload !== uploadSeq || busy) return;
+              const parsed = parseBatchInput(f.name, text);
+              collected.push(...parsed);
+              notes.push(`${f.name}: ${parsed.length} doc(s)`);
+            } catch (err) {
+              if (myUpload !== uploadSeq) return;
+              setStatus(docStatus, `Could not read ${f.name}: ${err?.message ?? err}`, true);
+              return;
+            }
+          }
+          if (!collected.length) {
+            setStatus(docStatus, "No text found in the uploaded file(s). CSV needs a text/body/content column; JSON an array of strings or objects.", true);
             return;
           }
+          // Keep ids unique across multiple files.
+          const seen = new Map();
+          for (const d of collected) {
+            const n = (seen.get(d.id) || 0) + 1;
+            seen.set(d.id, n);
+            if (n > 1) d.id = `${d.id}-${n}`;
+          }
+          readingFile = false;
+          setDocs(collected.slice(0, 200), `Loaded locally — ${notes.join(" · ")}.`);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
         }
-        if (!collected.length) {
-          setStatus(docStatus, "No text found in the uploaded file(s). CSV needs a text/body/content column; JSON an array of strings or objects.", true);
-          return;
-        }
-        // Keep ids unique across multiple files.
-        const seen = new Map();
-        for (const d of collected) {
-          const n = (seen.get(d.id) || 0) + 1;
-          seen.set(d.id, n);
-          if (n > 1) d.id = `${d.id}-${n}`;
-        }
-        setDocs(collected.slice(0, 200), `Loaded locally — ${notes.join(" · ")}.`);
       }
 
       $("typeFilters").replaceChildren(
@@ -432,9 +453,9 @@
         renderResults();
       });
       fileInput.addEventListener("change", async () => {
-        const files = fileInput.files;
-        await ingestFiles(files);
+        const files = [...(fileInput.files || [])];
         fileInput.value = "";
+        await ingestFiles(files);
       });
       dropZone.addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -490,12 +511,18 @@
         },
         dispose: async () => {
           runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           engine.dispose("DistilBERT-NER released from memory");
         },
         onDispose: () => {
           runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
           modelReady = false;
           busy = false;
           setStatus(runStatus, "");

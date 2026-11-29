@@ -384,9 +384,92 @@ export function cssColor(name, fallbackVar = "--color") {
 
 const TYPE_TOKEN = { PER: "--accent", ORG: "--good", LOC: "--warn", MISC: "--bad" };
 
+function rectsOverlap(a, b, pad = 2) {
+  return a.x - pad < b.x + b.w && a.x + a.w + pad > b.x && a.y - pad < b.y + b.h && a.y + a.h + pad > b.y;
+}
+
+/**
+ * Compute non-overlapping label boxes for the 2nd canvas pass: selected / focused / neighbor
+ * nodes first, then highest-degree hubs; tries right / left / above / below and omits colliding
+ * background labels on cramped canvases while #nodeList in the DOM stays complete.
+ */
+export function placeGraphLabels(
+  nodes,
+  positions,
+  w,
+  h,
+  measureWidth,
+  { selectedId = null, focusedId = null, neighborIds = new Set(), fontPx = w < 420 ? 11 : 12.5 } = {},
+) {
+  const maxChars = w < 420 ? 14 : 22;
+  const bh = fontPx + 4;
+  const items = [];
+  const circles = [];
+  for (const n of Array.isArray(nodes) ? nodes : []) {
+    const pos = positions.get(n.id);
+    if (!pos) continue;
+    const cx = pos.x * w;
+    const cy = pos.y * h;
+    const r = Math.min(18, 7 + Math.sqrt(n.mentions || 1) * 3 + Math.min(4, (n.degree || 0) * 0.5));
+    const priority = n.id === selectedId ? 4 : n.id === focusedId ? 3 : neighborIds.has(n.id) ? 2 : 1;
+    items.push({ n, cx, cy, r, priority });
+    circles.push({ id: n.id, x: cx - r - 2, y: cy - r - 2, w: (r + 2) * 2, h: (r + 2) * 2 });
+  }
+  items.sort(
+    (a, b) =>
+      b.priority - a.priority ||
+      (b.n.degree || 0) - (a.n.degree || 0) ||
+      (b.n.mentions || 0) - (a.n.mentions || 0) ||
+      String(a.n.text).localeCompare(String(b.n.text)),
+  );
+
+  const placed = [];
+  const placedRects = [];
+  for (const it of items) {
+    const raw = String(it.n.text ?? "");
+    const label = raw.length > maxChars ? `${raw.slice(0, maxChars - 1)}…` : raw;
+    const bw = Math.max(8, measureWidth(label) + 4);
+    const candidates = [
+      { x: it.cx + it.r + 4, y: it.cy - bh / 2 },
+      { x: it.cx - it.r - 4 - bw, y: it.cy - bh / 2 },
+      { x: it.cx - bw / 2, y: it.cy - it.r - 4 - bh },
+      { x: it.cx - bw / 2, y: it.cy + it.r + 4 },
+    ];
+    let chosen = null;
+    for (const c of candidates) {
+      const rx = Math.max(2, Math.min(w - bw - 2, c.x));
+      const ry = Math.max(2, Math.min(h - bh - 2, c.y));
+      const rect = { x: rx, y: ry, w: bw, h: bh };
+      if (placedRects.some((p) => rectsOverlap(rect, p, 2))) continue;
+      if (circles.some((o) => o.id !== it.n.id && rectsOverlap(rect, o, 0))) continue;
+      chosen = { ...rect, tx: rx + 2, ty: ry + bh / 2 };
+      break;
+    }
+    if (!chosen) {
+      for (const c of candidates) {
+        const rx = Math.max(2, Math.min(w - bw - 2, c.x));
+        const ry = Math.max(2, Math.min(h - bh - 2, c.y));
+        const rect = { x: rx, y: ry, w: bw, h: bh };
+        if (placedRects.some((p) => rectsOverlap(rect, p, 2))) continue;
+        chosen = { ...rect, tx: rx + 2, ty: ry + bh / 2 };
+        break;
+      }
+    }
+    if (!chosen) continue;
+    placedRects.push(chosen);
+    placed.push({
+      id: it.n.id,
+      label,
+      dim: Boolean(selectedId && it.n.id !== selectedId && !neighborIds.has(it.n.id)),
+      ...chosen,
+    });
+  }
+  return placed;
+}
+
 /**
  * Draw an entity co-occurrence graph on a 2D canvas (DPR-aware). `positions` are unit-box coords.
- * Highlights `selectedId` + its neighbours; `focusedId` gets a focus ring for keyboard navigation.
+ * Pass 1 draws edges + node circles; Pass 2 draws prioritized non-overlapping labels.
  */
 export function drawGraph(canvas, graph, positions, { selectedId = null, focusedId = null, hidden = new Set() } = {}) {
   const dpr = Math.min(3, globalThis.devicePixelRatio || 1);
@@ -435,9 +518,6 @@ export function drawGraph(canvas, graph, positions, { selectedId = null, focused
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  const fontPx = w < 420 ? 11 : 12.5;
-  ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
-  ctx.textBaseline = "middle";
   for (const n of nodes) {
     const p = px(n.id);
     if (!p) continue;
@@ -458,17 +538,23 @@ export function drawGraph(canvas, graph, positions, { selectedId = null, focused
       ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2);
       ctx.stroke();
     }
-    const label = n.text.length > 22 ? `${n.text.slice(0, 21)}…` : n.text;
-    const tw = ctx.measureText(label).width;
-    let lx = p.x + r + 5;
-    if (lx + tw > w - 4) lx = p.x - r - 5 - tw;
-    lx = Math.max(4, lx);
+  }
+  const fontPx = w < 420 ? 11 : 12.5;
+  ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+  ctx.textBaseline = "middle";
+  const labels = placeGraphLabels(nodes, positions, w, h, (s) => ctx.measureText(s).width, {
+    selectedId,
+    focusedId,
+    neighborIds: neighbor,
+    fontPx,
+  });
+  for (const lb of labels) {
     ctx.fillStyle = colors.bg;
-    ctx.globalAlpha = dim ? 0.25 : 0.85;
-    ctx.fillRect(lx - 2, p.y - fontPx / 2 - 2, tw + 4, fontPx + 4);
-    ctx.globalAlpha = dim ? 0.35 : 1;
+    ctx.globalAlpha = lb.dim ? 0.25 : 0.88;
+    ctx.fillRect(lb.x, lb.y, lb.w, lb.h);
+    ctx.globalAlpha = lb.dim ? 0.35 : 1;
     ctx.fillStyle = colors.text;
-    ctx.fillText(label, lx, p.y);
+    ctx.fillText(lb.label, lb.tx, lb.ty);
   }
   ctx.globalAlpha = 1;
 }
