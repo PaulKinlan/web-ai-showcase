@@ -1,0 +1,835 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/swin-base-patch4-window7-224/practical/" />
+    <meta property="og:url" content="https://webai.show/models/swin-base-patch4-window7-224/practical/" />
+    <title>Practical: Batch Image Triage &amp; Export Queue · Swin-Base · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run Swin-Base (Xenova/swin-base-patch4-window7-224, Apache-2.0, 97.32 MB WASM q8) sequentially over multi-file image queues or starter sample packs with mid-batch Cancel, live tag/tier filtering, confidence histogram, webcam frame capture, and OWASP formula-safe CSV + upstreamModel JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../swin-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🪟</text></svg>"
+    />
+    <style>
+      .sb-filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6rem 0.9rem;
+        align-items: flex-end;
+        margin: 0.75rem 0;
+      }
+      .sb-filter-bar input[type="search"] {
+        min-inline-size: min(100%, 15rem);
+      }
+      .sb-hist-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        padding: 0.75rem 0.85rem;
+        min-inline-size: 0;
+      }
+      .sb-hist-card h3 {
+        margin: 0 0 0.5rem;
+        font-size: 0.95rem;
+      }
+    </style>
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Swin-Base (224)</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="sb-badges">
+        <span class="sb-badge">image-classification · practical</span>
+        <span class="sb-badge sb-badge-accent">Batch Triage Queue · Cancel · CSV &amp; JSON Export</span>
+        <span class="sb-badge">WASM q8 · 97.32 MB</span>
+        <span class="sb-badge sb-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Practical: Batch Image Triage &amp; Export Queue</h1>
+      <p class="lede">
+        Drop multiple photos, pick files, paste from clipboard, capture live webcam frames, or load the
+        curated starter pack to triage images sequentially in a cancellable FIFO Web Worker queue using
+        88M-parameter <strong>Swin-Base</strong>. Filter by confidence tier or ImageNet tag and export
+        OWASP formula-safe CSV or <code>upstreamModel</code> JSON.
+      </p>
+      <nav class="ladder-nav" aria-label="Swin-Base use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="../basics/">Basics: Window Ablation &amp; Quantization</a>
+        <a href="./" aria-current="page">Practical: Batch Image Triage</a>
+        <a href="../wild/">Wild: OOD &amp; Corruption Stress Lab</a>
+        <a href="../multi-model/">Multi-model: Swin-Tiny vs Swin-Base</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1 · Batch image triage queue &amp; confidence thresholds</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Add single starter photo to triage queue"></div>
+
+        <label class="sb-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop multiple images here, press Ctrl/Cmd+V to paste, or click to select</strong>
+          <span class="muted">Multi-file selection (<code>multiple</code>) · max 40 photos · 100% local</span>
+          <input
+            id="file-input"
+            type="file"
+            accept="image/*"
+            multiple
+            aria-label="Upload one or more photos for batch Swin-Base ImageNet-1k triage"
+          />
+        </label>
+
+        <div class="sb-sliders">
+          <div class="sb-field">
+            <label for="high-range">High-confidence threshold: <output id="high-out" for="high-range">55%</output></label>
+            <input id="high-range" type="range" min="0.35" max="0.9" step="0.05" value="0.55" />
+          </div>
+          <div class="sb-field">
+            <label for="low-range">Ambiguous floor (below = Low): <output id="low-out" for="low-range">25%</output></label>
+            <input id="low-range" type="range" min="0.05" max="0.5" step="0.05" value="0.25" />
+          </div>
+        </div>
+
+        <div class="sb-toolbar">
+          <button id="run-btn" class="primary" type="button" disabled>Classify queued photos</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+          <button id="starter-btn" class="secondary" type="button">Load sample pack (8 photos)</button>
+          <button id="cam-open-btn" class="secondary" type="button">Take Photo</button>
+          <button id="clear-btn" class="secondary" type="button" disabled>Clear queue</button>
+        </div>
+
+        <div class="sb-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device. Capture a snapshot to add it to the triage queue.</p>
+          <div class="sb-toolbar">
+            <button id="cam-snap-btn" class="primary" type="button" disabled>Capture &amp; queue snapshot</button>
+            <button id="cam-close-btn" class="secondary" type="button">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="sb-filter-bar">
+          <div class="sb-field">
+            <label for="tag-search">Filter by tag or filename</label>
+            <input
+              id="tag-search"
+              type="search"
+              placeholder="e.g. cat, pizza, bicycle…"
+              aria-label="Filter triaged photos by ImageNet tag or filename"
+            />
+          </div>
+          <div class="sb-chip-row" id="tier-chips" role="group" aria-label="Filter by confidence tier">
+            <button type="button" class="sb-chip" data-tier="all" aria-pressed="true">All</button>
+            <button type="button" class="sb-chip" data-tier="high" aria-pressed="false">High</button>
+            <button type="button" class="sb-chip" data-tier="ambiguous" aria-pressed="false">Ambiguous</button>
+            <button type="button" class="sb-chip" data-tier="low" aria-pressed="false">Low</button>
+          </div>
+        </div>
+
+        <div class="sb-chip-row" id="discovered-tags" role="group" aria-label="Discovered top-1 ImageNet tags"></div>
+
+        <div class="sb-table-wrap">
+          <table class="sb-table">
+            <caption id="queue-caption">Queue (0 photos)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Photo</th>
+                <th scope="col">Name</th>
+                <th scope="col">State</th>
+                <th scope="col">Top-3 ImageNet tags</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Margin</th>
+                <th scope="col">Entropy</th>
+                <th scope="col">Triage</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Remove</th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="summary-h">
+        <h2 id="summary-h">2 · Confidence histogram, triage summary &amp; export</h2>
+        <div class="sb-metrics" aria-label="Batch image triage summary">
+          <div class="sb-metric"><span>Photos triaged</span><strong id="m-count">0</strong></div>
+          <div class="sb-metric"><span>High confidence</span><strong id="m-high" class="is-good">0</strong></div>
+          <div class="sb-metric"><span>Ambiguous</span><strong id="m-amb">0</strong></div>
+          <div class="sb-metric"><span>Low confidence</span><strong id="m-low" class="is-bad">0</strong></div>
+          <div class="sb-metric"><span>Distinct tags</span><strong id="m-tags">0</strong></div>
+          <div class="sb-metric"><span>Mean Top-1</span><strong id="m-mean">–</strong></div>
+          <div class="sb-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+        </div>
+
+        <div class="sb-hist-card">
+          <h3>Top-1 confidence distribution</h3>
+          <div id="conf-hist"></div>
+        </div>
+
+        <div class="sb-toolbar">
+          <button id="csv-btn" class="secondary" type="button">Export CSV</button>
+          <button id="json-btn" class="secondary" type="button" disabled>Export JSON</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../swin-base-core.mjs" data-lines="670-728">
+          <summary>Show the code — swin-base-core.mjs: filterBatchItems() &amp; buildConfidenceHistogram()</summary>
+        </details>
+        <details class="show-code" data-src="../swin-base-core.mjs" data-lines="785-806">
+          <summary>Show the code — swin-base-core.mjs: buildBatchCsvRows() (batch triage rows)</summary>
+        </details>
+        <details class="show-code" data-src="../swin-base-core.mjs" data-lines="1059-1095">
+          <summary>Show the code — swin-base-core.mjs: escapeCsvCell(), formatExportCsv() &amp; formatExportJson()</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/microsoft/swin-base-patch4-window7-224" target="_blank" rel="noopener">microsoft/swin-base-patch4-window7-224 (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/Xenova/swin-base-patch4-window7-224" target="_blank" rel="noopener">Xenova/swin-base-patch4-window7-224 (ONNX weights)</a></li>
+          <li><a href="https://owasp.org/www-community/attacks/CSV_Injection" target="_blank" rel="noopener">OWASP: CSV formula injection</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (OOD &amp; Corruption Stress Lab) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        aggregateBatch,
+        BATCH_CSV_COLUMNS,
+        buildBatchCsvRows,
+        buildConfidenceHistogram,
+        clamp,
+        collectTagCounts,
+        filterBatchItems,
+        formatExportCsv,
+        formatExportJson,
+        formatPct,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        triageClassification,
+        triageLabel,
+      } from "../swin-base-core.mjs";
+      import {
+        downloadText,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderConfidenceHistogram,
+        renderPresetStrip,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        sourceToRgba,
+        SwinBaseEngine,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../swin-base-client.js";
+
+      const MAX_QUEUE = 40;
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const highRange = $("high-range");
+      const lowRange = $("low-range");
+      const tagSearch = $("tag-search");
+      const runBtn = $("run-btn");
+      const stopBtn = $("stop-btn");
+      const starterBtn = $("starter-btn");
+      const clearBtn = $("clear-btn");
+      const csvBtn = $("csv-btn");
+      const jsonBtn = $("json-btn");
+
+      const engine = new SwinBaseEngine();
+      let modelReady = false;
+      let busy = false;
+      let isReading = false;
+      let runSeq = 0;
+      let queueEpoch = 0;
+      let uploadSeq = 0;
+      let hasInputError = false;
+      let nextId = 1;
+      let queue = [];
+      let activeTier = "all";
+      let lastSnapshot = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function getThresholds() {
+        const high = clamp(Number(highRange.value), 0.35, 0.9);
+        const low = clamp(Number(lowRange.value), 0.05, Math.min(0.5, high - 0.05));
+        if (Number(lowRange.value) !== low) lowRange.value = String(low);
+        $("high-out").textContent = `${Math.round(high * 100)}%`;
+        $("low-out").textContent = `${Math.round(low * 100)}%`;
+        return { high, low };
+      }
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: () => busy || isReading,
+        onSnapshot: (canvas) => {
+          clearInputError();
+          if (queue.length >= MAX_QUEUE) {
+            hasInputError = true;
+            setStatus(`Queue is at the ${MAX_QUEUE}-photo limit. Clear or remove items first.`, { err: true });
+            return;
+          }
+          const dataUrl = canvas.toDataURL("image/png");
+          queue.push({
+            id: nextId++,
+            name: `camera-${Date.now()}.png`,
+            alt: "Captured camera snapshot",
+            src: dataUrl,
+            objectUrl: null,
+            img: canvas,
+            state: "queued",
+            error: "",
+            analysis: null,
+            ms: 0,
+            nanCount: 0,
+          });
+          renderAll();
+          if (modelReady) void runBatch();
+          else setStatus("Added camera snapshot to queue. Prepare Swin-Base above to classify.");
+        },
+      });
+
+      function syncControls() {
+        const locked = busy || isReading;
+        const hasPending = queue.some((it) => it.state === "queued");
+        runBtn.disabled = !modelReady || locked || !hasPending;
+        stopBtn.disabled = !busy;
+        clearBtn.disabled = locked || !queue.length;
+        starterBtn.disabled = locked;
+        fileInput.disabled = locked;
+        strip.setDisabled(locked);
+        csvBtn.disabled = locked;
+        jsonBtn.disabled = locked || !lastSnapshot || !lastSnapshot.rows.length;
+        camCtl.sync();
+      }
+
+      function releaseItem(it) {
+        if (it.objectUrl) {
+          try { URL.revokeObjectURL(it.objectUrl); } catch { /* ignore */ }
+          it.objectUrl = null;
+        }
+      }
+
+      function td(text, className = "") {
+        const cell = document.createElement("td");
+        if (className) cell.className = className;
+        cell.textContent = text;
+        return cell;
+      }
+
+      function renderDiscoveredTags() {
+        const tags = collectTagCounts(queue);
+        if (!tags.length) {
+          $("discovered-tags").replaceChildren();
+          return;
+        }
+        const currentQuery = tagSearch.value.trim().toLowerCase();
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "sb-chip";
+        resetBtn.textContent = "All tags";
+        resetBtn.setAttribute("aria-pressed", currentQuery === "" ? "true" : "false");
+        resetBtn.addEventListener("click", () => {
+          tagSearch.value = "";
+          renderAll();
+        });
+        const pills = tags.slice(0, 12).map((t) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sb-chip";
+          const isActive = currentQuery === t.label.toLowerCase();
+          btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+          btn.textContent = `${t.label} (${t.count})`;
+          btn.addEventListener("click", () => {
+            tagSearch.value = isActive ? "" : t.label;
+            renderAll();
+          });
+          return btn;
+        });
+        $("discovered-tags").replaceChildren(resetBtn, ...pills);
+      }
+
+      function renderQueueAndSummary() {
+        const thresholds = getThresholds();
+        const visible = filterBatchItems(queue, {
+          tier: activeTier,
+          query: tagSearch.value,
+          thresholds,
+        });
+        $("queue-caption").textContent =
+          `Queue (${visible.length} shown of ${queue.length} photo${queue.length === 1 ? "" : "s"})`;
+
+        const rows = visible.map((it) => {
+          const tr = document.createElement("tr");
+          const thumbTd = document.createElement("td");
+          const img = document.createElement("img");
+          img.className = "sb-thumb";
+          img.src = it.src;
+          img.alt = it.alt;
+          img.width = 52;
+          img.height = 52;
+          img.loading = "lazy";
+          thumbTd.append(img);
+          tr.append(thumbTd, td(it.name));
+
+          const stateText = it.state === "failed" ? `Failed: ${it.error}` : it.state;
+          tr.append(td(stateText, it.state === "failed" ? "is-bad" : "mono"));
+
+          const a = it.analysis;
+          if (it.state === "done" && a?.valid && a.top1) {
+            const tier = triageClassification(a.top1.score, thresholds);
+            const tagList = a.top.slice(0, 3).map((x) => `${x.label} (${formatPct(x.score, 0)})`).join(" · ");
+            tr.append(
+              td(tagList),
+              td(formatPct(a.top1.score), "mono"),
+              td(formatPct(a.margin), "mono"),
+              td(`${a.entropyBits.toFixed(2)} bits`, "mono"),
+            );
+            const tagTd = document.createElement("td");
+            const tag = document.createElement("span");
+            tag.className = "sb-tag";
+            tag.dataset.tier = tier;
+            tag.textContent = triageLabel(tier);
+            tagTd.append(tag);
+            tr.append(tagTd);
+            tr.append(td(`${it.ms} ms`, "mono"));
+          } else {
+            tr.append(td("–"), td("–"), td("–"), td("–"), td("–"), td("–"));
+          }
+
+          const rmTd = document.createElement("td");
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "secondary sb-row-btn";
+          rm.textContent = "Remove";
+          rm.setAttribute("aria-label", `Remove ${it.name} from the queue`);
+          rm.disabled = busy || isReading;
+          rm.addEventListener("click", () => {
+            queue = queue.filter((q) => q.id !== it.id);
+            releaseItem(it);
+            renderAll();
+          });
+          rmTd.append(rm);
+          tr.append(rmTd);
+          return tr;
+        });
+
+        if (!rows.length) {
+          const tr = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 10;
+          cell.className = "muted";
+          cell.textContent = queue.length
+            ? "No photos match the active tag/tier filter."
+            : "Queue is empty. Load the sample pack or drop multiple images above.";
+          tr.append(cell);
+          $("queue-tbody").replaceChildren(tr);
+        } else {
+          $("queue-tbody").replaceChildren(...rows);
+        }
+
+        const agg = aggregateBatch(queue, thresholds);
+        $("m-count").textContent = String(agg.count);
+        $("m-high").textContent = String(agg.highCount);
+        $("m-amb").textContent = String(agg.ambiguousCount);
+        $("m-low").textContent = String(agg.lowCount);
+        $("m-tags").textContent = String(agg.uniqueTop1Count);
+        $("m-mean").textContent = agg.meanTop1 == null ? "–" : formatPct(agg.meanTop1);
+        $("m-ms").textContent = agg.meanMs == null ? "–" : `${agg.meanMs} ms`;
+
+        renderConfidenceHistogram($("conf-hist"), buildConfidenceHistogram(queue));
+        renderDiscoveredTags();
+
+        const csvRows = buildBatchCsvRows(queue, thresholds);
+        lastSnapshot = {
+          thresholds,
+          summary: agg,
+          histogram: buildConfidenceHistogram(queue),
+          rows: csvRows,
+        };
+      }
+
+      function renderAll() {
+        renderQueueAndSummary();
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || isReading) return;
+        clearInputError();
+        const targets = queue.filter((it) => it.state === "queued");
+        if (!targets.length) return;
+
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        let doneCount = 0;
+        let hadError = false;
+        try {
+          for (let i = 0; i < targets.length; i++) {
+            const it = targets[i];
+            if (mySeq !== runSeq || !modelReady) return;
+            it.state = "running";
+            renderAll();
+            setStatus(`Triaging ${i + 1} / ${targets.length}: "${it.name}"…`);
+            try {
+              const img = it.img || (await loadImageElement(it.src));
+              if (mySeq !== runSeq || !modelReady) return;
+              it.img = img;
+              const prep = sourceToRgba(img);
+              const res = await engine.classify({ ...prep, topK: 5 });
+              if (mySeq !== runSeq || !modelReady) return;
+              it.analysis = res.analysis;
+              it.ms = res.ms;
+              it.nanCount = res.nanCount;
+              it.state = "done";
+              doneCount += 1;
+            } catch (err) {
+              if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+              it.state = "failed";
+              it.error = String(err?.message || err);
+              hadError = true;
+            }
+            renderAll();
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          const agg = lastSnapshot?.summary;
+          setStatus(
+            `Batch triage finished: ${doneCount} classified (${agg?.highCount ?? 0} High, ` +
+              `${agg?.ambiguousCount ?? 0} Ambiguous, ${agg?.lowCount ?? 0} Low)${hadError ? " · some items failed" : ""}.`,
+            { ok: !hadError, err: hadError },
+          );
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelBatch() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        for (const it of queue) {
+          if (it.state === "running") it.state = "queued";
+        }
+        renderAll();
+        setStatus("Batch cancelled. Queued remaining photos can be resumed or cleared.");
+      }
+
+      function loadStarterPack({ autoRun = false } = {}) {
+        if (busy || isReading) return;
+        camCtl.close();
+        clearInputError();
+        queueEpoch += 1;
+        uploadSeq += 1;
+        for (const it of queue) releaseItem(it);
+        queue = PRESET_IMAGES.slice(0, 8).map((p) => ({
+          id: nextId++,
+          name: p.label,
+          alt: p.alt,
+          src: resolveMediaUrl(p.repoPath),
+          objectUrl: null,
+          img: null,
+          state: "queued",
+          error: "",
+          analysis: null,
+          ms: 0,
+          nanCount: 0,
+        }));
+        renderAll();
+        if (autoRun && modelReady) void runBatch();
+        else setStatus(`Loaded ${queue.length} curated starter photos. Ready to triage.`);
+      }
+
+      function enqueuePreset(preset) {
+        if (busy || isReading) return;
+        camCtl.close();
+        clearInputError();
+        if (queue.length >= MAX_QUEUE) {
+          hasInputError = true;
+          setStatus(`Queue is at the ${MAX_QUEUE}-photo limit.`, { err: true });
+          return;
+        }
+        strip.markActive(preset.id);
+        queue.push({
+          id: nextId++,
+          name: preset.label,
+          alt: preset.alt,
+          src: resolveMediaUrl(preset.repoPath),
+          objectUrl: null,
+          img: null,
+          state: "queued",
+          error: "",
+          analysis: null,
+          ms: 0,
+          nanCount: 0,
+        });
+        renderAll();
+        if (modelReady) void runBatch();
+        else setStatus(`Added "${preset.label}" to queue.`);
+      }
+
+      async function handleFiles(files) {
+        if (busy || isReading) return;
+        camCtl.close();
+        clearInputError();
+        const myEpoch = queueEpoch;
+        const myUploadSeq = ++uploadSeq;
+        const incoming = [...(files || [])];
+        if (!incoming.length) return;
+        if (queue.length >= MAX_QUEUE) {
+          hasInputError = true;
+          setStatus(`Queue is at the ${MAX_QUEUE}-photo limit. Remove items or Clear queue first.`, { err: true });
+          return;
+        }
+        isReading = true;
+        syncControls();
+        let added = 0;
+        let lastErr = "";
+        try {
+          for (const file of incoming) {
+            if (queue.length >= MAX_QUEUE) {
+              lastErr = `Reached ${MAX_QUEUE}-photo queue limit; extra file(s) skipped.`;
+              break;
+            }
+            if (file.type && !file.type.startsWith("image/")) {
+              lastErr = `Skipped "${file.name || "file"}" (${file.type || "non-image"}) — only image files are supported.`;
+              continue;
+            }
+            try {
+              const { img, objectUrl, name } = await loadUploadedImageFile(file);
+              if (myEpoch !== queueEpoch || myUploadSeq !== uploadSeq) {
+                try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+                return;
+              }
+              if (queue.length >= MAX_QUEUE) {
+                try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+                lastErr = `Reached ${MAX_QUEUE}-photo queue limit; extra file(s) skipped.`;
+                break;
+              }
+              queue.push({
+                id: nextId++,
+                name,
+                alt: `Uploaded photo ${name}`,
+                src: objectUrl,
+                objectUrl,
+                img,
+                state: "queued",
+                error: "",
+                analysis: null,
+                ms: 0,
+                nanCount: 0,
+              });
+              added += 1;
+            } catch (err) {
+              if (myEpoch !== queueEpoch || myUploadSeq !== uploadSeq) return;
+              lastErr = String(err?.message || err);
+            }
+          }
+        } finally {
+          if (myEpoch === queueEpoch && myUploadSeq === uploadSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+        if (myEpoch !== queueEpoch || myUploadSeq !== uploadSeq) return;
+        renderAll();
+        if (added === 0) {
+          hasInputError = true;
+          setStatus(lastErr || "No valid image files could be decoded.", { err: true });
+          return;
+        }
+        if (lastErr) {
+          hasInputError = true;
+          setStatus(`Added ${added} photo(s), skipped invalid file: ${lastErr}`, { err: true });
+          return;
+        }
+        hasInputError = false;
+        if (modelReady) void runBatch();
+        else setStatus(`Added ${added} photo(s) to the queue. Prepare Swin-Base above to classify.`);
+      }
+
+      function clearQueue() {
+        if (busy || isReading) return;
+        clearInputError();
+        queueEpoch += 1;
+        uploadSeq += 1;
+        for (const it of queue) releaseItem(it);
+        queue = [];
+        tagSearch.value = "";
+        renderAll();
+        setStatus("Queue cleared.");
+      }
+
+      for (const chip of $("tier-chips").querySelectorAll("button")) {
+        chip.addEventListener("click", () => {
+          activeTier = chip.dataset.tier || "all";
+          for (const c of $("tier-chips").querySelectorAll("button")) {
+            c.setAttribute("aria-pressed", c === chip ? "true" : "false");
+          }
+          renderAll();
+        });
+      }
+
+      const strip = renderPresetStrip($("sample-strip"), PRESET_IMAGES.slice(0, 6), enqueuePreset);
+      tagSearch.addEventListener("input", renderAll);
+      highRange.addEventListener("input", renderAll);
+      lowRange.addEventListener("input", renderAll);
+      runBtn.addEventListener("click", () => void runBatch());
+      stopBtn.addEventListener("click", cancelBatch);
+      starterBtn.addEventListener("click", () => loadStarterPack({ autoRun: modelReady }));
+      clearBtn.addEventListener("click", clearQueue);
+
+      csvBtn.addEventListener("click", () => {
+        const rows = lastSnapshot ? lastSnapshot.rows : [];
+        const csv = formatExportCsv(rows, BATCH_CSV_COLUMNS);
+        downloadText(csv, "swin-base-triage-queue.csv", "text/csv;charset=utf-8");
+      });
+
+      jsonBtn.addEventListener("click", () => {
+        if (!lastSnapshot || !lastSnapshot.rows.length) return;
+        downloadText(
+          formatExportJson(lastSnapshot),
+          "swin-base-triage-queue.json",
+          "application/json;charset=utf-8",
+        );
+      });
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked: () => busy || isReading,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          uploadSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), {
+        isBusy: () => busy || isReading,
+        multiple: true,
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Swin-Base (ImageNet-1k)",
+        model: {
+          modelId: "Xenova/swin-base-patch4-window7-224",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (queue.some((it) => it.state === "queued") && !busy && !isReading && !hasInputError) {
+            void runBatch();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Swin-Base released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          for (const it of queue) {
+            if (it.state === "running") it.state = "queued";
+            if (it.state === "done" || it.state === "failed") {
+              it.state = "queued";
+              it.analysis = null;
+              it.error = "";
+              it.ms = 0;
+              it.nanCount = 0;
+            }
+          }
+          renderAll();
+          setStatus("Swin-Base released from memory. Reload above whenever you're ready.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        queueEpoch += 1;
+        uploadSeq += 1;
+        camCtl.destroy();
+        for (const it of queue) releaseItem(it);
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      loadStarterPack({ autoRun: false });
+    </script>
+  </body>
+</html>

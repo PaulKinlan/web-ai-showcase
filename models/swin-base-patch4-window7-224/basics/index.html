@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/swin-base-patch4-window7-224/basics/" />
+    <meta property="og:url" content="https://webai.show/models/swin-base-patch4-window7-224/basics/" />
+    <title>Basics: Shifted-Window Ablation, Calibration Curve &amp; q8 vs q4/fp16 · Swin-Base · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect Swin-Base's [2, 2, 18, 2] shifted-window pyramid, run a 6-step 7x7 crop/scale/orientation ablation sweep, measure Top-K probability calibration and Shannon entropy across curated samples, and compare q8 (97.32 MB) vs q4 (64.33 MB) or fp16 (181.95 MB) live."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../swin-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🪟</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Swin-Base (224)</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="sb-badges">
+        <span class="sb-badge">image-classification · basics</span>
+        <span class="sb-badge sb-badge-accent">Depths [2, 2, 18, 2] · 7×7 Crop/Scale Ablation</span>
+        <span class="sb-badge">Calibration Curve · q8 vs q4/fp16</span>
+        <span class="sb-badge sb-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Basics: Shifted-Window Crop/Scale Ablation, Calibration &amp; Quantization</h1>
+      <p class="lede">
+        Explore Swin-Base's 4-stage hierarchical pyramid (<code>56→28→14→7</code> with
+        <code>embed_dim: 128</code> and <code>hidden_size: 1024</code>), test how 7×7 window shifts,
+        tight center crops, and orientation affect predictions, measure probability calibration &amp; entropy
+        across curated samples, and benchmark <code>q8</code> (97.32 MB) vs <code>q4</code> (64.33 MB) or
+        <code>fp16</code> (181.95 MB).
+      </p>
+      <nav class="ladder-nav" aria-label="Swin-Base use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: Window Ablation &amp; Quantization</a>
+        <a href="../practical/">Practical: Batch Image Triage</a>
+        <a href="../wild/">Wild: OOD &amp; Corruption Stress Lab</a>
+        <a href="../multi-model/">Multi-model: Swin-Tiny vs Swin-Base</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="hier-h">
+        <h2 id="hier-h">1 · Hierarchical [2, 2, 18, 2] shifted-window pyramid</h2>
+        <p class="muted">
+          Exact stage geometry from <code>Xenova/swin-base-patch4-window7-224/config.json</code>:
+          <code>patch_size: 4</code>, <code>window_size: 7</code>, <code>embed_dim: 128</code>,
+          <code>depths: [2, 2, 18, 2]</code>, <code>num_heads: [4, 8, 16, 32]</code>,
+          <code>hidden_size: 1024</code>.
+        </p>
+        <div class="sb-hier-grid" id="hier-grid"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h">2 · Shifted-window (7×7) crop, scale &amp; orientation ablation</h2>
+        <p class="muted">
+          Select a starter photo, upload/drop/paste your own, or capture a webcam snapshot, then run all 6
+          ablation framing probes (100%, 75% crop, 50% crop, +14 px half-window shift, horizontal mirror,
+          90° rotation) inside the Web Worker.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared starter photos"></div>
+
+        <label class="sb-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop an image, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Runs 6 live 224×224 ablation passes locally in your Web Worker</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image for shifted-window crop and orientation ablation" />
+        </label>
+
+        <div class="sb-chip-row" id="ablation-chips" role="group" aria-label="Single ablation probes"></div>
+
+        <div class="sb-toolbar">
+          <button id="shift-grid-btn" class="sb-chip" type="button" aria-pressed="true">Shifted 7×7 grid overlay: On</button>
+          <button id="run-ablation-btn" class="primary" type="button" disabled>Run 6-step ablation sweep</button>
+          <button id="cam-open-btn" class="secondary" type="button">Take Photo</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+        </div>
+
+        <div class="sb-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay on your device. Approve permission, then capture a snapshot.</p>
+          <div class="sb-toolbar">
+            <button id="cam-snap-btn" class="primary" type="button" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" class="secondary" type="button">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="sb-grid-2">
+          <div class="sb-stage">
+            <canvas
+              id="ablation-canvas"
+              width="448"
+              height="448"
+              aria-label="224 by 224 ablation framing preview with shifted 7 by 7 window boundaries"
+            ></canvas>
+            <p class="sb-stage-note" id="ablation-note">Select a photo to inspect window alignment.</p>
+          </div>
+          <div>
+            <div class="sb-metrics" aria-label="Ablation diagnostics">
+              <div class="sb-metric"><span>Active transform</span><strong id="m-active">–</strong></div>
+              <div class="sb-metric"><span>Top-1 prediction</span><strong id="m-top1">–</strong></div>
+              <div class="sb-metric"><span>Top-1 confidence</span><strong id="m-conf">–</strong></div>
+              <div class="sb-metric"><span>Margin (1st−2nd)</span><strong id="m-margin">–</strong></div>
+              <div class="sb-metric"><span>Shannon entropy</span><strong id="m-entropy">–</strong></div>
+              <div class="sb-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+            </div>
+            <div id="ablation-bars"></div>
+          </div>
+        </div>
+
+        <div class="sb-table-wrap">
+          <table class="sb-table">
+            <caption>6-step 7×7 window crop, scale, shift, mirror, and rotation ablation results</caption>
+            <thead>
+              <tr>
+                <th scope="col">Probe</th>
+                <th scope="col">Top-1 prediction</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Margin</th>
+                <th scope="col">Entropy</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="ablation-tbody">
+              <tr><td colspan="6" class="muted">Run the 6-step ablation sweep to populate comparison rows.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="cal-h">
+        <h2 id="cal-h">3 · Top-K probability calibration &amp; entropy curve across samples</h2>
+        <p class="muted">
+          Sweeps 5 diverse curated ImageNet photos sequentially (yielding cleanly between passes via
+          <code>yieldToMain()</code>) to measure Swin-Base's probability concentration (Top-1, Top-5 mass,
+          margin, and Shannon entropy in bits).
+        </p>
+        <div class="sb-toolbar">
+          <button id="cal-btn" class="secondary" type="button" disabled>Measure calibration across 5 samples</button>
+        </div>
+        <p id="cal-status" class="status" role="status" aria-live="polite">Ready once Swin-Base loads.</p>
+        <div class="sb-metrics" aria-label="Calibration curve summary">
+          <div class="sb-metric"><span>Samples measured</span><strong id="c-count">–</strong></div>
+          <div class="sb-metric"><span>Mean Top-1 prob</span><strong id="c-top1">–</strong></div>
+          <div class="sb-metric"><span>Mean margin</span><strong id="c-margin">–</strong></div>
+          <div class="sb-metric"><span>Mean Top-5 mass</span><strong id="c-mass">–</strong></div>
+          <div class="sb-metric"><span>Mean entropy</span><strong id="c-entropy">–</strong></div>
+        </div>
+        <div class="sb-table-wrap">
+          <table class="sb-table">
+            <caption>Per-sample probability calibration &amp; entropy breakdown</caption>
+            <thead>
+              <tr>
+                <th scope="col">Sample</th>
+                <th scope="col">Top-1 prediction</th>
+                <th scope="col">Top-1 prob</th>
+                <th scope="col">Top-5 mass</th>
+                <th scope="col">Margin</th>
+                <th scope="col">Entropy</th>
+              </tr>
+            </thead>
+            <tbody id="cal-tbody">
+              <tr><td colspan="6" class="muted">Click "Measure calibration across 5 samples" to run the multi-sample curve.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="quant-h">
+        <h2 id="quant-h">4 · Live q8 vs q4 / fp16 quantization comparison</h2>
+        <p class="muted">
+          <code>Xenova/swin-base-patch4-window7-224</code> provides <code>q8</code> (<strong>97.32 MB</strong>),
+          <code>q4</code> (<strong>64.33 MB</strong>), and <code>fp16</code> (<strong>181.95 MB</strong>).
+          Comparison weights download ONLY when you click below, benchmark both precisions on the active input,
+          and restore <code>q8</code> afterwards.
+        </p>
+        <div class="sb-toolbar">
+          <div class="sb-field">
+            <label for="alt-dtype-select">Comparison precision</label>
+            <select id="alt-dtype-select">
+              <option value="q4" selected>q4 INT4 — 64.33 MB (onnx/model_q4.onnx)</option>
+              <option value="fp16">fp16 Half — 181.95 MB (onnx/model_fp16.onnx)</option>
+            </select>
+          </div>
+          <button id="quant-btn" class="secondary" type="button" disabled>Compare q8 vs selected precision</button>
+        </div>
+        <p id="quant-status" class="status" role="status" aria-live="polite">
+          Ready once q8 loads — comparison downloads only on click.
+        </p>
+        <div class="sb-metrics" aria-label="Quantization comparison metrics">
+          <div class="sb-metric"><span>Top-1 agreement</span><strong id="q-agree">–</strong></div>
+          <div class="sb-metric"><span>Target prob shift</span><strong id="q-shift">–</strong></div>
+          <div class="sb-metric"><span>Top-5 L1 drift</span><strong id="q-l1">–</strong></div>
+          <div class="sb-metric"><span>q8 vs alt latency</span><strong id="q-lat">–</strong></div>
+        </div>
+        <div class="sb-compare-grid" id="quant-grid">
+          <p class="muted">Click "Compare q8 vs selected precision" to benchmark INT8 vs INT4/FP16 live.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../swin-base-core.mjs" data-lines="81-127">
+          <summary>Show the code — swin-base-core.mjs: SWIN_BASE_STAGES ([2, 2, 18, 2] geometry)</summary>
+        </details>
+        <details class="show-code" data-src="../swin-base-core.mjs" data-lines="517-652">
+          <summary>Show the code — swin-base-core.mjs: ABLATION_SPECS, compareQuantRuns() &amp; summarizeCalibrationCurve()</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/microsoft/swin-base-patch4-window7-224" target="_blank" rel="noopener">microsoft/swin-base-patch4-window7-224 (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/Xenova/swin-base-patch4-window7-224/blob/main/config.json" target="_blank" rel="noopener">Xenova/swin-base-patch4-window7-224 config.json (depths [2,2,18,2], embed_dim 128)</a></li>
+          <li><a href="https://arxiv.org/abs/2103.14030" target="_blank" rel="noopener">Swin Transformer: Hierarchical Vision Transformer using Shifted Windows (arXiv:2103.14030)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Batch Image Triage) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        ABLATION_SPECS,
+        compareQuantRuns,
+        computeCenterCropRect,
+        formatPct,
+        getDtypeOption,
+        INPUT_SIZE,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        summarizeCalibrationCurve,
+        SWIN_BASE_STAGES,
+      } from "../swin-base-core.mjs";
+      import {
+        drawPatchPreviewCanvas,
+        getSourceDimensions,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPerturbedInput,
+        renderPresetStrip,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        sourceToRgba,
+        SwinBaseEngine,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../swin-base-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const calStatusEl = $("cal-status");
+      const quantStatusEl = $("quant-status");
+      const fileInput = $("file-input");
+      const altDtypeSelect = $("alt-dtype-select");
+      const shiftGridBtn = $("shift-grid-btn");
+      const runAblationBtn = $("run-ablation-btn");
+      const stopBtn = $("stop-btn");
+      const calBtn = $("cal-btn");
+      const quantBtn = $("quant-btn");
+      const ablationCanvas = $("ablation-canvas");
+
+      const engine = new SwinBaseEngine();
+      let modelReady = false;
+      let busy = false;
+      let isReading = false;
+      let showShiftedGrid = true;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let hasInputError = false;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentLabel = "";
+      let activeSpec = ABLATION_SPECS[0];
+      let ablationRows = [];
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function setCalStatus(text, { ok = false, err = false } = {}) {
+        calStatusEl.textContent = text;
+        calStatusEl.classList.toggle("ok", ok);
+        calStatusEl.classList.toggle("err", err);
+      }
+
+      function setQuantStatus(text, { ok = false, err = false } = {}) {
+        quantStatusEl.textContent = text;
+        quantStatusEl.classList.toggle("ok", ok);
+        quantStatusEl.classList.toggle("err", err);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function renderHierarchyCards() {
+        const cards = SWIN_BASE_STAGES.map((st) => {
+          const card = document.createElement("article");
+          card.className = "sb-hier-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = `Stage ${st.stage} · ${st.resolution}×${st.resolution}`;
+          const meta = document.createElement("p");
+          meta.className = "mono";
+          meta.textContent = `${st.tokens} tokens · dim ${st.channels} · ${st.depth} blocks · ${st.heads} heads`;
+          const grid = document.createElement("p");
+          grid.textContent = `${st.windowGrid} — ${st.receptiveNote}`;
+          card.append(h3, meta, grid);
+          return card;
+        });
+        $("hier-grid").replaceChildren(...cards);
+      }
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: () => busy || isReading,
+        onSnapshot: (canvas) => {
+          imgSeq += 1;
+          clearInputError();
+          strip.markActive("");
+          void adoptImage(canvas, "Camera snapshot");
+        },
+      });
+
+      function syncControls() {
+        const locked = busy || isReading;
+        runAblationBtn.disabled = !modelReady || locked || !currentImg;
+        calBtn.disabled = !modelReady || locked;
+        quantBtn.disabled = !modelReady || locked || !currentImg;
+        stopBtn.disabled = !busy;
+        strip.setDisabled(locked);
+        fileInput.disabled = locked;
+        altDtypeSelect.disabled = locked;
+        for (const btn of $("ablation-chips").querySelectorAll("button")) {
+          btn.disabled = locked;
+          btn.setAttribute("aria-pressed", btn.dataset.specId === activeSpec.id ? "true" : "false");
+        }
+        camCtl.sync();
+      }
+
+      function specInput(spec) {
+        const { width, height } = getSourceDimensions(currentImg);
+        const crop = computeCenterCropRect(width, height, spec.cropPct || 1);
+        return renderPerturbedInput(currentImg, {
+          size: INPUT_SIZE,
+          crop,
+          dx: spec.dx || 0,
+          dy: spec.dy || 0,
+          rotateDeg: spec.rotateDeg || 0,
+          mirrorH: Boolean(spec.mirrorH),
+        });
+      }
+
+      function renderCanvasPreview() {
+        if (!currentImg) {
+          const ctx = ablationCanvas.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, ablationCanvas.width, ablationCanvas.height);
+          $("ablation-note").textContent = "Select a photo to inspect window alignment.";
+          return;
+        }
+        const prep = specInput(activeSpec);
+        drawPatchPreviewCanvas(ablationCanvas, prep.canvas, {
+          size: 448,
+          showPatches: false,
+          showWindows: showShiftedGrid,
+          shifted: activeSpec.id === "shift-w14",
+        });
+        $("ablation-note").textContent = `${currentLabel} · ${activeSpec.label} — ${activeSpec.note}`;
+      }
+
+      function renderAblationTable() {
+        const tbody = $("ablation-tbody");
+        if (!ablationRows.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = "Run the 6-step ablation sweep to populate comparison rows.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const rows = ablationRows.map((r) => {
+          const tr = document.createElement("tr");
+          const cols = [
+            r.label,
+            r.top1Label,
+            formatPct(r.top1Score),
+            formatPct(r.margin),
+            `${r.entropyBits.toFixed(2)} bits`,
+            `${r.ms} ms`,
+          ];
+          cols.forEach((txt, idx) => {
+            const td = document.createElement("td");
+            if (idx >= 2) td.className = "mono";
+            td.textContent = txt;
+            tr.append(td);
+          });
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      function renderQuantComparison(cmp, q8Run, altRun) {
+        if (!cmp || !q8Run || !altRun) {
+          for (const id of ["q-agree", "q-shift", "q-l1", "q-lat"]) $(id).textContent = "–";
+          const p = document.createElement("p");
+          p.className = "muted";
+          p.textContent = 'Click "Compare q8 vs selected precision" to benchmark INT8 vs INT4/FP16 live.';
+          $("quant-grid").replaceChildren(p);
+          return;
+        }
+        $("q-agree").textContent = cmp.top1Match ? "Match" : "Diverged";
+        const shiftSign = cmp.targetProbShift >= 0 ? "+" : "-";
+        $("q-shift").textContent = `${shiftSign}${(Math.abs(cmp.targetProbShift) * 100).toFixed(2)}%`;
+        $("q-l1").textContent = `${(cmp.topKL1Diff * 100).toFixed(2)}%`;
+        $("q-lat").textContent = `${cmp.baseMs} ms vs ${cmp.altMs} ms`;
+
+        const cards = [q8Run, altRun].map((run) => {
+          const opt = getDtypeOption(run.dtype);
+          const card = document.createElement("article");
+          card.className = "sb-compare-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = `${opt.id.toUpperCase()} · ${opt.sizeMB.toFixed(2)} MB`;
+          const meta = document.createElement("p");
+          meta.className = "mono muted";
+          meta.textContent =
+            `${opt.file} · ${run.ms} ms · entropy ${run.analysis.entropyBits.toFixed(2)} bits · NaN ${run.nanCount}`;
+          const bars = document.createElement("div");
+          renderProbabilityBars(bars, run.analysis.top, {
+            caption: `Top-${run.analysis.top.length} (${opt.id})`,
+          });
+          card.append(h3, meta, bars);
+          return card;
+        });
+        $("quant-grid").replaceChildren(...cards);
+      }
+
+      function clearResults() {
+        ablationRows = [];
+        for (const id of ["m-active", "m-top1", "m-conf", "m-margin", "m-entropy"]) $(id).textContent = "–";
+        $("m-nan").textContent = "0";
+        renderProbabilityBars($("ablation-bars"), []);
+        renderAblationTable();
+        renderQuantComparison(null, null, null);
+      }
+
+      function updateActiveMetrics(spec, res) {
+        const a = res.analysis;
+        $("m-active").textContent = spec.label;
+        $("m-top1").textContent = a.top1?.label || "–";
+        $("m-conf").textContent = a.top1 ? formatPct(a.top1.score) : "–";
+        $("m-margin").textContent = formatPct(a.margin);
+        $("m-entropy").textContent = `${a.entropyBits.toFixed(2)} bits`;
+        $("m-nan").textContent = String(res.nanCount);
+        renderProbabilityBars($("ablation-bars"), a.top, {
+          caption: `Top-5 under "${spec.label}"`,
+        });
+      }
+
+      async function runSingleAblation(spec) {
+        if (busy || isReading || !currentImg) return;
+        clearInputError();
+        activeSpec = spec;
+        syncControls();
+        renderCanvasPreview();
+        if (!modelReady) return;
+
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running "${spec.label}" on "${currentLabel}"…`);
+        try {
+          const prep = specInput(spec);
+          const res = await engine.classify({ ...prep, topK: 5, dtype: "q8" });
+          if (mySeq !== runSeq || !modelReady) return;
+          updateActiveMetrics(spec, res);
+          setStatus(
+            `${spec.label}: ${res.analysis.top1?.label} (${formatPct(res.analysis.top1?.score)}) · ${res.ms} ms.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Ablation probe failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAblationSweep() {
+        if (!modelReady || busy || isReading || !currentImg) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        ablationRows = [];
+        renderAblationTable();
+        syncControls();
+
+        try {
+          for (let i = 0; i < ABLATION_SPECS.length; i++) {
+            const spec = ABLATION_SPECS[i];
+            if (mySeq !== runSeq || !modelReady) return;
+            activeSpec = spec;
+            syncControls();
+            renderCanvasPreview();
+            setStatus(`Ablation pass ${i + 1} / ${ABLATION_SPECS.length}: ${spec.label}…`);
+            const prep = specInput(spec);
+            const res = await engine.classify({ ...prep, topK: 5, allScores: true, dtype: "q8" });
+            if (mySeq !== runSeq || !modelReady) return;
+            updateActiveMetrics(spec, res);
+            ablationRows.push({
+              id: spec.id,
+              label: spec.label,
+              top1Label: res.analysis.top1?.label || "–",
+              top1Score: res.analysis.top1?.score || 0,
+              margin: res.analysis.margin,
+              entropyBits: res.analysis.entropyBits,
+              ms: res.ms,
+            });
+            renderAblationTable();
+            await yieldToMain();
+          }
+          if (mySeq !== runSeq || !modelReady) return;
+          setStatus(
+            `6-step shifted-window ablation complete for "${currentLabel}".`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Ablation sweep failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCalibrationCurve() {
+        if (!modelReady || busy || isReading) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        const samples = PRESET_IMAGES.slice(0, 5);
+        const rows = [];
+
+        try {
+          for (let i = 0; i < samples.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const s = samples[i];
+            setCalStatus(`Measuring sample ${i + 1} / ${samples.length}: "${s.label}"…`);
+            const img = await loadImageElement(resolveMediaUrl(s.repoPath));
+            if (mySeq !== runSeq || !modelReady) return;
+            const prep = sourceToRgba(img);
+            const res = await engine.classify({ ...prep, topK: 5, allScores: true, dtype: "q8" });
+            if (mySeq !== runSeq || !modelReady) return;
+            rows.push({ sample: s.label, analysis: res.analysis, ms: res.ms });
+
+            const summary = summarizeCalibrationCurve(rows);
+            $("c-count").textContent = `${summary.count} / ${samples.length}`;
+            $("c-top1").textContent = formatPct(summary.meanTop1);
+            $("c-margin").textContent = formatPct(summary.meanMargin);
+            $("c-mass").textContent = formatPct(summary.meanTop5Mass);
+            $("c-entropy").textContent = `${summary.meanEntropyBits.toFixed(2)} bits`;
+
+            const trs = rows.map((r) => {
+              const tr = document.createElement("tr");
+              const a = r.analysis;
+              const cols = [
+                r.sample,
+                a.top1?.label || "–",
+                formatPct(a.top1?.score),
+                formatPct(a.top5Mass),
+                formatPct(a.margin),
+                `${a.entropyBits.toFixed(2)} bits`,
+              ];
+              cols.forEach((txt, idx) => {
+                const td = document.createElement("td");
+                if (idx >= 2) td.className = "mono";
+                td.textContent = txt;
+                tr.append(td);
+              });
+              return tr;
+            });
+            $("cal-tbody").replaceChildren(...trs);
+            await yieldToMain();
+          }
+          if (mySeq !== runSeq || !modelReady) return;
+          const summary = summarizeCalibrationCurve(rows);
+          setCalStatus(
+            `Calibration curve measured across ${summary.count} samples: mean Top-1 ${formatPct(summary.meanTop1)}, ` +
+              `mean entropy ${summary.meanEntropyBits.toFixed(2)} bits.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setCalStatus(`Calibration sweep failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runQuantComparison() {
+        if (!modelReady || busy || isReading || !currentImg) return;
+        clearInputError();
+        const altOpt = getDtypeOption(altDtypeSelect.value);
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        try {
+          const input = specInput(ABLATION_SPECS[0]);
+          setQuantStatus(`Running baseline q8 (${Q8_SIZE_MB} MB) on "${currentLabel}"…`);
+          const q8Res = await engine.classify({ ...input, topK: 5, dtype: "q8" });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          setQuantStatus(`Loading ${altOpt.id} (${altOpt.sizeMB.toFixed(2)} MB, ${altOpt.file})…`);
+          await engine.load((p) => {
+            if (mySeq !== runSeq) return;
+            if (p?.status === "progress" && p.total) {
+              const pct = Math.min(100, Math.round((p.loaded / p.total) * 100));
+              setQuantStatus(`Downloading ${altOpt.id} (${altOpt.file}): ${pct}%…`);
+            }
+          }, { dtype: altOpt.id });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          setQuantStatus(`Running ${altOpt.id} inference on "${currentLabel}"…`);
+          const altRes = await engine.classify({ ...input, topK: 5, dtype: altOpt.id });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const cmp = compareQuantRuns(q8Res, altRes);
+          renderQuantComparison(cmp, q8Res, altRes);
+
+          setQuantStatus(`Restoring q8 worker…`);
+          await engine.load(null, { dtype: "q8" });
+          if (mySeq !== runSeq || !modelReady) return;
+          setQuantStatus(
+            `q8 (${q8Res.ms} ms) vs ${altOpt.id} (${altRes.ms} ms): ` +
+              `${cmp?.top1Match ? "Top-1 matches" : "Top-1 diverged"}, ` +
+              `top-5 L1 drift ${((cmp?.topKL1Diff || 0) * 100).toFixed(2)}%.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setQuantStatus(
+            `${altOpt.id} comparison failed on WASM: ${err?.message || err}. Restoring q8…`,
+            { err: true },
+          );
+          try { await engine.load(null, { dtype: "q8" }); } catch { /* ignore */ }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelSweep() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        setStatus(
+          ablationRows.length
+            ? `Sweep cancelled after ${ablationRows.length} / ${ABLATION_SPECS.length} pass(es).`
+            : "Operation cancelled.",
+        );
+      }
+
+      async function adoptImage(img, label, objectUrl = null) {
+        clearInputError();
+        runSeq += 1;
+        busy = false;
+        isReading = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        activeSpec = ABLATION_SPECS[0];
+        clearResults();
+        renderCanvasPreview();
+        syncControls();
+        if (modelReady) await runAblationSweep();
+        else setStatus(`Loaded "${label}". Prepare Swin-Base above to run the 6-step ablation sweep.`);
+      }
+
+      async function selectPreset(preset) {
+        if (busy || isReading) return;
+        camCtl.close();
+        clearInputError();
+        const myImgSeq = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          isReading = false;
+          syncControls();
+          await adoptImage(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myImgSeq === imgSeq) {
+            isReading = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy || isReading) return;
+        camCtl.close();
+        clearInputError();
+        const myImgSeq = ++imgSeq;
+        isReading = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          isReading = false;
+          syncControls();
+          strip.markActive("");
+          await adoptImage(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myImgSeq === imgSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+      }
+
+      renderHierarchyCards();
+      const chips = ABLATION_SPECS.map((spec) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sb-chip";
+        btn.dataset.specId = spec.id;
+        btn.textContent = spec.label;
+        btn.setAttribute("aria-pressed", spec.id === activeSpec.id ? "true" : "false");
+        btn.addEventListener("click", () => void runSingleAblation(spec));
+        return btn;
+      });
+      $("ablation-chips").replaceChildren(...chips);
+
+      const strip = renderPresetStrip($("sample-strip"), PRESET_IMAGES, (p) => void selectPreset(p), {
+        activeId: PRESET_IMAGES[0].id,
+      });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked: () => busy || isReading,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          imgSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: () => busy || isReading });
+
+      shiftGridBtn.addEventListener("click", () => {
+        showShiftedGrid = !showShiftedGrid;
+        shiftGridBtn.setAttribute("aria-pressed", showShiftedGrid ? "true" : "false");
+        shiftGridBtn.textContent = showShiftedGrid
+          ? "Shifted 7×7 grid overlay: On"
+          : "Shifted 7×7 grid overlay: Off";
+        renderCanvasPreview();
+      });
+      runAblationBtn.addEventListener("click", () => void runAblationSweep());
+      stopBtn.addEventListener("click", cancelSweep);
+      calBtn.addEventListener("click", () => void runCalibrationCurve());
+      quantBtn.addEventListener("click", () => void runQuantComparison());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Swin-Base (ImageNet-1k)",
+        model: {
+          modelId: "Xenova/swin-base-patch4-window7-224",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setCalStatus("Ready — click Measure calibration across 5 samples.");
+          setQuantStatus("Ready — select q4 or fp16 and click Compare.");
+          if (currentImg && !busy && !isReading && !hasInputError) void runAblationSweep();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Swin-Base released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          clearResults();
+          renderCanvasPreview();
+          syncControls();
+          setStatus("Swin-Base released from memory. Reload above whenever you're ready.");
+          setCalStatus("Model released from memory. Reload q8 above first.");
+          setQuantStatus("Model released from memory. Reload q8 above before comparing.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        camCtl.destroy();
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>
