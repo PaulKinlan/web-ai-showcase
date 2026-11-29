@@ -629,11 +629,13 @@ export function readTextFile(file) {
 }
 
 export async function copyToClipboard(text) {
-  if (navigator.clipboard?.writeText) {
+  if (!navigator.clipboard?.writeText) return false;
+  try {
     await navigator.clipboard.writeText(String(text ?? ""));
     return true;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 const activeBlobUrls = new Set();

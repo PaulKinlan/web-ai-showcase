@@ -793,7 +793,7 @@ export function normalizeCsvRow(row, colCount) {
  */
 export function csvCell(value) {
   let s = String(value ?? "");
-  if (/^[\t\r ]*[=+\-@\t\r]/.test(s)) {
+  if (/^\s*[=+\-@\t\r]/.test(s)) {
     s = `'${s}`;
   }
   if (/[",\r\n]/.test(s)) {

@@ -235,6 +235,8 @@ test("parseCsvRows, normalizeCsvRow, and csvCell handle ragged rows and formula 
   assert.equal(csvCell("-100"), "'-100");
   assert.equal(csvCell("@cmd"), "'@cmd");
   assert.equal(csvCell("  =HYPERLINK()"), "'  =HYPERLINK()");
+  assert.equal(csvCell("\n=CMD()"), "\"'\n=CMD()\"");
+  assert.equal(csvCell("  \t+1"), "'  \t+1");
   assert.equal(csvCell('a, "b"'), '"a, ""b"""');
 
   const outCsv = formatExportCsv([{ a: "=1+1", b: "vale, bien" }], ["a", "b"]);
@@ -546,15 +548,22 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy strict static contr
     }
   }
 
-  // Wild: EVERY textarea must carry aria-labelledby
+  // Wild: EVERY textarea must carry aria-labelledby, and runDialects gates runRegister
   const wildHtml = fs.readFileSync(path.join(MODEL_DIR, "wild", "index.html"), "utf8");
   const wildTextareas = [...wildHtml.matchAll(/<textarea\b[^>]*>/g)];
   assert.equal(wildTextareas.length, 6, "Expected 6 textareas on wild/index.html");
   for (const m of wildTextareas) {
     assert.match(m[0], /\baria-labelledby="[^"]+"/, `Wild textarea missing aria-labelledby: ${m[0]}`);
   }
+  assert.match(wildHtml, /const ok2 = ok && modelReady && !busy \? await runDialects\(\) : false;\s*if \(ok2 && modelReady && !busy\) runRegister\(\);/);
 
-  // Practical: monotonic renderSeq, ragged CSV alignment, drag-and-drop, and full-hitbox upload ring
+  // Overview: staleness guards on upload/params & Clear metrics reset
+  const overviewHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(overviewHtml, /if \(mySeq !== runSeq \|\| myUpload !== uploadSeq\) return;/);
+  assert.match(overviewHtml, /alignCheck\.addEventListener\("change", \(\) => abortActiveRun\(\)\);/);
+  assert.match(overviewHtml, /mLatency\.textContent = "–";[\s\S]*?mNan\.className = "";/);
+
+  // Practical: monotonic renderSeq, ragged CSV alignment, drag-and-drop, resetSelection on upload, post-render snapshot commit
   const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical", "index.html"), "utf8");
   assert.match(practicalHtml, /let renderSeq = 0;/);
   assert.match(practicalHtml, /const myRender = \+\+renderSeq;/);
@@ -563,11 +572,15 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy strict static contr
   assert.match(practicalHtml, /normalizeCsvRow\(cellGrid\[r\], header\.length\)/);
   assert.match(practicalHtml, /for \(let c = 0; c < header\.length; c\+\+\)/);
   assert.match(practicalHtml, /addEventListener\("drop"/);
+  assert.match(practicalHtml, /function refreshCsvColumnPicker\(\{ resetSelection = false \} = \{\}\)/);
+  assert.match(practicalHtml, /batchInput\.value = text;\s*applyMode\(inferredMode, \{ loadPreset: false, resetSelection: true \}\);/);
+  assert.match(practicalHtml, /const rendered = await renderCsvTable\(header, outRows, csvColIdx\);\s*if \(!rendered \|\| mySeq !== runSeq\) return;/);
+  assert.match(practicalHtml, /batchBeamSelect\.addEventListener\("change", \(\) => abortActiveRun\(\)\);/);
   const css = fs.readFileSync(path.join(MODEL_DIR, "opus-es.css"), "utf8");
   assert.match(css, /\.os-upload-label:focus-within,\s*\.os-upload-label:has\(input:focus-visible\)/);
   assert.match(css, /\.os-upload-label input\[type="file"\][\s\S]*?min-block-size: 44px;[\s\S]*?min-inline-size: 44px;/);
 
-  // Multi-model specific checks
+  // Multi-model specific checks (incl. Stage 2 cancellation on Stage 1 commit & queue change)
   const mmHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model", "index.html"), "utf8");
   assert.match(mmHtml, /modelId:\s*"Xenova\/nli-deberta-v3-xsmall"/);
   assert.match(mmHtml, /mapNliClassProbabilities\(/);
@@ -575,6 +588,8 @@ test("all 5 routes, worker, client, CSS, and schemas satisfy strict static contr
   assert.equal([...mmHtml.matchAll(/\blabel: "[^"]+",\n\s*model: \{/g)].length, 2, "Both stage loaders need explicit label:");
   assert.match(mmHtml, /function clearStage2View\(/);
   assert.match(mmHtml, /mmInput\.addEventListener\("input"[\s\S]*?clearStage2View\(\)/);
+  assert.match(mmHtml, /const onQueuesChanged = \(\) => \{\s*stage2Seq \+= 1;\s*stage2Busy = false;/);
+  assert.match(mmHtml, /presetId: activePresetId,\s*\};\s*stage2Seq \+= 1;\s*stage2Busy = false;/);
 
   // Exact Show the code data-lines boundaries across all 5 HTML routes
   let totalShowCode = 0;

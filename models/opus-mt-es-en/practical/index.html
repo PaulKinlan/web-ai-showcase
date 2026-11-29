@@ -274,7 +274,7 @@
         runStatus.classList.toggle("err", Boolean(isErr));
       }
 
-      function refreshCsvColumnPicker() {
+      function refreshCsvColumnPicker({ resetSelection = false } = {}) {
         if (mode !== "csv") {
           csvColWrap.hidden = true;
           return;
@@ -282,7 +282,7 @@
         csvColWrap.hidden = false;
         const parsed = parseCsvRows(batchInput.value);
         const header = parsed[0] || [];
-        const prevVal = csvColSelect.value;
+        const prevVal = resetSelection ? "" : csvColSelect.value;
         csvColSelect.replaceChildren();
         if (!header.length) {
           csvColSelect.append(el("option", { value: "0", textContent: "(no columns)" }));
@@ -295,7 +295,7 @@
             el("option", { value: String(idx), textContent: `${idx + 1}. ${colName || `col_${idx + 1}`}` }),
           );
         });
-        if (prevVal && Number(prevVal) >= 0 && Number(prevVal) < header.length) {
+        if (!resetSelection && prevVal && Number(prevVal) >= 0 && Number(prevVal) < header.length) {
           csvColSelect.value = prevVal;
         } else {
           csvColSelect.value = String(defaultIdx);
@@ -333,7 +333,7 @@
         syncControls();
       }
 
-      function applyMode(nextMode, { loadPreset = true } = {}) {
+      function applyMode(nextMode, { loadPreset = true, resetSelection = true } = {}) {
         abortActiveRun();
         mode = MODE_COPY[nextMode] ? nextMode : "srt";
         for (const btn of modeChips.querySelectorAll("button")) {
@@ -343,7 +343,7 @@
         batchInput.classList.toggle("mono", mode !== "txt");
         if (loadPreset) batchInput.value = MODE_COPY[mode].preset;
         previewWrap.hidden = true;
-        refreshCsvColumnPicker();
+        refreshCsvColumnPicker({ resetSelection });
         syncControls();
       }
 
@@ -387,11 +387,12 @@
             el("td", { lang: "en", textContent: cue.translatedText }),
           ),
         );
-        if (!done || myRender !== renderSeq) return;
+        if (!done || myRender !== renderSeq) return false;
         previewTitle.replaceChildren("Rebuilt English ", el("code", { textContent: ".SRT" }), " Preview (Verbatim Timestamps)");
         previewBox.classList.add("mono");
         previewBox.textContent = formatSrt(cues);
         previewWrap.hidden = false;
+        return true;
       }
 
       async function renderCsvTable(header, outRows, translatedColIdx) {
@@ -401,7 +402,7 @@
         for (let c = 0; c < header.length; c++) titles.push(header[c] || `col_${c + 1}`);
         titles.push(`${header[translatedColIdx] || "text"}_en (Translated)`);
         setHead(titles);
-        await renderRows(myRender, outRows, (row) => {
+        const done = await renderRows(myRender, outRows, (row) => {
           const tr = el("tr");
           for (let c = 0; c < header.length; c++) {
             tr.append(
@@ -415,6 +416,7 @@
           tr.append(el("td", { lang: "en", textContent: row.translation }));
           return tr;
         });
+        return Boolean(done && myRender === renderSeq);
       }
 
       async function renderTxtTable(units) {
@@ -429,11 +431,12 @@
             el("td", { lang: "en", textContent: u.translatedText }),
           ),
         );
-        if (!done || myRender !== renderSeq) return;
+        if (!done || myRender !== renderSeq) return false;
         previewTitle.replaceChildren("Reassembled English Document (Paragraph Breaks Preserved)");
         previewBox.classList.remove("mono");
         previewBox.textContent = assembleDocument(units);
         previewWrap.hidden = false;
+        return true;
       }
 
       function showMetrics(batchRes, itemsLabel) {
@@ -484,10 +487,10 @@
               ...cue,
               translatedText: batchRes.results[idx]?.translation ?? "",
             }));
+            const rendered = await renderSrtTable(translatedCues);
+            if (!rendered || mySeq !== runSeq) return;
             lastSnapshot = { mode: "srt", rawInput, numBeams, csvColIdx: -1, srtCues: translatedCues, batchRes };
             showMetrics(batchRes, `${translatedCues.length} cues`);
-            await renderSrtTable(translatedCues);
-            if (mySeq !== runSeq) return;
             setStatus(
               `Translated ${translatedCues.length} .SRT cues in ${formatDurationMs(batchRes.ms)} (${batchRes.tokPerSec.toFixed(1)} tok/s · timestamps preserved verbatim).`,
               false,
@@ -520,10 +523,10 @@
               norm,
               translation: batchRes.results[idx]?.translation ?? "",
             }));
+            const rendered = await renderCsvTable(header, outRows, csvColIdx);
+            if (!rendered || mySeq !== runSeq) return;
             lastSnapshot = { mode: "csv", rawInput, numBeams, csvColIdx, csvHeader: header, csvRows: outRows, batchRes };
             showMetrics(batchRes, `${outRows.length} rows`);
-            await renderCsvTable(header, outRows, csvColIdx);
-            if (mySeq !== runSeq) return;
             setStatus(
               `Translated ${outRows.length} CSV rows (${header[csvColIdx]}) in ${formatDurationMs(batchRes.ms)} (${batchRes.tokPerSec.toFixed(1)} tok/s · all metadata preserved).`,
               false,
@@ -539,10 +542,10 @@
 
             const txtUnits = units.map((u, idx) => ({ ...u, translatedText: batchRes.results[idx]?.translation ?? "" }));
             const paragraphs = new Set(txtUnits.map((u) => u.paragraph)).size;
+            const rendered = await renderTxtTable(txtUnits);
+            if (!rendered || mySeq !== runSeq) return;
             lastSnapshot = { mode: "txt", rawInput, numBeams, csvColIdx: -1, txtUnits, batchRes };
             showMetrics(batchRes, `${txtUnits.length} sentences / ${paragraphs} ¶`);
-            await renderTxtTable(txtUnits);
-            if (mySeq !== runSeq) return;
             setStatus(
               `Translated ${txtUnits.length} sentences across ${paragraphs} paragraphs in ${formatDurationMs(batchRes.ms)} (${batchRes.tokPerSec.toFixed(1)} tok/s · paragraph breaks preserved).`,
               false,
@@ -563,22 +566,18 @@
       async function loadLocalFile(file) {
         if (!file) return;
         abortActiveRun();
+        const mySeq = runSeq;
         const myUpload = ++uploadSeq;
         try {
           const text = await readTextFile(file);
-          if (myUpload !== uploadSeq) return;
+          if (mySeq !== runSeq || myUpload !== uploadSeq) return;
           const inferredMode = inferMode(file.name, text);
-          applyMode(inferredMode, { loadPreset: false });
-          for (const btn of modeChips.querySelectorAll("button")) {
-            btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
-          }
           batchInput.value = text;
-          refreshCsvColumnPicker();
-          syncControls();
+          applyMode(inferredMode, { loadPreset: false, resetSelection: true });
           setStatus(`Loaded ${file.name} locally (${inferredMode.toUpperCase()} mode).`, false);
           if (modelReady) runBatch();
         } catch (err) {
-          if (myUpload !== uploadSeq) return;
+          if (mySeq !== runSeq || myUpload !== uploadSeq) return;
           setStatus(`Could not read file: ${err?.message ?? err}`, true);
         }
       }
@@ -586,14 +585,14 @@
       // Wire events
       for (const btn of modeChips.querySelectorAll("button")) {
         btn.addEventListener("click", () => {
-          applyMode(btn.dataset.mode, { loadPreset: true });
+          applyMode(btn.dataset.mode, { loadPreset: true, resetSelection: true });
           if (modelReady) runBatch();
         });
       }
 
       batchInput.addEventListener("input", () => {
         abortActiveRun();
-        refreshCsvColumnPicker();
+        refreshCsvColumnPicker({ resetSelection: false });
         syncControls();
       });
 
@@ -602,7 +601,7 @@
         syncControls();
       });
 
-      batchBeamSelect.addEventListener("change", () => syncControls());
+      batchBeamSelect.addEventListener("change", () => abortActiveRun());
 
       batchUpload.addEventListener("change", () => {
         const file = batchUpload.files?.[0];
@@ -719,6 +718,7 @@
         dispose: async () => {
           runSeq += 1;
           renderSeq += 1;
+          uploadSeq += 1;
           modelReady = false;
           busy = false;
           engine.dispose("OPUS-MT ES→EN released from memory");
@@ -726,6 +726,7 @@
         onDispose: () => {
           runSeq += 1;
           renderSeq += 1;
+          uploadSeq += 1;
           modelReady = false;
           busy = false;
           batchProgress.hidden = true;
