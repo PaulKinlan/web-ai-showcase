@@ -458,12 +458,12 @@ export function aggregateOpenBookResults(topDocs, qaResults, threshold = DEFAULT
 }
 
 /**
- * Formula-safe RFC 4180 CSV cell escaping. Neutralizes leading =, +, -, @, \t, \r to prevent
- * spreadsheet formula injection when opened in Excel / Google Sheets.
+ * Formula-safe RFC 4180 CSV cell escaping. Neutralizes leading =, +, -, @, \t, \r, \n
+ * (including after leading whitespace/newlines) to prevent spreadsheet formula injection.
  */
 export function escapeCsvCell(value) {
   let s = String(value ?? "");
-  if (/^[=+\-@\t\r]/.test(s)) {
+  if (/^[\s\t\r\n]*[=+\-@]/.test(s) || /^[\t\r\n]/.test(s)) {
     s = `'${s}`;
   }
   if (/[",\r\n]/.test(s)) {

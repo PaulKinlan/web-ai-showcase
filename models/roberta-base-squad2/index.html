@@ -660,6 +660,7 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let uploadSeq = 0;
       let lastResult = null;
       let selectedCandIndex = 0;
 
@@ -676,6 +677,21 @@
 
       function syncControls() {
         $("runBtn").disabled = !modelReady || busy;
+      }
+
+      function resetReadout() {
+        $("verdictCard").className = "qa-verdict";
+        $("verdictBadge").textContent = modelReady ? "Ready — run QA" : "Waiting for model";
+        $("verdictAnswer").textContent = "—";
+        $("verdictReason").textContent =
+          "Ask a question once the model is ready to compare top span probability against SQuAD v2 null probability P(<s>).";
+        $("mSpanScore").textContent = "—";
+        $("mNullProb").textContent = "—";
+        $("mOffsets").textContent = "—";
+        $("mLatency").textContent = "—";
+        $("mTokens").textContent = "—";
+        $("mNan").textContent = "—";
+        clearChildren($("candList"));
       }
 
       function renderPresets() {
@@ -712,9 +728,16 @@
 
           btn.append(pill, label);
           btn.addEventListener("click", () => {
+            runSeq++;
+            busy = false;
+            lastResult = null;
+            selectedCandIndex = 0;
             $("questionInput").value = q.text;
+            resetReadout();
             renderQuestionChips(preset);
-            if (modelReady && !busy) void runQa();
+            renderHighlightedPassage($("passageView"), $("contextInput").value, -1, -1, { abstained: true });
+            syncControls();
+            if (modelReady) void runQa();
           });
           strip.appendChild(btn);
         }
@@ -723,14 +746,18 @@
       function selectPreset(id) {
         const preset = getPresetById(id);
         activePresetId = preset.id;
+        runSeq++;
+        busy = false;
         $("contextInput").value = preset.context;
         $("questionInput").value = preset.questions[0].text;
         lastResult = null;
         selectedCandIndex = 0;
+        resetReadout();
         renderPresets();
         renderQuestionChips(preset);
         renderHighlightedPassage($("passageView"), preset.context, -1, -1, { abstained: true });
-        if (modelReady && !busy) void runQa();
+        syncControls();
+        if (modelReady) void runQa();
       }
 
       function paintResult() {
@@ -822,15 +849,24 @@
       }
 
       async function handleUpload(file) {
+        const myUpload = ++uploadSeq;
         try {
           const loaded = await readTextFileSafely(file);
+          if (myUpload !== uploadSeq) return;
+          runSeq++;
+          busy = false;
           $("contextInput").value = loaded.text;
           lastResult = null;
+          selectedCandIndex = 0;
+          resetReadout();
           renderHighlightedPassage($("passageView"), loaded.text, -1, -1, { abstained: true });
+          syncControls();
           setStatus(`Loaded “${loaded.name}” (${loaded.text.length.toLocaleString()} chars) locally.`, "ok");
-          if (modelReady && !busy && $("questionInput").value.trim()) void runQa();
+          if (modelReady && $("questionInput").value.trim()) void runQa();
         } catch (err) {
-          setStatus(err?.message || "Failed to read uploaded text file.", "err");
+          if (myUpload === uploadSeq) {
+            setStatus(err?.message || "Failed to read uploaded text file.", "err");
+          }
         }
       }
 
@@ -840,6 +876,16 @@
         e.target.value = "";
       });
       wireTextDropzone($("dropzone"), (file) => void handleUpload(file));
+
+      $("contextInput").addEventListener("input", () => {
+        runSeq++;
+        busy = false;
+        lastResult = null;
+        selectedCandIndex = 0;
+        resetReadout();
+        renderHighlightedPassage($("passageView"), $("contextInput").value, -1, -1, { abstained: true });
+        syncControls();
+      });
 
       $("runBtn").addEventListener("click", () => void runQa());
       $("questionInput").addEventListener("keydown", (e) => {

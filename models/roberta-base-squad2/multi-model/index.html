@@ -544,12 +544,15 @@
 
       let activeCorpus = CORPUS_PRESETS[0];
       let docs = activeCorpus.docs.map((d) => ({ ...d }));
+      let corpusEpoch = 0;
       let cachedDocEmbeddings = null;
+      let cachedCorpusEpoch = -1;
       let stage1Ready = false;
       let stage2Ready = false;
       let stage1Busy = false;
       let stage2Busy = false;
       let runSeq = 0;
+      let uploadSeq = 0;
       let lastSnapshot = null;
 
       function isPipelineBusy() {
@@ -572,6 +575,21 @@
         const hasSnap = Boolean(lastSnapshot);
         $("exportCsvBtn").disabled = !hasSnap;
         $("exportJsonBtn").disabled = !hasSnap;
+      }
+
+      function resetReadout() {
+        $("winnerCard").className = "qa-verdict";
+        $("winnerBadge").textContent = stage1Ready && stage2Ready ? "Ready — run Open-Book QA" : "Waiting for both stages";
+        $("winnerAnswer").textContent = "—";
+        $("winnerMeta").textContent =
+          "Stage 1 will rank every passage using asymmetric 384-d LEAF embeddings, then Stage 2 will read the top-K passages with 12-layer RoBERTa-Base SQuAD2.";
+        $("mS1Ms").textContent = "—";
+        $("mS2Ms").textContent = "—";
+        $("mTotalMs").textContent = "—";
+        $("mCosine").textContent = "—";
+        $("mSpanNull").textContent = "—";
+        $("mNan").textContent = "—";
+        clearChildren($("readingsGrid"));
       }
 
       function renderCorpusChips() {
@@ -607,9 +625,15 @@
 
           btn.append(pill, txt);
           btn.addEventListener("click", () => {
+            runSeq++;
+            stage1Busy = false;
+            stage2Busy = false;
+            lastSnapshot = null;
+            resetReadout();
             $("questionInput").value = q.text;
             renderQuestionChips();
-            if (stage1Ready && stage2Ready && !isPipelineBusy()) void runOpenBook();
+            syncControls();
+            if (stage1Ready && stage2Ready) void runOpenBook();
           });
           strip.appendChild(btn);
         }
@@ -713,17 +737,22 @@
       }
 
       function selectCorpus(id) {
+        runSeq++;
+        corpusEpoch++;
+        stage1Busy = false;
+        stage2Busy = false;
         activeCorpus = CORPUS_PRESETS.find((c) => c.id === id) || CORPUS_PRESETS[0];
         docs = activeCorpus.docs.map((d) => ({ ...d }));
         cachedDocEmbeddings = null;
+        cachedCorpusEpoch = -1;
         lastSnapshot = null;
         $("questionInput").value = activeCorpus.sampleQuestions[0].text;
         renderCorpusChips();
         renderQuestionChips();
         renderLibraryList();
-        clearChildren($("readingsGrid"));
+        resetReadout();
         syncControls();
-        if (stage1Ready && stage2Ready && !isPipelineBusy()) void runOpenBook();
+        if (stage1Ready && stage2Ready) void runOpenBook();
       }
 
       async function runOpenBook() {
@@ -734,6 +763,7 @@
           return;
         }
         const seq = ++runSeq;
+        const myCorpusEpoch = corpusEpoch;
         const snapDocs = docs.map((d) => ({ ...d }));
         const topK = Number($("topkSelect").value) || 3;
         const threshold = getThreshold();
@@ -747,28 +777,31 @@
         try {
           let s1Ms = 0;
           let s1NanCount = 0;
-          let docEmbeddings = cachedDocEmbeddings;
+          let docEmbeddings = cachedCorpusEpoch === myCorpusEpoch ? cachedDocEmbeddings : null;
           let ranked = null;
 
           if (!docEmbeddings || docEmbeddings.length !== snapDocs.length) {
             // Passages are embedded WITHOUT the asymmetric query prefix; query uses LEAF_QUERY_PREFIX.
             const embOut = await leaf.embed([queryForLeaf, ...snapDocs.map((d) => `${d.title}. ${d.text}`)]);
-            if (seq !== runSeq || !stage1Ready || !stage2Ready) return;
+            if (seq !== runSeq || myCorpusEpoch !== corpusEpoch || !stage1Ready || !stage2Ready) return;
             s1Ms = embOut.ms;
             s1NanCount = embOut.nanCount ?? 0;
             const queryVec = embOut.embeddings[0];
             docEmbeddings = embOut.embeddings.slice(1);
-            cachedDocEmbeddings = docEmbeddings;
+            if (myCorpusEpoch === corpusEpoch && seq === runSeq) {
+              cachedDocEmbeddings = docEmbeddings;
+              cachedCorpusEpoch = myCorpusEpoch;
+            }
             ranked = rankPassagesByQuery(queryVec, snapDocs, docEmbeddings, topK);
           } else {
             const qOut = await leaf.embed([queryForLeaf]);
-            if (seq !== runSeq || !stage1Ready || !stage2Ready) return;
+            if (seq !== runSeq || myCorpusEpoch !== corpusEpoch || !stage1Ready || !stage2Ready) return;
             s1Ms = qOut.ms;
             s1NanCount = qOut.nanCount ?? 0;
             ranked = rankPassagesByQuery(qOut.embeddings[0], snapDocs, docEmbeddings, topK);
           }
 
-          if (seq !== runSeq || !stage1Ready || !stage2Ready) return;
+          if (seq !== runSeq || myCorpusEpoch !== corpusEpoch || !stage1Ready || !stage2Ready) return;
           stage1Busy = false;
           stage2Busy = true;
           syncControls();
@@ -782,13 +815,13 @@
               topk: 3,
               threshold,
               onItemProgress: ({ completed, total }) => {
-                if (seq === runSeq && stage2Busy) {
+                if (seq === runSeq && myCorpusEpoch === corpusEpoch && stage2Busy) {
                   setStatus(`Stage 2 · RoBERTa-Base SQuAD2 reading shortlisted passage ${completed}/${total}…`);
                 }
               },
             },
           );
-          if (seq !== runSeq || !stage1Ready || !stage2Ready) return;
+          if (seq !== runSeq || myCorpusEpoch !== corpusEpoch || !stage1Ready || !stage2Ready) return;
 
           lastSnapshot = {
             question,
@@ -824,8 +857,14 @@
       }
 
       async function handleUpload(file) {
+        const myUpload = ++uploadSeq;
         try {
           const loaded = await readTextFileSafely(file);
+          if (myUpload !== uploadSeq) return;
+          runSeq++;
+          corpusEpoch++;
+          stage1Busy = false;
+          stage2Busy = false;
           docs.push({
             id: `upload-${Date.now()}`,
             title: loaded.name,
@@ -833,11 +872,17 @@
             text: loaded.text.slice(0, 2000),
           });
           cachedDocEmbeddings = null;
+          cachedCorpusEpoch = -1;
+          lastSnapshot = null;
+          resetReadout();
           renderLibraryList();
+          syncControls();
           setStatus(`Added “${loaded.name}” to the local document library (${docs.length} passages).`, "ok");
-          if (stage1Ready && stage2Ready && !isPipelineBusy()) void runOpenBook();
+          if (stage1Ready && stage2Ready) void runOpenBook();
         } catch (err) {
-          setStatus(err?.message || "Could not add uploaded file.", "err");
+          if (myUpload === uploadSeq) {
+            setStatus(err?.message || "Could not add uploaded file.", "err");
+          }
         }
       }
 
@@ -919,6 +964,7 @@
           stage1Busy = false;
           stage2Busy = false;
           cachedDocEmbeddings = null;
+          cachedCorpusEpoch = -1;
           leaf.dispose("MongoDB LEAF IR released from memory");
         },
         onDispose: () => {
@@ -927,6 +973,7 @@
           stage1Busy = false;
           stage2Busy = false;
           cachedDocEmbeddings = null;
+          cachedCorpusEpoch = -1;
           syncControls();
           setStatus("Stage 1 (MongoDB LEAF IR) released from memory. Reload from cache above to resume retrieval.");
         },
@@ -955,12 +1002,14 @@
         dispose: async () => {
           runSeq++;
           stage2Ready = false;
+          stage1Busy = false;
           stage2Busy = false;
           qaEngine.dispose("RoBERTa-Base SQuAD2 released from memory");
         },
         onDispose: () => {
           runSeq++;
           stage2Ready = false;
+          stage1Busy = false;
           stage2Busy = false;
           syncControls();
           setStatus("Stage 2 (RoBERTa-Base SQuAD2) released from memory. Reload from cache above to resume reading.");

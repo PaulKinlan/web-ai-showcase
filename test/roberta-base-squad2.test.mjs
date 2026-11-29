@@ -286,6 +286,13 @@ test("formula-safe RFC 4180 CSV & JSON exports neutralize formula injection and 
   assert.equal(escapeCsvCell("-2+3"), "'-2+3");
   assert.equal(escapeCsvCell("@evil"), "'@evil");
   assert.equal(escapeCsvCell("\tTab"), "'\tTab");
+  assert.equal(escapeCsvCell("  =SUM(A1:A2)"), "'  =SUM(A1:A2)");
+  assert.equal(escapeCsvCell("  +1+1"), "'  +1+1");
+  assert.equal(escapeCsvCell("  -2"), "'  -2");
+  assert.equal(escapeCsvCell("  @SUM"), "'  @SUM");
+  assert.equal(escapeCsvCell("\n=SUM(A1:A2)"), "\"'\n=SUM(A1:A2)\"");
+  assert.equal(escapeCsvCell("\r\n=SUM(A1:A2)"), "\"'\r\n=SUM(A1:A2)\"");
+  assert.equal(escapeCsvCell("\nhello"), "\"'\nhello\"");
   assert.equal(escapeCsvCell('Hello, "world"'), '"Hello, ""world"""');
 
   const rows = [
@@ -511,9 +518,25 @@ test("presets, static invariants, pin hygiene, NON_LITERAL_STAGE_PATTERNS, Show 
   assert.ok(mmHtml.includes("stage2Busy"));
   assert.ok(mmHtml.includes("formatLeafQuery(question, usePrefix)"));
   assert.ok(mmHtml.includes("Apache-2.0"));
+  assert.ok(mmHtml.includes("corpusEpoch"));
+  assert.ok(mmHtml.includes("cachedCorpusEpoch"));
+  assert.ok(mmHtml.includes("uploadSeq"));
+  // Stage 2 dispose/onDispose must reset both stage1Busy and stage2Busy to avoid deadlock
+  const stage2Block = mmHtml.slice(mmHtml.indexOf("// Independent Stage 2 Loader"));
+  assert.equal((stage2Block.match(/stage1Busy = false;/g) || []).length, 2, "Stage 2 dispose & onDispose must both reset stage1Busy");
+
+  // Overview & Practical uploadSeq + Wild debounce cancellation guards
+  const overviewHtml = fs.readFileSync(HTML_ROUTES[0], "utf8");
+  assert.ok(overviewHtml.includes("uploadSeq"));
+  assert.ok(overviewHtml.includes("resetReadout()"));
+  const wildHtml = fs.readFileSync(HTML_ROUTES[3], "utf8");
+  assert.ok(wildHtml.includes("resetPerturbationReadout()"));
+  assert.ok(wildHtml.includes("resetHeatmapReadout()"));
+  assert.ok((wildHtml.match(/clearTimeout\(debounceTimer\);/g) || []).length >= 8);
 
   // Practical: remove-field re-paints results immediately
   const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical", "index.html"), "utf8");
+  assert.ok(practicalHtml.includes("uploadSeq"));
   assert.match(practicalHtml, /fields\.splice\(idx, 1\);\s*lastSnapshot = null;\s*renderChecklistEditor\(\);\s*paintResults\(\);/);
   assert.ok(practicalHtml.includes("ABSTAINED (not stated)"));
 
