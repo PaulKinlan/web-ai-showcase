@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T02:39:13.367Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T02:50:57.817Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **383** · scanned: **383** · unique HF repos health-checked: **444**
-  (380 cited · 365 weight-serving · 43 config/tokenizer-only)
+- Built routes: **385** · scanned: **385** · unique HF repos health-checked: **448**
+  (382 cited · 367 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -251,6 +251,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `table-transformer-structure` (transformers.js, q8): no explicit model id in source
 - `modernbert-embed-base` (transformers.js, q8): `nomic-ai/modernbert-embed-base`
 - `code-embeddings` (transformers.js, q8): `jinaai/jina-embeddings-v2-base-code`
+- `distilroberta-finetuned-financial-news-sentiment-analysis` (transformers.js, q8): `Xenova/distilroberta-finetuned-financial-news-sentiment-analysis`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
 - `tinyroberta-squad2` (transformers.js, q8): `onnx-community/tinyroberta-squad2-ONNX`
@@ -265,6 +266,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `arctic-embed-v2` (transformers.js, q8): `Snowflake/snowflake-arctic-embed-m-v2.0`, `Xenova/m2m100_418M`
 - `camembert-ner` (transformers.js, q8): `Xenova/camembert-ner`
 - `rtdetr-v2-r18vd` (transformers.js, q8): `onnx-community/rtdetr_v2_r18vd-ONNX`
+- `opus-mt-ar-en` (transformers.js, q8): `Xenova/opus-mt-ar-en`
 - `chinese-roberta-wwm-fill-mask` (transformers.js, q8): `Xenova/bert-base-chinese`, `onnx-community/chinese-roberta-wwm-ext-ONNX`
 - `mms-tts` (transformers.js, q8): `Xenova/mms-tts-ara`, `Xenova/mms-tts-deu`, `Xenova/mms-tts-eng`, `Xenova/mms-tts-fra`, `Xenova/mms-tts-hin`, `Xenova/mms-tts-kor`, `Xenova/mms-tts-por`, `Xenova/mms-tts-rus`, `Xenova/mms-tts-spa`, `Xenova/mms-tts-vie`, `Xenova/mms-tts-yor`
 - `mms-tts-german` (transformers.js, q8): `Xenova/mms-tts-deu`
