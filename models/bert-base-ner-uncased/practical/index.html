@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/bert-base-ner-uncased/practical/" />
+    <meta property="og:url" content="https://webai.show/models/bert-base-ner-uncased/practical/" />
+    <title>Practical: Batch ASR/Support/Log Entity Indexer &amp; Configurable Redactor · BERT-Base Uncased NER · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Batch-index and redact lowercase ASR transcripts, support tickets, and system logs (.txt, .md, .csv, .json) in a cancellable FIFO browser queue with Xenova/bert-base-NER-uncased (110.84 MB q8 WASM, MIT)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../bert-ner.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">bert-base-ner-uncased</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · token-classification · WASM q8 · 110.84 MB · MIT</p>
+      <h1>Batch ASR / Support / Log Entity Indexer &amp; Redactor</h1>
+      <p class="lede">
+        Upload multiple <code>.txt</code>, <code>.md</code>, <code>.csv</code> (with ragged-safe RFC 4180 column
+        auto-detection), or <code>.json</code> logs, process them in a sequential cancellable FIFO queue, toggle
+        per-class redaction (<code>[PER]</code>/<code>[ORG]</code>/<code>[LOC]</code>/<code>[MISC]</code>), and
+        export formula-safe entity CSV, redacted TXT, and JSON snapshots.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="BERT-Base Uncased NER use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Uncased BIO &amp; Case Invariance</a>
+      <a href="./" aria-current="page">Practical · Batch Indexer &amp; Redactor</a>
+      <a href="../wild/">Wild · Polysemy &amp; Context Traps</a>
+      <a href="../multi-model/">Multi-model · Voice → Entity Graph</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1 · Model &amp; sequential FIFO batch queue</h2>
+        <div id="model-loader"></div>
+
+        <label class="bn-upload" id="dropZone" for="fileInput" style="margin-top:0.75rem">
+          <strong>Drop one or more .txt, .md, .csv, or .json files here</strong>
+          <span class="muted">or click / press Enter to select multiple files (RFC 4180 CSV auto-detects text columns; paste also supported)</span>
+          <input
+            id="fileInput"
+            type="file"
+            accept=".txt,.md,.csv,.json,text/plain"
+            multiple
+            aria-label="Upload one or more text, markdown, CSV, or JSON files for batch NER"
+          />
+        </label>
+
+        <div class="bn-field" style="margin-top:0.65rem">
+          <label for="batchInput">Queue documents (one line per document when editing directly)</label>
+          <textarea id="batchInput" class="bn-textarea" rows="5" spellcheck="false"></textarea>
+        </div>
+
+        <div class="bn-toolbar">
+          <button id="runBatchBtn" type="button" disabled>Index &amp; redact batch (FIFO)</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="resetCorpusBtn" type="button" class="secondary">Reset starter corpus</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export entity CSV</button>
+          <button id="exportTxtBtn" type="button" class="secondary" disabled>Export redacted TXT</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="bn-grid-2" style="margin-top:0">
+          <div class="bn-field">
+            <label for="threshold">Confidence threshold: <strong id="thresholdVal">0.50</strong></label>
+            <input id="threshold" type="range" min="0.05" max="0.99" step="0.01" value="0.50" />
+          </div>
+          <div class="bn-field">
+            <label for="redactMode">Redaction replacement style</label>
+            <select id="redactMode" class="bn-select">
+              <option value="tag" selected>[PER] / [ORG] / [LOC] / [MISC]</option>
+              <option value="pseudonym">[PER_1] / [ORG_1] pseudonyms</option>
+              <option value="block">█ blocks</option>
+            </select>
+          </div>
+        </div>
+
+        <p class="bn-label" style="margin:0.6rem 0 0.2rem">Redact these entity classes:</p>
+        <div class="bn-toolbar" id="redactToggles" style="margin-top:0" role="group" aria-label="Per-entity-type redaction toggles"></div>
+
+        <div class="bn-progress-row">
+          <progress id="batchProgress" value="0" max="1" aria-label="Sequential FIFO batch progress"></progress>
+          <span class="bn-mono muted" id="progressLabel">idle</span>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="bn-metrics" aria-label="Batch summary telemetry">
+          <div class="bn-metric"><span>Docs completed</span><b id="mDocs">0 / 0</b></div>
+          <div class="bn-metric"><span>Entity mentions</span><b id="mMentions">–</b></div>
+          <div class="bn-metric"><span>Unique entities</span><b id="mUnique">–</b></div>
+          <div class="bn-metric"><span>Redactions</span><b id="mRedacted">–</b></div>
+          <div class="bn-metric"><span>Total latency</span><b id="mMs">–</b></div>
+          <div class="bn-metric"><span>NaN check</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="index-h">
+        <h2 id="index-h">2 · Deduplicated entity index</h2>
+        <div class="bn-table-wrap">
+          <table class="bn-table">
+            <caption class="bn-sr-only">Deduplicated entities extracted across the batch</caption>
+            <thead>
+              <tr>
+                <th scope="col">Type</th>
+                <th scope="col">Entity</th>
+                <th scope="col">Mentions</th>
+                <th scope="col">Docs</th>
+                <th scope="col">Max score</th>
+                <th scope="col">Mean score</th>
+              </tr>
+            </thead>
+            <tbody id="indexBody">
+              <tr><td colspan="6" class="muted">Run the batch indexer to populate the master entity index.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="docs-h">
+        <h2 id="docs-h">3 · Per-document highlights &amp; redacted output</h2>
+        <div class="bn-batch-list" id="batchResults">
+          <p class="muted">Run the batch queue to inspect highlighted entities and redacted text per document.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">How it works</h2>
+        <details class="show-code" data-src="../bert-ner-core.mjs" data-lines="1006-1050">
+          <summary>Show the code — bert-ner-core.mjs: parseRfc4180Csv() (ragged-safe CSV parser)</summary>
+        </details>
+        <details class="show-code" data-src="../bert-ner-core.mjs" data-lines="1244-1260">
+          <summary>Show the code — bert-ner-core.mjs: toEntityCsv() (OWASP formula-safe CSV w/ explicit headers)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        Model weights MIT (<a href="https://huggingface.co/dslim/bert-base-NER-uncased" target="_blank" rel="noopener">dslim/bert-base-NER-uncased</a>)
+        · <a href="../wild/">Next: Wild →</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        buildEntityIndex,
+        DEFAULT_THRESHOLD,
+        ENTITY_META,
+        ENTITY_TYPES,
+        filterSpans,
+        formatExportJson,
+        parseBatchUpload,
+        parseFiniteThreshold,
+        PRACTICAL_CORPUS,
+        redactEntities,
+        regroupEntities,
+        toEntityCsv,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../bert-ner-core.mjs";
+      import {
+        BertNerEngine,
+        bindTextDropAndPaste,
+        el,
+        isDisposedError,
+        readTextFile,
+        renderHighlighted,
+        renderRedacted,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../bert-ner.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new BertNerEngine();
+
+      const batchInput = $("batchInput");
+      const fileInput = $("fileInput");
+      const dropZone = $("dropZone");
+      const runBatchBtn = $("runBatchBtn");
+      const cancelBtn = $("cancelBtn");
+      const resetCorpusBtn = $("resetCorpusBtn");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportTxtBtn = $("exportTxtBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+      const threshold = $("threshold");
+      const thresholdVal = $("thresholdVal");
+      const redactModeSel = $("redactMode");
+      const batchProgress = $("batchProgress");
+      const progressLabel = $("progressLabel");
+      const runStatus = $("runStatus");
+      const indexBody = $("indexBody");
+      const batchResults = $("batchResults");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let uploadSeq = 0;
+      let queueDocs = PRACTICAL_CORPUS.map((d) => ({ ...d }));
+      let rawResults = [];
+      let renderedSnapshot = null;
+      const redactTypes = new Set(ENTITY_TYPES);
+
+      function setStatus(text, kind = "") {
+        runStatus.textContent = text;
+        runStatus.hidden = !text;
+        runStatus.classList.toggle("err", kind === "err");
+        runStatus.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        runBatchBtn.disabled = !modelReady || locked || !queueDocs.length;
+        cancelBtn.disabled = !busy;
+        resetCorpusBtn.disabled = locked;
+        fileInput.disabled = locked;
+        dropZone.classList.toggle("is-disabled", locked);
+        const hasSnapshot = Boolean(renderedSnapshot);
+        exportCsvBtn.disabled = locked || !hasSnapshot;
+        exportTxtBtn.disabled = locked || !hasSnapshot;
+        exportJsonBtn.disabled = locked || !hasSnapshot;
+      }
+
+      function renderRedactToggles() {
+        $("redactToggles").replaceChildren(
+          ...ENTITY_TYPES.map((t) => {
+            const cb = el("input", {
+              type: "checkbox",
+              id: `redact-${t}`,
+              checked: redactTypes.has(t),
+            });
+            cb.addEventListener("change", () => {
+              if (cb.checked) redactTypes.add(t);
+              else redactTypes.delete(t);
+              if (rawResults.length) void renderFromCache();
+            });
+            return el("label", { className: "bn-check", for: `redact-${t}` }, [
+              cb,
+              el("span", { className: "bn-mono", textContent: `[${t}]` }),
+              el("span", { className: "muted", textContent: ENTITY_META[t].label }),
+            ]);
+          }),
+        );
+      }
+
+      function clearResults(msg = "Run the batch queue to inspect highlighted entities and redacted text per document.") {
+        rawResults = [];
+        renderedSnapshot = null;
+        indexBody.replaceChildren(
+          el("tr", {}, el("td", { colSpan: 6, className: "muted", textContent: "No entities indexed yet." })),
+        );
+        batchResults.replaceChildren(el("p", { className: "muted", textContent: msg }));
+        $("mDocs").textContent = `0 / ${queueDocs.length}`;
+        $("mMentions").textContent = "–";
+        $("mUnique").textContent = "–";
+        $("mRedacted").textContent = "–";
+        $("mMs").textContent = "–";
+        $("mNan").textContent = "–";
+        syncControls();
+      }
+
+      async function renderFromCache() {
+        if (!rawResults.length) {
+          clearResults();
+          return;
+        }
+        const myRender = ++renderSeq;
+        const minScore = parseFiniteThreshold(threshold.value, DEFAULT_THRESHOLD);
+        const mode = redactModeSel.value || "tag";
+
+        const items = rawResults.map((r) => {
+          const grouped = regroupEntities(r.tokens, r.text, {
+            strategy: "simple",
+            id2label: engine.id2label,
+          });
+          const spans = filterSpans(grouped.allSpans, { minScore });
+          const redacted = redactEntities(r.text, spans, {
+            enabledTypes: redactTypes,
+            mode,
+          });
+          return { ...r, spans, redacted };
+        });
+
+        await yieldToMain();
+        if (myRender !== renderSeq) return;
+
+        const index = buildEntityIndex(items);
+        renderedSnapshot = { minScore, mode, items, index };
+
+        if (!index.length) {
+          indexBody.replaceChildren(
+            el("tr", {}, el("td", { colSpan: 6, className: "muted", textContent: "No entities at current threshold." })),
+          );
+        } else {
+          indexBody.replaceChildren(
+            ...index.slice(0, 150).map((e) =>
+              el("tr", {}, [
+                el("td", {}, el("span", { className: `bn-bio bn-${ENTITY_META[e.type]?.cls ?? "misc"}`, textContent: e.type })),
+                el("td", {}, el("strong", { textContent: e.text })),
+                el("td", { className: "bn-mono", textContent: String(e.mentions) }),
+                el("td", { className: "bn-mono", textContent: String(e.docCount) }),
+                el("td", { className: "bn-mono", textContent: `${(e.maxScore * 100).toFixed(1)}%` }),
+                el("td", { className: "bn-mono", textContent: `${(e.meanScore * 100).toFixed(1)}%` }),
+              ]),
+            ),
+          );
+        }
+
+        const cards = [];
+        let deadline = performance.now() + 40;
+        for (const item of items) {
+          const hi = el("div", { className: "bn-output" });
+          renderHighlighted(hi, item.text, item.spans, { emptyText: "Empty document." });
+          const red = el("div", { className: "bn-output mono" });
+          renderRedacted(red, item.redacted, { emptyText: "No text." });
+          cards.push(
+            el("div", { className: "bn-card" }, [
+              el("div", { className: "bn-toolbar", style: "margin:0 0 0.45rem;justify-content:space-between" }, [
+                el("strong", { textContent: `${item.id} · ${item.title}` }),
+                el("span", {
+                  className: "bn-mono muted",
+                  textContent: `${item.spans.length} entity(s) · ${item.redacted.redactedCount} redacted · ${item.ms} ms`,
+                }),
+              ]),
+              el("div", { className: "bn-grid-2", style: "margin-top:0.3rem" }, [
+                el("div", {}, [el("p", { className: "bn-label", style: "margin:0 0 0.25rem", textContent: "Extracted entities" }), hi]),
+                el("div", {}, [el("p", { className: "bn-label", style: "margin:0 0 0.25rem", textContent: "Redacted output" }), red]),
+              ]),
+            ]),
+          );
+          if (performance.now() >= deadline) {
+            await yieldToMain();
+            if (myRender !== renderSeq) return;
+            deadline = performance.now() + 40;
+          }
+        }
+        batchResults.replaceChildren(...cards);
+
+        const totalMentions = items.reduce((a, b) => a + b.spans.length, 0);
+        const totalRedacted = items.reduce((a, b) => a + b.redacted.redactedCount, 0);
+        const totalMs = items.reduce((a, b) => a + (b.ms || 0), 0);
+        const totalNan = items.reduce((a, b) => a + (b.nanCount || 0), 0);
+        $("mDocs").textContent = `${items.length} / ${queueDocs.length}`;
+        $("mMentions").textContent = String(totalMentions);
+        $("mUnique").textContent = String(index.length);
+        $("mRedacted").textContent = String(totalRedacted);
+        $("mMs").textContent = `${Math.round(totalMs)} ms`;
+        $("mNan").textContent = `${totalNan} NaN`;
+        $("mNan").className = totalNan === 0 ? "good" : "bad";
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || readingFile || !queueDocs.length) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        renderSeq += 1;
+        busy = true;
+        rawResults = [];
+        renderedSnapshot = null;
+        const docs = queueDocs.slice();
+        batchProgress.value = 0;
+        batchProgress.max = docs.length;
+        progressLabel.textContent = `0 / ${docs.length}`;
+        $("mDocs").textContent = `0 / ${docs.length}`;
+        syncControls();
+
+        try {
+          for (let i = 0; i < docs.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            setStatus(`Indexing item ${i + 1} / ${docs.length}: ${docs[i].title}…`);
+            const res = await engine.extract(docs[i].text, {
+              withProbs: false,
+              strategy: "simple",
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            rawResults.push({
+              id: docs[i].id,
+              title: docs[i].title,
+              text: docs[i].text,
+              tokens: res.tokens,
+              ms: res.pipelineMs,
+              nanCount: res.nanCount,
+            });
+            batchProgress.value = i + 1;
+            progressLabel.textContent = `${i + 1} / ${docs.length}`;
+            await renderFromCache();
+            if (mySeq !== runSeq || !modelReady) return;
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady) return;
+          }
+          if (mySeq === runSeq) {
+            setStatus(
+              `Batch complete: indexed ${rawResults.length} document(s), ${renderedSnapshot?.index?.length ?? 0} unique entities.`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Batch failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelBatch() {
+        if (!busy) return;
+        const completed = rawResults.length;
+        const total = queueDocs.length;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        hasInputError = false;
+        if (completed === 0) {
+          clearResults("Batch cancelled before first document completed.");
+        }
+        batchProgress.value = completed;
+        progressLabel.textContent = `cancelled (${completed} / ${total})`;
+        syncControls();
+        setStatus(`Batch cancelled cleanly (${completed} / ${total} completed).`);
+      }
+
+      async function handleIncomingFiles(files) {
+        if (busy || readingFile || !files?.length) return;
+        const myUpload = ++uploadSeq;
+        const myRun = runSeq;
+        readingFile = true;
+        hasInputError = false;
+        syncControls();
+        setStatus(`Reading ${files.length} file(s)…`);
+
+        const combined = [];
+        const notes = [];
+        let ok = false;
+        try {
+          for (const file of files) {
+            const raw = await readTextFile(file);
+            if (myUpload !== uploadSeq || myRun !== runSeq || busy) return;
+            const parsed = parseBatchUpload(raw, file.name);
+            combined.push(...parsed.docs);
+            notes.push(
+              parsed.detectedColumn
+                ? `${file.name} (${parsed.format}, col: ${parsed.detectedColumn} → ${parsed.docs.length})`
+                : `${file.name} (${parsed.format} → ${parsed.docs.length})`,
+            );
+          }
+          if (myUpload !== uploadSeq || myRun !== runSeq || busy) return;
+          ok = true;
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(`Upload error: ${err?.message ?? err}`, "err");
+          }
+          return;
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+
+        if (ok && myUpload === uploadSeq && myRun === runSeq) {
+          queueDocs = combined.slice(0, 200);
+          batchInput.value = queueDocs.map((d) => d.text).join("\n");
+          clearResults();
+          readingFile = false;
+          syncControls();
+          setStatus(`Loaded ${queueDocs.length} doc(s): ${notes.join("; ")}`, "ok");
+          if (modelReady) void runBatch();
+        }
+      }
+
+      const unbindDropPaste = bindTextDropAndPaste({
+        input: fileInput,
+        dropZone,
+        onFiles: handleIncomingFiles,
+        onTextPaste: async (txt) => {
+          const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (!lines.length) return;
+          queueDocs = lines.map((text, i) => ({ id: `paste-${i + 1}`, title: `Pasted · line ${i + 1}`, text }));
+          batchInput.value = queueDocs.map((d) => d.text).join("\n");
+          clearResults();
+          syncControls();
+          if (modelReady) void runBatch();
+        },
+        isLocked: () => busy || readingFile,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
+      });
+
+      batchInput.value = queueDocs.map((d) => d.text).join("\n");
+      renderRedactToggles();
+      clearResults();
+
+      batchInput.addEventListener("input", () => {
+        if (busy) return;
+        const lines = batchInput.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        queueDocs = lines.map((text, i) => ({ id: `doc-${i + 1}`, title: `Doc ${i + 1}`, text }));
+        clearResults("Queue edited — press Index & redact batch (FIFO).");
+      });
+
+      resetCorpusBtn.addEventListener("click", () => {
+        if (busy || readingFile) return;
+        queueDocs = PRACTICAL_CORPUS.map((d) => ({ ...d }));
+        batchInput.value = queueDocs.map((d) => d.text).join("\n");
+        clearResults();
+        if (modelReady) void runBatch();
+      });
+
+      runBatchBtn.addEventListener("click", () => void runBatch());
+      cancelBtn.addEventListener("click", cancelBatch);
+      threshold.addEventListener("input", () => {
+        thresholdVal.textContent = Number(threshold.value).toFixed(2);
+        if (rawResults.length) void renderFromCache();
+      });
+      redactModeSel.addEventListener("change", () => {
+        if (rawResults.length) void renderFromCache();
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        const csv = toEntityCsv(renderedSnapshot.items);
+        triggerBlobDownload("bert-base-ner-uncased-batch-entities.csv", csv, "text/csv;charset=utf-8");
+        setStatus("Exported formula-safe entity CSV.", "ok");
+      });
+
+      exportTxtBtn.addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        const txt = renderedSnapshot.items
+          .map((i) => `=== ${i.id} (${i.title}) ===\n${i.redacted.redactedText}\n`)
+          .join("\n");
+        triggerBlobDownload("bert-base-ner-uncased-redacted.txt", txt, "text/plain;charset=utf-8");
+        setStatus("Exported redacted TXT.", "ok");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        const json = formatExportJson({
+          threshold: renderedSnapshot.minScore,
+          redactMode: renderedSnapshot.mode,
+          redactTypes: [...redactTypes],
+          index: renderedSnapshot.index,
+          documents: renderedSnapshot.items.map((i) => ({
+            id: i.id,
+            title: i.title,
+            text: i.text,
+            redactedText: i.redacted.redactedText,
+            entities: i.spans,
+          })),
+        });
+        triggerBlobDownload("bert-base-ner-uncased-batch.json", json, "application/json;charset=utf-8");
+        setStatus("Exported batch JSON snapshot.", "ok");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "BERT-Base Uncased NER",
+        model: {
+          modelId: "Xenova/bert-base-NER-uncased",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          hasInputError = false;
+          syncControls();
+          if (queueDocs.length) void runBatch();
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          modelReady = false;
+          busy = false;
+          readingFile = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model released from memory — cached weights stay in browser storage.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        renderSeq += 1;
+        uploadSeq += 1;
+        busy = false;
+        readingFile = false;
+        unbindDropPaste();
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

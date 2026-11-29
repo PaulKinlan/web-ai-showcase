@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/bert-base-ner-uncased/basics/" />
+    <meta property="og:url" content="https://webai.show/models/bert-base-ner-uncased/basics/" />
+    <title>Basics: Uncased WordPiece BIO Decoding &amp; Case-Invariance Test · BERT-Base Uncased NER · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare aggregation_strategy (none vs simple vs first) side by side and run a live Original-Case vs lowercase vs ALL-CAPS invariance probe on Xenova/bert-base-NER-uncased (110.84 MB q8 WASM, MIT)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../bert-ner.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">bert-base-ner-uncased</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · token-classification · WASM q8 · 110.84 MB · MIT</p>
+      <h1>Inside Uncased WordPiece BIO Decoding</h1>
+      <p class="lede">
+        See two defining mechanics of <code>dslim/bert-base-NER-uncased</code> live: how
+        <code>aggregation_strategy</code> (<code>none</code> vs <code>simple</code> vs <code>first</code>) merges
+        <code>##</code> WordPieces into <code>B-</code>/<code>I-</code> entity spans, and why Original-Case,
+        all-lowercase, and ALL-CAPS inputs produce <strong>identical token IDs and logits</strong>.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="BERT-Base Uncased NER use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Uncased BIO &amp; Case Invariance</a>
+      <a href="../practical/">Practical · Batch Indexer &amp; Redactor</a>
+      <a href="../wild/">Wild · Polysemy &amp; Context Traps</a>
+      <a href="../multi-model/">Multi-model · Voice → Entity Graph</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="probe-h">
+        <h2 id="probe-h">1 · Sentence &amp; model loader</h2>
+        <div id="model-loader"></div>
+
+        <div class="bn-chips" id="presets" role="group" aria-label="WordPiece and case invariance presets"></div>
+
+        <label class="bn-upload is-compact" id="dropZone" for="fileInput">
+          <span>Load or drop a .txt / .md / .csv / .json sentence</span>
+          <input
+            id="fileInput"
+            type="file"
+            accept=".txt,.md,.csv,.json,text/plain"
+            aria-label="Load a local text file for Basics inspection"
+          />
+        </label>
+
+        <div class="bn-field" style="margin-top:0.65rem">
+          <label for="caseInput">Test sentence (try multi-syllable names, organizations, or mixed case)</label>
+          <textarea id="caseInput" class="bn-textarea" rows="3" spellcheck="false"></textarea>
+        </div>
+
+        <div class="bn-toolbar">
+          <button id="runBtn" type="button" disabled>Run BIO + Case-Invariance Probe</button>
+          <div class="bn-field" style="flex:1 1 12rem">
+            <label for="threshold">Confidence threshold: <strong id="thresholdVal">0.50</strong></label>
+            <input id="threshold" type="range" min="0.05" max="0.99" step="0.01" value="0.50" />
+          </div>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="agg-h">
+        <h2 id="agg-h">2 · Side-by-side <code>aggregation_strategy</code> comparison (<code>none</code> vs <code>simple</code> vs <code>first</code>)</h2>
+        <p class="muted">
+          Because Transformers.js 3.7.5 returns per-WordPiece predictions with <code>ignore_labels: []</code>, we
+          compare three real decoding strategies on the exact same forward-pass tokens and softmax probabilities:
+        </p>
+
+        <div class="bn-grid-3" id="strategyCards">
+          <div class="bn-card">
+            <h3><code>none</code> · Raw WordPieces</h3>
+            <p class="muted" style="font-size:0.82rem;margin-top:0">No <code>##</code> folding or BIO span merging — subwords appear individually.</p>
+            <div class="bn-output" id="stratNone"><span class="muted">Run probe to inspect.</span></div>
+          </div>
+          <div class="bn-card is-ref">
+            <h3><code>simple</code> · BIO Span Merge</h3>
+            <p class="muted" style="font-size:0.82rem;margin-top:0">Folds <code>##</code> pieces into whole words and merges consecutive <code>B-</code>/<code>I-</code> runs.</p>
+            <div class="bn-output" id="stratSimple"><span class="muted">Run probe to inspect.</span></div>
+          </div>
+          <div class="bn-card">
+            <h3><code>first</code> · First Subword Wins</h3>
+            <p class="muted" style="font-size:0.82rem;margin-top:0">Assigns each word the label &amp; score of its leading WordPiece, then BIO-merges.</p>
+            <div class="bn-output" id="stratFirst"><span class="muted">Run probe to inspect.</span></div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1rem">WordPiece boundary anatomy</h3>
+        <div class="bn-pieces" id="wordPills" aria-live="polite">
+          <span class="muted">Run the probe above to inspect WordPiece splits.</span>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="case-h">
+        <h2 id="case-h">3 · Original-Case vs lowercase vs ALL-CAPS Case-Invariance Test</h2>
+        <p class="muted">
+          <code>BertTokenizer</code> runs with <code>do_lower_case: true</code> (verified on
+          <code>Xenova/bert-base-NER-uncased</code>), so Original-Case, all-lowercase, and ALL-CAPS strings map to
+          bit-identical <code>input_ids</code> and identical output logits.
+        </p>
+
+        <div class="bn-grid-3" id="caseCards"></div>
+
+        <div class="bn-table-wrap" style="margin-top:0.85rem">
+          <table class="bn-table">
+            <caption class="bn-sr-only">Case-invariance verification across Original, lowercase, and ALL CAPS</caption>
+            <thead>
+              <tr>
+                <th scope="col">Variant</th>
+                <th scope="col">WordPieces</th>
+                <th scope="col">Entities</th>
+                <th scope="col">input_ids identical?</th>
+                <th scope="col">Max |Δlogit|</th>
+                <th scope="col">Span parity</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="caseBody">
+              <tr><td colspan="7" class="muted">Run the probe to verify case invariance.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="bio-h">
+        <h2 id="bio-h">4 · CoNLL-2003 9-tag BIO schema (<code>config.json</code> <code>id2label</code>)</h2>
+        <div class="bn-table-wrap">
+          <table class="bn-table">
+            <caption class="bn-sr-only">Exact 9 id2label entries from Xenova/bert-base-NER-uncased config.json</caption>
+            <thead>
+              <tr><th scope="col">ID</th><th scope="col">BIO Tag</th><th scope="col">Meaning</th></tr>
+            </thead>
+            <tbody id="labelBody"></tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../bert-ner-core.mjs" data-lines="857-893">
+          <summary>Show the code — bert-ner-core.mjs: analyzeCaseInvariance() (input_ids + logit delta check)</summary>
+        </details>
+        <details class="show-code" data-src="../bert-ner-core.mjs" data-lines="736-767">
+          <summary>Show the code — bert-ner-core.mjs: bioMerge() (B-/I- WordPiece span merging)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        Model weights MIT (<a href="https://huggingface.co/dslim/bert-base-NER-uncased" target="_blank" rel="noopener">dslim/bert-base-NER-uncased</a>)
+        · browser ONNX <a href="https://huggingface.co/Xenova/bert-base-NER-uncased" target="_blank" rel="noopener">Xenova/bert-base-NER-uncased</a>
+        · <a href="../practical/">Next: Practical →</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        analyzeCaseInvariance,
+        BASICS_PRESETS,
+        CASE_VARIANTS,
+        DEFAULT_THRESHOLD,
+        filterSpans,
+        LABEL_DESCRIPTIONS,
+        makeCaseVariant,
+        parseFiniteThreshold,
+        regroupEntities,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../bert-ner-core.mjs";
+      import {
+        BertNerEngine,
+        bindTextDropAndPaste,
+        el,
+        isDisposedError,
+        readTextFile,
+        renderHighlighted,
+      } from "../bert-ner.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new BertNerEngine();
+
+      const caseInput = $("caseInput");
+      const runBtn = $("runBtn");
+      const fileInput = $("fileInput");
+      const dropZone = $("dropZone");
+      const threshold = $("threshold");
+      const thresholdVal = $("thresholdVal");
+      const runStatus = $("runStatus");
+      const presetsEl = $("presets");
+      const wordPills = $("wordPills");
+      const caseCards = $("caseCards");
+      const caseBody = $("caseBody");
+
+      // Grounded 9-tag id2label table
+      $("labelBody").replaceChildren(
+        ...LABEL_DESCRIPTIONS.map((item) =>
+          el("tr", {}, [
+            el("td", { className: "bn-mono", textContent: String(item.id) }),
+            el("td", {}, el("code", { textContent: item.label })),
+            el("td", { textContent: item.meaning }),
+          ]),
+        ),
+      );
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let activePreset = BASICS_PRESETS[0].id;
+      let lastRuns = null; // { original, lower, upper }
+
+      function setStatus(text, kind = "") {
+        runStatus.textContent = text;
+        runStatus.hidden = !text;
+        runStatus.classList.toggle("err", kind === "err");
+        runStatus.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        runBtn.disabled = !modelReady || locked || !caseInput.value.trim();
+        fileInput.disabled = locked;
+        dropZone.classList.toggle("is-disabled", locked);
+        for (const b of presetsEl.querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function renderPresets() {
+        presetsEl.replaceChildren(
+          ...BASICS_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              className: "bn-chip",
+              dataset: { preset: p.id },
+              "aria-pressed": String(p.id === activePreset),
+              textContent: p.label,
+              onclick: () => {
+                if (busy || readingFile) return;
+                uploadSeq += 1;
+                hasInputError = false;
+                activePreset = p.id;
+                caseInput.value = p.text;
+                for (const b of presetsEl.querySelectorAll("button")) {
+                  b.setAttribute("aria-pressed", String(b.dataset.preset === p.id));
+                }
+                syncControls();
+                if (modelReady) void runProbe();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderFromRuns() {
+        if (!lastRuns) return;
+        const minScore = parseFiniteThreshold(threshold.value, DEFAULT_THRESHOLD);
+        const orig = lastRuns.original;
+
+        // 1. Side-by-side aggregation_strategy (none vs simple vs first)
+        const targets = [
+          { strategy: "none", el: $("stratNone") },
+          { strategy: "simple", el: $("stratSimple") },
+          { strategy: "first", el: $("stratFirst") },
+        ];
+        for (const t of targets) {
+          const grouped = regroupEntities(orig.tokens, orig.text, {
+            strategy: t.strategy,
+            id2label: engine.id2label,
+          });
+          const spans = filterSpans(grouped.allSpans, { minScore });
+          renderHighlighted(t.el, orig.text, spans, { emptyText: "No text." });
+        }
+
+        // 2. WordPiece anatomy pills (from simple grouping)
+        const simpleGrouped = regroupEntities(orig.tokens, orig.text, {
+          strategy: "simple",
+          id2label: engine.id2label,
+        });
+        wordPills.replaceChildren(
+          ...simpleGrouped.words.map((w) =>
+            el("div", { className: `bn-piece-box${w.disagreement ? " is-disagree" : ""}` }, [
+              el("div", { className: "bn-mono", textContent: w.pieces.map((p) => p.word).join(" ") }),
+              el("div", {
+                className: "bn-mono muted",
+                textContent: `${w.label} (${(w.score * 100).toFixed(0)}%)`,
+              }),
+            ]),
+          ),
+        );
+
+        // 3. Original vs lowercase vs ALL-CAPS cards & invariance table
+        const variantSummaries = {};
+        const cardEls = CASE_VARIANTS.map((v) => {
+          const r = lastRuns[v.id];
+          const grouped = regroupEntities(r.tokens, r.text, {
+            strategy: "simple",
+            id2label: engine.id2label,
+          });
+          const spans = filterSpans(grouped.allSpans, { minScore });
+          variantSummaries[v.id] = {
+            inputIds: r.inputIds,
+            headLogits: r.headLogits,
+            spans,
+            ms: r.pipelineMs,
+          };
+          const out = el("div", { className: "bn-output", style: "margin-top:0.4rem" });
+          renderHighlighted(out, r.text, spans, { emptyText: "No text." });
+          return el("div", { className: `bn-card${v.id === "original" ? " is-ref" : ""}` }, [
+            el("h3", { textContent: v.label }),
+            el("p", {
+              className: "bn-mono muted",
+              style: "margin:0",
+              textContent: `${spans.length} entity span(s) · ${r.inputIds?.length || 0} IDs`,
+            }),
+            out,
+          ]);
+        });
+        caseCards.replaceChildren(...cardEls);
+
+        const rows = analyzeCaseInvariance(variantSummaries);
+        caseBody.replaceChildren(
+          ...rows.map((row) =>
+            el("tr", {}, [
+              el("td", {}, el("strong", { textContent: row.label })),
+              el("td", { className: "bn-mono", textContent: String(row.tokenCount) }),
+              el("td", { className: "bn-mono", textContent: String(row.entityCount) }),
+              el("td", {
+                className: `bn-mono ${row.idsIdentical ? "good" : "bad"}`,
+                textContent: row.idsIdentical ? "identical" : "differs",
+              }),
+              el("td", { className: "bn-mono", textContent: row.maxLogitDiff.toFixed(6) }),
+              el("td", {
+                className: `bn-mono ${row.spansIdentical ? "good" : "warn"}`,
+                textContent: row.spansIdentical ? "100% match" : "differs",
+              }),
+              el("td", { className: "bn-mono", textContent: `${row.ms} ms` }),
+            ]),
+          ),
+        );
+      }
+
+      async function runProbe() {
+        if (!modelReady || busy || readingFile) return;
+        const baseText = caseInput.value.trim();
+        if (!baseText) {
+          hasInputError = true;
+          setStatus("Enter a sentence to run the BIO + case-invariance probe.", "err");
+          return;
+        }
+        hasInputError = false;
+        uploadSeq += 1;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running 3 casing variants sequentially in Web Worker…");
+        try {
+          const nextRuns = {};
+          for (const v of CASE_VARIANTS) {
+            const variantText = makeCaseVariant(baseText, v.id);
+            const res = await engine.extract(variantText, {
+              withProbs: true,
+              strategy: "simple",
+            });
+            if (seq !== runSeq || !modelReady) return;
+            nextRuns[v.id] = res;
+          }
+          lastRuns = nextRuns;
+          renderFromRuns();
+          setStatus(
+            `Probe complete across ${CASE_VARIANTS.length} casings (${nextRuns.original.inputIds?.length || 0} WordPiece IDs).`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Probe failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleIncomingFiles(files) {
+        if (busy || readingFile || !files?.length) return;
+        const file = files[0];
+        const myUpload = ++uploadSeq;
+        const myRun = runSeq;
+        readingFile = true;
+        hasInputError = false;
+        syncControls();
+        let text = "";
+        let ok = false;
+        try {
+          text = await readTextFile(file);
+          if (myUpload !== uploadSeq || myRun !== runSeq || busy) return;
+          ok = true;
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(`Upload failed: ${err?.message ?? err}`, "err");
+          }
+          return;
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+        if (ok && myUpload === uploadSeq && myRun === runSeq) {
+          activePreset = "";
+          renderPresets();
+          caseInput.value = text.split(/\r?\n/).find((l) => l.trim()) || text.slice(0, 400);
+          readingFile = false;
+          syncControls();
+          if (modelReady) void runProbe();
+        }
+      }
+
+      const unbindDropPaste = bindTextDropAndPaste({
+        input: fileInput,
+        dropZone,
+        onFiles: handleIncomingFiles,
+        onTextPaste: async (txt) => {
+          activePreset = "";
+          renderPresets();
+          caseInput.value = txt;
+          syncControls();
+          if (modelReady) void runProbe();
+        },
+        isLocked: () => busy || readingFile,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, "err");
+        },
+      });
+
+      caseInput.value = BASICS_PRESETS[0].text;
+      renderPresets();
+
+      runBtn.addEventListener("click", () => void runProbe());
+      threshold.addEventListener("input", () => {
+        thresholdVal.textContent = Number(threshold.value).toFixed(2);
+        renderFromRuns();
+      });
+      caseInput.addEventListener("input", () => {
+        activePreset = "";
+        for (const b of presetsEl.querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
+        syncControls();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "BERT-Base Uncased NER",
+        model: {
+          modelId: "Xenova/bert-base-NER-uncased",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          hasInputError = false;
+          syncControls();
+          if (caseInput.value.trim()) void runProbe();
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq += 1;
+          uploadSeq += 1;
+          modelReady = false;
+          busy = false;
+          readingFile = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model released from memory — cached weights stay in browser storage.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        busy = false;
+        readingFile = false;
+        unbindDropPaste();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
