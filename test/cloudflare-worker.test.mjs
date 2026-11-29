@@ -668,6 +668,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["text/csv", "application/json", "text/plain", "text/markdown"],
     sampleLocalFile: "app.js",
   },
+  "motion.webai.show": {
+    mount: "/showcases/motion-lab",
+    name: "Motion Lab — Spatial Camera, Air-Pinch, Posture Coach & Blendshape Theremin · Web AI Showcase",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/*", "video/*"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -774,7 +781,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["3d.webai.show", "darkroom.webai.show", "lens.webai.show", "vault.webai.show"],
+    ["3d.webai.show", "darkroom.webai.show", "lens.webai.show", "motion.webai.show", "vault.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(

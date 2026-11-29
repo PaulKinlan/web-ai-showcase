@@ -85,6 +85,16 @@ const PULSE_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const MOTION_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "image/*": Object.freeze([".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif"]),
+      "video/*": Object.freeze([".mp4", ".webm", ".mov", ".m4v"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -326,6 +336,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "📊",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: PULSE_FILE_HANDLERS,
+  }),
+  "motion.webai.show": Object.freeze({
+    host: "motion.webai.show",
+    slug: "motion-lab",
+    mount: "/showcases/motion-lab",
+    name: "Motion Lab — Spatial Camera, Air-Pinch, Posture Coach & Blendshape Theremin · Web AI Showcase",
+    shortName: "Motion Lab",
+    description:
+      "Real-time 60 fps spatial camera lab running MediaPipe Hand, Face, Pose, and Gesture models (~30 MB) off the main thread for hands-free Air-Pinch DOM control, ergonomic posture coaching, and blendshape Web Audio synthesis.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🖐️",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: MOTION_FILE_HANDLERS,
   }),
 });
 
