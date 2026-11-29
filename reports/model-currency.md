@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T01:46:45.422Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T02:12:15.025Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **375** · scanned: **375** · unique HF repos health-checked: **428**
-  (372 cited · 357 weight-serving · 43 config/tokenizer-only)
+- Built routes: **377** · scanned: **377** · unique HF repos health-checked: **432**
+  (374 cited · 359 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -235,6 +235,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `segformer-semantic` (transformers.js, q8): `Xenova/segformer-b0-finetuned-ade-512-512`
 - `mdeberta-zero-shot` (transformers.js, q8): `MoritzLaurer/mDeBERTa-v3-base-mnli-xnli`
 - `nomic-embed-text-v1-5` (unknown, q8): `nomic-ai/nomic-embed-text-v1.5`
+- `yolos-small` (unknown, q8): `Xenova/yolos-small`
 - `trocr-handwriting` (transformers.js, q8): `Xenova/trocr-small-handwritten`
 - `trocr-base-printed` (transformers.js, q8): `Xenova/trocr-base-printed`
 - `phishing-email-detection` (transformers.js, q8): `onnx-community/phishing-email-detection-distilbert_v2.4.1-ONNX`
@@ -250,6 +251,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
 - `tinyroberta-squad2` (transformers.js, q8): `onnx-community/tinyroberta-squad2-ONNX`
 - `opus-mt-es-en` (unknown, q8): `Xenova/opus-mt-es-en`
+- `convnextv2-tiny-1k-224` (transformers.js, q8): `Xenova/convnextv2-tiny-1k-224`
 - `segformer-b2-clothes` (transformers.js, q8): `Xenova/segformer_b2_clothes`
 - `distilbert-base-multilingual-cased-ner-hrl` (unknown, q8): `Xenova/distilbert-base-multilingual-cased-ner-hrl`
 - `opus-mt-zh-en` (transformers.js, q8): `Xenova/opus-mt-zh-en`
