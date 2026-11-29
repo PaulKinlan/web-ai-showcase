@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/showcases/room-studio/" />
+    <meta property="og:url" content="https://webai.show/showcases/room-studio/" />
+    <title>Room &amp; Scene Material Studio — Local Interior Visualizer · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress 3-model browser room & scene material studio in CPU WebAssembly (~64.55 MB total): SegFormer-B2 ADE20K surface masking (28.94 MB q8), D-FINE Small Obj365 furniture guard boxes (11.33 MB q8), and TinyCLIP ViT-8M/16 before-vs-after ambience shift scoring (24.28 MB q8)."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        css-layout (@container studio 2-col desktop vs stacked mobile layout, min-inline-size: 0, 0px horizontal overflow),
+        declarative-dialog-popover-control (popover="auto" + commandfor/command invokers + initStudioBar fallback on #studio-app-popover),
+        accessibility (WCAG AA design-system tokens only, >= 44x44px tap targets, keyboard canvas crosshair, polite role="status", zero raw hex, safe DOM construction only),
+        break-up-long-tasks (dedicated FIFO module Web Worker + yieldToMain() between SegFormer, D-FINE, and TinyCLIP stages).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Room &amp; Scene Material Studio</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Room &amp; Scene Material Studio</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/room-studio/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Launch <strong>Room &amp; Scene Material Studio</strong> on its dedicated origin to install it as an offline
+        desktop or mobile PWA with direct <code>image/*</code> file handlers.
+      </p>
+      <a class="button studio-popover-cta" href="https://room.webai.show" rel="noopener">
+        Open room.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>room.webai.show</code> keeps its own
+        ~64.55 MB weights. Staying on <strong>webai.show</strong> shares cached weights with the SegFormer-B2, D-FINE
+        Small Obj365, and TinyCLIP model pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Studio Workspace FIRST Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Interactive room canvas, surface picker, paint swatches, furniture guard, and ambience comparison"
+      >
+        <div class="rs-scene-bar">
+          <div class="rs-scene-presets" id="scenePresetRow" role="group" aria-label="Curated room and scene photos"></div>
+          <div class="rs-scene-actions" role="group" aria-label="Upload photo and run room analysis">
+            <label class="file-btn" for="photoFileInput">
+              <span>Upload Photo</span>
+              <input
+                type="file"
+                id="photoFileInput"
+                accept="image/*"
+                data-no-media-enhance
+                aria-label="Upload a local room or interior photo (PNG, JPEG, WebP, or AVIF)"
+              />
+            </label>
+            <button type="button" class="rs-analyze-btn" id="analyzeRoomBtn">Analyze Room</button>
+            <button type="button" class="secondary" id="resetEditsBtn" disabled>Reset</button>
+          </div>
+        </div>
+
+        <div class="rs-panes">
+          <!-- Left Column: Interactive Room Canvas + Split Compare Wipe -->
+          <div class="rs-col">
+            <div class="rs-canvas-bar">
+              <div class="rs-segmented" id="viewModeGroup" role="group" aria-label="Canvas display mode">
+                <button type="button" class="rs-seg-btn" data-view="split" aria-pressed="true">Split Compare</button>
+                <button type="button" class="rs-seg-btn" data-view="edited" aria-pressed="false">Edited</button>
+                <button type="button" class="rs-seg-btn" data-view="masks" aria-pressed="false" disabled>Masks</button>
+                <button type="button" class="rs-seg-btn" data-view="original" aria-pressed="false">Original</button>
+              </div>
+              <div class="rs-canvas-tools" role="group" aria-label="Furniture guard and export actions">
+                <button type="button" class="secondary rs-tool-btn" id="guardToggleBtn" aria-pressed="true">
+                  Protect Furniture
+                </button>
+                <button type="button" class="secondary rs-tool-btn" id="exportPngBtn" disabled>Export PNG</button>
+                <button type="button" class="secondary rs-tool-btn" id="exportJsonBtn" disabled>Spec JSON</button>
+              </div>
+            </div>
+
+            <div class="rs-stage-frame" id="stageFrame">
+              <div class="rs-viewport">
+                <div class="rs-canvas-box">
+                  <canvas
+                    id="stageCanvas"
+                    class="rs-canvas"
+                    tabindex="0"
+                    role="application"
+                    aria-label="Room Studio Canvas — click any surface after analysis to select it for repainting, drag the split divider to compare before and after, or use Arrow keys and Enter to pick a surface."
+                  ></canvas>
+                  <div class="rs-wipe-line" id="wipeLine" aria-hidden="true">
+                    <span class="rs-wipe-knob">⇄</span>
+                  </div>
+                  <span class="rs-corner-tag is-before" id="cornerBefore">Original</span>
+                  <span class="rs-corner-tag is-after" id="cornerAfter">Restyled</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rs-wipe-bar" id="wipeBar">
+              <label for="wipeRange">Compare Wipe</label>
+              <input
+                type="range"
+                id="wipeRange"
+                min="0"
+                max="100"
+                step="1"
+                value="52"
+                aria-label="Before and after split comparison position"
+              />
+              <output id="wipeOutput" for="wipeRange">52%</output>
+            </div>
+
+            <div class="rs-status-row">
+              <p class="status" id="studioStatus" role="status" aria-live="polite">
+                Loading Bedroom Interior… Photos stay strictly on your device.
+              </p>
+              <p class="rs-credit" id="sceneCredit"></p>
+            </div>
+          </div>
+
+          <!-- Right Column: Surfaces, Material & Lighting, Furniture Guard, Ambience Shift -->
+          <div class="rs-col">
+            <section class="rs-card" aria-labelledby="surfaces-h">
+              <div class="rs-card-head">
+                <h2 class="rs-card-title" id="surfaces-h">Surfaces</h2>
+                <span class="rs-card-meta" id="surfaceMeta">Run Analyze Room to segment</span>
+              </div>
+              <p class="rs-empty-note" id="surfaceEmpty">
+                Click <strong>Analyze Room</strong> to map walls, floor, ceiling, curtains, and fabrics — or click
+                directly on the photo once analyzed.
+              </p>
+              <div class="rs-surface-list" id="surfaceList" role="group" aria-label="Detected room surfaces"></div>
+            </section>
+
+            <section class="rs-card" aria-labelledby="materials-h">
+              <div class="rs-card-head">
+                <h2 class="rs-card-title" id="materials-h">Material &amp; Lighting</h2>
+                <button type="button" class="secondary rs-tool-btn" id="clearSurfaceBtn" disabled>
+                  Clear Surface
+                </button>
+              </div>
+              <div class="rs-swatch-grid" id="swatchGrid" role="group" aria-label="Architectural paint swatches"></div>
+              <div class="rs-custom-tint">
+                <label class="rs-color-picker" for="customTintInput">
+                  <input
+                    type="color"
+                    id="customTintInput"
+                    aria-label="Pick a custom paint color for the selected surface"
+                  />
+                  <span>Custom Paint Tint</span>
+                </label>
+              </div>
+              <div class="rs-sliders">
+                <div class="rs-slider-row">
+                  <label for="opacityInput">Paint Strength</label>
+                  <input type="range" id="opacityInput" min="0" max="100" step="2" value="80" />
+                  <output id="opacityOut" for="opacityInput">80%</output>
+                </div>
+                <div class="rs-slider-row">
+                  <label for="lightnessInput">Lightness</label>
+                  <input type="range" id="lightnessInput" min="-35" max="35" step="1" value="0" />
+                  <output id="lightnessOut" for="lightnessInput">0%</output>
+                </div>
+                <div class="rs-slider-row">
+                  <label for="saturationInput">Saturation</label>
+                  <input type="range" id="saturationInput" min="0" max="160" step="2" value="100" />
+                  <output id="saturationOut" for="saturationInput">100%</output>
+                </div>
+                <div class="rs-slider-row">
+                  <label for="warmthInput">Room Warmth</label>
+                  <input type="range" id="warmthInput" min="-100" max="100" step="2" value="0" />
+                  <output id="warmthOut" for="warmthInput">0</output>
+                </div>
+                <div class="rs-slider-row">
+                  <label for="contrastInput">Contrast</label>
+                  <input type="range" id="contrastInput" min="-30" max="30" step="1" value="0" />
+                  <output id="contrastOut" for="contrastInput">0%</output>
+                </div>
+              </div>
+            </section>
+
+            <section class="rs-card" aria-labelledby="guard-h">
+              <div class="rs-card-head">
+                <h2 class="rs-card-title" id="guard-h">Protected Items</h2>
+                <span class="rs-card-meta" id="guardMeta">0 protected</span>
+              </div>
+              <p class="rs-empty-note" id="guardEmpty">
+                Run <strong>Analyze Room</strong> to detect furniture, lamps, art, and decor to protect from paint
+                spill.
+              </p>
+              <div class="rs-guard-list" id="guardList" role="group" aria-label="Detected furniture guard toggles"></div>
+              <div class="rs-sliders">
+                <div class="rs-slider-row">
+                  <label for="guardPadInput">Guard Padding</label>
+                  <input type="range" id="guardPadInput" min="0" max="16" step="1" value="4" />
+                  <output id="guardPadOut" for="guardPadInput">4 px</output>
+                </div>
+                <div class="rs-slider-row">
+                  <label for="guardThreshInput">Confidence</label>
+                  <input type="range" id="guardThreshInput" min="15" max="75" step="1" value="28" />
+                  <output id="guardThreshOut" for="guardThreshInput">28%</output>
+                </div>
+              </div>
+            </section>
+
+            <section class="rs-card" aria-labelledby="ambience-h">
+              <div class="rs-card-head">
+                <h2 class="rs-card-title" id="ambience-h">Ambience Shift</h2>
+                <span class="rs-card-meta" id="ambienceMeta">Awaiting analysis</span>
+              </div>
+              <div class="rs-ambience-form">
+                <label for="ambienceInput" class="studio-sr-only">Comma-separated interior style queries</label>
+                <input
+                  type="text"
+                  id="ambienceInput"
+                  class="rs-ambience-input"
+                  aria-label="Comma-separated interior ambience styles to score before and after editing"
+                />
+                <button type="button" class="secondary" id="rescoreAmbienceBtn" disabled>Re-score</button>
+              </div>
+              <p class="rs-empty-note" id="ambienceEmpty">
+                Scores how your paint and lighting adjustments shift the room's perceived interior style compared to
+                the original photo.
+              </p>
+              <div class="rs-ambience-list" id="ambienceList" aria-label="Before versus after ambience scores"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below the Studio: Local Models & Pipeline Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="rs-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="rs-engine-sub">
+            Three CPU WebAssembly models (~64.55 MB total) run off the main thread in a dedicated worker with shared
+            browser caching.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Individual local model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · SegFormer-B2 Surfaces (28.94 MB q8)</p>
+            <div id="loader-segformer"></div>
+            <p class="rs-stage-sub"><code>Xenova/segformer-b2-finetuned-ade-512-512</code></p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · D-FINE Small Obj365 Guard (11.33 MB q8)</p>
+            <div id="loader-dfine"></div>
+            <p class="rs-stage-sub"><code>onnx-community/dfine_s_obj365-ONNX</code></p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 3 · TinyCLIP ViT-8M/16 Ambience (24.28 MB q8)</p>
+            <div id="loader-tinyclip"></div>
+            <p class="rs-stage-sub"><code>onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX</code></p>
+          </div>
+        </div>
+
+        <div class="rs-diag-row" aria-label="Pipeline inference timings and integrity telemetry">
+          <div class="rs-diag-cell">
+            <span>SegFormer-B2 (ADE20K)</span>
+            <strong id="diagSeg">Not loaded</strong>
+          </div>
+          <div class="rs-diag-cell">
+            <span>D-FINE Small (Obj365)</span>
+            <strong id="diagDfine">Not loaded</strong>
+          </div>
+          <div class="rs-diag-cell">
+            <span>TinyCLIP (Before / After)</span>
+            <strong id="diagClip">Not loaded</strong>
+          </div>
+          <div class="rs-diag-cell">
+            <span>Integrity &amp; Canvas</span>
+            <strong id="diagNan">0 NaN · 0×0</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture Overview & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Room &amp; Scene Material Studio Works</h2>
+          <p class="lede">
+            Three compact quantized ONNX models run sequentially inside one FIFO CPU WebAssembly worker — totaling
+            ~64.55 MB with zero WebGPU requirement and zero cloud uploads.
+          </p>
+        </div>
+
+        <div class="rs-model-grid">
+          <article class="rs-model-card">
+            <h3>1. Surface Segmentation</h3>
+            <p>
+              <a href="../../models/segformer-b2-finetuned-ade-512-512/">SegFormer-B2 ADE20K</a>
+              (<code>Xenova/segformer-b2-finetuned-ade-512-512</code>, 28.94 MB q8, NVIDIA Source Code License)
+              produces dense 150-class pixel masks for walls, floors, ceilings, curtains, rugs, beds, and sofas.
+            </p>
+          </article>
+          <article class="rs-model-card">
+            <h3>2. Furniture &amp; Decor Guard</h3>
+            <p>
+              <a href="../../models/dfine-small-obj365/">D-FINE Small Obj365</a>
+              (<code>onnx-community/dfine_s_obj365-ONNX</code>, 11.33 MB q8, Apache-2.0) detects 365 Objects365
+              interior categories — lamps, framed paintings, plants, pillows, chairs — masking them against paint spill.
+            </p>
+          </article>
+          <article class="rs-model-card">
+            <h3>3. Live Ambience Shift</h3>
+            <p>
+              <a href="../../models/tinyclip-vit-8m-16-text-3m-yfcc15m/">TinyCLIP ViT-8M/16</a>
+              (<code>onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX</code>, 24.28 MB q8, MIT) compares the
+              original and restyled frames against curated or custom interior style queries.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./worker.js" data-lines="162-380">
+          <summary>Show the code — 3-Model CPU WASM Inference Worker</summary>
+        </details>
+        <details class="show-code" data-src="./room-math.js" data-lines="415-551">
+          <summary>Show the code — Luminance-Preserving HSL Paint &amp; Furniture Guard Math</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="1196-1290">
+          <summary>Show the code — Chained Room Analysis Pipeline</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="1665-1760">
+          <summary>Show the code — Shared Model Loader &amp; Tucked Pack Registration</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <span>Part of <a href="../../">Web AI Showcase</a> · <a href="../">All Showcases</a></span>
+      <span>100% client-side CPU WASM · Zero bytes uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initRoomStudio } from "./app.js";
+
+      initRoomStudio({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
