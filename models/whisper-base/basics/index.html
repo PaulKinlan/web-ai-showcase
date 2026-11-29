@@ -1,0 +1,740 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/whisper-base/basics/" />
+    <meta property="og:url" content="https://webai.show/models/whisper-base/basics/" />
+    <title>Basics: Inside d_model=512, 30s Mel &amp; Chunk Stride — Whisper-Base · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore Whisper-Base's 6-layer d_model=512 speech representation, live <|transcribe|> vs <|translate|> decoder prefix tokens, 30s Log-Mel padding invariance (2s/5s/8s/11s), and chunk-stride sensitivity sweep (chunk_length_s / stride_length_s)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../whisper-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📐</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">whisper-base</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · d_model=512 6-layer representation · 30s Log-Mel &amp; chunk-stride sweep · WASM q8 · 76.91 MB</p>
+      <h1>Inside Whisper-Base: <em>d_model=512 6-Layer Speech Representation</em></h1>
+      <p class="lede">
+        Compare live <code>&lt;|transcribe|&gt;</code> vs <code>&lt;|translate|&gt;</code> prefix-token
+        conditioning across Whisper-Base's 6+6 <code>d_model=512</code> transformer stack, benchmark 2 s–11 s
+        slices across the fixed 30 s Log-Mel window, and measure chunk-stride sensitivity
+        (<code>chunk_length_s</code> / <code>stride_length_s</code>).
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Whisper-Base Multilingual use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · d_model=512 &amp; Chunk Stride</a>
+      <a href="../practical/">Practical · Subtitle Batcher</a>
+      <a href="../wild/">Wild · Stress &amp; Prompt Ablation</a>
+      <a href="../multi-model/">Multi-model · Voice → Topic Router</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0">1 · Whisper-Base Multilingual worker (76.91 MB q8 WASM)</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="cmp-h">
+        <h2 id="cmp-h" style="margin-top:0">2 · Live <code>&lt;|transcribe|&gt;</code> vs <code>&lt;|translate|&gt;</code> &amp; language-hint conditioning</h2>
+
+        <div class="wb-row">
+          <label for="clipSelect">
+            Audio clip
+            <select id="clipSelect">
+              <option value="fra" selected>French · Rimbaud ‘Illuminations’ (11.0 s · PD)</option>
+              <option value="spa">Spanish · Bécquer ‘Rimas’ (12.0 s · PD)</option>
+              <option value="deu">German · VoxPopuli Parliament (7.2 s · CC0)</option>
+              <option value="ita">Italian · Collodi ‘Pinocchio’ (12.0 s · PD)</option>
+              <option value="jpn">Japanese · FLEURS (12.1 s · CC BY 4.0)</option>
+              <option value="nld">Dutch · VoxPopuli Parliament (6.9 s · CC0)</option>
+              <option value="jfk">English · JFK inaugural (11.0 s · PD)</option>
+            </select>
+          </label>
+          <label for="langHintSelect">
+            Language hint (<code>&lt;|lang|&gt;</code>)
+            <select id="langHintSelect"></select>
+          </label>
+          <label for="tsSelect">
+            Timestamps token
+            <select id="tsSelect">
+              <option value="true" selected>Predict timestamps (omit &lt;|notimestamps|&gt;)</option>
+              <option value="false">Plain text (append &lt;|notimestamps|&gt; id 50363)</option>
+            </select>
+          </label>
+          <label class="wb-file-zone" id="fileDropZone">
+            <input
+              id="fileInput"
+              class="wb-file-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac"
+              aria-label="Upload custom audio for token space comparison and sweeps"
+            />
+            <span>Upload custom audio</span>
+          </label>
+        </div>
+
+        <div class="wb-row">
+          <button id="compareBtn" type="button" disabled>Compare Transcribe vs Translate</button>
+          <button id="sweepBtn" type="button" class="secondary" disabled>Run 2s / 5s / 8s / 11s sweep</button>
+          <button id="chunkSweepBtn" type="button" class="secondary" disabled>Run chunk-stride sensitivity sweep</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Whisper-Base above to compare <code>&lt;|transcribe|&gt;</code> vs <code>&lt;|translate|&gt;</code> and run the 30s Mel &amp; chunk-stride sweeps.
+        </p>
+
+        <div class="wb-audio-bar">
+          <audio id="player" class="wb-audio" controls preload="metadata" aria-label="Selected audio playback"></audio>
+          <span class="muted" id="clipMeta" style="font-family:var(--font-mono);font-size:0.8rem">Loading clip…</span>
+        </div>
+
+        <div class="wb-grid-2">
+          <div class="wb-card">
+            <h3>Pass A · <code>task: "transcribe"</code> (<code>&lt;|transcribe|&gt;</code> id 50359)</h3>
+            <div id="promptA" class="wb-token-strip"></div>
+            <p id="textA" class="wb-transcript" style="margin:0.5rem 0">Run comparison above to decode in native language.</p>
+            <p id="metaA" class="wb-note" style="font-family:var(--font-mono)">–</p>
+          </div>
+          <div class="wb-card">
+            <h3>Pass B · <code>task: "translate"</code> → English (<code>&lt;|translate|&gt;</code> id 50358)</h3>
+            <div id="promptB" class="wb-token-strip"></div>
+            <p id="textB" class="wb-transcript" style="margin:0.5rem 0">Run comparison above to translate speech directly to English.</p>
+            <p id="metaB" class="wb-note" style="font-family:var(--font-mono)">–</p>
+          </div>
+        </div>
+
+        <div class="wb-card" style="margin-top:0.75rem">
+          <h3>Step-0 <code>&lt;|lang|&gt;</code> detection softmax on active clip</h3>
+          <div id="langBars" aria-live="polite">
+            <p class="muted">Run comparison to inspect Whisper-Base's 99-language softmax distribution.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="mel-h">
+        <h2 id="mel-h" style="margin-top:0">3 · Fixed 30s Log-Mel window &amp; 2s / 5s / 8s / 11s invariance sweep</h2>
+        <p class="muted" style="margin-top:0">
+          Every slice is zero-padded to 30.0 s (480,000 samples → 3,000 mel frames × 80 bins) before the
+          6-layer <code>d_model=512</code> encoder runs, so encoder compute stays constant across short clips.
+        </p>
+
+        <canvas
+          id="melCanvas"
+          class="wb-mel-canvas"
+          width="820"
+          height="170"
+          role="img"
+          aria-label="80-bin Log-Mel spectrogram across Whisper-Base's 30-second zero-padded encoder window"
+        ></canvas>
+
+        <canvas
+          id="scalingCanvas"
+          class="wb-chart"
+          width="820"
+          height="220"
+          role="img"
+          aria-label="Measured Whisper-Base latency in milliseconds versus clip duration in seconds"
+        ></canvas>
+
+        <div class="wb-metrics" aria-label="Constant 30s window latency summary">
+          <div class="wb-metric"><span>2s vs 11s latency</span><strong id="mRange">–</strong></div>
+          <div class="wb-metric"><span>Mean latency</span><strong id="mMean">–</strong></div>
+          <div class="wb-metric"><span>Min–max spread</span><strong id="mSpread">–</strong></div>
+          <div class="wb-metric"><span>2s zero-pad waste</span><strong id="mPad">–</strong></div>
+          <div class="wb-metric"><span>NaN count</span><strong id="mNan">–</strong></div>
+        </div>
+
+        <div class="wb-table-wrap">
+          <table class="wb-table">
+            <caption class="wb-sr-only">Measured Whisper-Base latency, active frames, chunks, and transcript per sub-clip</caption>
+            <thead>
+              <tr>
+                <th scope="col">Sub-clip</th>
+                <th scope="col">Active frames / 3000</th>
+                <th scope="col">Zero-pad %</th>
+                <th scope="col">Measured ms</th>
+                <th scope="col">Detected lang</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="sweepBody">
+              <tr><td colspan="7" class="muted">Run the 2s / 5s / 8s / 11s sweep above to inspect real per-slice timings.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="chunk-h">
+        <h2 id="chunk-h" style="margin-top:0">4 · Chunk-stride sensitivity sweep (<code>chunk_length_s</code> / <code>stride_length_s</code>)</h2>
+        <p class="muted" style="margin-top:0">
+          Compare Whisper-Base's full 30 s encoder window against tighter sliding windows (15 s / 3 s,
+          8 s / 2 s, and hard-cut 6 s / 0 s stride) to inspect how boundary overlap affects latency,
+          chunk count, and transcript continuity on the active clip.
+        </p>
+
+        <div class="wb-table-wrap">
+          <table class="wb-table">
+            <caption class="wb-sr-only">Measured Whisper-Base chunk-stride sensitivity across window and overlap settings</caption>
+            <thead>
+              <tr>
+                <th scope="col">Window / stride</th>
+                <th scope="col">Measured ms</th>
+                <th scope="col">Chunks</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">NaN</th>
+                <th scope="col">Transcript</th>
+              </tr>
+            </thead>
+            <tbody id="chunkBody">
+              <tr><td colspan="6" class="muted">Run the chunk-stride sensitivity sweep above to compare window overlap settings.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">5 · Inspect prefix token builder &amp; 80-bin Log-Mel code</h2>
+        <details class="show-code" data-src="../whisper-base-core.mjs" data-lines="200-226">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>whisper-base-core.mjs</code> — <code>buildWhisperPromptTokens()</code> (SOT + <code>&lt;|lang|&gt;</code> + task + timestamps)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../whisper-base-core.mjs" data-lines="887-960">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>whisper-base-core.mjs</code> — <code>computeLogMelPreview()</code> (512-pt FFT + 80-bin Mel filterbank)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/Xenova/whisper-base" target="_blank" rel="noopener">Xenova/whisper-base</a>
+      (<strong>Apache-2.0</strong>) ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        CHUNKING_PRESETS,
+        computeFlatLatencyStats,
+        computeLogMelPreview,
+        encodeMonoWav,
+        estimatePaddingStats,
+        LANGUAGE_OPTIONS,
+        languageDisplayName,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        PRESET_CLIPS,
+        SAMPLE_RATE,
+        SCALING_DURATIONS,
+        sliceDurationSec,
+      } from "../whisper-base-core.mjs";
+      import {
+        bindDropZone,
+        decodeAudioToMono16k,
+        drawMelSpectrogram,
+        drawScalingChart,
+        el,
+        fetchPresetPcm,
+        formatDisposeStatus,
+        isDisposedError,
+        pcmToWavUrl,
+        renderLangBars,
+        renderPromptTokens,
+        revokeAudioUrl,
+        WhisperBaseEngine,
+      } from "../whisper-base.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new WhisperBaseEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let hasInputError = false;
+      let lastDisposeReason = "";
+      let cancelRequested = false;
+      let sourcePcm = null;
+      let sourceLabel = "French · Rimbaud";
+      let currentAudioUrl = null;
+      let hasComparison = false;
+      let sweepPoints = [];
+
+      function populateLanguageHints() {
+        const frag = document.createDocumentFragment();
+        for (const opt of LANGUAGE_OPTIONS) {
+          frag.append(el("option", { value: opt.code, textContent: opt.label }));
+        }
+        $("langHintSelect").replaceChildren(frag);
+        $("langHintSelect").value = "auto";
+      }
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function syncButtons() {
+        const locked = busy || readingSource;
+        const hasAudio = Boolean(sourcePcm && sourcePcm.length);
+        $("compareBtn").disabled = !modelReady || locked || !hasAudio;
+        $("sweepBtn").disabled = !modelReady || locked || !hasAudio;
+        $("chunkSweepBtn").disabled = !modelReady || locked || !hasAudio;
+        $("cancelBtn").disabled = !busy;
+        $("clipSelect").disabled = locked;
+        $("langHintSelect").disabled = locked;
+        $("tsSelect").disabled = locked;
+        $("fileInput").disabled = locked;
+      }
+
+      function resetOutputs() {
+        hasComparison = false;
+        sweepPoints = [];
+        renderPromptTokens($("promptA"), []);
+        renderPromptTokens($("promptB"), []);
+        renderLangBars($("langBars"), []);
+        $("textA").textContent = "Run comparison above to decode in native language.";
+        $("textB").textContent = "Run comparison above to translate speech directly to English.";
+        $("metaA").textContent = "–";
+        $("metaB").textContent = "–";
+        for (const id of ["mRange", "mMean", "mSpread", "mPad", "mNan"]) {
+          $(id).textContent = "–";
+        }
+        $("mNan").className = "";
+        $("sweepBody").replaceChildren(
+          el("tr", null, el("td", { colSpan: 7, className: "muted", textContent: "Run the 2s / 5s / 8s / 11s sweep above to inspect real per-slice timings." })),
+        );
+        $("chunkBody").replaceChildren(
+          el("tr", null, el("td", { colSpan: 6, className: "muted", textContent: "Run the chunk-stride sensitivity sweep above to compare window overlap settings." })),
+        );
+        drawScalingChart($("scalingCanvas"), []);
+      }
+
+      function setSourceAudio(pcm, label) {
+        sourcePcm = pcm;
+        sourceLabel = label;
+        resetOutputs();
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+        currentAudioUrl = pcmToWavUrl(pcm, encodeMonoWav, SAMPLE_RATE);
+        $("player").src = currentAudioUrl;
+        $("clipMeta").textContent = `${label} · ${(pcm.length / SAMPLE_RATE).toFixed(2)} s`;
+        drawMelSpectrogram($("melCanvas"), computeLogMelPreview(pcm, { cols: 150, padTo30s: true }));
+        syncButtons();
+      }
+
+      async function loadSelectedPreset(presetId) {
+        if (busy) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
+        const preset = PRESET_CLIPS.find((p) => p.id === presetId) || PRESET_CLIPS[1];
+        try {
+          const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
+          setSourceAudio(pcm, preset.shortLabel);
+          if (modelReady) void runCompare();
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function handleUpload(file) {
+        if (!file || busy || readingSource) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
+        try {
+          const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
+          if (!pcm.length) throw new Error("Decoded file has 0 samples.");
+          readingSource = false;
+          setSourceAudio(pcm, file.name);
+          if (modelReady) void runCompare();
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not decode ${file.name}: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runCompare() {
+        if (!modelReady || busy || readingSource || !sourcePcm || !sourcePcm.length) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        syncButtons();
+        const language = $("langHintSelect").value || "auto";
+        const returnTimestamps = $("tsSelect").value === "true";
+        const durSec = sourcePcm.length / SAMPLE_RATE;
+
+        try {
+          setStatus(`Pass A · Transcribing ${sourceLabel} (language: ${language})…`);
+          const resA = await engine.transcribe(sourcePcm, {
+            audioDur: durSec,
+            language,
+            task: "transcribe",
+            detectLanguage: true,
+            returnTimestamps,
+          });
+          if (mySeq !== runSeq || cancelRequested) {
+            if (cancelRequested) setStatus("Comparison cancelled after Pass A.");
+            return;
+          }
+
+          renderPromptTokens($("promptA"), resA.promptTokens || []);
+          renderLangBars($("langBars"), resA.langProbs || [], resA.usedLanguage);
+          $("textA").textContent = resA.text || "(no speech detected)";
+          $("metaA").textContent = `${resA.ms} ms · ${resA.tokens ?? "–"} tok · lang=${resA.usedLanguage} · ${resA.nanCount} NaN`;
+
+          setStatus(`Pass B · Translating ${sourceLabel} → English…`);
+          const resB = await engine.transcribe(sourcePcm, {
+            audioDur: durSec,
+            language: language === "auto" ? (resA.detectedLang || "en") : language,
+            task: "translate",
+            detectLanguage: false,
+            returnTimestamps,
+          });
+          if (mySeq !== runSeq) return;
+
+          renderPromptTokens($("promptB"), resB.promptTokens || []);
+          $("textB").textContent = resB.text || "(no speech detected)";
+          $("metaB").textContent = `${resB.ms} ms · ${resB.tokens ?? "–"} tok · lang=${resB.usedLanguage} · ${resB.nanCount} NaN`;
+          hasComparison = true;
+
+          const detSummary = resA.detectedLang
+            ? `${languageDisplayName(resA.detectedLang)} (${(resA.detectedProb * 100).toFixed(0)}%)`
+            : resA.usedLanguage;
+          setStatus(
+            `Compared transcribe (${resA.ms} ms) vs translate→EN (${resB.ms} ms) · detected ${detSummary}.`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Comparison failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runSweep() {
+        if (!modelReady || busy || readingSource || !sourcePcm || !sourcePcm.length) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        syncButtons();
+
+        const totalDur = sourcePcm.length / SAMPLE_RATE;
+        const targets = SCALING_DURATIONS.filter((d) => d <= totalDur + 0.05);
+        if (!targets.length) targets.push(Number(totalDur.toFixed(2)));
+
+        const language = $("langHintSelect").value || "auto";
+        const returnTimestamps = $("tsSelect").value === "true";
+        const rows = [];
+        let totalNan = 0;
+
+        try {
+          for (const d of targets) {
+            if (cancelRequested || mySeq !== runSeq) break;
+            const sub = sliceDurationSec(sourcePcm, d, SAMPLE_RATE);
+            const actualDur = sub.length / SAMPLE_RATE;
+            const pad = estimatePaddingStats(actualDur);
+            setStatus(`Benchmarking ${actualDur.toFixed(1)} s slice (${pad.actualFrames} active / 3000 frames)…`);
+            const res = await engine.transcribe(sub, {
+              audioDur: actualDur,
+              language,
+              task: "transcribe",
+              detectLanguage: true,
+              returnTimestamps,
+            });
+            if (mySeq !== runSeq) return;
+            totalNan += res.nanCount || 0;
+            rows.push({
+              durationSec: Number(actualDur.toFixed(2)),
+              activeFrames: pad.actualFrames,
+              padPct: (pad.padFraction * 100).toFixed(1),
+              ms: res.ms,
+              lang: res.detectedLang ? `${res.detectedLang} (${(res.detectedProb * 100).toFixed(0)}%)` : res.usedLanguage,
+              tokens: res.tokens ?? "–",
+              text: res.text || "(no speech)",
+            });
+          }
+          if (mySeq !== runSeq) return;
+
+          sweepPoints = rows;
+          drawScalingChart($("scalingCanvas"), rows);
+
+          const stats = computeFlatLatencyStats(rows);
+          if (rows.length >= 2) {
+            $("mRange").textContent = `${rows[0].ms} ms → ${rows[rows.length - 1].ms} ms`;
+            $("mMean").textContent = `${Math.round(stats.meanMs)} ms`;
+            $("mSpread").textContent = `${Math.round(stats.spreadMs)} ms`;
+            $("mPad").textContent = `${rows[0].padPct}%`;
+          }
+          const nanEl = $("mNan");
+          nanEl.textContent = String(totalNan);
+          nanEl.className = totalNan === 0 ? "good" : "bad";
+
+          const frag = document.createDocumentFragment();
+          for (const r of rows) {
+            frag.append(
+              el(
+                "tr",
+                null,
+                el("td", { className: "mono", textContent: `${r.durationSec.toFixed(2)} s` }),
+                el("td", { className: "mono", textContent: `${r.activeFrames} / 3000` }),
+                el("td", { className: "mono", textContent: `${r.padPct}%` }),
+                el("td", { className: "mono", textContent: `${r.ms} ms` }),
+                el("td", { className: "mono", textContent: r.lang }),
+                el("td", { className: "mono", textContent: String(r.tokens) }),
+                el("td", { textContent: r.text }),
+              ),
+            );
+          }
+          $("sweepBody").replaceChildren(frag);
+
+          if (cancelRequested) {
+            setStatus(`Sweep cancelled after ${rows.length} slice(s).`);
+          } else {
+            setStatus(
+              `Measured ${rows.length} slices: mean ${Math.round(stats.meanMs)} ms, spread ${Math.round(stats.spreadMs)} ms (${totalNan} NaN).`,
+              "ok",
+            );
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Sweep failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runChunkStrideSweep() {
+        if (!modelReady || busy || readingSource || !sourcePcm || !sourcePcm.length) return;
+        const mySeq = ++runSeq;
+        cancelRequested = false;
+        busy = true;
+        syncButtons();
+
+        const language = $("langHintSelect").value || "auto";
+        const returnTimestamps = $("tsSelect").value === "true";
+        const durSec = sourcePcm.length / SAMPLE_RATE;
+        const rows = [];
+
+        try {
+          for (const cfg of CHUNKING_PRESETS) {
+            if (cancelRequested || mySeq !== runSeq) break;
+            setStatus(`Benchmarking ${cfg.label}…`);
+            const res = await engine.transcribe(sourcePcm, {
+              audioDur: durSec,
+              language,
+              task: "transcribe",
+              detectLanguage: false,
+              returnTimestamps,
+              chunkLengthS: cfg.chunkLengthS,
+              strideLengthS: cfg.strideLengthS,
+            });
+            if (mySeq !== runSeq) return;
+            rows.push({
+              label: cfg.label,
+              ms: res.ms,
+              chunks: res.chunks?.length ?? 0,
+              tokens: res.tokens ?? "–",
+              nanCount: res.nanCount || 0,
+              text: res.text || "(no speech)",
+            });
+          }
+          if (mySeq !== runSeq) return;
+
+          const frag = document.createDocumentFragment();
+          for (const r of rows) {
+            frag.append(
+              el(
+                "tr",
+                null,
+                el("td", { className: "mono", textContent: r.label }),
+                el("td", { className: "mono", textContent: `${r.ms} ms` }),
+                el("td", { className: "mono", textContent: String(r.chunks) }),
+                el("td", { className: "mono", textContent: String(r.tokens) }),
+                el("td", { className: "mono", textContent: String(r.nanCount) }),
+                el("td", { textContent: r.text }),
+              ),
+            );
+          }
+          $("chunkBody").replaceChildren(frag);
+
+          if (cancelRequested) {
+            setStatus(`Chunk-stride sweep cancelled after ${rows.length} config(s).`);
+          } else {
+            setStatus(`Chunk-stride sweep complete across ${rows.length} window/overlap configurations.`, "ok");
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Chunk-stride sweep failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncButtons();
+          }
+        }
+      }
+
+      $("clipSelect").addEventListener("change", () => void loadSelectedPreset($("clipSelect").value));
+      $("langHintSelect").addEventListener("change", () => {
+        resetOutputs();
+        if (modelReady && sourcePcm && !busy) void runCompare();
+      });
+      $("tsSelect").addEventListener("change", () => {
+        resetOutputs();
+        if (modelReady && sourcePcm && !busy) void runCompare();
+      });
+      $("compareBtn").addEventListener("click", () => {
+        hasInputError = false;
+        void runCompare();
+      });
+      $("sweepBtn").addEventListener("click", () => {
+        hasInputError = false;
+        void runSweep();
+      });
+      $("chunkSweepBtn").addEventListener("click", () => {
+        hasInputError = false;
+        void runChunkStrideSweep();
+      });
+      $("cancelBtn").addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        setStatus("Cancelling after active slice completes…");
+      });
+      $("fileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) void handleUpload(f);
+        e.target.value = "";
+      });
+      const unbindDrop = bindDropZone($("fileDropZone"), (files) => {
+        const f = files?.[0];
+        if (f) void handleUpload(f);
+      });
+
+      populateLanguageHints();
+      void loadSelectedPreset("fra");
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Whisper-Base Multilingual",
+        model: {
+          modelId: "Xenova/whisper-base",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (!busy && !readingSource && !hasInputError && sourcePcm && !hasComparison) {
+            void runCompare();
+          } else if (!busy && !readingSource && !hasInputError) {
+            setStatus("Whisper-Base Multilingual ready — compare tasks or run the 30s & chunk-stride sweeps.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncButtons();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          engine.dispose(reason || "Whisper-Base released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          hasInputError = false;
+          syncButtons();
+          const msg = formatDisposeStatus("Whisper-Base Multilingual", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      window.addEventListener("resize", () => {
+        if (sourcePcm) {
+          drawMelSpectrogram($("melCanvas"), computeLogMelPreview(sourcePcm, { cols: 150, padTo30s: true }));
+          drawScalingChart($("scalingCanvas"), sweepPoints);
+        }
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        sourceSeq += 1;
+        busy = false;
+        readingSource = false;
+        unbindDrop();
+        engine.dispose("Page unloading");
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+      });
+    </script>
+  </body>
+</html>
