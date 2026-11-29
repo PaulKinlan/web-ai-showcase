@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:41:18.591Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:42:41.712Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **444** · scanned: **444** · unique HF repos health-checked: **546**
-  (440 cited · 419 weight-serving · 46 config/tokenizer-only)
+- Built routes: **446** · scanned: **446** · unique HF repos health-checked: **550**
+  (442 cited · 421 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -182,9 +182,11 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `bert-ner` (transformers.js, q8): `Xenova/bert-base-NER`
 - `biomedical-ner` (transformers.js, q8): `onnx-community/biomedical-ner-all-ONNX`
 - `japanese-xlsr-asr` (transformers.js, fp32): `FinDIT-Studio/wav2vec2-large-xlsr-53-japanese-onnx` · config-only: `jonatasgrosman/wav2vec2-large-xlsr-53-japanese`
+- `paraphrase-minilm-l3-v2` (transformers.js, q8): `Xenova/paraphrase-MiniLM-L3-v2`
 - `siglip-zero-shot` (transformers.js, q8): `Xenova/siglip-base-patch16-224`
 - `siglip2-zero-shot` (transformers.js, q8): `onnx-community/siglip2-base-patch16-224-ONNX`
 - `wav2vec2-asr` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/wav2vec2-base-960h`
+- `paraphrase-mpnet-base-v2` (transformers.js, q8): `Xenova/paraphrase-mpnet-base-v2`
 - `stanford-deidentifier-base` (transformers.js, q8): `onnx-community/stanford-deidentifier-base-ONNX`
 - `distil-whisper-asr` (transformers.js, q8): `distil-whisper/distil-small.en`
 - `chinese-xlsr-asr` (transformers.js, q4): `onnx-community/wav2vec2-large-xlsr-53-chinese-zh-cn-ONNX`

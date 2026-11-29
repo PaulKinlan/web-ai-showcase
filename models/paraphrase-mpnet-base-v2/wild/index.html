@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/paraphrase-mpnet-base-v2/wild/" />
+    <meta property="og:url" content="https://webai.show/models/paraphrase-mpnet-base-v2/wild/" />
+    <title>Wild: Negation Blindspot &amp; 512-Token Stress Probes — paraphrase-mpnet-base-v2 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Adversarial paraphrase stress-testing for Xenova/paraphrase-mpnet-base-v2 (110.80 MB q8 WASM) with mid-suite Cancel: Symmetric Reordering, Negation Blindspot, Numeric Flip, Subject-Object Swap, Register Shift, and 512-Tok Window vs 128-Tok Cutoff."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../paraphrase-mpnet.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⚡</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">paraphrase-mpnet-base-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">wild</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Wild · Bi-Encoder Failure Modes, Negation Traps &amp; 512 vs 128 Token Cutoff</p>
+      <h1>Adversarial Stress Suite: Where <em>768-d Bi-Encoders</em> Shine &amp; Break</h1>
+      <p class="lede">
+        <code>paraphrase-mpnet-base-v2</code> handles syntactic reordering, register shifts, and 512-token tails far
+        better than 128-token encoders—yet symmetric mean pooling still blurs <strong>negation reversals</strong> and
+        <strong>subject–object swaps</strong>. Run all 6 live probes or test your own <code>(A, B, C)</code> triplet below.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="paraphrase-mpnet-base-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Mean vs CLS &amp; 512-tok</a>
+      <a href="../practical/">Practical: Ticket Deduplicator</a>
+      <a href="./" aria-current="page">Wild: Negation &amp; Cutoff Probes</a>
+      <a href="../multi-model/">Multi-model: Bi-Encoder → NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="suite-h">
+        <h2 id="suite-h" style="margin-top:0">1. Load Model &amp; Run 6-Probe Stress Suite</h2>
+        <div id="loaderMount"></div>
+
+        <div class="pm-toolbar">
+          <div class="pm-field" style="margin:0;min-inline-size:11rem">
+            <label for="seqLimitSelect">Sequence Window</label>
+            <select id="seqLimitSelect">
+              <option value="512" selected>512 tok (Canonical MPNet Budget)</option>
+              <option value="128">128 tok (Simulated Short Cutoff)</option>
+            </select>
+          </div>
+          <button id="runSuiteBtn" type="button" disabled>Run All 6 Stress Probes</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Suite</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="pm-progress-row">
+          <progress id="suiteProgress" value="0" max="6" aria-label="Stress suite progress"></progress>
+          <span class="pm-mono muted" id="suiteProgLabel">idle</span>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+
+        <div class="pm-metrics" id="metricsRow" hidden>
+          <div class="pm-metric"><span>Probes Passed</span><b id="mPassed">–</b></div>
+          <div class="pm-metric"><span>Mean Margin</span><b id="mMeanMargin">–</b></div>
+          <div class="pm-metric"><span>Total Time</span><b id="mMs">–</b></div>
+          <div class="pm-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="pm-split">
+          <div class="pm-card">
+            <h3>Empirical Margin Chart: cos(A, B) − cos(A, C)</h3>
+            <canvas
+              id="probeCanvas"
+              class="pm-canvas"
+              role="img"
+              aria-label="Bar chart of live cosine margins across all 6 stress probes"
+            ></canvas>
+          </div>
+          <div class="pm-card">
+            <h3>Probe Findings Table</h3>
+            <div class="pm-table-wrap">
+              <table class="pm-table">
+                <caption class="pm-sr-only">Live probe cosine(A,B), cosine(A,C), margin, and token counts</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Probe</th>
+                    <th scope="col">cos(A,B)</th>
+                    <th scope="col">cos(A,C)</th>
+                    <th scope="col">Margin</th>
+                    <th scope="col">Tokens</th>
+                  </tr>
+                </thead>
+                <tbody id="probeTbody">
+                  <tr><td colspan="5" class="muted">Run the 6-probe suite to measure live strengths and blindspots.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="custom-h">
+        <h2 id="custom-h" style="margin-top:0">2. Interactive Custom Triplet Lab (A vs B vs C)</h2>
+        <div class="pm-chips" id="probeChips" role="group" aria-label="Load a stress probe into triplet editor"></div>
+
+        <div class="pm-field">
+          <label for="customA">Anchor Statement (A)</label>
+          <input id="customA" type="text" autocomplete="off" />
+        </div>
+        <div class="pm-field">
+          <label for="customB">True Paraphrase (B)</label>
+          <textarea id="customB" rows="3"></textarea>
+        </div>
+        <div class="pm-field">
+          <label for="customC">Adversarial / Negated Trap (C)</label>
+          <textarea id="customC" rows="3"></textarea>
+        </div>
+
+        <div class="pm-toolbar">
+          <button id="runCustomBtn" type="button" disabled>Score Triplet (A vs B &amp; C)</button>
+        </div>
+
+        <div class="pm-metrics" id="customMetrics" hidden>
+          <div class="pm-metric"><span>cos(A, B)</span><b id="cCosAB">–</b></div>
+          <div class="pm-metric"><span>cos(A, C)</span><b id="cCosAC">–</b></div>
+          <div class="pm-metric"><span>Margin (B − C)</span><b id="cMargin">–</b></div>
+          <div class="pm-metric"><span>Tokens (A / B / C)</span><b id="cTokens">–</b></div>
+          <div class="pm-metric"><span>NaN Check</span><b id="cNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../paraphrase-mpnet-core.mjs" data-lines="111-133">
+          <summary>Show the code: Cosine similarity &amp; symmetric matrix calculation (paraphrase-mpnet-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../paraphrase-mpnet.js" data-lines="812-873">
+          <summary>Show the code: HiDPI adversarial margin chart renderer (paraphrase-mpnet.js)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../multi-model/">Next: Multi-model (Bi-Encoder → NLI Verifier) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        cosineSimilarity,
+        formatExportCsv,
+        formatExportJson,
+        POOLING,
+        SENTENCE_TRANSFORMER_MAX_SEQ,
+        SHORT_WINDOW_MAX_SEQ,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+        WILD_PROBES,
+      } from "../paraphrase-mpnet-core.mjs";
+      import {
+        isDisposedError,
+        ParaphraseMpnetEngine,
+        renderAdversarialChartCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../paraphrase-mpnet.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new ParaphraseMpnetEngine();
+
+      let activeProbe = WILD_PROBES[0];
+      let modelReady = false;
+      let suiteBusy = false;
+      let customBusy = false;
+      let cancelRequested = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let suiteResults = [];
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function isLocked() {
+        return suiteBusy || customBusy;
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        $("runSuiteBtn").disabled = !modelReady || locked;
+        $("cancelBtn").disabled = !suiteBusy;
+        $("runCustomBtn").disabled = !modelReady || locked;
+        $("seqLimitSelect").disabled = locked;
+        $("customA").disabled = locked;
+        $("customB").disabled = locked;
+        $("customC").disabled = locked;
+        $("exportCsvBtn").disabled = locked || suiteResults.length === 0;
+        $("exportJsonBtn").disabled = locked || suiteResults.length === 0;
+        for (const b of $("probeChips").querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(modelReady ? "Ready." : "");
+        }
+        syncControls();
+      }
+
+      function clearSuiteVisuals() {
+        suiteResults = [];
+        $("metricsRow").hidden = true;
+        $("customMetrics").hidden = true;
+        $("suiteProgress").value = 0;
+        $("suiteProgress").max = WILD_PROBES.length;
+        $("suiteProgLabel").textContent = "idle";
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 5;
+        td.className = "muted";
+        td.textContent = "Run the 6-probe suite to measure live strengths and blindspots.";
+        tr.append(td);
+        $("probeTbody").replaceChildren(tr);
+        const c = $("probeCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function renderProbeChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of WILD_PROBES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "pm-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activeProbe.id));
+          btn.addEventListener("click", () => {
+            if (isLocked()) return;
+            loadProbeIntoCustom(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("probeChips").replaceChildren(frag);
+      }
+
+      function loadProbeIntoCustom(probe, { autoRun = false } = {}) {
+        activeProbe = probe;
+        clearInputError();
+        $("customA").value = probe.a;
+        $("customB").value = probe.b;
+        $("customC").value = probe.c;
+        renderProbeChips();
+        if (autoRun && modelReady) void runCustomTriplet();
+      }
+
+      function renderSuiteResults() {
+        if (!suiteResults.length) return;
+        $("metricsRow").hidden = false;
+        const passed = suiteResults.filter((r) => r.passed).length;
+        const meanMargin = suiteResults.reduce((s, r) => s + r.margin, 0) / suiteResults.length;
+        const totalMs = suiteResults.reduce((s, r) => s + r.ms, 0);
+        const totalNan = suiteResults.reduce((s, r) => s + r.nanCount, 0);
+
+        $("mPassed").textContent = `${passed}/${suiteResults.length}`;
+        $("mMeanMargin").textContent = `${meanMargin >= 0 ? "+" : ""}${meanMargin.toFixed(4)}`;
+        $("mMeanMargin").className = meanMargin >= 0 ? "is-good" : "is-bad";
+        $("mMs").textContent = `${totalMs} ms`;
+        $("mNan").textContent = `${totalNan} NaN`;
+        $("mNan").className = totalNan === 0 ? "is-good" : "is-bad";
+
+        renderAdversarialChartCanvas($("probeCanvas"), suiteResults);
+
+        const frag = document.createDocumentFragment();
+        for (const r of suiteResults) {
+          const tr = document.createElement("tr");
+          const cells = [
+            { val: `${r.label} (${r.passed ? "PASS" : "TRAP"})`, cls: "" },
+            { val: r.cosAB.toFixed(4), cls: "pm-mono" },
+            { val: r.cosAC.toFixed(4), cls: "pm-mono" },
+            { val: `${r.margin >= 0 ? "+" : ""}${r.margin.toFixed(4)}`, cls: "pm-mono" },
+            { val: `${r.tokA}/${r.tokB}/${r.tokC}${r.tokB > r.seqLimit ? " trunc" : ""}`, cls: "pm-mono" },
+          ];
+          for (const c of cells) {
+            const td = document.createElement("td");
+            if (c.cls) td.className = c.cls;
+            td.textContent = c.val;
+            tr.append(td);
+          }
+          frag.append(tr);
+        }
+        $("probeTbody").replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runAllProbes() {
+        if (!modelReady || isLocked()) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        suiteBusy = true;
+        cancelRequested = false;
+        suiteResults = [];
+        $("metricsRow").hidden = true;
+        $("suiteProgress").max = WILD_PROBES.length;
+        $("suiteProgress").value = 0;
+        $("suiteProgLabel").textContent = `0/${WILD_PROBES.length}`;
+        syncControls();
+
+        const seqLimit = Number($("seqLimitSelect").value) === SHORT_WINDOW_MAX_SEQ
+          ? SHORT_WINDOW_MAX_SEQ
+          : SENTENCE_TRANSFORMER_MAX_SEQ;
+        setStatus(`Running 6 adversarial probes (${seqLimit}-tok limit)…`);
+
+        try {
+          for (let i = 0; i < WILD_PROBES.length; i++) {
+            if (cancelRequested || mySeq !== runSeq || !modelReady) {
+              $("suiteProgress").value = 0;
+              $("suiteProgLabel").textContent = "cancelled";
+              setStatus(`Stress suite cancelled cleanly after ${i}/${WILD_PROBES.length} probe(s).`);
+              return;
+            }
+            const p = WILD_PROBES[i];
+            const out = await engine.embed([p.a, p.b, p.c], { pooling: POOLING, seqLimit });
+            if (cancelRequested || mySeq !== runSeq || !modelReady) {
+              $("suiteProgress").value = 0;
+              $("suiteProgLabel").textContent = "cancelled";
+              setStatus(`Stress suite cancelled cleanly after ${i + 1}/${WILD_PROBES.length} probe(s).`);
+              return;
+            }
+            const cosAB = cosineSimilarity(out.embeddings[0], out.embeddings[1]);
+            const cosAC = cosineSimilarity(out.embeddings[0], out.embeddings[2]);
+            const margin = cosAB - cosAC;
+            suiteResults.push({
+              id: p.id,
+              label: p.label,
+              cosAB,
+              cosAC,
+              margin,
+              passed: margin > 0,
+              tokA: out.tokenCounts[0] ?? 0,
+              tokB: out.tokenCounts[1] ?? 0,
+              tokC: out.tokenCounts[2] ?? 0,
+              seqLimit: out.seqLimit,
+              ms: out.ms,
+              nanCount: out.nanCount ?? 0,
+            });
+            $("suiteProgress").value = i + 1;
+            $("suiteProgLabel").textContent = `${i + 1}/${WILD_PROBES.length}`;
+            renderSuiteResults();
+            await yieldToMain();
+          }
+
+          const passed = suiteResults.filter((r) => r.passed).length;
+          const totalNan = suiteResults.reduce((s, r) => s + r.nanCount, 0);
+          setStatus(
+            `Stress suite complete (${seqLimit}-tok): ${passed}/${suiteResults.length} separated positive paraphrases (${totalNan} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Stress suite failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            suiteBusy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCustomTriplet() {
+        if (!modelReady || isLocked()) return;
+        const a = $("customA").value.trim();
+        const b = $("customB").value.trim();
+        const c = $("customC").value.trim();
+        if (!a || !b || !c) {
+          hasInputError = true;
+          setStatus("Enter non-empty A, B, and C statements before scoring the triplet.", {
+            isError: true,
+          });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        customBusy = true;
+        syncControls();
+        const seqLimit = Number($("seqLimitSelect").value) === SHORT_WINDOW_MAX_SEQ
+          ? SHORT_WINDOW_MAX_SEQ
+          : SENTENCE_TRANSFORMER_MAX_SEQ;
+        setStatus(`Scoring custom A/B/C triplet (${seqLimit}-tok limit)…`);
+        try {
+          const out = await engine.embed([a, b, c], { pooling: POOLING, seqLimit });
+          if (mySeq !== runSeq || !modelReady) return;
+          const cosAB = cosineSimilarity(out.embeddings[0], out.embeddings[1]);
+          const cosAC = cosineSimilarity(out.embeddings[0], out.embeddings[2]);
+          const margin = cosAB - cosAC;
+          $("customMetrics").hidden = false;
+          $("cCosAB").textContent = cosAB.toFixed(4);
+          $("cCosAC").textContent = cosAC.toFixed(4);
+          $("cMargin").textContent = `${margin >= 0 ? "+" : ""}${margin.toFixed(4)}`;
+          $("cMargin").className = margin >= 0 ? "is-good" : "is-bad";
+          $("cTokens").textContent = `${out.tokenCounts[0]}/${out.tokenCounts[1]}/${out.tokenCounts[2]}`;
+          $("cNan").textContent = `${out.nanCount} NaN`;
+          $("cNan").className = out.nanCount === 0 ? "is-good" : "is-bad";
+          setStatus(
+            `Custom triplet scored in ${out.ms} ms: cos(A,B)=${cosAB.toFixed(4)} vs cos(A,C)=${cosAC.toFixed(4)} (margin ${margin >= 0 ? "+" : ""}${margin.toFixed(4)}).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Custom triplet failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            customBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("customA").addEventListener("input", clearInputError);
+      $("customB").addEventListener("input", clearInputError);
+      $("customC").addEventListener("input", clearInputError);
+      $("seqLimitSelect").addEventListener("change", () => {
+        clearInputError();
+        if (modelReady && !isLocked()) void runAllProbes();
+      });
+      $("customA").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !isLocked()) {
+          e.preventDefault();
+          void runCustomTriplet();
+        }
+      });
+
+      $("runSuiteBtn").addEventListener("click", () => void runAllProbes());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!suiteBusy) return;
+        cancelRequested = true;
+        $("suiteProgLabel").textContent = "cancelling…";
+      });
+      $("runCustomBtn").addEventListener("click", () => void runCustomTriplet());
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!suiteResults.length) return;
+        const rows = suiteResults.map((r) => ({
+          id: r.id,
+          label: r.label,
+          cos_ab: r.cosAB.toFixed(6),
+          cos_ac: r.cosAC.toFixed(6),
+          margin: r.margin.toFixed(6),
+          outcome: r.passed ? "PASS" : "TRAP",
+          tokens_a: r.tokA,
+          tokens_b: r.tokB,
+          tokens_c: r.tokC,
+          seq_limit: r.seqLimit,
+        }));
+        triggerBlobDownload(
+          "paraphrase-mpnet-base-v2-wild-probes.csv",
+          formatExportCsv(rows, ["id", "label", "cos_ab", "cos_ac", "margin", "outcome", "tokens_a", "tokens_b", "tokens_c", "seq_limit"]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!suiteResults.length) return;
+        triggerBlobDownload(
+          "paraphrase-mpnet-base-v2-wild-probes.json",
+          formatExportJson({ route: "wild", results: suiteResults }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (suiteResults.length) renderSuiteResults();
+      });
+
+      loadProbeIntoCustom(WILD_PROBES[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "paraphrase-mpnet-base-v2 (110.80 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/paraphrase-mpnet-base-v2",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !suiteResults.length && !isLocked()) {
+            void runAllProbes();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          suiteBusy = false;
+          customBusy = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          suiteBusy = false;
+          customBusy = false;
+          engine.dispose("paraphrase-mpnet-base-v2 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          cancelRequested = false;
+          modelReady = false;
+          suiteBusy = false;
+          customBusy = false;
+          clearSuiteVisuals();
+          setStatus(
+            reason
+              ? `paraphrase-mpnet-base-v2 released (${reason}).`
+              : "paraphrase-mpnet-base-v2 released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        cancelRequested = true;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
