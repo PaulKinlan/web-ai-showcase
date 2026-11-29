@@ -480,6 +480,7 @@ export function createMicRecorder({
   let chunks = [];
   let recording = false;
   let starting = false;
+  let decoding = false;
   let sessionGen = 0;
   let tickTimer = null;
   let maxTimer = null;
@@ -519,7 +520,7 @@ export function createMicRecorder({
   }
 
   async function start({ onTick, onFinish, onError } = {}) {
-    if (recording || starting) return false;
+    if (recording || starting || decoding) return false;
     const md = mediaDevices || (typeof navigator !== "undefined" ? navigator.mediaDevices : null);
     if (!md || typeof md.getUserMedia !== "function") {
       throw new Error(
@@ -603,16 +604,20 @@ export function createMicRecorder({
         chunks = [];
         if (mediaRecorder === rec) mediaRecorder = null;
         cleanupHardware();
-        if (myGen !== sessionGen || !captured.length) {
+        if (myGen !== sessionGen) {
+          resolveStop(null);
+          return;
+        }
+        if (!captured.length) {
           onFinish?.(null);
           resolveStop(null);
           return;
         }
+        decoding = true;
         try {
           const blob = new Blob(captured, { type: captured[0]?.type || "audio/webm" });
           const pcm = await decodeAudioToMono16k(blob);
           if (myGen !== sessionGen) {
-            onFinish?.(null);
             resolveStop(null);
             return;
           }
@@ -620,8 +625,9 @@ export function createMicRecorder({
           resolveStop(pcm);
         } catch (err) {
           if (myGen === sessionGen) onError?.(err);
-          onFinish?.(null);
           resolveStop(null);
+        } finally {
+          decoding = false;
         }
       });
 
@@ -690,12 +696,71 @@ export function createMicRecorder({
 
   return {
     get isRecording() {
-      return recording || starting;
+      return recording;
+    },
+    get isPending() {
+      return starting || decoding;
     },
     start,
     stop,
     abort,
   };
+}
+
+/**
+ * Bind accessible drag-and-drop hover & drop handling on a dropzone without blocking
+ * media-input-enhance.js overlay dismissal (calls preventDefault without stopPropagation)
+ * and registers capture-phase window drop/dragend cleanup.
+ */
+export function bindDropZone(dropZone, onFiles) {
+  if (!dropZone) return () => {};
+  const clearHover = () => dropZone.classList.remove("is-drag");
+  const onEnter = (e) => {
+    e.preventDefault();
+    dropZone.classList.add("is-drag");
+  };
+  const onOver = (e) => {
+    e.preventDefault();
+    dropZone.classList.add("is-drag");
+  };
+  const onLeave = (e) => {
+    if (!e.relatedTarget || !dropZone.contains(e.relatedTarget)) {
+      clearHover();
+    }
+  };
+  const onDrop = (e) => {
+    e.preventDefault();
+    clearHover();
+    const files = e.dataTransfer?.files;
+    if (files?.length) onFiles?.(files);
+  };
+
+  dropZone.addEventListener("dragenter", onEnter);
+  dropZone.addEventListener("dragover", onOver);
+  dropZone.addEventListener("dragleave", onLeave);
+  dropZone.addEventListener("drop", onDrop);
+  window.addEventListener("drop", clearHover, true);
+  window.addEventListener("dragend", clearHover, true);
+
+  return () => {
+    dropZone.removeEventListener("dragenter", onEnter);
+    dropZone.removeEventListener("dragover", onOver);
+    dropZone.removeEventListener("dragleave", onLeave);
+    dropZone.removeEventListener("drop", onDrop);
+    window.removeEventListener("drop", clearHover, true);
+    window.removeEventListener("dragend", clearHover, true);
+  };
+}
+
+/** Format honest status copy for createModelLoader onDispose(reason) transitions. */
+export function formatDisposeStatus(stageLabel, reason = "", siblingNote = "") {
+  const r = String(reason || "");
+  if (/failed/i.test(r)) return null;
+  if (/clear/i.test(r)) return `${stageLabel} cached files cleared from browser storage.`;
+  if (/updat/i.test(r)) return `${stageLabel} updating to newer model revision…`;
+  return siblingNote
+    ? `${stageLabel} released from memory. ${siblingNote}`
+    : `${stageLabel} released from memory — files stay cached locally.`;
 }
 
 // ── 4. Tracked Blob & ObjectURL Lifecycle ────────────────────────────────────

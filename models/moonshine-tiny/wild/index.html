@@ -176,10 +176,12 @@
         SAMPLE_RATE,
       } from "../moonshine-tiny-core.mjs";
       import {
+        bindDropZone,
         decodeAudioToMono16k,
         drawWaveform,
         el,
         fetchPresetPcm,
+        formatDisposeStatus,
         isDisposedError,
         MoonshineTinyEngine,
         pcmToWavUrl,
@@ -194,6 +196,10 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let hasInputError = false;
+      let lastDisposeReason = "";
       let cancelRequested = false;
       let cleanPcm = null;
       let cleanLabel = PRESET_CLIPS[1].shortLabel;
@@ -212,9 +218,12 @@
       }
 
       function syncButtons() {
-        $("runOneBtn").disabled = !modelReady || busy || !cleanPcm;
-        $("runSweepBtn").disabled = !modelReady || busy || !cleanPcm;
+        const locked = busy || readingSource;
+        $("runOneBtn").disabled = !modelReady || locked || !cleanPcm;
+        $("runSweepBtn").disabled = !modelReady || locked || !cleanPcm;
         $("cancelBtn").disabled = !busy;
+        $("clipSelect").disabled = locked;
+        $("fileInput").disabled = locked;
       }
 
       function renderPertChips() {
@@ -318,7 +327,7 @@
         }
 
         const base = await ensureCleanBaseline(mySeq);
-        if (base == null || mySeq !== runSeq) return null;
+        if (base == null || cancelRequested || mySeq !== runSeq) return null;
 
         setStatus(`Transcribing ${pert.label}…`);
         const res = pert.id === "clean" && scoreboard.has("clean")
@@ -330,7 +339,7 @@
               nanCount: scoreboard.get("clean").nanCount,
             }
           : await engine.transcribe(pcm, { audioDur: dur });
-        if (mySeq !== runSeq) return null;
+        if (cancelRequested || mySeq !== runSeq) return null;
 
         const werClean = computeWerAndDiff(base, res.text || "");
         const werRef = cleanRef ? computeWerAndDiff(cleanRef, res.text || "") : null;
@@ -359,10 +368,17 @@
       }
 
       async function loadSourceClip() {
+        if (busy) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
         const id = $("clipSelect").value;
         const preset = PRESET_CLIPS.find((p) => p.id === id) || PRESET_CLIPS[1];
         try {
-          cleanPcm = await fetchPresetPcm(preset);
+          const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          cleanPcm = pcm;
           cleanLabel = preset.shortLabel;
           cleanRef = preset.reference;
           cleanBaselineText = null;
@@ -371,9 +387,15 @@
           renderWordDiff($("diffBox"), []);
           renderScoreboard();
           previewPerturbation();
-          syncButtons();
         } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
           setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
 
@@ -442,11 +464,15 @@
         setStatus("Cancelling stress sweep after active condition…");
       });
 
-      const dropZone = $("fileDropZone");
       async function handleUpload(file) {
-        if (!file || busy) return;
+        if (!file || busy || readingSource) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
         try {
           const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
           if (!pcm.length) throw new Error("Decoded file has 0 samples.");
           cleanPcm = pcm;
           cleanLabel = file.name;
@@ -457,10 +483,16 @@
           renderWordDiff($("diffBox"), []);
           renderScoreboard();
           previewPerturbation();
-          syncButtons();
           setStatus(`Loaded ${file.name} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s).`, "ok");
         } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
           setStatus(`Upload failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
       $("fileInput").addEventListener("change", (e) => {
@@ -468,19 +500,8 @@
         if (f) void handleUpload(f);
         e.target.value = "";
       });
-      dropZone.addEventListener("dragenter", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-drag"));
-      dropZone.addEventListener("drop", (e) => {
-        e.preventDefault();
-        dropZone.classList.remove("is-drag");
-        const f = e.dataTransfer?.files?.[0];
+      const unbindDrop = bindDropZone($("fileDropZone"), (files) => {
+        const f = files?.[0];
         if (f) void handleUpload(f);
       });
 
@@ -504,6 +525,7 @@
         onReady: () => {
           modelReady = true;
           syncButtons();
+          if (busy || readingSource || hasInputError) return;
           if (cleanPcm && !scoreboard.size) {
             const mySeq = ++runSeq;
             busy = true;
@@ -536,6 +558,7 @@
           if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
         },
         dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
           runSeq += 1;
           cancelRequested = true;
           modelReady = false;
@@ -548,7 +571,8 @@
           modelReady = false;
           busy = false;
           syncButtons();
-          setStatus("Moonshine Tiny released from memory — files stay cached locally.");
+          const msg = formatDisposeStatus("Moonshine Tiny", lastDisposeReason);
+          if (msg) setStatus(msg);
         },
       });
 
@@ -557,6 +581,8 @@
       });
       window.addEventListener("pagehide", () => {
         runSeq += 1;
+        sourceSeq += 1;
+        unbindDrop();
         engine.dispose("Page unloading");
         revokePendingDownloads();
       });

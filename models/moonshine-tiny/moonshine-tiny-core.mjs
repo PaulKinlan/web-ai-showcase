@@ -750,13 +750,33 @@ export function formatCsvRows(rows, headers) {
   return lines.join("\r\n") + (lines.length ? "\r\n" : "");
 }
 
-/** Sanitize transcript text for subtitle / Markdown export (strips control chars & SRT timestamps). */
-export function sanitizeExportText(text) {
-  return String(text ?? "")
+/** Sanitize transcript text for subtitle / Markdown export (strips control chars & arrow sequences). */
+export function sanitizeExportText(
+  text,
+  { collapseBlankLines = false, flattenNewlines = false } = {},
+) {
+  let out = String(text ?? "")
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
     .replace(/\r\n?/g, "\n")
-    .replace(/-->/g, "->")
-    .trim();
+    .replace(/-{2,}>/g, "->");
+  if (collapseBlankLines) {
+    out = out.replace(/\n[ \t]*\n+/g, "\n");
+  }
+  if (flattenNewlines) {
+    out = out.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ");
+  }
+  return out.trim();
+}
+
+function escapeVttBody(text) {
+  return sanitizeExportText(text, { collapseBlankLines: true })
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function escapeMarkdownField(text) {
+  return sanitizeExportText(text, { flattenNewlines: true }).replace(/\|/g, "\\|");
 }
 
 function formatCueTime(sec, sep = ",") {
@@ -785,7 +805,9 @@ export function formatSrt(items) {
     const dur = Math.max(0.2, Number(item?.durationSec) || 1.0);
     const start = Number.isFinite(item?.startSec) ? item.startSec : cursor;
     const end = Number.isFinite(item?.endSec) ? item.endSec : start + dur;
-    const body = sanitizeExportText(item?.text || "(no speech detected)");
+    const body = sanitizeExportText(item?.text || "(no speech detected)", {
+      collapseBlankLines: true,
+    });
     cues.push(`${idx}\n${formatCueTime(start, ",")} --> ${formatCueTime(end, ",")}\n${body}`);
     cursor = end;
     idx += 1;
@@ -801,7 +823,7 @@ export function formatVtt(items) {
     const dur = Math.max(0.2, Number(item?.durationSec) || 1.0);
     const start = Number.isFinite(item?.startSec) ? item.startSec : cursor;
     const end = Number.isFinite(item?.endSec) ? item.endSec : start + dur;
-    const body = sanitizeExportText(item?.text || "(no speech detected)");
+    const body = escapeVttBody(item?.text || "(no speech detected)");
     cues.push(`${formatCueTime(start, ".")} --> ${formatCueTime(end, ".")}\n${body}`);
     cursor = end;
   }
@@ -811,7 +833,7 @@ export function formatVtt(items) {
 /** Format clip/batch items into sanitized Markdown notes. */
 export function formatMarkdown(items, meta = {}) {
   const lines = [
-    `# ${sanitizeExportText(meta.title || "Moonshine Tiny Transcript Export")}`,
+    `# ${escapeMarkdownField(meta.title || "Moonshine Tiny Transcript Export")}`,
     "",
     `- **Upstream model:** \`${UPSTREAM_HF_ID}\` (${MODEL_LICENSE})`,
     `- **ONNX artifact:** \`${ONNX_MODEL_ID}\` (${MODEL_DTYPE}, ${MODEL_SIZE_MB} MB WASM)`,
@@ -819,10 +841,10 @@ export function formatMarkdown(items, meta = {}) {
   ];
   let idx = 1;
   for (const item of items || []) {
-    const label = sanitizeExportText(item?.label || `Clip ${idx}`);
+    const label = escapeMarkdownField(item?.label || `Clip ${idx}`);
     const dur = Number(item?.durationSec || 0).toFixed(2);
     const ms = Number(item?.ms || 0);
-    const text = sanitizeExportText(item?.text || "(no speech detected)");
+    const text = escapeMarkdownField(item?.text || "(no speech detected)");
     lines.push(`## ${idx}. ${label} (${dur} s · ${ms} ms)`, "", text, "");
     idx += 1;
   }

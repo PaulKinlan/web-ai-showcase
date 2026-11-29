@@ -172,10 +172,12 @@
         sliceDurationSec,
       } from "../moonshine-tiny-core.mjs";
       import {
+        bindDropZone,
         decodeAudioToMono16k,
         drawScalingChart,
         el,
         fetchPresetPcm,
+        formatDisposeStatus,
         isDisposedError,
         MoonshineTinyEngine,
       } from "../moonshine-tiny.js";
@@ -186,6 +188,10 @@
       let modelReady = false;
       let busy = false;
       let sweepSeq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let hasInputError = false;
+      let lastDisposeReason = "";
       let cancelRequested = false;
       let sourcePcm = null;
       let sourceLabel = "JFK inaugural";
@@ -199,8 +205,11 @@
       }
 
       function syncButtons() {
-        $("sweepBtn").disabled = !modelReady || busy || !sourcePcm;
+        const locked = busy || readingSource;
+        $("sweepBtn").disabled = !modelReady || locked || !sourcePcm;
         $("cancelBtn").disabled = !busy;
+        $("clipSelect").disabled = locked;
+        $("fileInput").disabled = locked;
       }
 
       function targetDurationsForPcm(pcm) {
@@ -258,22 +267,36 @@
       }
 
       async function loadSelectedClip() {
+        if (busy) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
         const id = $("clipSelect").value;
         const preset = PRESET_CLIPS.find((p) => p.id === id) || PRESET_CLIPS[0];
         try {
-          sourcePcm = await fetchPresetPcm(preset);
+          const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
+          sourcePcm = pcm;
           sourceLabel = preset.shortLabel;
           results = [];
           renderResults();
-          syncButtons();
           if (modelReady) void runSweep();
         } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
           setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
 
       async function runSweep() {
-        if (!modelReady || busy || !sourcePcm) return;
+        if (!modelReady || busy || readingSource || !sourcePcm) return;
         const mySeq = ++sweepSeq;
         cancelRequested = false;
         busy = true;
@@ -341,20 +364,31 @@
         setStatus("Stopping scaling sweep after active slice…");
       });
 
-      const dropZone = $("fileDropZone");
       async function handleUpload(file) {
-        if (!file || busy) return;
+        if (!file || busy || readingSource) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
         try {
           const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
           if (!pcm.length) throw new Error("Decoded file has 0 samples.");
+          readingSource = false;
           sourcePcm = pcm;
           sourceLabel = file.name;
           results = [];
           renderResults();
-          syncButtons();
           if (modelReady) void runSweep();
         } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
           setStatus(`Upload failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
       $("fileInput").addEventListener("change", (e) => {
@@ -362,19 +396,8 @@
         if (f) void handleUpload(f);
         e.target.value = "";
       });
-      dropZone.addEventListener("dragenter", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-drag"));
-      dropZone.addEventListener("drop", (e) => {
-        e.preventDefault();
-        dropZone.classList.remove("is-drag");
-        const f = e.dataTransfer?.files?.[0];
+      const unbindDrop = bindDropZone($("fileDropZone"), (files) => {
+        const f = files?.[0];
         if (f) void handleUpload(f);
       });
 
@@ -397,7 +420,7 @@
         onReady: () => {
           modelReady = true;
           syncButtons();
-          if (sourcePcm && !results.length) void runSweep();
+          if (!busy && !readingSource && !hasInputError && sourcePcm && !results.length) void runSweep();
         },
         onError: (err) => {
           modelReady = false;
@@ -405,6 +428,7 @@
           if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
         },
         dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
           sweepSeq += 1;
           cancelRequested = true;
           modelReady = false;
@@ -417,13 +441,16 @@
           modelReady = false;
           busy = false;
           syncButtons();
-          setStatus("Moonshine Tiny released from memory — files stay cached locally.");
+          const msg = formatDisposeStatus("Moonshine Tiny", lastDisposeReason);
+          if (msg) setStatus(msg);
         },
       });
 
       window.addEventListener("resize", () => drawScalingChart($("scalingCanvas"), results));
       window.addEventListener("pagehide", () => {
         sweepSeq += 1;
+        sourceSeq += 1;
+        unbindDrop();
         engine.dispose("Page unloading");
       });
     </script>

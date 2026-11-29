@@ -194,7 +194,7 @@
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
         </details>
-        <details class="show-code" data-src="./moonshine-tiny.js" data-lines="473-699">
+        <details class="show-code" data-src="./moonshine-tiny.js" data-lines="473-708">
           <summary>
             <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>moonshine-tiny.js</code> — <code>createMicRecorder()</code> (track cleanup &amp; 0-chunk safety)</span>
@@ -227,11 +227,13 @@
         SAMPLE_RATE,
       } from "./moonshine-tiny-core.mjs";
       import {
+        bindDropZone,
         createMicRecorder,
         decodeAudioToMono16k,
         drawWaveform,
         el,
         fetchPresetPcm,
+        formatDisposeStatus,
         isDisposedError,
         MoonshineTinyEngine,
         pcmToWavUrl,
@@ -247,7 +249,11 @@
       let modelReady = false;
       let busy = false;
       let runSeq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let micPending = false;
       let hasInputError = false;
+      let lastDisposeReason = "";
       let activePresetId = PRESET_CLIPS[0].id;
       let currentPcm = null;
       let currentLabel = PRESET_CLIPS[0].shortLabel;
@@ -263,8 +269,14 @@
 
       function syncButtons() {
         const rec = recorder.isRecording;
-        $("runBtn").disabled = !modelReady || busy || rec || !currentPcm || !currentPcm.length;
-        $("micBtn").disabled = busy;
+        const micActive = rec || micPending || recorder.isPending;
+        const locked = busy || micActive || readingSource;
+        $("runBtn").disabled = !modelReady || locked || !currentPcm || !currentPcm.length;
+        $("micBtn").disabled = (busy && !rec) || micPending || recorder.isPending || readingSource;
+        $("fileInput").disabled = locked;
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.disabled = locked;
+        }
         const hasExport = Boolean(lastResult && lastResult.label === currentLabel);
         $("exportTxtBtn").disabled = !hasExport;
         $("exportSrtBtn").disabled = !hasExport;
@@ -309,51 +321,83 @@
       }
 
       async function loadPresetClip(preset) {
-        if (busy || recorder.isRecording) return;
+        if (busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
         hasInputError = false;
         activePresetId = preset.id;
         for (const b of $("presetBar").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
         }
+        syncButtons();
         setStatus(`Loading ${preset.shortLabel}…`);
         try {
           const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
           setAudioClip(pcm, preset.shortLabel);
-          if (modelReady) {
+          if (modelReady && !recorder.isRecording && !micPending) {
             void runTranscription();
           } else {
             setStatus(`Loaded ${preset.shortLabel} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s).`);
           }
         } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
           setStatus(`Could not load preset: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
 
       async function handleIncomingFile(file) {
-        if (!file || busy || recorder.isRecording) return;
+        if (!file || busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
         hasInputError = false;
         activePresetId = "";
         for (const b of $("presetBar").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", "false");
         }
+        syncButtons();
         setStatus(`Decoding ${file.name}…`);
         try {
           const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
           if (!pcm.length) throw new Error("Decoded audio has 0 samples.");
+          readingSource = false;
           setAudioClip(pcm, file.name);
-          if (modelReady) {
+          if (modelReady && !recorder.isRecording && !micPending) {
             await runTranscription();
           } else {
             setStatus(`Decoded ${file.name} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s) — ready when model loads.`, "ok");
           }
         } catch (err) {
+          if (mySource !== sourceSeq) return;
           hasInputError = true;
           setStatus(`Could not decode ${file.name}: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
 
       async function runTranscription() {
-        if (!modelReady || busy || !currentPcm || !currentPcm.length) return;
+        if (
+          !modelReady ||
+          busy ||
+          readingSource ||
+          micPending ||
+          recorder.isRecording ||
+          recorder.isPending ||
+          !currentPcm ||
+          !currentPcm.length
+        ) return;
         const mySeq = ++runSeq;
         busy = true;
         syncButtons();
@@ -399,28 +443,14 @@
         }
       }
 
-      // Accessible file upload + drag-and-drop (call preventDefault WITHOUT stopPropagation so .mie-drop-overlay dismisses).
-      const dropZone = $("fileDropZone");
+      // Accessible file upload + capture-phase drag-and-drop (without stopPropagation so .mie-drop-overlay dismisses).
       $("fileInput").addEventListener("change", (e) => {
         const file = e.target.files?.[0];
         if (file) void handleIncomingFile(file);
         e.target.value = "";
       });
-      dropZone.addEventListener("dragenter", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragleave", () => {
-        dropZone.classList.remove("is-drag");
-      });
-      dropZone.addEventListener("drop", (e) => {
-        e.preventDefault();
-        dropZone.classList.remove("is-drag");
-        const file = e.dataTransfer?.files?.[0];
+      const unbindDrop = bindDropZone($("fileDropZone"), (files) => {
+        const file = files?.[0];
         if (file) void handleIncomingFile(file);
       });
 
@@ -431,6 +461,7 @@
       }
 
       $("micBtn").addEventListener("click", async () => {
+        if (micPending || recorder.isPending) return;
         if (recorder.isRecording) {
           setStatus("Finishing microphone capture…");
           await recorder.stop();
@@ -438,12 +469,16 @@
           syncButtons();
           return;
         }
+        micPending = true;
+        hasInputError = false;
+        syncButtons();
         try {
           const started = await recorder.start({
             onTick: (sec, maxSec) => {
               setStatus(`Recording microphone… ${sec.toFixed(1)} s / ${maxSec} s (click Stop to transcribe)`);
             },
             onFinish: (pcm) => {
+              micPending = false;
               resetMicButton();
               if (!pcm || !pcm.length) {
                 setStatus("Microphone stopped with no captured audio.");
@@ -455,24 +490,29 @@
                 b.setAttribute("aria-pressed", "false");
               }
               setAudioClip(pcm, `Mic capture (${(pcm.length / SAMPLE_RATE).toFixed(1)} s)`);
-              if (modelReady) {
+              if (modelReady && !busy && !readingSource) {
                 void runTranscription();
               } else {
                 setStatus("Microphone clip ready — initialise the model above to transcribe.", "ok");
               }
             },
             onError: (err) => {
+              micPending = false;
+              hasInputError = true;
               resetMicButton();
               setStatus(`Microphone error: ${err?.message ?? err}`, "err");
               syncButtons();
             },
           });
+          micPending = false;
           if (started) {
             $("micBtn").textContent = "■ Stop recording";
             $("micBtn").setAttribute("aria-pressed", "true");
-            syncButtons();
           }
+          syncButtons();
         } catch (err) {
+          micPending = false;
+          hasInputError = true;
           resetMicButton();
           setStatus(err?.message ?? String(err), "err");
           syncButtons();
@@ -526,7 +566,7 @@
         onReady: () => {
           modelReady = true;
           syncButtons();
-          if (hasInputError) return;
+          if (busy || readingSource || hasInputError || micPending || recorder.isRecording || recorder.isPending) return;
           if (currentPcm && currentPcm.length && !lastResult) {
             void runTranscription();
           } else {
@@ -541,6 +581,7 @@
           }
         },
         dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
           runSeq += 1;
           modelReady = false;
           busy = false;
@@ -551,7 +592,8 @@
           modelReady = false;
           busy = false;
           syncButtons();
-          setStatus("Moonshine Tiny released from memory — files stay cached locally.");
+          const msg = formatDisposeStatus("Moonshine Tiny", lastDisposeReason);
+          if (msg) setStatus(msg);
         },
       });
 
@@ -561,6 +603,9 @@
 
       window.addEventListener("pagehide", () => {
         runSeq += 1;
+        sourceSeq += 1;
+        micPending = false;
+        unbindDrop();
         recorder.abort();
         engine.dispose("Page unloading");
         revokePendingDownloads();

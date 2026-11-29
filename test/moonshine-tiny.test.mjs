@@ -51,6 +51,7 @@ import {
 } from "../models/moonshine-tiny/moonshine-tiny-core.mjs";
 import {
   createMicRecorder,
+  formatDisposeStatus,
   isDisposedError,
   MoonshineTinyEngine,
   RampartPiiClient,
@@ -359,11 +360,20 @@ test("escapeCsvCell, formatCsvRows (with 0-row headers), SRT/VTT/MD/JSON exports
   assert.equal(populatedCsv, 'index,clip,transcript\r\n1,\'=evil(),"Hi, there"\r\n');
 
   assert.equal(sanitizeExportText("a --> b\u0007"), "a -> b");
-  const srt = formatSrt([{ startSec: 0, endSec: 2.5, text: "Hello --> world" }]);
-  assert.match(srt, /^1\n00:00:00,000 --> 00:00:02,500\nHello -> world\n$/);
-  const vtt = formatVtt([{ startSec: 0, endSec: 2.5, text: "Hello" }]);
-  assert.match(vtt, /^WEBVTT\n\n00:00:00\.000 --> 00:00:02\.500\nHello\n$/);
-  const md = formatMarkdown([{ label: "Clip 1", durationSec: 2.5, ms: 95, text: "Hello" }]);
+  assert.equal(sanitizeExportText("a ---> b"), "a -> b");
+  const srt = formatSrt([{ startSec: 0, endSec: 2.5, text: "Hello ---> world\n\nSecond line" }]);
+  assert.match(srt, /^1\n00:00:00,000 --> 00:00:02,500\nHello -> world\nSecond line\n$/);
+  const vtt = formatVtt([{ startSec: 0, endSec: 2.5, text: "<v Eve> A ---> B & C\n\nLine 2" }]);
+  assert.match(
+    vtt,
+    /^WEBVTT\n\n00:00:00\.000 --> 00:00:02\.500\n&lt;v Eve&gt; A -&gt; B &amp; C\nLine 2\n$/,
+  );
+  const md = formatMarkdown([
+    { label: "Clip | 1\nNext", durationSec: 2.5, ms: 95, text: "Col A | Col B\nLine 2" },
+  ], { title: "Title | A\nB" });
+  assert.match(md, /^# Title \\| A B/);
+  assert.match(md, /## 1\. Clip \\| 1 Next \(2\.50 s · 95 ms\)/);
+  assert.match(md, /Col A \\| Col B Line 2/);
   assert.match(md, /UsefulSensors\/moonshine-tiny/);
   const json = JSON.parse(formatJsonExport({ latencyMs: 120 }));
   assert.equal(json.upstreamModel, UPSTREAM_HF_ID);
@@ -538,8 +548,14 @@ test("createMicRecorder stops tracks on stop/error/abort and invokes onFinish(nu
   assert.equal(tracksStopped, 1);
   assert.equal(rec.isRecording, false);
 
-  // Mid-getUserMedia abort stops acquired tracks immediately upon resolution
-  const start2 = rec.start();
+  // Mid-getUserMedia abort stops acquired tracks immediately upon resolution and never calls onFinish(null)
+  let abortFinishCalls = 0;
+  const start2 = rec.start({
+    onFinish: () => {
+      abortFinishCalls += 1;
+    },
+  });
+  assert.equal(rec.isPending, true);
   rec.abort();
   resolveGum({
     getTracks: () => [{
@@ -550,6 +566,21 @@ test("createMicRecorder stops tracks on stop/error/abort and invokes onFinish(nu
   });
   assert.equal(await start2, false);
   assert.equal(tracksStopped, 2);
+  assert.equal(abortFinishCalls, 0);
+  assert.equal(rec.isPending, false);
+
+  // formatDisposeStatus branches honestly on failed / clear / update / release
+  assert.equal(formatDisposeStatus("Moonshine Tiny", "Model load failed"), null);
+  assert.match(formatDisposeStatus("Moonshine Tiny", "Cache cleared"), /cached files cleared/i);
+  assert.match(formatDisposeStatus("Moonshine Tiny", "Updating model"), /updating/i);
+  assert.match(
+    formatDisposeStatus(
+      "Stage 1 (Moonshine Tiny)",
+      "Released",
+      "Stage 2 (Rampart PII) stays ready.",
+    ),
+    /Stage 2 \(Rampart PII\) stays ready\./,
+  );
 });
 
 // ── 8. Static Contracts, Pin Hygiene, NON_LITERAL_STAGE_PATTERNS & Schemas ────

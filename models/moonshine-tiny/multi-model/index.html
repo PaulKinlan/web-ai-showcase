@@ -153,7 +153,7 @@
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
         </details>
-        <details class="show-code" data-src="../moonshine-tiny-core.mjs" data-lines="848-895">
+        <details class="show-code" data-src="../moonshine-tiny-core.mjs" data-lines="870-917">
           <summary>
             <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>moonshine-tiny-core.mjs</code> — <code>redactTranscript()</code> (span-safe PII replacement)</span>
@@ -187,10 +187,12 @@
         SAMPLE_RATE,
       } from "../moonshine-tiny-core.mjs";
       import {
+        bindDropZone,
         createMicRecorder,
         decodeAudioToMono16k,
         el,
         fetchPresetPcm,
+        formatDisposeStatus,
         isDisposedError,
         MoonshineTinyEngine,
         pcmToWavUrl,
@@ -214,6 +216,12 @@
       let pipelineSeq = 0;
       let s1Seq = 0;
       let s2Seq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let micPending = false;
+      let hasInputError = false;
+      let lastS1DisposeReason = "";
+      let lastS2DisposeReason = "";
       let activePresetId = PRESET_CLIPS[1].id;
       let currentPcm = null;
       let currentLabel = PRESET_CLIPS[1].shortLabel;
@@ -230,12 +238,20 @@
 
       function syncControls() {
         const busy = s1Busy || s2Busy;
+        const rec = recorder.isRecording;
+        const micActive = rec || micPending || recorder.isPending;
+        const locked = busy || micActive || readingSource;
         const hasAudio = Boolean(currentPcm && currentPcm.length > 0);
         const hasText = $("transcriptInput").value.trim().length > 0;
-        $("runS1Btn").disabled = !s1Ready || busy || recorder.isRecording || !hasAudio;
-        $("runS2Btn").disabled = !s2Ready || busy || !hasText;
-        $("runFullBtn").disabled = !s1Ready || !s2Ready || busy || recorder.isRecording || !hasAudio;
-        $("micBtn").disabled = busy;
+        $("runS1Btn").disabled = !s1Ready || locked || !hasAudio;
+        $("runS2Btn").disabled = !s2Ready || locked || !hasText;
+        $("runFullBtn").disabled = !s1Ready || !s2Ready || locked || !hasAudio;
+        $("micBtn").disabled = (busy && !rec) || micPending || recorder.isPending || readingSource;
+        $("fileInput").disabled = locked;
+        $("appendPiiBtn").disabled = locked;
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.disabled = locked;
+        }
         const hasRedacted = Boolean(s2Snapshot && s2Snapshot.sourceText === $("transcriptInput").value);
         $("exportTxtBtn").disabled = !hasRedacted;
         $("exportCsvBtn").disabled = !hasRedacted;
@@ -244,6 +260,9 @@
 
       function updateReadyCopy() {
         syncControls();
+        if (s1Busy || s2Busy || readingSource || micPending || recorder.isRecording || recorder.isPending) {
+          return;
+        }
         if (s1Ready && s2Ready) {
           setStatus("Both stages ready (42.9 MB total) — run the full Voice → PII pipeline.", "ok");
         } else if (s1Ready) {
@@ -282,21 +301,34 @@
       }
 
       async function loadPreset(preset) {
-        if (s1Busy || s2Busy || recorder.isRecording) return;
+        if (s1Busy || s2Busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
         activePresetId = preset.id;
         for (const b of $("presetBar").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
         }
+        syncControls();
         try {
           const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
           setAudioClip(pcm, preset.shortLabel);
-          if (s1Ready && s2Ready) {
+          if (s1Ready && s2Ready && !micPending && !recorder.isRecording) {
             void runFullPipeline();
-          } else if (s1Ready) {
+          } else if (s1Ready && !micPending && !recorder.isRecording) {
             void runStage1({ autoChain: false });
           }
         } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
           setStatus(`Could not load clip: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncControls();
+          }
         }
       }
 
@@ -312,7 +344,16 @@
       }
 
       async function runStage1({ autoChain = false, seq = pipelineSeq } = {}) {
-        if (!s1Ready || s1Busy || !currentPcm || !currentPcm.length) return null;
+        if (
+          !s1Ready ||
+          s1Busy ||
+          readingSource ||
+          micPending ||
+          recorder.isRecording ||
+          recorder.isPending ||
+          !currentPcm ||
+          !currentPcm.length
+        ) return null;
         const myS1 = ++s1Seq;
         s1Busy = true;
         activeStage = 1;
@@ -389,7 +430,17 @@
       }
 
       async function runFullPipeline() {
-        if (!s1Ready || !s2Ready || s1Busy || s2Busy || !currentPcm) return;
+        if (
+          !s1Ready ||
+          !s2Ready ||
+          s1Busy ||
+          s2Busy ||
+          readingSource ||
+          micPending ||
+          recorder.isRecording ||
+          recorder.isPending ||
+          !currentPcm
+        ) return;
         const seq = ++pipelineSeq;
         const s1 = await runStage1({ autoChain: false, seq });
         if (s1 && seq === pipelineSeq && s2Ready) {
@@ -403,7 +454,7 @@
       $("redactMode").addEventListener("change", () => renderStage2Output());
       $("transcriptInput").addEventListener("input", () => syncControls());
       $("appendPiiBtn").addEventListener("click", () => {
-        if (s1Busy || s2Busy) return;
+        if (s1Busy || s2Busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
         const base = $("transcriptInput").value.trim();
         const sampleLine = "Contact Clara Bennett at clara.bennett@acme.org or +1-415-555-0192 in Paris 75007.";
         $("transcriptInput").value = base ? `${base} ${sampleLine}` : sampleLine;
@@ -411,21 +462,33 @@
         if (s2Ready) void runStage2();
       });
 
-      const dropZone = $("fileDropZone");
       async function handleUpload(file) {
-        if (!file || s1Busy || s2Busy || recorder.isRecording) return;
+        if (!file || s1Busy || s2Busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
         activePresetId = "";
         for (const b of $("presetBar").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", "false");
         }
+        syncControls();
         try {
           const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
           if (!pcm.length) throw new Error("Decoded file has 0 samples.");
+          readingSource = false;
           setAudioClip(pcm, file.name);
-          if (s1Ready && s2Ready) void runFullPipeline();
-          else if (s1Ready) void runStage1({ autoChain: false });
+          if (s1Ready && s2Ready && !micPending && !recorder.isRecording) void runFullPipeline();
+          else if (s1Ready && !micPending && !recorder.isRecording) void runStage1({ autoChain: false });
         } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
           setStatus(`Could not decode ${file.name}: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncControls();
+          }
         }
       }
       $("fileInput").addEventListener("change", (e) => {
@@ -433,19 +496,8 @@
         if (f) void handleUpload(f);
         e.target.value = "";
       });
-      dropZone.addEventListener("dragenter", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-drag"));
-      dropZone.addEventListener("drop", (e) => {
-        e.preventDefault();
-        dropZone.classList.remove("is-drag");
-        const f = e.dataTransfer?.files?.[0];
+      const unbindDrop = bindDropZone($("fileDropZone"), (files) => {
+        const f = files?.[0];
         if (f) void handleUpload(f);
       });
 
@@ -454,18 +506,23 @@
         $("micBtn").setAttribute("aria-pressed", "false");
       }
       $("micBtn").addEventListener("click", async () => {
+        if (micPending || recorder.isPending) return;
         if (recorder.isRecording) {
           await recorder.stop();
           resetMicButton();
           syncControls();
           return;
         }
+        micPending = true;
+        hasInputError = false;
+        syncControls();
         try {
           const started = await recorder.start({
             onTick: (sec, maxSec) => {
               setStatus(`Recording voice note… ${sec.toFixed(1)} s / ${maxSec} s`);
             },
             onFinish: (pcm) => {
+              micPending = false;
               resetMicButton();
               if (!pcm || !pcm.length) {
                 setStatus("Microphone stopped with no captured audio.");
@@ -473,21 +530,26 @@
                 return;
               }
               setAudioClip(pcm, `Mic voice note (${(pcm.length / SAMPLE_RATE).toFixed(1)} s)`);
-              if (s1Ready && s2Ready) void runFullPipeline();
-              else if (s1Ready) void runStage1({ autoChain: false });
+              if (s1Ready && s2Ready && !s1Busy && !s2Busy && !readingSource) void runFullPipeline();
+              else if (s1Ready && !s1Busy && !s2Busy && !readingSource) void runStage1({ autoChain: false });
             },
             onError: (err) => {
+              micPending = false;
+              hasInputError = true;
               resetMicButton();
               setStatus(`Microphone error: ${err?.message ?? err}`, "err");
               syncControls();
             },
           });
+          micPending = false;
           if (started) {
             $("micBtn").textContent = "■ Stop recording";
             $("micBtn").setAttribute("aria-pressed", "true");
-            syncControls();
           }
+          syncControls();
         } catch (err) {
+          micPending = false;
+          hasInputError = true;
           resetMicButton();
           setStatus(err?.message ?? String(err), "err");
           syncControls();
@@ -546,7 +608,20 @@
         onReady: () => {
           s1Ready = true;
           updateReadyCopy();
-          if (s2Ready && currentPcm && !s1Snapshot) void runFullPipeline();
+          if (
+            s2Ready &&
+            !s1Busy &&
+            !s2Busy &&
+            !readingSource &&
+            !hasInputError &&
+            !micPending &&
+            !recorder.isRecording &&
+            !recorder.isPending &&
+            currentPcm &&
+            !s1Snapshot
+          ) {
+            void runFullPipeline();
+          }
         },
         onError: (err) => {
           s1Ready = false;
@@ -554,6 +629,7 @@
           if (!isDisposedError(err)) setStatus(`Stage 1 load failed: ${err?.message ?? err}`, "err");
         },
         dispose: async (_inst, reason) => {
+          lastS1DisposeReason = reason || "";
           if (activeStage === 1) pipelineSeq += 1;
           s1Seq += 1;
           s1Ready = false;
@@ -570,11 +646,14 @@
           if (activeStage === 1) activeStage = 0;
           s1Snapshot = null;
           syncControls();
-          setStatus(
+          const msg = formatDisposeStatus(
+            "Stage 1 (Moonshine Tiny)",
+            lastS1DisposeReason,
             s2Ready
-              ? "Stage 1 (Moonshine Tiny) released from memory. Stage 2 (Rampart PII) stays ready."
-              : "Stage 1 (Moonshine Tiny) released from memory — reload to transcribe audio.",
+              ? "Stage 2 (Rampart PII) stays ready."
+              : "Stage 2 is also unloaded — reload either stage.",
           );
+          if (msg) setStatus(msg);
         },
       });
 
@@ -596,6 +675,9 @@
         onReady: () => {
           s2Ready = true;
           updateReadyCopy();
+          if (s1Busy || s2Busy || readingSource || hasInputError || micPending || recorder.isRecording || recorder.isPending) {
+            return;
+          }
           if (s1Ready && currentPcm && !s1Snapshot) void runFullPipeline();
           else if ($("transcriptInput").value.trim() && !s2Snapshot) void runStage2();
         },
@@ -605,6 +687,7 @@
           if (!isDisposedError(err)) setStatus(`Stage 2 load failed: ${err?.message ?? err}`, "err");
         },
         dispose: async (_inst, reason) => {
+          lastS2DisposeReason = reason || "";
           if (activeStage === 2) pipelineSeq += 1;
           s2Seq += 1;
           s2Ready = false;
@@ -621,11 +704,14 @@
           if (activeStage === 2) activeStage = 0;
           s2Snapshot = null;
           syncControls();
-          setStatus(
+          const msg = formatDisposeStatus(
+            "Stage 2 (Rampart PII)",
+            lastS2DisposeReason,
             s1Ready
-              ? "Stage 2 (Rampart PII) released from memory. Stage 1 (Moonshine Tiny) stays ready."
-              : "Stage 2 (Rampart PII) released from memory — reload to redact transcripts.",
+              ? "Stage 1 (Moonshine Tiny) stays ready."
+              : "Stage 1 is also unloaded — reload either stage.",
           );
+          if (msg) setStatus(msg);
         },
       });
 
@@ -640,6 +726,9 @@
         pipelineSeq += 1;
         s1Seq += 1;
         s2Seq += 1;
+        sourceSeq += 1;
+        micPending = false;
+        unbindDrop();
         recorder.abort();
         asrEngine.dispose("Page unloading");
         piiClient.dispose("Page unloading");

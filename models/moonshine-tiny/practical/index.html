@@ -129,9 +129,11 @@
         SAMPLE_RATE,
       } from "../moonshine-tiny-core.mjs";
       import {
+        bindDropZone,
         decodeAudioToMono16k,
         el,
         fetchPresetPcm,
+        formatDisposeStatus,
         isDisposedError,
         MoonshineTinyEngine,
         revokePendingDownloads,
@@ -146,8 +148,10 @@
       let busy = false;
       let queueSeq = 0;
       let queueEpoch = 0;
+      let readingSource = false;
       let cancelRequested = false;
       let uploadErrorPending = false;
+      let lastDisposeReason = "";
       let renderSeq = 0;
       let nextItemId = 1;
       let items = []; // { id, label, pcm, durationSec, status: "pending"|"running"|"done"|"error", text, ms, speedup, nanCount, errorMsg }
@@ -166,17 +170,19 @@
       }
 
       function syncButtons() {
+        const locked = busy || readingSource;
         const runnable = items.some((it) => it.pcm && it.pcm.length > 0 && it.status !== "error");
         const hasDone = completedItems().length > 0;
-        $("runBatchBtn").disabled = !modelReady || busy || !runnable;
+        $("runBatchBtn").disabled = !modelReady || locked || !runnable;
         $("cancelBatchBtn").disabled = !busy;
-        $("starterBtn").disabled = busy;
-        $("clearBtn").disabled = busy;
-        $("exportCsvBtn").disabled = busy; // CSV explicitly supports 0 rows with headers.
-        $("exportSrtBtn").disabled = busy || !hasDone;
-        $("exportVttBtn").disabled = busy || !hasDone;
-        $("exportMdBtn").disabled = busy || !hasDone;
-        $("exportJsonBtn").disabled = busy || !hasDone;
+        $("starterBtn").disabled = locked;
+        $("clearBtn").disabled = locked;
+        $("batchFileInput").disabled = locked;
+        $("exportCsvBtn").disabled = locked; // CSV explicitly supports 0 rows with headers.
+        $("exportSrtBtn").disabled = locked || !hasDone;
+        $("exportVttBtn").disabled = locked || !hasDone;
+        $("exportMdBtn").disabled = locked || !hasDone;
+        $("exportJsonBtn").disabled = locked || !hasDone;
       }
 
       function updateTelemetry() {
@@ -270,9 +276,11 @@
       }
 
       async function loadStarterBatch({ autoRun = false } = {}) {
-        if (busy) return;
+        if (busy || readingSource) return;
         const myEpoch = ++queueEpoch;
+        readingSource = true;
         uploadErrorPending = false;
+        syncButtons();
         const starter = [PRESET_CLIPS[2], PRESET_CLIPS[1], PRESET_CLIPS[0]];
         const nextItems = [];
         try {
@@ -294,85 +302,125 @@
           }
           items = nextItems;
           await renderList();
-          if (autoRun && modelReady) {
+          if (myEpoch !== queueEpoch) return;
+          if (autoRun && modelReady && !busy && !uploadErrorPending) {
             void runBatchQueue();
           } else {
             setStatus(`Loaded ${items.length} ledgered starter clips.`);
           }
         } catch (err) {
+          if (myEpoch !== queueEpoch) return;
+          uploadErrorPending = true;
           setStatus(`Could not load starter batch: ${err?.message ?? err}`, "err");
+        } finally {
+          if (myEpoch === queueEpoch) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
 
       async function addFiles(fileList) {
-        if (busy) return;
-        const myEpoch = queueEpoch;
+        if (busy || readingSource) return;
+        const myEpoch = ++queueEpoch;
+        readingSource = true;
+        syncButtons();
         const files = [...(fileList || [])];
-        if (!files.length) return;
+        if (!files.length) {
+          readingSource = false;
+          syncButtons();
+          return;
+        }
         let decodeFailures = 0;
         let firstError = "";
 
-        for (const file of files) {
-          try {
-            const pcm = await decodeAudioToMono16k(file);
-            if (myEpoch !== queueEpoch) return;
-            if (!pcm.length) throw new Error("Decoded file contains 0 samples.");
-            items.push({
-              id: nextItemId++,
-              label: file.name,
-              pcm,
-              durationSec: pcm.length / SAMPLE_RATE,
-              status: "pending",
-              text: "",
-              ms: 0,
-              speedup: 0,
-              nanCount: 0,
-              errorMsg: "",
-            });
-          } catch (err) {
-            if (myEpoch !== queueEpoch) return;
-            decodeFailures += 1;
-            const msg = err?.message ?? String(err);
-            if (!firstError) firstError = `${file.name}: ${msg}`;
-            items.push({
-              id: nextItemId++,
-              label: file.name,
-              pcm: null,
-              durationSec: 0,
-              status: "error",
-              text: "",
-              ms: 0,
-              speedup: 0,
-              nanCount: 0,
-              errorMsg: `Could not decode ${file.name}: ${msg}`,
-            });
+        try {
+          for (const file of files) {
+            try {
+              const pcm = await decodeAudioToMono16k(file);
+              if (myEpoch !== queueEpoch) return;
+              if (!pcm.length) throw new Error("Decoded file contains 0 samples.");
+              items.push({
+                id: nextItemId++,
+                label: file.name,
+                pcm,
+                durationSec: pcm.length / SAMPLE_RATE,
+                status: "pending",
+                text: "",
+                ms: 0,
+                speedup: 0,
+                nanCount: 0,
+                errorMsg: "",
+              });
+            } catch (err) {
+              if (myEpoch !== queueEpoch) return;
+              decodeFailures += 1;
+              const msg = err?.message ?? String(err);
+              if (!firstError) firstError = `${file.name}: ${msg}`;
+              items.push({
+                id: nextItemId++,
+                label: file.name,
+                pcm: null,
+                durationSec: 0,
+                status: "error",
+                text: "",
+                ms: 0,
+                speedup: 0,
+                nanCount: 0,
+                errorMsg: `Could not decode ${file.name}: ${msg}`,
+              });
+            }
           }
-        }
 
-        await renderList();
-        if (decodeFailures > 0) {
-          // Keep .status.err visible and NEVER auto-run stale queue after corrupt/failed decode.
-          uploadErrorPending = true;
-          setStatus(`Upload error (${decodeFailures} failed): ${firstError}`, "err");
-        } else {
-          uploadErrorPending = false;
-          setStatus(`Added ${files.length} audio file(s) to queue.`, "ok");
+          await renderList();
+          if (myEpoch !== queueEpoch) return;
+          if (decodeFailures > 0) {
+            // Keep .status.err visible and NEVER auto-run stale queue after corrupt/failed decode.
+            uploadErrorPending = true;
+            setStatus(`Upload error (${decodeFailures} failed): ${firstError}`, "err");
+          } else {
+            uploadErrorPending = false;
+            setStatus(`Added ${files.length} audio file(s) to queue.`, "ok");
+          }
+        } finally {
+          if (myEpoch === queueEpoch) {
+            readingSource = false;
+            syncButtons();
+          }
         }
       }
 
       async function runBatchQueue() {
-        if (!modelReady || busy) return;
-        const pending = items.filter((it) => it.pcm && it.pcm.length > 0 && it.status !== "error");
-        if (!pending.length) return;
+        if (!modelReady || busy || readingSource) return;
+        const runnable = items.filter((it) => it.pcm && it.pcm.length > 0 && it.status !== "error");
+        if (!runnable.length) return;
         uploadErrorPending = false;
+
+        // If all runnable items are already done, reset them so clicking Run batch queue re-runs inference.
+        if (runnable.every((it) => it.status === "done")) {
+          for (const it of runnable) {
+            it.status = "pending";
+            it.text = "";
+            it.ms = 0;
+            it.speedup = 0;
+            it.nanCount = 0;
+          }
+        }
 
         const mySeq = ++queueSeq;
         cancelRequested = false;
         busy = true;
-        for (const it of pending) {
+        for (const it of runnable) {
           if (it.status !== "done") it.status = "pending";
         }
         await renderList();
+        if (mySeq !== queueSeq || cancelRequested || !modelReady) {
+          if (mySeq === queueSeq) {
+            busy = false;
+            syncButtons();
+          }
+          return;
+        }
 
         try {
           for (let i = 0; i < items.length; i++) {
@@ -382,10 +430,14 @@
 
             it.status = "running";
             await renderList();
+            if (cancelRequested || mySeq !== queueSeq || !modelReady) {
+              if (it.status === "running") it.status = "pending";
+              break;
+            }
             setStatus(`Transcribing clip ${i + 1} / ${items.length}: ${it.label}…`);
 
             const res = await engine.transcribe(it.pcm, { audioDur: it.durationSec });
-            if (cancelRequested || mySeq !== queueSeq) {
+            if (cancelRequested || mySeq !== queueSeq || !modelReady) {
               it.status = "pending";
               break;
             }
@@ -395,6 +447,7 @@
             it.speedup = res.speedup || 0;
             it.nanCount = res.nanCount || 0;
             await renderList();
+            if (mySeq !== queueSeq || !modelReady) break;
           }
 
           if (mySeq !== queueSeq) return;
@@ -403,6 +456,7 @@
               if (it.status === "running") it.status = "pending";
             }
             await renderList();
+            if (mySeq !== queueSeq) return;
             // Zero .status.err flash on intentional mid-batch Cancel.
             setStatus(`Batch queue cancelled cleanly (${completedItems().length} completed).`);
           } else {
@@ -420,24 +474,12 @@
         }
       }
 
-      const dropZone = $("batchDropZone");
       $("batchFileInput").addEventListener("change", (e) => {
         if (e.target.files?.length) void addFiles(e.target.files);
         e.target.value = "";
       });
-      dropZone.addEventListener("dragenter", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("is-drag");
-      });
-      dropZone.addEventListener("dragleave", () => dropZone.classList.remove("is-drag"));
-      dropZone.addEventListener("drop", (e) => {
-        e.preventDefault();
-        dropZone.classList.remove("is-drag");
-        if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
+      const unbindDrop = bindDropZone($("batchDropZone"), (files) => {
+        if (files?.length) void addFiles(files);
       });
 
       $("starterBtn").addEventListener("click", () => void loadStarterBatch({ autoRun: false }));
@@ -516,7 +558,7 @@
         onReady: () => {
           modelReady = true;
           syncButtons();
-          if (uploadErrorPending) return;
+          if (busy || readingSource || uploadErrorPending) return;
           const hasOnlyCleanPending =
             items.length > 0 && items.every((it) => it.status === "pending" && it.pcm);
           if (hasOnlyCleanPending) {
@@ -529,6 +571,7 @@
           if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
         },
         dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
           queueSeq += 1;
           cancelRequested = true;
           modelReady = false;
@@ -544,12 +587,15 @@
             if (it.status === "running") it.status = "pending";
           }
           void renderList();
-          setStatus("Moonshine Tiny released from memory — files stay cached locally.");
+          const msg = formatDisposeStatus("Moonshine Tiny", lastDisposeReason);
+          if (msg) setStatus(msg);
         },
       });
 
       window.addEventListener("pagehide", () => {
         queueSeq += 1;
+        queueEpoch += 1;
+        unbindDrop();
         engine.dispose("Page unloading");
         revokePendingDownloads();
       });
