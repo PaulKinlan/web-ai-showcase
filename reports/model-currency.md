@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T13:37:45.912Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T13:40:39.947Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **475** · scanned: **475** · unique HF repos health-checked: **607**
-  (471 cited · 450 weight-serving · 48 config/tokenizer-only)
+- Built routes: **476** · scanned: **476** · unique HF repos health-checked: **609**
+  (472 cited · 451 weight-serving · 49 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -298,6 +298,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `larger-clap-music-and-speech` (transformers.js, q8): `Xenova/larger_clap_music_and_speech`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `opus-mt-ko-en` (transformers.js, q8): `Xenova/opus-mt-ko-en`
+- `ruri-v3-30m` (transformers.js, q8): `onnx-community/ruri-v3-30m-ONNX` · config-only: `cl-nagoya/ruri-v3-30m`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
 - `tinyroberta-squad2` (transformers.js, q8): `onnx-community/tinyroberta-squad2-ONNX`
 - `opus-mt-es-en` (unknown, q8): `Xenova/opus-mt-es-en`
