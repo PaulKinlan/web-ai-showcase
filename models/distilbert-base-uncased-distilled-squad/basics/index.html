@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/distilbert-base-uncased-distilled-squad/basics/" />
+    <meta property="og:url" content="https://webai.show/models/distilbert-base-uncased-distilled-squad/basics/" />
+    <title>Basics · Inside 6-Layer Start/End Logit Extraction &amp; top_k Span Decoding · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect DistilBERT Uncased Distilled SQuAD internals (Xenova/distilbert-base-uncased-distilled-squad, 66.98 MB q8 WASM, Apache-2.0): live top_k (1..5) candidate span explorer, max_answer_len filter, and [CLS] question [SEP] context [SEP] WordPiece ## subword boundary inspector."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../distil.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">DistilBERT Uncased SQuAD</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="DistilBERT Uncased SQuAD use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">basics · see inside · 6-layer start/end logits · top_k &amp; max_answer_len · Apache-2.0</p>
+      <h1>Inside 6-Layer Start/End Logit Extraction &amp; <code>top_k</code> Span Decoding</h1>
+      <p class="lede">
+        See how <code>distilbert/distilbert-base-uncased-distilled-squad</code>
+        (<code>Xenova/distilbert-base-uncased-distilled-squad</code>, 66.98 MB <code>q8</code> WASM)
+        turns raw 6-layer <code>start_logits</code> and <code>end_logits</code> over
+        <code>[CLS] question [SEP] context [SEP]</code> into ranked candidate spans constrained by
+        <code>top_k</code> (1 → 5) and <code>max_answer_len</code> — including WordPiece <code>##</code>
+        subword splits.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="init-h">
+        <h2 id="init-h" style="margin-top:0;border:0;padding:0">1 · Initialise DistilBERT Uncased SQuAD</h2>
+        <div id="model-loader"></div>
+
+        <h2 style="margin-top:1.15rem;border:0;padding:0">2 · <code>top_k</code> (1 → 5) Candidate Span Explorer &amp; <code>max_answer_len</code></h2>
+        <div class="db-chip-strip" id="probeStrip" role="group" aria-label="Basics inspection probes"></div>
+
+        <div class="db-field">
+          <label for="contextInput">Passage</label>
+          <textarea id="contextInput" rows="4"></textarea>
+        </div>
+        <div class="db-field">
+          <label for="questionInput">Question</label>
+          <input id="questionInput" type="text" autocomplete="off" />
+        </div>
+
+        <div class="db-toolbar">
+          <button type="button" id="inspectBtn" disabled>Inspect Start/End Logits</button>
+          <label for="topkInput">
+            top_k: <strong id="topkVal">5</strong>
+            <input type="range" id="topkInput" min="1" max="5" step="1" value="5" />
+          </label>
+          <label for="maxLenInput">
+            max_answer_len: <strong id="maxLenVal">15</strong> tok
+            <input type="range" id="maxLenInput" min="2" max="32" step="1" value="15" />
+          </label>
+        </div>
+
+        <p class="status" id="inspectStatus" role="status" aria-live="polite">
+          Initialise DistilBERT Uncased SQuAD above to inspect raw start/end logits and WordPiece ## subword boundaries.
+        </p>
+
+        <div class="db-metrics" aria-label="Raw logit and WordPiece span telemetry">
+          <div class="db-metric"><span>Top Span Score</span><strong id="mSpanScore">—</strong></div>
+          <div class="db-metric"><span>Best Span Σ Logit</span><strong id="mSpanLogit">—</strong></div>
+          <div class="db-metric"><span>Margin vs #2</span><strong id="mMargin">—</strong></div>
+          <div class="db-metric"><span>[CLS] Logit Sum (Untrained)</span><strong id="mClsLogit">—</strong></div>
+          <div class="db-metric"><span>Span Tokens / ## Subwords</span><strong id="mSubwords">—</strong></div>
+          <div class="db-metric"><span>Finite Check</span><strong id="mNan">—</strong></div>
+        </div>
+
+        <div class="db-canvas-wrap">
+          <canvas
+            id="tokenCanvas"
+            class="db-chart"
+            role="img"
+            aria-label="Bar chart of DistilBERT per-token WordPiece start and end probabilities across the context"
+          ></canvas>
+        </div>
+        <p class="muted" id="tokenDomMirror" style="font-size:0.82rem;margin:0.35rem 0 0">
+          DOM mirror: run logit inspection to inspect peak start/end WordPiece tokens and SQuAD v1.1 scores.
+        </p>
+
+        <div class="db-split">
+          <div class="db-box">
+            <h3>Highlighted Span &amp; Offsets</h3>
+            <p class="muted" id="offsetNote" style="font-size:0.82rem;margin-top:0">
+              Click any candidate span on the right to inspect its UTF-16 offsets and token boundary.
+            </p>
+            <div class="db-passage-view" id="passageView" role="region" aria-label="Highlighted passage span"></div>
+          </div>
+          <div class="db-box">
+            <h3><code>top_k</code> Candidate Spans (≤ <code>max_answer_len</code>)</h3>
+            <div class="db-cand-list" id="candList"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ribbon-h">
+        <h2 id="ribbon-h" style="margin-top:0;border:0;padding:0">3 · WordPiece <code>##</code> Subword &amp; <code>[CLS] question [SEP] context [SEP]</code> Boundary Inspector</h2>
+        <p class="muted" style="margin-top:0.2rem">
+          DistilBERT uses uncased WordPiece (<code>do_lower_case: true</code>, 30,522 vocab) with NO
+          <code>token_type_ids</code>: a single <code>[SEP]</code> separates question from context. Dotted amber
+          chips mark <code>##</code> subword continuations; green chips mark the active <code>[seqStart..seqEnd]</code>
+          span boundary.
+        </p>
+        <div class="db-metrics" aria-label="Sequence layout summary">
+          <div class="db-metric"><span>Total Seq Tokens</span><strong id="mSeqLen">—</strong></div>
+          <div class="db-metric"><span>Question Span</span><strong id="mQRange">—</strong></div>
+          <div class="db-metric"><span>Context Span</span><strong id="mCtxRange">—</strong></div>
+          <div class="db-metric"><span>Active Token Span</span><strong id="mActiveTokRange">—</strong></div>
+        </div>
+        <div class="db-token-ribbon" id="tokenRibbon" role="region" aria-label="WordPiece sequence tokens"></div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">4 · Show the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="179-324" data-label="worker.js — runLogitPass()">
+          <summary>Show the code — worker.js raw DistilBERT start/end logit &amp; subword pass</summary>
+        </details>
+        <details class="show-code" data-src="../distil-core.mjs" data-lines="206-274" data-label="distil-core.mjs — decodeCandidateSpans &amp; summarizeWordPieceSpan">
+          <summary>Show the code — distil-core.mjs top_k &amp; max_answer_len span decoder</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        DistilBERT Uncased SQuAD Basics · <code>distilbert/distilbert-base-uncased-distilled-squad</code> via
+        <code>Xenova/distilbert-base-uncased-distilled-squad</code> · Apache-2.0 ·
+        <a href="../">Back to overview</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        BASICS_PROBES,
+        clampNumber,
+        DEFAULT_MAX_ANSWER_LEN,
+        DEFAULT_TOPK,
+        MODEL_SIZE_MB,
+      } from "../distil-core.mjs";
+      import {
+        clearChildren,
+        DistilBertQaEngine,
+        drawLogitHeatmapCanvas,
+        isDisposedError,
+        renderCandidateSpans,
+        renderHighlightedPassage,
+        renderWordPieceRibbon,
+      } from "../distil.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new DistilBertQaEngine();
+
+      let activeProbeId = BASICS_PROBES[0].id;
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastInspect = null;
+      let selectedCandIndex = 0;
+
+      function setStatus(text, cls = "") {
+        const el = $("inspectStatus");
+        el.textContent = text;
+        el.className = cls ? `status ${cls}` : "status";
+      }
+
+      function getTopK() {
+        return Math.round(clampNumber($("topkInput").value, 1, 5, DEFAULT_TOPK));
+      }
+
+      function getMaxLen() {
+        return Math.round(clampNumber($("maxLenInput").value, 2, 32, DEFAULT_MAX_ANSWER_LEN));
+      }
+
+      function syncControls() {
+        $("inspectBtn").disabled = !modelReady || busy;
+        for (const b of $("probeStrip").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function renderProbes() {
+        const strip = $("probeStrip");
+        clearChildren(strip);
+        for (const p of BASICS_PROBES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "db-chip";
+          btn.setAttribute("aria-pressed", p.id === activeProbeId ? "true" : "false");
+          btn.textContent = p.label;
+          btn.addEventListener("click", () => selectProbe(p.id));
+          strip.appendChild(btn);
+        }
+      }
+
+      function selectProbe(id) {
+        if (busy) return;
+        const p = BASICS_PROBES.find((x) => x.id === id) || BASICS_PROBES[0];
+        activeProbeId = p.id;
+        $("contextInput").value = p.context;
+        $("questionInput").value = p.question;
+        renderProbes();
+        renderHighlightedPassage($("passageView"), p.context, -1, -1);
+        if (modelReady) void runInspect();
+      }
+
+      function paintInspect() {
+        if (!lastInspect) return;
+        const answers = lastInspect.answers || [];
+        const active = answers[selectedCandIndex] || answers[0] || null;
+        const internals = lastInspect.internals;
+
+        $("mSpanScore").textContent = `${(lastInspect.topScore * 100).toFixed(2)}%`;
+        $("mSpanLogit").textContent = lastInspect.bestSpanLogitSum.toFixed(2);
+        $("mMargin").textContent = `${lastInspect.logitMargin >= 0 ? "+" : ""}${lastInspect.logitMargin.toFixed(2)}`;
+        $("mClsLogit").textContent = `${lastInspect.clsLogitSum.toFixed(2)} (no null gate)`;
+        $("mSubwords").textContent = active
+          ? `${active.tokenLen} tok / ${active.subwordCount} ##`
+          : "—";
+        $("mNan").textContent = lastInspect.nanCount === 0 ? "0 NaNs (clean)" : `${lastInspect.nanCount} NaNs`;
+        $("mNan").className = lastInspect.nanCount === 0 ? "is-good" : "is-bad";
+
+        if (internals) {
+          const startTok = internals.contextTokens[internals.argStart] ?? "—";
+          const endTok = internals.contextTokens[internals.argEnd] ?? "—";
+          $("tokenDomMirror").textContent =
+            `DOM mirror · Peak context start “${startTok}” (${(internals.startPeak * 100).toFixed(1)}%), peak end “${endTok}” (${(internals.endPeak * 100).toFixed(1)}%) · [CLS] logits (${lastInspect.clsStartLogit.toFixed(2)}, ${lastInspect.clsEndLogit.toFixed(2)}) excluded from SQuAD v1.1 softmax.`;
+          $("mSeqLen").textContent = `${internals.allTokens.length} / 512`;
+          $("mQRange").textContent = `[1..${internals.questionEnd}]`;
+          $("mCtxRange").textContent = `[${internals.ctxStart}..${internals.ctxEnd}]`;
+          $("mActiveTokRange").textContent = active
+            ? `[${active.seqStart}..${active.seqEnd}] (${active.tokenLen} tok)`
+            : "—";
+        }
+
+        $("offsetNote").textContent = active
+          ? `Candidate #${selectedCandIndex + 1} “${active.answer}” · UTF-16 [${active.start}..${active.end}] · seq [${active.seqStart}..${active.seqEnd}] · startsMidWord=${active.startsMidWord}.`
+          : "No valid span decoded within max_answer_len.";
+
+        renderHighlightedPassage(
+          $("passageView"),
+          lastInspect.context,
+          active?.start ?? -1,
+          active?.end ?? -1,
+        );
+
+        renderCandidateSpans($("candList"), answers, {
+          activeIndex: selectedCandIndex,
+          onSelect: (_cand, idx) => {
+            selectedCandIndex = idx;
+            paintInspect();
+          },
+        });
+
+        drawLogitHeatmapCanvas($("tokenCanvas"), internals);
+        renderWordPieceRibbon($("tokenRibbon"), internals, active);
+      }
+
+      async function runInspect() {
+        if (!modelReady || busy) return;
+        const context = $("contextInput").value.trim();
+        const question = $("questionInput").value.trim();
+        if (!context || !question) {
+          hasInputError = true;
+          setStatus("Enter both a passage and a question to inspect logits.", "err");
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        const topK = getTopK();
+        const maxAnswerLen = getMaxLen();
+        busy = true;
+        syncControls();
+        setStatus(`Inspecting 6-layer start/end logits (top_k=${topK}, max_answer_len=${maxAnswerLen})…`);
+
+        try {
+          const out = await engine.answer({
+            question,
+            context,
+            topK,
+            maxAnswerLen,
+            includeInternals: true,
+          });
+          if (seq !== runSeq || !modelReady) return;
+          lastInspect = out;
+          selectedCandIndex = 0;
+          paintInspect();
+          setStatus(
+            `Decoded ${out.answers.length} span(s) (top_k=${topK}, max_answer_len=${maxAnswerLen}) in ${out.ms} ms — ${out.nanCount} NaNs.`,
+            "ok",
+          );
+        } catch (err) {
+          if (seq === runSeq && !isDisposedError(err)) {
+            setStatus(`Logit inspection failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("inspectBtn").addEventListener("click", () => void runInspect());
+      $("topkInput").addEventListener("input", () => {
+        $("topkVal").textContent = String(getTopK());
+      });
+      $("topkInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runInspect();
+      });
+      $("maxLenInput").addEventListener("input", () => {
+        $("maxLenVal").textContent = String(getMaxLen());
+      });
+      $("maxLenInput").addEventListener("change", () => {
+        if (modelReady && !busy) void runInspect();
+      });
+      $("questionInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing && modelReady && !busy) {
+          e.preventDefault();
+          void runInspect();
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastInspect?.internals) drawLogitHeatmapCanvas($("tokenCanvas"), lastInspect.internals);
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/distilbert-base-uncased-distilled-squad",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy) void runInspect();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("DistilBERT Uncased SQuAD released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Model released from memory. Reload from local cache above whenever ready.");
+        },
+        onError: (err) => {
+          if (isDisposedError(err)) return;
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Load failed: ${err?.message || err}`, "err");
+        },
+      });
+
+      selectProbe(BASICS_PROBES[0].id);
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose();
+      });
+    </script>
+  </body>
+</html>
