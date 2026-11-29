@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Practical: Local Clinical Note Batch De-Identifier · Clinical DeID-BERT · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Batch-scrub synthetic clinical notes (.txt, .md, .csv, .json) locally in your browser with Clinical DeID-BERT (108.51 MB q8 WASM), mid-batch cancellation, and formula-safe RFC 4180 CSV + JSON audit trail exports."
+    />
+    <link rel="canonical" href="https://webai.show/models/deid-bert-i2b2/practical/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="../deid.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">deid-bert-i2b2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Clinical DeID-BERT use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · BILOU &amp; thresholds</a>
+      <a href="./" aria-current="page">Practical · Batch scrubber</a>
+      <a href="../wild/">Wild · Leakage stress-tester</a>
+      <a href="../multi-model/">Multi-model · Scrub → clinical NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">use case · practical · local batch queue · audit trail export</p>
+        <h1>Local clinical note batch de-identifier</h1>
+        <p class="lede">
+          Drop a <code>.txt</code>, <code>.md</code>, <code>.csv</code>, or <code>.json</code> batch of synthetic notes (or pick
+          a preset queue), scrub every note off the main thread with live progress and mid-batch cancel, then download
+          redacted text, a formula-safe RFC 4180 CSV redaction audit log, and a JSON snapshot.
+        </p>
+      </header>
+
+      <div class="deid-callout warn" role="note">
+        <strong>Synthetic Data &amp; Clinical Safety Notice:</strong> All built-in queues are <strong>100% synthetic</strong>
+        (zero real patient records). Automated PHI de-identification is an assistive screening tool and requires human review
+        before HIPAA Safe Harbor release. Uploaded files stay strictly inside your browser tab.
+      </div>
+
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h">1 · Model &amp; batch source</h2>
+        <div id="model-loader"></div>
+
+        <div class="deid-chips" id="presetChips" role="group" aria-label="Synthetic clinical batch presets"></div>
+
+        <label class="deid-upload" id="dropzone" for="fileInput">
+          <strong>Drop a .txt, .md, .csv, or .json clinical note file here</strong>
+          <span class="muted">or click / press Enter to choose a local file (max 1 MB, processed strictly on-device)</span>
+          <input id="fileInput" type="file" accept=".txt,.md,.markdown,.csv,.json" />
+        </label>
+
+        <div class="deid-field">
+          <label for="batchInput">Queue notes (one note per line when editing directly)</label>
+          <textarea id="batchInput" spellcheck="false"></textarea>
+        </div>
+
+        <div class="deid-toolbar">
+          <div>
+            <span class="deid-mono muted">Redaction mode</span>
+            <div class="deid-chips" id="modeChips" role="group" aria-label="Batch redaction output mode"></div>
+          </div>
+          <label class="deid-range">Confidence threshold
+            <input id="thresholdRange" type="range" min="0.20" max="0.95" step="0.05" value="0.50" />
+            <output id="thresholdOut" for="thresholdRange">0.50</output>
+          </label>
+        </div>
+
+        <div class="deid-toolbar">
+          <button id="runBatchBtn" type="button" disabled>Scrub batch</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="exportTxtBtn" type="button" class="secondary" disabled>Download scrubbed (.txt)</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export audit log (.csv)</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export snapshot (.json)</button>
+        </div>
+
+        <p class="status" id="status" role="status" aria-live="polite">Prepare the model above to scrub the batch.</p>
+        <p class="deid-mono muted" id="uploadNote" hidden></p>
+
+        <div class="deid-metrics" aria-label="Batch redaction metrics">
+          <div class="deid-metric"><span>Notes processed</span><b id="mNotes">–</b></div>
+          <div class="deid-metric"><span>Total PHI spans</span><b id="mSpans">–</b></div>
+          <div class="deid-metric"><span>Clean notes (0 PHI)</span><b id="mClean">–</b></div>
+          <div class="deid-metric"><span>Batch latency</span><b id="mMs">–</b></div>
+          <div class="deid-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="out-h">
+        <h2 id="out-h">2 · Scrubbed notes &amp; redaction audit trail</h2>
+        <div class="deid-batch-list" id="batchResults">
+          <p class="muted">Run the batch scrubber to inspect side-by-side highlights and redacted text.</p>
+        </div>
+
+        <h3 style="margin-top:1.25rem">Redaction audit log (aligned to exported CSV)</h3>
+        <div class="deid-table-wrap">
+          <table>
+            <caption class="deid-sr-only">Per-span redaction audit log exported to CSV</caption>
+            <thead>
+              <tr>
+                <th scope="col">Note</th>
+                <th scope="col">#</th>
+                <th scope="col">Category</th>
+                <th scope="col">Score</th>
+                <th scope="col">Original</th>
+                <th scope="col">Replacement</th>
+              </tr>
+            </thead>
+            <tbody id="auditTbody">
+              <tr><td colspan="6" class="muted">No audit entries yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">How it works</h2>
+        <details class="show-code" data-src="../deid-core.mjs" data-lines="841-949" data-label="deid-core.mjs — parseUploadedNotes()">
+          <summary>Show the code — RFC 4180 CSV, JSON, Markdown, and text note parser in deid-core.mjs</summary>
+        </details>
+        <details class="show-code" data-src="../deid-core.mjs" data-lines="965-986" data-label="deid-core.mjs — buildBatchAuditRows()">
+          <summary>Show the code — building formula-safe redaction audit rows aligned to rendered state</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../basics/">← Basics</a> · <a href="../wild/">Wild · Leakage stress-tester →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        AUDIT_CSV_COLUMNS,
+        buildBatchAuditRows,
+        formatCsv,
+        formatExportJson,
+        groupOfCategory,
+        mergeBilouSpans,
+        parseUploadedNotes,
+        PRACTICAL_BATCH_PRESETS,
+        REDACTION_MODES,
+        redactClinicalText,
+      } from "../deid-core.mjs";
+      import {
+        DeidBertEngine,
+        el,
+        readTextFile,
+        renderHighlightedPhi,
+        renderRedactedOutput,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDropzone,
+        yieldToMain,
+      } from "../deid.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new DeidBertEngine();
+      let modelReady = false;
+      let processing = false;
+      let readingFile = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let uploadSeq = 0;
+      let batchVersion = 0;
+      let activePresetId = PRACTICAL_BATCH_PRESETS[0].id;
+      let activeMode = "tag";
+      let queueNotes = PRACTICAL_BATCH_PRESETS[0].notes.slice();
+      let rawBatchResults = null; // [{ id, title, text, tokens, ms, nanCount, truncated }]
+      let renderedSnapshot = null; // { mode, threshold, items, auditRows }
+
+      function setStatus(text, kind = "") {
+        const s = $("status");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        const busy = processing || readingFile;
+        $("runBatchBtn").disabled = !modelReady || busy || !queueNotes.length;
+        $("cancelBtn").disabled = !processing;
+        $("exportTxtBtn").disabled = busy || !renderedSnapshot;
+        $("exportCsvBtn").disabled = busy || !renderedSnapshot;
+        $("exportJsonBtn").disabled = busy || !renderedSnapshot;
+        for (const b of document.querySelectorAll("#presetChips button")) b.disabled = busy;
+      }
+
+      function renderPresetChips() {
+        $("presetChips").replaceChildren(
+          ...PRACTICAL_BATCH_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "deid-chip",
+              "aria-pressed": String(p.id === activePresetId),
+              text: p.label,
+              onclick: () => applyPreset(p),
+            }),
+          ),
+        );
+        syncControls();
+      }
+
+      function renderModeChips() {
+        $("modeChips").replaceChildren(
+          ...REDACTION_MODES.map((m) =>
+            el("button", {
+              type: "button",
+              class: "deid-chip",
+              "aria-pressed": String(m.id === activeMode),
+              text: m.label,
+              onclick: () => {
+                activeMode = m.id;
+                renderModeChips();
+                if (rawBatchResults) renderBatchFromCache();
+              },
+            }),
+          ),
+        );
+      }
+
+      function clearBatchOutputs(msg = "Run the batch scrubber to inspect side-by-side highlights and redacted text.") {
+        rawBatchResults = null;
+        renderedSnapshot = null;
+        $("batchResults").replaceChildren(el("p", { class: "muted", text: msg }));
+        $("auditTbody").replaceChildren(
+          el("tr", {}, el("td", { colspan: "6", class: "muted", text: "No audit entries yet." })),
+        );
+        $("mNotes").textContent = "–";
+        $("mSpans").textContent = "–";
+        $("mClean").textContent = "–";
+        $("mMs").textContent = "–";
+        $("mNan").textContent = "–";
+        syncControls();
+      }
+
+      function applyPreset(preset) {
+        if (processing) runSeq++;
+        uploadSeq++;
+        readingFile = false;
+        processing = false;
+        batchVersion++;
+        activePresetId = preset.id;
+        queueNotes = preset.notes.map((n) => ({ ...n }));
+        $("batchInput").value = queueNotes.map((n) => n.text).join("\n");
+        $("uploadNote").hidden = true;
+        renderPresetChips();
+        clearBatchOutputs();
+        if (modelReady) runBatch();
+      }
+
+      function syncQueueFromTextarea() {
+        if (processing) runSeq++;
+        uploadSeq++;
+        readingFile = false;
+        processing = false;
+        const lines = $("batchInput").value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        queueNotes = lines.map((text, idx) => ({
+          id: `NOTE-${idx + 1}`,
+          title: `Note ${idx + 1}`,
+          text,
+        }));
+        activePresetId = "";
+        batchVersion++;
+        renderPresetChips();
+        clearBatchOutputs("Queue edited — run Scrub batch to re-process.");
+      }
+
+      async function renderBatchFromCache() {
+        if (!rawBatchResults) return;
+        const myRender = ++renderSeq;
+        const myVersion = batchVersion;
+        const threshold = Number($("thresholdRange").value);
+        const items = rawBatchResults.map((r) => {
+          const merged = mergeBilouSpans(r.tokens, r.text, {
+            minScore: threshold,
+            bridgePunctuation: true,
+            rescueSubwordTail: true,
+          });
+          const redacted = redactClinicalText(r.text, merged.spans, { mode: activeMode });
+          return { ...r, spans: merged.spans, redacted };
+        });
+
+        await yieldToMain();
+        if (myRender !== renderSeq || myVersion !== batchVersion) return;
+
+        const auditRows = buildBatchAuditRows(items);
+        renderedSnapshot = { mode: activeMode, threshold, items, auditRows };
+
+        const cards = items.map((item) => {
+          const hi = el("div", { class: "deid-surface" });
+          renderHighlightedPhi(hi, item.text, item.spans);
+          const red = el("div", { class: "deid-surface mono" });
+          renderRedactedOutput(red, item.redacted);
+          const badgeClass = item.spans.length > 0 ? "is-warn" : "is-good";
+          const badgeText = item.spans.length > 0 ? `${item.spans.length} PHI span(s)` : "0 PHI detected";
+          return el("div", { class: "deid-card" }, [
+            el("div", { class: "deid-toolbar", style: "margin:0 0 0.45rem;justify-content:space-between" }, [
+              el("strong", { text: `${item.id} · ${item.title}` }),
+              el("span", { class: `deid-pill ${badgeClass}`, text: badgeText }),
+            ]),
+            el("div", { class: "deid-grid", style: "margin-top:0.35rem" }, [
+              el("div", {}, [el("p", { class: "deid-mono muted", style: "margin:0 0 0.25rem", text: "Detected PHI" }), hi]),
+              el("div", {}, [el("p", { class: "deid-mono muted", style: "margin:0 0 0.25rem", text: "Scrubbed output" }), red]),
+            ]),
+          ]);
+        });
+
+        $("batchResults").replaceChildren(...cards);
+        if (!auditRows.length) {
+          $("auditTbody").replaceChildren(
+            el("tr", {}, el("td", { colspan: "6", class: "muted", text: "No PHI spans above current threshold." })),
+          );
+        } else {
+          $("auditTbody").replaceChildren(
+            ...auditRows.slice(0, 200).map((r) =>
+              el("tr", {}, [
+                el("td", { class: "deid-mono", text: r.noteId }),
+                el("td", { class: "deid-mono", text: r.spanIndex }),
+                el("td", {}, el("span", { class: `deid-pill deid-g-${r.group}`, text: r.category })),
+                el("td", { class: "deid-mono", text: `${(Number(r.score) * 100).toFixed(1)}%` }),
+                el("td", { class: "deid-mono", text: r.originalText }),
+                el("td", { class: "deid-mono", text: r.replacement }),
+              ]),
+            ),
+          );
+        }
+
+        const totalSpans = items.reduce((a, b) => a + b.spans.length, 0);
+        const cleanCount = items.filter((i) => i.spans.length === 0).length;
+        const totalMs = items.reduce((a, b) => a + (b.ms || 0), 0);
+        const totalNan = items.reduce((a, b) => a + (b.nanCount || 0), 0);
+        $("mNotes").textContent = `${items.length} / ${queueNotes.length}`;
+        $("mSpans").textContent = String(totalSpans);
+        $("mClean").textContent = String(cleanCount);
+        $("mMs").textContent = `${Math.round(totalMs)} ms`;
+        $("mNan").textContent = String(totalNan);
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || !queueNotes.length) return;
+        const mySeq = ++runSeq;
+        const myVersion = batchVersion;
+        const notes = queueNotes.slice();
+        processing = true;
+        rawBatchResults = [];
+        renderedSnapshot = null;
+        syncControls();
+
+        try {
+          for (let i = 0; i < notes.length; i++) {
+            if (mySeq !== runSeq || myVersion !== batchVersion) return;
+            setStatus(`Scrubbing ${notes[i].id} (${i + 1} / ${notes.length})…`);
+            const res = await engine.analyze(notes[i].text, { minScore: 0 });
+            if (mySeq !== runSeq || myVersion !== batchVersion) return;
+            rawBatchResults.push({
+              id: notes[i].id,
+              title: notes[i].title,
+              text: notes[i].text,
+              tokens: res.tokens,
+              ms: res.ms,
+              nanCount: res.nanCount,
+              truncated: res.truncated,
+            });
+            await renderBatchFromCache();
+            await yieldToMain();
+            if (mySeq !== runSeq || myVersion !== batchVersion) return;
+          }
+          if (mySeq === runSeq && myVersion === batchVersion) {
+            const total = renderedSnapshot?.auditRows?.length ?? 0;
+            setStatus(`Batch complete: scrubbed ${notes.length} note(s), logged ${total} PHI replacement(s).`, "ok");
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Batch processing failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            processing = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFile(file) {
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        setStatus(`Reading “${file.name}”…`);
+        try {
+          const text = await readTextFile(file);
+          if (myUpload !== uploadSeq) return;
+          const parsed = parseUploadedNotes(text, file.name);
+          if (myUpload !== uploadSeq) return;
+          // A completed upload supersedes any in-flight batch.
+          if (processing) runSeq++;
+          processing = false;
+          batchVersion++;
+          activePresetId = "";
+          queueNotes = parsed.notes;
+          $("batchInput").value = queueNotes.map((n) => n.text).join("\n");
+          if (parsed.warnings.length) {
+            $("uploadNote").hidden = false;
+            $("uploadNote").textContent = `Parsed ${parsed.notes.length} note(s) (${parsed.format}): ${parsed.warnings.join(" ")}`;
+          } else {
+            $("uploadNote").hidden = false;
+            $("uploadNote").textContent = `Loaded ${parsed.notes.length} note(s) from ${file.name} (${parsed.format}).`;
+          }
+          renderPresetChips();
+          clearBatchOutputs();
+          setStatus(`Loaded ${parsed.notes.length} note(s) from ${file.name}.`, "ok");
+        } catch (err) {
+          if (myUpload !== uploadSeq) return;
+          setStatus(`Upload error: ${err?.message || err}`, "err");
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+            if (modelReady && queueNotes.length && !processing && !rawBatchResults) {
+              runBatch();
+            }
+          }
+        }
+      }
+
+      $("batchInput").value = queueNotes.map((n) => n.text).join("\n");
+      renderPresetChips();
+      renderModeChips();
+
+      $("fileInput").addEventListener("change", (e) => {
+        const file = e.target.files?.[0];
+        if (file) handleFile(file);
+        e.target.value = "";
+      });
+      wireDropzone($("dropzone"), handleFile);
+
+      $("batchInput").addEventListener("input", syncQueueFromTextarea);
+      $("thresholdRange").addEventListener("input", () => {
+        $("thresholdOut").value = Number($("thresholdRange").value).toFixed(2);
+        if (rawBatchResults) renderBatchFromCache();
+      });
+      $("runBatchBtn").addEventListener("click", runBatch);
+      $("cancelBtn").addEventListener("click", () => {
+        if (!processing) return;
+        runSeq++;
+        processing = false;
+        syncControls();
+        setStatus("Batch cancelled mid-queue; completed notes remain inspectable below.");
+      });
+
+      $("exportTxtBtn").addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        const body = renderedSnapshot.items
+          .map((i) => `=== ${i.id} (${i.title}) ===\n${i.redacted.redactedText}\n`)
+          .join("\n");
+        triggerBlobDownload(body, "deid-scrubbed-notes.txt", "text/plain;charset=utf-8");
+        setStatus("Downloaded deid-scrubbed-notes.txt.", "ok");
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        const csv = formatCsv(renderedSnapshot.auditRows, AUDIT_CSV_COLUMNS);
+        triggerBlobDownload(csv, "deid-redaction-audit.csv", "text/csv;charset=utf-8");
+        setStatus(`Exported ${renderedSnapshot.auditRows.length} formula-safe audit rows to deid-redaction-audit.csv.`, "ok");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!renderedSnapshot) return;
+        triggerBlobDownload(
+          formatExportJson({
+            mode: renderedSnapshot.mode,
+            threshold: renderedSnapshot.threshold,
+            noteCount: renderedSnapshot.items.length,
+            notes: renderedSnapshot.items.map((i) => ({
+              id: i.id,
+              title: i.title,
+              redactedText: i.redacted.redactedText,
+              redactedCount: i.redacted.redactedCount,
+              spans: i.spans,
+            })),
+            auditRows: renderedSnapshot.auditRows,
+          }),
+          "deid-batch-snapshot.json",
+          "application/json",
+        );
+        setStatus("Exported deid-batch-snapshot.json.", "ok");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Clinical DeID-BERT (i2b2)",
+        model: {
+          modelId: "onnx-community/deid_bert_i2b2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 108.51,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runBatch();
+        },
+        onError: (err) => {
+          modelReady = false;
+          if (!err?.isDisposed) setStatus(`Model load failed: ${err?.message || err}`, "err");
+          syncControls();
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq++;
+          renderSeq++;
+          uploadSeq++;
+          processing = false;
+          readingFile = false;
+          modelReady = false;
+          syncControls();
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        renderSeq++;
+        uploadSeq++;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

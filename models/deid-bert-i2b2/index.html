@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clinical DeID-BERT (i2b2) — HIPAA PHI De-Identification Lab · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run obi/deid_bert_i2b2 (MIT) locally in your browser via onnx-community/deid_bert_i2b2-ONNX (108.51 MB q8 WASM): 45-label BILOU HIPAA PHI detection, 3 redaction modes, category filters, confidence threshold, and raw WordPiece telemetry."
+    />
+    <link rel="canonical" href="https://webai.show/models/deid-bert-i2b2/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="./deid.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🏥</text></svg>" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">deid-bert-i2b2</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Clinical DeID-BERT use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="basics/">Basics · BILOU &amp; thresholds</a>
+      <a href="practical/">Practical · Batch scrubber</a>
+      <a href="wild/">Wild · Leakage stress-tester</a>
+      <a href="multi-model/">Multi-model · Scrub → clinical NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">token-classification · clinical NLP · WASM q8 · 108.51 MB · 45 BILOU labels · MIT</p>
+        <h1>Clinical DeID-BERT — local <em>HIPAA PHI</em> redaction in the browser</h1>
+        <p class="lede">
+          A <code>Bio_ClinicalBERT</code> encoder fine-tuned on the i2b2/UTHealth 2014 de-identification corpus to tag
+          11 HIPAA Protected Health Information categories (<code>PATIENT</code>, <code>STAFF</code>, <code>HOSP</code>,
+          <code>DATE</code>, <code>AGE</code>, <code>PHONE</code>, <code>ID</code>, <code>LOC</code>, <code>PATORG</code>,
+          <code>EMAIL</code>, <code>OTHERPHI</code>) using 45 BILOU labels — running privately on your device via WebAssembly.
+        </p>
+      </header>
+
+      <div class="deid-callout warn" role="note">
+        <strong>Synthetic Data &amp; Clinical Safety Notice:</strong> All clinical note presets on this page are
+        <strong>100% synthetic</strong> (zero real patient records). Automated PHI de-identification is an
+        <strong>assistive screening tool</strong> and <strong>requires human review before HIPAA Safe Harbor release</strong>.
+      </div>
+
+      <section class="panel" aria-labelledby="glance-h">
+        <h2 id="glance-h">At a glance</h2>
+        <div class="deid-table-wrap">
+          <table class="inside-table">
+            <caption class="deid-sr-only">Model identity, architecture, BILOU labels, quantisation and runtime</caption>
+            <tbody>
+              <tr>
+                <th scope="row">Upstream model</th>
+                <td><a href="https://huggingface.co/obi/deid_bert_i2b2" target="_blank" rel="noopener">obi/deid_bert_i2b2</a></td>
+              </tr>
+              <tr>
+                <th scope="row">Browser ONNX build</th>
+                <td><a href="https://huggingface.co/onnx-community/deid_bert_i2b2-ONNX" target="_blank" rel="noopener">onnx-community/deid_bert_i2b2-ONNX</a> · <code>onnx/model_quantized.onnx</code></td>
+              </tr>
+              <tr>
+                <th scope="row">Task / pipeline</th>
+                <td><code>token-classification</code> with <code>{ ignore_labels: [] }</code> → 45 BILOU tags merged into spans</td>
+              </tr>
+              <tr>
+                <th scope="row">Architecture</th>
+                <td><code>BertForTokenClassification</code> (from <code>emilyalsentzer/Bio_ClinicalBERT</code>) · 12 layers · 12 heads · hidden 768 · 28,996 cased WordPiece vocab</td>
+              </tr>
+              <tr>
+                <th scope="row">Sequence length</th>
+                <td>512 WordPiece tokens max (trained on 128-token sentences with 32-token left/right context)</td>
+              </tr>
+              <tr>
+                <th scope="row">Quantisation &amp; size</th>
+                <td><code>q8</code> · <strong>108.51 MB</strong> (108,507,617 B) + 0.67 MB tokenizer, cached by Transformers.js</td>
+              </tr>
+              <tr>
+                <th scope="row">Backend</th>
+                <td>WebAssembly (CPU, shared Transformers.js 3.7.5) — runs off the main thread in a Web Worker</td>
+              </tr>
+              <tr>
+                <th scope="row">License</th>
+                <td><strong>MIT</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h">Interactive clinical PHI de-identification &amp; Safe-Harbor lab</h2>
+        <div id="model-loader"></div>
+
+        <div class="deid-chips" id="presetChips" role="group" aria-label="Synthetic clinical note presets"></div>
+
+        <div class="deid-field">
+          <label for="noteInput">Synthetic clinical note (edit freely — processed locally, never leaves this tab)</label>
+          <textarea id="noteInput" spellcheck="false"></textarea>
+        </div>
+
+        <div class="deid-toolbar">
+          <div>
+            <span class="deid-mono muted">Redaction mode</span>
+            <div class="deid-chips" id="modeChips" role="group" aria-label="Redaction output mode"></div>
+          </div>
+          <label class="deid-range">Confidence threshold
+            <input id="thresholdRange" type="range" min="0.20" max="0.95" step="0.05" value="0.50" />
+            <output id="thresholdOut" for="thresholdRange">0.50</output>
+          </label>
+          <label class="deid-check">
+            <input id="liveToggle" type="checkbox" checked />
+            <span>Analyze live</span>
+          </label>
+        </div>
+
+        <fieldset style="border:1px solid var(--border);border-radius:var(--radius-sm);padding:0.6rem 0.75rem;margin:0.65rem 0">
+          <legend class="deid-mono" style="padding:0 0.35rem;font-size:0.78rem;color:var(--muted)">
+            Filter active HIPAA PHI categories (11 i2b2 classes)
+          </legend>
+          <div class="deid-toolbar" style="margin:0.25rem 0 0.45rem">
+            <button id="selectAllCats" type="button" class="secondary">All 11 categories</button>
+            <button id="clearCats" type="button" class="secondary">Clear all</button>
+          </div>
+          <div class="deid-filters" id="categoryFilters"></div>
+        </fieldset>
+
+        <div class="deid-toolbar">
+          <button id="runBtn" type="button" disabled>Detect &amp; Redact PHI</button>
+          <button id="copyBtn" type="button" class="secondary" disabled>Copy redacted note</button>
+          <button id="exportBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite">Prepare the model above to start PHI detection.</p>
+
+        <div class="deid-metrics" aria-label="Inference and redaction diagnostics">
+          <div class="deid-metric"><span>Backend · dtype</span><b id="mBackend">–</b></div>
+          <div class="deid-metric"><span>Latency</span><b id="mMs">–</b></div>
+          <div class="deid-metric"><span>WordPiece tokens</span><b id="mTokens">–</b></div>
+          <div class="deid-metric"><span>Detected PHI spans</span><b id="mSpans">–</b></div>
+          <div class="deid-metric"><span>Redacted replacements</span><b id="mRedacted">–</b></div>
+          <div class="deid-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="deid-grid">
+          <div class="deid-card">
+            <h3>Detected HIPAA PHI spans</h3>
+            <div class="deid-surface" id="detectedView">
+              <span class="muted">Run detection to highlight PHI spans by category.</span>
+            </div>
+          </div>
+          <div class="deid-card">
+            <h3>Scrubbed output (<span id="modeLabel">[CATEGORY_N] Tag</span>)</h3>
+            <div class="deid-surface mono" id="redactedView">
+              <span class="muted">Redacted note will appear here.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h">See inside: raw BILOU WordPiece tokens &amp; scores</h2>
+        <p class="muted">
+          DeID-BERT uses <strong>BILOU</strong> (<code>B-</code> Begin, <code>I-</code> Inside, <code>L-</code> Last,
+          <code>U-</code> Unit, <code>O</code> Outside) over cased WordPiece subwords. Inspecting raw tokens reveals how
+          <code>##</code> continuations and multi-token spans merge — and why subwords occasionally split a name or ID.
+        </p>
+        <label class="deid-check">
+          <input id="showOTokens" type="checkbox" />
+          <span>Include <code>O</code> (non-PHI) tokens in strip &amp; table</span>
+        </label>
+        <div class="deid-toks" id="bilouStrip" aria-live="polite"></div>
+        <div class="deid-table-wrap">
+          <table>
+            <caption class="deid-sr-only">Raw WordPiece tokens with BILOU predictions, confidence scores, and character offsets</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">WordPiece</th>
+                <th scope="col">BILOU Tag</th>
+                <th scope="col">Category</th>
+                <th scope="col">Score</th>
+                <th scope="col">Offsets</th>
+              </tr>
+            </thead>
+            <tbody id="bilouTbody">
+              <tr><td colspan="6" class="muted">Run detection to inspect WordPiece BILOU tokens.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="ladder-h">
+        <h2 id="ladder-h">Use-case ladder</h2>
+        <div class="model-grid">
+          <a class="model-card" href="basics/">
+            <h3>Basics · BILOU &amp; thresholds</h3>
+            <p class="muted">Explore all 11 i2b2 PHI classes, watch BILOU + WordPiece merging on clinician names &amp; MRNs, and sweep thresholds (0.30 → 0.95) for high-recall screening.</p>
+          </a>
+          <a class="model-card" href="practical/">
+            <h3>Practical · Batch scrubber</h3>
+            <p class="muted">Upload .txt/.md/.csv/.json synthetic note queues, process off-thread with mid-batch cancel, and export scrubbed notes + formula-safe CSV audit logs.</p>
+          </a>
+          <a class="model-card" href="wild/">
+            <h3>Wild · Leakage stress-tester</h3>
+            <p class="muted">Stress-test lowercase dictation, missing punctuation, Dr./DOB shorthand, and OCR typos to measure real PHI leakage and missed spans.</p>
+          </a>
+          <a class="model-card" href="multi-model/">
+            <h3>Multi-model · Scrub → clinical NLI</h3>
+            <p class="muted">Stage 1 scrubs PHI locally; Stage 2 (DeBERTa-v3 NLI) triages only the sanitized note into specialty/urgency queues with zero-PHI handoff verification.</p>
+          </a>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">How it works</h2>
+        <details class="show-code" data-src="worker.js" data-lines="98-142" data-label="worker.js — runSingleAnalysis()">
+          <summary>Show the code — off-main-thread BILOU token classification and truncation check in worker.js</summary>
+        </details>
+        <details class="show-code" data-src="deid-core.mjs" data-lines="509-587" data-label="deid-core.mjs — redactClinicalText()">
+          <summary>Show the code — deterministic Tag / Block / Synthetic Surrogate redaction in deid-core.mjs</summary>
+        </details>
+      </section>
+
+      <section aria-labelledby="ref-h">
+        <h2 id="ref-h">References</h2>
+        <ul>
+          <li><a href="https://huggingface.co/obi/deid_bert_i2b2" target="_blank" rel="noopener">Model card — obi/deid_bert_i2b2 (MIT)</a></li>
+          <li><a href="https://huggingface.co/onnx-community/deid_bert_i2b2-ONNX" target="_blank" rel="noopener">ONNX weights — onnx-community/deid_bert_i2b2-ONNX</a></li>
+          <li><a href="https://arxiv.org/abs/1904.03323" target="_blank" rel="noopener">Bio_ClinicalBERT — Alsentzer et al., 2019</a></li>
+          <li><a href="https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4978170/" target="_blank" rel="noopener">i2b2/UTHealth 2014 De-Identification Corpus — Stubbs &amp; Uzuner, 2015</a></li>
+          <li><a href="https://www.hhs.gov/hipaa/for-professionals/privacy/special-topics/de-identification/index.html" target="_blank" rel="noopener">HHS HIPAA Safe Harbor De-Identification Guidance</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="/web-ai-showcase/">Back to the showcase →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        ALL_PHI_TYPES,
+        formatExportJson,
+        groupOfCategory,
+        mergeBilouSpans,
+        OVERVIEW_PRESETS,
+        PHI_CATEGORIES,
+        REDACTION_MODES,
+        redactClinicalText,
+      } from "./deid-core.mjs";
+      import {
+        DeidBertEngine,
+        el,
+        renderBilouTokens,
+        renderHighlightedPhi,
+        renderRedactedOutput,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "./deid.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new DeidBertEngine();
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let liveTimer = 0;
+      let activePresetId = OVERVIEW_PRESETS[0].id;
+      let activeMode = "tag";
+      const enabledTypes = new Set(ALL_PHI_TYPES);
+      let lastRawResult = null;
+      let lastRendered = null;
+
+      function setStatus(text, kind = "") {
+        const s = $("runStatus");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        $("runBtn").disabled = !modelReady || busy;
+        $("copyBtn").disabled = !lastRendered;
+        $("exportBtn").disabled = !lastRendered;
+      }
+
+      function renderPresetChips() {
+        $("presetChips").replaceChildren(
+          ...OVERVIEW_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "deid-chip",
+              "aria-pressed": String(p.id === activePresetId),
+              text: p.label,
+              onclick: () => {
+                activePresetId = p.id;
+                $("noteInput").value = p.text;
+                renderPresetChips();
+                if (modelReady) analyzeNow();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderModeChips() {
+        $("modeChips").replaceChildren(
+          ...REDACTION_MODES.map((m) =>
+            el("button", {
+              type: "button",
+              class: "deid-chip",
+              "aria-pressed": String(m.id === activeMode),
+              text: m.label,
+              onclick: () => {
+                activeMode = m.id;
+                $("modeLabel").textContent = m.label;
+                renderModeChips();
+                applyFilterAndRedaction();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderCategoryFilters() {
+        $("categoryFilters").replaceChildren(
+          ...PHI_CATEGORIES.map((c) => {
+            const cb = el("input", {
+              type: "checkbox",
+              id: `cat-${c.type}`,
+              checked: enabledTypes.has(c.type),
+            });
+            cb.addEventListener("change", () => {
+              if (cb.checked) enabledTypes.add(c.type);
+              else enabledTypes.delete(c.type);
+              applyFilterAndRedaction();
+            });
+            return el("label", { class: "deid-filter-item", for: `cat-${c.type}` }, [
+              cb,
+              el("span", { class: `deid-filter-swatch deid-g-${groupOfCategory(c.type)}`, "aria-hidden": "true" }),
+              el("span", { text: c.type }),
+            ]);
+          }),
+        );
+      }
+
+      function applyFilterAndRedaction() {
+        if (!lastRawResult) return;
+        const threshold = Number($("thresholdRange").value);
+        const merged = mergeBilouSpans(lastRawResult.tokens, lastRawResult.text, {
+          minScore: threshold,
+          allowedTypes: enabledTypes,
+          bridgePunctuation: true,
+          rescueSubwordTail: true,
+        });
+        const redacted = redactClinicalText(lastRawResult.text, merged.spans, {
+          mode: activeMode,
+          allowedTypes: enabledTypes,
+        });
+        lastRendered = { merged, redacted, threshold };
+
+        renderHighlightedPhi($("detectedView"), lastRawResult.text, merged.spans);
+        renderRedactedOutput($("redactedView"), redacted);
+        renderBilouTokens($("bilouStrip"), lastRawResult.tokens, { includeO: $("showOTokens").checked });
+
+        const includeO = $("showOTokens").checked;
+        const rows = (lastRawResult.tokens || []).filter((t) => includeO || t.prefix !== "O").slice(0, 140);
+        if (!rows.length) {
+          $("bilouTbody").replaceChildren(
+            el("tr", {}, el("td", { colspan: "6", class: "muted", text: "No PHI tokens predicted for this text." })),
+          );
+        } else {
+          $("bilouTbody").replaceChildren(
+            ...rows.map((t) =>
+              el("tr", {}, [
+                el("td", { class: "deid-mono", text: t.index }),
+                el("td", { class: "deid-mono", text: t.word }),
+                el("td", { class: "deid-mono", text: t.entity }),
+                el("td", { class: "deid-mono", text: t.entityType }),
+                el("td", { class: "deid-mono", text: Number.isFinite(t.score) ? `${(t.score * 100).toFixed(1)}%` : "NaN" }),
+                el("td", { class: "deid-mono", text: t.start != null ? `${t.start}..${t.end}` : "–" }),
+              ]),
+            ),
+          );
+        }
+
+        $("mSpans").textContent = String(merged.spans.length);
+        $("mRedacted").textContent = String(redacted.redactedCount);
+        syncControls();
+      }
+
+      async function analyzeNow() {
+        if (!modelReady) return;
+        const text = $("noteInput").value;
+        if (!text.trim()) {
+          setStatus("Enter a synthetic clinical note first.", "err");
+          return;
+        }
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running Clinical DeID-BERT on-device…");
+        try {
+          const res = await engine.analyze(text, { minScore: 0 });
+          if (mySeq !== runSeq) return;
+          lastRawResult = res;
+          $("mBackend").textContent = `${String(res.device || "wasm").toUpperCase()} · ${res.dtype || "q8"}`;
+          $("mMs").textContent = `${res.ms} ms`;
+          $("mTokens").textContent = `${res.totalWordPieces} / 512${res.truncated ? " (truncated)" : ""}`;
+          $("mNan").textContent = String(res.nanCount);
+          applyFilterAndRedaction();
+          const truncNote = res.truncated ? " (exceeded 512-token window — tail truncated)" : "";
+          setStatus(
+            `Detected ${lastRendered.merged.spans.length} PHI span(s) in ${res.ms} ms${truncNote}. Review before release.`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Inference failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("noteInput").value = OVERVIEW_PRESETS[0].text;
+      renderPresetChips();
+      renderModeChips();
+      renderCategoryFilters();
+
+      $("thresholdRange").addEventListener("input", () => {
+        $("thresholdOut").value = Number($("thresholdRange").value).toFixed(2);
+        applyFilterAndRedaction();
+      });
+      $("showOTokens").addEventListener("change", applyFilterAndRedaction);
+      $("selectAllCats").addEventListener("click", () => {
+        for (const t of ALL_PHI_TYPES) enabledTypes.add(t);
+        renderCategoryFilters();
+        applyFilterAndRedaction();
+      });
+      $("clearCats").addEventListener("click", () => {
+        enabledTypes.clear();
+        renderCategoryFilters();
+        applyFilterAndRedaction();
+      });
+      $("runBtn").addEventListener("click", analyzeNow);
+      $("noteInput").addEventListener("input", () => {
+        activePresetId = "";
+        renderPresetChips();
+        if (!$("liveToggle").checked || !modelReady) return;
+        clearTimeout(liveTimer);
+        liveTimer = setTimeout(analyzeNow, 260);
+      });
+      $("copyBtn").addEventListener("click", async () => {
+        if (!lastRendered) return;
+        try {
+          await navigator.clipboard.writeText(lastRendered.redacted.redactedText);
+          setStatus("Copied redacted note to clipboard.", "ok");
+        } catch {
+          setStatus("Clipboard copy unavailable in this browser context; select text directly or use Export JSON.", "err");
+        }
+      });
+      $("exportBtn").addEventListener("click", () => {
+        if (!lastRendered || !lastRawResult) return;
+        triggerBlobDownload(
+          formatExportJson({
+            threshold: lastRendered.threshold,
+            mode: lastRendered.redacted.mode,
+            enabledCategories: [...enabledTypes],
+            note: lastRawResult.text,
+            redactedNote: lastRendered.redacted.redactedText,
+            spans: lastRendered.merged.spans,
+            replacements: lastRendered.redacted.replacements,
+            telemetry: {
+              ms: lastRawResult.ms,
+              wordPieces: lastRawResult.totalWordPieces,
+              truncated: lastRawResult.truncated,
+              nanCount: lastRawResult.nanCount,
+            },
+          }),
+          "deid-bert-i2b2-redaction.json",
+          "application/json",
+        );
+        setStatus("Exported deid-bert-i2b2-redaction.json.", "ok");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Clinical DeID-BERT (i2b2)",
+        model: {
+          modelId: "onnx-community/deid_bert_i2b2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 108.51,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          analyzeNow();
+        },
+        onError: (err) => {
+          modelReady = false;
+          if (!err?.isDisposed) setStatus(`Model load failed: ${err?.message || err}`, "err");
+          syncControls();
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq++;
+          clearTimeout(liveTimer);
+          busy = false;
+          modelReady = false;
+          syncControls();
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        clearTimeout(liveTimer);
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Basics: HIPAA Tag Taxonomy, BILOU Merging &amp; Thresholds · Clinical DeID-BERT · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore how obi/deid_bert_i2b2 maps 45 BILOU WordPiece predictions to 11 HIPAA PHI categories, merges ## subword fragments, and trades precision for clinical recall across thresholds 0.30 to 0.95."
+    />
+    <link rel="canonical" href="https://webai.show/models/deid-bert-i2b2/basics/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="../deid.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">deid-bert-i2b2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Clinical DeID-BERT use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · BILOU &amp; thresholds</a>
+      <a href="../practical/">Practical · Batch scrubber</a>
+      <a href="../wild/">Wild · Leakage stress-tester</a>
+      <a href="../multi-model/">Multi-model · Scrub → clinical NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">use case · basics · 11 HIPAA PHI categories · BILOU · Recall vs Precision</p>
+        <h1>Inside Clinical DeID-BERT: BILOU subwords &amp; recall thresholds</h1>
+        <p class="lede">
+          Why does a clinical de-identifier predict 45 tags instead of 11, how do fragmented WordPiece subwords like
+          <code>Jen</code> + <code>##kins</code> or <code>555</code> + <code>-</code> + <code>867</code> reassemble, and why do
+          clinical pipelines tune thresholds for <strong>recall</strong> over precision?
+        </p>
+      </header>
+
+      <div class="deid-callout warn" role="note">
+        <strong>Synthetic Data &amp; Clinical Safety Notice:</strong> All clinical notes and annotated gold spans below are
+        <strong>100% synthetic</strong> (zero real patient records). Automated PHI de-identification is an assistive
+        screening tool that requires human review before HIPAA Safe Harbor release.
+      </div>
+
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h">1 · Model runtime</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="status" role="status" aria-live="polite">Prepare the model to run live BILOU &amp; threshold probes.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="tax-h">
+        <h2 id="tax-h">2 · i2b2 / HIPAA PHI tag taxonomy (11 categories × BILOU = 45 labels)</h2>
+        <p class="muted">
+          Each of the 11 entity types has four positional prefixes — <code>B-</code> (Begin), <code>I-</code> (Inside),
+          <code>L-</code> (Last), <code>U-</code> (Unit single-token) — plus shared <code>O</code> (Outside). Notice the
+          training skew in the i2b2 2014 corpus: <code>DATE</code> has 7,502 training spans while <code>EMAIL</code> (4) and
+          <code>OTHERPHI</code> (2) are rare.
+        </p>
+        <div class="deid-table-wrap">
+          <table>
+            <caption class="deid-sr-only">All 11 i2b2 HIPAA PHI categories with train/test counts and descriptions</caption>
+            <thead>
+              <tr>
+                <th scope="col">Category</th>
+                <th scope="col">Group</th>
+                <th scope="col">HIPAA / i2b2 mapping</th>
+                <th scope="col">i2b2 Train / Test</th>
+                <th scope="col">Synthetic example</th>
+              </tr>
+            </thead>
+            <tbody id="taxonomyTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sub-h">
+        <h2 id="sub-h">3 · Subword BILOU merging lab</h2>
+        <div class="deid-chips" id="subwordChips" role="group" aria-label="Subword inspection presets"></div>
+        <div class="deid-field">
+          <label for="subwordInput">Inspect WordPiece + BILOU merging on synthetic medical IDs, phones, dates &amp; names</label>
+          <textarea id="subwordInput" spellcheck="false" style="min-block-size:4.8rem"></textarea>
+        </div>
+        <div class="deid-toolbar">
+          <label class="deid-check">
+            <input id="bridgeToggle" type="checkbox" checked />
+            <span>Bridge structured punctuation (<code>- / . :</code>)</span>
+          </label>
+          <label class="deid-check">
+            <input id="rescueToggle" type="checkbox" checked />
+            <span>Rescue adjacent <code>##</code> subword tails</span>
+          </label>
+          <button id="inspectSubBtn" type="button" disabled>Inspect BILOU merge</button>
+        </div>
+        <div class="deid-grid">
+          <div class="deid-card">
+            <h3>Raw WordPiece tokens (non-<code>O</code>)</h3>
+            <div class="deid-toks" id="rawToks"><span class="muted">Waiting for model…</span></div>
+          </div>
+          <div class="deid-card">
+            <h3>Merged BILOU spans</h3>
+            <div class="deid-surface" id="mergedPreview"><span class="muted">Waiting for model…</span></div>
+            <div class="deid-table-wrap">
+              <table>
+                <caption class="deid-sr-only">Merged BILOU entity spans with pattern and subword counts</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Span</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">BILOU Pattern</th>
+                    <th scope="col">Subwords</th>
+                    <th scope="col">Score</th>
+                  </tr>
+                </thead>
+                <tbody id="mergedTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h">4 · Recall-vs-precision threshold sweep (0.30 → 0.95)</h2>
+        <p class="muted">
+          In clinical de-identification, a <strong>false negative</strong> leaks patient PHI whereas a <strong>false positive</strong>
+          merely over-redacts a word. Run the sweep on the annotated synthetic note below and drag the threshold slider to see
+          how missed PHI spans rise as the confidence bar increases.
+        </p>
+        <div class="deid-toolbar">
+          <label class="deid-range">Inspect threshold
+            <input id="sweepSlider" type="range" min="0.30" max="0.95" step="0.05" value="0.50" />
+            <output id="sweepOut" for="sweepSlider">0.50</output>
+          </label>
+          <button id="runSweepBtn" type="button" disabled>Run threshold sweep</button>
+        </div>
+        <div class="deid-metrics" aria-label="Selected threshold metrics">
+          <div class="deid-metric"><span>Threshold</span><b id="sThr">–</b></div>
+          <div class="deid-metric"><span>Measured Recall</span><b id="sRec">–</b></div>
+          <div class="deid-metric"><span>Measured Precision</span><b id="sPrec">–</b></div>
+          <div class="deid-metric"><span>F1 Score</span><b id="sF1">–</b></div>
+          <div class="deid-metric"><span>Missed PHI (FN)</span><b id="sFn">–</b></div>
+        </div>
+        <div class="deid-surface" id="sweepPreview"></div>
+        <p class="deid-mono muted" id="missedNote" style="margin-top:0.5rem"></p>
+        <div class="deid-table-wrap">
+          <table>
+            <caption class="deid-sr-only">Confidence threshold sweep from 0.30 to 0.95 on synthetic clinical note</caption>
+            <thead>
+              <tr>
+                <th scope="col">Threshold</th>
+                <th scope="col">TP / Gold</th>
+                <th scope="col">FP</th>
+                <th scope="col">Missed PHI (FN)</th>
+                <th scope="col">Recall</th>
+                <th scope="col">Precision</th>
+                <th scope="col">F1</th>
+              </tr>
+            </thead>
+            <tbody id="sweepTbody">
+              <tr><td colspan="7" class="muted">Run the threshold sweep to populate live metrics.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">How it works</h2>
+        <details class="show-code" data-src="../deid-core.mjs" data-lines="342-501" data-label="deid-core.mjs — mergeBilouSpans()">
+          <summary>Show the code — BILOU state transitions, ## subword merging, and punctuation bridging</summary>
+        </details>
+        <details class="show-code" data-src="../deid-core.mjs" data-lines="658-665" data-label="deid-core.mjs — sweepConfidenceThresholds()">
+          <summary>Show the code — computing Recall, Precision, and F1 across confidence thresholds</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">← Overview</a> · <a href="../practical/">Practical · Batch scrubber →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        BASICS_SUBWORD_PRESETS,
+        BASICS_THRESHOLD_NOTE,
+        evaluatePhiGold,
+        groupOfCategory,
+        mergeBilouSpans,
+        PHI_CATEGORIES,
+        PHI_GROUPS,
+        sweepConfidenceThresholds,
+        THRESHOLD_SWEEP_GRID,
+      } from "../deid-core.mjs";
+      import {
+        DeidBertEngine,
+        el,
+        renderBilouTokens,
+        renderHighlightedPhi,
+      } from "../deid.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new DeidBertEngine();
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let activeSubPreset = BASICS_SUBWORD_PRESETS[0].id;
+      let lastSubRes = null;
+      let lastSweepRes = null;
+
+      function setStatus(text, kind = "") {
+        const s = $("status");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        $("inspectSubBtn").disabled = !modelReady || busy;
+        $("runSweepBtn").disabled = !modelReady || busy;
+      }
+
+      // Render static grounded taxonomy table
+      $("taxonomyTbody").replaceChildren(
+        ...PHI_CATEGORIES.map((c) => {
+          const grp = PHI_GROUPS[c.group];
+          return el("tr", {}, [
+            el("td", {}, el("span", { class: `deid-pill deid-g-${c.group}`, text: c.type })),
+            el("td", { class: "deid-mono", text: grp.shortLabel }),
+            el("td", { text: c.hipaaRef }),
+            el("td", { class: "deid-mono", text: `${c.i2b2TrainCount.toLocaleString()} / ${c.i2b2TestCount.toLocaleString()}` }),
+            el("td", { class: "deid-mono", text: c.example }),
+          ]);
+        }),
+      );
+
+      function renderSubwordChips() {
+        $("subwordChips").replaceChildren(
+          ...BASICS_SUBWORD_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "deid-chip",
+              "aria-pressed": String(p.id === activeSubPreset),
+              text: p.label,
+              onclick: () => {
+                activeSubPreset = p.id;
+                $("subwordInput").value = p.text;
+                renderSubwordChips();
+                if (modelReady) runSubwordLab();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderSubwordOutputs() {
+        if (!lastSubRes) return;
+        const merged = mergeBilouSpans(lastSubRes.tokens, lastSubRes.text, {
+          minScore: 0.5,
+          bridgePunctuation: $("bridgeToggle").checked,
+          rescueSubwordTail: $("rescueToggle").checked,
+        });
+        renderBilouTokens($("rawToks"), lastSubRes.tokens, { includeO: false });
+        renderHighlightedPhi($("mergedPreview"), lastSubRes.text, merged.spans);
+        if (!merged.spans.length) {
+          $("mergedTbody").replaceChildren(
+            el("tr", {}, el("td", { colspan: "5", class: "muted", text: "No merged spans." })),
+          );
+        } else {
+          $("mergedTbody").replaceChildren(
+            ...merged.spans.map((s) =>
+              el("tr", {}, [
+                el("td", { class: "deid-mono", text: s.text }),
+                el("td", {}, el("span", { class: `deid-pill deid-g-${groupOfCategory(s.type)}`, text: s.type })),
+                el("td", { class: "deid-mono", text: s.bilouPattern }),
+                el("td", { class: "deid-mono", text: `${s.tokenCount} (${s.subwordCount} ##)` }),
+                el("td", { class: "deid-mono", text: `${(s.score * 100).toFixed(1)}%` }),
+              ]),
+            ),
+          );
+        }
+      }
+
+      function renderSweepOutputs() {
+        if (!lastSweepRes) return;
+        const thr = Number($("sweepSlider").value);
+        const kept = (lastSweepRes.allSpans || []).filter((s) => s.score >= thr);
+        const cur = evaluatePhiGold(kept, BASICS_THRESHOLD_NOTE.gold, BASICS_THRESHOLD_NOTE.text);
+
+        $("sThr").textContent = thr.toFixed(2);
+        $("sRec").textContent = `${(cur.recall * 100).toFixed(1)}% (${cur.tp}/${cur.totalGold})`;
+        $("sPrec").textContent = `${(cur.precision * 100).toFixed(1)}%`;
+        $("sF1").textContent = `${(cur.f1 * 100).toFixed(1)}%`;
+        $("sFn").textContent = String(cur.fn);
+        renderHighlightedPhi($("sweepPreview"), BASICS_THRESHOLD_NOTE.text, kept);
+        $("missedNote").textContent = cur.missed.length
+          ? `Missed gold PHI at ≥ ${thr.toFixed(2)}: ${cur.missed.map((m) => `${m.type}("${m.text}")`).join(", ")}`
+          : `Zero missed gold PHI spans at threshold ≥ ${thr.toFixed(2)}.`;
+
+        const rows = sweepConfidenceThresholds(
+          lastSweepRes.allSpans,
+          BASICS_THRESHOLD_NOTE.gold,
+          BASICS_THRESHOLD_NOTE.text,
+          THRESHOLD_SWEEP_GRID,
+        );
+        $("sweepTbody").replaceChildren(
+          ...rows.map((r) =>
+            el("tr", { style: Math.abs(r.threshold - thr) < 0.025 ? "background:var(--bg-secondary)" : "" }, [
+              el("td", { class: "deid-mono", text: r.threshold.toFixed(2) }),
+              el("td", { class: "deid-mono", text: `${r.tp} / ${r.totalGold}` }),
+              el("td", { class: "deid-mono", text: r.fp }),
+              el("td", { class: `deid-mono ${r.fn > 0 ? "deid-bad" : "deid-good"}`, text: r.fn }),
+              el("td", { class: "deid-mono", text: `${(r.recall * 100).toFixed(1)}%` }),
+              el("td", { class: "deid-mono", text: `${(r.precision * 100).toFixed(1)}%` }),
+              el("td", { class: "deid-mono", text: `${(r.f1 * 100).toFixed(1)}%` }),
+            ]),
+          ),
+        );
+      }
+
+      async function runSubwordLab() {
+        if (!modelReady) return;
+        const text = $("subwordInput").value;
+        if (!text.trim()) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Analyzing WordPiece BILOU tokens…");
+        try {
+          const res = await engine.analyze(text, { minScore: 0 });
+          if (mySeq !== runSeq) return;
+          lastSubRes = res;
+          renderSubwordOutputs();
+          setStatus(`Inspected ${res.tokenCount} tokens in ${res.ms} ms.`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Subword lab failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runSweepLab() {
+        if (!modelReady) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running live threshold sweep on synthetic annotated note…");
+        try {
+          const res = await engine.analyze(BASICS_THRESHOLD_NOTE.text, { minScore: 0 });
+          if (mySeq !== runSeq) return;
+          lastSweepRes = res;
+          renderSweepOutputs();
+          setStatus(`Threshold sweep computed from live inference (${res.ms} ms, ${res.allSpans.length} candidate spans).`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Threshold sweep failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAllBasics() {
+        await runSubwordLab();
+        if (modelReady) await runSweepLab();
+      }
+
+      $("subwordInput").value = BASICS_SUBWORD_PRESETS[0].text;
+      renderSubwordChips();
+      $("bridgeToggle").addEventListener("change", renderSubwordOutputs);
+      $("rescueToggle").addEventListener("change", renderSubwordOutputs);
+      $("inspectSubBtn").addEventListener("click", runSubwordLab);
+      $("runSweepBtn").addEventListener("click", runSweepLab);
+      $("sweepSlider").addEventListener("input", () => {
+        $("sweepOut").value = Number($("sweepSlider").value).toFixed(2);
+        renderSweepOutputs();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Clinical DeID-BERT (i2b2)",
+        model: {
+          modelId: "onnx-community/deid_bert_i2b2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 108.51,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runAllBasics();
+        },
+        onError: (err) => {
+          modelReady = false;
+          if (!err?.isDisposed) setStatus(`Model load failed: ${err?.message || err}`, "err");
+          syncControls();
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq++;
+          busy = false;
+          modelReady = false;
+          syncControls();
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

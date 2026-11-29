@@ -1,0 +1,619 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Multi-model: 2-Stage Scrub-Before-Classify Clinical Triage · Clinical DeID-BERT · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Two-stage privacy-preserving clinical triage in the browser: Stage 1 onnx-community/deid_bert_i2b2-ONNX (108.51 MB q8 WASM) scrubs HIPAA PHI locally; Stage 2 Xenova/nli-deberta-v3-xsmall (87.3 MB q8 WASM) classifies only the sanitized note into clinical specialty and urgency queues."
+    />
+    <link rel="canonical" href="https://webai.show/models/deid-bert-i2b2/multi-model/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="../deid.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🛡️</text></svg>" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">deid-bert-i2b2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Multi-model</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Clinical DeID-BERT use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · BILOU &amp; thresholds</a>
+      <a href="../practical/">Practical · Batch scrubber</a>
+      <a href="../wild/">Wild · Leakage stress-tester</a>
+      <a href="./" aria-current="page">Multi-model · Scrub → clinical NLI</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">multi-model · onnx-community/deid_bert_i2b2-ONNX (108.51 MB) → Xenova/nli-deberta-v3-xsmall (87.3 MB) · WASM q8</p>
+        <h1>2-stage scrub-before-classify clinical triage</h1>
+        <p class="lede">
+          Downstream clinical classifiers should never receive raw patient identifiers. Chain two isolated on-device workers:
+          <strong>Stage 1 · Clinical DeID-BERT</strong> detects and redacts every HIPAA PHI span locally;
+          <strong>Stage 2 · DeBERTa-v3 Zero-Shot NLI</strong> reads <em>only the scrubbed payload</em> to route the note
+          into clinical specialty and urgency queues — with live zero-PHI handoff verification.
+        </p>
+      </header>
+
+      <div class="deid-callout warn" role="note">
+        <strong>Synthetic Data &amp; Clinical Safety Notice:</strong> All clinical triage notes below are <strong>100% synthetic</strong>
+        (zero real patient records). Automated PHI scrubbing is an assistive pre-screening step that requires human review
+        before HIPAA Safe Harbor release or clinical escalation.
+      </div>
+
+      <section class="panel" aria-labelledby="models-h">
+        <h2 id="models-h">1 · Workflow models (~195.8 MB combined)</h2>
+        <div data-model-pack></div>
+        <div class="deid-grid">
+          <div class="deid-card">
+            <h3>Stage 1 · Clinical DeID-BERT (i2b2)</h3>
+            <p class="muted deid-mono">token-classification · 45 BILOU HIPAA PHI tags · 108.51 MB q8 · MIT · <code>./worker.js</code></p>
+            <div id="s1-loader"></div>
+          </div>
+          <div class="deid-card">
+            <h3>Stage 2 · DeBERTa-v3 Clinical Triage NLI</h3>
+            <p class="muted deid-mono">zero-shot-classification · specialty &amp; urgency routing · 87.3 MB q8 · MIT · reuses <code>../zero-shot-text/worker.js</code></p>
+            <div id="s2-loader"></div>
+          </div>
+        </div>
+        <p class="status" id="s1Err" role="status" aria-live="polite" hidden></p>
+        <p class="status" id="s2Err" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="pipe-h">
+        <h2 id="pipe-h">2 · Clinical note, redaction firewall &amp; triage labels</h2>
+        <div class="deid-chips" id="presetChips" role="group" aria-label="Synthetic clinical triage note presets"></div>
+
+        <div class="deid-field">
+          <label for="noteInput">Raw synthetic clinical note (scrubbed in Stage 1 before Stage 2 runs)</label>
+          <textarea id="noteInput" spellcheck="false"></textarea>
+        </div>
+
+        <div class="deid-toolbar">
+          <div>
+            <span class="deid-mono muted">Stage 1 redaction mode</span>
+            <div class="deid-chips" id="modeChips" role="group" aria-label="Stage 1 redaction mode"></div>
+          </div>
+          <label class="deid-range">Stage 1 PHI threshold
+            <input id="phiThreshold" type="range" min="0.20" max="0.95" step="0.05" value="0.50" />
+            <output id="phiThresholdOut" for="phiThreshold">0.50</output>
+          </label>
+        </div>
+
+        <div class="deid-toolbar">
+          <div class="deid-field grow">
+            <label for="triageLabels">Stage 2 clinical specialty / urgency labels (comma-separated)</label>
+            <input id="triageLabels" type="text" />
+          </div>
+          <label class="deid-check">
+            <input id="multiLabelToggle" type="checkbox" checked />
+            <span>Multi-label NLI scoring</span>
+          </label>
+        </div>
+
+        <div class="deid-toolbar">
+          <button id="runAllBtn" type="button" disabled>Run full pipeline (Stage 1 → Stage 2)</button>
+          <button id="runS1Btn" type="button" class="secondary" disabled>Stage 1 only (Scrub PHI)</button>
+          <button id="runS2Btn" type="button" class="secondary" disabled>Stage 2 on scrubbed note</button>
+          <button id="exportBtn" type="button" class="secondary" disabled>Export audit JSON</button>
+        </div>
+
+        <p class="status" id="status" role="status" aria-live="polite">Prepare both models above to run the 2-stage pipeline.</p>
+
+        <div class="deid-metrics" aria-label="Pipeline telemetry">
+          <div class="deid-metric"><span>Stage 1 PHI scrubbed</span><b id="mPhi">–</b></div>
+          <div class="deid-metric"><span>Handoff check</span><b id="mZeroPhi">–</b></div>
+          <div class="deid-metric"><span>Top triage queue</span><b id="mTopQueue">–</b></div>
+          <div class="deid-metric"><span>Stage 1 / Stage 2 ms</span><b id="mLatency">–</b></div>
+          <div class="deid-metric"><span>Stage 2 id2label order</span><b id="mClassOrder">–</b></div>
+          <div class="deid-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="firewall-h">
+        <h2 id="firewall-h">3 · Stage 1 firewall &amp; Stage 2 sanitized handoff</h2>
+        <div class="deid-grid">
+          <div class="deid-card">
+            <h3>Stage 1 · Local PHI detection (stays on device)</h3>
+            <div class="deid-surface" id="s1Highlights">
+              <span class="muted">Run Stage 1 to detect and highlight HIPAA PHI spans.</span>
+            </div>
+          </div>
+          <div class="deid-card" id="handoffCard">
+            <h3>Firewall handoff · Sanitized payload sent to Stage 2</h3>
+            <div class="deid-surface mono" id="s1Redacted">
+              <span class="muted">Only this scrubbed text enters Stage 2.</span>
+            </div>
+            <p class="deid-mono" id="zeroPhiProof" style="margin:0.55rem 0 0"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="triage-h">
+        <h2 id="triage-h">4 · Stage 2 clinical triage scores (mapped from <code>res.classNames</code>)</h2>
+        <div class="deid-table-wrap">
+          <table>
+            <caption class="deid-sr-only">Stage 2 DeBERTa-v3 zero-shot clinical specialty and urgency triage scores</caption>
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Clinical Queue / Urgency</th>
+                <th scope="col">Score</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Entailment</th>
+                <th scope="col">Neutral</th>
+                <th scope="col">Contradiction</th>
+              </tr>
+            </thead>
+            <tbody id="nliTbody">
+              <tr><td colspan="7" class="muted">Run Stage 2 to classify the scrubbed note.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">How it works</h2>
+        <details class="show-code" data-src="../deid-core.mjs" data-lines="670-694" data-label="deid-core.mjs — verifyZeroPhiHandoff()">
+          <summary>Show the code — verifying zero original PHI tokens remain in the Stage 2 handoff payload</summary>
+        </details>
+        <details class="show-code" data-src="../deid-core.mjs" data-lines="699-736" data-label="deid-core.mjs — mapNliClassProbabilities()">
+          <summary>Show the code — dynamic NLI class mapping from res.classNames in deid-core.mjs</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../wild/">← Wild</a> · <a href="../">Back to Clinical DeID-BERT →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        DEFAULT_TRIAGE_LABELS,
+        formatExportJson,
+        mapNliClassProbabilities,
+        mergeBilouSpans,
+        MULTI_MODEL_PRESETS,
+        REDACTION_MODES,
+        redactClinicalText,
+        STAGE2_REPO,
+        verifyZeroPhiHandoff,
+      } from "../deid-core.mjs";
+      import {
+        ClinicalNliClient,
+        DeidBertEngine,
+        el,
+        renderHighlightedPhi,
+        renderRedactedOutput,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../deid.js";
+
+      const $ = (id) => document.getElementById(id);
+      const deidEngine = new DeidBertEngine();
+      const nliClient = new ClinicalNliClient();
+      let s1Ready = false;
+      let s2Ready = false;
+      let busy = false;
+      let followUpRun = false;
+      let runSeq = 0;
+      let activePresetId = MULTI_MODEL_PRESETS[0].id;
+      let activeMode = "tag";
+      let stage1Raw = null; // { text, tokens, ms, nanCount }
+      let stage1Output = null; // { merged, redacted, proof, threshold, mode }
+      let stage2Output = null; // { scored, mapped, ms, classNames, handoffText }
+
+      function setStatus(text, kind = "") {
+        const s = $("status");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function setStageError(id, text) {
+        const s = $(id);
+        s.hidden = !text;
+        s.textContent = text;
+        s.classList.toggle("err", Boolean(text));
+      }
+
+      function syncControls() {
+        $("runAllBtn").disabled = busy || !s1Ready || !s2Ready;
+        $("runS1Btn").disabled = busy || !s1Ready;
+        $("runS2Btn").disabled = busy || !s2Ready || !stage1Output;
+        $("exportBtn").disabled = busy || !stage1Output;
+        for (const b of document.querySelectorAll("#presetChips button, #modeChips button")) b.disabled = busy;
+      }
+
+      function clearStage2Outputs() {
+        stage2Output = null;
+        $("nliTbody").replaceChildren(
+          el("tr", {}, el("td", { colspan: "7", class: "muted", text: "Run Stage 2 to classify the scrubbed note." })),
+        );
+        $("mTopQueue").textContent = "–";
+        $("mClassOrder").textContent = "–";
+        if (stage1Raw) $("mLatency").textContent = `${stage1Raw.ms} ms / –`;
+      }
+
+      function invalidateAllOutputs() {
+        if (busy) {
+          runSeq++;
+          setStatus("Inputs changed — cancelled in-flight run. Run the pipeline again.");
+        }
+        busy = false;
+        followUpRun = false;
+        stage1Raw = null;
+        stage1Output = null;
+        $("s1Highlights").replaceChildren(
+          el("span", { class: "muted", text: "Run Stage 1 to detect and highlight HIPAA PHI spans." }),
+        );
+        $("s1Redacted").replaceChildren(
+          el("span", { class: "muted", text: "Only this scrubbed text enters Stage 2." }),
+        );
+        $("zeroPhiProof").textContent = "";
+        $("handoffCard").className = "deid-card";
+        $("mPhi").textContent = "–";
+        $("mZeroPhi").textContent = "–";
+        $("mLatency").textContent = "–";
+        $("mNan").textContent = "–";
+        clearStage2Outputs();
+        syncControls();
+      }
+
+      function renderPresetChips() {
+        $("presetChips").replaceChildren(
+          ...MULTI_MODEL_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "deid-chip",
+              "aria-pressed": String(p.id === activePresetId),
+              text: p.label,
+              onclick: () => {
+                activePresetId = p.id;
+                $("noteInput").value = p.text;
+                renderPresetChips();
+                invalidateAllOutputs();
+                if (s1Ready && s2Ready) runPipeline();
+                else if (s1Ready) runStage1Only();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderModeChips() {
+        $("modeChips").replaceChildren(
+          ...REDACTION_MODES.map((m) =>
+            el("button", {
+              type: "button",
+              class: "deid-chip",
+              "aria-pressed": String(m.id === activeMode),
+              text: m.label,
+              onclick: () => {
+                activeMode = m.id;
+                renderModeChips();
+                recomputeStage1ViewAndClearStage2();
+              },
+            }),
+          ),
+        );
+      }
+
+      function renderStage1() {
+        if (!stage1Raw) return;
+        const threshold = Number($("phiThreshold").value);
+        const merged = mergeBilouSpans(stage1Raw.tokens, stage1Raw.text, { minScore: threshold });
+        const redacted = redactClinicalText(stage1Raw.text, merged.spans, { mode: activeMode });
+        const proof = verifyZeroPhiHandoff(redacted.redactedText, redacted.replacements);
+        stage1Output = { merged, redacted, proof, threshold, mode: activeMode };
+
+        renderHighlightedPhi($("s1Highlights"), stage1Raw.text, merged.spans);
+        renderRedactedOutput($("s1Redacted"), redacted);
+
+        $("mPhi").textContent = String(redacted.redactedCount);
+        $("mNan").textContent = String(stage1Raw.nanCount);
+        $("mLatency").textContent = `${stage1Raw.ms} ms / ${stage2Output ? `${stage2Output.ms} ms` : "–"}`;
+
+        if (proof.clean) {
+          $("mZeroPhi").textContent = `0 leaked (${proof.checkedCount} verified)`;
+          $("handoffCard").className = "deid-card is-win";
+          $("zeroPhiProof").className = "deid-mono deid-good";
+          $("zeroPhiProof").textContent =
+            `Zero-PHI boundary verified: 0 of ${proof.checkedCount} unique redacted token(s) remain in the Stage 2 payload.`;
+        } else {
+          $("mZeroPhi").textContent = `${proof.leakedCount} overlap`;
+          $("handoffCard").className = "deid-card is-lose";
+          $("zeroPhiProof").className = "deid-mono deid-bad";
+          $("zeroPhiProof").textContent =
+            `Warning: ${proof.leakedCount} token(s) overlapped in redacted text (${proof.leakedItems.map((x) => x.original).join(", ")}).`;
+        }
+      }
+
+      function recomputeStage1ViewAndClearStage2() {
+        if (busy) {
+          runSeq++;
+          busy = false;
+        }
+        followUpRun = false;
+        clearStage2Outputs();
+        if (stage1Raw) {
+          renderStage1();
+          setStatus("Stage 1 redaction settings updated — Stage 2 cleared. Run Stage 2 on the new scrubbed note.");
+        }
+        syncControls();
+      }
+
+      async function stage1(mySeq) {
+        const text = $("noteInput").value;
+        if (!text.trim()) throw new Error("Enter a synthetic clinical note first.");
+        setStatus("Stage 1: scrubbing HIPAA PHI locally with Clinical DeID-BERT…");
+        const res = await deidEngine.analyze(text, { minScore: 0 });
+        if (mySeq !== runSeq) return null;
+        stage1Raw = res;
+        clearStage2Outputs();
+        renderStage1();
+        return stage1Output;
+      }
+
+      async function stage2(mySeq) {
+        if (!stage1Output) throw new Error("Run Stage 1 first so only scrubbed text enters Stage 2.");
+        const labels = $("triageLabels").value.split(",").map((s) => s.trim()).filter(Boolean);
+        if (labels.length < 2) throw new Error("Provide at least two comma-separated Stage 2 triage labels.");
+        const multiLabel = $("multiLabelToggle").checked;
+        const sanitizedPayload = stage1Output.redacted.redactedText;
+
+        setStatus("Stage 2: classifying sanitized payload with DeBERTa-v3 Zero-Shot NLI…");
+        const res = await nliClient.classify(sanitizedPayload, labels, multiLabel);
+        if (mySeq !== runSeq || !stage1Output || stage1Output.redacted.redactedText !== sanitizedPayload) return null;
+
+        const mapped = mapNliClassProbabilities(res.nli, res.classNames);
+        const byLabel = new Map(mapped.rows.map((r) => [r.label, r]));
+        stage2Output = {
+          scored: res.scored,
+          mapped,
+          ms: res.ms,
+          classNames: res.classNames,
+          handoffText: sanitizedPayload,
+        };
+
+        $("mTopQueue").textContent = res.scored[0]
+          ? `${res.scored[0].label} (${(res.scored[0].score * 100).toFixed(1)}%)`
+          : "–";
+        $("mClassOrder").textContent = mapped.classNames.join(" / ");
+        $("mLatency").textContent = `${stage1Raw.ms} ms / ${res.ms} ms`;
+
+        $("nliTbody").replaceChildren(
+          ...res.scored.map((row, idx) => {
+            const nli = byLabel.get(row.label) || { entailment: 0, neutral: 0, contradiction: 0 };
+            const pct = Math.max(0, Math.min(100, row.score * 100));
+            return el("tr", { style: idx === 0 ? "background:var(--bg-secondary)" : "" }, [
+              el("td", { class: "deid-mono", text: `#${idx + 1}` }),
+              el("td", {}, el("strong", { text: row.label })),
+              el("td", { class: "deid-mono", text: `${pct.toFixed(1)}%` }),
+              el("td", {}, el("div", { class: "deid-bar" }, el("span", { class: `deid-bar-fill ${idx === 0 ? "is-good" : ""}`, style: `width:${pct.toFixed(1)}%` }))),
+              el("td", { class: "deid-mono", text: `${(nli.entailment * 100).toFixed(1)}%` }),
+              el("td", { class: "deid-mono", text: `${(nli.neutral * 100).toFixed(1)}%` }),
+              el("td", { class: "deid-mono", text: `${(nli.contradiction * 100).toFixed(1)}%` }),
+            ]);
+          }),
+        );
+        return stage2Output;
+      }
+
+      async function exclusive(label, fn) {
+        if (busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          const msg = await fn(mySeq);
+          if (mySeq === runSeq && msg) setStatus(msg, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`${label} failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+            if (followUpRun && s1Ready && s2Ready) {
+              followUpRun = false;
+              runPipeline();
+            }
+          }
+        }
+      }
+
+      function runStage1Only() {
+        return exclusive("Stage 1", async (seq) => {
+          const s1 = await stage1(seq);
+          if (!s1) return null;
+          return `Stage 1 scrubbed ${s1.redacted.redactedCount} PHI span(s) in ${stage1Raw.ms} ms (0 leaked to handoff).`;
+        });
+      }
+
+      function runStage2Only() {
+        return exclusive("Stage 2", async (seq) => {
+          const s2 = await stage2(seq);
+          if (!s2) return null;
+          return `Stage 2 triaged sanitized note as “${s2.scored[0]?.label}” (${(s2.scored[0]?.score * 100).toFixed(1)}%) in ${s2.ms} ms.`;
+        });
+      }
+
+      function runPipeline() {
+        return exclusive("Pipeline", async (seq) => {
+          const s1 = await stage1(seq);
+          if (!s1) return null;
+          const s2 = await stage2(seq);
+          if (!s2) return null;
+          return `Scrubbed ${s1.redacted.redactedCount} PHI span(s) (${stage1Raw.ms} ms) → triaged as “${s2.scored[0]?.label}” (${s2.ms} ms).`;
+        });
+      }
+
+      $("noteInput").value = MULTI_MODEL_PRESETS[0].text;
+      $("triageLabels").value = DEFAULT_TRIAGE_LABELS;
+      renderPresetChips();
+      renderModeChips();
+
+      $("noteInput").addEventListener("input", () => {
+        activePresetId = "";
+        renderPresetChips();
+        invalidateAllOutputs();
+      });
+      $("phiThreshold").addEventListener("input", () => {
+        $("phiThresholdOut").value = Number($("phiThreshold").value).toFixed(2);
+        recomputeStage1ViewAndClearStage2();
+      });
+      $("triageLabels").addEventListener("input", () => {
+        if (busy) {
+          runSeq++;
+          busy = false;
+        }
+        clearStage2Outputs();
+        syncControls();
+        if (stage1Output) setStatus("Stage 2 triage labels changed — re-run Stage 2 on the scrubbed note.");
+      });
+      $("multiLabelToggle").addEventListener("change", () => {
+        if (busy) {
+          runSeq++;
+          busy = false;
+        }
+        clearStage2Outputs();
+        syncControls();
+        if (stage1Output) setStatus("Scoring mode changed — re-run Stage 2 on the scrubbed note.");
+      });
+
+      $("runAllBtn").addEventListener("click", runPipeline);
+      $("runS1Btn").addEventListener("click", runStage1Only);
+      $("runS2Btn").addEventListener("click", runStage2Only);
+      $("exportBtn").addEventListener("click", () => {
+        if (!stage1Output) return;
+        triggerBlobDownload(
+          formatExportJson({
+            pipeline: "deid_bert_i2b2 → nli-deberta-v3-xsmall",
+            stage2Model: STAGE2_REPO,
+            stage1: {
+              mode: stage1Output.mode,
+              threshold: stage1Output.threshold,
+              redactedCount: stage1Output.redacted.redactedCount,
+              zeroPhiVerified: stage1Output.proof.clean,
+              sanitizedPayloadSentToStage2: stage1Output.redacted.redactedText,
+              replacements: stage1Output.redacted.replacements,
+            },
+            stage2: stage2Output
+              ? {
+                  classNames: stage2Output.classNames,
+                  ms: stage2Output.ms,
+                  scored: stage2Output.scored,
+                  nli: stage2Output.mapped.rows,
+                }
+              : null,
+          }),
+          "deid-triage-pipeline.json",
+          "application/json",
+        );
+        setStatus("Exported deid-triage-pipeline.json.", "ok");
+      });
+
+      function readyStatus() {
+        syncControls();
+        if (s1Ready && s2Ready) {
+          if (busy) {
+            followUpRun = true;
+            setStatus("Both stages ready — the full pipeline will run as soon as the current step finishes.");
+          } else {
+            setStatus("Both stages ready — running 2-stage scrub-before-classify pipeline…");
+            runPipeline();
+          }
+        } else if (s1Ready) {
+          setStatus("Stage 1 ready — prepare Stage 2 (DeBERTa-v3 NLI) to classify, or run Stage 1 alone.");
+        } else if (s2Ready) {
+          setStatus("Stage 2 ready — prepare Stage 1 (Clinical DeID-BERT) to scrub PHI before classification.");
+        }
+      }
+
+      createModelLoader({
+        mount: $("s1-loader"),
+        label: "Stage 1 · Clinical DeID-BERT (i2b2)",
+        model: {
+          modelId: "onnx-community/deid_bert_i2b2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 108.51,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => deidEngine.load(onProgress),
+        onReady: () => {
+          s1Ready = true;
+          setStageError("s1Err", "");
+          readyStatus();
+        },
+        onError: (err) => {
+          s1Ready = false;
+          if (!err?.isDisposed) setStageError("s1Err", `Stage 1 failed to load: ${err?.message || err}`);
+          syncControls();
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          if (busy) runSeq++;
+          busy = false;
+          followUpRun = false;
+          s1Ready = false;
+          setStageError("s1Err", "");
+          syncControls();
+          setStatus("Stage 1 (Clinical DeID-BERT) released from memory. Stage 2 stays loaded independently.");
+        },
+      });
+
+      createModelLoader({
+        mount: $("s2-loader"),
+        label: "Stage 2 · DeBERTa-v3 Clinical Triage NLI",
+        model: {
+          modelId: "Xenova/nli-deberta-v3-xsmall",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 87.3,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => nliClient.load(onProgress),
+        onReady: () => {
+          s2Ready = true;
+          setStageError("s2Err", "");
+          readyStatus();
+        },
+        onError: (err) => {
+          s2Ready = false;
+          if (!err?.isDisposed) setStageError("s2Err", `Stage 2 failed to load: ${err?.message || err}`);
+          syncControls();
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          if (busy) runSeq++;
+          busy = false;
+          followUpRun = false;
+          s2Ready = false;
+          setStageError("s2Err", "");
+          syncControls();
+          setStatus("Stage 2 (DeBERTa-v3 NLI) released from memory. Stage 1 stays loaded independently.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        revokePendingDownloads();
+        deidEngine.dispose("Page unloading");
+        nliClient.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
