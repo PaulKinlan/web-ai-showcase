@@ -132,6 +132,16 @@ const TRUST_GUARD_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const CLEAR_WRITE_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "text/plain": Object.freeze([".txt", ".md", ".markdown"]),
+      "text/html": Object.freeze([".html", ".htm"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -429,6 +439,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🛡️",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: TRUST_GUARD_FILE_HANDLERS,
+  }),
+  "write.webai.show": Object.freeze({
+    host: "write.webai.show",
+    slug: "clear-write",
+    mount: "/showcases/clear-write",
+    name: "Clear Write — Accessible Reading & Writing Studio · Web AI Showcase",
+    shortName: "Clear Write",
+    description:
+      "Zero-egress accessible reading and writing studio in CPU WebAssembly: Xenova/grammar-synthesis-small proofing (95 MB q8), KittenTTS Nano 0.8 8-voice StyleTTS 2 read-aloud (27.6 MB int8), and optional FLAN-T5 plain-language simplification (98 MB q8) plus Focus Reader controls and progressive Built-in AI.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "✍️",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: CLEAR_WRITE_FILE_HANDLERS,
   }),
 });
 

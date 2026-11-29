@@ -696,6 +696,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["message/rfc822", "text/plain", "text/html"],
     sampleLocalFile: "app.js",
   },
+  "write.webai.show": {
+    mount: "/showcases/clear-write",
+    name: "Clear Write — Accessible Reading & Writing Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/html"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
