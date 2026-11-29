@@ -546,6 +546,16 @@ test("wrangler.jsonc wires worker.mjs, ./dist assets, build command, and minimal
   // Never recommend attaching a wildcard Worker Route while static assets bypass run_worker_first.
   assert.doesNotMatch(raw, /"pattern":\s*"\*\.webai\.show\/\*"/);
   assert.match(raw, /Do NOT attach a wildcard \*\.webai\.show\/\*/);
+  // Explicit Custom Domains stay in strict 1:1 lockstep with apex + SUBDOMAIN_APPS (zero wildcards).
+  assert.ok(Array.isArray(cfg.routes), "wrangler.jsonc must bind explicit custom_domain routes");
+  for (const route of cfg.routes) {
+    assert.equal(route.custom_domain, true, `route ${route.pattern} must use custom_domain: true`);
+    assert.equal(route.pattern.includes("*"), false, `route ${route.pattern} must not use wildcards`);
+  }
+  assert.deepEqual(
+    cfg.routes.map((r) => r.pattern),
+    ["webai.show", ...Object.keys(SUBDOMAIN_APPS)],
+  );
 });
 
 const EXPECTED_SUBDOMAINS = Object.freeze({
