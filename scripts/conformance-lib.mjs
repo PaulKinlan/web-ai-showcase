@@ -479,7 +479,29 @@ const CRITIQUE_DIMENSIONS = new Set([
   "performance",
 ]);
 
+const CRITIQUE_GOAL_PRIORITIES = new Set(["low", "medium", "high"]);
+
+function validateFollowUpGoalEntry(g, index) {
+  if (!g || typeof g !== "object" || Array.isArray(g)) {
+    return [`followUpGoals[${index}] must be an object with a goal string`];
+  }
+  const errs = [];
+  if (typeof g.goal !== "string" || !g.goal.trim()) {
+    errs.push(`followUpGoals[${index}].goal must be a non-empty string`);
+  }
+  if (g.kind !== undefined && (typeof g.kind !== "string" || !g.kind.trim())) {
+    errs.push(`followUpGoals[${index}].kind must be a non-empty string`);
+  }
+  if (g.priority !== undefined && !CRITIQUE_GOAL_PRIORITIES.has(g.priority)) {
+    errs.push(`followUpGoals[${index}].priority must be low|medium|high`);
+  }
+  return errs;
+}
+
 export function validateCritique(c) {
+  if (!c || typeof c !== "object" || Array.isArray(c)) {
+    return ["critique must be an object"];
+  }
   const errs = [];
   if (c.schemaVersion !== CRITIQUE_SCHEMA_VERSION) {
     errs.push(`schemaVersion must be ${CRITIQUE_SCHEMA_VERSION}`);
@@ -509,7 +531,13 @@ export function validateCritique(c) {
       "INCOMPLETE: guidanceConsulted is empty for a frontend critique (modern-web-guidance mandate)",
     );
   }
-  if (!Array.isArray(c.followUpGoals)) errs.push("followUpGoals must be an array");
+  if (!Array.isArray(c.followUpGoals)) {
+    errs.push("followUpGoals must be an array");
+  } else {
+    c.followUpGoals.forEach((g, i) => {
+      errs.push(...validateFollowUpGoalEntry(g, i));
+    });
+  }
   return errs;
 }
 
