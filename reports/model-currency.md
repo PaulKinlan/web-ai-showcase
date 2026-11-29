@@ -1,19 +1,19 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T01:05:35.236Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T01:18:41.362Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **368** · scanned: **368** · unique HF repos health-checked: **416**
-  (365 cited · 350 weight-serving · 43 config/tokenizer-only)
+- Built routes: **371** · scanned: **371** · unique HF repos health-checked: **420**
+  (368 cited · 353 weight-serving · 43 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
 
-### Recorded vocabulary equivalences (37 routes)
+### Recorded vocabulary equivalences (38 routes)
 
 The transformers.js task a demo drives and the Hub `pipeline_tag` on the card are two vocabularies for the same work. These pairs are recorded in `scripts/model-task-vocabulary.mjs` as equivalent, with the reason, so they are reported as neither drift nor a defect — and an unrecorded mismatch is still reported:
 
 - `text-to-speech -> text-to-audio` × 10 — same behaviour — TJS task name vs card tag
-- `feature-extraction -> sentence-similarity` × 7 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
+- `feature-extraction -> sentence-similarity` × 8 — same behaviour — demo drives the TJS feature-extraction pipeline; the card advertises retrieval
 - `text-classification -> text-ranking` × 7 — reranker driven as a classification pipeline (TJS has no text-ranking task)
 - `audio-feature-extraction -> feature-extraction` × 2 — same behaviour — TJS audio task name vs card tag
 - `sentence-similarity -> feature-extraction` × 2 — same behaviour — TJS pipeline name vs card tag; the embedding is the retrieval model
@@ -130,6 +130,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `hate-speech-detection` (transformers.js, q8): `onnx-community/twitter-roberta-large-hate-latest-ONNX`
 - `offensive-language-detection` (transformers.js, q8): `onnx-community/hate_speech_en-ONNX`
 - `whisper-large-v3-turbo` (transformers.js, q4f16 (WebGPU) / q8 (WASM)): no explicit model id in source
+- `fairface-age-image-detection` (raw-ort, q8): `onnx-community/fairface_age_image_detection-ONNX`
 - `bge-reranker` (transformers.js, q8): `Xenova/bge-reranker-base`
 - `bge-reranker-v2` (transformers.js, q8): `onnx-community/bge-reranker-v2-m3-ONNX`
 - `gte-reranker-modernbert` (transformers.js, q8): `Alibaba-NLP/gte-reranker-modernbert-base`
@@ -233,6 +234,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `clap-zero-shot-audio` (transformers.js, q8): `Xenova/clap-htsat-unfused`
 - `segformer-semantic` (transformers.js, q8): `Xenova/segformer-b0-finetuned-ade-512-512`
 - `mdeberta-zero-shot` (transformers.js, q8): `MoritzLaurer/mDeBERTa-v3-base-mnli-xnli`
+- `nomic-embed-text-v1-5` (unknown, q8): `nomic-ai/nomic-embed-text-v1.5`
 - `trocr-handwriting` (transformers.js, q8): `Xenova/trocr-small-handwritten`
 - `trocr-base-printed` (transformers.js, q8): `Xenova/trocr-base-printed`
 - `phishing-email-detection` (transformers.js, q8): `onnx-community/phishing-email-detection-distilbert_v2.4.1-ONNX`
@@ -247,6 +249,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
 - `tinyroberta-squad2` (transformers.js, q8): `onnx-community/tinyroberta-squad2-ONNX`
+- `opus-mt-es-en` (unknown, q8): `Xenova/opus-mt-es-en`
 - `segformer-b2-clothes` (transformers.js, q8): `Xenova/segformer_b2_clothes`
 - `opus-mt-zh-en` (transformers.js, q8): `Xenova/opus-mt-zh-en`
 - `multilingual-embeddings` (transformers.js, q8): `Xenova/m2m100_418M`, `Xenova/paraphrase-multilingual-MiniLM-L12-v2`
