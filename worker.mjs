@@ -564,6 +564,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
     fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
   }),
+  "sql.webai.show": Object.freeze({
+    host: "sql.webai.show",
+    slug: "local-sql-analyst",
+    mount: "/showcases/local-sql-analyst",
+    name: "Local SQL Analyst — Browser SQL & Spreadsheet Analyst · Web AI Showcase",
+    shortName: "Local SQL Analyst",
+    description:
+      "Zero-egress 2-model browser SQL & spreadsheet workbench in CPU WebAssembly: Xenova/bge-small-en-v1.5 schema linking (34.73 MB q8, MIT) + Xenova/t5-small-awesome-text-to-sql SQL generation (80.52 MB q8, Apache-2.0) — ~115.25 MB total, pure-ESM relational SQL engine, SVG charts, OPFS persistence, and OWASP-safe exports.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🧮",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: TABULAR_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([

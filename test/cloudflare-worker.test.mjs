@@ -762,6 +762,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/*"],
     sampleLocalFile: "app.js",
   },
+  "sql.webai.show": {
+    mount: "/showcases/local-sql-analyst",
+    name: "Local SQL Analyst — Browser SQL & Spreadsheet Analyst · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/csv", "text/tab-separated-values", "application/json", "text/plain"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -955,12 +962,20 @@ test("every allowlisted subdomain serves its real showcase HTML at / and /index.
         html.includes(`rel="canonical" href="${CANONICAL_ORIGIN}${expected.mount}/"`),
         `${host} preserves existing <link rel="canonical">`,
       );
-      // Inline SVG data URI icons with ">" inside quotes must remain intact.
-      assert.match(
-        html,
-        /<link\b[^>]*rel="icon"[^>]*href="data:image\/svg\+xml,<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg'/,
-        `${host} preserves data:image/svg+xml icon intact`,
-      );
+      // Inline SVG data URI icons (with ">" inside quotes) and local icon.svg must remain intact.
+      if (host === "sql.webai.show") {
+        assert.match(
+          html,
+          /<link\b[^>]*rel="icon"[^>]*href="\/icon\.svg"/,
+          `${host} rewrites local icon.svg cleanly`,
+        );
+      } else {
+        assert.match(
+          html,
+          /<link\b[^>]*rel="icon"[^>]*href="data:image\/svg\+xml,<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg'/,
+          `${host} preserves data:image/svg+xml icon intact`,
+        );
+      }
       // Parent backlinks rewrite to https://webai.show/...
       assert.ok(
         html.includes('href="https://webai.show/"'),
