@@ -727,14 +727,29 @@ test("all 5 routes, worker, client, CSS, and schemas pass static contracts, vm.S
     assert.equal(/--(?:ok|err)\b/.test(html), false, `${rel} must not use --ok/--err`);
     checkTjsPinHygiene(html, rel);
 
+    if (rel === "index.html") {
+      assert.match(html, /renderDutchBox\(outBox,\s*"Translation failed\.",\s*true\)/);
+    }
+
     if (rel === "basics/index.html") {
       assert.match(html, /\bbeamBusy\b/);
       assert.match(html, /\bablationBusy\b/);
+      assert.match(
+        html,
+        /function selectBeamPreset[\s\S]*?beamSeq\+\+;\s*beamBusy = false;[\s\S]*?resetBeamOutputs\(\)/,
+      );
+      assert.match(
+        html,
+        /function selectAblationPreset[\s\S]*?ablationSeq\+\+;\s*ablationBusy = false;[\s\S]*?resetAblationOutputs\(\)/,
+      );
+      assert.match(html, /setStatus\("ablationStatus", `Model load failed:/);
     }
 
     if (rel === "practical/index.html") {
       assert.match(html, /\bcancelActiveBatchState\(/);
       assert.match(html, /rawCol\s*===\s*""|preserveCol\s*&&\s*rawCol/);
+      assert.match(html, /if \(parsedData\) \{[\s\S]*?multiFileBadge/);
+      assert.match(html, /it\.timingLine \|\| it\.metaSummary/);
     }
 
     if (rel === "multi-model/index.html") {
@@ -746,6 +761,14 @@ test("all 5 routes, worker, client, CSS, and schemas pass static contracts, vm.S
       assert.match(html, /getSnapshot\?\.\(\)/);
       assert.match(html, /s1ReleasedAt\s*=\s*-Infinity/);
       assert.match(html, /s2ReleasedAt\s*=\s*-Infinity/);
+      assert.match(
+        html,
+        /function clearStage2[\s\S]*?sweepSnapshots = \[\];[\s\S]*?\$\("sweepWrap"\)\.hidden = true;/,
+      );
+      assert.match(
+        html,
+        /function clearStage2[\s\S]*?stage1Snapshot\.expansionPct[\s\S]*?stage1Snapshot\.nanCount/,
+      );
     }
 
     const showCodeRe = /<details\b([^>]*\bclass="show-code"[^>]*)>([\s\S]*?)<\/details>/g;
