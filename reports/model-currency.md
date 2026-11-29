@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:12:21.621Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:14:04.488Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **437** · scanned: **437** · unique HF repos health-checked: **532**
-  (433 cited · 412 weight-serving · 46 config/tokenizer-only)
+- Built routes: **438** · scanned: **438** · unique HF repos health-checked: **534**
+  (434 cited · 413 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -173,6 +173,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `nanollava-vlm` (transformers.js, q4f16): `Xenova/nanoLLaVA` · config-only: `Xenova/nanoLLaVA`
 - `moonshine-asr` (transformers.js, q8): `onnx-community/moonshine-base-ONNX`
 - `musicgen-text-to-audio` (transformers.js, q8): `Xenova/musicgen-small`
+- `distilroberta-base` (transformers.js, q8): `Xenova/distilroberta-base`
 - `bert-ner` (transformers.js, q8): `Xenova/bert-base-NER`
 - `biomedical-ner` (transformers.js, q8): `onnx-community/biomedical-ner-all-ONNX`
 - `japanese-xlsr-asr` (transformers.js, fp32): `FinDIT-Studio/wav2vec2-large-xlsr-53-japanese-onnx` · config-only: `jonatasgrosman/wav2vec2-large-xlsr-53-japanese`

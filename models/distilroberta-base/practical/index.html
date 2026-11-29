@@ -1,0 +1,742 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/distilroberta-base/practical/" />
+    <meta
+      property="og:url"
+      content="https://webai.show/models/distilroberta-base/practical/"
+    />
+    <title>
+      Practical: English Copyedit &amp; Documentation Cloze Batch Bench · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Batch copyedit and fill English <mask> blanks locally using Xenova/distilroberta-base (85.08 MB WASM q8, Apache-2.0): multiple file upload, drag-and-drop, ragged RFC 4180 CSV column auto-picker, mid-batch Cancel, OWASP formula-safe CSV, Markdown, and JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../distilroberta.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilroberta-base</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Practical · English Copyedit &amp; Cloze Batch Workbench · 85.08 MB WASM q8 · Apache-2.0
+      </p>
+      <h1>
+        English Copyedit Bench: <em>Batch Cloze &amp; Docs Autocomplete</em>
+      </h1>
+      <p class="lede">
+        Upload one or multiple <code>.txt</code> / <code>.md</code> / <code>.csv</code> (RFC 4180 ragged-safe
+        with automatic masked-sentence column detection) / <code>.json</code> English strings.
+        <code>distilbert/distilroberta-base</code> (<code>Xenova/distilroberta-base</code>, 85.08 MB WASM
+        <code>q8</code>, <strong>Apache-2.0</strong>) fills each <code>&lt;mask&gt;</code> sequentially
+        off-main-thread with mid-batch Cancel and exports OWASP formula-safe CSV, Markdown, and JSON.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilRoBERTa Base use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Case, BPE Ġ &amp; Negation</a>
+      <a href="./" aria-current="page">Practical · Copyedit Batch Bench</a>
+      <a href="../wild/">Wild · Bias Log-Odds &amp; Multi-Mask</a>
+      <a href="../multi-model/">Multi-model · Cloze × SST-2 Shift</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0">1. Editorial Corpus Ingestion &amp; CSV Column Picker</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="dr-chips" id="datasetChips" role="group" aria-label="Copyedit starter corpora"></div>
+
+        <div class="dr-dropzone" id="batchDropzone">
+          <div class="dr-field">
+            <label for="bulkInput">Masked English strings (lines, RFC 4180 CSV with header, or JSON array — up to 60 items)</label>
+            <textarea id="bulkInput" class="dr-textarea mono" rows="6" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <div class="dr-toolbar">
+          <label class="dr-upload-label" id="bulkUploadLabel" for="bulkFile">
+            <span>Upload .txt / .md / .csv / .json (multiple)</span>
+            <input
+              id="bulkFile"
+              type="file"
+              multiple
+              accept=".txt,.md,.csv,.json,text/plain,text/csv,application/json"
+            />
+          </label>
+          <div class="dr-field" style="flex:0 1 13rem">
+            <label for="inputFormat">Input format</label>
+            <select id="inputFormat" class="dr-input">
+              <option value="lines" selected>Line-by-line (.txt / .md)</option>
+              <option value="csv">RFC 4180 CSV (Auto-Column Picker)</option>
+              <option value="json">JSON Array / Multi-File Batch</option>
+            </select>
+          </div>
+          <div class="dr-field" id="csvColWrap" style="flex:1 1 13rem" hidden>
+            <label for="csvColSelect">CSV masked-sentence column</label>
+            <select id="csvColSelect" class="dr-input"></select>
+          </div>
+        </div>
+
+        <div class="dr-toolbar">
+          <button id="runBatchBtn" type="button" disabled>Fill Corpus Sequentially (FIFO)</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Formula-Safe CSV</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown Report</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="practicalStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="summary-h">
+        <h2 id="summary-h" style="margin-top:0">2. Copyedit Fill Summary &amp; Completed Queue</h2>
+
+        <div class="dr-metrics" aria-label="Corpus blank-fill metrics">
+          <div class="dr-metric"><span>Rows completed</span><b id="pRows">–</b></div>
+          <div class="dr-metric"><span>Filled / Missing mask</span><b id="pSplit">–</b></div>
+          <div class="dr-metric"><span>Mean top-1 prob</span><b id="pMeanProb">–</b></div>
+          <div class="dr-metric"><span>Mean entropy</span><b id="pEntropy">–</b></div>
+          <div class="dr-metric"><span>NaN score check</span><b id="pNan">–</b></div>
+          <div class="dr-metric"><span>Batch latency</span><b id="pLatency">–</b></div>
+        </div>
+
+        <div class="dr-callout good">
+          <strong>OWASP Formula-Safe RFC 4180 CSV Export:</strong> Cells matching
+          <code>/^[\t\r\n ]*[=+\-@\t\r]/</code> are neutralized with a leading single quote before RFC 4180
+          quoting, and explicit headers are always written even for 0-row exports.
+        </div>
+
+        <div class="dr-table-wrap">
+          <table class="dr-table">
+            <caption class="dr-sr-only">Sequential English copyedit &lt;mask&gt; completions</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Source / Locale</th>
+                <th scope="col">Top-1 Fill</th>
+                <th scope="col">Prob / Entropy</th>
+                <th scope="col">Top-3</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Completed Sentence</th>
+              </tr>
+            </thead>
+            <tbody id="batchTbody">
+              <tr><td colspan="7" class="muted">Initialize the model above to fill the copyedit corpus.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Formula-Safe CSV Export Helpers</h2>
+
+        <details class="show-code" data-src="../distilroberta-core.mjs" data-lines="968-975">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>distilroberta-core.mjs</code> — <code>csvCell()</code> (OWASP formula neutralization)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../distilroberta-core.mjs" data-lines="977-984">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>distilroberta-core.mjs</code> — <code>formatExportCsv()</code> (explicit-header RFC 4180 CSV)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>Apache-2.0</strong> (
+      <a
+        href="https://huggingface.co/distilbert/distilroberta-base"
+        target="_blank"
+        rel="noopener"
+      >distilbert/distilroberta-base</a>
+      /
+      <a
+        href="https://huggingface.co/Xenova/distilroberta-base"
+        target="_blank"
+        rel="noopener"
+      >Xenova ONNX</a>).
+      <a href="../wild/">Next: Wild Bias Log-Odds &amp; Multi-Mask Lab →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        countMaskTokens,
+        formatBatchMarkdownReport,
+        formatExportCsv,
+        formatExportJson,
+        inspectCsvTable,
+        MAX_BATCH_ROWS,
+        parseBatchInput,
+        PRACTICAL_PRESETS,
+        summarizeBatchResults,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../distilroberta-core.mjs";
+      import {
+        DistilRobertaEngine,
+        el,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../distilroberta-client.js";
+
+      const engine = new DistilRobertaEngine();
+
+      const datasetChips = document.getElementById("datasetChips");
+      const batchDropzone = document.getElementById("batchDropzone");
+      const bulkInput = document.getElementById("bulkInput");
+      const bulkFile = document.getElementById("bulkFile");
+      const bulkUploadLabel = document.getElementById("bulkUploadLabel");
+      const inputFormat = document.getElementById("inputFormat");
+      const csvColWrap = document.getElementById("csvColWrap");
+      const csvColSelect = document.getElementById("csvColSelect");
+      const runBatchBtn = document.getElementById("runBatchBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportMdBtn = document.getElementById("exportMdBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const practicalStatus = document.getElementById("practicalStatus");
+      const batchTbody = document.getElementById("batchTbody");
+
+      const pRows = document.getElementById("pRows");
+      const pSplit = document.getElementById("pSplit");
+      const pMeanProb = document.getElementById("pMeanProb");
+      const pEntropy = document.getElementById("pEntropy");
+      const pNan = document.getElementById("pNan");
+      const pLatency = document.getElementById("pLatency");
+
+      const CSV_EXPORT_COLUMNS = [
+        "upstreamModel",
+        "rowNumber",
+        "sourceLabel",
+        "locale",
+        "status",
+        "topToken",
+        "topProb",
+        "entropyBits",
+        "ms",
+        "nanCount",
+        "completedText",
+        "text",
+      ];
+
+      let modelReady = false;
+      let batchBusy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let batchSeq = 0;
+      let uploadSeq = 0;
+      let activePresetId = "copyeditLines";
+      let batchResults = [];
+
+      function setStatus(text, isErr = false) {
+        practicalStatus.textContent = text;
+        practicalStatus.hidden = !text;
+        practicalStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (practicalStatus.classList.contains("err")) setStatus("");
+        syncControls();
+      }
+
+      function syncControls() {
+        const hasText = bulkInput.value.trim().length > 0;
+        runBatchBtn.disabled = !modelReady || batchBusy || readingFile || !hasText;
+        cancelBtn.disabled = !batchBusy;
+        bulkFile.disabled = batchBusy;
+        bulkUploadLabel.classList.toggle("is-disabled", batchBusy);
+        inputFormat.disabled = batchBusy;
+        csvColSelect.disabled = batchBusy;
+        const hasDone = batchResults.length > 0 && !batchBusy;
+        exportCsvBtn.disabled = !hasDone;
+        exportMdBtn.disabled = !hasDone;
+        exportJsonBtn.disabled = !hasDone;
+      }
+
+      function refreshCsvColumnPicker() {
+        if (inputFormat.value !== "csv") {
+          csvColWrap.hidden = true;
+          csvColSelect.replaceChildren();
+          return;
+        }
+        try {
+          const table = inspectCsvTable(bulkInput.value);
+          csvColSelect.replaceChildren();
+          table.headers.forEach((h, idx) => {
+            csvColSelect.append(
+              el("option", {
+                value: String(idx),
+                selected: idx === table.suggestedColIndex,
+                textContent: idx === table.suggestedColIndex ? `${h} (auto)` : h,
+              }),
+            );
+          });
+          csvColWrap.hidden = false;
+        } catch {
+          csvColWrap.hidden = true;
+          csvColSelect.replaceChildren();
+        }
+      }
+
+      function resetSummaryAndTable(message = "Run batch fill above to inspect completed copyedit rows.") {
+        batchResults = [];
+        pRows.textContent = "–";
+        pSplit.textContent = "–";
+        pMeanProb.textContent = "–";
+        pEntropy.textContent = "–";
+        pNan.textContent = "–";
+        pNan.className = "";
+        pLatency.textContent = "–";
+        batchTbody.replaceChildren(
+          el("tr", {}, [el("td", { colSpan: 7, className: "muted", textContent: message })]),
+        );
+        syncControls();
+      }
+
+      function updateSummaryMetrics() {
+        const s = summarizeBatchResults(batchResults);
+        pRows.textContent = `${s.count}`;
+        pSplit.textContent = `${s.validMasks} filled · ${s.skippedNoMask} no-mask`;
+        pMeanProb.textContent = s.validMasks ? `${(s.meanTop1Prob * 100).toFixed(1)}%` : "–";
+        pEntropy.textContent = s.validMasks ? `${s.meanEntropyBits.toFixed(2)} b` : "–";
+        pNan.textContent = s.totalNan === 0 ? "0 NaN" : `${s.totalNan} NaN`;
+        pNan.className = s.totalNan === 0 ? "good" : "bad";
+        pLatency.textContent = `${s.totalMs} ms`;
+      }
+
+      function renderPresetChips() {
+        datasetChips.replaceChildren();
+        for (const preset of Object.values(PRACTICAL_PRESETS)) {
+          const btn = el("button", {
+            type: "button",
+            className: "dr-chip",
+            dataset: { preset: preset.id },
+            "aria-pressed": String(preset.id === activePresetId),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => {
+            if (batchBusy) return;
+            uploadSeq += 1;
+            readingFile = false;
+            activePresetId = preset.id;
+            inputFormat.value = preset.format;
+            bulkInput.value = preset.content;
+            for (const b of datasetChips.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
+            }
+            refreshCsvColumnPicker();
+            clearInputError();
+            if (modelReady) void runBatch();
+          });
+          datasetChips.append(btn);
+        }
+      }
+
+      async function runBatch() {
+        if (!modelReady || batchBusy) return;
+        const format = inputFormat.value;
+        const textColIndex = format === "csv" && csvColSelect.value !== ""
+          ? Number(csvColSelect.value)
+          : null;
+
+        let parsed;
+        try {
+          parsed = parseBatchInput(bulkInput.value, format, { textColIndex, maxRows: MAX_BATCH_ROWS });
+        } catch (err) {
+          hasInputError = true;
+          resetSummaryAndTable("Fix batch input format above to run.");
+          setStatus(err?.message ?? String(err), true);
+          return;
+        }
+
+        hasInputError = false;
+        const mySeq = ++batchSeq;
+        batchBusy = true;
+        batchResults = [];
+        batchTbody.replaceChildren();
+        setStatus(`Running DistilRoBERTa Base over ${parsed.items.length} item(s) sequentially…`);
+        syncControls();
+
+        try {
+          for (let i = 0; i < parsed.items.length; i++) {
+            if (mySeq !== batchSeq) return;
+            const item = parsed.items[i];
+            const masks = countMaskTokens(item.text);
+            let rowRecord;
+            if (masks === 0) {
+              rowRecord = {
+                rowNumber: item.rowNumber,
+                sourceLabel: item.sourceLabel,
+                locale: item.locale,
+                status: "missing-mask",
+                topToken: "–",
+                topProb: 0,
+                entropyBits: 0,
+                top3: "–",
+                ms: 0,
+                nanCount: 0,
+                completedText: item.text,
+                text: item.text,
+              };
+            } else {
+              const res = await engine.fill(item.text, { topk: 5, includeRawLogits: true });
+              if (mySeq !== batchSeq) return;
+              rowRecord = {
+                rowNumber: item.rowNumber,
+                sourceLabel: item.sourceLabel,
+                locale: item.locale,
+                status: "ok",
+                topToken: res.topToken,
+                topProb: res.topProb,
+                entropyBits: res.entropyBits,
+                top3: res.predictions.slice(0, 3).map((p) => `${p.token} (${(p.prob * 100).toFixed(0)}%)`).join(", "),
+                ms: res.ms,
+                nanCount: res.nanCount,
+                completedText: res.completedText,
+                text: item.text,
+              };
+            }
+            batchResults.push(rowRecord);
+            batchTbody.append(
+              el("tr", {}, [
+                el("td", { className: "dr-mono", textContent: String(rowRecord.rowNumber) }),
+                el("td", {
+                  className: "dr-mono",
+                  textContent: rowRecord.locale ? `${rowRecord.sourceLabel} · ${rowRecord.locale}` : rowRecord.sourceLabel,
+                }),
+                el("td", {}, [
+                  el("span", {
+                    className: `dr-badge ${rowRecord.status === "ok" ? "accent" : "warn"}`,
+                    textContent: rowRecord.status === "ok" ? rowRecord.topToken : "No <mask>",
+                  }),
+                ]),
+                el("td", {
+                  className: "dr-mono",
+                  textContent: rowRecord.status === "ok"
+                    ? `${(rowRecord.topProb * 100).toFixed(1)}% · ${rowRecord.entropyBits.toFixed(2)} b`
+                    : "–",
+                }),
+                el("td", { className: "dr-mono", textContent: rowRecord.top3 }),
+                el("td", { className: "dr-mono", textContent: `${rowRecord.ms} ms` }),
+                el("td", { textContent: rowRecord.completedText }),
+              ]),
+            );
+            updateSummaryMetrics();
+            setStatus(`Filled ${i + 1}/${parsed.items.length} item(s)…`);
+            await yieldToMain();
+            if (mySeq !== batchSeq) return;
+          }
+
+          if (mySeq === batchSeq) {
+            const summary = summarizeBatchResults(batchResults);
+            setStatus(
+              `Batch complete: ${summary.validMasks}/${summary.count} filled (mean top-1 ${(summary.meanTop1Prob * 100).toFixed(1)}%, ${summary.totalMs} ms, ${summary.totalNan} NaN).`,
+              summary.totalNan > 0,
+            );
+          }
+        } catch (err) {
+          if (mySeq === batchSeq && !err?.isDisposed) {
+            setStatus(`Batch fill failed: ${err?.message ?? err}`, true);
+          }
+        } finally {
+          if (mySeq === batchSeq) {
+            batchBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(fileList) {
+        const files = [...(fileList || [])];
+        if (!files.length || batchBusy) return;
+        batchSeq += 1;
+        readingFile = true;
+        syncControls();
+        const myUpload = ++uploadSeq;
+        try {
+          if (files.length === 1) {
+            const file = files[0];
+            const raw = await readTextFile(file);
+            if (myUpload !== uploadSeq) return;
+            const trimmed = raw.trim();
+            if (!trimmed) throw new Error(`${file.name} is empty.`);
+            const lower = file.name.toLowerCase();
+            if (lower.endsWith(".csv")) inputFormat.value = "csv";
+            else if (lower.endsWith(".json")) inputFormat.value = "json";
+            else inputFormat.value = "lines";
+            bulkInput.value = trimmed;
+          } else {
+            const combined = [];
+            for (const f of files) {
+              const raw = await readTextFile(f);
+              if (myUpload !== uploadSeq) return;
+              const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+              lines.forEach((line, idx) => {
+                combined.push({ id: `${f.name}:${idx + 1}`, locale: "en", text: line });
+              });
+            }
+            if (!combined.length) throw new Error("Uploaded files contained no non-empty lines.");
+            inputFormat.value = "json";
+            bulkInput.value = JSON.stringify(combined.slice(0, MAX_BATCH_ROWS), null, 2);
+          }
+          hasInputError = false;
+          activePresetId = "";
+          for (const b of datasetChips.querySelectorAll("button")) {
+            b.setAttribute("aria-pressed", "false");
+          }
+          refreshCsvColumnPicker();
+          readingFile = false;
+          syncControls();
+          if (modelReady) await runBatch();
+          else setStatus(`Loaded ${files.length} file(s). Initialize model to run batch fill.`);
+        } catch (err) {
+          if (myUpload !== uploadSeq) return;
+          hasInputError = true;
+          resetSummaryAndTable("Fix uploaded file or select a starter corpus above.");
+          setStatus(`Upload failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      inputFormat.value = PRACTICAL_PRESETS.copyeditLines.format;
+      bulkInput.value = PRACTICAL_PRESETS.copyeditLines.content;
+      renderPresetChips();
+      refreshCsvColumnPicker();
+      syncControls();
+
+      bulkInput.addEventListener("input", () => {
+        uploadSeq += 1;
+        batchSeq += 1;
+        batchBusy = false;
+        readingFile = false;
+        activePresetId = "";
+        for (const b of datasetChips.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        refreshCsvColumnPicker();
+        clearInputError();
+      });
+
+      inputFormat.addEventListener("change", () => {
+        refreshCsvColumnPicker();
+        clearInputError();
+      });
+
+      csvColSelect.addEventListener("change", () => {
+        clearInputError();
+      });
+
+      runBatchBtn.addEventListener("click", () => {
+        uploadSeq += 1;
+        readingFile = false;
+        hasInputError = false;
+        void runBatch();
+      });
+
+      cancelBtn.addEventListener("click", () => {
+        if (!batchBusy) return;
+        batchSeq += 1;
+        batchBusy = false;
+        resetSummaryAndTable("Batch cancelled. Click Fill Corpus Sequentially to re-run.");
+        setStatus("Batch cancelled mid-run.");
+        syncControls();
+      });
+
+      bulkFile.addEventListener("change", async () => {
+        const files = bulkFile.files ? [...bulkFile.files] : [];
+        bulkFile.value = "";
+        if (!files.length) return;
+        await handleFiles(files);
+      });
+
+      function clearDragHover() {
+        batchDropzone.classList.remove("is-dragover");
+      }
+
+      window.addEventListener("drop", clearDragHover, true);
+      window.addEventListener("dragend", clearDragHover, true);
+
+      batchDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        batchDropzone.classList.add("is-dragover");
+      });
+      batchDropzone.addEventListener("dragleave", (e) => {
+        if (!batchDropzone.contains(e.relatedTarget)) clearDragHover();
+      });
+      batchDropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        clearDragHover();
+        if (batchBusy) return;
+        const files = e.dataTransfer?.files ? [...e.dataTransfer.files] : [];
+        if (files.length) {
+          await handleFiles(files);
+          return;
+        }
+        const droppedText = e.dataTransfer?.getData("text/plain");
+        if (droppedText) {
+          uploadSeq += 1;
+          readingFile = false;
+          bulkInput.value = droppedText;
+          activePresetId = "";
+          for (const b of datasetChips.querySelectorAll("button")) {
+            b.setAttribute("aria-pressed", "false");
+          }
+          refreshCsvColumnPicker();
+          clearInputError();
+          if (modelReady) await runBatch();
+          else setStatus(`Loaded dropped text (${droppedText.trim().length} chars). Initialize model to run batch fill.`);
+        }
+      });
+
+      window.addEventListener("paste", async (e) => {
+        if (e.defaultPrevented || batchBusy) return;
+        const files = e.clipboardData?.files ? [...e.clipboardData.files] : [];
+        if (files.length) {
+          e.preventDefault();
+          await handleFiles(files);
+          return;
+        }
+        const ae = document.activeElement;
+        const isEditable = Boolean(
+          ae && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT" || ae.isContentEditable),
+        );
+        const pasted = e.clipboardData?.getData("text/plain");
+        if (pasted && !isEditable) {
+          e.preventDefault();
+          uploadSeq += 1;
+          readingFile = false;
+          bulkInput.value = pasted;
+          activePresetId = "";
+          for (const b of datasetChips.querySelectorAll("button")) {
+            b.setAttribute("aria-pressed", "false");
+          }
+          refreshCsvColumnPicker();
+          clearInputError();
+          if (modelReady) await runBatch();
+          else setStatus(`Loaded pasted text (${pasted.trim().length} chars). Initialize model to run batch fill.`);
+        }
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!batchResults.length || batchBusy) return;
+        const rows = batchResults.map((r) => ({
+          upstreamModel: "distilbert/distilroberta-base",
+          rowNumber: r.rowNumber,
+          sourceLabel: r.sourceLabel,
+          locale: r.locale || "en",
+          status: r.status,
+          topToken: r.topToken,
+          topProb: r.status === "ok" ? r.topProb.toFixed(6) : "",
+          entropyBits: r.status === "ok" ? r.entropyBits.toFixed(4) : "",
+          ms: r.ms,
+          nanCount: r.nanCount,
+          completedText: r.completedText,
+          text: r.text,
+        }));
+        const csv = formatExportCsv(rows, CSV_EXPORT_COLUMNS);
+        triggerBlobDownload("distilroberta-base-copyedit.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      exportMdBtn.addEventListener("click", () => {
+        if (!batchResults.length || batchBusy) return;
+        const md = formatBatchMarkdownReport(summarizeBatchResults(batchResults), batchResults);
+        triggerBlobDownload("distilroberta-base-copyedit.md", md, "text/markdown;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!batchResults.length || batchBusy) return;
+        triggerBlobDownload(
+          "distilroberta-base-copyedit.json",
+          formatExportJson({
+            upstreamModel: "distilbert/distilroberta-base",
+            onnxRepo: "Xenova/distilroberta-base",
+            summary: summarizeBatchResults(batchResults),
+            rows: batchResults,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "Xenova/distilroberta-base",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          readingFile = false;
+          syncControls();
+          if (!hasInputError && !readingFile && batchResults.length === 0) {
+            void runBatch();
+          }
+        },
+        dispose: async () => {
+          batchSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          hasInputError = false;
+          modelReady = false;
+          batchBusy = false;
+          engine.dispose("DistilRoBERTa Base released from memory");
+        },
+        onDispose: () => {
+          batchSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          hasInputError = false;
+          modelReady = false;
+          batchBusy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        batchSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
