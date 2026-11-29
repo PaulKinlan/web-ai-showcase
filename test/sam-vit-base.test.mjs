@@ -117,6 +117,9 @@ test("model metadata, exact ?blobs=true bytes, architecture stages, and ledgered
   const ledger = JSON.parse(
     fs.readFileSync(path.join(ROOT, "image-provenance/ledger.json"), "utf8"),
   );
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "media/manifest.json"), "utf8"),
+  );
   for (
     const p of [
       ...PRESET_IMAGES,
@@ -129,6 +132,23 @@ test("model metadata, exact ?blobs=true bytes, architecture stages, and ledgered
     const entry = ledger.entries.find((e) => e.paths.includes(p.repoPath));
     assert.ok(entry, `${p.repoPath} must be recorded in image-provenance/ledger.json`);
     assert.equal(entry.rightsCleared, true, `${p.repoPath} must be rightsCleared`);
+    assert.equal(
+      p.creator,
+      entry.provenance?.creator,
+      `${p.repoPath} creator must match ledger verbatim`,
+    );
+    const asset = manifest.assets.find((a) => `media/${a.formats?.jpg?.path}` === p.repoPath);
+    assert.ok(asset, `${p.repoPath} must exist in media/manifest.json`);
+    assert.equal(
+      p.creator,
+      asset.creator,
+      `${p.repoPath} creator must match media/manifest.json verbatim`,
+    );
+    assert.equal(
+      p.license,
+      asset.license,
+      `${p.repoPath} license must match media/manifest.json verbatim`,
+    );
     assert.ok(p.alt && p.creator && p.license);
   }
   assert.equal(findPreset("bicycle-object").label, "Mountain Bike");
@@ -664,6 +684,11 @@ test("static invariants across all 5 routes: tokens, a11y, worker epochs, litera
 
   for (const modFile of ["worker.js", "sam-base-client.js", "sam-base-core.mjs"]) {
     const src = fs.readFileSync(path.join(MODEL_DIR, modFile), "utf8");
+    assert.doesNotMatch(
+      src,
+      /@huggingface\/transformers@3\.7\.5[^\s"'`]/,
+      `${modFile} must have zero punctuation directly after @huggingface/transformers@3.7.5`,
+    );
     for (const pat of NON_LITERAL_STAGE_PATTERNS) {
       pat.lastIndex = 0;
       assert.equal(pat.test(src), false, `${modFile} matched non-literal stage pattern ${pat}`);

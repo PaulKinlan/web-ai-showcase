@@ -3,7 +3,7 @@
 // Grounded directly in Hugging Face ?blobs=true and upstream config.json / preprocessor_config.json:
 //   Upstream:  facebook/sam-vit-base (Apache-2.0, Meta AI Segment Anything, Kirillov et al., 2023)
 //   ONNX repo: Xenova/sam-vit-base (revision e9ff25bcbb89d0be0758fcdf28e91193bb7eb6e9, Apache-2.0)
-//   Task:      mask-generation via SamModel + AutoProcessor (shared @huggingface/transformers@3.7.5)
+//   Task:      mask-generation via SamModel + AutoProcessor (@huggingface/transformers@3.7.5 via ../../lib/webai.js)
 //   Exact q8:  onnx/vision_encoder_quantized.onnx (101,088,469 B)
 //            + onnx/prompt_encoder_mask_decoder_quantized.onnx (4,903,810 B)
 //            + config.json (440 B) + preprocessor_config.json (466 B)
@@ -152,7 +152,7 @@ export const PRESET_IMAGES = Object.freeze([
     label: "Outdoor Dog",
     repoPath: "media/assets/dog-outdoor.jpg",
     alt: "A dog standing on grass outdoors with a wire fence behind it",
-    creator: "Collins, Tudor Washington",
+    creator: "Collins, Tudor Washington, 1898-1970, photographer",
     license: "CC-BY-4.0",
     defaultPoint: Object.freeze({ x: 0.48, y: 0.50, label: 1 }),
     refinePlus: Object.freeze({ x: 0.36, y: 0.36, label: 1 }),
