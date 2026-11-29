@@ -263,7 +263,9 @@ export class StudioStageClient {
     }
     const worker = this.worker;
     const id = ++this._id;
-    const payload = typeof payloadBuilder === "function" ? payloadBuilder(id) : { ...payloadBuilder, id };
+    const payload = typeof payloadBuilder === "function"
+      ? payloadBuilder(id)
+      : { ...payloadBuilder, id };
     return new Promise((resolve, reject) => {
       this._queue.push({ id, worker, payload, transfer, onStep, resolve, reject });
       this._pumpQueue();
@@ -429,7 +431,10 @@ export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObs
  * Register Instant ML Studio tools with the browser's WebMCP `navigator.modelContext`
  * API when available, passing an AbortSignal and unregistering cleanly on abort/pagehide.
  */
-export function registerStudioWebMcpTools(api, { nav = globalThis.navigator, controller = null } = {}) {
+export function registerStudioWebMcpTools(
+  api,
+  { nav = globalThis.navigator, controller = null } = {},
+) {
   const mc = nav?.modelContext;
   if (!mc || typeof mc.registerTool !== "function") {
     return { registered: [], cleanup: () => {} };
@@ -623,8 +628,7 @@ export function projectPointerToChart(relX, relY, geom, yMin, yMax) {
   const clampedPlotStep = Math.max(0, Math.min(geom.totalSteps - 1, plotStep));
   const yNorm = 1 - (relY - geom.padTop) / geom.plotH;
   const dataVal = yMin + Math.max(-0.15, Math.min(1.15, yNorm)) * (yMax - yMin);
-  const inShockZone =
-    clampedPlotStep >= geom.shockStartPlotIndex &&
+  const inShockZone = clampedPlotStep >= geom.shockStartPlotIndex &&
     clampedPlotStep <= geom.nowStepIndex &&
     relY >= geom.padTop - 8 &&
     relY <= geom.padTop + geom.plotH + 8;
@@ -632,7 +636,9 @@ export function projectPointerToChart(relX, relY, geom, yMin, yMax) {
   return {
     plotStep: clampedPlotStep,
     contextStepIndex,
-    forecastStep: clampedPlotStep >= DISPLAY_HISTORY_STEPS ? clampedPlotStep - DISPLAY_HISTORY_STEPS : -1,
+    forecastStep: clampedPlotStep >= DISPLAY_HISTORY_STEPS
+      ? clampedPlotStep - DISPLAY_HISTORY_STEPS
+      : -1,
     dataVal,
     inShockZone,
   };
@@ -798,7 +804,9 @@ function drawForecastCanvas(canvas, drawState) {
     ctx.beginPath();
     ctx.moveTo(anchorX, anchorY);
     for (let h = 0; h < H; h++) ctx.lineTo(xOf(DISPLAY_HISTORY_STEPS + h), yOf(tmBands.p95[h]));
-    for (let h = H - 1; h >= 0; h--) ctx.lineTo(xOf(DISPLAY_HISTORY_STEPS + h), yOf(tmBands.p05[h]));
+    for (let h = H - 1; h >= 0; h--) {
+      ctx.lineTo(xOf(DISPLAY_HISTORY_STEPS + h), yOf(tmBands.p05[h]));
+    }
     ctx.closePath();
     ctx.fillStyle = pal.good;
     ctx.globalAlpha = 0.14;
@@ -808,7 +816,9 @@ function drawForecastCanvas(canvas, drawState) {
     ctx.beginPath();
     ctx.moveTo(anchorX, anchorY);
     for (let h = 0; h < H; h++) ctx.lineTo(xOf(DISPLAY_HISTORY_STEPS + h), yOf(tmBands.p75[h]));
-    for (let h = H - 1; h >= 0; h--) ctx.lineTo(xOf(DISPLAY_HISTORY_STEPS + h), yOf(tmBands.p25[h]));
+    for (let h = H - 1; h >= 0; h--) {
+      ctx.lineTo(xOf(DISPLAY_HISTORY_STEPS + h), yOf(tmBands.p25[h]));
+    }
     ctx.closePath();
     ctx.fillStyle = pal.good;
     ctx.globalAlpha = 0.24;
@@ -931,18 +941,18 @@ function drawForecastCanvas(canvas, drawState) {
   // X-Axis Ticks (strictly non-overlapping at 360px!)
   const xTicks = geom.compact
     ? [
-        { step: 0, label: `t-${DISPLAY_HISTORY_STEPS}` },
-        { step: geom.nowStepIndex, label: "Now" },
-        { step: DISPLAY_HISTORY_STEPS + 31, label: "+32" },
-        { step: geom.totalSteps - 1, label: "+96" },
-      ]
+      { step: 0, label: `t-${DISPLAY_HISTORY_STEPS}` },
+      { step: geom.nowStepIndex, label: "Now" },
+      { step: DISPLAY_HISTORY_STEPS + 31, label: "+32" },
+      { step: geom.totalSteps - 1, label: "+96" },
+    ]
     : [
-        { step: 0, label: `t-${DISPLAY_HISTORY_STEPS}` },
-        { step: geom.shockStartPlotIndex, label: `t-${SHOCK_WINDOW_STEPS}` },
-        { step: geom.nowStepIndex, label: "Now (t=0)" },
-        { step: DISPLAY_HISTORY_STEPS + 31, label: "t+32 (TM)" },
-        { step: geom.totalSteps - 1, label: "t+96 (PT)" },
-      ];
+      { step: 0, label: `t-${DISPLAY_HISTORY_STEPS}` },
+      { step: geom.shockStartPlotIndex, label: `t-${SHOCK_WINDOW_STEPS}` },
+      { step: geom.nowStepIndex, label: "Now (t=0)" },
+      { step: DISPLAY_HISTORY_STEPS + 31, label: "t+32 (TM)" },
+      { step: geom.totalSteps - 1, label: "t+96 (PT)" },
+    ];
   ctx.font = `500 ${geom.compact ? 10 : 10.5}px ${pal.fontMono}`;
   ctx.fillStyle = pal.muted;
   ctx.textBaseline = "top";
@@ -1038,6 +1048,7 @@ export function initInstantMlStudio({ createModelLoader }) {
   const loadFullStudioBtn = $("loadFullStudioBtn");
   const runAllBtn = $("runAllBtn");
   const studioStatus = $("studioStatus");
+  const studioProgress = $("studioProgress");
 
   const channelBar = $("channelBar");
   const forecastCanvas = $("forecastCanvas");
@@ -1064,8 +1075,13 @@ export function initInstantMlStudio({ createModelLoader }) {
   const kumoUnavailable = $("kumoUnavailable");
   const kumoRiskCard = $("kumoRiskCard");
   const kumoPredClass = $("kumoPredClass");
+  const kumoConfReadout = $("kumoConfReadout");
+  const kumoGaugeTrack = $("kumoGaugeTrack");
+  const kumoGaugeFill = $("kumoGaugeFill");
   const kumoPredMeta = $("kumoPredMeta");
   const kumoProbBars = $("kumoProbBars");
+  const kumoSampleTrays = $("kumoSampleTrays");
+  const exportClassifierBtn = $("exportClassifierBtn");
   const kumoQueryForm = $("kumoQueryForm");
   const kumoClassifyBtn = $("kumoClassifyBtn");
   const kumoLocoBtn = $("kumoLocoBtn");
@@ -1147,6 +1163,21 @@ export function initInstantMlStudio({ createModelLoader }) {
     studioStatus.className = tone ? `status ${tone}` : "status";
   }
 
+  function setInlineProgress(ratio, indeterminate = false) {
+    if (!studioProgress) return;
+    if (ratio == null) {
+      studioProgress.hidden = true;
+      studioProgress.value = 0;
+      return;
+    }
+    studioProgress.hidden = false;
+    if (indeterminate) {
+      studioProgress.removeAttribute("value");
+    } else {
+      studioProgress.value = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
   function setExportStatus(text, tone = "") {
     exportStatus.textContent = text;
     exportStatus.className = tone ? `status ${tone}` : "status";
@@ -1180,18 +1211,19 @@ export function initInstantMlStudio({ createModelLoader }) {
 
     loadForecastPackBtn.disabled = busyOrPack || forecastPackReady;
     loadForecastPackBtn.textContent = forecastPackReady
-      ? "Forecast Pack Ready (PatchTST + Timestral)"
+      ? "Forecast Pack Ready"
       : state.packing
-      ? "Loading Pack…"
-      : "Load Forecast Pack (~22 MB)";
+      ? "Downloading…"
+      : "Download & Forecast (~22 MB)";
 
     loadFullStudioBtn.disabled = busyOrPack || fullStudioReady;
     loadFullStudioBtn.textContent = fullStudioReady
-      ? "Full Studio Ready (All 3 Models)"
+      ? "Full Studio Ready"
       : state.packing
-      ? "Loading Studio…"
-      : "Load Full Studio (~138 MB)";
+      ? "Downloading…"
+      : "Download Full Studio (~138 MB)";
 
+    runAllBtn.hidden = !anyReady;
     runAllBtn.disabled = busyOrPack || !anyReady;
     csvFileInput.disabled = busyOrPack;
     csvFileLabel.dataset.disabled = busyOrPack ? "true" : "false";
@@ -1208,11 +1240,17 @@ export function initInstantMlStudio({ createModelLoader }) {
     syncForecastRiskBtn.disabled = busyOrPack || !hasBridge;
 
     const hasTabular = state.dataset?.tabular?.available !== false;
-    kumoClassifyBtn.disabled = busyOrPack || !state.ready.kumo || !hasTabular;
-    kumoLocoBtn.disabled = busyOrPack || !state.ready.kumo || !hasTabular || (state.dataset.tabular.featureSchema?.length || 0) < 2;
+    kumoClassifyBtn.disabled = busyOrPack || !hasTabular;
+    kumoClassifyBtn.textContent = state.ready.kumo ? "Re-classify" : "Classify (~116 MB)";
+    kumoLocoBtn.disabled = busyOrPack || !hasTabular ||
+      (state.dataset.tabular.featureSchema?.length || 0) < 2;
+    kumoLocoBtn.textContent = state.ready.kumo ? "Feature Impact" : "Feature Impact (~116 MB)";
     kumoResetQueryBtn.disabled = busyOrPack || !hasTabular;
+    if (exportClassifierBtn) exportClassifierBtn.disabled = busyOrPack || !hasTabular;
 
-    const hasExportable = Boolean(state.patchtstResult || state.timestralResult || state.kumoResult);
+    const hasExportable = Boolean(
+      state.patchtstResult || state.timestralResult || state.kumoResult,
+    );
     exportCsvBtn.disabled = busyOrPack || !hasExportable;
     exportJsonBtn.disabled = busyOrPack || !hasExportable;
     exportPngBtn.disabled = busyOrPack;
@@ -1232,7 +1270,9 @@ export function initInstantMlStudio({ createModelLoader }) {
     if (!busyOrPack && state.restoreFocusId) {
       const el = document.getElementById(state.restoreFocusId);
       state.restoreFocusId = null;
-      if (el && kumoQueryForm.contains(el) && document.activeElement !== el) el.focus({ preventScroll: true });
+      if (el && kumoQueryForm.contains(el) && document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -1315,9 +1355,12 @@ export function initInstantMlStudio({ createModelLoader }) {
       const val = eff512[idx];
       const base = base512[idx];
       const delta = val - base;
-      const shockText = Math.abs(delta) > 1e-4 ? ` (shock ${delta >= 0 ? "+" : ""}${fmtNum(delta, 2)}${unit})` : "";
-      crosshairReadout.textContent =
-        `Observed t${rel === 0 ? "=0 (Now)" : rel}: ${fmtNum(val, 2)}${unit}${shockText}`;
+      const shockText = Math.abs(delta) > 1e-4
+        ? ` (shock ${delta >= 0 ? "+" : ""}${fmtNum(delta, 2)}${unit})`
+        : "";
+      crosshairReadout.textContent = `Observed t${rel === 0 ? "=0 (Now)" : rel}: ${
+        fmtNum(val, 2)
+      }${unit}${shockText}`;
     } else {
       const fh = step - DISPLAY_HISTORY_STEPS;
       const parts = [`Forecast t+${fh + 1}`];
@@ -1357,12 +1400,15 @@ export function initInstantMlStudio({ createModelLoader }) {
     });
     const unit = ch?.unit ? ` ${ch.unit}` : "";
 
-    mPtPeak.textContent = telem.patchtstPeak != null ? `${fmtNum(telem.patchtstPeak, 1)}${unit}` : "—";
-    mTmSpread.textContent = telem.timestralSpread90 != null ? `±${fmtNum(telem.timestralSpread90 / 2, 2)}${unit}` : "—";
-    mAgreement.textContent =
-      telem.agreementMae != null
-        ? `${fmtNum(telem.agreementMae, 2)} MAE (${Math.round(telem.inside90Pct)}% in band)`
-        : "—";
+    mPtPeak.textContent = telem.patchtstPeak != null
+      ? `${fmtNum(telem.patchtstPeak, 1)}${unit}`
+      : "—";
+    mTmSpread.textContent = telem.timestralSpread90 != null
+      ? `±${fmtNum(telem.timestralSpread90 / 2, 2)}${unit}`
+      : "—";
+    mAgreement.textContent = telem.agreementMae != null
+      ? `${fmtNum(telem.agreementMae, 2)} MAE (${Math.round(telem.inside90Pct)}% in band)`
+      : "—";
 
     const latParts = [];
     if (state.timingsMs.patchtst != null) latParts.push(`PT ${state.timingsMs.patchtst}ms`);
@@ -1411,7 +1457,11 @@ export function initInstantMlStudio({ createModelLoader }) {
           { class: "spark-head" },
           makeEl("strong", { text: ch.name }),
           makeEl("span", {
-            class: delta == null ? "spark-delta" : delta >= 0 ? "spark-delta is-up" : "spark-delta is-down",
+            class: delta == null
+              ? "spark-delta"
+              : delta >= 0
+              ? "spark-delta is-up"
+              : "spark-delta is-down",
             text: deltaText,
           }),
         ),
@@ -1494,6 +1544,82 @@ export function initInstantMlStudio({ createModelLoader }) {
     }
   }
 
+  function renderKumoSampleTrays() {
+    if (!kumoSampleTrays) return;
+    clearEl(kumoSampleTrays);
+    const tab = state.dataset.tabular;
+    if (!tab || tab.available === false) return;
+
+    const classes = tab.riskClasses || [];
+    const grouped = new Map(classes.map((cls) => [cls, []]));
+    for (let i = 0; i < (tab.contextRows?.length || 0); i++) {
+      const label = tab.yContextLabels?.[i];
+      if (!grouped.has(label)) grouped.set(label, []);
+      grouped.get(label).push({ index: i, row: tab.contextRows[i] });
+    }
+
+    const previewFields = (tab.featureSchema || []).slice(0, 2);
+    for (const cls of classes) {
+      const items = grouped.get(cls) || [];
+      const sev = tab.classSeverity?.[cls] || "accent";
+      const card = makeEl("div", { class: `ml-tray-card is-${sev}` });
+
+      card.append(
+        makeEl(
+          "div",
+          { class: "ml-tray-title-row" },
+          makeEl("strong", { text: cls }),
+          makeEl("span", { class: "ml-tray-count", text: `${items.length} samples` }),
+        ),
+      );
+
+      const list = makeEl("div", { class: "ml-tray-samples" });
+      const tail = items.slice(-2).reverse();
+      for (const entry of tail) {
+        const summary = previewFields
+          .map((f) => {
+            const val = entry.row?.[f.name];
+            return `${f.name.split("_")[0]}=${val === "" || val == null ? "∅" : val}`;
+          })
+          .join(" · ");
+        list.append(
+          makeEl(
+            "div",
+            { class: "ml-tray-chip", title: JSON.stringify(entry.row) },
+            makeEl("span", { text: summary || `Row #${entry.index + 1}` }),
+          ),
+        );
+      }
+      card.append(list);
+
+      const teachBtn = makeEl("button", {
+        type: "button",
+        class: "secondary ml-tray-teach-btn",
+        text: `+ Teach ${cls}`,
+      });
+      teachBtn.disabled = state.busy || state.packing;
+      teachBtn.addEventListener("click", () => {
+        if (state.busy || state.packing) return;
+        tab.contextRows.push({ ...state.queryRow });
+        tab.yContextLabels.push(cls);
+        state.locoRanking = null;
+        kumoMetaBadge.textContent =
+          `Target: ${tab.targetCol} · ${tab.contextRows.length} labeled context rows · ${tab.riskClasses.length} classes · 0 training steps`;
+        renderKumoSampleTrays();
+        renderLocoRanking();
+        setStatus(
+          `Added live query snapshot to "${cls}" sample tray (${tab.contextRows.length} context rows).`,
+          "ok",
+        );
+        if (state.ready.kumo) {
+          void runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: false });
+        }
+      });
+      card.append(teachBtn);
+      kumoSampleTrays.append(card);
+    }
+  }
+
   function renderKumoOutput() {
     clearEl(kumoProbBars);
     const tab = state.dataset.tabular;
@@ -1501,23 +1627,37 @@ export function initInstantMlStudio({ createModelLoader }) {
 
     const pred = state.kumoResult?.predictions?.[0] || null;
     if (!pred) {
-      kumoPredClass.textContent = state.ready.kumo ? "Ready to classify" : "Load Kumo (~116 MB)";
+      kumoPredClass.textContent = state.ready.kumo ? "Ready to classify" : "Classify (~116 MB)";
       kumoPredClass.className = "risk-badge";
+      if (kumoConfReadout) kumoConfReadout.textContent = "–";
+      if (kumoGaugeTrack) kumoGaugeTrack.setAttribute("aria-valuenow", "0");
+      if (kumoGaugeFill) {
+        kumoGaugeFill.className = "ml-gauge-fill";
+        kumoGaugeFill.style.inlineSize = "0%";
+      }
       kumoPredMeta.textContent = state.ready.kumo
-        ? "Click Re-classify Now or tweak any What-If query feature below."
-        : "Click Load Full Studio (~138 MB) or enable Kumo in Engine & Local Models below to run zero-training classification.";
+        ? "Click Re-classify or tweak any What-If query feature below."
+        : "Click Classify (~116 MB) below or Download Full Studio (~138 MB) to run zero-training classification.";
       return;
     }
 
     const sev = tab.classSeverity?.[pred.predLabel] || "accent";
     kumoPredClass.textContent = pred.predLabel;
     kumoPredClass.className = `risk-badge is-${sev}`;
-    const confPct = (pred.confidence * 100).toFixed(1);
+    const confPctNum = Math.max(0, Math.min(100, pred.confidence * 100));
+    const confPct = confPctNum.toFixed(1);
     const marginPct = (pred.margin * 100).toFixed(1);
     const ent = pred.entropy.toFixed(2);
     const ms = state.timingsMs.kumo != null ? `${state.timingsMs.kumo} ms` : "—";
-    kumoPredMeta.textContent =
-      `${confPct}% confidence · +${marginPct}% margin · ${ent} bits entropy · ${ms} WASM`;
+    if (kumoConfReadout) kumoConfReadout.textContent = `${confPct}%`;
+    if (kumoGaugeTrack) {
+      kumoGaugeTrack.setAttribute("aria-valuenow", String(Math.round(confPctNum)));
+    }
+    if (kumoGaugeFill) {
+      kumoGaugeFill.className = `ml-gauge-fill is-${sev}`;
+      kumoGaugeFill.style.inlineSize = `${confPct}%`;
+    }
+    kumoPredMeta.textContent = `+${marginPct}% margin · ${ent} bits entropy · ${ms} WASM`;
 
     const classes = state.kumoResult.classes || tab.riskClasses;
     for (let i = 0; i < classes.length; i++) {
@@ -1633,6 +1773,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     renderChartAndMetrics();
     renderSparkGrid();
     renderKumoQueryForm();
+    renderKumoSampleTrays();
     renderKumoOutput();
     renderLocoRanking();
     syncButtons();
@@ -1666,7 +1807,11 @@ export function initInstantMlStudio({ createModelLoader }) {
       { transfer: [pastCopy.buffer] },
     );
     if (mySeq !== state.runSeq || myDispose !== clients.patchtst.disposeSeq) return null;
-    const unpacked = unpackPatchTSTPredictions(res.predictions, PATCHTST_HORIZON, PATCHTST_CHANNELS);
+    const unpacked = unpackPatchTSTPredictions(
+      res.predictions,
+      PATCHTST_HORIZON,
+      PATCHTST_CHANNELS,
+    );
     const nanCount = res.nanCount ?? unpacked.nanCount;
     state.patchtstResult = {
       byChannel: unpacked.byChannel,
@@ -1803,22 +1948,67 @@ export function initInstantMlStudio({ createModelLoader }) {
     if (runForecasts && state.ready.patchtst) {
       tasks.push(
         runStagePatchTST(mySeq)
-          .then((r) => (r ? { status: r.nanCount > 0 ? "warn" : "ok", label: r.label, ms: r.ms, message: r.nanCount > 0 ? `${r.nanCount} NaNs` : "" } : null))
-          .catch((err) => ({ status: isDisposedError(err) ? "disposed" : "error", disposed: isDisposedError(err), label: "PatchTST", message: String(err?.message || err) })),
+          .then((
+            r,
+          ) => (r
+            ? {
+              status: r.nanCount > 0 ? "warn" : "ok",
+              label: r.label,
+              ms: r.ms,
+              message: r.nanCount > 0 ? `${r.nanCount} NaNs` : "",
+            }
+            : null)
+          )
+          .catch((err) => ({
+            status: isDisposedError(err) ? "disposed" : "error",
+            disposed: isDisposedError(err),
+            label: "PatchTST",
+            message: String(err?.message || err),
+          })),
       );
     }
     if (runForecasts && state.ready.timestral) {
       tasks.push(
         runStageTimestral(mySeq)
-          .then((r) => (r ? { status: r.nanCount > 0 ? "warn" : "ok", label: r.label, ms: r.ms, message: r.nanCount > 0 ? `${r.nanCount} NaNs` : "" } : null))
-          .catch((err) => ({ status: isDisposedError(err) ? "disposed" : "error", disposed: isDisposedError(err), label: "Timestral-5M", message: String(err?.message || err) })),
+          .then((
+            r,
+          ) => (r
+            ? {
+              status: r.nanCount > 0 ? "warn" : "ok",
+              label: r.label,
+              ms: r.ms,
+              message: r.nanCount > 0 ? `${r.nanCount} NaNs` : "",
+            }
+            : null)
+          )
+          .catch((err) => ({
+            status: isDisposedError(err) ? "disposed" : "error",
+            disposed: isDisposedError(err),
+            label: "Timestral-5M",
+            message: String(err?.message || err),
+          })),
       );
     }
     if (runKumo && state.ready.kumo && state.dataset.tabular?.available !== false) {
       tasks.push(
         runStageKumo(mySeq, { includeLoco })
-          .then((r) => (r ? { status: r.nanCount > 0 ? "warn" : "ok", label: r.label, ms: r.ms, message: r.nanCount > 0 ? `${r.nanCount} NaNs` : "" } : null))
-          .catch((err) => ({ status: isDisposedError(err) ? "disposed" : "error", disposed: isDisposedError(err), label: "Kumo Tabular", message: String(err?.message || err) })),
+          .then((
+            r,
+          ) => (r
+            ? {
+              status: r.nanCount > 0 ? "warn" : "ok",
+              label: r.label,
+              ms: r.ms,
+              message: r.nanCount > 0 ? `${r.nanCount} NaNs` : "",
+            }
+            : null)
+          )
+          .catch((err) => ({
+            status: isDisposedError(err) ? "disposed" : "error",
+            disposed: isDisposedError(err),
+            label: "Kumo Tabular",
+            message: String(err?.message || err),
+          })),
       );
     }
 
@@ -1861,20 +2051,81 @@ export function initInstantMlStudio({ createModelLoader }) {
     }, 150);
   }
 
-  // ── 1-Click Two-Tier Starter Packs (Never Collides with workflow-pack-core!) ──────────────────
+  // ── 1-Click Two-Tier Starter Packs (Uses controller.triggerPrimaryAction() + Inline Progress) ─
 
-  function triggerStageLoader(stageId) {
-    if (state.ready[stageId]) return Promise.resolve("ready");
+  const loaders = {};
+  const loaderProgressMap = new Map();
+
+  function refreshAggregateLoadProgress() {
+    let sum = 0;
+    let totalWeight = 0;
+    let anyActive = false;
+    let anyPercent = false;
+    for (const [id, snap] of loaderProgressMap.entries()) {
+      const busy = snap?.state === "downloading" || snap?.state === "initialising";
+      if (!busy) continue;
+      anyActive = true;
+      const weight = STAGE_BY_ID[id]?.sizeMB || 1;
+      totalWeight += weight;
+      if (Number.isFinite(snap?.progress?.percent)) {
+        anyPercent = true;
+        sum += (snap.progress.percent / 100) * weight;
+      }
+    }
+    if (!anyActive && !state.packing) {
+      setInlineProgress(null);
+      return;
+    }
+    if (!anyPercent || totalWeight <= 0) {
+      setInlineProgress(0, true);
+      return;
+    }
+    setInlineProgress(sum / totalWeight, false);
+  }
+
+  function waitForSettledStageCheck(controller, timeoutMs = 3000) {
+    if (!controller?.getSnapshot || !controller?.subscribe) return Promise.resolve();
+    if (controller.getSnapshot()?.state !== "checking") return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        unsub();
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      const unsub = controller.subscribe((snap) => {
+        if (snap?.state !== "checking") finish();
+      });
+    });
+  }
+
+  async function triggerStageLoader(stageId) {
+    if (state.ready[stageId]) return "ready";
+    const ctrl = loaders[stageId];
+    if (ctrl?.triggerPrimaryAction) {
+      await waitForSettledStageCheck(ctrl);
+      if (state.ready[stageId]) return "ready";
+      const snap = ctrl.getSnapshot?.();
+      if (snap?.state === "unsupported" || snap?.state === "check-timeout") return snap.state;
+      await ctrl.triggerPrimaryAction();
+      const after = ctrl.getSnapshot?.()?.state;
+      if (state.ready[stageId] || after === "ready") return "ready";
+      return after || "error";
+    }
     const mount = $(`loader-${stageId}`);
     const root = mount?.querySelector(".model-loader");
     return driveLoaderElement(root);
   }
 
-  async function downloadPack(stageIds, label) {
+  async function downloadPack(stageIds, label, { includeLocoOnKumo = true } = {}) {
     if (state.packing) return;
     state.packing = true;
     syncButtons();
-    setStatus(`Initialising ${label} locally via shared Cache Storage loaders…`);
+    setInlineProgress(0, true);
+    setStatus(`Downloading & initialising ${label} locally via shared Cache Storage…`);
 
     const priorOutcomes = [];
     try {
@@ -1889,12 +2140,14 @@ export function initInstantMlStudio({ createModelLoader }) {
             label: STAGE_BY_ID[sid].shortName,
             message: String(r.reason?.message || r.reason),
           });
-        } else if (r.value === "error" || r.value === "unsupported" || r.value === "check-timeout") {
+        } else if (
+          r.value === "error" || r.value === "unsupported" || r.value === "check-timeout"
+        ) {
           priorOutcomes.push({
             status: "error",
             disposed: false,
             label: STAGE_BY_ID[sid].shortName,
-            message: `loader settled with "${r.value}" — check the stage panel to retry`,
+            message: `loader settled with "${r.value}" — check Engine & Local Models to retry`,
           });
         } else if (r.value === "released") {
           priorOutcomes.push({
@@ -1907,6 +2160,7 @@ export function initInstantMlStudio({ createModelLoader }) {
       }
     } finally {
       state.packing = false;
+      refreshAggregateLoadProgress();
       syncButtons();
     }
 
@@ -1919,7 +2173,7 @@ export function initInstantMlStudio({ createModelLoader }) {
       await runFullPipeline({
         runForecasts,
         runKumo,
-        includeLoco: runKumo && !state.locoRanking,
+        includeLoco: runKumo && includeLocoOnKumo && !state.locoRanking,
         priorOutcomes,
       });
     } else if (priorOutcomes.length > 0) {
@@ -1944,7 +2198,8 @@ export function initInstantMlStudio({ createModelLoader }) {
       if (!isStudioIdle(state)) return;
       const needForecast = (state.ready.patchtst && !state.patchtstResult) ||
         (state.ready.timestral && !state.timestralResult);
-      const needKumo = state.ready.kumo && !state.kumoResult && state.dataset.tabular?.available !== false;
+      const needKumo = state.ready.kumo && !state.kumoResult &&
+        state.dataset.tabular?.available !== false;
       if (needForecast || needKumo) {
         void runFullPipeline({
           runForecasts: needForecast,
@@ -1982,7 +2237,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     );
   }
 
-  createModelLoader({
+  loaders.patchtst = createModelLoader({
     mount: $("loader-patchtst"),
     group: false,
     model: {
@@ -1998,7 +2253,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     onDispose: () => onStageDispose("patchtst"),
   });
 
-  createModelLoader({
+  loaders.timestral = createModelLoader({
     mount: $("loader-timestral"),
     group: false,
     model: {
@@ -2014,7 +2269,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     onDispose: () => onStageDispose("timestral"),
   });
 
-  createModelLoader({
+  loaders.kumo = createModelLoader({
     mount: $("loader-kumo"),
     group: false,
     model: {
@@ -2030,6 +2285,13 @@ export function initInstantMlStudio({ createModelLoader }) {
     onDispose: () => onStageDispose("kumo"),
   });
 
+  for (const [stageId, ctrl] of Object.entries(loaders)) {
+    ctrl?.subscribe?.((snap) => {
+      loaderProgressMap.set(stageId, snap);
+      refreshAggregateLoadProgress();
+    });
+  }
+
   // ── Pointer & Direct-Manipulation What-If Shock Painter on Forecast Canvas ────────────────────
 
   function paintShockFromPointer(e) {
@@ -2043,7 +2305,13 @@ export function initInstantMlStudio({ createModelLoader }) {
 
     const chIdx = state.focusChannelIndex;
     const base512 = state.packed.baseChannels[chIdx];
-    const nextDeltas = paintWhatIfShock(base512, state.shocks[chIdx], proj.contextStepIndex, proj.dataVal, { radius: 2 });
+    const nextDeltas = paintWhatIfShock(
+      base512,
+      state.shocks[chIdx],
+      proj.contextStepIndex,
+      proj.dataVal,
+      { radius: 2 },
+    );
     state.shocks[chIdx] = nextDeltas;
     repackDataset();
     renderChartAndMetrics(); // spark grid + channel pills refresh once on pointerup
@@ -2178,23 +2446,64 @@ export function initInstantMlStudio({ createModelLoader }) {
       void runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: true });
     } else {
       setStatus(
-        `Synced forecast peaks (${bridged.updatedFields.join(", ")}) into Kumo's query row. Load Kumo to classify.`,
+        `Synced forecast peaks (${
+          bridged.updatedFields.join(", ")
+        }) into Kumo's query row. Load Kumo to classify.`,
         "",
       );
     }
   });
 
   kumoClassifyBtn.addEventListener("click", () => {
-    if (!state.busy && !state.packing && state.ready.kumo) {
+    if (state.busy || state.packing) return;
+    if (state.ready.kumo) {
       void runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: false });
+      return;
     }
+    void downloadPack(["kumo"], "Kumo Tabular Small (~116 MB)", { includeLocoOnKumo: false });
   });
 
   kumoLocoBtn.addEventListener("click", () => {
-    if (!state.busy && !state.packing && state.ready.kumo) {
+    if (state.busy || state.packing) return;
+    if (state.ready.kumo) {
       void runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: true });
+      return;
     }
+    void downloadPack(["kumo"], "Kumo Tabular Small (~116 MB)", { includeLocoOnKumo: true });
   });
+
+  if (exportClassifierBtn) {
+    exportClassifierBtn.addEventListener("click", () => {
+      if (state.busy || state.packing || state.dataset.tabular?.available === false) return;
+      const tab = state.dataset.tabular;
+      const payload = {
+        schema: "webai.instant-ml-classifier.v1",
+        datasetId: state.dataset.id,
+        datasetTitle: state.dataset.title,
+        targetCol: tab.targetCol,
+        riskClasses: tab.riskClasses,
+        classSeverity: tab.classSeverity,
+        featureSchema: tab.featureSchema,
+        contextRows: tab.contextRows,
+        yContextLabels: tab.yContextLabels,
+        queryRow: state.queryRow,
+        lastPrediction: state.kumoResult?.predictions?.[0] || null,
+        locoRanking: state.locoRanking || null,
+        exportedAt: new Date().toISOString(),
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: "application/json;charset=utf-8",
+      });
+      deliverBlobDownload(
+        blob,
+        `instant-ml-classifier-${sanitizeFileToken(state.dataset.id)}.json`,
+      );
+      setStatus(
+        `Exported few-shot classifier state (${tab.contextRows.length} context samples across ${tab.riskClasses.length} classes).`,
+        "ok",
+      );
+    });
+  }
 
   kumoResetQueryBtn.addEventListener("click", () => {
     if (state.busy || state.packing) return;
@@ -2221,6 +2530,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     state.kumoResult = null;
     state.locoRanking = null;
     renderKumoQueryForm();
+    renderKumoSampleTrays();
     renderKumoOutput();
     renderLocoRanking();
     syncButtons();
@@ -2232,7 +2542,10 @@ export function initInstantMlStudio({ createModelLoader }) {
   async function ingestUploadedFile(file) {
     if (!file || !isStudioIdle(state)) return;
     if (file.size > 15 * 1024 * 1024) {
-      setStatus("File exceeds 15 MB browser safety limit. Please select a smaller CSV/TSV/JSON file.", "err");
+      setStatus(
+        "File exceeds 15 MB browser safety limit. Please select a smaller CSV/TSV/JSON file.",
+        "err",
+      );
       return;
     }
     cancelPendingTimers();
@@ -2288,7 +2601,10 @@ export function initInstantMlStudio({ createModelLoader }) {
     void downloadPack(FORECAST_PACK_STAGE_IDS, "Forecast Pack (PatchTST + Timestral-5M)");
   });
   loadFullStudioBtn.addEventListener("click", () => {
-    void downloadPack(FULL_STUDIO_STAGE_IDS, "Full Studio (PatchTST + Timestral-5M + Kumo Tabular)");
+    void downloadPack(
+      FULL_STUDIO_STAGE_IDS,
+      "Full Studio (PatchTST + Timestral-5M + Kumo Tabular)",
+    );
   });
   runAllBtn.addEventListener("click", () => {
     if (!state.busy && !state.packing) {
@@ -2325,8 +2641,16 @@ export function initInstantMlStudio({ createModelLoader }) {
     const snap = buildSnapshot();
     const csv = formatStudioForecastCsv(snap);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    deliverBlobDownload(blob, `instant-ml-${sanitizeFileToken(snap.datasetId)}-${sanitizeFileToken(snap.focusChannelName)}.csv`);
-    setExportStatus(`Exported formula-safe RFC 4180 CSV (${snap.channelNames.length} channels · ${snap.datasetTitle}).`, "ok");
+    deliverBlobDownload(
+      blob,
+      `instant-ml-${sanitizeFileToken(snap.datasetId)}-${
+        sanitizeFileToken(snap.focusChannelName)
+      }.csv`,
+    );
+    setExportStatus(
+      `Exported formula-safe RFC 4180 CSV (${snap.channelNames.length} channels · ${snap.datasetTitle}).`,
+      "ok",
+    );
   });
 
   exportJsonBtn.addEventListener("click", () => {
@@ -2346,8 +2670,16 @@ export function initInstantMlStudio({ createModelLoader }) {
         setExportStatus("PNG chart encoding failed in this browser.", "err");
         return;
       }
-      deliverBlobDownload(blob, `instant-ml-${sanitizeFileToken(snap.datasetId)}-${sanitizeFileToken(snap.focusChannelName)}.png`);
-      setExportStatus(`Saved high-DPI forecast chart PNG (${forecastCanvas.width}×${forecastCanvas.height}).`, "ok");
+      deliverBlobDownload(
+        blob,
+        `instant-ml-${sanitizeFileToken(snap.datasetId)}-${
+          sanitizeFileToken(snap.focusChannelName)
+        }.png`,
+      );
+      setExportStatus(
+        `Saved high-DPI forecast chart PNG (${forecastCanvas.width}×${forecastCanvas.height}).`,
+        "ok",
+      );
     }, "image/png");
   });
 

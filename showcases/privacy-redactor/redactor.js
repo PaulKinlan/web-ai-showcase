@@ -4,9 +4,9 @@
 //   Stage 2: DeBERTa-v3 PII (143 MB, transformers.js q8 WASM) — 60-category PII token tagging
 // Zero uploads, zero bundled images, pixel-destructive PNG export.
 
-import { createModelLoader } from "../../lib/model-loader.js";
+import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
 import { MODEL_INFO as OCR_MODEL_INFO, PpOcrEngine } from "../../models/pp-ocrv5-mobile/ocr.js";
-import { GROUPS, groupOf, PIIEngine } from "../../models/pii-detection-redaction/pii.js";
+import { groupOf, GROUPS, PIIEngine } from "../../models/pii-detection-redaction/pii.js";
 import {
   buildOcrTranscript,
   hitTestRegion,
@@ -24,6 +24,7 @@ const PII_MODEL_INFO = {
   requiresWebGPU: false,
 };
 
+const TOTAL_PACK_MB = Number(((OCR_MODEL_INFO.sizeMB || 21.5) + PII_MODEL_INFO.sizeMB).toFixed(1));
 const MAX_UPLOAD_SIDE = 1200;
 
 // ── Procedural Canvas Document Generators (100% synthetic, zero bundled rasters, RFC 2606) ───────
@@ -103,7 +104,11 @@ function drawSupportTicketScene(ctx, W, H) {
   y += 34;
   ctx.fillStyle = "#2b2926";
   ctx.font = "400 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-  ctx.fillText("Exporting annual invoices as PDF returns HTTP 502 after switching browsers.", 54, y);
+  ctx.fillText(
+    "Exporting annual invoices as PDF returns HTTP 502 after switching browsers.",
+    54,
+    y,
+  );
   y += 32;
   ctx.fillText("Please escalate the PDF worker timeout to the billing backend team.", 54, y);
   y += 34;
@@ -217,6 +222,59 @@ const SCENES = {
   },
 };
 
+function waitForSettledCheck(controller, timeoutMs = 3000) {
+  if (!controller?.getSnapshot || !controller?.subscribe) return Promise.resolve();
+  if (controller.getSnapshot()?.state !== "checking") return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsub();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    const unsub = controller.subscribe((snap) => {
+      if (snap?.state !== "checking") finish();
+    });
+  });
+}
+
+function buildSafeRedactedTranscript(transcript, spans, regions, filterState) {
+  if (!transcript) return "";
+  if (!regions.length) return transcript;
+  const activeSpans = [];
+  for (const reg of regions) {
+    if (!isRegionRedacted(reg, filterState)) continue;
+    const sp = spans?.[reg.spanIndex];
+    if (sp && Number.isFinite(sp.start) && Number.isFinite(sp.end) && sp.end > sp.start) {
+      activeSpans.push({ start: sp.start, end: sp.end, type: reg.type || "PII" });
+    }
+  }
+  if (!activeSpans.length) return transcript;
+  activeSpans.sort((a, b) => a.start - b.start || b.end - a.end);
+  // Deduplicate overlapping spans so offsets stay monotonic
+  const merged = [];
+  for (const sp of activeSpans) {
+    const prev = merged[merged.length - 1];
+    if (prev && sp.start < prev.end) {
+      if (sp.end > prev.end) prev.end = sp.end;
+    } else {
+      merged.push({ ...sp });
+    }
+  }
+  let out = "";
+  let cursor = 0;
+  for (const sp of merged) {
+    if (sp.start > cursor) out += transcript.slice(cursor, sp.start);
+    out += `[${sp.type}]`;
+    cursor = sp.end;
+  }
+  if (cursor < transcript.length) out += transcript.slice(cursor);
+  return out;
+}
+
 export function initPrivacyRedactor() {
   const $ = (id) => document.getElementById(id);
 
@@ -228,6 +286,7 @@ export function initPrivacyRedactor() {
   const runBtn = $("runBtn");
   const peekBtn = $("peekBtn");
   const exportBtn = $("exportBtn");
+  const copySafeBtn = $("copySafeBtn");
   const resetTogglesBtn = $("resetTogglesBtn");
   const padInput = $("padInput");
   const padOut = $("padOut");
@@ -235,9 +294,13 @@ export function initPrivacyRedactor() {
   const confOut = $("confOut");
   const sceneMeta = $("sceneMeta");
   const stageStatus = $("stageStatus");
+  const redactProgress = $("redactProgress");
   const groupPills = $("groupPills");
   const auditBody = $("auditBody");
   const auditEmpty = $("auditEmpty");
+  const ledgerSummary = $("ledgerSummary");
+  const redactionLedger = $("redactionLedger");
+  const safeTranscriptPreview = $("safeTranscriptPreview");
 
   // Offscreen pristine copy of the current document/photo so we can re-render styles & peek non-destructively
   const sourceCanvas = document.createElement("canvas");
@@ -248,6 +311,9 @@ export function initPrivacyRedactor() {
 
   let ocrReady = false;
   let piiReady = false;
+  let ocrLoading = false;
+  let piiLoading = false;
+  let packBusy = false;
   let running = false;
   let currentSceneKey = "ticket";
   let currentStyle = "blackout"; // "blackout" | "blur" | "pixelate" | "inspect"
@@ -258,6 +324,8 @@ export function initPrivacyRedactor() {
 
   let lastOcr = null;
   let lastPii = null;
+  let lastTranscript = "";
+  let lastSafeTranscript = "";
   let regions = [];
 
   function setStatus(text, cls = "") {
@@ -265,10 +333,32 @@ export function initPrivacyRedactor() {
     stageStatus.className = cls ? `status ${cls}` : "status";
   }
 
+  function setInlineProgress(ratio, indeterminate = false) {
+    if (!redactProgress) return;
+    if (ratio == null) {
+      redactProgress.hidden = true;
+      redactProgress.value = 0;
+      return;
+    }
+    redactProgress.hidden = false;
+    if (indeterminate) {
+      redactProgress.removeAttribute("value");
+    } else {
+      redactProgress.value = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
   function updateRunButtonState() {
     const bothReady = ocrReady && piiReady;
-    runBtn.disabled = !bothReady || running;
+    const loadingAny = packBusy || ocrLoading || piiLoading;
+    runBtn.disabled = running || loadingAny;
+    runBtn.textContent = bothReady
+      ? running ? "Scanning…" : "Scan & redact"
+      : loadingAny
+      ? `Downloading (~${TOTAL_PACK_MB} MB)…`
+      : `Download & Redact (~${TOTAL_PACK_MB} MB)`;
     exportBtn.disabled = regions.length === 0 && !lastOcr;
+    if (copySafeBtn) copySafeBtn.disabled = !lastSafeTranscript;
     resetTogglesBtn.disabled = regions.length === 0;
   }
 
@@ -322,7 +412,9 @@ export function initPrivacyRedactor() {
       if (ocrReady && piiReady) {
         runPipeline();
       } else {
-        setStatus("Image loaded locally. Download the local models below to detect and redact sensitive fields.");
+        setStatus(
+          "Image loaded locally. Download the local models below to detect and redact sensitive fields.",
+        );
       }
     } catch (err) {
       setStatus(`Could not decode uploaded image: ${err?.message || err}`, "err");
@@ -332,6 +424,8 @@ export function initPrivacyRedactor() {
   function clearAnalysis() {
     lastOcr = null;
     lastPii = null;
+    lastTranscript = "";
+    lastSafeTranscript = "";
     regions = [];
     disabledGroups.clear();
     groupPills.replaceChildren();
@@ -341,6 +435,12 @@ export function initPrivacyRedactor() {
     $("rPiiMs").textContent = "–";
     $("rLines").textContent = "–";
     $("rRedacted").textContent = "0 / 0";
+    if (ledgerSummary) ledgerSummary.textContent = "Awaiting local scan";
+    if (redactionLedger) delete redactionLedger.dataset.posture;
+    if (safeTranscriptPreview) {
+      safeTranscriptPreview.textContent =
+        "Run a local scan to generate a PII-scrubbed text transcript ready for safe copy.";
+    }
     updateRunButtonState();
   }
 
@@ -505,7 +605,9 @@ export function initPrivacyRedactor() {
 
       const tdVal = document.createElement("td");
       const code = document.createElement("code");
-      code.textContent = redacted ? "█".repeat(Math.min(18, Math.max(4, reg.text.length))) : reg.text;
+      code.textContent = redacted
+        ? "█".repeat(Math.min(18, Math.max(4, reg.text.length)))
+        : reg.text;
       code.title = redacted ? "Masked in export; click Unredact to inspect" : reg.text;
       tdVal.append(code);
 
@@ -528,6 +630,30 @@ export function initPrivacyRedactor() {
       tr.append(tdCat, tdVal, tdConf, tdAct);
       auditBody.append(tr);
     }
+    if (ledgerSummary) {
+      ledgerSummary.textContent = regions.length
+        ? `${activeCount} / ${regions.length} masked`
+        : lastOcr
+        ? "0 sensitive fields"
+        : "Awaiting local scan";
+    }
+    if (redactionLedger) {
+      if (!lastOcr) delete redactionLedger.dataset.posture;
+      else if (regions.length === 0 || activeCount === regions.length) {
+        redactionLedger.dataset.posture = "sealed";
+      } else redactionLedger.dataset.posture = "exposed";
+    }
+    if (lastTranscript) {
+      lastSafeTranscript = buildSafeRedactedTranscript(
+        lastTranscript,
+        lastPii?.spans || [],
+        regions,
+        state,
+      );
+      if (safeTranscriptPreview) safeTranscriptPreview.textContent = lastSafeTranscript;
+    } else {
+      lastSafeTranscript = "";
+    }
     updateRunButtonState();
   }
 
@@ -549,11 +675,15 @@ export function initPrivacyRedactor() {
       $("rLines").textContent = `${ocrRes.lines.length}`;
 
       const { text: transcript, segments } = buildOcrTranscript(ocrRes.lines);
+      lastTranscript = transcript;
       if (!transcript.trim()) {
         regions = [];
+        lastSafeTranscript = "";
         drawStage();
         renderControlsAndAudit();
-        setStatus(`OCR finished in ${ocrRes.totalMs} ms — no readable text lines detected on this image.`);
+        setStatus(
+          `OCR finished in ${ocrRes.totalMs} ms — no readable text lines detected on this image.`,
+        );
         return;
       }
 
@@ -577,7 +707,9 @@ export function initPrivacyRedactor() {
 
       const activeCount = regions.filter((r) => isRegionRedacted(r, currentFilterState())).length;
       setStatus(
-        `Masked ${activeCount} of ${regions.length} detected fields locally (${ocrRes.totalMs + piiRes.ms} ms). Click any box on the image to toggle.`,
+        `Masked ${activeCount} of ${regions.length} detected fields locally (${
+          ocrRes.totalMs + piiRes.ms
+        } ms). Click any box on the image to toggle.`,
         "ok",
       );
     } catch (err) {
@@ -589,8 +721,10 @@ export function initPrivacyRedactor() {
   }
 
   // ── Shared auto-init model loaders for both stages ────────────────────────────────────────────
-  createModelLoader({
+  const ocrLoader = createModelLoader({
     mount: $("loader-ocr"),
+    group: false,
+    label: "PP-OCRv5 Mobile",
     model: OCR_MODEL_INFO,
     load: async (onProgress) => {
       await ocrEngine.load(onProgress);
@@ -601,18 +735,31 @@ export function initPrivacyRedactor() {
     },
     onReady: () => {
       ocrReady = true;
+      ocrLoading = false;
       updateRunButtonState();
-      if (piiReady) runPipeline();
-      else setStatus("Text recognition ready. Download sensitive-field detection below to scan.");
+      if (piiReady) void runPipeline();
+      else if (!packBusy) {
+        setStatus("Text recognition ready. Download sensitive-field detection to scan.");
+      }
     },
-    onDisposed: () => {
+    onDispose: () => {
       ocrReady = false;
+      ocrLoading = false;
       updateRunButtonState();
+    },
+    onError: (err) => {
+      ocrReady = false;
+      ocrLoading = false;
+      setInlineProgress(null);
+      updateRunButtonState();
+      setStatus(`Text recognition model failed to load: ${err?.message || err}`, "err");
     },
   });
 
-  createModelLoader({
+  const piiLoader = createModelLoader({
     mount: $("loader-pii"),
+    group: false,
+    label: "DeBERTa-v3 PII",
     model: PII_MODEL_INFO,
     load: async (onProgress) => {
       if (!piiEngine) piiEngine = new PIIEngine();
@@ -627,14 +774,76 @@ export function initPrivacyRedactor() {
     },
     onReady: () => {
       piiReady = true;
+      piiLoading = false;
       updateRunButtonState();
-      if (ocrReady) runPipeline();
-      else setStatus("Sensitive-field detection ready. Download text recognition below to scan.");
+      if (ocrReady) void runPipeline();
+      else if (!packBusy) {
+        setStatus("Sensitive-field detection ready. Download text recognition to scan.");
+      }
     },
-    onDisposed: () => {
+    onDispose: () => {
       piiReady = false;
+      piiLoading = false;
       updateRunButtonState();
     },
+    onError: (err) => {
+      piiReady = false;
+      piiLoading = false;
+      setInlineProgress(null);
+      updateRunButtonState();
+      setStatus(`Sensitive-field detection model failed to load: ${err?.message || err}`, "err");
+    },
+  });
+
+  let packBar = null;
+  const packMount = document.querySelector("[data-model-pack]");
+  if (packMount && typeof createModelPack === "function") {
+    packBar = createModelPack({
+      mount: packMount,
+      loaders: [ocrLoader, piiLoader],
+      title: `Privacy Redactor Models (~${TOTAL_PACK_MB} MB)`,
+      description:
+        "Downloads and initialises PP-OCRv5 Mobile (21.5 MB) and DeBERTa-v3 PII (143 MB) locally in WebAssembly.",
+      tuckIndividual: true,
+    });
+    packBar.subscribe((snap) => {
+      packBusy = snap?.state === "busy";
+      if (packBusy) {
+        const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+        setInlineProgress(
+          pct != null ? pct / 100 : 0,
+          snap?.progress?.indeterminate || pct == null,
+        );
+        if (pct != null) {
+          setStatus(`Downloading & initialising local redaction models (${pct}%)…`);
+        }
+      } else if (!ocrLoading && !piiLoading) {
+        setInlineProgress(null);
+      }
+      updateRunButtonState();
+    });
+  }
+
+  ocrLoader?.subscribe?.((snap) => {
+    ocrLoading = snap?.state === "downloading" || snap?.state === "initialising";
+    if (ocrLoading && !packBusy) {
+      const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+      setInlineProgress(pct != null ? pct / 100 : 0, pct == null);
+    } else if (!ocrLoading && !piiLoading && !packBusy) {
+      setInlineProgress(null);
+    }
+    updateRunButtonState();
+  });
+
+  piiLoader?.subscribe?.((snap) => {
+    piiLoading = snap?.state === "downloading" || snap?.state === "initialising";
+    if (piiLoading && !packBusy) {
+      const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+      setInlineProgress(pct != null ? pct / 100 : 0, pct == null);
+    } else if (!ocrLoading && !piiLoading && !packBusy) {
+      setInlineProgress(null);
+    }
+    updateRunButtonState();
   });
 
   // ── UI Event Wiring ───────────────────────────────────────────────────────────────────────────
@@ -642,7 +851,7 @@ export function initPrivacyRedactor() {
     btn.addEventListener("click", () => renderProceduralScene(btn.dataset.scene));
   }
 
-  uploadBtn.addEventListener("click", () => fileInput.click());
+  if (uploadBtn) uploadBtn.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
     const file = fileInput.files?.[0];
     if (file) loadUploadedFile(file);
@@ -664,7 +873,42 @@ export function initPrivacyRedactor() {
     if (file) loadUploadedFile(file);
   });
 
-  runBtn.addEventListener("click", () => runPipeline());
+  runBtn.addEventListener("click", async () => {
+    if (ocrReady && piiReady) {
+      void runPipeline();
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      await waitForSettledCheck(packBar);
+      if (ocrReady && piiReady) {
+        void runPipeline();
+        return;
+      }
+      setStatus(`Starting local model download (~${TOTAL_PACK_MB} MB, cached for offline reuse)…`);
+      setInlineProgress(0, true);
+      await packBar.triggerPrimaryAction();
+      return;
+    }
+    await Promise.all([
+      ocrLoader?.triggerPrimaryAction?.(),
+      piiLoader?.triggerPrimaryAction?.(),
+    ]);
+  });
+
+  if (copySafeBtn) {
+    copySafeBtn.addEventListener("click", async () => {
+      if (!lastSafeTranscript) return;
+      try {
+        await navigator.clipboard.writeText(lastSafeTranscript);
+        setStatus("Copied PII-redacted text transcript to clipboard.", "ok");
+      } catch {
+        setStatus(
+          "Clipboard permission unavailable — select and copy from Safe Redacted Text.",
+          "err",
+        );
+      }
+    });
+  }
 
   for (const btn of document.querySelectorAll("[data-style]")) {
     btn.addEventListener("click", () => {
@@ -748,7 +992,10 @@ export function initPrivacyRedactor() {
       a.download = `redacted-${currentSceneKey}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      setStatus("Exported clean redacted PNG locally — masked pixels are permanently overwritten.", "ok");
+      setStatus(
+        "Exported clean redacted PNG locally — masked pixels are permanently overwritten.",
+        "ok",
+      );
     }, "image/png");
   });
 

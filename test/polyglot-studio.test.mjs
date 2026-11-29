@@ -141,7 +141,10 @@ Hello browser subtitle!
   assert.equal(parsedCsv.format, "csv");
   assert.equal(parsedCsv.items.length, 2);
   assert.equal(parsedCsv.items[1].budgetChars, null);
-  assert.throws(() => detectAndParseSource("id,english_copy\n", "empty.csv"), /at least one data row/i);
+  assert.throws(
+    () => detectAndParseSource("id,english_copy\n", "empty.csv"),
+    /at least one data row/i,
+  );
 });
 
 // ── 2. Placeholders, Subtitles, Fidelity & Word Diff ─────────────────────────
@@ -150,11 +153,17 @@ test("placeholder extraction and integrity detect preserved vs missing template 
   const src = "Hi {{name}}, order {order_id} arrives in {eta_days} days (%s).";
   assert.deepEqual(extractPlaceholders(src), ["{{name}}", "{order_id}", "{eta_days}", "%s"]);
 
-  const ok = checkPlaceholderIntegrity(src, "Bonjour {{name}}, la commande {order_id} arrive dans {eta_days} jours (%s).");
+  const ok = checkPlaceholderIntegrity(
+    src,
+    "Bonjour {{name}}, la commande {order_id} arrive dans {eta_days} jours (%s).",
+  );
   assert.equal(ok.status, "ok");
   assert.deepEqual(ok.missing, []);
 
-  const broken = checkPlaceholderIntegrity(src, "Bonjour {name}, la commande arrive dans {eta_days} jours.");
+  const broken = checkPlaceholderIntegrity(
+    src,
+    "Bonjour {name}, la commande arrive dans {eta_days} jours.",
+  );
   assert.equal(broken.status, "missing");
   assert.deepEqual(broken.missing, ["{{name}}", "{order_id}", "%s"]);
 });
@@ -172,7 +181,11 @@ test("subtitle CPS, 42-char wrap, expansion metrics, and fidelity thresholds beh
   assert.equal(subFast.wrapOver, true);
   assert.ok(wrapSubtitleLines("one two three four five six seven eight nine ten", 14).length >= 3);
 
-  const exp = computeExpansionMetrics("Save changes", "Enregistrer les modifications maintenant", 24);
+  const exp = computeExpansionMetrics(
+    "Save changes",
+    "Enregistrer les modifications maintenant",
+    24,
+  );
   assert.equal(exp.overBudget, true);
   assert.equal(exp.risk, "overflow");
 
@@ -193,7 +206,10 @@ test("subtitle CPS, 42-char wrap, expansion metrics, and fidelity thresholds beh
 // ── 3. Sanitized Exports (JSON, .SRT, .VTT, Formula-Safe CSV, QA MD) ─────────
 
 test("exports sanitize SRT/VTT cue bodies and neutralize CSV spreadsheet formulas", () => {
-  assert.equal(sanitizeSrtCueText("Line 1\n\n00:00:05,000 --> 00:00:09,000\nLine 2"), "Line 1\n00:00:05,000 -> 00:00:09,000\nLine 2");
+  assert.equal(
+    sanitizeSrtCueText("Line 1\n\n00:00:05,000 --> 00:00:09,000\nLine 2"),
+    "Line 1\n00:00:05,000 -> 00:00:09,000\nLine 2",
+  );
   assert.equal(
     sanitizeVttCueText("5 < 10 & a --> b\n\nSecond line"),
     "5 &lt; 10 &amp; a -&gt; b\nSecond line",
@@ -211,18 +227,26 @@ test("exports sanitize SRT/VTT cue bodies and neutralize CSV spreadsheet formula
       durationSec: 3,
       source: "Save & exit {name}",
       translations: {
-        fr: { translation: "=HYPERLINK(\"http://evil\") & a --> b\n\nNext", cosine: 0.88 },
+        fr: { translation: '=HYPERLINK("http://evil") & a --> b\n\nNext', cosine: 0.88 },
       },
       backTranslation: { translation: "Save and exit", cosine: 0.91 },
     },
   ];
 
   const srt = formatLocalizedSrt(rows, "fr");
-  assert.equal((srt.match(/-->/g) || []).length, 1, "SRT must contain only the real timestamp arrow");
+  assert.equal(
+    (srt.match(/-->/g) || []).length,
+    1,
+    "SRT must contain only the real timestamp arrow",
+  );
 
   const vtt = formatLocalizedVtt(rows, "fr");
   assert.ok(vtt.startsWith("WEBVTT\n\n"));
-  assert.equal((vtt.match(/-->/g) || []).length, 1, "VTT must contain only the real timestamp arrow");
+  assert.equal(
+    (vtt.match(/-->/g) || []).length,
+    1,
+    "VTT must contain only the real timestamp arrow",
+  );
   assert.match(vtt, /&amp; a -&gt; b/);
 
   const csv = formatMatrixCsv(rows, ["fr"]);
@@ -404,7 +428,9 @@ function stripCommentsAndStringsForStageScan(src) {
 
 function functionRange(src, name) {
   const lines = src.split("\n");
-  const start = lines.findIndex((l) => new RegExp(`^export (?:async )?(?:function|class) ${name}\\b`).test(l));
+  const start = lines.findIndex((l) =>
+    new RegExp(`^export (?:async )?(?:function|class) ${name}\\b`).test(l)
+  );
   assert.ok(start >= 0, `${name} not found`);
   let end = start;
   while (end < lines.length && lines[end] !== "}") end++;
@@ -425,15 +451,30 @@ function webpSize(buf) {
 }
 
 test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tokens, show-code, manifest, and thumbnail", () => {
-  const files = ["index.html", "polyglot-studio.css", "polyglot-studio.js", "polyglot-studio-core.mjs", "manifest.webmanifest"].map(
+  const files = [
+    "index.html",
+    "polyglot-studio.css",
+    "polyglot-studio.js",
+    "polyglot-studio-core.mjs",
+    "manifest.webmanifest",
+  ].map(
     (f) => [f, readFileSync(join(DIR, f), "utf8")],
   );
 
   for (const [name, src] of files) {
     assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b/, `${name} must not contain raw hex colours`);
-    assert.doesNotMatch(src, /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/, `${name} must not use innerHTML`);
+    assert.doesNotMatch(src, /999px/, `${name} must not use 999px pill radii`);
+    assert.doesNotMatch(
+      src,
+      /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/,
+      `${name} must not use innerHTML`,
+    );
     assert.doesNotMatch(src, /--ok\b|--err\b/, `${name} must use --good/--bad tokens`);
-    assert.doesNotMatch(src, /@huggingface\/transformers@/, `${name} must not pin transformers CDN version`);
+    assert.doesNotMatch(
+      src,
+      /@huggingface\/transformers@/,
+      `${name} must not pin transformers CDN version`,
+    );
     assert.doesNotMatch(src, /onnxruntime-web@/, `${name} must not pin ORT CDN version`);
 
     if (name.endsWith(".js") || name.endsWith(".mjs")) {
@@ -471,13 +512,24 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
   );
   assert.doesNotMatch(html, /class="studio-pills"/, "Header must stay calm without pill cluster");
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/);
-  assert.match(html, /<link rel="canonical" href="https:\/\/webai\.show\/showcases\/polyglot-studio\/" \/>/);
+  assert.match(
+    html,
+    /<link rel="canonical" href="https:\/\/webai\.show\/showcases\/polyglot-studio\/" \/>/,
+  );
   assert.match(html, /https:\/\/translate\.webai\.show/);
   assert.match(html, /initStudioBar/);
   assert.match(html, /modern-web-guidance consulted/);
-  assert.match(html, /accept="\.json,\.srt,\.vtt,\.csv,\.txt,\.md,text\/plain,application\/json,text\/csv"/);
+  assert.match(
+    html,
+    /accept="\.json,\.srt,\.vtt,\.csv,\.txt,\.md,text\/plain,application\/json,text\/csv"/,
+  );
+  assert.doesNotMatch(html, /id="runBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="scoreBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="backTransBtn"[^>]*\bdisabled\b/);
 
-  const blocks = [...html.matchAll(/<details\s+class="show-code"([\s\S]*?)>\s*<summary>([\s\S]*?)<\/summary>/g)];
+  const blocks = [
+    ...html.matchAll(/<details\s+class="show-code"([\s\S]*?)>\s*<summary>([\s\S]*?)<\/summary>/g),
+  ];
   assert.ok(blocks.length >= 6);
   const summaries = new Set();
   for (const [, attrs, summary] of blocks) {
@@ -506,7 +558,11 @@ test("polyglot-studio satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design to
   }
   assert.deepEqual(
     [...extractedStages].sort(),
-    ["Xenova/opus-mt-en-ROMANCE", "Xenova/opus-mt-fr-en", "Xenova/paraphrase-multilingual-MiniLM-L12-v2"],
+    [
+      "Xenova/opus-mt-en-ROMANCE",
+      "Xenova/opus-mt-fr-en",
+      "Xenova/paraphrase-multilingual-MiniLM-L12-v2",
+    ],
   );
   assert.match(js, /\.subscribe\(/);
   assert.doesNotMatch(js, /onStateChange/);

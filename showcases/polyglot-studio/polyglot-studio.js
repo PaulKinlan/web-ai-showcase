@@ -233,7 +233,9 @@ export class StageWorkerClient {
           worker.postMessage({ type: "load" });
         } catch (err) {
           this.disposeSeq += 1;
-          this._teardown(worker, err instanceof Error ? err : new Error(String(err)), { sendDispose: false });
+          this._teardown(worker, err instanceof Error ? err : new Error(String(err)), {
+            sendDispose: false,
+          });
         }
       }
     });
@@ -261,7 +263,10 @@ export class StageWorkerClient {
 
 // ── WebMCP Progressive Registration (2-Arg registerTool + AbortController) ───
 
-export function registerPolyglotWebMcpTools(api, { nav = globalThis.navigator, controller = null } = {}) {
+export function registerPolyglotWebMcpTools(
+  api,
+  { nav = globalThis.navigator, controller = null } = {},
+) {
   const mc = nav?.modelContext;
   if (!mc || typeof mc.registerTool !== "function") {
     return { registered: [], cleanup: () => {} };
@@ -283,7 +288,10 @@ export function registerPolyglotWebMcpTools(api, { nav = globalThis.navigator, c
       inputSchema: {
         type: "object",
         properties: {
-          presetId: { type: "string", enum: ["saas-ui", "launch-srt", "support-csv", "release-notes"] },
+          presetId: {
+            type: "string",
+            enum: ["saas-ui", "launch-srt", "support-csv", "release-notes"],
+          },
         },
         required: ["presetId"],
       },
@@ -461,13 +469,13 @@ export function drawExpansionFidelityChart(canvas, localeStats) {
   const items = Array.isArray(localeStats) && localeStats.length
     ? localeStats
     : TARGET_LANGUAGES.map((l) => ({
-        code: l.code,
-        name: l.name,
-        translatedCount: 0,
-        meanExpansionPct: 0,
-        meanCosine: null,
-        fidelityTier: "neutral",
-      }));
+      code: l.code,
+      name: l.name,
+      translatedCount: 0,
+      meanExpansionPct: 0,
+      meanCosine: null,
+      fidelityTier: "neutral",
+    }));
 
   const padTop = compact ? 30 : 28;
   const padBottom = 14;
@@ -522,8 +530,14 @@ export function drawExpansionFidelityChart(canvas, localeStats) {
     const trackW = Math.max(60, plotW - labelReserve);
     ctx.fillStyle = pal.bgSecondary;
     ctx.fillRect(padLeft, expTrackY, trackW, barH);
-    const expFrac = s.translatedCount > 0 ? Math.min(1, Math.abs(s.meanExpansionPct) / maxExpAbs) : 0;
-    ctx.fillStyle = s.meanExpansionPct > 28 ? pal.bad : s.meanExpansionPct > 15 ? pal.warn : pal.accent;
+    const expFrac = s.translatedCount > 0
+      ? Math.min(1, Math.abs(s.meanExpansionPct) / maxExpAbs)
+      : 0;
+    ctx.fillStyle = s.meanExpansionPct > 28
+      ? pal.bad
+      : s.meanExpansionPct > 15
+      ? pal.warn
+      : pal.accent;
     if (expFrac > 0) ctx.fillRect(padLeft, expTrackY, Math.max(3, trackW * expFrac), barH);
 
     ctx.font = `500 10px ${pal.fontMono}`;
@@ -539,13 +553,27 @@ export function drawExpansionFidelityChart(canvas, localeStats) {
     ctx.fillStyle = pal.bgSecondary;
     ctx.fillRect(padLeft, cosTrackY, trackW, barH);
     const cosVal = Number.isFinite(s.meanCosine) ? Math.max(0, Math.min(1, s.meanCosine)) : 0;
-    ctx.fillStyle =
-      s.fidelityTier === "good" ? pal.good : s.fidelityTier === "warn" ? pal.warn : s.fidelityTier === "bad" ? pal.bad : pal.borderStrong;
+    ctx.fillStyle = s.fidelityTier === "good"
+      ? pal.good
+      : s.fidelityTier === "warn"
+      ? pal.warn
+      : s.fidelityTier === "bad"
+      ? pal.bad
+      : pal.borderStrong;
     if (cosVal > 0) ctx.fillRect(padLeft, cosTrackY, Math.max(3, trackW * cosVal), barH);
 
-    ctx.fillStyle =
-      s.fidelityTier === "good" ? pal.good : s.fidelityTier === "warn" ? pal.warn : s.fidelityTier === "bad" ? pal.bad : pal.muted;
-    ctx.fillText(Number.isFinite(s.meanCosine) ? s.meanCosine.toFixed(2) : "–", cssW - padRight, cosTrackY + barH * 0.5);
+    ctx.fillStyle = s.fidelityTier === "good"
+      ? pal.good
+      : s.fidelityTier === "warn"
+      ? pal.warn
+      : s.fidelityTier === "bad"
+      ? pal.bad
+      : pal.muted;
+    ctx.fillText(
+      Number.isFinite(s.meanCosine) ? s.meanCosine.toFixed(2) : "–",
+      cssW - padRight,
+      cosTrackY + barH * 0.5,
+    );
   }
 
   ctx.restore();
@@ -716,18 +744,44 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   }
 
   function syncControls() {
-    const hasValidRows = state.sourceValid && !state.sourceError && !state.readingSource && state.rows.length > 0;
+    const hasValidRows = state.sourceValid && !state.sourceError && !state.readingSource &&
+      state.rows.length > 0;
     const hasLangs = state.selectedLangs.size > 0;
     const busyPipe = state.busy.pipeline;
     const hasTrans = hasValidRows && anyTranslationsPresent();
+    const coreMb = Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB);
+    const stage2Mb = Math.round(STAGE2_SIZE_MB);
+    const stage3Mb = Math.round(STAGE3_SIZE_MB);
+    const loadingCore = state.packing ||
+      state.stageSnap.stage1?.state === "downloading" ||
+      state.stageSnap.stage1?.state === "initialising" ||
+      state.stageSnap.stage2?.state === "downloading" ||
+      state.stageSnap.stage2?.state === "initialising";
+    const loadingStage3 = state.stageSnap.stage3?.state === "downloading" ||
+      state.stageSnap.stage3?.state === "initialising";
 
-    runBtn.disabled = !state.ready.stage1 || busyPipe || !hasValidRows || !hasLangs;
-    scoreBtn.disabled = !state.ready.stage2 || busyPipe || !hasTrans;
-    const hasFr = hasValidRows && state.rows.some((r) => Boolean(r.translations?.fr?.translation));
-    backTransBtn.disabled = busyPipe || state.busy.backtrans || !hasFr;
+    // Zero dead disabled primary CTAs on fresh visit: keep enabled with honest size/action labels
+    runBtn.disabled = busyPipe || loadingCore || !hasValidRows || !hasLangs;
+    runBtn.textContent = state.ready.stage1
+      ? busyPipe ? "Translating…" : "Translate All"
+      : loadingCore
+      ? `Downloading (~${coreMb} MB)…`
+      : `Download & Translate (~${coreMb} MB)`;
+
+    scoreBtn.disabled = busyPipe || loadingCore || !hasValidRows || !hasLangs;
+    scoreBtn.textContent = state.ready.stage2
+      ? "Check Fidelity"
+      : state.ready.stage1 && hasTrans
+      ? `Check Fidelity (~${stage2Mb} MB)`
+      : `Check Fidelity (~${coreMb} MB)`;
+
+    backTransBtn.disabled = busyPipe || state.busy.backtrans || loadingCore || loadingStage3 ||
+      !hasValidRows;
     backTransBtn.textContent = state.ready.stage3
       ? "Verify FR → EN"
-      : "Verify FR → EN (+107 MB)";
+      : loadingStage3
+      ? `Downloading (+${stage3Mb} MB)…`
+      : `Verify FR → EN (+${stage3Mb} MB)`;
 
     const canExport = hasValidRows && hasTrans;
     exportJsonBtn.disabled = !canExport;
@@ -782,9 +836,14 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       mMeanCos.className = "";
     }
 
-    const totalAlerts = stats.reduce((a, s) => a + s.overflowCount + s.placeholderIssues + s.cpsAlerts, 0);
+    const totalAlerts = stats.reduce(
+      (a, s) => a + s.overflowCount + s.placeholderIssues + s.cpsAlerts,
+      0,
+    );
     if (activeStats.length) {
-      mAlerts.textContent = totalAlerts === 0 ? "0 alerts ✓" : `${totalAlerts} alert${totalAlerts === 1 ? "" : "s"}`;
+      mAlerts.textContent = totalAlerts === 0
+        ? "0 alerts ✓"
+        : `${totalAlerts} alert${totalAlerts === 1 ? "" : "s"}`;
       mAlerts.className = totalAlerts === 0 ? "good" : "warn";
     } else {
       mAlerts.textContent = "–";
@@ -810,11 +869,15 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
 
     if (!state.sourceValid || !state.rows.length) {
       simUiGrid.replaceChildren(
-        el("p", { class: "muted", textContent: "Load a valid source document to preview live UI & subtitle layouts." }),
+        el("p", {
+          class: "muted",
+          textContent: "Load a valid source document to preview live UI & subtitle layouts.",
+        }),
       );
       srtStageTime.textContent = "–";
       srtStageHud.textContent = "No cue loaded";
-      srtStageText.textContent = "Load an .SRT or .VTT file to inspect reading speed and line wraps.";
+      srtStageText.textContent =
+        "Load an .SRT or .VTT file to inspect reading speed and line wraps.";
       srtTelemetry.replaceChildren();
       return;
     }
@@ -842,27 +905,32 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
         }),
       );
 
-      const rawDisplayText =
-        state.srtPreviewLang === "en"
-          ? cue.source
-          : cue.translations?.[state.srtPreviewLang]?.translation || cue.source;
+      const rawDisplayText = state.srtPreviewLang === "en"
+        ? cue.source
+        : cue.translations?.[state.srtPreviewLang]?.translation || cue.source;
       const metrics = computeSubtitleMetrics(rawDisplayText, cue.durationSec);
       const wrapped = wrapSubtitleLines(rawDisplayText, SUBTITLE_LINE_CHARS);
 
-      srtStageTime.textContent = `Cue ${state.selectedRowIndex + 1}/${state.rows.length} · ${cue.timecodeSrt || cue.timecodeVtt || ""}`;
-      srtStageHud.textContent = `${state.srtPreviewLang.toUpperCase()} · ${metrics.cps !== null ? `${metrics.cps} CPS` : "– CPS"} · ${metrics.lineCount}L`;
+      srtStageTime.textContent = `Cue ${state.selectedRowIndex + 1}/${state.rows.length} · ${
+        cue.timecodeSrt || cue.timecodeVtt || ""
+      }`;
+      srtStageHud.textContent = `${state.srtPreviewLang.toUpperCase()} · ${
+        metrics.cps !== null ? `${metrics.cps} CPS` : "– CPS"
+      } · ${metrics.lineCount}L`;
       srtStageText.textContent = wrapped.slice(0, 3).join("\n");
 
       const cpsBadge = el("span", {
         class: `ps-badge ${metrics.cpsOver ? "bad" : "good"}`,
-        textContent:
-          metrics.cps !== null
-            ? `${metrics.cps} CPS (${metrics.cpsOver ? `> ${SUBTITLE_CPS_LIMIT} limit` : `<= ${SUBTITLE_CPS_LIMIT} OK`})`
-            : "No timing",
+        textContent: metrics.cps !== null
+          ? `${metrics.cps} CPS (${
+            metrics.cpsOver ? `> ${SUBTITLE_CPS_LIMIT} limit` : `<= ${SUBTITLE_CPS_LIMIT} OK`
+          })`
+          : "No timing",
       });
       const wrapBadge = el("span", {
         class: `ps-badge ${metrics.wrapOver ? "warn" : "good"}`,
-        textContent: `${metrics.lineCount} lines · max ${metrics.longestWrappedLine}/${SUBTITLE_LINE_CHARS} chars`,
+        textContent:
+          `${metrics.lineCount} lines · max ${metrics.longestWrappedLine}/${SUBTITLE_LINE_CHARS} chars`,
       });
       srtTelemetry.replaceChildren(cpsBadge, wrapBadge);
       srtPrevBtn.disabled = state.selectedRowIndex <= 0;
@@ -872,11 +940,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
 
     // UI Component Stress Preview (EN + active Romance locales)
     const navRow = state.rows.find((r) => /nav|button|heading/i.test(r.surface)) || state.rows[0];
-    const ctaRow =
-      state.rows.find((r) => /button|cta/i.test(r.key + " " + r.surface)) ||
+    const ctaRow = state.rows.find((r) => /button|cta/i.test(r.key + " " + r.surface)) ||
       state.rows[Math.min(2, state.rows.length - 1)];
-    const toastRow =
-      state.rows.find((r) => /toast|banner|chat/i.test(r.key + " " + r.surface)) ||
+    const toastRow = state.rows.find((r) => /toast|banner|chat/i.test(r.key + " " + r.surface)) ||
       state.rows[Math.min(4, state.rows.length - 1)];
     const modalTitleRow =
       state.rows.find((r) => /modal-title|title/i.test(r.key + " " + r.surface)) ||
@@ -898,10 +964,11 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
 
       const ctaExp = computeExpansionMetrics(ctaRow.source, ctaTxt, ctaRow.budgetChars || 28);
       const isOverflow = code !== "en" && (ctaExp.overBudget || ctaExp.risk === "overflow");
-      const badgeTxt =
-        code === "en"
-          ? `${ctaTxt.length} ch`
-          : `${ctaExp.expansionPct >= 0 ? "+" : ""}${ctaExp.expansionPct.toFixed(0)}%${isOverflow ? " · OVERFLOW" : ""}`;
+      const badgeTxt = code === "en"
+        ? `${ctaTxt.length} ch`
+        : `${ctaExp.expansionPct >= 0 ? "+" : ""}${ctaExp.expansionPct.toFixed(0)}%${
+          isOverflow ? " · OVERFLOW" : ""
+        }`;
 
       return el(
         "div",
@@ -911,7 +978,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           { class: "ps-ui-locale-head" },
           el("span", { textContent: `${code.toUpperCase()} · ${meta.name}` }),
           el("span", {
-            class: `ps-badge ${code === "en" ? "" : isOverflow ? "bad" : ctaExp.risk === "warn" ? "warn" : "good"}`,
+            class: `ps-badge ${
+              code === "en" ? "" : isOverflow ? "bad" : ctaExp.risk === "warn" ? "warn" : "good"
+            }`,
             textContent: badgeTxt,
           }),
         ),
@@ -943,7 +1012,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   function updateBackTransDrawer() {
     const row = selectedRow();
     if (!row || !state.sourceValid) {
-      backTransMeta.textContent = "Select a localized row to inspect FR → EN round-trip verification.";
+      backTransMeta.textContent =
+        "Select a localized row to inspect FR → EN round-trip verification.";
       backTransOrig.textContent = "–";
       backTransFr.textContent = "–";
       backTransOut.textContent = "–";
@@ -966,8 +1036,12 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     }
 
     const diff = computeWordDiff(row.source, bt.translation);
-    const cosTxt = Number.isFinite(bt.cosine) ? ` · MiniLM EN↔BackEN cos ${bt.cosine.toFixed(3)}` : "";
-    backTransMeta.textContent = `${row.key} · ${bt.ms} ms · Word overlap ${(diff.jaccard * 100).toFixed(0)}%${cosTxt}`;
+    const cosTxt = Number.isFinite(bt.cosine)
+      ? ` · MiniLM EN↔BackEN cos ${bt.cosine.toFixed(3)}`
+      : "";
+    backTransMeta.textContent = `${row.key} · ${bt.ms} ms · Word overlap ${
+      (diff.jaccard * 100).toFixed(0)
+    }%${cosTxt}`;
     backTransOut.textContent = bt.translation;
 
     backTransDiff.replaceChildren(
@@ -975,7 +1049,7 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
         el("span", {
           class: `ps-diff-tok is-${tok.kind}`,
           textContent: tok.text,
-        }),
+        })
       ),
     );
   }
@@ -999,11 +1073,17 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     }
 
     const exp = computeExpansionMetrics(row.source, text, row.budgetChars);
-    ref.expBadge.textContent = `${exp.expansionPct >= 0 ? "+" : ""}${exp.expansionPct.toFixed(0)}%${exp.overBudget ? " !" : ""}`;
-    ref.expBadge.className = `ps-badge ${exp.overBudget || exp.risk === "overflow" ? "bad" : exp.risk === "warn" ? "warn" : "good"}`;
+    ref.expBadge.textContent = `${exp.expansionPct >= 0 ? "+" : ""}${exp.expansionPct.toFixed(0)}%${
+      exp.overBudget ? " !" : ""
+    }`;
+    ref.expBadge.className = `ps-badge ${
+      exp.overBudget || exp.risk === "overflow" ? "bad" : exp.risk === "warn" ? "warn" : "good"
+    }`;
 
     const fid = classifyStudioFidelity(cell.cosine);
-    ref.cosBadge.textContent = Number.isFinite(cell.cosine) ? `cos ${cell.cosine.toFixed(2)}` : "cos –";
+    ref.cosBadge.textContent = Number.isFinite(cell.cosine)
+      ? `cos ${cell.cosine.toFixed(2)}`
+      : "cos –";
     ref.cosBadge.className = `ps-badge ${fid.tier === "neutral" ? "" : fid.tier}`;
 
     const ph = checkPlaceholderIntegrity(row.source, text);
@@ -1012,16 +1092,21 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       const cpsStr = sub.cps !== null ? `${sub.cps} CPS` : `${text.length} ch`;
       const warn = sub.cpsOver || sub.wrapOver || ph.status === "missing";
       const phPart = ph.status === "missing" ? ` · missing ${ph.missing.join(" ")}` : "";
-      ref.footNote.textContent = `${cpsStr} · ${sub.lineCount}L (${sub.longestWrappedLine} ch)${phPart}`;
+      ref.footNote.textContent =
+        `${cpsStr} · ${sub.lineCount}L (${sub.longestWrappedLine} ch)${phPart}`;
       ref.footNote.className = warn ? "bad" : "good";
     } else if (ph.status === "missing") {
       ref.footNote.textContent = `Missing placeholder: ${ph.missing.join(", ")}`;
       ref.footNote.className = "bad";
     } else if (ph.status === "ok") {
-      ref.footNote.textContent = `Placeholders preserved (${ph.preserved.length}) ✓${cell.edited ? " · edited" : ""}`;
+      ref.footNote.textContent = `Placeholders preserved (${ph.preserved.length}) ✓${
+        cell.edited ? " · edited" : ""
+      }`;
       ref.footNote.className = "good";
     } else {
-      ref.footNote.textContent = `${exp.tgtChars} chars${row.budgetChars ? ` / ${row.budgetChars}` : ""}${cell.edited ? " · edited" : ""}`;
+      ref.footNote.textContent = `${exp.tgtChars} chars${
+        row.budgetChars ? ` / ${row.budgetChars}` : ""
+      }${cell.edited ? " · edited" : ""}`;
       ref.footNote.className = exp.overBudget ? "bad" : "muted";
     }
   }
@@ -1059,7 +1144,8 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           { class: "ps-row-card" },
           el("p", {
             class: "muted",
-            textContent: state.sourceError || "No localizable entries loaded. Select a preset or upload a file above.",
+            textContent: state.sourceError ||
+              "No localizable entries loaded. Select a preset or upload a file above.",
           }),
         ),
       );
@@ -1125,7 +1211,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           el(
             "div",
             { class: "ps-cell-top" },
-            el("span", { class: "ps-cell-lang", textContent: `${code.toUpperCase()} · ${meta.name}` }),
+            el("span", {
+              class: "ps-cell-lang",
+              textContent: `${code.toUpperCase()} · ${meta.name}`,
+            }),
             el("div", { class: "ps-cell-badges" }, expBadge, cosBadge),
           ),
           textarea,
@@ -1137,14 +1226,32 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
 
       const card = el(
         "article",
-        { class: "ps-row-card", "data-row-id": row.id, "data-selected": String(rowIdx === state.selectedRowIndex) },
+        {
+          class: "ps-row-card",
+          "data-row-id": row.id,
+          "data-selected": String(rowIdx === state.selectedRowIndex),
+        },
         el(
           "div",
           { class: "ps-row-head" },
-          el("div", { class: "ps-row-id-group" }, focusBtn, el("span", { class: "ps-row-surface", textContent: `${surfaceLabel}${budgetTag}` })),
+          el(
+            "div",
+            { class: "ps-row-id-group" },
+            focusBtn,
+            el("span", { class: "ps-row-surface", textContent: `${surfaceLabel}${budgetTag}` }),
+          ),
         ),
-        el("p", { class: "ps-row-source", lang: "en", textContent: row.source }),
-        el("div", { class: "ps-locale-grid" }, ...localeCards),
+        el(
+          "div",
+          { class: "ps-parallel-columns" },
+          el(
+            "div",
+            { class: "ps-source-col" },
+            el("span", { class: "ps-col-tag", textContent: "EN · Source" }),
+            el("p", { class: "ps-row-source", lang: "en", textContent: row.source }),
+          ),
+          el("div", { class: "ps-locale-grid" }, ...localeCards),
+        ),
       );
 
       rowRefs.set(row.id, { card, cells: cellMap });
@@ -1161,7 +1268,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
 
   // ── Source Loading (Presets, Upload, Drop, Paste, Editor) ──────────────────
 
-  function applyParsedSource({ rawText, fileName, title, presetId = null, formatHint = "", sentenceAlign = false }) {
+  function applyParsedSource(
+    { rawText, fileName, title, presetId = null, formatHint = "", sentenceAlign = false },
+  ) {
     const parsed = detectAndParseSource(rawText, fileName, formatHint);
     clearPendingRescoreTimers();
     state.uploadSeq += 1;
@@ -1194,14 +1303,18 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     state.nanTotal = 0;
 
     sourceEditor.value = rawText;
-    sourceMetaPill.textContent = `${parsed.format.toUpperCase()} · ${state.rows.length} items · 0 uploads`;
+    sourceMetaPill.textContent =
+      `${parsed.format.toUpperCase()} · ${state.rows.length} items · 0 uploads`;
     setProgress(0, 0);
     rebuildMatrixDom();
 
     if (state.ready.stage1 && !state.packing) {
       void runLocalizationPipeline();
     } else {
-      setStatus(`${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} items). Enable local translation models below to translate.`);
+      const coreMb = Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB);
+      setStatus(
+        `${title} loaded (${state.rows.length} ${parsed.format.toUpperCase()} items). Click Download & Translate (~${coreMb} MB) to localize locally.`,
+      );
     }
   }
 
@@ -1257,8 +1370,13 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
         throw new Error(`"${file.name}" exceeds the 2 MB local text limit.`);
       }
       const lower = String(file.name || "").toLowerCase();
-      if (/\.(png|jpe?g|webp|gif|avif|bmp|ico|pdf|zip|gz|tar|mp3|wav|ogg|mp4|webm|wasm|onnx|bin)$/i.test(lower)) {
-        throw new Error(`Unsupported binary file "${file.name}". Drop .json, .srt, .vtt, .csv, .txt, or .md.`);
+      if (
+        /\.(png|jpe?g|webp|gif|avif|bmp|ico|pdf|zip|gz|tar|mp3|wav|ogg|mp4|webm|wasm|onnx|bin)$/i
+          .test(lower)
+      ) {
+        throw new Error(
+          `Unsupported binary file "${file.name}". Drop .json, .srt, .vtt, .csv, .txt, or .md.`,
+        );
       }
       const text = await file.text();
       if (seq !== state.uploadSeq) return;
@@ -1315,7 +1433,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     }
 
     for (const s of res.scores || []) {
-      if (row.translations?.[s.code] && row.translations[s.code].translation.trim() === s.translation.trim()) {
+      if (
+        row.translations?.[s.code] &&
+        row.translations[s.code].translation.trim() === s.translation.trim()
+      ) {
         row.translations[s.code].cosine = Number.isFinite(s.cosine) ? s.cosine : null;
       }
     }
@@ -1366,7 +1487,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   }
 
   async function runStage2AuditOnly() {
-    if (state.readingSource || !state.sourceValid || state.sourceError || !state.ready.stage2 || !anyTranslationsPresent()) return;
+    if (
+      state.readingSource || !state.sourceValid || state.sourceError || !state.ready.stage2 ||
+      !anyTranslationsPresent()
+    ) return;
     clearPendingRescoreTimers();
     const myPipeToken = ++state.nextPipeToken;
     const myScoreSeq = ++state.scoreSeq;
@@ -1411,10 +1535,15 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       setProgress(state.rows.length, state.rows.length);
       updateMetricsAndChart();
       updateBackTransDrawer();
-      setStatus(`MiniLM fidelity audit complete (${state.rows.length} rows in ${state.timings.stage2Ms} ms, ${runNan} NaN).`, "ok");
+      setStatus(
+        `MiniLM fidelity audit complete (${state.rows.length} rows in ${state.timings.stage2Ms} ms, ${runNan} NaN).`,
+        "ok",
+      );
     } catch (err) {
       if (isDisposedError(err) || myDispose2 !== clients.stage2.disposeSeq) {
-        setStatus("Multilingual MiniLM-L12-v2 was released mid-audit. Stage 1 translations stay intact.");
+        setStatus(
+          "Multilingual MiniLM-L12-v2 was released mid-audit. Stage 1 translations stay intact.",
+        );
         return;
       }
       if (myPipeToken === state.activePipeToken) {
@@ -1432,7 +1561,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   }
 
   async function runLocalizationPipeline() {
-    if (state.readingSource || !state.sourceValid || state.sourceError || !state.rows.length || !state.ready.stage1) return;
+    if (
+      state.readingSource || !state.sourceValid || state.sourceError || !state.rows.length ||
+      !state.ready.stage1
+    ) return;
     const targets = activeLangs();
     if (!targets.length) return;
 
@@ -1469,7 +1601,11 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           return;
         }
         const row = state.rows[i];
-        setStatus(`Stage 1: Translating ${row.key} (${i + 1}/${state.rows.length}) into ${targets.map((c) => c.toUpperCase()).join("/")}…`);
+        setStatus(
+          `Stage 1: Translating ${row.key} (${i + 1}/${state.rows.length}) into ${
+            targets.map((c) => c.toUpperCase()).join("/")
+          }…`,
+        );
         setProgress(i, state.rows.length);
 
         const res = await clients.stage1.request("translateFanout", {
@@ -1533,7 +1669,11 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
             return;
           }
           const row = state.rows[i];
-          setStatus(`Stage 2: Scoring MiniLM semantic fidelity for ${row.key} (${i + 1}/${state.rows.length})…`);
+          setStatus(
+            `Stage 2: Scoring MiniLM semantic fidelity for ${row.key} (${
+              i + 1
+            }/${state.rows.length})…`,
+          );
           setProgress(i, state.rows.length);
           runNan += await scoreSingleRowFidelity(row, myScoreSeq, myDispose2, myRenderSeq);
           if (myRenderSeq !== state.renderSeq) return;
@@ -1557,16 +1697,17 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       updateMetricsAndChart();
       updateSimulator();
       updateBackTransDrawer();
-      const s2Msg = state.timings.stage2Ms != null ? ` + Stage 2 MiniLM (${state.timings.stage2Ms} ms)` : "";
+      const s2Msg = state.timings.stage2Ms != null
+        ? ` + Stage 2 MiniLM (${state.timings.stage2Ms} ms)`
+        : "";
       setStatus(
         `Localized ${state.rows.length} items across ${targets.length} Romance locales (${state.timings.stage1Ms} ms${s2Msg}, ${runNan} NaN). Edit any cell inline to test live QA.`,
         "ok",
       );
     } catch (err) {
-      const activeDisposed =
-        currentStage === "stage1"
-          ? myDispose1 !== clients.stage1.disposeSeq
-          : myDispose2 !== clients.stage2.disposeSeq;
+      const activeDisposed = currentStage === "stage1"
+        ? myDispose1 !== clients.stage1.disposeSeq
+        : myDispose2 !== clients.stage2.disposeSeq;
       if (isDisposedError(err) || activeDisposed) {
         const who = currentStage === "stage2" ? STAGE_LABELS.stage2 : STAGE_LABELS.stage1;
         setStatus(`${who} was released mid-run. Weights stay cached on your device.`);
@@ -1600,7 +1741,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       if (!state.ready.stage3) {
         setStatus("Downloading lazy Stage 3 OPUS-MT FR→EN verifier (~107.47 MB)…");
         await loaders.stage3.triggerPrimaryAction();
-        if (myBackSeq !== state.backSeq || mySourceVer !== state.sourceVersion || myRenderSeq !== state.renderSeq) {
+        if (
+          myBackSeq !== state.backSeq || mySourceVer !== state.sourceVersion ||
+          myRenderSeq !== state.renderSeq
+        ) {
           return;
         }
         if (!state.ready.stage3) return;
@@ -1608,7 +1752,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
 
       const row = selectedRow();
       if (!row || !row.translations?.fr?.translation) {
-        setStatus("Translate the selected row into French first before running FR→EN round-trip verification.");
+        setStatus(
+          "Translate the selected row into French first before running FR→EN round-trip verification.",
+        );
         return;
       }
 
@@ -1651,7 +1797,12 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
           }
         } catch (fidErr) {
           if (!isDisposedError(fidErr) && myDispose2 === clients.stage2.disposeSeq) {
-            setStatus(`FR → EN verified (${res.ms} ms), but MiniLM scoring failed: ${String(fidErr?.message || fidErr)}`, "err");
+            setStatus(
+              `FR → EN verified (${res.ms} ms), but MiniLM scoring failed: ${
+                String(fidErr?.message || fidErr)
+              }`,
+              "err",
+            );
           }
         }
       }
@@ -1674,7 +1825,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       state.timings.stage3Ms = res.ms;
       updateBackTransDrawer();
       updateMetricsAndChart();
-      setStatus(`FR → EN round-trip verified for ${row.key} in ${res.ms} ms (${totalNan} NaN).`, "ok");
+      setStatus(
+        `FR → EN round-trip verified for ${row.key} in ${res.ms} ms (${totalNan} NaN).`,
+        "ok",
+      );
     } catch (err) {
       if (isDisposedError(err) || myBackSeq !== state.backSeq) {
         setStatus("OPUS-MT FR→EN verifier was released from memory.");
@@ -1704,7 +1858,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       if (!state.autoRanCore && state.sourceValid && !state.busy.pipeline) {
         state.autoRanCore = true;
         setTimeout(() => {
-          if (!state.packing && !state.busy.pipeline && !state.readingSource && state.ready.stage1 && state.sourceValid && !state.sourceError) {
+          if (
+            !state.packing && !state.busy.pipeline && !state.readingSource && state.ready.stage1 &&
+            state.sourceValid && !state.sourceError
+          ) {
             void runLocalizationPipeline();
           }
         }, 50);
@@ -1730,7 +1887,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     if (!remaining.length) {
       return "All loaded models released from memory. Weights stay cached on your device.";
     }
-    return `${STAGE_LABELS[releasedId]} released from memory. ${remaining.join(" & ")} remain ready.`;
+    return `${STAGE_LABELS[releasedId]} released from memory. ${
+      remaining.join(" & ")
+    } remain ready.`;
   }
 
   function onStageDispose(stageId) {
@@ -1858,6 +2017,19 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     corePack.subscribe((packSnap) => {
       const wasPacking = state.packing;
       state.packing = packSnap.state === "busy";
+      if (state.packing && !state.busy.pipeline) {
+        const pct = Number.isFinite(packSnap?.progress?.percent) ? packSnap.progress.percent : null;
+        if (pct != null) {
+          setProgress(pct, 100);
+          setStatus(`Downloading & initialising local translation models (${pct}%)…`);
+        } else {
+          studioProgress.hidden = false;
+          studioProgress.removeAttribute("value");
+        }
+      } else if (!state.packing && !state.busy.pipeline) {
+        setProgress(0, 0);
+      }
+      syncControls();
       if (wasPacking && !state.packing) {
         queueMicrotask(() => {
           if (
@@ -1944,7 +2116,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   );
 
   exportSrtLang.replaceChildren(
-    ...TARGET_LANGUAGES.map((l) => el("option", { value: l.code, textContent: `${l.code.toUpperCase()} (${l.name})` })),
+    ...TARGET_LANGUAGES.map((l) =>
+      el("option", { value: l.code, textContent: `${l.code.toUpperCase()} (${l.name})` })
+    ),
   );
 
   let dragDepth = 0;
@@ -1974,13 +2148,92 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     }
   });
 
-  runBtn.addEventListener("click", () => {
-    void runLocalizationPipeline();
+  async function waitForSettledController(ctrl, timeoutMs = 3000) {
+    if (!ctrl?.getSnapshot || !ctrl?.subscribe) return;
+    if (ctrl.getSnapshot()?.state !== "checking") return;
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        unsub();
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      const unsub = ctrl.subscribe((snap) => {
+        if (snap?.state !== "checking") finish();
+      });
+    });
+  }
+
+  async function triggerCorePackAndRun() {
+    if (corePack?.triggerPrimaryAction) {
+      await waitForSettledController(corePack);
+      if (state.ready.stage1) {
+        void runLocalizationPipeline();
+        return;
+      }
+      const coreMb = Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB);
+      setStatus(`Starting local model download (~${coreMb} MB, cached for offline reuse)…`);
+      studioProgress.hidden = false;
+      studioProgress.removeAttribute("value");
+      await corePack.triggerPrimaryAction();
+      return;
+    }
+    await waitForSettledController(stage1Loader);
+    await stage1Loader?.triggerPrimaryAction?.();
+  }
+
+  runBtn.addEventListener("click", async () => {
+    if (state.ready.stage1) {
+      void runLocalizationPipeline();
+      return;
+    }
+    await triggerCorePackAndRun();
   });
-  scoreBtn.addEventListener("click", () => {
-    void runStage2AuditOnly();
+
+  scoreBtn.addEventListener("click", async () => {
+    if (state.ready.stage2 && anyTranslationsPresent()) {
+      void runStage2AuditOnly();
+      return;
+    }
+    if (state.ready.stage1 && anyTranslationsPresent()) {
+      await waitForSettledController(stage2Loader);
+      if (state.ready.stage2) {
+        void runStage2AuditOnly();
+        return;
+      }
+      setStatus(
+        `Starting Multilingual MiniLM download (~${
+          Math.round(STAGE2_SIZE_MB)
+        } MB, cached for offline reuse)…`,
+      );
+      studioProgress.hidden = false;
+      studioProgress.removeAttribute("value");
+      await stage2Loader?.triggerPrimaryAction?.();
+      return;
+    }
+    await triggerCorePackAndRun();
   });
-  backTransBtn.addEventListener("click", () => {
+
+  backTransBtn.addEventListener("click", async () => {
+    const row = selectedRow();
+    const hasFr = Boolean(row?.translations?.fr?.translation);
+    if (!hasFr) {
+      if (!state.selectedLangs.has("fr")) {
+        state.selectedLangs.add("fr");
+        rebuildMatrixDom();
+      }
+      if (!state.ready.stage1) {
+        await triggerCorePackAndRun();
+        return;
+      }
+      await runLocalizationPipeline();
+      const updated = selectedRow();
+      if (!updated?.translations?.fr?.translation) return;
+    }
+    await waitForSettledController(stage3Loader);
     void runBackTranslation();
   });
 
@@ -1988,7 +2241,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
   srtNextBtn.addEventListener("click", () => selectRowIndex(state.selectedRowIndex + 1));
 
   function buildExport(kind, lang = exportSrtLang.value || "fr") {
-    if (state.readingSource || !state.sourceValid || state.sourceError || !state.rows.length) return null;
+    if (state.readingSource || !state.sourceValid || state.sourceError || !state.rows.length) {
+      return null;
+    }
     const langs = activeLangs();
     if (kind === "json") {
       return {
@@ -2091,7 +2346,10 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
       return;
     }
     const active = document.activeElement;
-    if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable)) {
+    if (
+      active &&
+      (active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable)
+    ) {
       return;
     }
     const text = e.clipboardData?.getData("text/plain");
@@ -2133,7 +2391,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     resizeRaf = requestAnimationFrame(() => {
       resizeRaf = 0;
       if (myRenderSeq !== state.renderSeq) return;
-      const stats = state.sourceValid ? computeLocaleStats(state.rows, activeLangs(), state.format) : [];
+      const stats = state.sourceValid
+        ? computeLocaleStats(state.rows, activeLangs(), state.format)
+        : [];
       drawExpansionFidelityChart(chartCanvas, stats);
     });
   };
@@ -2142,7 +2402,9 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     chartObserver = new ResizeObserver(scheduleChartRedraw);
     chartObserver.observe(chartCanvas.parentElement);
   }
-  const darkMq = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
+  const darkMq = typeof matchMedia === "function"
+    ? matchMedia("(prefers-color-scheme: dark)")
+    : null;
   darkMq?.addEventListener?.("change", scheduleChartRedraw);
 
   // WebMCP registration + pagehide teardown
@@ -2166,7 +2428,12 @@ export function initPolyglotStudio({ createModelLoader, createModelPack, initStu
     applyRawSource: (rawText, fileName) => {
       try {
         const cleanName = typeof fileName === "string" ? fileName.trim() : "";
-        applyParsedSource({ rawText, fileName: cleanName, title: cleanName || "WebMCP Source", presetId: null });
+        applyParsedSource({
+          rawText,
+          fileName: cleanName,
+          title: cleanName || "WebMCP Source",
+          presetId: null,
+        });
         return { ok: true, format: state.format, rows: state.rows.length };
       } catch (err) {
         handleSourceFailure(err);

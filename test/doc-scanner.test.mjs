@@ -111,9 +111,14 @@ test("all 4 procedural document presets render cleanly onto Canvas 2D with expec
   for (const preset of DOCUMENT_PRESETS) {
     const ctx = createMockCanvas2dContext();
     renderDocumentPreset(ctx, preset.id, PRESET_WIDTH, PRESET_HEIGHT);
-    assert.ok(ctx.texts.length >= 18, `${preset.id} must draw header, metadata, table cells, and footer`);
     assert.ok(
-      ctx.texts.some((t) => t.text.toLowerCase().includes(preset.label.split(" ")[0].toLowerCase())),
+      ctx.texts.length >= 18,
+      `${preset.id} must draw header, metadata, table cells, and footer`,
+    );
+    assert.ok(
+      ctx.texts.some((t) =>
+        t.text.toLowerCase().includes(preset.label.split(" ")[0].toLowerCase())
+      ),
       `${preset.id} must draw its document title`,
     );
   }
@@ -122,7 +127,11 @@ test("all 4 procedural document presets render cleanly onto Canvas 2D with expec
 test("reconstructDocument separates prose from neural table grid, detects headers, and joins multi-fragment cells", () => {
   const ocrLines = [
     // Prose above
-    { text: "Q4 Cloud Infrastructure Report", box: { x0: 48, y0: 56, x1: 480, y1: 92 }, recScore: 0.99 },
+    {
+      text: "Q4 Cloud Infrastructure Report",
+      box: { x0: 48, y0: 56, x1: 480, y1: 92 },
+      recScore: 0.99,
+    },
     { text: "Period: Oct-Dec 2026", box: { x0: 48, y0: 110, x1: 260, y1: 132 }, recScore: 0.97 },
     // Table header row (y: 185..238)
     { text: "Region", box: { x0: 66, y0: 202, x1: 140, y1: 222 }, recScore: 0.99 },
@@ -138,12 +147,20 @@ test("reconstructDocument separates prose from neural table grid, detects header
     { text: "112 nodes", box: { x0: 360, y0: 314, x1: 460, y1: 336 }, recScore: 0.97 },
     { text: "$51,900", box: { x0: 760, y0: 314, x1: 860, y1: 336 }, recScore: 0.99 },
     // Prose below
-    { text: "Note: Local WASM cut egress by 34%.", box: { x0: 48, y0: 410, x1: 440, y1: 432 }, recScore: 0.98 },
+    {
+      text: "Note: Local WASM cut egress by 34%.",
+      box: { x0: 48, y0: 410, x1: 440, y1: 432 },
+      recScore: 0.98,
+    },
   ];
 
   const tableBoxes = [
     { label: "table", score: 0.99, box: { xmin: 48, ymin: 184, xmax: 900, ymax: 356 } },
-    { label: "table column header", score: 0.96, box: { xmin: 48, ymin: 184, xmax: 900, ymax: 238 } },
+    {
+      label: "table column header",
+      score: 0.96,
+      box: { xmin: 48, ymin: 184, xmax: 900, ymax: 238 },
+    },
     { label: "table row", score: 0.98, box: { xmin: 48, ymin: 184, xmax: 900, ymax: 238 } },
     { label: "table row", score: 0.97, box: { xmin: 48, ymin: 238, xmax: 900, ymax: 296 } },
     { label: "table row", score: 0.97, box: { xmin: 48, ymin: 296, xmax: 900, ymax: 356 } },
@@ -187,7 +204,7 @@ test("reconstructDocument separates prose from neural table grid, detects header
   assert.equal(escapeCsvField("+cmd|calc"), "'+cmd|calc");
   assert.equal(escapeCsvField("-cmd|calc"), "'-cmd|calc");
   assert.equal(escapeCsvField("\tleading"), "'\tleading");
-  assert.equal(escapeCsvField("\rcr"), "\"'\rcr\"");
+  assert.equal(escapeCsvField("\rcr"), '"\'\rcr"');
   assert.equal(escapeCsvField("-12.50"), "-12.50");
   assert.equal(escapeCsvField("+4.2%"), "+4.2%");
   assert.equal(escapeCsvField("+ 24.1%"), "+ 24.1%");
@@ -236,7 +253,11 @@ test("reconstructDocument falls back cleanly on borderless tables, pure prose, a
   const proseOnly = reconstructDocument(
     [
       { text: "Meeting Summary", box: { x0: 40, y0: 30, x1: 280, y1: 60 }, recScore: 0.99 },
-      { text: "All checks passed on device.", box: { x0: 40, y0: 90, x1: 340, y1: 112 }, recScore: 0.97 },
+      {
+        text: "All checks passed on device.",
+        box: { x0: 40, y0: 90, x1: 340, y1: 112 },
+        recScore: 0.97,
+      },
     ],
     [],
   );
@@ -248,7 +269,13 @@ test("reconstructDocument falls back cleanly on borderless tables, pure prose, a
   const wideText = "Espresso  $4.20";
   const chars = Array.from(wideText, (ch, idx) => ({ char: ch, step: idx * 6, prob: 0.99 }));
   const splitDoc = reconstructDocument(
-    [{ text: wideText, box: { x0: 50, y0: 110, x1: 420, y1: 134 }, chars, timeSteps: 100, recScore: 0.98 }],
+    [{
+      text: wideText,
+      box: { x0: 50, y0: 110, x1: 420, y1: 134 },
+      chars,
+      timeSteps: 100,
+      recScore: 0.98,
+    }],
     [
       { label: "table row", score: 0.95, box: { xmin: 40, ymin: 50, xmax: 450, ymax: 100 } },
       { label: "table row", score: 0.95, box: { xmin: 40, ymin: 100, xmax: 450, ymax: 150 } },
@@ -292,7 +319,10 @@ test("detectTableCropRegion isolates a bordered sub-page table and returns null 
   const crop = detectTableCropRegion(rgba, W, H);
   assert.ok(crop, "must detect sub-page bordered table region");
   assert.ok(crop.y > 60 && crop.y <= 95, `crop.y (${crop.y}) must exclude header block`);
-  assert.ok(crop.y + crop.height >= 220 && crop.y + crop.height < 258, "crop bottom must exclude footer block");
+  assert.ok(
+    crop.y + crop.height >= 220 && crop.y + crop.height < 258,
+    "crop bottom must exclude footer block",
+  );
 
   // Fully transparent PNG buffer (rgba = 0) composites over white -> null (never treated as black ink)
   const transparent = new Uint8ClampedArray(W * H * 4);
@@ -339,8 +369,20 @@ test("OcrStageClient and TableStageClient serialize concurrent recognize() calls
   ocrWorkers[0].emit("message", { data: { type: "ready", device: "wasm", dictSize: 18383 } });
   await ocrLoad;
 
-  const bmp1 = { id: 1, closed: false, close() { this.closed = true; } };
-  const bmp2 = { id: 2, closed: false, close() { this.closed = true; } };
+  const bmp1 = {
+    id: 1,
+    closed: false,
+    close() {
+      this.closed = true;
+    },
+  };
+  const bmp2 = {
+    id: 2,
+    closed: false,
+    close() {
+      this.closed = true;
+    },
+  };
   const r1 = ocr.recognize(bmp1, { limit: 960 });
   const r2 = ocr.recognize(bmp2, { limit: 960 });
 
@@ -350,7 +392,9 @@ test("OcrStageClient and TableStageClient serialize concurrent recognize() calls
   assert.equal(runsBefore[0].msg.bitmap, bmp1);
 
   // Settle #1 -> #2 dispatches immediately afterwards
-  ocrWorkers[0].emit("message", { data: { type: "result", id: runsBefore[0].msg.id, lines: [], totalMs: 12 } });
+  ocrWorkers[0].emit("message", {
+    data: { type: "result", id: runsBefore[0].msg.id, lines: [], totalMs: 12 },
+  });
   const res1 = await r1;
   assert.equal(res1.totalMs, 12);
   const runsAfter = ocrWorkers[0].posted.filter((p) => p.msg.type === "run");
@@ -358,7 +402,13 @@ test("OcrStageClient and TableStageClient serialize concurrent recognize() calls
   assert.equal(runsAfter[1].msg.bitmap, bmp2);
 
   // Queue #3 while #2 is in-flight, then dispose() -> both #2 and #3 reject and bmp3 is closed
-  const bmp3 = { id: 3, closed: false, close() { this.closed = true; } };
+  const bmp3 = {
+    id: 3,
+    closed: false,
+    close() {
+      this.closed = true;
+    },
+  };
   const r3 = ocr.recognize(bmp3, { limit: 960 });
   assert.equal(ocrWorkers[0].posted.filter((p) => p.msg.type === "run").length, 2);
   const disp = ocr.dispose();
@@ -378,7 +428,9 @@ test("OcrStageClient and TableStageClient serialize concurrent recognize() calls
     },
   });
   const tblLoad = tbl.load();
-  tblWorkers[0].emit("message", { data: { type: "ready", device: "wasm", modelId: TABLE_MODEL_ID } });
+  tblWorkers[0].emit("message", {
+    data: { type: "ready", device: "wasm", modelId: TABLE_MODEL_ID },
+  });
   await tblLoad;
 
   const t1 = tbl.recognize("data:image/png;base64,MQ==", 0.25);
@@ -386,13 +438,17 @@ test("OcrStageClient and TableStageClient serialize concurrent recognize() calls
   const tRunsBefore = tblWorkers[0].posted.filter((p) => p.msg.type === "run");
   assert.equal(tRunsBefore.length, 1);
 
-  tblWorkers[0].emit("message", { data: { type: "result", id: tRunsBefore[0].msg.id, parts: [], ms: 20 } });
+  tblWorkers[0].emit("message", {
+    data: { type: "result", id: tRunsBefore[0].msg.id, parts: [], ms: 20 },
+  });
   const tres1 = await t1;
   assert.equal(tres1.ms, 20);
   const tRunsAfter = tblWorkers[0].posted.filter((p) => p.msg.type === "run");
   assert.equal(tRunsAfter.length, 2);
 
-  tblWorkers[0].emit("message", { data: { type: "result", id: tRunsAfter[1].msg.id, parts: [], ms: 25 } });
+  tblWorkers[0].emit("message", {
+    data: { type: "result", id: tRunsAfter[1].msg.id, parts: [], ms: 25 },
+  });
   const tres2 = await t2;
   assert.equal(tres2.ms, 25);
 });
@@ -436,7 +492,12 @@ test("OcrStageClient coalesces load(), handles error/messageerror with worker-id
   assert.equal(spawned[1].posted.filter((p) => p.msg.type === "load").length, 1);
 
   // messageerror during recognize() terminates worker and rejects
-  const fakeBmp = { closed: false, close() { this.closed = true; } };
+  const fakeBmp = {
+    closed: false,
+    close() {
+      this.closed = true;
+    },
+  };
   const recP = client.recognize(fakeBmp, { limit: 960 });
   spawned[1].emit("messageerror", {});
   await assert.rejects(recP, /unreadable message/);
@@ -510,7 +571,10 @@ test("TableStageClient coalesces load(), handles error/messageerror with worker-
 test("showcases/doc-scanner/ enforces design tokens, exact data-lines, reused workers, a11y, canonical URL, and 3:2 WebP thumbnail", () => {
   const dir = join(ROOT, "showcases/doc-scanner");
   const files = readdirSync(dir);
-  assert.ok(!files.includes("worker.js"), "must reuse existing model workers rather than duplicating worker.js");
+  assert.ok(
+    !files.includes("worker.js"),
+    "must reuse existing model workers rather than duplicating worker.js",
+  );
 
   const html = readFileSync(join(dir, "index.html"), "utf8");
   const js = readFileSync(join(dir, "scanner.js"), "utf8");
@@ -520,8 +584,16 @@ test("showcases/doc-scanner/ enforces design tokens, exact data-lines, reused wo
   assert.match(html, /<main[\s>]/, "index.html must include <main> landmark");
   assert.match(html, /min-block-size:\s*44px/, "index.html must enforce >=44px tap targets");
   assert.match(html, /lib\/show-code\.js/, "index.html must wire lib/show-code.js");
-  assert.match(html, /id="engine-models"/, "index.html must include quiet Engine & Local Models section");
-  assert.match(html, /<div data-model-pack><\/div>/, "index.html must include explicit model-pack mount");
+  assert.match(
+    html,
+    /id="engine-models"/,
+    "index.html must include quiet Engine & Local Models section",
+  );
+  assert.match(
+    html,
+    /<div data-model-pack><\/div>/,
+    "index.html must include explicit model-pack mount",
+  );
   assert.ok(
     html.indexOf('id="stageCanvas"') < html.indexOf('id="engine-models"'),
     "Document scanner stage must precede Engine & Local Models section",
@@ -555,17 +627,54 @@ test("showcases/doc-scanner/ enforces design tokens, exact data-lines, reused wo
   assert.match(js, /onDispose:/);
   assert.match(js, /pagehide/);
   assert.doesNotMatch(js, /\.innerHTML\s*=/, "scanner.js must never assign innerHTML");
+  assert.doesNotMatch(html, /999px/, "doc-scanner must not use 999px pill radii");
+  assert.doesNotMatch(
+    html,
+    /id="runFullBtn"[^>]*\bdisabled\b/,
+    "runFullBtn must start enabled on fresh visit",
+  );
+  assert.doesNotMatch(
+    html,
+    /id="runOcrBtn"[^>]*\bdisabled\b/,
+    "runOcrBtn must start enabled on fresh visit",
+  );
+  assert.doesNotMatch(
+    html,
+    /id="runTableBtn"[^>]*\bdisabled\b/,
+    "runTableBtn must start enabled on fresh visit",
+  );
+  assert.match(
+    html,
+    /data-no-media-enhance/,
+    "file upload must suppress dashed media-input enhancer",
+  );
+  assert.match(js, /triggerPrimaryAction/, "scanner.js must invoke triggerPrimaryAction()");
 
   // Verify exact complete-function data-lines boundaries on every show-code disclosure
   const coreLines = core.split("\n");
-  const showCodeMatches = [...html.matchAll(/<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs)];
-  assert.ok(showCodeMatches.length >= 1, "index.html must include Show the code panel with data-lines");
+  const showCodeMatches = [
+    ...html.matchAll(
+      /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs,
+    ),
+  ];
+  assert.ok(
+    showCodeMatches.length >= 1,
+    "index.html must include Show the code panel with data-lines",
+  );
   for (const [, src, startStr, endStr] of showCodeMatches) {
     assert.equal(src, "./scanner-core.mjs");
     const startIdx = Number(startStr) - 1;
     const endIdx = Number(endStr) - 1;
-    assert.match(coreLines[startIdx], /^export function /, `data-lines start (${startStr}) must begin on function header`);
-    assert.equal(coreLines[endIdx].trim(), "}", `data-lines end (${endStr}) must finish on function closing brace`);
+    assert.match(
+      coreLines[startIdx],
+      /^export function /,
+      `data-lines start (${startStr}) must begin on function header`,
+    );
+    assert.equal(
+      coreLines[endIdx].trim(),
+      "}",
+      `data-lines end (${endStr}) must finish on function closing brace`,
+    );
   }
 
   // Thumbnail exists, valid WebP, exact 3:2 aspect ratio
@@ -574,6 +683,13 @@ test("showcases/doc-scanner/ enforces design tokens, exact data-lines, reused wo
   const thumbBuf = readFileSync(thumbPath);
   const dims = parseWebpDimensions(thumbBuf);
   assert.ok(dims.width >= 720, `thumbnail width should be >= 720px, got ${dims.width}`);
-  assert.equal(dims.width * 2, dims.height * 3, `thumbnail must have exact 3:2 aspect ratio, got ${dims.width}x${dims.height}`);
-  assert.ok(thumbBuf.byteLength > 8_000 && thumbBuf.byteLength < 250_000, `unexpected thumbnail size: ${thumbBuf.byteLength} bytes`);
+  assert.equal(
+    dims.width * 2,
+    dims.height * 3,
+    `thumbnail must have exact 3:2 aspect ratio, got ${dims.width}x${dims.height}`,
+  );
+  assert.ok(
+    thumbBuf.byteLength > 8_000 && thumbBuf.byteLength < 250_000,
+    `unexpected thumbnail size: ${thumbBuf.byteLength} bytes`,
+  );
 });

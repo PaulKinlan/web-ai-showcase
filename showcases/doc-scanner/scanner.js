@@ -23,7 +23,10 @@ import {
 } from "./scanner-core.mjs";
 
 const OCR_WORKER_URL = new URL("../../models/pp-ocrv5-mobile/worker.js", import.meta.url);
-const TABLE_WORKER_URL = new URL("../../models/table-transformer-structure/worker.js", import.meta.url);
+const TABLE_WORKER_URL = new URL(
+  "../../models/table-transformer-structure/worker.js",
+  import.meta.url,
+);
 const MAX_UPLOAD_SIDE = 1280;
 
 // ── Lifecycle-Safe Local Worker Clients ─────────────────────────────────────────────────────────
@@ -193,7 +196,9 @@ export class OcrStageClient {
         });
         w.postMessage({ type: "dispose" });
       });
-    } catch { /* ignore teardown errors */ } finally {
+    } catch {
+      /* ignore teardown errors */
+    } finally {
       try {
         w.terminate();
       } catch { /* ignore */ }
@@ -269,7 +274,9 @@ export class TableStageClient {
     while (!this._running && this._runQueue.length > 0) {
       const next = this._runQueue.shift();
       if (this.worker !== next.worker || !this.ready) {
-        next.reject(new Error("Table Transformer Structure was released before this scan started."));
+        next.reject(
+          new Error("Table Transformer Structure was released before this scan started."),
+        );
         continue;
       }
       this._running = true;
@@ -361,7 +368,9 @@ export class TableStageClient {
         });
         w.postMessage({ type: "dispose", id });
       });
-    } catch { /* ignore teardown errors */ } finally {
+    } catch {
+      /* ignore teardown errors */
+    } finally {
       try {
         w.terminate();
       } catch { /* ignore */ }
@@ -416,7 +425,30 @@ async function copyToClipboard(text) {
 
 // ── Main Interactive Studio Controller ──────────────────────────────────────────────────────────
 
-export function initDocScanner({ createModelLoader }) {
+const OCR_SIZE_MB = 21.5;
+const TABLE_SIZE_MB = 30.3;
+const PACK_TOTAL_MB = 51.8;
+
+function waitForSettledCheck(controller, timeoutMs = 3000) {
+  if (!controller?.getSnapshot || !controller?.subscribe) return Promise.resolve();
+  if (controller.getSnapshot()?.state !== "checking") return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsub();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    const unsub = controller.subscribe((snap) => {
+      if (snap?.state !== "checking") finish();
+    });
+  });
+}
+
+export function initDocScanner({ createModelLoader, createModelPack = null }) {
   const $ = (id) => document.getElementById(id);
 
   const stageFrame = $("stageFrame");
@@ -429,6 +461,7 @@ export function initDocScanner({ createModelLoader }) {
   const runOcrBtn = $("runOcrBtn");
   const runTableBtn = $("runTableBtn");
   const stageStatus = $("stageStatus");
+  const scanProgress = $("scanProgress");
   const docMeta = $("docMeta");
   const selectionHint = $("selectionHint");
 
@@ -460,6 +493,10 @@ export function initDocScanner({ createModelLoader }) {
   let tableReady = false;
   let ocrBusy = false;
   let tableBusy = false;
+  let ocrLoading = false;
+  let tableLoading = false;
+  let packBusy = false;
+  let pendingAction = null; // "full" | "ocr" | "table" | null
   let runSeq = 0;
   let docSeq = 0;
 
@@ -495,17 +532,58 @@ export function initDocScanner({ createModelLoader }) {
     stageStatus.className = cls ? `status ${cls}` : "status";
   }
 
+  function setInlineProgress(ratio, indeterminate = false) {
+    if (!scanProgress) return;
+    if (ratio == null) {
+      scanProgress.hidden = true;
+      scanProgress.value = 0;
+      return;
+    }
+    scanProgress.hidden = false;
+    if (indeterminate) {
+      scanProgress.removeAttribute("value");
+    } else {
+      scanProgress.value = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
+  function setCodeOutput(el, text) {
+    if (!el) return;
+    if ("value" in el) el.value = text;
+    else el.textContent = text;
+  }
+
   function syncControls() {
     const busy = anyBusy();
+    const loadingAny = packBusy || ocrLoading || tableLoading;
     const ocrUp = ocrReady && ocrClient.ready;
     const tableUp = tableReady && tableClient.ready;
-    runFullBtn.disabled = !(ocrUp && tableUp) || busy;
-    runOcrBtn.disabled = !ocrUp || busy;
-    runTableBtn.disabled = !tableUp || busy;
+    const bothUp = ocrUp && tableUp;
+
+    runFullBtn.disabled = busy || loadingAny;
+    runFullBtn.textContent = bothUp
+      ? "Scan document"
+      : loadingAny
+      ? `Downloading (~${PACK_TOTAL_MB} MB)…`
+      : `Download & Scan (~${PACK_TOTAL_MB} MB)`;
+
+    runOcrBtn.disabled = busy || loadingAny;
+    runOcrBtn.textContent = ocrUp
+      ? "Text only"
+      : ocrLoading
+      ? "Downloading OCR…"
+      : `Text only (~${OCR_SIZE_MB} MB)`;
+
+    runTableBtn.disabled = busy || loadingAny;
+    runTableBtn.textContent = tableUp
+      ? "Table grid"
+      : tableLoading
+      ? "Downloading Table…"
+      : `Table grid (~${TABLE_SIZE_MB} MB)`;
 
     const hasMd = Boolean(lastMarkdown);
     const hasCsv = Boolean(lastCsv);
-    const hasJson = Boolean(currentDoc);
+    const hasJson = Boolean(lastJson);
     copyMdBtn.disabled = !hasMd;
     dlMdBtn.disabled = !hasMd;
     copyCsvBtn.disabled = !hasCsv;
@@ -711,14 +789,18 @@ export function initDocScanner({ createModelLoader }) {
       return;
     }
     const b = active.box;
-    const confStr = active.confidence != null ? ` · OCR ${(active.confidence * 100).toFixed(1)}%` : "";
+    const confStr = active.confidence != null
+      ? ` · OCR ${(active.confidence * 100).toFixed(1)}%`
+      : "";
     const prefix = active.kind === "cell"
       ? `Cell ${active.id}${active.isHeader ? " (Header)" : ""}`
       : active.kind === "prose"
-        ? `Prose (${active.role})`
-        : `OCR Box ${active.id}`;
+      ? `Prose (${active.role})`
+      : `OCR Box ${active.id}`;
     const lockTag = selectedElement && active.id === selectedElement.id ? " [pinned]" : "";
-    selectionHint.textContent = `${prefix}${lockTag}: "${active.text || "(empty)"}"${confStr} · box [${b.xmin}, ${b.ymin}, ${b.xmax}, ${b.ymax}]`;
+    selectionHint.textContent = `${prefix}${lockTag}: "${
+      active.text || "(empty)"
+    }"${confStr} · box [${b.xmin}, ${b.ymin}, ${b.xmax}, ${b.ymax}]`;
   }
 
   function syncInspectorHighlights(scrollToSelected = false) {
@@ -762,7 +844,8 @@ export function initDocScanner({ createModelLoader }) {
     if (!doc || (!doc.prose.length && !doc.table)) {
       const p = document.createElement("p");
       p.className = "muted empty-hint";
-      p.textContent = "Run a local scan to reconstruct linked prose blocks, interactive table cells, Markdown, CSV, and JSON.";
+      p.textContent =
+        "Run a local scan to reconstruct linked prose blocks, interactive table cells, Markdown, CSV, and JSON.";
       tableHost.append(p);
       return;
     }
@@ -846,7 +929,9 @@ export function initDocScanner({ createModelLoader }) {
           btn.textContent = cell.text || "—";
           btn.setAttribute(
             "aria-label",
-            `Row ${cell.row + 1}, Column ${cell.col + 1}${isHead ? " header" : ""}: ${cell.text || "empty"}`,
+            `Row ${cell.row + 1}, Column ${cell.col + 1}${isHead ? " header" : ""}: ${
+              cell.text || "empty"
+            }`,
           );
           bindLinkedControl(btn, {
             kind: "cell",
@@ -880,7 +965,8 @@ export function initDocScanner({ createModelLoader }) {
 
     if (currentDoc?.table) {
       const src = currentDoc.table.source === "neural" ? "neural" : "fallback";
-      $("mGridDims").textContent = `${currentDoc.table.rows.length} × ${currentDoc.table.cols.length} (${src})`;
+      $("mGridDims").textContent =
+        `${currentDoc.table.rows.length} × ${currentDoc.table.cols.length} (${src})`;
     } else if (lastTableRes) {
       $("mGridDims").textContent = "0 × 0";
     } else {
@@ -907,9 +993,9 @@ export function initDocScanner({ createModelLoader }) {
       lastMarkdown = "";
       lastCsv = "";
       lastJson = "";
-      mdCode.textContent = "// Run a scan to generate GitHub Flavored Markdown.";
-      csvCode.textContent = "// Run a scan to generate RFC 4180 CSV.";
-      jsonCode.textContent = "// Run a scan to inspect structured JSON output.";
+      setCodeOutput(mdCode, "// Run a scan to generate editable GitHub Flavored Markdown.");
+      setCodeOutput(csvCode, "// Run a scan to generate RFC 4180 CSV.");
+      setCodeOutput(jsonCode, "// Run a scan to inspect and edit structured JSON output.");
       renderInteractiveInspector(null);
       updateTelemetry();
       updateSelectionReadout();
@@ -932,9 +1018,12 @@ export function initDocScanner({ createModelLoader }) {
     lastCsv = formatCsv(currentDoc);
     lastJson = formatStructuredJson(currentDoc);
 
-    mdCode.textContent = lastMarkdown || "// No OCR text detected yet (run Stage 1 OCR or Full Scan).";
-    csvCode.textContent = lastCsv || "// No tabular cells detected yet.";
-    jsonCode.textContent = lastJson;
+    setCodeOutput(
+      mdCode,
+      lastMarkdown || "// No OCR text detected yet (run Text only or Download & Scan).",
+    );
+    setCodeOutput(csvCode, lastCsv || "// No tabular cells detected yet.");
+    setCodeOutput(jsonCode, lastJson);
 
     renderInteractiveInspector(currentDoc);
     updateTelemetry();
@@ -987,7 +1076,9 @@ export function initDocScanner({ createModelLoader }) {
     if (ocrReady && ocrClient.ready && tableReady && tableClient.ready) {
       runFullScan();
     } else {
-      setStatus(`Loaded "${spec.label}". Download the local models below to scan.`);
+      setStatus(
+        `Loaded "${spec.label}". Click Download & Scan (~${PACK_TOTAL_MB} MB) to extract tables, Markdown, CSV, and JSON locally.`,
+      );
     }
   }
 
@@ -1027,9 +1118,14 @@ export function initDocScanner({ createModelLoader }) {
 
       stageCanvas.width = W;
       stageCanvas.height = H;
-      currentDocKey = file.name.replace(/\.[^.]+$/, "").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() || "document";
+      currentDocKey =
+        file.name.replace(/\.[^.]+$/, "").replace(/[^a-z0-9_-]+/gi, "-").toLowerCase() ||
+        "document";
       currentDocLabel = file.name;
-      stageCanvas.setAttribute("aria-label", `Uploaded local document: ${file.name} (${W}×${H} px)`);
+      stageCanvas.setAttribute(
+        "aria-label",
+        `Uploaded local document: ${file.name} (${W}×${H} px)`,
+      );
       docMeta.textContent = `${file.name} · ${W} × ${H}`;
 
       for (const btn of presetStrip.querySelectorAll("[data-preset]")) {
@@ -1277,28 +1373,38 @@ export function initDocScanner({ createModelLoader }) {
 
   // ── Shared Auto-Init Loaders (Exact Cache Keys — Zero Weight Duplication) ─────────────────────
 
-  createModelLoader({
+  const ocrLoader = createModelLoader({
     mount: $("loader-ocr"),
+    group: false,
+    label: "PP-OCRv5 Mobile",
     model: {
       modelId: "PaddlePaddle/PP-OCRv5_mobile_det_onnx",
       runtime: "onnxruntime-web",
       dtype: "fp32",
-      sizeMB: 21.5,
+      sizeMB: OCR_SIZE_MB,
       requiresWebGPU: false,
     },
     load: (onProgress) => ocrClient.load(onProgress),
     dispose: () => ocrClient.dispose(),
     onReady: () => {
       ocrReady = true;
+      ocrLoading = false;
       syncControls();
-      if (tableReady && tableClient.ready && !anyBusy()) {
+      if (pendingAction === "ocr" && !anyBusy()) {
+        pendingAction = null;
+        runOcrOnly();
+      } else if (tableReady && tableClient.ready && !anyBusy()) {
+        pendingAction = null;
         runFullScan();
-      } else if (!anyBusy()) {
-        setStatus("Text recognition ready. Download table structure below for a full scan, or run Text only.");
+      } else if (!anyBusy() && !packBusy) {
+        setStatus(
+          "Text recognition ready. Run Text only, or Download & Scan (~51.8 MB) for full table structure.",
+        );
       }
     },
     onDispose: () => {
       ocrReady = false;
+      ocrLoading = false;
       if (ocrBusy) {
         runSeq++;
         ocrBusy = false;
@@ -1307,38 +1413,53 @@ export function initDocScanner({ createModelLoader }) {
       }
       syncControls();
       if (!anyBusy()) {
-        setStatus("Text recognition model released from memory. Reload it below to run OCR again.");
+        setStatus(
+          "Text recognition model released from memory. Reload it below or click Download & Scan to run again.",
+        );
       }
     },
     onError: (err) => {
       ocrReady = false;
+      ocrLoading = false;
+      pendingAction = null;
+      setInlineProgress(null);
       syncControls();
       setStatus(`Text recognition model failed to load: ${err?.message || err}`, "err");
     },
   });
 
-  createModelLoader({
+  const tableLoader = createModelLoader({
     mount: $("loader-table"),
+    group: false,
+    label: "Table Transformer v1.1",
     model: {
       modelId: "Xenova/table-transformer-structure-recognition-v1.1-all",
       runtime: "transformers.js",
       dtype: "q8",
-      sizeMB: 30.3,
+      sizeMB: TABLE_SIZE_MB,
       requiresWebGPU: false,
     },
     load: (onProgress) => tableClient.load(onProgress),
     dispose: () => tableClient.dispose(),
     onReady: () => {
       tableReady = true;
+      tableLoading = false;
       syncControls();
-      if (ocrReady && ocrClient.ready && !anyBusy()) {
+      if (pendingAction === "table" && !anyBusy()) {
+        pendingAction = null;
+        runTableOnly();
+      } else if (ocrReady && ocrClient.ready && !anyBusy()) {
+        pendingAction = null;
         runFullScan();
-      } else if (!anyBusy()) {
-        setStatus("Table structure model ready. Download text recognition below for a full scan, or run Table grid.");
+      } else if (!anyBusy() && !packBusy) {
+        setStatus(
+          "Table structure model ready. Run Table grid, or Download & Scan (~51.8 MB) for full OCR + table join.",
+        );
       }
     },
     onDispose: () => {
       tableReady = false;
+      tableLoading = false;
       if (tableBusy) {
         runSeq++;
         tableBusy = false;
@@ -1347,14 +1468,80 @@ export function initDocScanner({ createModelLoader }) {
       }
       syncControls();
       if (!anyBusy()) {
-        setStatus("Table structure model released from memory. Reload it below to parse tables again.");
+        setStatus(
+          "Table structure model released from memory. Reload it below or click Download & Scan to parse tables again.",
+        );
       }
     },
     onError: (err) => {
       tableReady = false;
+      tableLoading = false;
+      pendingAction = null;
+      setInlineProgress(null);
       syncControls();
       setStatus(`Table structure model failed to load: ${err?.message || err}`, "err");
     },
+  });
+
+  let packBar = null;
+  const packMount = document.querySelector("[data-model-pack]");
+  if (packMount && typeof createModelPack === "function") {
+    packBar = createModelPack({
+      mount: packMount,
+      loaders: [ocrLoader, tableLoader],
+      title: `Document Scanner Models (~${PACK_TOTAL_MB} MB)`,
+      description:
+        "Downloads and initialises PP-OCRv5 Mobile (21.5 MB) and Table Transformer Structure v1.1 (30.3 MB) locally in WebAssembly.",
+      tuckIndividual: true,
+    });
+    packBar.subscribe((snap) => {
+      packBusy = snap?.state === "busy";
+      if (packBusy) {
+        const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+        setInlineProgress(
+          pct != null ? pct / 100 : 0,
+          snap?.progress?.indeterminate || pct == null,
+        );
+        if (pct != null) {
+          setStatus(`Downloading & initialising local scanner models (${pct}%)…`);
+        }
+      } else if (!ocrLoading && !tableLoading) {
+        setInlineProgress(null);
+      }
+      syncControls();
+    });
+  }
+
+  ocrLoader?.subscribe?.((snap) => {
+    ocrLoading = snap?.state === "downloading" || snap?.state === "initialising";
+    if (ocrLoading && !packBusy) {
+      const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+      setInlineProgress(pct != null ? pct / 100 : 0, pct == null);
+      setStatus(
+        pct != null
+          ? `Downloading PP-OCRv5 Mobile (~${OCR_SIZE_MB} MB · ${pct}%)…`
+          : `Initialising PP-OCRv5 Mobile (~${OCR_SIZE_MB} MB)…`,
+      );
+    } else if (!ocrLoading && !tableLoading && !packBusy) {
+      setInlineProgress(null);
+    }
+    syncControls();
+  });
+
+  tableLoader?.subscribe?.((snap) => {
+    tableLoading = snap?.state === "downloading" || snap?.state === "initialising";
+    if (tableLoading && !packBusy) {
+      const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+      setInlineProgress(pct != null ? pct / 100 : 0, pct == null);
+      setStatus(
+        pct != null
+          ? `Downloading Table Transformer v1.1 (~${TABLE_SIZE_MB} MB · ${pct}%)…`
+          : `Initialising Table Transformer v1.1 (~${TABLE_SIZE_MB} MB)…`,
+      );
+    } else if (!ocrLoading && !tableLoading && !packBusy) {
+      setInlineProgress(null);
+    }
+    syncControls();
   });
 
   // ── UI Event Wiring ───────────────────────────────────────────────────────────────────────────
@@ -1375,7 +1562,7 @@ export function initDocScanner({ createModelLoader }) {
     presetStrip.append(btn);
   }
 
-  uploadBtn.addEventListener("click", () => fileInput.click());
+  if (uploadBtn) uploadBtn.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
     const file = fileInput.files?.[0];
     if (file) loadUploadedFile(file);
@@ -1396,9 +1583,84 @@ export function initDocScanner({ createModelLoader }) {
     if (file) loadUploadedFile(file);
   });
 
-  runFullBtn.addEventListener("click", () => runFullScan());
-  runOcrBtn.addEventListener("click", () => runOcrOnly());
-  runTableBtn.addEventListener("click", () => runTableOnly());
+  runFullBtn.addEventListener("click", async () => {
+    if (ocrReady && ocrClient.ready && tableReady && tableClient.ready) {
+      void runFullScan();
+      return;
+    }
+    pendingAction = "full";
+    if (packBar?.triggerPrimaryAction) {
+      await waitForSettledCheck(packBar);
+      if (ocrReady && ocrClient.ready && tableReady && tableClient.ready) {
+        pendingAction = null;
+        void runFullScan();
+        return;
+      }
+      setStatus(`Starting local model download (~${PACK_TOTAL_MB} MB, cached for offline reuse)…`);
+      setInlineProgress(0, true);
+      await packBar.triggerPrimaryAction();
+      return;
+    }
+    await Promise.all([
+      ocrLoader?.triggerPrimaryAction?.(),
+      tableLoader?.triggerPrimaryAction?.(),
+    ]);
+  });
+
+  runOcrBtn.addEventListener("click", async () => {
+    if (ocrReady && ocrClient.ready) {
+      void runOcrOnly();
+      return;
+    }
+    pendingAction = "ocr";
+    if (ocrLoader?.triggerPrimaryAction) {
+      await waitForSettledCheck(ocrLoader);
+      if (ocrReady && ocrClient.ready) {
+        pendingAction = null;
+        void runOcrOnly();
+        return;
+      }
+      setStatus(
+        `Starting PP-OCRv5 Mobile download (~${OCR_SIZE_MB} MB, cached for offline reuse)…`,
+      );
+      setInlineProgress(0, true);
+      await ocrLoader.triggerPrimaryAction();
+    }
+  });
+
+  runTableBtn.addEventListener("click", async () => {
+    if (tableReady && tableClient.ready) {
+      void runTableOnly();
+      return;
+    }
+    pendingAction = "table";
+    if (tableLoader?.triggerPrimaryAction) {
+      await waitForSettledCheck(tableLoader);
+      if (tableReady && tableClient.ready) {
+        pendingAction = null;
+        void runTableOnly();
+        return;
+      }
+      setStatus(
+        `Starting Table Transformer v1.1 download (~${TABLE_SIZE_MB} MB, cached for offline reuse)…`,
+      );
+      setInlineProgress(0, true);
+      await tableLoader.triggerPrimaryAction();
+    }
+  });
+
+  if (mdCode && "value" in mdCode) {
+    mdCode.addEventListener("input", () => {
+      lastMarkdown = mdCode.value;
+      syncControls();
+    });
+  }
+  if (jsonCode && "value" in jsonCode) {
+    jsonCode.addEventListener("input", () => {
+      lastJson = jsonCode.value;
+      syncControls();
+    });
+  }
 
   // Accessible switch toggles for canvas overlays
   const wireSwitch = (btn, getter, setter) => {
@@ -1410,9 +1672,15 @@ export function initDocScanner({ createModelLoader }) {
       drawStage();
     });
   };
-  wireSwitch(toggleOcrBtn, () => showOcrBoxes, (v) => { showOcrBoxes = v; });
-  wireSwitch(toggleGridBtn, () => showTableGrid, (v) => { showTableGrid = v; });
-  wireSwitch(toggleLinkBtn, () => showCrossLink, (v) => { showCrossLink = v; });
+  wireSwitch(toggleOcrBtn, () => showOcrBoxes, (v) => {
+    showOcrBoxes = v;
+  });
+  wireSwitch(toggleGridBtn, () => showTableGrid, (v) => {
+    showTableGrid = v;
+  });
+  wireSwitch(toggleLinkBtn, () => showCrossLink, (v) => {
+    showCrossLink = v;
+  });
 
   threshInput.addEventListener("input", () => {
     tableThreshold = Number(threshInput.value);

@@ -62,7 +62,12 @@ test("subBoxForFraction interpolates both {x,y} object quads (PP-OCRv5) and [x,y
       { x: 100, y: 230 },
     ],
   };
-  assert.deepEqual(subBoxForFraction(objLine, 0.5, 1.0, 960, 600), { x: 300, y: 200, w: 200, h: 30 });
+  assert.deepEqual(subBoxForFraction(objLine, 0.5, 1.0, 960, 600), {
+    x: 300,
+    y: 200,
+    w: 200,
+    h: 30,
+  });
 
   const tupleLine = {
     box: { x0: 100, y0: 200, x1: 500, y1: 230 },
@@ -73,7 +78,12 @@ test("subBoxForFraction interpolates both {x,y} object quads (PP-OCRv5) and [x,y
       [100, 230],
     ],
   };
-  assert.deepEqual(subBoxForFraction(tupleLine, 0.5, 1.0, 960, 600), { x: 300, y: 200, w: 200, h: 30 });
+  assert.deepEqual(subBoxForFraction(tupleLine, 0.5, 1.0, 960, 600), {
+    x: 300,
+    y: 200,
+    w: 200,
+    h: 30,
+  });
 });
 
 test("projectSpansToRegions maps DeBERTa spans across lines into toggleable pixel regions", () => {
@@ -103,12 +113,24 @@ test("projectSpansToRegions maps DeBERTa spans across lines into toggleable pixe
   assert.equal(regions[1].group, "contact");
 
   // Confidence + group filtering + manual override
-  assert.equal(isRegionRedacted(regions[0], { minConfidence: 0.5, disabledGroups: new Set() }), true);
-  assert.equal(isRegionRedacted(regions[0], { minConfidence: 0.5, disabledGroups: new Set(["person"]) }), false);
+  assert.equal(
+    isRegionRedacted(regions[0], { minConfidence: 0.5, disabledGroups: new Set() }),
+    true,
+  );
+  assert.equal(
+    isRegionRedacted(regions[0], { minConfidence: 0.5, disabledGroups: new Set(["person"]) }),
+    false,
+  );
   regions[0].manualOverride = true;
-  assert.equal(isRegionRedacted(regions[0], { minConfidence: 0.99, disabledGroups: new Set(["person"]) }), true);
+  assert.equal(
+    isRegionRedacted(regions[0], { minConfidence: 0.99, disabledGroups: new Set(["person"]) }),
+    true,
+  );
   regions[0].manualOverride = false;
-  assert.equal(isRegionRedacted(regions[0], { minConfidence: 0.1, disabledGroups: new Set() }), false);
+  assert.equal(
+    isRegionRedacted(regions[0], { minConfidence: 0.1, disabledGroups: new Set() }),
+    false,
+  );
 
   // Hit testing and padding
   const hit = hitTestRegion(regions, regions[1].rect.x + 10, regions[1].rect.y + 10);
@@ -129,7 +151,11 @@ test("showcases/privacy-redactor/index.html enforces design-system tokens, share
 
   assert.match(html, /rel="canonical" href="https:\/\/webai\.show\/showcases\/privacy-redactor\/"/);
   const styleBlock = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] || "";
-  assert.doesNotMatch(styleBlock, /#[0-9a-fA-F]{3,8}\b/, "privacy-redactor CSS must use tokens only");
+  assert.doesNotMatch(
+    styleBlock,
+    /#[0-9a-fA-F]{3,8}\b/,
+    "privacy-redactor CSS must use tokens only",
+  );
   assert.match(html, /lib\/show-code\.js/);
   assert.match(html, /id="engine-models"/);
   assert.match(html, /<div data-model-pack><\/div>/);
@@ -142,6 +168,20 @@ test("showcases/privacy-redactor/index.html enforces design-system tokens, share
     "Model pack mount must precede individual loader slots",
   );
   assert.match(js, /createModelLoader/);
+  assert.match(js, /createModelPack/);
+  assert.match(js, /triggerPrimaryAction/);
   assert.match(js, /PpOcrEngine/);
   assert.match(js, /PIIEngine/);
+  assert.doesNotMatch(html, /999px/, "privacy-redactor must not use 999px pill radii");
+  assert.doesNotMatch(
+    html,
+    /id="runBtn"[^>]*\bdisabled\b/,
+    "runBtn must start enabled on fresh visit",
+  );
+  assert.match(
+    html,
+    /data-no-media-enhance/,
+    "file upload must suppress dashed media-input enhancer",
+  );
+  assert.doesNotMatch(js, /\.innerHTML\s*=/, "redactor.js must never assign innerHTML");
 });

@@ -202,13 +202,13 @@ test("3 curated operational datasets & stage metadata match exact standalone cac
 test("ragged-safe CSV/TSV/JSON ingestion detects telemetry channels & categorical targets cleanly", () => {
   // Ragged CSV with BOM, quoted commas, escaped quotes, short row, and extra column row
   const raggedCsv = [
-    "\uFEFFstep,temp,load,pressure,\"risk,status\"",
-    "1,51.2,14.1,101.2,\"Normal\"",
+    '\uFEFFstep,temp,load,pressure,"risk,status"',
+    '1,51.2,14.1,101.2,"Normal"',
     "2,53.4,15.3", // ragged short row
-    "3,64.8,19.7,104.5,\"Elevated\",extra_cell", // ragged long row
-    "4,78.1,24.6,109.2,\"Outage \"\"High\"\"\"",
-    "5,52.0,13.8,100.8,\"Normal\"",
-    "6,79.4,25.1,110.0,\"Outage \"\"High\"\"\"",
+    '3,64.8,19.7,104.5,"Elevated",extra_cell', // ragged long row
+    '4,78.1,24.6,109.2,"Outage ""High"""',
+    '5,52.0,13.8,100.8,"Normal"',
+    '6,79.4,25.1,110.0,"Outage ""High"""',
   ].join("\r\n");
 
   const rows = parseDelimitedRows(raggedCsv);
@@ -267,8 +267,14 @@ test("PatchTST packing, non-destructive What-If shocks, Timestral bands, and for
   const baseSnapshot = Float64Array.from(base0);
 
   // Paint shock near t=0 without mutating original base history
-  const deltas = paintWhatIfShock(base0, null, CONTEXT_LENGTH - 5, base0[CONTEXT_LENGTH - 5] + 18, { radius: 2 });
-  assert.deepEqual([...base0], [...baseSnapshot], "paintWhatIfShock must never mutate base history");
+  const deltas = paintWhatIfShock(base0, null, CONTEXT_LENGTH - 5, base0[CONTEXT_LENGTH - 5] + 18, {
+    radius: 2,
+  });
+  assert.deepEqual(
+    [...base0],
+    [...baseSnapshot],
+    "paintWhatIfShock must never mutate base history",
+  );
   assert.ok(deltas[CONTEXT_LENGTH - 5] > 17, "shock peak must match painted target delta");
   assert.equal(deltas[0], 0, "shock must stay strictly within recent shock window");
 
@@ -316,8 +322,12 @@ test("PatchTST packing, non-destructive What-If shocks, Timestral bands, and for
   const bands = extractTimestralBands(qFlat);
   assert.equal(bands.nanCount, 0);
   assert.equal(bands.horizon, 32);
-  assert.ok(bands.p95[0] > bands.p75[0] && bands.p75[0] > bands.p50[0] && bands.p50[0] > bands.p05[0]);
-  assert.ok(Math.abs(bands.meanSpread90 - (TIMESTRAL_Q_IDX.p95 - TIMESTRAL_Q_IDX.p05) * 0.5) < 1e-6);
+  assert.ok(
+    bands.p95[0] > bands.p75[0] && bands.p75[0] > bands.p50[0] && bands.p50[0] > bands.p05[0],
+  );
+  assert.ok(
+    Math.abs(bands.meanSpread90 - (TIMESTRAL_Q_IDX.p95 - TIMESTRAL_Q_IDX.p05) * 0.5) < 1e-6,
+  );
 
   // Telemetry & Forecast -> Risk Query Bridge
   const telem = computeForecastTelemetry({
@@ -330,7 +340,13 @@ test("PatchTST packing, non-destructive What-If shocks, Timestral bands, and for
   assert.ok(telem.patchtstPeak > 70);
   assert.ok(telem.agreementMae >= 0 && telem.agreementMae < 5);
 
-  const bridged = deriveRiskQueryFromForecast(ds, ds.tabular.defaultQueryRow, unpacked.byChannel, bands, 0);
+  const bridged = deriveRiskQueryFromForecast(
+    ds,
+    ds.tabular.defaultQueryRow,
+    unpacked.byChannel,
+    bands,
+    0,
+  );
   assert.ok(bridged.updatedFields.includes("oil_temp_c"));
   assert.ok(bridged.queryRow.oil_temp_c >= 74);
 });
@@ -370,7 +386,7 @@ test("OWASP formula-safe CSV escaping & immutable snapshot JSON/CSV serializatio
   assert.equal(escapeCsvCell("=SUM(A1:A9)"), "'=SUM(A1:A9)");
   assert.equal(escapeCsvCell("+CMD|' /C calc'!A0"), "'+CMD|' /C calc'!A0");
   assert.equal(escapeCsvCell("-cmd|x"), "'-cmd|x");
-  assert.equal(escapeCsvCell('@HYPERLINK("http://x")'), "\"'@HYPERLINK(\"\"http://x\"\")\"");
+  assert.equal(escapeCsvCell('@HYPERLINK("http://x")'), '"\'@HYPERLINK(""http://x"")"');
   assert.equal(escapeCsvCell("  =1+1"), "'  =1+1");
   assert.equal(escapeCsvCell("\t=1+1"), "'\t=1+1");
   assert.equal(escapeCsvCell("-12.34"), "-12.34");
@@ -391,9 +407,23 @@ test("OWASP formula-safe CSV escaping & immutable snapshot JSON/CSV serializatio
     kumoResult: {
       classes: ds.tabular.riskClasses,
       contextCount: 72,
-      predictions: [{ predLabel: "Elevated", predIndex: 1, confidence: 0.84, margin: 0.68, entropy: 0.61, probs: [0.08, 0.84, 0.08] }],
+      predictions: [{
+        predLabel: "Elevated",
+        predIndex: 1,
+        confidence: 0.84,
+        margin: 0.68,
+        entropy: 0.61,
+        probs: [0.08, 0.84, 0.08],
+      }],
     },
-    locoRanking: [{ column: "oil_temp_c", value: 68.5, tvDistance: 0.42, targetProbDrop: 0.38, flipped: true, ablatedLabel: "Normal" }],
+    locoRanking: [{
+      column: "oil_temp_c",
+      value: 68.5,
+      tvDistance: 0.42,
+      targetProbDrop: 0.38,
+      flipped: true,
+      ablatedLabel: "Normal",
+    }],
     queryRow: mutableQuery,
     timingsMs: { patchtst: 14, timestral: 23, kumo: 145 },
     exportedAt: "2026-11-28T23:55:00.000Z",
@@ -435,7 +465,9 @@ test("StudioStageClient enforces FIFO serialization, coalesced load, retry teard
   assert.equal(createdWorkers[0].posted.length, 1);
   assert.equal(createdWorkers[0].posted[0].msg.type, "load");
 
-  createdWorkers[0].emit("message", { data: { type: "progress", p: { status: "progress", progress: 42 } } });
+  createdWorkers[0].emit("message", {
+    data: { type: "progress", p: { status: "progress", progress: 42 } },
+  });
   assert.equal(progressEvents.length, 1);
 
   createdWorkers[0].emit("message", { data: { type: "ready", device: "wasm" } });
@@ -443,17 +475,27 @@ test("StudioStageClient enforces FIFO serialization, coalesced load, retry teard
   assert.equal(client.ready, true);
 
   // Stray progress after ready must be ignored
-  createdWorkers[0].emit("message", { data: { type: "progress", p: { status: "progress", progress: 99 } } });
+  createdWorkers[0].emit("message", {
+    data: { type: "progress", p: { status: "progress", progress: 99 } },
+  });
   assert.equal(progressEvents.length, 1);
 
   // Strictly FIFO <= 1 in-flight queue
   const p1 = client.request((id) => ({ type: "classify", id, payload: { q: 1 } }));
   const p2 = client.request((id) => ({ type: "classify", id, payload: { q: 2 } }));
-  assert.equal(createdWorkers[0].posted.length, 2, "second request must stay queued until first settles");
+  assert.equal(
+    createdWorkers[0].posted.length,
+    2,
+    "second request must stay queued until first settles",
+  );
   const id1 = createdWorkers[0].posted[1].msg.id;
   createdWorkers[0].emit("message", { data: { type: "result", id: id1, val: "first" } });
   assert.equal((await p1).val, "first");
-  assert.equal(createdWorkers[0].posted.length, 3, "second request dequeues strictly after first completes");
+  assert.equal(
+    createdWorkers[0].posted.length,
+    3,
+    "second request dequeues strictly after first completes",
+  );
   const id2 = createdWorkers[0].posted[2].msg.id;
 
   // Dispose mid-flight rejects with err.isDisposed === true and terminates worker
@@ -613,13 +655,15 @@ test("chart geometry remains collision-free at 360px mobile and projects shock z
 
   // Mid-shock-zone point projects insideShockZone = true
   const shockMidX = desktopGeom.padLeft +
-    ((desktopGeom.shockStartPlotIndex + Math.floor(SHOCK_WINDOW_STEPS / 2)) / (desktopGeom.totalSteps - 1)) * desktopGeom.plotW;
+    ((desktopGeom.shockStartPlotIndex + Math.floor(SHOCK_WINDOW_STEPS / 2)) /
+        (desktopGeom.totalSteps - 1)) * desktopGeom.plotW;
   const projShock = projectPointerToChart(shockMidX, desktopGeom.padTop + 40, desktopGeom, 40, 80);
   assert.equal(projShock.inShockZone, true);
   assert.equal(projShock.forecastStep, -1);
 
   // Forecast-side point projects insideShockZone = false and valid forecastStep >= 0
-  const futureX = desktopGeom.padLeft + ((DISPLAY_HISTORY_STEPS + 10) / (desktopGeom.totalSteps - 1)) * desktopGeom.plotW;
+  const futureX = desktopGeom.padLeft +
+    ((DISPLAY_HISTORY_STEPS + 10) / (desktopGeom.totalSteps - 1)) * desktopGeom.plotW;
   const projFuture = projectPointerToChart(futureX, desktopGeom.padTop + 80, desktopGeom, 40, 80);
   assert.equal(projFuture.inShockZone, false);
   assert.ok(projFuture.forecastStep >= 9 && projFuture.forecastStep <= 11);
@@ -628,7 +672,10 @@ test("chart geometry remains collision-free at 360px mobile and projects shock z
 test("showcases/instant-ml/ satisfies app-shell, studio-bar, zero hex, zero innerHTML, literal modelIds, exact data-lines, license disclosures, and 1080x720 WebP thumbnail", () => {
   const dir = join(ROOT, "showcases/instant-ml");
   const files = readdirSync(dir);
-  assert.ok(!files.includes("worker.js"), "must reuse existing standalone workers rather than duplicating worker.js");
+  assert.ok(
+    !files.includes("worker.js"),
+    "must reuse existing standalone workers rather than duplicating worker.js",
+  );
 
   const html = readFileSync(join(dir, "index.html"), "utf8");
   const js = readFileSync(join(dir, "instant-ml.js"), "utf8");
@@ -659,7 +706,11 @@ test("showcases/instant-ml/ satisfies app-shell, studio-bar, zero hex, zero inne
   for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
     const css = m[1].replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "index.html <style> must contain zero raw hex");
-    assert.doesNotMatch(css, /var\(--(?:ok|err)\)/, "must use --good/--bad tokens, never --ok/--err");
+    assert.doesNotMatch(
+      css,
+      /var\(--(?:ok|err)\)/,
+      "must use --good/--bad tokens, never --ok/--err",
+    );
   }
   assert.doesNotMatch(js, /#[0-9a-fA-F]{3,8}\b/, "instant-ml.js must contain zero raw hex");
   assert.doesNotMatch(core, /#[0-9a-fA-F]{3,8}\b/, "instant-ml-core.mjs must contain zero raw hex");
@@ -669,6 +720,19 @@ test("showcases/instant-ml/ satisfies app-shell, studio-bar, zero hex, zero inne
   assert.doesNotMatch(html, /\.innerHTML\s*=/);
   assert.doesNotMatch(js, /\.innerHTML\s*=/);
   assert.doesNotMatch(core, /\.innerHTML\s*=/);
+  assert.doesNotMatch(html, /999px/, "instant-ml must not use 999px pill radii");
+  assert.doesNotMatch(html, /id="loadForecastPackBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="loadFullStudioBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="kumoClassifyBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="kumoLocoBtn"[^>]*\bdisabled\b/);
+  assert.match(js, /triggerPrimaryAction/, "instant-ml.js must invoke triggerPrimaryAction()");
+  assert.match(html, /id="kumoSampleTrays"/, "instant-ml must render live class sample trays");
+  assert.match(html, /id="kumoGaugeTrack"/, "instant-ml must render real-time confidence gauge");
+  assert.match(
+    html,
+    /id="exportClassifierBtn"/,
+    "instant-ml must support exportable classifier state",
+  );
 
   // Zero runtime version pins anywhere in showcase files
   assert.doesNotMatch(html, /@huggingface\/transformers@|onnxruntime-web@/);
@@ -682,9 +746,16 @@ test("showcases/instant-ml/ satisfies app-shell, studio-bar, zero hex, zero inne
   assert.match(js, /modelId:\s*"onnx-community\/granite-timeseries-patchtst"/);
   assert.match(js, /modelId:\s*"onnx-community\/Timestral-5M-ONNX"/);
   assert.match(js, /modelId:\s*"onnx-community\/kumo-tabular-small-classifier-ONNX"/);
-  const nonLiteralModelIdRe = /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/;
-  assert.doesNotMatch(js.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""), nonLiteralModelIdRe);
-  assert.doesNotMatch(core.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""), nonLiteralModelIdRe);
+  const nonLiteralModelIdRe =
+    /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/;
+  assert.doesNotMatch(
+    js.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""),
+    nonLiteralModelIdRe,
+  );
+  assert.doesNotMatch(
+    core.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""),
+    nonLiteralModelIdRe,
+  );
   const groupFalseMatches = js.match(/group:\s*false/g) || [];
   assert.equal(groupFalseMatches.length, 3, "all 3 createModelLoader calls must set group: false");
 
@@ -701,9 +772,14 @@ test("showcases/instant-ml/ satisfies app-shell, studio-bar, zero hex, zero inne
     "./instant-ml.js": js.split("\n"),
   };
   const showCodeMatches = [
-    ...html.matchAll(/<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs),
+    ...html.matchAll(
+      /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs,
+    ),
   ];
-  assert.ok(showCodeMatches.length >= 4, "index.html must include >=4 Show the code disclosures with data-lines");
+  assert.ok(
+    showCodeMatches.length >= 4,
+    "index.html must include >=4 Show the code disclosures with data-lines",
+  );
   for (const [, src, startStr, endStr] of showCodeMatches) {
     const lines = fileLineMap[src];
     assert.ok(lines, `unexpected show-code data-src: ${src}`);
@@ -735,13 +811,25 @@ test("Timestral bands are channel-aligned: stale channel fans are never drawn, c
   const bands = extractTimestralBands(qFlat);
   const result = { channelIndex: 2, bands };
   assert.equal(alignedTimestralBands(result, 2), bands);
-  assert.equal(alignedTimestralBands(result, 0), null, "channel 2 bands must not render on channel 0");
+  assert.equal(
+    alignedTimestralBands(result, 0),
+    null,
+    "channel 2 bands must not render on channel 0",
+  );
   assert.equal(alignedTimestralBands(null, 0), null);
 
   const ds = OPERATIONAL_DATASETS[0];
-  const snapMis = captureStudioSnapshot({ dataset: ds, focusChannelIndex: 0, timestralResult: result });
+  const snapMis = captureStudioSnapshot({
+    dataset: ds,
+    focusChannelIndex: 0,
+    timestralResult: result,
+  });
   assert.equal(snapMis.timestralBands, null, "snapshot must drop misaligned Timestral bands");
-  const snapOk = captureStudioSnapshot({ dataset: ds, focusChannelIndex: 2, timestralResult: result });
+  const snapOk = captureStudioSnapshot({
+    dataset: ds,
+    focusChannelIndex: 2,
+    timestralResult: result,
+  });
   assert.equal(snapOk.timestralBands.p50[0], 42);
 
   // Controller wiring: capture + verify channel before commit, clear on channel switch, gate switches
@@ -751,7 +839,11 @@ test("Timestral bands are channel-aligned: stale channel fans are never drawn, c
   assert.match(js, /channelIndex: capturedChannelIndex,/);
   assert.match(js, /function focusChannel\(i\) \{\s*if \(!isStudioIdle\(state\)/);
   assert.match(js, /function focusChannel[\s\S]{0,400}clearTimestralResult\(\);/);
-  assert.doesNotMatch(js, /state\.timestralResult\?\.bands/, "all band reads must go through alignedTimestralBands");
+  assert.doesNotMatch(
+    js,
+    /state\.timestralResult\?\.bands/,
+    "all band reads must go through alignedTimestralBands",
+  );
 });
 
 test("empty numeric query fields stay missing (never 0) and Kumo imputes them as context mean", () => {
@@ -765,20 +857,24 @@ test("empty numeric query fields stay missing (never 0) and Kumo imputes them as
   const tab = OPERATIONAL_DATASETS[0].tabular;
   const featureColumns = tab.featureSchema.map((f) => f.name);
   const columnTypes = Object.fromEntries(tab.featureSchema.map((f) => [f.name, f.type]));
-  const run = (oil) => prepareKumoTensors({
-    contextRows: tab.contextRows,
-    yContextLabels: tab.yContextLabels,
-    queryRows: [{ ...tab.defaultQueryRow, oil_temp_c: oil }],
-    featureColumns,
-    columnTypes,
-    classNames: tab.riskClasses,
-  });
+  const run = (oil) =>
+    prepareKumoTensors({
+      contextRows: tab.contextRows,
+      yContextLabels: tab.yContextLabels,
+      queryRows: [{ ...tab.defaultQueryRow, oil_temp_c: oil }],
+      featureColumns,
+      columnTypes,
+      classNames: tab.riskClasses,
+    });
   const missing = run(parseQueryInputValue(""));
   const zero = run(0);
   const col = missing.keptColumns.indexOf("oil_temp_c");
   const qOff = missing.contextCount * missing.numFeatures + col;
   assert.equal(missing.x[qOff], 0, "missing value imputes to the standardized context mean (0.0)");
-  assert.ok(zero.x[qOff] < -3.9, "a literal 0 °C would be a far out-of-distribution (sigma-clipped) value");
+  assert.ok(
+    zero.x[qOff] < -3.9,
+    "a literal 0 °C would be a far out-of-distribution (sigma-clipped) value",
+  );
 });
 
 test("query edits invalidate stale LOCO; WebMCP + controls are busy-gated with validated sigma", () => {
@@ -810,9 +906,19 @@ test("query edits invalidate stale LOCO; WebMCP + controls are busy-gated with v
   assert.match(js, /kumoResetQueryBtn\.addEventListener[\s\S]{0,400}state\.locoRanking = null;/);
   assert.match(js, /classifyQueryPatch: async[\s\S]{0,500}state\.locoRanking = null;/);
   // Busy gating of WebMCP + query form + target select + pack buttons
-  assert.match(js, /classifyQueryPatch: async \(patch\) => \{\s*if \(!isStudioIdle\(state\)\) return \{ busy: true \};/);
-  assert.match(js, /async function applyShockSigma\(rawSigma\) \{\s*if \(!isStudioIdle\(state\)\) return \{ busy: true \};\s*const checked = validateShockSigma\(rawSigma\);/);
-  assert.match(js, /execute: async \(\{ sigma \} = \{\}\) => api\.applyShockSigma\(sigma\)/, "WebMCP must not coerce sigma with Number()");
+  assert.match(
+    js,
+    /classifyQueryPatch: async \(patch\) => \{\s*if \(!isStudioIdle\(state\)\) return \{ busy: true \};/,
+  );
+  assert.match(
+    js,
+    /async function applyShockSigma\(rawSigma\) \{\s*if \(!isStudioIdle\(state\)\) return \{ busy: true \};\s*const checked = validateShockSigma\(rawSigma\);/,
+  );
+  assert.match(
+    js,
+    /execute: async \(\{ sigma \} = \{\}\) => api\.applyShockSigma\(sigma\)/,
+    "WebMCP must not coerce sigma with Number()",
+  );
   assert.match(js, /kumoTargetSelect\.disabled = busyOrPack;/);
   assert.match(js, /inp\.readOnly = busyOrPack;/);
   assert.match(js, /sel\.disabled = busyOrPack;/);
@@ -820,15 +926,27 @@ test("query edits invalidate stale LOCO; WebMCP + controls are busy-gated with v
   assert.match(js, /loadFullStudioBtn\.disabled = busyOrPack \|\|/);
   assert.doesNotMatch(js, /Number\(inp\.value\)/, "numeric inputs must use parseQueryInputValue");
   // Ingestion holds busy across async parse; selectDataset resets timings/NaNs + cancels timers
-  assert.match(js, /async function ingestUploadedFile[\s\S]{0,600}state\.busy = true;[\s\S]{0,600}finally \{\s*state\.busy = false;/);
+  assert.match(
+    js,
+    /async function ingestUploadedFile[\s\S]{0,600}state\.busy = true;[\s\S]{0,600}finally \{\s*state\.busy = false;/,
+  );
   assert.match(js, /function selectDataset\([^)]*\) \{\s*cancelPendingTimers\(\);/);
-  assert.match(js, /state\.timingsMs = \{ patchtst: null, timestral: null, kumo: null, loco: null \};/);
+  assert.match(
+    js,
+    /state\.timingsMs = \{ patchtst: null, timestral: null, kumo: null, loco: null \};/,
+  );
   assert.match(js, /state\.nanCounts = \{ patchtst: 0, timestral: 0, kumo: 0 \};/);
   // Shock painting cancels timers, freezes Y-domain, defers spark redraw; sanitized filenames; teardown
-  assert.match(js, /cancelPendingTimers\(\);\s*state\.dragDomain = \{ yMin, yMax \};\s*state\.isPaintingShock = true;/);
+  assert.match(
+    js,
+    /cancelPendingTimers\(\);\s*state\.dragDomain = \{ yMin, yMax \};\s*state\.isPaintingShock = true;/,
+  );
   assert.match(js, /frozenDomain: state\.isPaintingShock \? state\.dragDomain : null/);
   assert.match(js, /sanitizeFileToken\(snap\.focusChannelName\)/);
-  assert.match(js, /function teardown\(\) \{\s*cancelPendingTimers\(\);[\s\S]{0,250}darkMq\?\.removeEventListener/);
+  assert.match(
+    js,
+    /function teardown\(\) \{\s*cancelPendingTimers\(\);[\s\S]{0,250}darkMq\?\.removeEventListener/,
+  );
   assert.match(js, /cleanup: teardown,/);
   const html = readFileSync(join(ROOT, "showcases/instant-ml/index.html"), "utf8");
   assert.match(html, /\.file-btn input\[type="file"\]:disabled \{\s*cursor: not-allowed;/);
