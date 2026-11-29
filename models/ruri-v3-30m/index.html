@@ -283,7 +283,7 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
         <details
           class="show-code"
           data-src="./worker.js"
-          data-lines="245-320"
+          data-lines="245-332"
           data-label="models/ruri-v3-30m/worker.js · embedOne() &amp; handleEmbed()"
         >
           <summary>Show the code — Off-thread ModernBERT mean-pool embedding worker</summary>
@@ -292,7 +292,7 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
         <details
           class="show-code"
           data-src="./ruri-core.mjs"
-          data-lines="136-153"
+          data-lines="137-160"
           data-label="models/ruri-v3-30m/ruri-core.mjs · meanPoolHidden()"
         >
           <summary>Show the code — Masked mean pooling &amp; L2 normalisation</summary>
@@ -327,6 +327,8 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
         WASM_DTYPE,
       } from "./ruri-core.mjs";
       import {
+        clearCanvas,
+        clearCompanionTokenizerCache,
         clearEl,
         el,
         renderCosineHeatmap,
@@ -440,12 +442,30 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
         }
         updatePrefixPreview();
         if (!modelReady) {
-          lastSnapshot = null;
-          clearEl($("resultsList"));
-          syncControls();
+          resetOutputs();
         } else {
           void runSimilarity();
         }
+      }
+
+      function resetOutputs() {
+        lastSnapshot = null;
+        for (const id of ["mTopCos", "mMargin", "mTokens", "mLatency", "mNan"]) {
+          $(id).textContent = "—";
+          $(id).className = "";
+        }
+        clearEl($("resultsList"));
+        clearEl($("heatmapThead"));
+        const hBody = $("heatmapTbody");
+        clearEl(hBody);
+        hBody.append(
+          el("tr", null, el("td", { className: "muted", textContent: "Run inference above to populate the similarity matrix." })),
+        );
+        clearCanvas($("heatmapCanvas"));
+        clearCanvas($("sparkCanvas"));
+        for (const id of ["dPreNorm", "dNorm", "dMinMax", "dBackend"]) $(id).textContent = "—";
+        clearEl($("topDims"));
+        syncControls();
       }
 
       async function embedCached(texts, seq) {
@@ -558,13 +578,20 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
         if (!modelReady || busy) return;
         const rawQuery = $("queryInput").value.trim();
         const docs = parseDocsFromTextarea();
-        if (!rawQuery) return setStatus("Enter a query first.", { isError: true });
-        if (docs.length === 0) return setStatus("Add at least one document.", { isError: true });
+        if (!rawQuery) {
+          resetOutputs();
+          return setStatus("Enter a query first.", { isError: true });
+        }
+        if (docs.length === 0) {
+          resetOutputs();
+          return setStatus("Add at least one document.", { isError: true });
+        }
 
         const seq = ++runSeq;
         const qMode = $("queryPrefixSelect").value;
         const dMode = $("docPrefixSelect").value;
         busy = true;
+        lastSnapshot = null;
         syncControls();
         setStatus(`Embedding query + ${docs.length} document(s)…`);
 
@@ -612,6 +639,7 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
           );
         } catch (err) {
           if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          resetOutputs();
           setStatus(`Inference error: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (seq === runSeq) {
@@ -631,6 +659,8 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
         onFileText: async (text, filename) => {
           const parsed = parseCorpusFile(text, filename, { maxDocs: 16 });
           if (!parsed.length) {
+            runSeq += 1;
+            resetOutputs();
             setStatus(`"${filename}" contained no readable documents.`, { isError: true });
             return;
           }
@@ -639,6 +669,7 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
           for (const b of $("presetBar").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           currentDocs = parsed.map((d) => ({ ...d, relevant: false }));
           $("docsInput").value = currentDocs.map((d) => d.text).join("\n\n---\n\n");
+          resetOutputs();
           setStatus(`Loaded ${currentDocs.length} document(s) from "${filename}".`, { isOk: true });
           if (modelReady && !busy) await runSimilarity();
         },
@@ -650,6 +681,7 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
           for (const b of $("presetBar").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           currentDocs = parsed.map((d) => ({ ...d, relevant: false }));
           $("docsInput").value = currentDocs.map((d) => d.text).join("\n\n---\n\n");
+          resetOutputs();
           setStatus(`Pasted ${currentDocs.length} document(s) from clipboard.`, { isOk: true });
           if (modelReady && !busy) await runSimilarity();
         },
@@ -739,7 +771,7 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
       applyPreset(OVERVIEW_PRESETS[0]);
       syncControls();
 
-      createModelLoader({
+      const loader = createModelLoader({
         mount: $("loader"),
         model: {
           modelId: "onnx-community/ruri-v3-30m-ONNX",
@@ -761,12 +793,14 @@ const out = await model(inputs); // out.last_hidden_state: [1, seq, 256]</code><
           busy = false;
           embedCache.clear();
           engine.dispose("Ruri v3 30M released from memory");
+          await clearCompanionTokenizerCache(loader);
+          resetOutputs();
         },
         onDispose: () => {
           runSeq += 1;
           modelReady = false;
           busy = false;
-          syncControls();
+          resetOutputs();
           setStatus("Ruri v3 30M released from memory. Cached files stay on your device.");
         },
       });

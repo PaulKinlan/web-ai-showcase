@@ -124,7 +124,7 @@
 
         <div class="ruri-metrics" aria-label="Knowledge-base retrieval telemetry">
           <div class="ruri-metric"><span>Indexed docs</span><strong id="mIndexed">—</strong></div>
-          <div class="ruri-metric"><span>Top-1 hit</span><strong id="mTopHit" class="good">—</strong></div>
+          <div class="ruri-metric"><span>Top-1 hit</span><strong id="mTopHit">—</strong></div>
           <div class="ruri-metric"><span>Top-1 vs #2 margin</span><strong id="mMargin">—</strong></div>
           <div class="ruri-metric"><span>Batch / Search ms</span><strong id="mLatency">—</strong></div>
           <div class="ruri-metric"><span>NaN count</span><strong id="mNan">—</strong></div>
@@ -138,7 +138,7 @@
         <details
           class="show-code"
           data-src="../worker.js"
-          data-lines="322-407"
+          data-lines="334-419"
           data-label="models/ruri-v3-30m/worker.js · handleBatchEmbed()"
         >
           <summary>Show the code — Off-thread FIFO batch indexing with macrotask yield &amp; cancel check</summary>
@@ -167,6 +167,7 @@
         WASM_DTYPE,
       } from "../ruri-core.mjs";
       import {
+        clearCompanionTokenizerCache,
         clearEl,
         el,
         revokePendingDownloads,
@@ -256,24 +257,35 @@
         }
       }
 
+      function resetOutputs() {
+        indexedEntries = [];
+        lastSearchSnap = null;
+        indexMs = 0;
+        indexNan = 0;
+        $("progressRow").hidden = true;
+        $("batchProgress").value = 0;
+        $("batchProgressLabel").textContent = "0 / 0 indexed";
+        clearEl($("resultsList"));
+        for (const id of ["mIndexed", "mTopHit", "mMargin", "mLatency", "mNan"]) {
+          $(id).textContent = "—";
+          $(id).className = "";
+        }
+        syncControls();
+      }
+
       function applyPack(pack) {
         if (indexing || searching) return;
         clearInputError();
         runSeq += 1;
         activePack = pack;
         corpusDocs = pack.documents.map((d) => ({ ...d }));
-        indexedEntries = [];
-        lastSearchSnap = null;
         $("searchQuery").value = pack.defaultQuery;
         $("kbDocsInput").value = corpusDocs.map((d) => d.text).join("\n\n---\n\n");
         $("corpusBadge").textContent = `${corpusDocs.length} docs`;
-        $("progressRow").hidden = true;
-        clearEl($("resultsList"));
-        for (const id of ["mIndexed", "mTopHit", "mMargin", "mLatency", "mNan"]) $(id).textContent = "—";
+        resetOutputs();
         for (const b of $("packBar").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", b.dataset.id === pack.id ? "true" : "false");
         }
-        syncControls();
         if (modelReady) void runBatchIndexAndSearch();
       }
 
@@ -342,12 +354,14 @@
           }
         } catch (err) {
           if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          resetOutputs();
           setStatus(`Batch indexing error: ${err?.message ?? err}`, { isError: true });
           return;
         } finally {
           if (seq === runSeq) {
             indexing = false;
             activeJobId = 0;
+            $("progressRow").hidden = true;
             syncControls();
           }
         }
@@ -387,6 +401,7 @@
 
           $("mIndexed").textContent = `${indexedEntries.length}/${corpusDocs.length}`;
           $("mTopHit").textContent = hits[0] ? `${hits[0].item.id} (${hits[0].score.toFixed(4)})` : "—";
+          $("mTopHit").className = hits[0] ? "good" : "";
           $("mMargin").textContent = `+${topMargin.toFixed(4)}`;
           $("mLatency").textContent = `${indexMs} ms / ${out.ms} ms`;
           $("mNan").textContent = String(totalNan);
@@ -448,6 +463,12 @@
           }
         } catch (err) {
           if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          lastSearchSnap = null;
+          clearEl($("resultsList"));
+          $("mTopHit").textContent = "—";
+          $("mTopHit").className = "";
+          $("mMargin").textContent = "—";
+          $("mLatency").textContent = "—";
           setStatus(`Search error: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (seq === runSeq) {
@@ -473,6 +494,7 @@
           corpusDocs = parsed;
           $("kbDocsInput").value = corpusDocs.map((d) => d.text).join("\n\n---\n\n");
           $("corpusBadge").textContent = `${corpusDocs.length} docs`;
+          resetOutputs();
           setStatus(`Loaded ${corpusDocs.length} document(s) from "${filename}".`, { isOk: true });
           if (modelReady) await runBatchIndexAndSearch();
         },
@@ -485,6 +507,7 @@
           corpusDocs = parsed;
           $("kbDocsInput").value = corpusDocs.map((d) => d.text).join("\n\n---\n\n");
           $("corpusBadge").textContent = `${corpusDocs.length} docs`;
+          resetOutputs();
           setStatus(`Pasted ${corpusDocs.length} document(s) from clipboard.`, { isOk: true });
           if (modelReady) await runBatchIndexAndSearch();
         },
@@ -556,7 +579,7 @@
         setStatus("Exported JSON snapshot.", { isOk: true });
       });
 
-      createModelLoader({
+      const loader = createModelLoader({
         mount: $("loader"),
         model: {
           modelId: "onnx-community/ruri-v3-30m-ONNX",
@@ -578,8 +601,9 @@
           indexing = false;
           searching = false;
           activeJobId = 0;
-          indexedEntries = [];
           engine.dispose("Ruri v3 30M released from memory");
+          await clearCompanionTokenizerCache(loader);
+          resetOutputs();
         },
         onDispose: () => {
           runSeq += 1;
@@ -587,7 +611,7 @@
           indexing = false;
           searching = false;
           activeJobId = 0;
-          syncControls();
+          resetOutputs();
           setStatus("Ruri v3 30M released from memory. Cached files stay on your device.");
         },
       });

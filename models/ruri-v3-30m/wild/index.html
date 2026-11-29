@@ -155,7 +155,7 @@
         <details
           class="show-code"
           data-src="../ruri-core.mjs"
-          data-lines="253-286"
+          data-lines="260-293"
           data-label="models/ruri-v3-30m/ruri-core.mjs · analyzeJapaneseText()"
         >
           <summary>Show the code — Japanese script composition analyzer</summary>
@@ -185,6 +185,8 @@
         WILD_STRESS_SUITES,
       } from "../ruri-core.mjs";
       import {
+        clearCanvas,
+        clearCompanionTokenizerCache,
         clearEl,
         el,
         renderComparisonBars,
@@ -251,6 +253,25 @@
         }
       }
 
+      function resetOutputs({ hideAllSuites = false } = {}) {
+        lastSnap = null;
+        for (const id of ["mMinPos", "mMaxNeg", "mWorstMargin", "mVerdict", "mNan"]) {
+          $(id).textContent = "—";
+          $(id).className = "";
+        }
+        const tbody = $("stressTbody");
+        clearEl(tbody);
+        tbody.append(
+          el("tr", null, el("td", { colspan: "6", className: "muted", textContent: "Initialise the model to measure live adversarial margins." })),
+        );
+        clearCanvas($("stressCanvas"));
+        if (hideAllSuites) {
+          $("allSuitesBox").hidden = true;
+          clearEl($("allSuitesTbody"));
+        }
+        syncControls();
+      }
+
       function selectSuite(suite) {
         if (busy) return;
         clearInputError();
@@ -263,6 +284,7 @@
         for (const b of $("suiteBar").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", b.dataset.id === suite.id ? "true" : "false");
         }
+        resetOutputs({ hideAllSuites: true });
         if (modelReady) void runActiveSuite();
       }
 
@@ -315,11 +337,18 @@
         if (!modelReady || busy) return;
         const anchor = $("anchorInput").value.trim();
         const pairs = parsePairsFromTextarea();
-        if (!anchor) return setStatus("Enter an anchor query first.", { isError: true });
-        if (!pairs.length) return setStatus("Add at least one candidate passage.", { isError: true });
+        if (!anchor) {
+          resetOutputs();
+          return setStatus("Enter an anchor query first.", { isError: true });
+        }
+        if (!pairs.length) {
+          resetOutputs();
+          return setStatus("Add at least one candidate passage.", { isError: true });
+        }
 
         const seq = ++runSeq;
         busy = true;
+        lastSnap = null;
         syncControls();
         setStatus(`Evaluating "${activeSuite.label || "custom suite"}" (${pairs.length} probes)…`);
 
@@ -379,6 +408,7 @@
           );
         } catch (err) {
           if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          resetOutputs();
           setStatus(`Stress test error: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (seq === runSeq) {
@@ -432,6 +462,8 @@
           );
         } catch (err) {
           if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          $("allSuitesBox").hidden = true;
+          clearEl($("allSuitesTbody"));
           setStatus(`Benchmark error: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (seq === runSeq) {
@@ -451,6 +483,7 @@
         onFileText: async (text, filename) => {
           const parsed = parseCorpusFile(text, filename, { maxDocs: 12 });
           if (!parsed.length) return setStatus(`"${filename}" contained no readable probes.`, { isError: true });
+          runSeq += 1;
           activeSuite = { id: "custom" };
           for (const b of $("suiteBar").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           activePairs = parsed.map((d, i) => ({
@@ -460,12 +493,14 @@
             text: d.text,
           }));
           $("pairsInput").value = activePairs.map((p) => p.text).join("\n\n---\n\n");
+          resetOutputs({ hideAllSuites: true });
           setStatus(`Loaded ${activePairs.length} stress probe(s) from "${filename}".`, { isOk: true });
           if (modelReady && !busy) await runActiveSuite();
         },
         onPasteText: async (text) => {
           const parsed = parseCorpusFile(text, "pasted.txt", { maxDocs: 12 });
           if (!parsed.length) return;
+          runSeq += 1;
           activeSuite = { id: "custom" };
           for (const b of $("suiteBar").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           activePairs = parsed.map((d, i) => ({
@@ -475,6 +510,7 @@
             text: d.text,
           }));
           $("pairsInput").value = activePairs.map((p) => p.text).join("\n\n---\n\n");
+          resetOutputs({ hideAllSuites: true });
           setStatus(`Pasted ${activePairs.length} probe(s) from clipboard.`, { isOk: true });
           if (modelReady && !busy) await runActiveSuite();
         },
@@ -522,7 +558,7 @@
         setStatus("Exported JSON snapshot.", { isOk: true });
       });
 
-      createModelLoader({
+      const loader = createModelLoader({
         mount: $("loader"),
         model: {
           modelId: "onnx-community/ruri-v3-30m-ONNX",
@@ -543,12 +579,14 @@
           modelReady = false;
           busy = false;
           engine.dispose("Ruri v3 30M released from memory");
+          await clearCompanionTokenizerCache(loader);
+          resetOutputs({ hideAllSuites: true });
         },
         onDispose: () => {
           runSeq += 1;
           modelReady = false;
           busy = false;
-          syncControls();
+          resetOutputs({ hideAllSuites: true });
           setStatus("Ruri v3 30M released from memory. Cached files stay on your device.");
         },
       });

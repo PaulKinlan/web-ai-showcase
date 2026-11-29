@@ -235,6 +235,8 @@
         WASM_DTYPE,
       } from "../ruri-core.mjs";
       import {
+        clearCanvas,
+        clearCompanionTokenizerCache,
         clearEl,
         el,
         renderComparisonBars,
@@ -281,6 +283,28 @@
         inputSurface?.syncDisabled?.();
       }
 
+      function resetTokenOutputs() {
+        for (const id of ["tCount", "tChars", "tFertility", "tScript"]) $(id).textContent = "—";
+        clearEl($("tokenPieces"));
+      }
+
+      function resetAblationOutputs() {
+        lastSnapshot = null;
+        for (const id of ["mQdMargin", "mBareMargin", "mFullGap", "mClipGap", "mNan"]) {
+          $(id).textContent = "—";
+          $(id).className = "";
+        }
+        const pBody = $("prefixTbody");
+        clearEl(pBody);
+        pBody.append(el("tr", null, el("td", { colspan: "4", className: "muted", textContent: "Waiting for ablation run…" })));
+        const cBody = $("clipTbody");
+        clearEl(cBody);
+        cBody.append(el("tr", null, el("td", { colspan: "4", className: "muted", textContent: "Waiting for ablation run…" })));
+        clearCanvas($("prefixCanvas"));
+        clearCanvas($("clipCanvas"));
+        syncControls();
+      }
+
       function renderTokPresets() {
         const bar = $("tokPresetBar");
         clearEl(bar);
@@ -299,7 +323,8 @@
                   for (const b of bar.querySelectorAll("button")) {
                     b.setAttribute("aria-pressed", b.dataset.id === sample.id ? "true" : "false");
                   }
-                  if (modelReady && !busy) void runTokenizeOnly();
+                  if (!modelReady) resetTokenOutputs();
+                  else if (!busy) void runTokenizeOnly();
                 },
               },
               sample.label,
@@ -332,7 +357,10 @@
       async function runTokenizeOnly() {
         if (!modelReady || busy) return;
         const text = $("tokInput").value.trim();
-        if (!text) return setStatus("Enter text to inspect tokenization.", { isError: true });
+        if (!text) {
+          resetTokenOutputs();
+          return setStatus("Enter text to inspect tokenization.", { isError: true });
+        }
         const seq = ++runSeq;
         busy = true;
         syncControls();
@@ -346,6 +374,7 @@
           );
         } catch (err) {
           if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          resetTokenOutputs();
           setStatus(`Tokenization error: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (seq === runSeq) {
@@ -358,11 +387,15 @@
       async function runAblations() {
         if (!modelReady || busy) return;
         const rawQuery = stripRuriPrefix($("ablateQuery").value);
-        if (!rawQuery) return setStatus("Enter an ablation query first.", { isError: true });
+        if (!rawQuery) {
+          resetAblationOutputs();
+          return setStatus("Enter an ablation query first.", { isError: true });
+        }
         const docs = customDocs.slice(0, 3);
         const fullCap = Number($("fullCapSelect").value) || 2048;
         const seq = ++runSeq;
         busy = true;
+        lastSnapshot = null;
         syncControls();
         setStatus(`Running 1+3 prefix ablation & ${fullCap} vs ${CLIP_BASELINE_TOKENS}-token comparison…`);
 
@@ -484,6 +517,7 @@
           );
         } catch (err) {
           if (err?.isDisposed || seq !== runSeq || !modelReady) return;
+          resetAblationOutputs();
           setStatus(`Ablation error: ${err?.message ?? err}`, { isError: true });
         } finally {
           if (seq === runSeq) {
@@ -503,15 +537,22 @@
         onFileText: async (text, filename) => {
           const parsed = parseCorpusFile(text, filename, { maxDocs: 3 });
           if (!parsed.length) return setStatus(`"${filename}" contained no readable text.`, { isError: true });
+          runSeq += 1;
           $("tokInput").value = parsed[0].text.slice(0, 600);
+          resetTokenOutputs();
           if (parsed.length >= 2) {
             customDocs = parsed.map((d, i) => ({ ...d, id: `U${i + 1}` }));
+            resetAblationOutputs();
           }
+          syncControls();
           setStatus(`Loaded ${parsed.length} section(s) from "${filename}".`, { isOk: true });
           if (modelReady && !busy) await runTokenizeOnly();
         },
         onPasteText: async (text) => {
+          runSeq += 1;
           $("tokInput").value = text.slice(0, 600);
+          resetTokenOutputs();
+          syncControls();
           setStatus("Pasted text into SentencePiece inspector.", { isOk: true });
           if (modelReady && !busy) await runTokenizeOnly();
         },
@@ -560,7 +601,7 @@
         setStatus("Exported JSON.", { isOk: true });
       });
 
-      createModelLoader({
+      const loader = createModelLoader({
         mount: $("loader"),
         model: {
           modelId: "onnx-community/ruri-v3-30m-ONNX",
@@ -581,12 +622,16 @@
           modelReady = false;
           busy = false;
           engine.dispose("Ruri v3 30M released from memory");
+          await clearCompanionTokenizerCache(loader);
+          resetAblationOutputs();
+          resetTokenOutputs();
         },
         onDispose: () => {
           runSeq += 1;
           modelReady = false;
           busy = false;
-          syncControls();
+          resetAblationOutputs();
+          resetTokenOutputs();
           setStatus("Ruri v3 30M released from memory. Cached files stay on your device.");
         },
       });

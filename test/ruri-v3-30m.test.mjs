@@ -113,8 +113,26 @@ test("masked mean pooling, L2 norm, cosine matrix, ranking, and margins", () => 
   const data = new Float32Array([3, 4, 1, 0, 99, 99]);
   const pooled = meanPoolHidden(data, [1, 3, 2], [1, 1, 0]);
   assert.equal(pooled.tokens, 2);
+  assert.equal(pooled.nanCount, 0);
   assert.deepEqual(Array.from(pooled.pooled), [2, 2]);
   assert.ok(Math.abs(l2Norm(pooled.vector) - 1) < 1e-6);
+
+  // Non-finite hidden-state outputs must be counted before L2 normalization zeros them.
+  const corrupt = meanPoolHidden(
+    new Float32Array([1, Number.NaN, 3, Infinity, Number.NaN, 5]),
+    [1, 3, 2],
+    [1, 1, 0],
+  );
+  assert.equal(corrupt.nanCount, 2);
+  assert.equal(countNonFinite(corrupt.vector), 0);
+  assert.deepEqual(Array.from(corrupt.vector), [1, 0]);
+  const allCorrupt = meanPoolHidden(
+    new Float32Array([Infinity, Number.NaN]),
+    [1, 1, 2],
+    [1],
+  );
+  assert.equal(allCorrupt.nanCount, 2);
+  assert.deepEqual(Array.from(allCorrupt.vector), [0, 0]);
 
   const normZero = l2Normalize([0, 0, 0]);
   assert.equal(normZero.norm, 0);
@@ -411,6 +429,9 @@ test("static invariants: zero .innerHTML, zero raw hex, zero --ok/--err, pin hyg
       }
     }
   }
+
+  const cssSrc = fs.readFileSync(path.join(MODEL_DIR, "ruri.css"), "utf8");
+  assert.match(cssSrc, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
 
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
   assert.match(workerSrc, /from "\.\.\/\.\.\/lib\/webai\.js"/);

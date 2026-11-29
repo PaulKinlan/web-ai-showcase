@@ -130,7 +130,7 @@
         </div>
 
         <div class="ruri-metrics" aria-label="Two-stage pipeline telemetry">
-          <div class="ruri-metric"><span>Stage 1 top hit</span><strong id="mmTopHit" class="good">—</strong></div>
+          <div class="ruri-metric"><span>Stage 1 top hit</span><strong id="mmTopHit">—</strong></div>
           <div class="ruri-metric"><span>Shortlist size</span><strong id="mmShortlist">—</strong></div>
           <div class="ruri-metric"><span>Stage 1 / Stage 2 ms</span><strong id="mmLatency">—</strong></div>
           <div class="ruri-metric"><span>Translated tokens</span><strong id="mmOutTokens">—</strong></div>
@@ -168,7 +168,7 @@
         <details
           class="show-code"
           data-src="../ruri-client.js"
-          data-lines="490-695"
+          data-lines="492-697"
           data-label="models/ruri-v3-30m/ruri-client.js · OpusMtStageClient (reusing ../opus-mt-ja-en/worker.js)"
         >
           <summary>Show the code — OpusMtStageClient reusing ../../opus-mt-ja-en/worker.js</summary>
@@ -198,6 +198,7 @@
         STAGE2_SIZE_MB,
       } from "../ruri-core.mjs";
       import {
+        clearCompanionTokenizerCache,
         clearEl,
         el,
         OpusMtStageClient,
@@ -243,12 +244,19 @@
       }
 
       function clearInputError() {
-        for (const fn of [setStage1Status, setStage2Status]) {
-          const s1 = $("stage1Status");
-          const s2 = $("stage2Status");
-          if (s1.classList.contains("err")) fn("", {});
-          if (s2.classList.contains("err")) fn("", {});
+        if ($("stage1Status").classList.contains("err")) setStage1Status("", {});
+        if ($("stage2Status").classList.contains("err")) setStage2Status("", {});
+      }
+
+      function resetAllOutputs() {
+        stage1Snapshot = null;
+        stage2Snapshot = null;
+        for (const id of ["mmTopHit", "mmShortlist", "mmLatency", "mmOutTokens", "mmNan"]) {
+          $(id).textContent = "—";
+          $(id).className = "";
         }
+        renderTable();
+        syncControls();
       }
 
       function parseCorpusFromTextarea() {
@@ -364,16 +372,12 @@
         stage2Seq += 1;
         activePreset = preset;
         currentDocs = preset.documents.map((d) => ({ ...d }));
-        stage1Snapshot = null;
-        stage2Snapshot = null;
         $("mmQuery").value = preset.query;
         $("mmCorpus").value = currentDocs.map((d) => d.text).join("\n\n---\n\n");
-        for (const id of ["mmTopHit", "mmShortlist", "mmLatency", "mmOutTokens", "mmNan"]) $(id).textContent = "—";
         for (const b of $("presetBar").querySelectorAll("button")) {
           b.setAttribute("aria-pressed", b.dataset.id === preset.id ? "true" : "false");
         }
-        renderTable();
-        syncControls();
+        resetAllOutputs();
         if (stage1Ready && stage2Ready) void runFullPipeline();
         else if (stage1Ready) void runStage1({ autoChainIfS2Ready: true });
       }
@@ -388,8 +392,7 @@
         const seq = ++stage1Seq;
         stage1Busy = true;
         stage2Seq += 1;
-        stage2Snapshot = null;
-        syncControls();
+        resetAllOutputs();
         setStage1Status(`Stage 1 · Embedding query + ${docs.length} Japanese docs with Ruri v3 30M…`);
 
         let snap = null;
@@ -409,6 +412,7 @@
           stage1Snapshot = snap;
 
           $("mmTopHit").textContent = shortlist[0] ? `${shortlist[0].item.id} (${shortlist[0].score.toFixed(4)})` : "—";
+          $("mmTopHit").className = shortlist[0] ? "good" : "";
           $("mmShortlist").textContent = `${shortlist.length} / ${docs.length}`;
           $("mmLatency").textContent = `${out.ms} ms / —`;
           $("mmOutTokens").textContent = "—";
@@ -422,6 +426,7 @@
           );
         } catch (err) {
           if (err?.isDisposed || seq !== stage1Seq || !stage1Ready) return null;
+          resetAllOutputs();
           setStage1Status(`Stage 1 failed: ${err?.message ?? err}`, { isError: true });
           return null;
         } finally {
@@ -501,6 +506,10 @@
           return stage2Snapshot;
         } catch (err) {
           if (err?.isDisposed || seq !== stage2Seq || !stage2Ready) return null;
+          stage2Snapshot = null;
+          $("mmOutTokens").textContent = "—";
+          $("mmLatency").textContent = stage1Snapshot ? `${stage1Snapshot.ms} ms / —` : "—";
+          renderTable();
           setStage2Status(`Stage 2 failed: ${err?.message ?? err}`, { isError: true });
           return null;
         } finally {
@@ -529,24 +538,28 @@
         onFileText: async (text, filename) => {
           const parsed = parseCorpusFile(text, filename, { maxDocs: 16 });
           if (!parsed.length) return setStage1Status(`"${filename}" contained no readable docs.`, { isError: true });
+          stage1Seq += 1;
+          stage2Seq += 1;
           activePreset = { id: "" };
           for (const b of $("presetBar").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           currentDocs = parsed;
           $("mmCorpus").value = currentDocs.map((d) => d.text).join("\n\n---\n\n");
+          resetAllOutputs();
           setStage1Status(`Loaded ${currentDocs.length} document(s) from "${filename}".`, { isOk: true });
-          syncControls();
           if (stage1Ready && stage2Ready) await runFullPipeline();
           else if (stage1Ready) await runStage1({ autoChainIfS2Ready: true });
         },
         onPasteText: async (text) => {
           const parsed = parseCorpusFile(text, "pasted.txt", { maxDocs: 16 });
           if (!parsed.length) return;
+          stage1Seq += 1;
+          stage2Seq += 1;
           activePreset = { id: "" };
           for (const b of $("presetBar").querySelectorAll("button")) b.setAttribute("aria-pressed", "false");
           currentDocs = parsed;
           $("mmCorpus").value = currentDocs.map((d) => d.text).join("\n\n---\n\n");
+          resetAllOutputs();
           setStage1Status(`Pasted ${currentDocs.length} document(s) from clipboard.`, { isOk: true });
-          syncControls();
           if (stage1Ready && stage2Ready) await runFullPipeline();
           else if (stage1Ready) await runStage1({ autoChainIfS2Ready: true });
         },
@@ -666,15 +679,15 @@
           stage1Ready = false;
           stage1Busy = false;
           ruriEngine.dispose("Ruri v3 30M Stage 1 released from memory");
+          await clearCompanionTokenizerCache(stage1Loader);
+          resetAllOutputs();
         },
         onDispose: () => {
           stage1Seq += 1;
           stage1Ready = false;
           stage1Busy = false;
           s1ReleasedAt = Date.now();
-          stage1Snapshot = null;
-          stage2Snapshot = null;
-          renderTable();
+          resetAllOutputs();
           const s2Snap = stage2Loader.getSnapshot?.();
           const s2Down =
             s2Snap?.state === "released" ||
@@ -688,7 +701,6 @@
                 ? "Stage 1 (Ruri v3 30M) released from memory alongside Stage 2."
                 : "Stage 1 (Ruri v3 30M) released from memory.",
           );
-          syncControls();
         },
       });
 
@@ -729,6 +741,18 @@
           activeStage2JobId = 0;
           s2ReleasedAt = Date.now();
           stage2Snapshot = null;
+          $("mmOutTokens").textContent = "—";
+          $("mmLatency").textContent = stage1Snapshot ? `${stage1Snapshot.ms} ms / —` : "—";
+          if (!stage1Snapshot) {
+            $("mmTopHit").textContent = "—";
+            $("mmTopHit").className = "";
+            $("mmShortlist").textContent = "—";
+            $("mmNan").textContent = "—";
+            $("mmNan").className = "";
+          } else {
+            $("mmNan").textContent = String(stage1Snapshot.nanCount || 0);
+            $("mmNan").className = (stage1Snapshot.nanCount || 0) === 0 ? "good" : "bad";
+          }
           renderTable();
           const s1Snap = stage1Loader.getSnapshot?.();
           const s1Down =

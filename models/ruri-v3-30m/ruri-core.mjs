@@ -131,6 +131,7 @@ export function l2Normalize(vec) {
 
 /**
  * Masked mean pooling over a [1, T, D] hidden-state tensor + L2 normalization.
+ * Counts non-finite hidden-state/pooled elements before l2Normalize zeroes them.
  * Matches cl-nagoya/ruri-v3-30m 1_Pooling/config.json (pooling_mode_mean_tokens: true).
  */
 export function meanPoolHidden(data, dims, mask = null) {
@@ -138,18 +139,24 @@ export function meanPoolHidden(data, dims, mask = null) {
   const D = dims[dims.length - 1];
   const acc = new Float64Array(D);
   let count = 0;
+  let rawNanCount = 0;
   for (let t = 0; t < T; t++) {
     const m = mask ? Number(mask[t]) : 1;
     if (!m) continue;
     count += 1;
     const base = t * D;
-    for (let k = 0; k < D; k++) acc[k] += Number(data[base + k]);
+    for (let k = 0; k < D; k++) {
+      const val = Number(data[base + k]);
+      if (!Number.isFinite(val)) rawNanCount += 1;
+      acc[k] += val;
+    }
   }
   const denom = Math.max(1, count);
   const pooled = new Float32Array(D);
   for (let k = 0; k < D; k++) pooled[k] = acc[k] / denom;
+  const nanCount = Math.max(rawNanCount, countNonFinite(pooled));
   const { vector, norm } = l2Normalize(pooled);
-  return { pooled, norm, vector, tokens: count };
+  return { pooled, norm, vector, tokens: count, nanCount };
 }
 
 /** Compute cosine similarity between two equal-length vectors, clamped to [-1, 1]. */

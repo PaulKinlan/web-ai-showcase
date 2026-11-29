@@ -9,6 +9,7 @@
 // - Immediate-reject dispose() tagged err.isDisposed = true so Release never flashes .status.err.
 // - DOM-only node construction (zero HTML-string sinks); zero raw hex color literals.
 
+import { clearModelCache } from "../../lib/model-cache.js";
 import {
   DEFAULT_CONTEXT_CAP,
   EMBEDDING_DIM,
@@ -17,6 +18,7 @@ import {
   POOLING,
   STAGE2_DTYPE,
   STAGE2_SIZE_MB,
+  UPSTREAM_MODEL,
   VOCAB_SIZE,
   WASM_DTYPE,
 } from "./ruri-core.mjs";
@@ -880,4 +882,28 @@ export function renderComparisonBars(
       ctx.fillText(b.toFixed(3), w - 8, y + 25);
     }
   });
+}
+
+/** Clear a Canvas 2D element cleanly when model outputs reset. */
+export function clearCanvas(canvas) {
+  if (!canvas) return;
+  const ctx = canvas.getContext?.("2d");
+  if (!ctx) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
+}
+
+/**
+ * Clean up cached companion cl-nagoya/ruri-v3-30m tokenizer assets when Clear cached model runs.
+ * Preserves cached files during ordinary Release from memory (operation === "releasing").
+ */
+export async function clearCompanionTokenizerCache(loaderRef) {
+  if (loaderRef?.getSnapshot?.().operation !== "clearing") return 0;
+  try {
+    return await clearModelCache(UPSTREAM_MODEL);
+  } catch {
+    return 0;
+  }
 }

@@ -252,9 +252,21 @@ async function embedOne(text, maxTokens) {
   const out = await model(enc);
   const hidden = out.last_hidden_state ?? out.token_embeddings;
   if (!hidden) throw new Error("Ruri v3 ModernBERT output had no last_hidden_state tensor");
-  const { vector, norm } = meanPoolHidden(hidden.data, hidden.dims, enc.attention_mask?.data);
+  const { vector, norm, nanCount: rawNan } = meanPoolHidden(
+    hidden.data,
+    hidden.dims,
+    enc.attention_mask?.data,
+  );
   const ms = performance.now() - t0;
-  return { vector, preNorm: norm, tokenCount, usedTokens, truncated: tokenCount > usedTokens, ms };
+  return {
+    vector,
+    preNorm: norm,
+    rawNanCount: rawNan,
+    tokenCount,
+    usedTokens,
+    truncated: tokenCount > usedTokens,
+    ms,
+  };
 }
 
 async function handleEmbed({ id, texts = [], maxTokens, reqDisposeEpoch = disposeEpoch }) {
@@ -286,7 +298,7 @@ async function handleEmbed({ id, texts = [], maxTokens, reqDisposeEpoch = dispos
       throw makeCancelError("Embed result discarded after dispose or reload");
     }
     const vec = Array.from(r.vector);
-    nanCount += countNonFinite(vec);
+    nanCount += (r.rawNanCount || 0) + countNonFinite(vec);
     embeddings.push(vec);
     postNorms.push(l2Norm(vec));
     preNorms.push(r.preNorm);
@@ -360,7 +372,7 @@ async function handleBatchEmbed({ id, items = [], maxTokens, reqDisposeEpoch = d
     }
 
     const vec = Array.from(r.vector);
-    const itemNan = countNonFinite(vec);
+    const itemNan = (r.rawNanCount || 0) + countNonFinite(vec);
     nanCount += itemNan;
     const itemResult = {
       index: i,
