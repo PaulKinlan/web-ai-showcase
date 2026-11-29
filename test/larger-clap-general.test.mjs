@@ -111,7 +111,7 @@ import {
   LargerClapGeneralEngine,
   WhisperTinyStageClient,
 } from "../models/larger-clap-general/clap-general-client.js";
-import { validateCritique } from "../scripts/conformance-lib.mjs";
+import { computeSuiteHash, validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const MODEL_DIR = path.join(ROOT, "models/larger-clap-general");
@@ -700,6 +700,13 @@ test("all 5 routes, worker, client, design tokens, vm.Script Show-the-code, NON_
   assert.match(multiHtml, /loader1\?\.getSnapshot\?\.\(\)/);
   assert.match(multiHtml, /s2Snap\.operation === "clearing"/);
   assert.match(multiHtml, /s1Snap\.operation === "clearing"/);
+
+  const conf = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
+  assert.deepEqual(validateSuite(conf), [], "conformance.json must pass validateSuite");
+  assert.equal(conf.suiteHash, computeSuiteHash(conf.assertions));
+  assert.equal(conf.identity.hfId, "laion/larger_clap_general");
+  assert.equal(conf.identity.task, "zero-shot-audio-classification");
+  assert.equal(conf.identity.backend, "wasm");
 
   const qPath = path.join(MODEL_DIR, "_questions.json");
   if (fs.existsSync(qPath)) {
