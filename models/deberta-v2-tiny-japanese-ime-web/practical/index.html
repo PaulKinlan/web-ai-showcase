@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/deberta-v2-tiny-japanese-ime-web/practical/" />
+    <meta property="og:url" content="https://webai.show/models/deberta-v2-tiny-japanese-ime-web/practical/" />
+    <title>
+      Practical: Japanese Cloze Drill &amp; Localization Batch Filler · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Batch fill Japanese [MASK] drills, UI localization CSVs, and business email templates off-main-thread using limoXD/deberta-v2-tiny-japanese-ime-web (18.01 MB WASM q8, Transformers.js 4.3.0) with Intl.Segmenter('ja'), mid-batch cancel, and OWASP formula-safe CSV/Markdown/JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../deberta-ja.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">deberta-v2-tiny-japanese-ime-web</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Practical · Japanese Cloze Drill &amp; Localization Batch Filler · 18.01 MB WASM q8 · CC BY-SA 4.0
+      </p>
+      <h1>
+        Japanese Batch Cloze &amp; Localization Filler: <em>JLPT, CSV &amp; Template Queue</em>
+      </h1>
+      <p class="lede">
+        Load a starter drill or upload one or multiple <code>.txt</code>, <code>.md</code>, ragged RFC 4180
+        <code>.csv</code> (with automatic <code>[MASK]</code> column detection), or <code>.json</code> files.
+        Every sentence is segmented with <code>Intl.Segmenter("ja")</code>, scored off-main-thread in strict
+        FIFO order, and exported as OWASP formula-safe CSV, Markdown, or JSON.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DeBERTa-v2 Tiny Japanese IME use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Wakati &amp; Homophones</a>
+      <a href="./" aria-current="page">Practical · Batch Cloze Drill</a>
+      <a href="../wild/">Wild · Multi-Mask &amp; Perturbations</a>
+      <a href="../multi-model/">Multi-model · Cloze × E5 Rerank</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0">1. Japanese Corpus Ingestion &amp; Batch Runner</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="dj-presets" id="datasetBar" role="group" aria-label="Japanese starter drill corpora"></div>
+
+        <div class="dj-editor-wrap" id="batchDropzone">
+          <div class="dj-field">
+            <label for="bulkInput">Masked Japanese sentences (lines, RFC 4180 CSV with header, or JSON array — up to 60 rows)</label>
+            <textarea id="bulkInput" class="dj-textarea mono" rows="6" lang="ja" spellcheck="false"></textarea>
+          </div>
+
+          <div class="dj-wakati-bar">
+            <label class="dj-toggle" for="batchSegmentToggle">
+              <input id="batchSegmentToggle" type="checkbox" checked />
+              <span>Auto <code>Intl.Segmenter("ja")</code> wakati-gaki per row</span>
+            </label>
+            <span class="dj-wakati-preview" id="batchMeta">Ready to parse corpus.</span>
+          </div>
+        </div>
+
+        <div class="dj-toolbar">
+          <label class="dj-upload-label" id="bulkUploadLabel" for="bulkFile">
+            <span>Open .txt / .csv / .json (multiple)…</span>
+            <input
+              id="bulkFile"
+              type="file"
+              multiple
+              accept=".txt,.md,.csv,.json,text/plain,text/csv,application/json"
+            />
+          </label>
+          <div class="dj-field" style="flex:0 1 13rem">
+            <label for="inputFormat">Input format</label>
+            <select id="inputFormat" class="dj-input">
+              <option value="lines" selected>Line-by-line (.txt / .md)</option>
+              <option value="csv">RFC 4180 CSV (Auto-Column)</option>
+              <option value="json">JSON Array</option>
+            </select>
+          </div>
+          <div class="dj-field" id="csvColWrap" style="flex:1 1 12rem" hidden>
+            <label for="csvColSelect">CSV masked-sentence column</label>
+            <select id="csvColSelect" class="dj-input"></select>
+          </div>
+        </div>
+
+        <div class="dj-toolbar">
+          <button id="runBatchBtn" type="button" disabled>Fill Batch Sequentially (FIFO)</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Formula-Safe CSV</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p class="status" id="practicalStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="dj-metrics" aria-label="Batch cloze summary metrics">
+          <div class="dj-metric"><span>Rows completed</span><b id="pRows">–</b></div>
+          <div class="dj-metric"><span>Filled / Skipped</span><b id="pSplit">–</b></div>
+          <div class="dj-metric"><span>Mean top-1 prob</span><b id="pMeanProb">–</b></div>
+          <div class="dj-metric"><span>Mean entropy</span><b id="pEntropy">–</b></div>
+          <div class="dj-metric"><span>NaN score check</span><b id="pNan">–</b></div>
+          <div class="dj-metric"><span>Total latency</span><b id="pLatency">–</b></div>
+        </div>
+
+        <div class="dj-table-wrap">
+          <table class="dj-table">
+            <caption class="dj-sr-only">Sequential Japanese batch cloze completions</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Source</th>
+                <th scope="col">Top-1 Fill</th>
+                <th scope="col">Prob / Entropy</th>
+                <th scope="col">Top-3</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Completed Japanese</th>
+              </tr>
+            </thead>
+            <tbody id="batchTbody">
+              <tr><td colspan="7" class="muted">Initialize the model above to fill the Japanese drill queue.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel dj-below-fold" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">2. OWASP Formula-Safe Export &amp; Code</h2>
+
+        <div class="dj-note good" role="note">
+          <strong>OWASP Formula-Safe RFC 4180 CSV:</strong> Any cell matching
+          <code>/^[\t\r\n ]*[=+\-@\t\r]/</code> is prefixed with a single quote before RFC 4180 quoting so
+          untrusted localization strings cannot trigger spreadsheet formula execution.
+        </div>
+
+        <details class="show-code" data-src="../deberta-ja-core.mjs" data-lines="583-592">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>deberta-ja-core.mjs</code> — <code>csvCell()</code> (OWASP formula neutralization)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../deberta-ja-core.mjs" data-lines="594-598">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>deberta-ja-core.mjs</code> — <code>formatExportCsv()</code> (explicit-header RFC 4180 CSV)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>CC BY-SA 4.0</strong> (
+      <a
+        href="https://huggingface.co/ku-nlp/deberta-v2-tiny-japanese"
+        target="_blank"
+        rel="noopener"
+      >ku-nlp/deberta-v2-tiny-japanese</a>
+      /
+      <a
+        href="https://huggingface.co/limoXD/deberta-v2-tiny-japanese-ime-web"
+        target="_blank"
+        rel="noopener"
+      >limoXD ONNX</a>).
+      <a href="../wild/">Next: Wild Multi-Mask &amp; Perturbations →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        countMaskTokens,
+        formatBatchMarkdownReport,
+        formatExportCsv,
+        formatExportJson,
+        inspectCsvTable,
+        MODEL_LICENSE,
+        ONNX_MODEL_ID,
+        parseBatchInput,
+        PRACTICAL_PRESETS,
+        summarizeBatchResults,
+        UPSTREAM_MODEL_ID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../deberta-ja-core.mjs";
+      import {
+        DebertaJaEngine,
+        el,
+        isDisposedError,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../deberta-ja-client.js";
+
+      const engine = new DebertaJaEngine();
+
+      const datasetBar = document.getElementById("datasetBar");
+      const batchDropzone = document.getElementById("batchDropzone");
+      const bulkInput = document.getElementById("bulkInput");
+      const batchSegmentToggle = document.getElementById("batchSegmentToggle");
+      const batchMeta = document.getElementById("batchMeta");
+      const bulkFile = document.getElementById("bulkFile");
+      const inputFormat = document.getElementById("inputFormat");
+      const csvColWrap = document.getElementById("csvColWrap");
+      const csvColSelect = document.getElementById("csvColSelect");
+      const runBatchBtn = document.getElementById("runBatchBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportMdBtn = document.getElementById("exportMdBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const practicalStatus = document.getElementById("practicalStatus");
+      const batchTbody = document.getElementById("batchTbody");
+
+      const pRows = document.getElementById("pRows");
+      const pSplit = document.getElementById("pSplit");
+      const pMeanProb = document.getElementById("pMeanProb");
+      const pEntropy = document.getElementById("pEntropy");
+      const pNan = document.getElementById("pNan");
+      const pLatency = document.getElementById("pLatency");
+
+      let modelReady = false;
+      let busy = false;
+      let batchSeq = 0;
+      let activeDatasetId = PRACTICAL_PRESETS[0].id;
+      let lastRows = [];
+      let lastSummary = null;
+
+      function setStatus(text, isErr = false) {
+        practicalStatus.textContent = text;
+        practicalStatus.hidden = !text;
+        practicalStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        runBatchBtn.disabled = !modelReady || busy;
+        cancelBtn.disabled = !busy;
+        const hasRows = lastRows.length > 0 && !busy;
+        exportCsvBtn.disabled = !hasRows;
+        exportMdBtn.disabled = !hasRows;
+        exportJsonBtn.disabled = !hasRows;
+      }
+
+      function resetSummary(placeholder = "Initialize the model above to fill the Japanese drill queue.") {
+        lastRows = [];
+        lastSummary = null;
+        pRows.textContent = "–";
+        pSplit.textContent = "–";
+        pMeanProb.textContent = "–";
+        pEntropy.textContent = "–";
+        pNan.textContent = "–";
+        pLatency.textContent = "–";
+        batchTbody.replaceChildren(
+          el("tr", {}, el("td", { colspan: "7", className: "muted", text: placeholder })),
+        );
+        syncControls();
+      }
+
+      function refreshCsvPicker() {
+        const isCsv = inputFormat.value === "csv";
+        csvColWrap.hidden = !isCsv;
+        if (!isCsv) {
+          csvColSelect.replaceChildren();
+          const parsed = parseBatchInput(bulkInput.value, { format: inputFormat.value });
+          batchMeta.textContent = parsed.error
+            ? parsed.error
+            : `${parsed.items.length} item(s) detected (${inputFormat.value}).`;
+          return;
+        }
+        const tbl = inspectCsvTable(bulkInput.value);
+        csvColSelect.replaceChildren(
+          ...tbl.headers.map((h, idx) => el("option", { value: String(idx), text: `${h} (col ${idx + 1})` })),
+        );
+        if (tbl.headers.length) {
+          csvColSelect.value = String(tbl.recommendedCol);
+          batchMeta.textContent = `${tbl.rows.length} CSV row(s) · auto-selected "${tbl.headers[tbl.recommendedCol]}"${
+            tbl.raggedRows ? ` · ${tbl.raggedRows} ragged row(s) normalized` : ""
+          }.`;
+        } else {
+          batchMeta.textContent = "No CSV headers found.";
+        }
+      }
+
+      function renderDatasetBar() {
+        datasetBar.replaceChildren(
+          ...PRACTICAL_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              className: "dj-preset",
+              "aria-pressed": p.id === activeDatasetId ? "true" : "false",
+              text: p.label,
+              onClick: () => {
+                activeDatasetId = p.id;
+                inputFormat.value = p.format;
+                bulkInput.value = p.content;
+                refreshCsvPicker();
+                renderDatasetBar();
+                if (modelReady && !busy) runBatch();
+              },
+            }),
+          ),
+        );
+      }
+
+      async function runBatch() {
+        if (!modelReady) return;
+        const csvCol = inputFormat.value === "csv" ? Number(csvColSelect.value) : null;
+        const parsed = parseBatchInput(bulkInput.value, {
+          format: inputFormat.value,
+          csvColumn: Number.isInteger(csvCol) ? csvCol : null,
+        });
+        if (parsed.error || !parsed.items.length) {
+          resetSummary("Fix corpus input above before running batch fill.");
+          setStatus(parsed.error || "No items to process.", true);
+          return;
+        }
+
+        const mySeq = ++batchSeq;
+        busy = true;
+        lastRows = [];
+        lastSummary = null;
+        batchTbody.replaceChildren();
+        syncControls();
+        setStatus(`Running batch 0/${parsed.items.length}…`);
+
+        const completedRows = [];
+        try {
+          for (let i = 0; i < parsed.items.length; i++) {
+            if (mySeq !== batchSeq) return;
+            const item = parsed.items[i];
+            const masks = countMaskTokens(item.text);
+            let record;
+            if (masks === 0) {
+              record = {
+                index: item.index,
+                source: item.source,
+                text: item.text,
+                status: "skipped",
+                topToken: "–",
+                topProb: 0,
+                entropyBits: 0,
+                top3: "No [MASK]",
+                ms: 0,
+                nanCount: 0,
+                naturalCompleted: item.text,
+              };
+            } else {
+              const res = await engine.fill(item.text, {
+                segment: batchSegmentToggle.checked,
+                topk: 5,
+                includeRawLogits: true,
+              });
+              if (mySeq !== batchSeq) return;
+              const top3 = (res.predictions || [])
+                .slice(0, 3)
+                .map((p) => `${p.token_str} ${(p.prob * 100).toFixed(0)}%`)
+                .join(" · ");
+              record = {
+                index: item.index,
+                source: item.source,
+                text: item.text,
+                preparedText: res.preparedText,
+                status: "filled",
+                topToken: res.topToken,
+                topProb: res.topProb,
+                entropyBits: res.entropyBits,
+                top3,
+                ms: res.ms,
+                nanCount: res.nanCount,
+                naturalCompleted: res.naturalCompleted,
+              };
+            }
+            completedRows.push(record);
+            batchTbody.appendChild(
+              el(
+                "tr",
+                {},
+                el("td", { className: "mono", text: String(record.index) }),
+                el("td", { className: "mono", text: record.source }),
+                el("td", {
+                  lang: "ja",
+                  className: record.status === "filled" ? "dj-tone-accent" : "muted",
+                  text: record.topToken,
+                }),
+                el("td", {
+                  className: "mono",
+                  text: record.status === "filled"
+                    ? `${(record.topProb * 100).toFixed(1)}% · ${record.entropyBits.toFixed(2)} b`
+                    : "skipped",
+                }),
+                el("td", { lang: "ja", text: record.top3 }),
+                el("td", { className: "mono", text: record.status === "filled" ? `${record.ms} ms` : "–" }),
+                el("td", { lang: "ja", text: record.naturalCompleted }),
+              ),
+            );
+            setStatus(`Processed ${i + 1}/${parsed.items.length} rows…`);
+            await yieldToMain();
+          }
+
+          if (mySeq !== batchSeq) return;
+          const summary = summarizeBatchResults(completedRows);
+          lastRows = completedRows;
+          lastSummary = summary;
+          pRows.textContent = String(summary.totalRows);
+          pSplit.textContent = `${summary.filledCount} / ${summary.skippedCount}`;
+          pMeanProb.textContent = `${(summary.meanProb * 100).toFixed(1)}%`;
+          pEntropy.textContent = `${summary.meanEntropy.toFixed(2)} bits`;
+          pNan.textContent = `${summary.nanCount} NaN`;
+          pLatency.textContent = `${summary.totalMs} ms`;
+          setStatus(
+            `Completed ${summary.filledCount}/${summary.totalRows} Japanese cloze rows in ${summary.totalMs} ms (${summary.nanCount} NaN).`,
+          );
+        } catch (err) {
+          if (mySeq !== batchSeq || isDisposedError(err)) return;
+          resetSummary("Batch run failed — see status message above.");
+          setStatus(String(err?.message || err), true);
+        } finally {
+          if (mySeq === batchSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function ingestFiles(fileList) {
+        const files = [...(fileList || [])];
+        if (!files.length) return;
+        try {
+          if (files.length === 1) {
+            const f = files[0];
+            const content = await readTextFile(f);
+            const name = f.name.toLowerCase();
+            if (name.endsWith(".csv")) {
+              inputFormat.value = "csv";
+            } else if (name.endsWith(".json")) {
+              inputFormat.value = "json";
+              JSON.parse(content);
+            } else {
+              inputFormat.value = "lines";
+            }
+            bulkInput.value = content;
+          } else {
+            const items = [];
+            for (const f of files) {
+              const content = (await readTextFile(f)).trim();
+              const lines = content.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+              lines.forEach((line, idx) => {
+                items.push({ id: `${f.name}#${idx + 1}`, text: line });
+              });
+            }
+            inputFormat.value = "json";
+            bulkInput.value = JSON.stringify(items, null, 2);
+          }
+          refreshCsvPicker();
+          setStatus(`Loaded ${files.length} file(s).`);
+          if (modelReady && !busy) runBatch();
+        } catch (err) {
+          resetSummary("Uploaded file could not be parsed.");
+          setStatus(`File parse error: ${err?.message || err}`, true);
+        }
+      }
+
+      inputFormat.addEventListener("change", refreshCsvPicker);
+      bulkInput.addEventListener("input", refreshCsvPicker);
+      runBatchBtn.addEventListener("click", runBatch);
+
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        batchSeq += 1;
+        busy = false;
+        resetSummary("Batch cancelled cleanly.");
+        setStatus("Batch cancelled.", false);
+      });
+
+      bulkFile.addEventListener("change", () => {
+        const list = bulkFile.files ? [...bulkFile.files] : [];
+        bulkFile.value = "";
+        if (list.length) ingestFiles(list);
+      });
+
+      batchDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        batchDropzone.classList.add("is-dragover");
+      });
+      batchDropzone.addEventListener("dragleave", () => {
+        batchDropzone.classList.remove("is-dragover");
+      });
+      batchDropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        batchDropzone.classList.remove("is-dragover");
+        const list = e.dataTransfer?.files ? [...e.dataTransfer.files] : [];
+        if (list.length) ingestFiles(list);
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        const headers = [
+          "index",
+          "source",
+          "status",
+          "top_token",
+          "top_prob",
+          "entropy_bits",
+          "latency_ms",
+          "completed_japanese",
+        ];
+        const rows = lastRows.map((r) => [
+          r.index,
+          r.source,
+          r.status,
+          r.topToken,
+          r.status === "filled" ? r.topProb.toFixed(6) : "",
+          r.status === "filled" ? r.entropyBits.toFixed(4) : "",
+          r.ms,
+          r.naturalCompleted,
+        ]);
+        triggerBlobDownload(formatExportCsv(headers, rows), "deberta-ja-batch.csv", "text/csv;charset=utf-8");
+      });
+
+      exportMdBtn.addEventListener("click", () => {
+        if (!lastSummary) return;
+        triggerBlobDownload(
+          formatBatchMarkdownReport(lastSummary, lastRows),
+          "deberta-ja-batch.md",
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        const payload = {
+          upstreamModel: UPSTREAM_MODEL_ID,
+          onnxModel: ONNX_MODEL_ID,
+          license: MODEL_LICENSE,
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          summary: lastSummary,
+          rows: lastRows,
+        };
+        triggerBlobDownload(formatExportJson(payload), "deberta-ja-batch.json", "application/json;charset=utf-8");
+      });
+
+      bulkInput.value = PRACTICAL_PRESETS[0].content;
+      inputFormat.value = PRACTICAL_PRESETS[0].format;
+      renderDatasetBar();
+      refreshCsvPicker();
+      syncControls();
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "limoXD/deberta-v2-tiny-japanese-ime-web",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 18.01,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          setStatus("");
+          syncControls();
+          runBatch();
+        },
+        dispose: async () => {
+          batchSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Model released by user");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
