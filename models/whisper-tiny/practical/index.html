@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/whisper-tiny/practical/" />
+    <meta property="og:url" content="https://webai.show/models/whisper-tiny/practical/" />
+    <title>Practical: Multilingual Speech &amp; English-Subtitle Localization Batcher — Whisper-Tiny · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Queue multiple multilingual audio recordings through Whisper-Tiny (40.85 MB q8 WASM) with auto language detection, transcribe or translate-to-English subtitle localization, mid-batch cancel/resume, inline editing, and sanitized SRT, VTT, Markdown, JSON, and OWASP formula-safe CSV export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../whisper-tiny.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📋</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">whisper-tiny</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · multilingual batch &amp; English subtitle localization · WASM q8 · 40.85 MB</p>
+      <h1>Practical: <em>Multilingual Speech &amp; English-Subtitle Batcher</em></h1>
+      <p class="lede">
+        Queue French, German, Spanish, Japanese, or English recordings (or upload your own multi-file batch),
+        transcribe in native languages or localize straight to <strong>English subtitles</strong>
+        (<code>task: "translate"</code>) in a strict FIFO worker queue, edit transcripts inline, and export
+        sanitized <code>.srt</code>, <code>.vtt</code>, <code>.md</code>, <code>.json</code>, and
+        OWASP formula-safe <code>.csv</code>.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Whisper-Tiny Multilingual use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Token Space &amp; 30s Mel</a>
+      <a href="./" aria-current="page">Practical · Multilingual Batcher</a>
+      <a href="../wild/">Wild · Stress &amp; Prompt Ablation</a>
+      <a href="../multi-model/">Multi-model · Voice → English Triage</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0">1 · Whisper-Tiny Multilingual worker (40.85 MB q8 WASM)</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0">2 · Build &amp; localize multi-clip queue</h2>
+
+        <div class="wt-row">
+          <label class="wt-file-zone" id="batchDropZone">
+            <input
+              id="batchFileInput"
+              class="wt-file-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac"
+              multiple
+              aria-label="Upload or drop multiple audio files"
+            />
+            <span>Add audio files (multi-select or drop)</span>
+          </label>
+          <label for="batchLang">
+            Language
+            <select id="batchLang"></select>
+          </label>
+          <label for="batchTask">
+            Output mode
+            <select id="batchTask">
+              <option value="transcribe" selected>Transcribe (original language)</option>
+              <option value="translate">Translate → English subtitles</option>
+            </select>
+          </label>
+          <button id="starterBtn" type="button" class="secondary">Reset starter batch</button>
+          <button id="clearBtn" type="button" class="secondary">Clear list</button>
+        </div>
+
+        <div class="wt-row">
+          <button id="runBatchBtn" type="button" disabled>Run batch queue</button>
+          <button id="cancelBatchBtn" type="button" class="secondary" disabled>Cancel queue</button>
+          <button id="exportCsvBtn" type="button" class="secondary">Export CSV</button>
+          <button id="exportSrtBtn" type="button" class="secondary" disabled>Export SRT</button>
+          <button id="exportVttBtn" type="button" class="secondary" disabled>Export VTT</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Whisper-Tiny Multilingual above to process the batch queue locally.
+        </p>
+
+        <div class="wt-metrics" aria-label="Batch queue telemetry">
+          <div class="wt-metric"><span>Clips in queue</span><strong id="mTotal">0</strong></div>
+          <div class="wt-metric"><span>Completed</span><strong id="mDone">0 / 0</strong></div>
+          <div class="wt-metric"><span>Total audio</span><strong id="mAudio">0.00 s</strong></div>
+          <div class="wt-metric"><span>Total compute</span><strong id="mCompute">0 ms</strong></div>
+          <div class="wt-metric"><span>NaN count</span><strong id="mNan">0</strong></div>
+        </div>
+
+        <div id="batchList" class="wt-batch-list" aria-live="polite"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3 · Inspect formula-safe CSV &amp; sanitized SRT exporters</h2>
+        <details class="show-code" data-src="../whisper-tiny-core.mjs" data-lines="1234-1243">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>whisper-tiny-core.mjs</code> — <code>escapeCsvCell()</code> (OWASP formula injection neutralization)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../whisper-tiny-core.mjs" data-lines="1305-1321">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>whisper-tiny-core.mjs</code> — <code>formatSrt()</code> (arrow neutralization &amp; empty-safe cues)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/Xenova/whisper-tiny" target="_blank" rel="noopener">Xenova/whisper-tiny</a>
+      (<strong>Apache-2.0</strong>) ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        formatCsvRows,
+        formatJsonExport,
+        formatMarkdown,
+        formatSrt,
+        formatVtt,
+        LANGUAGE_OPTIONS,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        PRESET_CLIPS,
+        SAMPLE_RATE,
+      } from "../whisper-tiny-core.mjs";
+      import {
+        bindDropZone,
+        decodeAudioToMono16k,
+        el,
+        fetchPresetPcm,
+        formatDisposeStatus,
+        isDisposedError,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        WhisperTinyEngine,
+        yieldToMain,
+      } from "../whisper-tiny.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new WhisperTinyEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let queueSeq = 0;
+      let queueEpoch = 0;
+      let readingSource = false;
+      let cancelRequested = false;
+      let uploadErrorPending = false;
+      let lastDisposeReason = "";
+      let renderSeq = 0;
+      let nextItemId = 1;
+      let items = []; // { id, label, pcm, durationSec, status, text, chunks, ms, speedup, nanCount, usedLanguage, detectedLang, detectedProb, task, edited, errorMsg }
+
+      const CSV_HEADERS = [
+        "index",
+        "clip",
+        "status",
+        "detected_lang",
+        "used_lang",
+        "task",
+        "duration_sec",
+        "latency_ms",
+        "speedup_x",
+        "nan_count",
+        "transcript",
+      ];
+
+      function populateLanguages() {
+        const frag = document.createDocumentFragment();
+        for (const opt of LANGUAGE_OPTIONS) {
+          frag.append(el("option", { value: opt.code, textContent: opt.label }));
+        }
+        $("batchLang").replaceChildren(frag);
+        $("batchLang").value = "auto";
+      }
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function completedItems() {
+        return items.filter((it) => it.status === "done");
+      }
+
+      function syncButtons() {
+        const locked = busy || readingSource;
+        const runnable = items.some((it) => it.pcm && it.pcm.length > 0 && it.status !== "error");
+        const hasDone = completedItems().length > 0;
+        $("runBatchBtn").disabled = !modelReady || locked || !runnable;
+        $("cancelBatchBtn").disabled = !busy;
+        $("starterBtn").disabled = locked;
+        $("clearBtn").disabled = locked;
+        $("batchFileInput").disabled = locked;
+        $("batchLang").disabled = locked;
+        $("batchTask").disabled = locked;
+        $("exportCsvBtn").disabled = locked;
+        $("exportSrtBtn").disabled = locked || !hasDone;
+        $("exportVttBtn").disabled = locked || !hasDone;
+        $("exportMdBtn").disabled = locked || !hasDone;
+        $("exportJsonBtn").disabled = locked || !hasDone;
+      }
+
+      function updateTelemetry() {
+        const done = completedItems();
+        const totalDur = items.reduce((a, b) => a + (b.durationSec || 0), 0);
+        const totalMs = done.reduce((a, b) => a + (b.ms || 0), 0);
+        const totalNan = done.reduce((a, b) => a + (b.nanCount || 0), 0);
+        $("mTotal").textContent = String(items.length);
+        $("mDone").textContent = `${done.length} / ${items.length}`;
+        $("mAudio").textContent = `${totalDur.toFixed(2)} s`;
+        $("mCompute").textContent = `${totalMs} ms`;
+        const nanEl = $("mNan");
+        nanEl.textContent = String(totalNan);
+        nanEl.className = totalNan === 0 ? "good" : "bad";
+      }
+
+      async function renderList() {
+        const myRender = ++renderSeq;
+        const container = $("batchList");
+        if (!items.length) {
+          container.replaceChildren(
+            el("p", {
+              className: "muted",
+              textContent: "Batch queue is empty. Add audio files above or reset the starter batch.",
+            }),
+          );
+          updateTelemetry();
+          syncButtons();
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        let deadline = performance.now() + 35;
+
+        for (let i = 0; i < items.length; i++) {
+          if (myRender !== renderSeq) return;
+          const it = items[i];
+          const badgeClass =
+            it.status === "done" ? "wt-badge good" : it.status === "error" ? "wt-badge bad" : "wt-badge";
+          const langMeta = it.detectedLang
+            ? `${it.detectedLang} (${(it.detectedProb * 100).toFixed(0)}%) → ${it.usedLanguage}`
+            : (it.usedLanguage || "");
+          const badgeText =
+            it.status === "done"
+              ? `done · ${langMeta} · ${it.task} · ${it.ms} ms`
+              : it.status === "error"
+              ? "decode error"
+              : it.status === "running"
+              ? "processing…"
+              : "queued";
+
+          const cardChildren = [
+            el(
+              "div",
+              { className: "wt-batch-head" },
+              el("strong", { textContent: `${i + 1}. ${it.label} (${it.durationSec.toFixed(2)} s)` }),
+              el("span", { className: badgeClass, textContent: badgeText }),
+            ),
+          ];
+
+          if (it.status === "error") {
+            cardChildren.push(
+              el("p", { className: "status err", textContent: it.errorMsg || "Audio decode failed." }),
+            );
+          } else {
+            const taId = `note-${it.id}`;
+            const label = el("label", {
+              htmlFor: taId,
+              className: "wt-sr-only",
+              textContent: `Editable transcript for ${it.label}`,
+            });
+            const ta = el("textarea", {
+              id: taId,
+              className: "wt-textarea",
+              value: it.text,
+              placeholder: it.status === "pending" ? "Queued for Whisper-Tiny Multilingual…" : "",
+              disabled: it.status === "running",
+            });
+            ta.addEventListener("input", () => {
+              it.text = ta.value;
+              it.chunks = [];
+              it.edited = true;
+            });
+            cardChildren.push(label, ta);
+          }
+
+          frag.append(el("article", { className: "wt-card" }, ...cardChildren));
+
+          if (performance.now() >= deadline) {
+            await yieldToMain();
+            if (myRender !== renderSeq) return;
+            deadline = performance.now() + 35;
+          }
+        }
+
+        container.replaceChildren(frag);
+        updateTelemetry();
+        syncButtons();
+      }
+
+      async function loadStarterBatch({ autoRun = false } = {}) {
+        if (busy || readingSource) return;
+        const myEpoch = ++queueEpoch;
+        readingSource = true;
+        uploadErrorPending = false;
+        syncButtons();
+        // Curated multilingual starter batch: French (Rimbaud), German (VoxPopuli), English (JFK short 2.5s)
+        const starter = [PRESET_CLIPS[1], PRESET_CLIPS[3], PRESET_CLIPS[7]];
+        const nextItems = [];
+        try {
+          for (const preset of starter) {
+            const pcm = await fetchPresetPcm(preset);
+            if (myEpoch !== queueEpoch) return;
+            nextItems.push({
+              id: nextItemId++,
+              label: preset.shortLabel,
+              pcm,
+              durationSec: pcm.length / SAMPLE_RATE,
+              status: "pending",
+              text: "",
+              chunks: [],
+              ms: 0,
+              speedup: 0,
+              nanCount: 0,
+              usedLanguage: "",
+              detectedLang: "",
+              detectedProb: 0,
+              task: "",
+              edited: false,
+              errorMsg: "",
+            });
+          }
+          items = nextItems;
+          await renderList();
+          if (myEpoch !== queueEpoch) return;
+          readingSource = false;
+          if (autoRun && modelReady && !busy && !uploadErrorPending) {
+            void runBatchQueue();
+          } else {
+            setStatus(`Loaded ${items.length} multilingual ledgered starter clips.`);
+          }
+        } catch (err) {
+          if (myEpoch !== queueEpoch) return;
+          uploadErrorPending = true;
+          setStatus(`Could not load starter batch: ${err?.message ?? err}`, "err");
+        } finally {
+          if (myEpoch === queueEpoch) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function addFiles(fileList) {
+        if (busy || readingSource) return;
+        const myEpoch = ++queueEpoch;
+        readingSource = true;
+        syncButtons();
+        const files = [...(fileList || [])];
+        if (!files.length) {
+          readingSource = false;
+          syncButtons();
+          return;
+        }
+        let decodeFailures = 0;
+        let firstError = "";
+        try {
+          for (const file of files) {
+            try {
+              const pcm = await decodeAudioToMono16k(file);
+              if (myEpoch !== queueEpoch) return;
+              if (!pcm.length) throw new Error("Decoded file contains 0 samples.");
+              items.push({
+                id: nextItemId++,
+                label: file.name,
+                pcm,
+                durationSec: pcm.length / SAMPLE_RATE,
+                status: "pending",
+                text: "",
+                chunks: [],
+                ms: 0,
+                speedup: 0,
+                nanCount: 0,
+                usedLanguage: "",
+                detectedLang: "",
+                detectedProb: 0,
+                task: "",
+                edited: false,
+                errorMsg: "",
+              });
+            } catch (err) {
+              if (myEpoch !== queueEpoch) return;
+              decodeFailures += 1;
+              if (!firstError) firstError = err?.message ?? String(err);
+              items.push({
+                id: nextItemId++,
+                label: file.name,
+                pcm: null,
+                durationSec: 0,
+                status: "error",
+                text: "",
+                chunks: [],
+                ms: 0,
+                speedup: 0,
+                nanCount: 0,
+                usedLanguage: "",
+                detectedLang: "",
+                detectedProb: 0,
+                task: "",
+                edited: false,
+                errorMsg: `Could not decode ${file.name}: ${err?.message ?? err}`,
+              });
+            }
+          }
+          await renderList();
+          if (myEpoch !== queueEpoch) return;
+          readingSource = false;
+          if (decodeFailures > 0) {
+            uploadErrorPending = true;
+            setStatus(`${decodeFailures} file(s) failed to decode (${firstError}).`, "err");
+          } else {
+            uploadErrorPending = false;
+            setStatus(`Queued ${files.length} audio file(s). Click Run batch queue to process.`);
+          }
+        } finally {
+          if (myEpoch === queueEpoch) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      function resetInterruptedItems() {
+        let changed = false;
+        for (const it of items) {
+          if (it.status === "running") {
+            it.status = "pending";
+            changed = true;
+          }
+        }
+        if (changed) void renderList();
+        else syncButtons();
+      }
+
+      async function runBatchQueue({ onlyPending = false } = {}) {
+        if (!modelReady || busy || readingSource) return;
+        const runnableCount = items.filter((it) =>
+          it.pcm && it.pcm.length > 0 && it.status !== "error" &&
+          (!onlyPending || it.status === "pending")
+        ).length;
+        if (!runnableCount) return;
+
+        const mySeq = ++queueSeq;
+        const myEpoch = queueEpoch;
+        const language = $("batchLang").value || "auto";
+        const task = $("batchTask").value === "translate" ? "translate" : "transcribe";
+        uploadErrorPending = false;
+        cancelRequested = false;
+        busy = true;
+        syncButtons();
+
+        let processed = 0;
+        try {
+          for (let i = 0; i < items.length; i++) {
+            if (cancelRequested || mySeq !== queueSeq || myEpoch !== queueEpoch || !modelReady) break;
+            const it = items[i];
+            if (!it.pcm || !it.pcm.length || it.status === "error") continue;
+            if (onlyPending && it.status === "done") continue;
+
+            it.status = "running";
+            await renderList();
+            if (cancelRequested || mySeq !== queueSeq || myEpoch !== queueEpoch) {
+              it.status = "pending";
+              await renderList();
+              break;
+            }
+            setStatus(`Processing clip ${i + 1} / ${items.length} (${task}, lang=${language}): ${it.label}…`);
+            const res = await engine.transcribe(it.pcm, {
+              audioDur: it.durationSec,
+              language,
+              task,
+              detectLanguage: true,
+              returnTimestamps: true,
+            });
+            if (mySeq !== queueSeq || myEpoch !== queueEpoch) return;
+
+            it.status = "done";
+            it.text = res.text || "";
+            it.chunks = res.chunks || [];
+            it.edited = false;
+            it.ms = res.ms;
+            it.speedup = res.speedup || 0;
+            it.nanCount = res.nanCount || 0;
+            it.usedLanguage = res.usedLanguage || "";
+            it.detectedLang = res.detectedLang || "";
+            it.detectedProb = res.detectedProb || 0;
+            it.task = res.task || task;
+            processed += 1;
+            await renderList();
+            if (cancelRequested) break;
+          }
+
+          if (mySeq !== queueSeq || myEpoch !== queueEpoch) return;
+          if (cancelRequested) {
+            setStatus(`Batch queue cancelled after ${processed} completed clip(s). Remaining clips stay queued.`);
+          } else {
+            const done = completedItems();
+            const totalMs = done.reduce((a, b) => a + (b.ms || 0), 0);
+            setStatus(`Batch complete: ${done.length} clip(s) processed (${task}) in ${totalMs} ms.`, "ok");
+          }
+        } catch (err) {
+          if (mySeq !== queueSeq || myEpoch !== queueEpoch) return;
+          resetInterruptedItems();
+          if (isDisposedError(err)) return;
+          setStatus(`Batch processing failed: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySeq === queueSeq) {
+            busy = false;
+            cancelRequested = false;
+            resetInterruptedItems();
+            syncButtons();
+          }
+        }
+      }
+
+      function buildBatchCueItems(done) {
+        const cues = [];
+        let cursor = 0;
+        for (const it of done) {
+          if (it.chunks?.length) {
+            for (const ch of it.chunks) {
+              cues.push({
+                startSec: cursor + ch.start,
+                endSec: cursor + Math.max(ch.start + 0.2, ch.end),
+                text: ch.text,
+              });
+            }
+          } else {
+            cues.push({
+              startSec: cursor,
+              endSec: cursor + Math.max(0.2, it.durationSec),
+              text: it.text || "(no speech detected)",
+            });
+          }
+          cursor += Math.max(0.2, it.durationSec);
+        }
+        return cues;
+      }
+
+      $("batchLang").addEventListener("change", () => {
+        if (busy || readingSource) return;
+        for (const it of items) {
+          if (it.status === "done") {
+            it.status = "pending";
+            it.text = "";
+            it.chunks = [];
+            it.ms = 0;
+            it.speedup = 0;
+            it.nanCount = 0;
+            it.edited = false;
+          }
+        }
+        void renderList();
+        setStatus(`Language updated to ${$("batchLang").value}. Click Run batch queue to re-run.`);
+      });
+      $("batchTask").addEventListener("change", () => {
+        if (busy || readingSource) return;
+        for (const it of items) {
+          if (it.status === "done") {
+            it.status = "pending";
+            it.text = "";
+            it.chunks = [];
+            it.ms = 0;
+            it.speedup = 0;
+            it.nanCount = 0;
+            it.edited = false;
+          }
+        }
+        void renderList();
+        setStatus(`Output mode updated to ${$("batchTask").value}. Click Run batch queue to re-run.`);
+      });
+
+      $("runBatchBtn").addEventListener("click", () => void runBatchQueue({ onlyPending: false }));
+      $("cancelBatchBtn").addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        setStatus("Cancelling batch queue after current clip finishes…");
+      });
+      $("starterBtn").addEventListener("click", () => {
+        if (busy || readingSource) return;
+        void loadStarterBatch({ autoRun: false });
+      });
+      $("clearBtn").addEventListener("click", () => {
+        if (busy || readingSource) return;
+        queueEpoch += 1;
+        uploadErrorPending = false;
+        items = [];
+        void renderList();
+        setStatus("Batch queue cleared.");
+      });
+
+      $("batchFileInput").addEventListener("change", (e) => {
+        if (e.target.files?.length) void addFiles(e.target.files);
+        e.target.value = "";
+      });
+      const unbindDrop = bindDropZone($("batchDropZone"), (files) => {
+        if (files?.length) void addFiles(files);
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = completedItems().map((it, idx) => ({
+          index: idx + 1,
+          clip: it.label,
+          status: it.status,
+          detected_lang: it.detectedLang || "",
+          used_lang: it.usedLanguage || "",
+          task: it.task || "",
+          duration_sec: it.durationSec.toFixed(2),
+          latency_ms: it.ms,
+          speedup_x: it.speedup.toFixed(2),
+          nan_count: it.nanCount,
+          transcript: it.text,
+        }));
+        const csv = formatCsvRows(rows, CSV_HEADERS);
+        triggerBlobDownload("whisper-tiny-batch.csv", csv, "text/csv;charset=utf-8");
+      });
+      $("exportSrtBtn").addEventListener("click", () => {
+        const done = completedItems();
+        if (!done.length) return;
+        const cues = buildBatchCueItems(done);
+        triggerBlobDownload("whisper-tiny-batch.srt", formatSrt(cues), "application/x-subrip;charset=utf-8");
+      });
+      $("exportVttBtn").addEventListener("click", () => {
+        const done = completedItems();
+        if (!done.length) return;
+        const cues = buildBatchCueItems(done);
+        triggerBlobDownload("whisper-tiny-batch.vtt", formatVtt(cues), "text/vtt;charset=utf-8");
+      });
+      $("exportMdBtn").addEventListener("click", () => {
+        const done = completedItems();
+        if (!done.length) return;
+        triggerBlobDownload("whisper-tiny-batch.md", formatMarkdown(done), "text/markdown;charset=utf-8");
+      });
+      $("exportJsonBtn").addEventListener("click", () => {
+        const done = completedItems();
+        if (!done.length) return;
+        const json = formatJsonExport({
+          clipCount: done.length,
+          items: done.map((it, idx) => ({
+            index: idx + 1,
+            clip: it.label,
+            detectedLanguage: it.detectedLang,
+            usedLanguage: it.usedLanguage,
+            task: it.task,
+            durationSec: Number(it.durationSec.toFixed(3)),
+            latencyMs: it.ms,
+            speedupX: Number(it.speedup.toFixed(2)),
+            nanCount: it.nanCount,
+            chunks: it.chunks,
+            transcript: it.text,
+          })),
+        });
+        triggerBlobDownload("whisper-tiny-batch.json", json, "application/json;charset=utf-8");
+      });
+
+      populateLanguages();
+      void loadStarterBatch({ autoRun: false });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Whisper-Tiny Multilingual",
+        model: {
+          modelId: "Xenova/whisper-tiny",
+          runtime: "transformers.js",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (busy || readingSource || uploadErrorPending) return;
+          if (items.some((it) => it.status === "pending")) {
+            void runBatchQueue({ onlyPending: true });
+          } else {
+            setStatus("Whisper-Tiny Multilingual ready — add audio files or run the batch queue.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncButtons();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          queueSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          resetInterruptedItems();
+          engine.dispose(reason || "Whisper-Tiny released from memory");
+        },
+        onDispose: () => {
+          queueSeq += 1;
+          modelReady = false;
+          busy = false;
+          cancelRequested = false;
+          uploadErrorPending = false;
+          resetInterruptedItems();
+          syncButtons();
+          const msg = formatDisposeStatus("Whisper-Tiny Multilingual", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        queueSeq += 1;
+        queueEpoch += 1;
+        busy = false;
+        readingSource = false;
+        unbindDrop();
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
