@@ -498,7 +498,7 @@ export function wireDropZone(
   input.addEventListener("change", onChange);
   if (win && typeof win.addEventListener === "function") {
     win.addEventListener("drop", clearHover, true);
-    win.addEventListener("dragend", clearHover);
+    win.addEventListener("dragend", clearHover, true);
   }
   return () => {
     zone.removeEventListener("dragenter", onOver);
@@ -508,7 +508,7 @@ export function wireDropZone(
     input.removeEventListener("change", onChange);
     if (win && typeof win.removeEventListener === "function") {
       win.removeEventListener("drop", clearHover, true);
-      win.removeEventListener("dragend", clearHover);
+      win.removeEventListener("dragend", clearHover, true);
     }
   };
 }

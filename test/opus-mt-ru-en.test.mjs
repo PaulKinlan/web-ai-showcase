@@ -213,10 +213,22 @@ test("lossless sanitized SRT, RFC 4180 CSV (incl. 0 rows & OWASP formula defense
   assert.equal(cues.length, 5);
   assert.equal(cues[0].timingLine, "00:00:01,200 --> 00:00:04,500");
 
-  // Lossless sanitized SRT collapses /-{2,}>/g and blank lines in cue body
+  // Lossless sanitized SRT collapses /-{2,}>/g and whitespace-only blank lines in cue body
   assert.equal(
-    sanitizeSrtBody("Step 1 --> Step 2\n\n\nNext ---> line"),
+    sanitizeSrtBody("Step 1 --> Step 2\n   \t  \n\nNext ---> line"),
     "Step 1 → Step 2\nNext → line",
+  );
+  assert.equal(formatSrt([]), "");
+  assert.equal(
+    formatSrt([{
+      index: "1",
+      timingLine: "00:00:01,000 --> 00:00:02,000",
+      sourceText: "Привет",
+      translation: "",
+    }], {
+      bilingual: true,
+    }),
+    "1\n00:00:01,000 --> 00:00:02,000\nПривет\n",
   );
   const dirtyCues = [
     {
@@ -573,6 +585,26 @@ test("all 5 routes, worker, client, CSS, and schemas pass static contracts, STAG
 
   const detectedStages = new Set();
 
+  const jsonFiles = ["_questions.json", "conformance.json"];
+  const TJS_VERSION_TOKEN_RE =
+    /@huggingface\/transformers@([0-9]+\.[0-9]+\.[0-9]+[^/ \t"'<>`\n]*)/g;
+  const checkTjsPinHygiene = (content, rel) => {
+    TJS_VERSION_TOKEN_RE.lastIndex = 0;
+    let m;
+    while ((m = TJS_VERSION_TOKEN_RE.exec(content))) {
+      assert.equal(
+        m[1],
+        "3.7.5",
+        `${rel} has unauthorized or punctuation-suffixed transformers version token "${m[1]}"`,
+      );
+    }
+  };
+
+  for (const rel of jsonFiles) {
+    const raw = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
+    checkTjsPinHygiene(raw, rel);
+  }
+
   for (const rel of routes) {
     const htmlPath = path.join(MODEL_DIR, rel);
     const html = fs.readFileSync(htmlPath, "utf8");
@@ -584,11 +616,7 @@ test("all 5 routes, worker, client, CSS, and schemas pass static contracts, STAG
     assert.match(html, /createModelLoader\(/);
     assert.equal(html.includes(".innerHTML"), false, `${rel} must not use .innerHTML`);
     assert.equal(/--(?:ok|err)\b/.test(html), false, `${rel} must not use --ok/--err`);
-    assert.equal(
-      /@huggingface\/transformers@3\.7\.5[.,;:!?)]/.test(html),
-      false,
-      `${rel} must not place punctuation immediately after @huggingface/transformers@3.7.5`,
-    );
+    checkTjsPinHygiene(html, rel);
 
     if (rel === "multi-model/index.html") {
       assert.match(html, /<div\s+data-model-pack><\/div>/);
@@ -638,11 +666,7 @@ test("all 5 routes, worker, client, CSS, and schemas pass static contracts, STAG
     const src = fs.readFileSync(path.join(MODEL_DIR, rel), "utf8");
     assert.equal(src.includes(".innerHTML"), false, `${rel} must not use .innerHTML`);
     assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(src), false, `${rel} must not contain raw hex colors`);
-    assert.equal(
-      /@huggingface\/transformers@3\.7\.5[.,;:!?)]/.test(src),
-      false,
-      `${rel} must not place punctuation immediately after @huggingface/transformers@3.7.5`,
-    );
+    checkTjsPinHygiene(src, rel);
     const scan = blankStringsAndComments(src);
     for (const re of NON_LITERAL_STAGE_PATTERNS) {
       re.lastIndex = 0;

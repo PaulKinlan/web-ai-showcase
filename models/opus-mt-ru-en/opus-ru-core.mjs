@@ -317,8 +317,10 @@ export function sanitizeSrtBody(text) {
   return String(text ?? "")
     .replace(/\r\n?/g, "\n")
     .replace(/-{2,}>/g, "→")
-    .replace(/\n{2,}/g, "\n")
-    .trim();
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join("\n");
 }
 
 /**
@@ -380,14 +382,16 @@ export function parseSrt(rawText) {
  * Format translated cues back into valid, lossless sanitized SubRip (.srt).
  */
 export function formatSrt(cues, { bilingual = false } = {}) {
+  const list = Array.isArray(cues) ? cues : [];
+  if (list.length === 0) return "";
   return (
-    (cues || [])
+    list
       .map((cue, idx) => {
         const num = sanitizeSrtBody(cue.index || String(idx + 1)).replace(/\n/g, " ");
         const timing = cue.timingLine || `${cue.start} --> ${cue.end}`;
         const enBody = sanitizeSrtBody(cue.translation || "");
         const srcBody = sanitizeSrtBody(cue.sourceText || "");
-        const body = bilingual ? `${enBody}\n${srcBody}` : enBody;
+        const body = bilingual ? [enBody, srcBody].filter(Boolean).join("\n") : enBody;
         return `${num}\n${timing}\n${body}`;
       })
       .join("\n\n") + "\n"
