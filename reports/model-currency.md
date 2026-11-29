@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T04:03:03.698Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T04:05:08.792Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **408** · scanned: **408** · unique HF repos health-checked: **487**
-  (405 cited · 390 weight-serving · 45 config/tokenizer-only)
+- Built routes: **409** · scanned: **409** · unique HF repos health-checked: **489**
+  (406 cited · 391 weight-serving · 45 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -146,6 +146,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `e5-embeddings` (transformers.js, q8): `Xenova/e5-small-v2`
 - `snowflake-arctic-embed-xs` (unknown, q8): `Snowflake/snowflake-arctic-embed-xs`
 - `fashion-clip` (unknown, fp32): `Xenova/clip-vit-base-patch16`, `patrickjohncyh/fashion-clip`
+- `distilgpt2` (transformers.js, q8): `Xenova/distilgpt2`
 - `twitter-roberta-base-sentiment-latest` (unknown, q8): `Xenova/twitter-roberta-base-sentiment-latest`
 - `dinov2-image-features` (transformers.js, q8): `Xenova/dinov2-small`
 - `granite-embedding-small-english-r2` (unknown, q8): `onnx-community/granite-embedding-small-english-r2-ONNX`
