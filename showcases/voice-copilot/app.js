@@ -251,10 +251,8 @@ export class StageWorkerClient {
         job.reject(err);
         this._pumpQueue();
       } else {
-        this._loading = false;
-        const waiters = this._loadWaiters;
-        this._loadWaiters = [];
-        for (const w of waiters) w.reject(err);
+        this.disposeSeq += 1;
+        this._teardown(worker, err, { sendDispose: false });
       }
     }
   }
@@ -675,6 +673,19 @@ async function persistWorkspace(workspace) {
   return "localStorage";
 }
 
+export function resolveSpeakRunAction(activePresetId, inputText, presets = VOICE_PRESETS) {
+  const active = presets.find((p) => p.id === activePresetId) || presets[0];
+  const trimmed = String(inputText ?? "").trim();
+  if (!trimmed || (active && trimmed === active.utterance)) {
+    return {
+      mode: "preset",
+      presetId: active?.id || presets[0].id,
+      text: active?.utterance || "",
+    };
+  }
+  return { mode: "custom", presetId: null, text: trimmed };
+}
+
 // ── Main Studio Controller ───────────────────────────────────────────────────
 
 export function initVoiceCopilot({ createModelLoader, createModelPack, initStudioBar }) {
@@ -769,6 +780,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     builtinAiAvailability: "checking",
     persistMode: "Memory",
     packing: false,
+    synthesizing: false,
     running: false,
     speakingReply: false,
     bargeInTriggered: false,
@@ -1293,7 +1305,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
   }
 
   function syncControls() {
-    const busy = state.running || state.readingFile;
+    const busy = state.running || state.readingFile || state.synthesizing;
     const allVoiceReady = state.ready.stage1 &&
       state.ready.stage2 &&
       state.ready.stage3 &&
@@ -1303,7 +1315,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     speakRunBtn.disabled = busy || !state.ready.stage5 || !state.ready.stage1 ||
       !state.ready.stage2 || !state.ready.stage3 || !state.ready.stage4;
     typedRunBtn.disabled = busy || !state.ready.stage4;
-    micBtn.disabled = state.running || !state.ready.stage1 || !micGuard.isSupported();
+    micBtn.disabled = busy || !state.ready.stage1 || !micGuard.isSupported();
     micBtn.classList.toggle("is-recording", micGuard.active);
     micBtn.setAttribute("aria-pressed", String(micGuard.active));
     micBtn.textContent = micGuard.active ? "■ Stop Mic Turn" : "🎙 Live Mic (Hands-Free)";
@@ -1393,7 +1405,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
         responseConstraint: BUILTIN_AI_TOOL_SCHEMA,
       });
       const parsed = JSON.parse(raw);
-      const merged = mergeBuiltinAiToolCall(nliToolCall, parsed, state.workspace);
+      const merged = mergeBuiltinAiToolCall(nliToolCall, parsed, state.workspace, transcript);
       return {
         toolCall: merged.toolCall,
         customReply: merged.customReply,
@@ -1801,7 +1813,67 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     }
   }
 
+  async function runSpokenUtterance(
+    text,
+    {
+      sourceLabel = "Custom Spoken Command",
+      trimFrac = 1.0,
+      trailingSilenceSec = 0.25,
+      playAudio = true,
+    } = {},
+  ) {
+    const spokenText = String(text || "").trim();
+    if (!spokenText) {
+      setStatus("Enter a spoken command before running.", "err");
+      return null;
+    }
+    if (state.running || state.synthesizing || state.readingFile || state.pageUnloading) {
+      return null;
+    }
+    if (!state.ready.stage5) {
+      setStatus(
+        "Load Stage 5 (KittenTTS) to synthesize spoken command audio, or type a command below.",
+        "err",
+      );
+      return null;
+    }
+
+    clearInputError(state);
+    stopAssistantSpeech({ bargeIn: false });
+    state.synthesizing = true;
+    syncControls();
+    let pcm16 = null;
+    try {
+      setStatus(`Synthesizing spoken command waveform with KittenTTS (${state.voice})…`);
+      const ttsInput = await clients.stage5.request("synthesize", {
+        text: spokenText,
+        opts: { voice: state.voice, speed: state.speed, normalize: true },
+      });
+      const pcm24 = ttsInput.pcm instanceof Float32Array
+        ? ttsInput.pcm
+        : new Float32Array(ttsInput.pcm || []);
+      const pcm16Raw = resampleLinear(pcm24, ttsInput.rate || TTS_SAMPLE_RATE, SPEECH_SAMPLE_RATE);
+      pcm16 = sliceAndPadAudio(pcm16Raw, {
+        trimFrac,
+        trailingSilenceSec,
+        sampleRate: SPEECH_SAMPLE_RATE,
+      });
+    } catch (err) {
+      if (!isDisposedError(err)) {
+        setStatus(`Spoken preset synthesis failed: ${String(err?.message || err)}`, "err");
+      }
+      return null;
+    } finally {
+      state.synthesizing = false;
+      syncControls();
+    }
+    return await runAudioPipeline(pcm16, { sourceLabel, playAudio });
+  }
+
   async function runPreset(presetId, { playAudio = true } = {}) {
+    if (state.running || state.synthesizing || state.readingFile || state.pageUnloading) {
+      return null;
+    }
     const preset = VOICE_PRESETS.find((p) => p.id === presetId) || VOICE_PRESETS[0];
     state.activePresetId = preset.id;
     state.utterance = preset.utterance;
@@ -1811,49 +1883,31 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     syncControls();
 
     if (preset.kind === "audio-url") {
+      state.synthesizing = true;
+      syncControls();
+      let pcm16k = null;
       try {
         setStatus(`Loading ledgered human speech clip (${preset.label})…`);
         const url = new URL(preset.url, import.meta.url).href;
         const resp = await fetch(url);
         if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${preset.url}`);
-        const { pcm16k } = await decodeAudioBlobTo16k(await resp.arrayBuffer());
-        return await runAudioPipeline(pcm16k, { sourceLabel: preset.label, playAudio });
+        ({ pcm16k } = await decodeAudioBlobTo16k(await resp.arrayBuffer()));
       } catch (err) {
         setStatus(`Could not load preset clip: ${String(err?.message || err)}`, "err");
         return null;
+      } finally {
+        state.synthesizing = false;
+        syncControls();
       }
+      return await runAudioPipeline(pcm16k, { sourceLabel: preset.label, playAudio });
     }
 
-    if (!state.ready.stage5) {
-      setStatus(
-        "Load Stage 5 (KittenTTS) to synthesize spoken command audio, or type a command below.",
-        "err",
-      );
-      return null;
-    }
-
-    try {
-      setStatus(`Synthesizing spoken command waveform with KittenTTS (${state.voice})…`);
-      const ttsInput = await clients.stage5.request("synthesize", {
-        text: utteranceInput.value.trim() || preset.utterance,
-        opts: { voice: state.voice, speed: state.speed, normalize: true },
-      });
-      const pcm24 = ttsInput.pcm instanceof Float32Array
-        ? ttsInput.pcm
-        : new Float32Array(ttsInput.pcm || []);
-      const pcm16Raw = resampleLinear(pcm24, ttsInput.rate || TTS_SAMPLE_RATE, SPEECH_SAMPLE_RATE);
-      const pcm16 = sliceAndPadAudio(pcm16Raw, {
-        trimFrac: preset.trimFrac ?? 1.0,
-        trailingSilenceSec: preset.trailingSilenceSec ?? 0.2,
-        sampleRate: SPEECH_SAMPLE_RATE,
-      });
-      return await runAudioPipeline(pcm16, { sourceLabel: preset.label, playAudio });
-    } catch (err) {
-      if (!isDisposedError(err)) {
-        setStatus(`Spoken preset synthesis failed: ${String(err?.message || err)}`, "err");
-      }
-      return null;
-    }
+    return await runSpokenUtterance(preset.utterance, {
+      sourceLabel: preset.label,
+      trimFrac: preset.trimFrac ?? 1.0,
+      trailingSilenceSec: preset.trailingSilenceSec ?? 0.25,
+      playAudio,
+    });
   }
 
   async function runTypedCommand(rawText) {
@@ -1910,9 +1964,11 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
   async function handleFiles(fileList) {
     const file = Array.from(fileList || [])[0];
     if (!file) return;
-    if (state.readingFile) return;
+    if (state.readingFile || state.running || state.synthesizing) {
+      setStatus("Wait for the active voice turn to finish before loading a new file.", "err");
+      return;
+    }
 
-    state.readingFile = true;
     clearInputError(state);
     state.readingFile = true;
     syncControls();
@@ -2359,20 +2415,16 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
 
   utteranceInput.value = state.utterance;
   speakRunBtn.addEventListener("click", () => {
-    const active = VOICE_PRESETS.find((p) => p.id === state.activePresetId);
-    const kind = active?.kind === "tts-incomplete" ? "tts-incomplete" : "tts-complete";
-    if (active && active.kind === "audio-url") {
-      // Synthesize edited command when the user changed text inside utteranceInput.
-      const edited = utteranceInput.value.trim();
-      if (edited && edited !== active.utterance) {
-        state.activePresetId = "add-task";
-      }
+    const action = resolveSpeakRunAction(state.activePresetId, utteranceInput.value);
+    if (action.mode === "custom") {
+      state.activePresetId = null;
+      state.utterance = action.text;
+      sourceMetaPill.textContent = "Custom Spoken Command · 0 bytes uploaded";
+      syncControls();
+      void runSpokenUtterance(action.text, { playAudio: true });
+      return;
     }
-    if (kind === "tts-incomplete" && utteranceInput.value.trim() === active?.utterance) {
-      void runPreset(active.id, { playAudio: true });
-    } else {
-      void runPreset("add-task", { playAudio: true });
-    }
+    void runPreset(action.presetId, { playAudio: true });
   });
 
   typedRunBtn.addEventListener("click", () => void runTypedCommand(utteranceInput.value));

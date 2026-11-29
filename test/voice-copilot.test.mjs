@@ -47,6 +47,7 @@ import {
   createMicGuard,
   isDisposedError,
   registerVoiceCopilotWebMcpTools,
+  resolveSpeakRunAction,
   StageWorkerClient,
   WORKER_URLS,
 } from "../showcases/voice-copilot/app.js";
@@ -244,6 +245,45 @@ test("parseToolSlots, parseSpokenNumber, executeToolCall, and mergeBuiltinAiTool
   );
   assert.equal(merged.toolCall.args.amount, 12.25);
   assert.equal(merged.customReply, "Logged $12.25 for Team lunch.");
+
+  // Built-in AI switching tool re-parses clean args from transcript without leaking prior tool args.
+  const switched = mergeBuiltinAiToolCall(
+    addCall,
+    { tool: "add_expense" },
+    ws0,
+    "Log $19.75 for office snacks",
+  );
+  assert.equal(switched.toolCall.tool, "add_expense");
+  assert.equal(switched.toolCall.args.amount, 19.75);
+  assert.equal(switched.toolCall.args.due, undefined);
+
+  // Collision-free IDs after deleting task-1, timer-1, exp-1.
+  const afterDelete = {
+    ...ws0,
+    tasks: ws0.tasks.filter((t) => t.id !== "task-1"),
+    timers: [],
+    expenses: [],
+  };
+  const addedAfterDel = executeToolCall(afterDelete, {
+    tool: "add_task",
+    args: { title: "Check collision-free IDs", due: "Today", priority: "normal" },
+  });
+  assert.equal(addedAfterDel.nextWorkspace.tasks.length, 2);
+  const newTaskId = addedAfterDel.nextWorkspace.tasks[0].id;
+  assert.equal(newTaskId, "task-3");
+  const remaining = addedAfterDel.nextWorkspace.tasks.filter((t) => t.id !== newTaskId);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].id, "task-2");
+
+  // #speakRunBtn action routing preserves custom #utteranceInput edits and selected presets.
+  assert.deepEqual(
+    resolveSpeakRunAction("add-task", "Add a task to buy oat milk tomorrow"),
+    { mode: "custom", presetId: null, text: "Add a task to buy oat milk tomorrow" },
+  );
+  assert.deepEqual(
+    resolveSpeakRunAction("start-timer", VOICE_PRESETS[1].utterance),
+    { mode: "preset", presetId: "start-timer", text: VOICE_PRESETS[1].utterance },
+  );
 });
 
 // ── 2. DSP Resampling, Acoustic Ring, OWASP CSV, Markdown, JSON & WAV ────────
@@ -341,6 +381,21 @@ test("StageWorkerClient enforces coalesced load, FIFO queue, and dispose rejecti
   client.dispose("Released");
   await assert.rejects(p2, (err) => isDisposedError(err));
   assert.equal(spawned[0].terminated, true);
+
+  // Un-IDed worker error tears down worker and rejects loadWaiters cleanly for retry.
+  const errClient = new StageWorkerClient({
+    label: "Stage 1 Load Fail",
+    workerUrl: "https://example.invalid/worker.js",
+    workerFactory: () => {
+      const w = createFakeWorker();
+      spawned.push(w);
+      return w;
+    },
+  });
+  const failingLoad = errClient.load();
+  spawned[1].emit({ type: "error", message: "WASM instantiate failed" });
+  await assert.rejects(failingLoad, /WASM instantiate failed/);
+  assert.equal(spawned[1].terminated, true);
 });
 
 test("createMicGuard enforces echoCancellation, startGen abort guard, and clearInputError", async () => {

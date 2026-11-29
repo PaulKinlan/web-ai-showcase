@@ -654,6 +654,16 @@ export function formatClockTimer(totalSec) {
 
 // ── Stateful Workspace Reducer (Tasks, Timers, Expenses, Notes, Trace) ───────
 
+function nextPrefixedId(items, prefix) {
+  let maxId = 0;
+  const re = new RegExp(`^${prefix}-(\\d+)$`);
+  for (const item of items || []) {
+    const m = re.exec(String(item?.id || ""));
+    if (m) maxId = Math.max(maxId, Number(m[1]));
+  }
+  return `${prefix}-${maxId + 1}`;
+}
+
 export function executeToolCall(workspace, toolCall, nowIso = new Date().toISOString()) {
   const base = workspace || createInitialWorkspace();
   const next = {
@@ -670,7 +680,7 @@ export function executeToolCall(workspace, toolCall, nowIso = new Date().toISOSt
   let effectSummary = "";
 
   if (tool === "add_task") {
-    const id = `task-${next.tasks.length + 1}`;
+    const id = nextPrefixedId(next.tasks, "task");
     const item = {
       id,
       title: String(args.title || "New voice task").trim(),
@@ -698,7 +708,7 @@ export function executeToolCall(workspace, toolCall, nowIso = new Date().toISOSt
     }
   } else if (tool === "start_timer") {
     const durationSec = Math.max(5, Math.min(7200, Math.round(Number(args.durationSec) || 300)));
-    const id = `timer-${next.timers.length + 1}`;
+    const id = nextPrefixedId(next.timers, "timer");
     const label = String(args.label || "Focus Timer").trim();
     const timer = {
       id,
@@ -719,7 +729,7 @@ export function executeToolCall(workspace, toolCall, nowIso = new Date().toISOSt
     const currency = args.currency || "USD";
     const category = String(args.category || "General");
     const memo = String(args.memo || "Workspace expense").trim();
-    const id = `exp-${next.expenses.length + 1}`;
+    const id = nextPrefixedId(next.expenses, "exp");
     next.expenses.unshift({
       id,
       amount,
@@ -786,13 +796,19 @@ export function buildBuiltinAiPrompt(transcript, workspace) {
   );
 }
 
-export function mergeBuiltinAiToolCall(nliToolCall, llmJson, workspace) {
+export function mergeBuiltinAiToolCall(
+  nliToolCall,
+  llmJson,
+  workspace,
+  transcript = "",
+) {
   if (!llmJson || typeof llmJson !== "object") return { toolCall: nliToolCall, customReply: null };
   const validTool = TOOL_INTENTS.some((t) => t.name === llmJson.tool)
     ? llmJson.tool
     : nliToolCall.tool;
-  const fallback = parseToolSlots(validTool, "", workspace);
-  const args = { ...nliToolCall.args };
+  const toolChanged = validTool !== nliToolCall.tool;
+  const fallback = parseToolSlots(validTool, transcript, workspace);
+  const args = toolChanged ? { ...fallback.args } : { ...nliToolCall.args };
 
   if (validTool === "add_task") {
     if (typeof llmJson.title === "string" && llmJson.title.trim()) {
