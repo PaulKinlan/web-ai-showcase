@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T02:55:01.504Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T02:59:54.902Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **387** · scanned: **387** · unique HF repos health-checked: **452**
-  (384 cited · 369 weight-serving · 43 config/tokenizer-only)
+- Built routes: **390** · scanned: **390** · unique HF repos health-checked: **456**
+  (387 cited · 372 weight-serving · 44 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **13**
@@ -144,6 +144,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `e5-embeddings` (transformers.js, q8): `Xenova/e5-small-v2`
 - `snowflake-arctic-embed-xs` (unknown, q8): `Snowflake/snowflake-arctic-embed-xs`
 - `fashion-clip` (unknown, fp32): `Xenova/clip-vit-base-patch16`, `patrickjohncyh/fashion-clip`
+- `twitter-roberta-base-sentiment-latest` (unknown, q8): `Xenova/twitter-roberta-base-sentiment-latest`
 - `dinov2-image-features` (transformers.js, q8): `Xenova/dinov2-small`
 - `granite-embedding-small-english-r2` (unknown, q8): `onnx-community/granite-embedding-small-english-r2-ONNX`
 - `bio-clinicalbert` (transformers.js, q8): `onnx-community/Bio_ClinicalBERT-ONNX`
@@ -455,3 +456,5 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `mobilebert-squad2` (unknown, q8): `onnx-community/mobilebert-uncased-squad-v2-ONNX`
 - `opus-mt-en-romance` (unknown, q8): `Xenova/opus-mt-en-ROMANCE`
 - `deid-bert-i2b2` (unknown, q8): `onnx-community/deid_bert_i2b2-ONNX`
+- `mediapipe-selfie-segmentation` (transformers.js, q8): no explicit model id in source · config-only: `onnx-community/mediapipe_selfie_segmentation`
+- `mdbr-leaf-mt` (transformers.js, q8): `MongoDB/mdbr-leaf-mt`, `Xenova/ms-marco-MiniLM-L-6-v2`
