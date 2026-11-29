@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/sam-vit-base/practical/" />
+    <meta property="og:url" content="https://webai.show/models/sam-vit-base/practical/" />
+    <title>Practical: Batch Sticker &amp; Alpha-Cutout Workbench · SAM ViT-Base · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Extract multi-object transparent PNG cutouts locally with SAM ViT-Base (facebook/sam-vit-base -> Xenova/sam-vit-base, Apache-2.0, 106.0 MB WASM q8): cancellable batch extraction queue, cropped RGBA PNG downloads, bounding boxes, convex-hull polygons, OWASP formula-safe CSV, and upstreamModel JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../sam-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✂️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">SAM ViT-Base</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="sam-badges">
+        <span class="sam-badge">mask-generation · practical</span>
+        <span class="sam-badge sam-badge-accent">Batch Sticker Queue · Alpha PNG · Polygons · OWASP CSV/JSON</span>
+        <span class="sam-badge">WASM q8 · 106.0 MB</span>
+        <span class="sam-badge sam-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Practical: Batch Sticker &amp; Alpha-Cutout Workbench</h1>
+      <p class="lede">
+        Encode a photo once with <strong>SAM ViT-Base</strong>, click multiple objects (or load starter target
+        seeds) into an extraction queue, and extract cropped transparent <code>.png</code> alpha cutouts with
+        predicted IoU, tight bounding boxes, convex-hull polygons, and OWASP formula-safe CSV / <code>upstreamModel</code>
+        JSON export — 100% locally in your browser.
+      </p>
+      <nav class="ladder-nav" aria-label="SAM ViT-Base use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="../basics/">Basics: Ambiguity &amp; Latency</a>
+        <a href="./" aria-current="page">Practical: Batch Sticker Cutouts</a>
+        <a href="../wild/">Wild: Edge &amp; Exclusion Stress Lab</a>
+        <a href="../multi-model/">Multi-model: SlimSAM-77 vs SAM ViT-Base</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="work-h">
+        <h2 id="work-h">1 · Queue target objects &amp; extract alpha-channel stickers</h2>
+        <p class="muted">
+          Select a starter scene, upload/drop/paste your own photo, or capture a webcam snapshot. Click objects
+          on the photo to queue sticker seeds, or use the preset multi-object pack, then extract all masks off the
+          main thread with a cancellable queue.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared multi-object starter scenes"></div>
+
+        <label class="sam-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop a photo, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">PNG, JPEG, or WebP · encode once and extract unlimited transparent PNG stickers</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image to extract batch transparent PNG stickers" />
+        </label>
+
+        <div class="sam-toolbar">
+          <div class="sam-field">
+            <label for="tier-select">Ambiguity mask preference</label>
+            <select id="tier-select">
+              <option value="best" selected>Highest predicted IoU (auto)</option>
+              <option value="Sub-part">Sub-part (smallest area)</option>
+              <option value="Part">Part (medium area)</option>
+              <option value="Whole">Whole (largest area)</option>
+            </select>
+          </div>
+          <button id="seed-pack-btn" class="secondary" type="button">Queue 3 preset targets</button>
+          <button id="extract-btn" class="primary" type="button" disabled>Extract queued stickers</button>
+          <button id="cancel-btn" class="secondary" type="button" disabled>Cancel</button>
+          <button id="cam-open-btn" class="secondary" type="button">Take Photo</button>
+          <button id="clear-btn" class="secondary" type="button" disabled>Clear stickers</button>
+        </div>
+
+        <div class="sam-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device. Capture a snapshot to queue objects for cutout extraction.</p>
+          <div class="sam-toolbar">
+            <button id="cam-snap-btn" class="primary" type="button" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" class="secondary" type="button">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="sam-grid-2">
+          <div class="sam-stage">
+            <canvas
+              id="queue-canvas"
+              class="sam-stage-canvas"
+              width="640"
+              height="480"
+              tabindex="0"
+              role="application"
+              aria-label="Click objects on this photo to queue them for batch alpha-cutout extraction"
+            ></canvas>
+            <p class="sam-stage-note" id="queue-note">Click any object on the photo to add a numbered sticker target pin.</p>
+          </div>
+
+          <div>
+            <div class="sam-metrics" aria-label="Batch sticker summary metrics">
+              <div class="sam-metric"><span>Queued targets</span><strong id="m-queued">0</strong></div>
+              <div class="sam-metric"><span>Extracted stickers</span><strong id="m-done">0</strong></div>
+              <div class="sam-metric"><span>Mean pred. IoU</span><strong id="m-iou">–</strong></div>
+              <div class="sam-metric"><span>Total mask area</span><strong id="m-area">–</strong></div>
+              <div class="sam-metric"><span>Encode / Mean decode</span><strong id="m-lat">–</strong></div>
+              <div class="sam-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+            </div>
+
+            <div class="sam-toolbar">
+              <button id="csv-btn" class="secondary" type="button" disabled>Export OWASP CSV</button>
+              <button id="json-btn" class="secondary" type="button" disabled>Export Polygons JSON</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sam-table-wrap">
+          <table class="sam-table">
+            <caption id="sticker-caption">Extracted transparent alpha cutouts (0 stickers)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Cutout</th>
+                <th scope="col">Target</th>
+                <th scope="col">Tier &amp; IoU</th>
+                <th scope="col">Area &amp; Coverage</th>
+                <th scope="col">BBox &amp; Hull</th>
+                <th scope="col">Decode</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="sticker-tbody">
+              <tr><td colspan="7" class="muted">Queue targets and press Extract queued stickers to generate transparent PNG cutouts.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../sam-base-client.js" data-lines="910-955">
+          <summary>Show the code — sam-base-client.js: renderCutoutCanvas() (tight-bbox RGBA alpha cutout)</summary>
+        </details>
+        <details class="show-code" data-src="../sam-base-core.mjs" data-lines="494-587">
+          <summary>Show the code — sam-base-core.mjs: computeMaskMetrics() (bbox, perimeter, compactness, convex hull)</summary>
+        </details>
+        <details class="show-code" data-src="../sam-base-core.mjs" data-lines="825-834">
+          <summary>Show the code — sam-base-core.mjs: escapeCsvCell() (OWASP formula-injection safe CSV)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/facebook/sam-vit-base" target="_blank" rel="noopener">facebook/sam-vit-base (Apache-2.0)</a></li>
+          <li><a href="https://huggingface.co/Xenova/sam-vit-base" target="_blank" rel="noopener">Xenova/sam-vit-base (105.99 MB WASM q8)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (Edge &amp; Exclusion Stress Lab) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        aggregateStickerBatch,
+        buildStickerCsvRows,
+        computeMaskMetrics,
+        formatExportCsv,
+        formatExportJson,
+        formatScore,
+        PRACTICAL_PRESETS,
+        Q8_SIZE_MB,
+        STICKER_CSV_COLUMNS,
+      } from "../sam-base-core.mjs";
+      import {
+        canvasToPngBlob,
+        closeSegmentOverlays,
+        downloadText,
+        drawInteractiveStage,
+        eventToNorm,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderCutoutCanvas,
+        renderPresetStrip,
+        resolveAccentRgb,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        SamBaseEngine,
+        sourceToWorkingFrame,
+        triggerBlobDownload,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../sam-base-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const queueCanvas = $("queue-canvas");
+      const tierSelect = $("tier-select");
+      const seedPackBtn = $("seed-pack-btn");
+      const extractBtn = $("extract-btn");
+      const cancelBtn = $("cancel-btn");
+      const clearBtn = $("clear-btn");
+      const csvBtn = $("csv-btn");
+      const jsonBtn = $("json-btn");
+
+      const engine = new SamBaseEngine();
+      let modelReady = false;
+      let busy = false;
+      let isReading = false;
+      let hasInputError = false;
+      let cancelRequested = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let nextTargetId = 1;
+
+      let currentPreset = PRACTICAL_PRESETS[0];
+      let currentFrame = null;
+      let currentObjectUrl = null;
+      let embeddedKey = null;
+      let lastEncodeMs = null;
+      let queuedTargets = []; // { id, name, x, y, label }
+      let stickers = []; // { id, imageLabel, name, points, tier, score, metrics, decodeMs, nanCount, thumbUrl, pngBlob }
+
+      const isLocked = () => busy || isReading;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function revokeStickerThumbs() {
+        for (const s of stickers) {
+          if (s.thumbUrl) {
+            try { URL.revokeObjectURL(s.thumbUrl); } catch { /* ignore */ }
+          }
+        }
+      }
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: isLocked,
+        onSnapshot: (canvas) => {
+          imgSeq += 1;
+          clearInputError();
+          strip.markActive("");
+          currentPreset = null;
+          void adoptSource(canvas, "Camera snapshot", [
+            { name: "Center subject", x: 0.50, y: 0.50, label: 1 },
+            { name: "Left object", x: 0.28, y: 0.52, label: 1 },
+          ]);
+        },
+      });
+
+      function syncControls() {
+        const lock = isLocked();
+        extractBtn.disabled = !modelReady || lock || !currentFrame || queuedTargets.length === 0;
+        cancelBtn.disabled = !busy;
+        seedPackBtn.disabled = lock || !currentFrame;
+        clearBtn.disabled = lock || (queuedTargets.length === 0 && stickers.length === 0);
+        csvBtn.disabled = lock || stickers.length === 0;
+        jsonBtn.disabled = lock || stickers.length === 0;
+        tierSelect.disabled = lock;
+        strip.setDisabled(lock);
+        fileInput.disabled = lock;
+        camCtl.sync();
+      }
+
+      function drawQueuePreview(activeOverlay = null) {
+        if (!currentFrame) return;
+        drawInteractiveStage(queueCanvas, currentFrame.canvas, {
+          overlay: activeOverlay,
+          width: currentFrame.width,
+          height: currentFrame.height,
+          points: queuedTargets.map((t) => ({ x: t.x, y: t.y, label: t.label })),
+        });
+      }
+
+      function renderTableAndSummary() {
+        $("m-queued").textContent = String(queuedTargets.length);
+        const agg = aggregateStickerBatch(stickers);
+        $("m-done").textContent = String(agg.count);
+        $("m-iou").textContent = agg.count ? formatScore(agg.meanIou) : "–";
+        $("m-area").textContent = agg.count ? `${agg.totalAreaPx.toLocaleString()} px` : "–";
+        $("m-lat").textContent = lastEncodeMs != null || agg.count
+          ? `${lastEncodeMs ?? "–"} / ${agg.count ? `${agg.meanDecodeMs} ms` : "–"}`
+          : "–";
+        $("m-nan").textContent = String(agg.totalNanCount);
+        $("sticker-caption").textContent = `Extracted transparent alpha cutouts (${stickers.length} sticker${stickers.length === 1 ? "" : "s"})`;
+
+        const tbody = $("sticker-tbody");
+        if (!stickers.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = "Queue targets and press Extract queued stickers to generate transparent PNG cutouts.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+
+        const rows = stickers.map((s) => {
+          const tr = document.createElement("tr");
+
+          const tdImg = document.createElement("td");
+          const img = document.createElement("img");
+          img.className = "sam-thumb sam-checker";
+          img.src = s.thumbUrl;
+          img.alt = `Transparent alpha cutout of ${s.name}`;
+          img.width = 56;
+          img.height = 56;
+          tdImg.append(img);
+
+          const tdName = document.createElement("td");
+          const strong = document.createElement("strong");
+          strong.textContent = s.name;
+          const sub = document.createElement("div");
+          sub.className = "mono muted";
+          sub.textContent = `${s.imageLabel} · (${s.points[0].x.toFixed(2)}, ${s.points[0].y.toFixed(2)})`;
+          tdName.append(strong, sub);
+
+          const tdTier = document.createElement("td");
+          tdTier.className = "mono";
+          tdTier.textContent = `${s.tier} · ${formatScore(s.score)}`;
+
+          const tdArea = document.createElement("td");
+          tdArea.className = "mono";
+          tdArea.textContent = `${s.metrics.area.toLocaleString()} px (${s.metrics.coveragePct.toFixed(1)}%)`;
+
+          const tdGeo = document.createElement("td");
+          tdGeo.className = "mono";
+          tdGeo.textContent = s.metrics.bbox
+            ? `${s.metrics.bbox.w}×${s.metrics.bbox.h} · ${s.metrics.polygon.length}v`
+            : "empty";
+
+          const tdMs = document.createElement("td");
+          tdMs.className = "mono";
+          tdMs.textContent = `${s.decodeMs} ms`;
+
+          const tdAct = document.createElement("td");
+          const dlBtn = document.createElement("button");
+          dlBtn.type = "button";
+          dlBtn.className = "secondary sam-row-btn";
+          dlBtn.textContent = "PNG";
+          dlBtn.setAttribute("aria-label", `Download transparent PNG cutout for ${s.name}`);
+          dlBtn.addEventListener("click", () => {
+            const slug = s.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "sticker";
+            triggerBlobDownload(s.pngBlob, `sam-sticker-${slug}.png`);
+          });
+
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "secondary sam-row-btn";
+          rmBtn.textContent = "Remove";
+          rmBtn.setAttribute("aria-label", `Remove ${s.name} sticker`);
+          rmBtn.addEventListener("click", () => {
+            if (isLocked()) return;
+            if (s.thumbUrl) {
+              try { URL.revokeObjectURL(s.thumbUrl); } catch { /* ignore */ }
+            }
+            stickers = stickers.filter((item) => item.id !== s.id);
+            renderTableAndSummary();
+            syncControls();
+          });
+          tdAct.append(dlBtn, " ", rmBtn);
+
+          tr.append(tdImg, tdName, tdTier, tdArea, tdGeo, tdMs, tdAct);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      async function ensureEmbedded(mySeq) {
+        if (!currentFrame || !modelReady) return false;
+        if (embeddedKey === currentFrame.imageKey) return true;
+        setStatus(`Encoding "${currentFrame.label}" once with ViT-B/16…`);
+        const emb = await engine.embed({
+          rgba: currentFrame.rgba,
+          width: currentFrame.width,
+          height: currentFrame.height,
+          imageKey: currentFrame.imageKey,
+        });
+        if (mySeq !== runSeq || !modelReady) return false;
+        embeddedKey = emb.imageKey;
+        if (!emb.cached) lastEncodeMs = emb.ms;
+        return true;
+      }
+
+      function pickCandidateIndex(seg, pref) {
+        if (pref !== "best") {
+          const match = seg.candidates.find((c) => c.tier === pref);
+          if (match) return match.index;
+        }
+        return seg.bestIndex;
+      }
+
+      async function runBatchExtraction() {
+        if (!modelReady || isLocked() || !currentFrame || !queuedTargets.length) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+
+        const targets = [...queuedTargets];
+        const pref = tierSelect.value;
+        let extractedNow = 0;
+
+        try {
+          if (!(await ensureEmbedded(mySeq))) return;
+          for (let i = 0; i < targets.length; i++) {
+            if (cancelRequested || mySeq !== runSeq || !modelReady) break;
+            const target = targets[i];
+            setStatus(`Extracting sticker ${i + 1} of ${targets.length}: "${target.name}"…`);
+            const seg = await engine.segment({
+              points: [{ x: target.x, y: target.y, label: target.label }],
+              overlayRgb: resolveAccentRgb(),
+            });
+            if (mySeq !== runSeq || !modelReady) {
+              closeSegmentOverlays(seg);
+              break;
+            }
+
+            const chosenIdx = pickCandidateIndex(seg, pref);
+            const mask = seg.masks[chosenIdx] || seg.bestMask;
+            const cand = seg.candidates.find((c) => c.index === chosenIdx) || seg.candidates[0];
+            const metrics = computeMaskMetrics(mask, seg.width, seg.height);
+            const cutoutCanvas = renderCutoutCanvas(
+              currentFrame.canvas,
+              mask,
+              seg.width,
+              seg.height,
+              { cropToMask: true, padding: 8 },
+            );
+            const pngBlob = await canvasToPngBlob(cutoutCanvas);
+            const thumbUrl = URL.createObjectURL(pngBlob);
+
+            drawQueuePreview(seg.overlays[chosenIdx] || seg.bestOverlay);
+            closeSegmentOverlays(seg);
+
+            stickers.unshift({
+              id: `stk-${Date.now()}-${i}`,
+              imageLabel: currentFrame.label,
+              name: target.name,
+              points: [{ x: target.x, y: target.y, label: target.label }],
+              tier: cand?.tier || "Best",
+              score: cand?.score ?? seg.bestScore,
+              metrics,
+              decodeMs: seg.ms,
+              nanCount: seg.nanCount || 0,
+              thumbUrl,
+              pngBlob,
+            });
+            extractedNow += 1;
+            renderTableAndSummary();
+            await yieldToMain();
+          }
+
+          if (mySeq === runSeq && modelReady) {
+            if (cancelRequested) {
+              setStatus(
+                `Batch extraction cancelled cleanly after ${extractedNow} of ${targets.length} stickers.`,
+              );
+            } else {
+              setStatus(
+                `Extracted ${extractedNow} transparent PNG stickers from "${currentFrame.label}" (encode ${lastEncodeMs ?? 0} ms, mean decode ${aggregateStickerBatch(stickers).meanDecodeMs} ms).`,
+                { ok: true },
+              );
+            }
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Batch extraction failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function adoptSource(source, label, initialTargets = [], objectUrl = null) {
+        clearInputError();
+        runSeq += 1;
+        busy = false;
+        isReading = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        embeddedKey = null;
+        lastEncodeMs = null;
+
+        const frame = sourceToWorkingFrame(source);
+        currentFrame = {
+          ...frame,
+          imageKey: `${label}-${Date.now()}-${imgSeq}`,
+          label,
+        };
+        queuedTargets = initialTargets.map((t) => ({
+          id: nextTargetId++,
+          name: t.name || `Object #${nextTargetId}`,
+          x: t.x,
+          y: t.y,
+          label: t.label ?? 1,
+        }));
+        drawQueuePreview();
+        renderTableAndSummary();
+        syncControls();
+        setStatus(
+          modelReady
+            ? `Loaded "${label}" with ${queuedTargets.length} queued target(s). Click more objects or press Extract queued stickers.`
+            : `Loaded "${label}". Initialise SAM ViT-Base above to extract stickers.`,
+        );
+      }
+
+      async function selectPreset(preset) {
+        if (isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const myImgSeq = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive(preset.id);
+        currentPreset = preset;
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          isReading = false;
+          syncControls();
+          await adoptSource(img, preset.label, preset.multiTargets || [preset.defaultPoint]);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myImgSeq === imgSeq) {
+            isReading = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const myImgSeq = ++imgSeq;
+        isReading = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          isReading = false;
+          syncControls();
+          strip.markActive("");
+          currentPreset = null;
+          await adoptSource(
+            img,
+            name,
+            [{ name: "Primary subject", x: 0.5, y: 0.5, label: 1 }],
+            objectUrl,
+          );
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myImgSeq === imgSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+      }
+
+      const strip = renderPresetStrip($("sample-strip"), PRACTICAL_PRESETS, (p) => void selectPreset(p), {
+        activeId: PRACTICAL_PRESETS[0].id,
+      });
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          imgSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: isLocked });
+
+      queueCanvas.addEventListener("click", (e) => {
+        if (!currentFrame || isLocked()) return;
+        const pos = eventToNorm(queueCanvas, e);
+        queuedTargets.push({
+          id: nextTargetId++,
+          name: `Target #${queuedTargets.length + 1}`,
+          x: pos.x,
+          y: pos.y,
+          label: 1,
+        });
+        drawQueuePreview();
+        renderTableAndSummary();
+        syncControls();
+        setStatus(`Queued Target #${queuedTargets.length} at (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}).`);
+      });
+
+      seedPackBtn.addEventListener("click", () => {
+        if (!currentFrame || isLocked()) return;
+        const seeds = currentPreset?.multiTargets || [
+          { name: "Center target", x: 0.50, y: 0.50, label: 1 },
+          { name: "Left target", x: 0.27, y: 0.52, label: 1 },
+          { name: "Right target", x: 0.73, y: 0.52, label: 1 },
+        ];
+        queuedTargets = seeds.map((t) => ({
+          id: nextTargetId++,
+          name: t.name,
+          x: t.x,
+          y: t.y,
+          label: 1,
+        }));
+        drawQueuePreview();
+        renderTableAndSummary();
+        syncControls();
+        setStatus(`Loaded ${queuedTargets.length} starter targets into extraction queue.`);
+      });
+
+      extractBtn.addEventListener("click", () => void runBatchExtraction());
+      cancelBtn.addEventListener("click", () => {
+        cancelRequested = true;
+        setStatus("Cancelling batch extraction after current sticker finishes…");
+      });
+
+      clearBtn.addEventListener("click", () => {
+        if (isLocked()) return;
+        queuedTargets = [];
+        revokeStickerThumbs();
+        stickers = [];
+        drawQueuePreview();
+        renderTableAndSummary();
+        syncControls();
+        setStatus("Cleared queued targets and stickers.");
+      });
+
+      csvBtn.addEventListener("click", () => {
+        if (!stickers.length) return;
+        const csv = formatExportCsv(buildStickerCsvRows(stickers), STICKER_CSV_COLUMNS);
+        downloadText(csv, "sam-vit-base-stickers.csv", "text/csv;charset=utf-8");
+      });
+
+      jsonBtn.addEventListener("click", () => {
+        if (!stickers.length) return;
+        const payload = {
+          summary: aggregateStickerBatch(stickers),
+          stickers: stickers.map((s) => ({
+            id: s.id,
+            sourceImage: s.imageLabel,
+            targetLabel: s.name,
+            points: s.points,
+            tier: s.tier,
+            predictedIoU: Number(s.score.toFixed(4)),
+            areaPx: s.metrics.area,
+            coveragePct: Number(s.metrics.coveragePct.toFixed(2)),
+            bbox: s.metrics.bbox,
+            perimeterPx: s.metrics.perimeter,
+            compactness: Number(s.metrics.compactness.toFixed(4)),
+            convexHullPolygon: s.metrics.polygon,
+            decodeMs: s.decodeMs,
+            nanCount: s.nanCount,
+          })),
+        };
+        downloadText(
+          formatExportJson(payload),
+          "sam-vit-base-stickers-polygons.json",
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SAM ViT-Base (93.7M · 106.0 MB)",
+        model: {
+          modelId: "Xenova/sam-vit-base",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          embeddedKey = null;
+          syncControls();
+          setStatus("SAM ViT-Base ready — press Extract queued stickers or click objects on the photo.", {
+            ok: true,
+          });
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          embeddedKey = null;
+          engine.dispose("SAM ViT-Base released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          embeddedKey = null;
+          lastEncodeMs = null;
+          drawQueuePreview();
+          renderTableAndSummary();
+          syncControls();
+          setStatus("SAM ViT-Base released from memory. Weights stay cached on your device.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        camCtl.destroy();
+        revokeStickerThumbs();
+        revokeCurrentObjectUrl();
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(PRACTICAL_PRESETS[0]);
+    </script>
+  </body>
+</html>

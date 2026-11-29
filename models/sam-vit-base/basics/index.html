@@ -1,0 +1,802 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/sam-vit-base/basics/" />
+    <meta property="og:url" content="https://webai.show/models/sam-vit-base/basics/" />
+    <title>Basics: 3-Mask Ambiguity, +1/−1 Refinement Trace &amp; Encode/Decode Latency · SAM ViT-Base · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore SAM ViT-Base (facebook/sam-vit-base -> Xenova/sam-vit-base, Apache-2.0, 106.0 MB WASM q8) ambiguity-aware 3-mask breakdown (Sub-part, Part, Whole), live positive/negative click refinement trace, and 1x vision encode vs Nx prompt decode latency budget."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../sam-base.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✂️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">SAM ViT-Base</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="sam-badges">
+        <span class="sam-badge">mask-generation · basics</span>
+        <span class="sam-badge sam-badge-accent">3-Mask Ambiguity · +1/−1 Trace · 1× Encode : N× Decode</span>
+        <span class="sam-badge">WASM q8 · 106.0 MB</span>
+        <span class="sam-badge sam-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Basics: Multi-Mask Ambiguity, Click Refinement &amp; Latency Budget</h1>
+      <p class="lede">
+        See why <strong>SAM ViT-Base</strong> predicts <strong>3 nested masks</strong> from a single ambiguous click,
+        trace how adding a positive (<code>+1</code>) refinement point and a negative (<code>0</code>) exclusion point
+        reshapes mask IoU and area, and measure the exact <strong>1× vision encode : N× prompt decode</strong>
+        amortization curve locally in your browser.
+      </p>
+      <nav class="ladder-nav" aria-label="SAM ViT-Base use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: Ambiguity &amp; Latency</a>
+        <a href="../practical/">Practical: Batch Sticker Cutouts</a>
+        <a href="../wild/">Wild: Edge &amp; Exclusion Stress Lab</a>
+        <a href="../multi-model/">Multi-model: SlimSAM-77 vs SAM ViT-Base</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="arch-h">
+        <h2 id="arch-h">1 · Two-stage ViT-B/16 + Two-Way Transformer pipeline</h2>
+        <p class="muted">
+          Exact geometry from <code>facebook/sam-vit-base/config.json</code>: the ViT-B/16 image encoder runs once
+          per photo into a cached <code>[1, 256, 64, 64]</code> tensor; the 4.90 MB mask decoder runs per prompt.
+        </p>
+        <div class="sam-arch-grid" id="arch-grid"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="ambig-h">
+        <h2 id="ambig-h">2 · Multi-mask ambiguity explorer (Sub-part / Part / Whole)</h2>
+        <p class="muted">
+          Pick a starter photo, upload/drop/paste your own, or capture a webcam snapshot. Click anywhere on the
+          prompt photo (or run the default prompt) to inspect all <strong>3 multimask outputs</strong> side-by-side.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared starter photos"></div>
+
+        <label class="sam-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop an image, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Computes ViT-B/16 embeddings once and renders all 3 ambiguity hypotheses live</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image for SAM ViT-Base ambiguity exploration" />
+        </label>
+
+        <div class="sam-toolbar">
+          <button id="run-ambig-btn" class="primary" type="button" disabled>Inspect 3 ambiguity masks</button>
+          <button id="cam-open-btn" class="secondary" type="button">Take Photo</button>
+          <button id="cancel-btn" class="secondary" type="button" disabled>Cancel</button>
+        </div>
+
+        <div class="sam-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device. Capture a snapshot to inspect ambiguity masks.</p>
+          <div class="sam-toolbar">
+            <button id="cam-snap-btn" class="primary" type="button" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" class="secondary" type="button">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="sam-grid-2">
+          <div class="sam-stage">
+            <canvas
+              id="prompt-canvas"
+              class="sam-stage-canvas"
+              width="640"
+              height="480"
+              tabindex="0"
+              role="application"
+              aria-label="Prompt image canvas. Click to move the single ambiguity test point."
+            ></canvas>
+            <p class="sam-stage-note" id="prompt-note">Click anywhere on this photo to inspect SAM's 3 nested mask outputs at that point.</p>
+          </div>
+          <div>
+            <div class="sam-metrics" aria-label="Single-click ambiguity metrics">
+              <div class="sam-metric"><span>Encode ms</span><strong id="m-enc">–</strong></div>
+              <div class="sam-metric"><span>Decode ms</span><strong id="m-dec">–</strong></div>
+              <div class="sam-metric"><span>Winner tier</span><strong id="m-win">–</strong></div>
+              <div class="sam-metric"><span>IoU spread</span><strong id="m-spread">–</strong></div>
+              <div class="sam-metric"><span>Area ratio (W/S)</span><strong id="m-ratio">–</strong></div>
+              <div class="sam-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sam-grid-3" id="triptych">
+          <article class="sam-triptych-card">
+            <h3 id="t0-title">Sub-part</h3>
+            <canvas id="t0-canvas" width="320" height="240" aria-label="Sub-part candidate mask"></canvas>
+            <p class="sam-stage-note mono" id="t0-meta">Awaiting segmentation…</p>
+          </article>
+          <article class="sam-triptych-card">
+            <h3 id="t1-title">Part</h3>
+            <canvas id="t1-canvas" width="320" height="240" aria-label="Part candidate mask"></canvas>
+            <p class="sam-stage-note mono" id="t1-meta">Awaiting segmentation…</p>
+          </article>
+          <article class="sam-triptych-card">
+            <h3 id="t2-title">Whole</h3>
+            <canvas id="t2-canvas" width="320" height="240" aria-label="Whole candidate mask"></canvas>
+            <p class="sam-stage-note mono" id="t2-meta">Awaiting segmentation…</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="trace-h">
+        <h2 id="trace-h">3 · Positive (+1) vs Negative (0) click refinement trace</h2>
+        <p class="muted">
+          Reuses the cached ViT-B/16 embedding to run a live 3-step prompt trajectory:
+          <strong>Step 1:</strong> initial <code>+1</code> foreground click →
+          <strong>Step 2:</strong> add second <code>+1</code> foreground point →
+          <strong>Step 3:</strong> add <code>0</code> negative exclusion point.
+        </p>
+        <div class="sam-toolbar">
+          <button id="run-trace-btn" class="primary" type="button" disabled>Run 3-step +1/−1 refinement trace</button>
+        </div>
+        <p id="trace-status" class="status" role="status" aria-live="polite">Ready once SAM ViT-Base loads.</p>
+        <div class="sam-metrics" aria-label="Refinement trace summary">
+          <div class="sam-metric"><span>Step 1 → Step 3 IoU Δ</span><strong id="tr-iou-d">–</strong></div>
+          <div class="sam-metric"><span>Coverage Δ</span><strong id="tr-cov-d">–</strong></div>
+          <div class="sam-metric"><span>Mean decode ms</span><strong id="tr-ms">–</strong></div>
+        </div>
+        <div class="sam-table-wrap">
+          <table class="sam-table">
+            <caption>Positive vs negative click refinement steps (live cached decoder)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Step</th>
+                <th scope="col">Prompt set</th>
+                <th scope="col">Winner tier</th>
+                <th scope="col">Predicted IoU</th>
+                <th scope="col">Area (Coverage %)</th>
+                <th scope="col">Compactness</th>
+                <th scope="col">Decode ms</th>
+              </tr>
+            </thead>
+            <tbody id="trace-tbody">
+              <tr><td colspan="7" class="muted">Run the refinement trace to measure live IoU and area deltas.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="budget-h">
+        <h2 id="budget-h">4 · Image-encoder vs prompt-decoder latency budget (1× Encode : N× Decode)</h2>
+        <p class="muted">
+          Runs 5 distinct prompt clicks against the cached <code>[1, 256, 64, 64]</code> ViT-B/16 embedding
+          (yielding cleanly with <code>yieldToMain()</code>) to measure real amortization speedup vs re-encoding
+          on every click.
+        </p>
+        <div class="sam-toolbar">
+          <button id="run-budget-btn" class="secondary" type="button" disabled>Benchmark 1× encode : 5× decode</button>
+        </div>
+        <p id="budget-status" class="status" role="status" aria-live="polite">Ready once SAM ViT-Base loads.</p>
+        <div class="sam-metrics" aria-label="Encode vs decode latency budget metrics">
+          <div class="sam-metric"><span>1× Vision encode</span><strong id="b-enc">–</strong></div>
+          <div class="sam-metric"><span>Mean prompt decode</span><strong id="b-dec">–</strong></div>
+          <div class="sam-metric"><span>Encode / Decode ratio</span><strong id="b-ratio">–</strong></div>
+          <div class="sam-metric"><span>5-click total (cached)</span><strong id="b-cached">–</strong></div>
+          <div class="sam-metric"><span>Time saved vs uncached</span><strong id="b-saved">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="109-154">
+          <summary>Show the code — worker.js: buildOverlayBitmap() (off-thread RGBA fill + 1px boundary edge)</summary>
+        </details>
+        <details class="show-code" data-src="../sam-base-core.mjs" data-lines="415-465">
+          <summary>Show the code — sam-base-core.mjs: labelAmbiguityMasks() (Sub-part / Part / Whole ordering)</summary>
+        </details>
+        <details class="show-code" data-src="../sam-base-core.mjs" data-lines="736-756">
+          <summary>Show the code — sam-base-core.mjs: summarizeLatencyBudget() (1× encode : N× decode amortization)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/facebook/sam-vit-base" target="_blank" rel="noopener">facebook/sam-vit-base (Apache-2.0)</a></li>
+          <li><a href="https://huggingface.co/Xenova/sam-vit-base" target="_blank" rel="noopener">Xenova/sam-vit-base (105.99 MB WASM q8)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Batch Sticker Cutouts) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        computeMaskMetrics,
+        formatScore,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        SAM_ARCHITECTURE_STAGES,
+        summarizeLatencyBudget,
+        summarizeRefinementTrace,
+      } from "../sam-base-core.mjs";
+      import {
+        closeSegmentOverlays,
+        drawInteractiveStage,
+        eventToNorm,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPresetStrip,
+        resolveAccentRgb,
+        resolveMediaUrl,
+        SamBaseEngine,
+        sourceToWorkingFrame,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../sam-base-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const traceStatusEl = $("trace-status");
+      const budgetStatusEl = $("budget-status");
+      const fileInput = $("file-input");
+      const promptCanvas = $("prompt-canvas");
+      const runAmbigBtn = $("run-ambig-btn");
+      const runTraceBtn = $("run-trace-btn");
+      const runBudgetBtn = $("run-budget-btn");
+      const cancelBtn = $("cancel-btn");
+
+      // Render static architecture stage cards via safe DOM nodes.
+      {
+        const cards = SAM_ARCHITECTURE_STAGES.map((stage) => {
+          const art = document.createElement("article");
+          art.className = "sam-arch-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = stage.name;
+          const pShape = document.createElement("p");
+          pShape.className = "mono";
+          pShape.textContent = stage.shape;
+          const pDet = document.createElement("p");
+          pDet.textContent = stage.detail;
+          const pNote = document.createElement("p");
+          pNote.className = "muted";
+          pNote.textContent = stage.notes;
+          art.append(h3, pShape, pDet, pNote);
+          return art;
+        });
+        $("arch-grid").replaceChildren(...cards);
+      }
+
+      const engine = new SamBaseEngine();
+      let modelReady = false;
+      let busy = false;
+      let isReading = false;
+      let hasInputError = false;
+      let cancelRequested = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+
+      let currentPreset = PRESET_IMAGES[0];
+      let currentFrame = null;
+      let currentObjectUrl = null;
+      let embeddedKey = null;
+      let lastEncodeMs = null;
+      let activePoint = { x: 0.49, y: 0.56, label: 1 };
+      let lastAmbigSeg = null;
+
+      const isLocked = () => busy || isReading;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function clearAmbigSeg() {
+        closeSegmentOverlays(lastAmbigSeg);
+        lastAmbigSeg = null;
+      }
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: isLocked,
+        onSnapshot: (canvas) => {
+          imgSeq += 1;
+          clearInputError();
+          strip.markActive("");
+          currentPreset = null;
+          void adoptSource(canvas, "Camera snapshot", { x: 0.5, y: 0.5, label: 1 });
+        },
+      });
+
+      function syncControls() {
+        const lock = isLocked();
+        runAmbigBtn.disabled = !modelReady || lock || !currentFrame;
+        runTraceBtn.disabled = !modelReady || lock || !currentFrame;
+        runBudgetBtn.disabled = !modelReady || lock || !currentFrame;
+        cancelBtn.disabled = !busy;
+        strip.setDisabled(lock);
+        fileInput.disabled = lock;
+        camCtl.sync();
+      }
+
+      function drawPromptPreview() {
+        if (!currentFrame) return;
+        drawInteractiveStage(promptCanvas, currentFrame.canvas, {
+          overlay: lastAmbigSeg?.bestOverlay || null,
+          width: currentFrame.width,
+          height: currentFrame.height,
+          points: [activePoint],
+        });
+      }
+
+      function renderTriptych(seg) {
+        if (!seg || !currentFrame) {
+          for (let i = 0; i < 3; i++) {
+            $(`t${i}-title`).textContent = ["Sub-part", "Part", "Whole"][i];
+            $(`t${i}-meta`).textContent = "Awaiting segmentation…";
+            const c = $(`t${i}-canvas`);
+            c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+          }
+          for (const id of ["m-enc", "m-dec", "m-win", "m-spread", "m-ratio"]) $(id).textContent = "–";
+          $("m-nan").textContent = "0";
+          return;
+        }
+        const ordered = [...seg.candidates].sort((a, b) => a.area - b.area || a.index - b.index);
+        ordered.forEach((cand, slot) => {
+          if (slot > 2) return;
+          const canvas = $(`t${slot}-canvas`);
+          drawInteractiveStage(canvas, currentFrame.canvas, {
+            overlay: seg.overlays[cand.index],
+            width: currentFrame.width,
+            height: currentFrame.height,
+            points: [activePoint],
+          });
+          const metrics = computeMaskMetrics(seg.masks[cand.index], seg.width, seg.height);
+          $(`t${slot}-title`).textContent = `${cand.tier}${cand.isBest ? " ★ Winner" : ""} (head #${cand.index + 1})`;
+          $(`t${slot}-meta`).textContent =
+            `IoU ${formatScore(cand.score)} · ${cand.coveragePct.toFixed(1)}% (${cand.area.toLocaleString()} px) · comp ${metrics.compactness.toFixed(2)}`;
+        });
+        const bestCand = seg.candidates.find((c) => c.index === seg.bestIndex);
+        const scores = ordered.map((c) => c.score);
+        const spread = Math.max(...scores) - Math.min(...scores);
+        const smallest = Math.max(1, ordered[0]?.area || 1);
+        const largest = ordered[ordered.length - 1]?.area || smallest;
+        $("m-enc").textContent = lastEncodeMs != null ? `${lastEncodeMs} ms` : "–";
+        $("m-dec").textContent = `${seg.ms} ms`;
+        $("m-win").textContent = `${bestCand?.tier || "Best"} (${formatScore(seg.bestScore)})`;
+        $("m-spread").textContent = `${spread.toFixed(3)} IoU`;
+        $("m-ratio").textContent = `${(largest / smallest).toFixed(1)}×`;
+        $("m-nan").textContent = String(seg.nanCount || 0);
+      }
+
+      async function ensureEmbedded(mySeq) {
+        if (!currentFrame || !modelReady) return false;
+        if (embeddedKey === currentFrame.imageKey) return true;
+        setStatus(`Encoding "${currentFrame.label}" once with ViT-B/16…`);
+        const emb = await engine.embed({
+          rgba: currentFrame.rgba,
+          width: currentFrame.width,
+          height: currentFrame.height,
+          imageKey: currentFrame.imageKey,
+        });
+        if (mySeq !== runSeq || !modelReady) return false;
+        embeddedKey = emb.imageKey;
+        if (!emb.cached) lastEncodeMs = emb.ms;
+        return true;
+      }
+
+      async function runAmbiguityInspect() {
+        if (!modelReady || isLocked() || !currentFrame) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+        try {
+          if (!(await ensureEmbedded(mySeq))) return;
+          setStatus(`Decoding 3 ambiguity masks at (${activePoint.x.toFixed(2)}, ${activePoint.y.toFixed(2)})…`);
+          const seg = await engine.segment({ points: [activePoint], overlayRgb: resolveAccentRgb() });
+          if (mySeq !== runSeq || !modelReady) {
+            closeSegmentOverlays(seg);
+            return;
+          }
+          clearAmbigSeg();
+          lastAmbigSeg = seg;
+          drawPromptPreview();
+          renderTriptych(seg);
+          setStatus(
+            `Rendered all 3 ambiguity masks for "${currentFrame.label}" (encode ${lastEncodeMs ?? 0} ms, decode ${seg.ms} ms).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Ambiguity pass failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runRefinementTrace() {
+        if (!modelReady || isLocked() || !currentFrame) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+        traceStatusEl.textContent = "Running 3-step +1/−1 refinement trace…";
+
+        const p1 = activePoint;
+        const p2 = currentPreset?.refinePlus || {
+          x: Math.min(0.85, p1.x + 0.12),
+          y: Math.min(0.85, p1.y + 0.08),
+          label: 1,
+        };
+        const p3 = currentPreset?.refineMinus || {
+          x: p1.x > 0.5 ? 0.14 : 0.86,
+          y: 0.16,
+          label: 0,
+        };
+
+        const stepsSpec = [
+          { label: "1. Single +1 click", points: [p1] },
+          { label: "2. +1 foreground refinement", points: [p1, p2] },
+          { label: "3. +1 / −1 background exclusion", points: [p1, p2, p3] },
+        ];
+
+        const recorded = [];
+        try {
+          if (!(await ensureEmbedded(mySeq))) return;
+          for (const step of stepsSpec) {
+            if (cancelRequested || mySeq !== runSeq || !modelReady) break;
+            traceStatusEl.textContent = `Decoding ${step.label}…`;
+            const seg = await engine.segment({ points: step.points, overlayRgb: resolveAccentRgb() });
+            if (mySeq !== runSeq || !modelReady) {
+              closeSegmentOverlays(seg);
+              break;
+            }
+            const bestCand = seg.candidates.find((c) => c.index === seg.bestIndex);
+            const metrics = computeMaskMetrics(seg.bestMask, seg.width, seg.height);
+            recorded.push({
+              label: step.label,
+              points: step.points,
+              tier: bestCand?.tier || "Best",
+              score: seg.bestScore,
+              area: metrics.area,
+              coveragePct: metrics.coveragePct,
+              compactness: metrics.compactness,
+              decodeMs: seg.ms,
+            });
+            // Show live updated overlay on the prompt canvas for each refinement step.
+            drawInteractiveStage(promptCanvas, currentFrame.canvas, {
+              overlay: seg.bestOverlay,
+              width: currentFrame.width,
+              height: currentFrame.height,
+              points: step.points,
+            });
+            closeSegmentOverlays(seg);
+            await yieldToMain();
+          }
+
+          if (recorded.length) {
+            const summary = summarizeRefinementTrace(recorded);
+            const fmtSigned = (v, unit = "") => `${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(3)}${unit}`;
+            $("tr-iou-d").textContent = fmtSigned(summary.iouDelta);
+            $("tr-cov-d").textContent = `${summary.coverageDeltaPct >= 0 ? "+" : "-"}${Math.abs(summary.coverageDeltaPct).toFixed(1)}%`;
+            $("tr-ms").textContent = `${summary.meanDecodeMs} ms`;
+
+            const rows = recorded.map((r) => {
+              const tr = document.createElement("tr");
+              const ptText = r.points
+                .map((p) => `${p.label === 0 ? "−" : "+"}(${p.x.toFixed(2)},${p.y.toFixed(2)})`)
+                .join(" ");
+              const cols = [
+                r.label,
+                ptText,
+                r.tier,
+                formatScore(r.score),
+                `${r.area.toLocaleString()} px (${r.coveragePct.toFixed(1)}%)`,
+                r.compactness.toFixed(3),
+                `${r.decodeMs} ms`,
+              ];
+              cols.forEach((txt, i) => {
+                const td = document.createElement("td");
+                if (i >= 1) td.className = "mono";
+                td.textContent = txt;
+                tr.append(td);
+              });
+              return tr;
+            });
+            $("trace-tbody").replaceChildren(...rows);
+            traceStatusEl.textContent = cancelRequested
+              ? `Refinement trace cancelled after ${recorded.length} of 3 steps.`
+              : `Completed 3-step refinement trace (mean decode ${summary.meanDecodeMs} ms).`;
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          traceStatusEl.textContent = `Trace failed: ${err?.message || err}`;
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runLatencyBudget() {
+        if (!modelReady || isLocked() || !currentFrame) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+        budgetStatusEl.textContent = "Benchmarking 1× cached encode vs 5× prompt decodes…";
+
+        const gridPts = [
+          { x: 0.30, y: 0.35, label: 1 },
+          { x: 0.70, y: 0.35, label: 1 },
+          { x: 0.50, y: 0.50, label: 1 },
+          { x: 0.30, y: 0.68, label: 1 },
+          { x: 0.70, y: 0.68, label: 1 },
+        ];
+        const decodeTimings = [];
+        try {
+          if (!(await ensureEmbedded(mySeq))) return;
+          for (let i = 0; i < gridPts.length; i++) {
+            if (cancelRequested || mySeq !== runSeq || !modelReady) break;
+            budgetStatusEl.textContent = `Running cached decode ${i + 1} of ${gridPts.length}…`;
+            const seg = await engine.segment({ points: [gridPts[i]], overlayRgb: resolveAccentRgb() });
+            closeSegmentOverlays(seg);
+            if (mySeq !== runSeq || !modelReady) break;
+            decodeTimings.push(seg.ms);
+            await yieldToMain();
+          }
+          if (decodeTimings.length) {
+            const b = summarizeLatencyBudget(lastEncodeMs ?? 0, decodeTimings);
+            $("b-enc").textContent = `${b.encodeMs} ms`;
+            $("b-dec").textContent = `${b.meanDecodeMs} ms`;
+            $("b-ratio").textContent = b.amortizationRatio > 0 ? `${b.amortizationRatio.toFixed(1)}× faster` : "–";
+            $("b-cached").textContent = `${b.cachedTotalMs} ms (${b.clickCount} clicks)`;
+            $("b-saved").textContent = `${b.savedMs} ms saved`;
+            budgetStatusEl.textContent = cancelRequested
+              ? `Benchmark stopped after ${b.clickCount} clicks.`
+              : `Measured 1× encode (${b.encodeMs} ms) : ${b.clickCount}× decode (mean ${b.meanDecodeMs} ms) — ${b.amortizationRatio.toFixed(1)}× per-click speedup.`;
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          budgetStatusEl.textContent = `Benchmark failed: ${err?.message || err}`;
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function adoptSource(source, label, initialPoint = null, objectUrl = null) {
+        clearInputError();
+        runSeq += 1;
+        busy = false;
+        isReading = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        clearAmbigSeg();
+        embeddedKey = null;
+        lastEncodeMs = null;
+
+        const frame = sourceToWorkingFrame(source);
+        currentFrame = {
+          ...frame,
+          imageKey: `${label}-${Date.now()}-${imgSeq}`,
+          label,
+        };
+        activePoint = initialPoint ? { ...initialPoint } : { x: 0.5, y: 0.5, label: 1 };
+        drawPromptPreview();
+        renderTriptych(null);
+        syncControls();
+        if (modelReady) await runAmbiguityInspect();
+        else setStatus(`Loaded "${label}". Initialise SAM ViT-Base above to explore 3-mask ambiguity.`);
+      }
+
+      async function selectPreset(preset) {
+        if (isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const myImgSeq = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive(preset.id);
+        currentPreset = preset;
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          isReading = false;
+          syncControls();
+          await adoptSource(img, preset.label, preset.defaultPoint);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myImgSeq === imgSeq) {
+            isReading = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const myImgSeq = ++imgSeq;
+        isReading = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          isReading = false;
+          syncControls();
+          strip.markActive("");
+          currentPreset = null;
+          await adoptSource(img, name, { x: 0.5, y: 0.5, label: 1 }, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myImgSeq === imgSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+      }
+
+      const strip = renderPresetStrip($("sample-strip"), PRESET_IMAGES, (p) => void selectPreset(p), {
+        activeId: PRESET_IMAGES[0].id,
+      });
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked,
+        onReject: (msg, { locked = false } = {}) => {
+          if (locked) {
+            setStatus(msg);
+            return;
+          }
+          imgSeq += 1;
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: isLocked });
+
+      promptCanvas.addEventListener("click", (e) => {
+        if (!currentFrame || isLocked()) return;
+        const pos = eventToNorm(promptCanvas, e);
+        activePoint = { x: pos.x, y: pos.y, label: 1 };
+        drawPromptPreview();
+        if (modelReady) void runAmbiguityInspect();
+      });
+
+      runAmbigBtn.addEventListener("click", () => void runAmbiguityInspect());
+      runTraceBtn.addEventListener("click", () => void runRefinementTrace());
+      runBudgetBtn.addEventListener("click", () => void runLatencyBudget());
+      cancelBtn.addEventListener("click", () => {
+        cancelRequested = true;
+        setStatus("Cancelling after the current decode finishes…");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SAM ViT-Base (93.7M · 106.0 MB)",
+        model: {
+          modelId: "Xenova/sam-vit-base",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          embeddedKey = null;
+          syncControls();
+          if (currentFrame && !isLocked() && !hasInputError) {
+            void runAmbiguityInspect();
+          } else {
+            setStatus("SAM ViT-Base ready — run ambiguity, refinement, or latency benchmarks.", { ok: true });
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          embeddedKey = null;
+          engine.dispose("SAM ViT-Base released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          embeddedKey = null;
+          lastEncodeMs = null;
+          clearAmbigSeg();
+          drawPromptPreview();
+          renderTriptych(null);
+          syncControls();
+          setStatus("SAM ViT-Base released from memory. Weights stay cached on your device.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        camCtl.destroy();
+        clearAmbigSeg();
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>
