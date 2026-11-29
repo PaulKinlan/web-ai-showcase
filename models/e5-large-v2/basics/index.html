@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/e5-large-v2/basics/" />
+    <meta property="og:url" content="https://webai.show/models/e5-large-v2/basics/" />
+    <title>Basics: E5 Prefix Protocol, Pooling Ablation &amp; 512-Token Ceiling · e5-large-v2</title>
+    <meta
+      name="description"
+      content="Basics lab for intfloat/e5-large-v2 (337.70 MB WASM q8): measure live query:/passage: vs symmetric vs unprefixed vs swapped prefix ablations, mean vs cls pooling + L2 normalize verification, and 128-to-512 WordPiece token budget decay."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../e5.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">e5-large-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Prefix Protocol Ablation, Pooling &amp; 512-Token Ceiling</p>
+      <h1>Inside <em>E5-large-v2</em>: <code>query:</code> / <code>passage:</code> protocol, pooling &amp; 512 tokens</h1>
+      <p class="lede">
+        Measure live why E5 demands asymmetric <code>"query: "</code> and <code>"passage: "</code> prefixes, verify
+        <code>mean</code> pooling + L2 normalization against <code>[CLS]</code> on 1024-d vectors, and audit the full
+        512-token BERT positional limit.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="e5-large-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Prefix &amp; Pooling</a>
+      <a href="../practical/">Practical · KB Deduplicator</a>
+      <a href="../wild/">Wild · 6 Stress Probes</a>
+      <a href="../multi-model/">Multi-model · Bi vs Cross</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h" style="margin-top:0">Model status</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="globalStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="prefix-h">
+        <h2 id="prefix-h" style="margin-top:0">A · Live 4-mode E5 prefix protocol ablation</h2>
+        <p class="muted">
+          The E5 model card warns that omitting or misassigning <code>query:</code> and <code>passage:</code> shifts
+          embeddings away from the contrastive retrieval subspace. Run the same triplet under all 4 prefix protocols live.
+        </p>
+
+        <div class="e5-chips" id="prefixChips" role="group" aria-label="Prefix ablation presets"></div>
+
+        <div class="e5-field">
+          <label for="pQueryInput">Retrieval query (raw text without prefix)</label>
+          <input id="pQueryInput" type="text" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="e5-grid-2">
+          <div class="e5-field">
+            <label for="pPosInput">Positive answering passage</label>
+            <textarea id="pPosInput" rows="3" spellcheck="false" style="min-block-size:5rem"></textarea>
+          </div>
+          <div class="e5-field">
+            <label for="pDistInput">Topical distractor passage</label>
+            <textarea id="pDistInput" rows="3" spellcheck="false" style="min-block-size:5rem"></textarea>
+          </div>
+        </div>
+
+        <div class="e5-toolbar">
+          <button id="prefixBtn" type="button" disabled>Run 4-mode prefix ablation</button>
+        </div>
+
+        <div class="e5-table-wrap">
+          <table class="e5-table">
+            <caption class="e5-sr-only">Live 4-mode E5 prefix protocol comparison</caption>
+            <thead>
+              <tr>
+                <th scope="col">Prefix protocol</th>
+                <th scope="col">cos(Q, Positive)</th>
+                <th scope="col">cos(Q, Distractor)</th>
+                <th scope="col">Margin (Pos − Dist)</th>
+                <th scope="col">Δ vs Asymmetric</th>
+              </tr>
+            </thead>
+            <tbody id="prefixTbody">
+              <tr><td colspan="5" class="muted">Initialise e5-large-v2 above to run the 4-mode prefix ablation.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <canvas id="prefixCanvas" class="e5-canvas" style="margin-top:0.85rem" aria-label="Prefix ablation discrimination margin chart"></canvas>
+      </section>
+
+      <section class="panel" aria-labelledby="pool-h">
+        <h2 id="pool-h" style="margin-top:0">B · Mean vs CLS pooling &amp; L2 normalization verification</h2>
+        <p class="muted">
+          <code>intfloat/e5-large-v2</code> pools all non-padding token states with attention-masked mean pooling and
+          L2-normalizes to unit length. Compare all 4 pooling/norm combinations live on 1024-d vectors.
+        </p>
+
+        <div class="e5-chips" id="poolChips" role="group" aria-label="Pooling ablation presets"></div>
+
+        <div class="e5-toolbar">
+          <button id="poolBtn" type="button" disabled>Run 4-mode pooling ablation</button>
+        </div>
+
+        <div class="e5-table-wrap">
+          <table class="e5-table">
+            <caption class="e5-sr-only">Mean vs CLS pooling and L2 normalization ablation table</caption>
+            <thead>
+              <tr>
+                <th scope="col">Pooling · Normalize</th>
+                <th scope="col">cos(A, Pos)</th>
+                <th scope="col">cos(A, Dist)</th>
+                <th scope="col">Margin (Pos − Dist)</th>
+                <th scope="col">dot(A, Pos)</th>
+                <th scope="col">|cos − dot|</th>
+                <th scope="col">‖A‖ L2 norm</th>
+              </tr>
+            </thead>
+            <tbody id="poolTbody">
+              <tr><td colspan="7" class="muted">Run the pooling ablation to measure live 1024-d norms and margins.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="trunc-h">
+        <h2 id="trunc-h" style="margin-top:0">C · 512-token BERT positional limit &amp; tail-drop audit</h2>
+        <p class="muted">
+          Unlike 256-token MiniLM models, E5-large-v2 uses the full 512-token <code>BertModel</code> context window —
+          tokens past 512 are dropped outright. Adjust filler blocks before the needle sentence and measure 128 → 512 budgets.
+        </p>
+        <div class="e5-field">
+          <label for="truncQuery">Target query</label>
+          <input id="truncQuery" type="text" value="How do I reset the primary hardware security key?" autocomplete="off" />
+        </div>
+        <div class="e5-toolbar">
+          <label class="e5-range" for="fillerRange">
+            Filler blocks before needle
+            <input id="fillerRange" type="range" min="0" max="26" step="1" value="18" />
+            <output id="fillerOut" for="fillerRange">18</output>
+          </label>
+          <button id="truncBtn" type="button" disabled>Audit 128 → 512 budgets</button>
+        </div>
+        <div class="e5-table-wrap">
+          <table class="e5-table">
+            <caption class="e5-sr-only">Live cosine score across 128, 256, 384, and 512 token budgets</caption>
+            <thead>
+              <tr>
+                <th scope="col">Budget cap</th>
+                <th scope="col">Full doc tokens</th>
+                <th scope="col">Kept tokens</th>
+                <th scope="col">cos(query, passage)</th>
+                <th scope="col">Note</th>
+              </tr>
+            </thead>
+            <tbody id="truncTbody">
+              <tr><td colspan="5" class="muted">Click Audit 128 → 512 budgets to measure positional truncation.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="e5-toks" id="truncTokens"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="122-165">
+          <summary>Show the code: exact WordPiece token budget slicing up to 512 tokens (worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../e5-core.mjs" data-lines="142-156">
+          <summary>Show the code: cosine vs dot-product equivalence verifier (e5-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to e5-large-v2 →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        buildTruncationProbeDoc,
+        cosineSimilarity,
+        formatE5Input,
+        POOLING_ABLATION_PRESETS,
+        PREFIX_ABLATION_PRESETS,
+        stripE5Prefix,
+        verifyCosineDotEquivalence,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../e5-core.mjs";
+      import { E5LargeClient, renderAblationCanvas, renderTokenPills, yieldToMain } from "../e5.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new E5LargeClient();
+
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let activePrefix = PREFIX_ABLATION_PRESETS[0];
+      let activePool = POOLING_ABLATION_PRESETS[0];
+      let lastPrefixRows = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("globalStatus");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        const el = $("globalStatus");
+        if (el.classList.contains("err")) {
+          el.textContent = "";
+          el.classList.remove("err");
+          el.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        for (const id of ["prefixBtn", "poolBtn", "truncBtn"]) {
+          $(id).disabled = !modelReady || busy;
+        }
+        for (const b of document.querySelectorAll("#prefixChips button, #poolChips button")) {
+          b.disabled = busy;
+        }
+      }
+
+      function renderChips() {
+        const pFrag = document.createDocumentFragment();
+        for (const p of PREFIX_ABLATION_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "e5-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePrefix.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            activePrefix = p;
+            $("pQueryInput").value = p.query;
+            $("pPosInput").value = p.positive;
+            $("pDistInput").value = p.distractor;
+            renderChips();
+            if (modelReady) void runPrefixAblation();
+          });
+          pFrag.append(btn);
+        }
+        $("prefixChips").replaceChildren(pFrag);
+
+        const mFrag = document.createDocumentFragment();
+        for (const p of POOLING_ABLATION_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "e5-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePool.id));
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            activePool = p;
+            renderChips();
+            if (modelReady) void runPoolingAblation();
+          });
+          mFrag.append(btn);
+        }
+        $("poolChips").replaceChildren(mFrag);
+      }
+
+      async function runPrefixAblation() {
+        if (!modelReady || busy) return;
+        const q = stripE5Prefix($("pQueryInput").value);
+        const pos = stripE5Prefix($("pPosInput").value);
+        const dist = stripE5Prefix($("pDistInput").value);
+        if (!q || !pos || !dist) {
+          hasInputError = true;
+          setStatus("Provide query, positive passage, and distractor passage before running the prefix ablation.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running 4-mode E5 prefix protocol ablation (asymmetric vs symmetric vs raw vs swapped)…");
+
+        const modes = [
+          { label: "Asymmetric (query: / passage:)", qRole: "query", dRole: "passage" },
+          { label: "Symmetric (query: / query:)", qRole: "query", dRole: "query" },
+          { label: "Unprefixed (no prefix)", qRole: "none", dRole: "none" },
+          { label: "Swapped (passage: / query:)", qRole: "passage", dRole: "query" },
+        ];
+
+        try {
+          const rows = [];
+          for (const m of modes) {
+            const res = await engine.embed(
+              [formatE5Input(q, m.qRole), formatE5Input(pos, m.dRole), formatE5Input(dist, m.dRole)],
+              { pooling: "mean", normalize: true },
+            );
+            if (mySeq !== runSeq || !modelReady) return;
+            const [vQ, vP, vD] = res.embeddings;
+            const cosPos = cosineSimilarity(vQ, vP);
+            const cosDist = cosineSimilarity(vQ, vD);
+            rows.push({
+              label: m.label,
+              cosPos,
+              cosDist,
+              margin: cosPos - cosDist,
+            });
+            await yieldToMain();
+          }
+
+          const baseMargin = rows[0].margin;
+          lastPrefixRows = rows;
+          const frag = document.createDocumentFragment();
+          rows.forEach((r, idx) => {
+            const tr = document.createElement("tr");
+            const delta = idx === 0 ? 0 : r.margin - baseMargin;
+            const cells = [
+              r.label,
+              r.cosPos.toFixed(4),
+              r.cosDist.toFixed(4),
+              `${r.margin >= 0 ? "+" : ""}${r.margin.toFixed(4)}`,
+              idx === 0 ? "baseline" : `${delta >= 0 ? "+" : ""}${delta.toFixed(4)}`,
+            ];
+            cells.forEach((text, cIdx) => {
+              const td = document.createElement("td");
+              if (cIdx > 0) td.className = "e5-mono";
+              td.textContent = text;
+              tr.append(td);
+            });
+            frag.append(tr);
+          });
+          $("prefixTbody").replaceChildren(frag);
+          renderAblationCanvas($("prefixCanvas"), rows);
+          setStatus(
+            `Prefix ablation complete: asymmetric margin +${baseMargin.toFixed(4)} vs unprefixed ${rows[2].margin >= 0 ? "+" : ""}${rows[2].margin.toFixed(4)}.`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Prefix ablation failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runPoolingAblation() {
+        if (!modelReady || busy) return;
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running 4-mode pooling & normalize ablation on "${activePool.label}"…`);
+
+        const modes = [
+          { label: "mean · normalize=true", pooling: "mean", normalize: true },
+          { label: "mean · normalize=false", pooling: "mean", normalize: false },
+          { label: "cls · normalize=true", pooling: "cls", normalize: true },
+          { label: "cls · normalize=false", pooling: "cls", normalize: false },
+        ];
+
+        try {
+          const frag = document.createDocumentFragment();
+          for (const m of modes) {
+            const res = await engine.embed([activePool.anchor, activePool.positive, activePool.distractor], {
+              pooling: m.pooling,
+              normalize: m.normalize,
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+            const [vA, vP, vD] = res.embeddings;
+            const eq = verifyCosineDotEquivalence(vA, vP);
+            const cosDist = cosineSimilarity(vA, vD);
+            const margin = eq.cos - cosDist;
+            const tr = document.createElement("tr");
+            const cells = [
+              m.label,
+              eq.cos.toFixed(4),
+              cosDist.toFixed(4),
+              `${margin >= 0 ? "+" : ""}${margin.toFixed(4)}`,
+              eq.dot.toFixed(4),
+              eq.absDiff.toExponential(2),
+              eq.normA.toFixed(4),
+            ];
+            cells.forEach((txt, idx) => {
+              const td = document.createElement("td");
+              if (idx > 0) td.className = "e5-mono";
+              td.textContent = txt;
+              tr.append(td);
+            });
+            frag.append(tr);
+            await yieldToMain();
+          }
+          $("poolTbody").replaceChildren(frag);
+          setStatus(`Pooling ablation complete on "${activePool.label}" (mean + L2 norm verified).`, { isOk: true });
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Pooling ablation failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runTruncationAudit() {
+        if (!modelReady || busy) return;
+        const q = stripE5Prefix($("truncQuery").value);
+        if (!q) {
+          hasInputError = true;
+          setStatus("Enter a target query before auditing 128 → 512 token budgets.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        const fillers = Number($("fillerRange").value) || 0;
+        const doc = buildTruncationProbeDoc(fillers);
+        const prefixedQ = formatE5Input(q, "query");
+        const prefixedDoc = formatE5Input(doc, "passage");
+        setStatus("Auditing 128 → 512 WordPiece token budgets on CPU WASM…");
+
+        try {
+          const budgets = [128, 256, 384, 512];
+          const frag = document.createDocumentFragment();
+          let lastTokens = [];
+          let fullTokens = 0;
+
+          for (const cap of budgets) {
+            const res = await engine.embed([prefixedQ, prefixedDoc], {
+              pooling: "mean",
+              normalize: true,
+              maxTokens: cap,
+              inspectTokens: cap === 512,
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+            const cos = cosineSimilarity(res.embeddings[0], res.embeddings[1]);
+            fullTokens = res.tokenCounts[1];
+            const kept = res.usedTokenCounts[1];
+            if (res.tokens?.[1]?.length) lastTokens = res.tokens[1];
+
+            const note = cap < 512 && fullTokens > cap
+              ? "Tail needle truncated by cap"
+              : fullTokens > 512
+              ? "Exceeds 512-tok BERT max_position_embeddings"
+              : "Needle preserved within 512-tok window";
+
+            const tr = document.createElement("tr");
+            [String(cap), String(fullTokens), String(kept), cos.toFixed(4), note].forEach((txt, idx) => {
+              const td = document.createElement("td");
+              if (idx < 4) td.className = "e5-mono";
+              td.textContent = txt;
+              tr.append(td);
+            });
+            frag.append(tr);
+            await yieldToMain();
+          }
+
+          $("truncTbody").replaceChildren(frag);
+          renderTokenPills($("truncTokens"), lastTokens, { seqLimit: 512, bertLimit: 512, maxShow: 120 });
+          setStatus(`512-token audit complete (${fullTokens} full WordPiece tokens).`, { isOk: true });
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Truncation audit failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("pQueryInput").value = activePrefix.query;
+      $("pPosInput").value = activePrefix.positive;
+      $("pDistInput").value = activePrefix.distractor;
+      renderChips();
+
+      for (const id of ["pQueryInput", "pPosInput", "pDistInput", "truncQuery"]) {
+        $(id).addEventListener("input", clearInputError);
+      }
+      $("fillerRange").addEventListener("input", () => {
+        clearInputError();
+        $("fillerOut").textContent = $("fillerRange").value;
+      });
+      $("prefixBtn").addEventListener("click", () => void runPrefixAblation());
+      $("poolBtn").addEventListener("click", () => void runPoolingAblation());
+      $("truncBtn").addEventListener("click", () => void runTruncationAudit());
+
+      window.addEventListener("resize", () => {
+        if (lastPrefixRows) renderAblationCanvas($("prefixCanvas"), lastPrefixRows);
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/e5-large-v2",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !lastPrefixRows) {
+            void runPrefixAblation();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          runSeq += 1;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Model released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          lastPrefixRows = null;
+          syncControls();
+          setStatus(reason ? `Released from memory (${reason}).` : "Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

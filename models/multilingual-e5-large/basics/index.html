@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/multilingual-e5-large/basics/" />
+    <meta property="og:url" content="https://webai.show/models/multilingual-e5-large/basics/" />
+    <title>Basics: Asymmetric E5 Prefix &amp; Mean vs CLS Ablation — Multilingual E5 Large · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Live on-device 4-way ablation of E5 asymmetric prefixes (query:/passage:), unprefixed inputs, symmetric query:/query:, Mean vs CLS pooling drift, and XLM-RoBERTa 250,002-vocab SentencePiece tokenization for intfloat/multilingual-e5-large."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../e5-large.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multilingual-e5-large</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · E5 Asymmetric Prefix Protocol · Mean vs CLS &amp; SentencePiece 250k</p>
+      <h1><em>Multilingual E5 Large</em>: Prefix &amp; Pooling Protocol Ablation</h1>
+      <p class="lede">
+        Measure live on-device how E5's canonical protocol (<code>pooling: "mean"</code> + asymmetric
+        <code>"query: "</code> / <code>"passage: "</code>) compares against omitting prefixes, using symmetric
+        <code>"query: "</code> on both sides, or switching to <code>pooling: "cls"</code>.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Multilingual E5 Large use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Prefix &amp; Mean vs CLS</a>
+      <a href="../practical/">Practical: 100-Lang KB Indexer</a>
+      <a href="../wild/">Wild: Stress &amp; 512-tok Cliff</a>
+      <a href="../multi-model/">Multi-model: E5 → BGE Reranker</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="ablate-h">
+        <h2 id="ablate-h" style="margin-top:0">1. Live 4-Way Protocol &amp; Pooling Ablation</h2>
+        <div id="model-loader"></div>
+
+        <div class="e5-chips" id="presetChips" role="group" aria-label="Multilingual ablation presets"></div>
+
+        <div class="e5-field">
+          <label for="queryInput">Query text (first 3 passages treated as relevant when 5+ lines; first 2 otherwise)</label>
+          <input id="queryInput" type="text" dir="auto" autocomplete="off" spellcheck="false" />
+        </div>
+
+        <div class="e5-field">
+          <label for="passagesInput">Passages (one per line; relevant cross-lingual hits first, distractors after)</label>
+          <textarea id="passagesInput" dir="auto" spellcheck="false"></textarea>
+        </div>
+
+        <div class="e5-toolbar">
+          <button id="runBtn" type="button" disabled>Run 4-Way Live Ablation</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <p class="status" id="ablateStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="e5-metrics" id="summaryMetrics" hidden>
+          <div class="e5-metric"><span>Mean + Asym Margin</span><b id="mAsym">–</b></div>
+          <div class="e5-metric"><span>Mean + Raw Margin</span><b id="mRaw">–</b></div>
+          <div class="e5-metric"><span>Mean + Sym Margin</span><b id="mSym">–</b></div>
+          <div class="e5-metric"><span>CLS + Asym Margin</span><b id="mCls">–</b></div>
+          <div class="e5-metric"><span>Query cos(Asym,Raw)</span><b id="mCosRaw">–</b></div>
+          <div class="e5-metric"><span>Query cos(Mean,CLS)</span><b id="mCosCls">–</b></div>
+          <div class="e5-metric"><span>Health (NaN)</span><b id="mNan">–</b></div>
+          <div class="e5-metric"><span>Latency</span><b id="mMs">–</b></div>
+        </div>
+
+        <div class="e5-grid-2">
+          <div class="e5-card">
+            <h3>Separation Margin Comparison</h3>
+            <canvas
+              id="ablationCanvas"
+              class="e5-canvas"
+              role="img"
+              aria-label="Bar chart comparing retrieval separation margin across Mean+Asym, Mean+Raw, Mean+Sym, and CLS+Asym"
+            ></canvas>
+          </div>
+          <div class="e5-card" id="cardSummary">
+            <h3>Protocol Verdict &amp; SentencePiece Tokens</h3>
+            <p class="e5-mono" id="verdictAsym">Waiting for live forward pass…</p>
+            <p class="e5-mono" id="verdictRaw">–</p>
+            <p class="e5-mono" id="verdictSym">–</p>
+            <p class="e5-mono" id="verdictCls">–</p>
+            <div class="e5-sp-strip" id="tokStrip" aria-label="Query SentencePiece subword tokens"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="table-h">
+        <h2 id="table-h" style="margin-top:0">2. Per-Passage Cosine &amp; SentencePiece Telemetry</h2>
+        <div class="e5-table-wrap">
+          <table class="e5-table">
+            <caption class="e5-sr-only">Per-passage cosine similarity across 4 protocol configurations</caption>
+            <thead>
+              <tr>
+                <th scope="col">Passage</th>
+                <th scope="col">Script</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">&lt;unk&gt;</th>
+                <th scope="col">Mean + Asym</th>
+                <th scope="col">Mean + Raw</th>
+                <th scope="col">Mean + Sym</th>
+                <th scope="col">CLS + Asym</th>
+              </tr>
+            </thead>
+            <tbody id="sentTbody">
+              <tr><td colspan="8" class="muted">Run the 4-way ablation above to populate live per-passage metrics.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../e5-large-core.mjs" data-lines="312-351">
+          <summary>Show the code: 4-way E5 prefix &amp; pooling ablation metric helper (e5-large-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../worker.js" data-lines="187-260">
+          <summary>Show the code: untruncated XLM-R SentencePiece token &amp; &lt;unk&gt; inspector (worker.js)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Multilingual E5 Large overview →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        analyzeMultilingualText,
+        BASICS_PRESETS,
+        computeProtocolAblation,
+        cosineSimilarity,
+        formatE5Input,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../e5-large-core.mjs";
+      import {
+        E5LargeEngine,
+        el,
+        isDisposedError,
+        renderAblationChartCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../e5-large.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new E5LargeEngine();
+
+      let activePreset = BASICS_PRESETS[0];
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let hasInputError = false;
+      let snapshot = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const node = $("ablateStatus");
+        node.hidden = !text;
+        node.textContent = text;
+        node.classList.toggle("err", Boolean(isError));
+        node.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        $("runBtn").disabled = !modelReady || busy;
+        $("queryInput").disabled = busy;
+        $("passagesInput").disabled = busy;
+        $("exportCsvBtn").disabled = busy || !snapshot;
+        $("exportJsonBtn").disabled = busy || !snapshot;
+        $("exportMdBtn").disabled = busy || !snapshot;
+        for (const btn of $("presetChips").querySelectorAll("button")) {
+          btn.disabled = busy;
+        }
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of BASICS_PRESETS) {
+          frag.append(
+            el("button", {
+              type: "button",
+              className: "e5-chip",
+              "aria-pressed": String(p.id === activePreset?.id),
+              textContent: p.label,
+              onClick: () => {
+                if (busy) return;
+                applyPreset(p, { autoRun: modelReady });
+              },
+            }),
+          );
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        runSeq += 1;
+        busy = false;
+        hasInputError = false;
+        snapshot = null;
+        if ($("ablateStatus").classList.contains("err")) setStatus("");
+        $("queryInput").value = preset.query;
+        $("passagesInput").value = preset.passages.join("\n");
+        renderPresetChips();
+        renderResult();
+        if (autoRun && modelReady) void runAblation();
+      }
+
+      function renderResult() {
+        syncControls();
+        if (!snapshot) {
+          $("summaryMetrics").hidden = true;
+          $("verdictAsym").textContent = "Waiting for live forward pass…";
+          $("verdictRaw").textContent = "–";
+          $("verdictSym").textContent = "–";
+          $("verdictCls").textContent = "–";
+          $("tokStrip").replaceChildren();
+          const c = $("ablationCanvas");
+          c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+          $("sentTbody").replaceChildren(
+            el("tr", {}, [
+              el("td", {
+                colspan: "8",
+                className: "muted",
+                textContent: "Run the 4-way ablation above to populate live per-passage metrics.",
+              }),
+            ]),
+          );
+          return;
+        }
+
+        const { ab, sentences, queryPieces, queryTokens, queryUnks, nanCount, ms } = snapshot;
+
+        $("summaryMetrics").hidden = false;
+        $("mAsym").textContent = `${ab.asymMargin.margin >= 0 ? "+" : ""}${ab.asymMargin.margin.toFixed(4)}`;
+        $("mAsym").className = ab.asymMargin.margin > 0 ? "is-good" : "is-bad";
+        $("mRaw").textContent = `${ab.rawMargin.margin >= 0 ? "+" : ""}${ab.rawMargin.margin.toFixed(4)}`;
+        $("mRaw").className = ab.rawMargin.margin > 0 ? "is-good" : "is-bad";
+        $("mSym").textContent = `${ab.symMargin.margin >= 0 ? "+" : ""}${ab.symMargin.margin.toFixed(4)}`;
+        $("mCls").textContent = `${ab.clsMargin.margin >= 0 ? "+" : ""}${ab.clsMargin.margin.toFixed(4)}`;
+        $("mCls").className = ab.clsMargin.margin > 0 ? "" : "is-bad";
+        $("mCosRaw").textContent = ab.queryAsymVsRawCos.toFixed(4);
+        $("mCosCls").textContent = ab.queryMeanVsClsCos.toFixed(4);
+        $("mNan").textContent = `${nanCount} NaN`;
+        $("mNan").className = nanCount === 0 ? "is-good" : "is-bad";
+        $("mMs").textContent = `${ms} ms`;
+
+        renderAblationChartCanvas($("ablationCanvas"), [
+          {
+            shortLabel: "Mean+Asym",
+            subLabel: `Top1 ${ab.asymMargin.top1Relevant ? "Hit" : "Miss"}`,
+            margin: ab.asymMargin.margin,
+            isRecommended: true,
+          },
+          {
+            shortLabel: "Mean+Raw",
+            subLabel: `τ ${ab.tauAsymVsRaw.toFixed(2)}`,
+            margin: ab.rawMargin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "Mean+Sym",
+            subLabel: `query:/query:`,
+            margin: ab.symMargin.margin,
+            isRecommended: false,
+          },
+          {
+            shortLabel: "CLS+Asym",
+            subLabel: `τ ${ab.tauAsymVsCls.toFixed(2)}`,
+            margin: ab.clsMargin.margin,
+            isRecommended: false,
+          },
+        ]);
+
+        $("verdictAsym").textContent =
+          `Mean + Asym (query:/passage:): Rel ${ab.asymMargin.meanRel.toFixed(4)} vs Foil ${ab.asymMargin.meanNonRel.toFixed(4)} (margin ${ab.asymMargin.margin >= 0 ? "+" : ""}${ab.asymMargin.margin.toFixed(4)})`;
+        $("verdictRaw").textContent =
+          `Mean + Unprefixed: Rel ${ab.rawMargin.meanRel.toFixed(4)} vs Foil ${ab.rawMargin.meanNonRel.toFixed(4)} (margin ${ab.rawMargin.margin >= 0 ? "+" : ""}${ab.rawMargin.margin.toFixed(4)}, ρ=${ab.rhoAsymVsRaw.toFixed(2)})`;
+        $("verdictSym").textContent =
+          `Mean + Symmetric (query:/query:): Rel ${ab.symMargin.meanRel.toFixed(4)} vs Foil ${ab.symMargin.meanNonRel.toFixed(4)} (margin ${ab.symMargin.margin >= 0 ? "+" : ""}${ab.symMargin.margin.toFixed(4)})`;
+        $("verdictCls").textContent =
+          `CLS + Asym (wrong pooling): Rel ${ab.clsMargin.meanRel.toFixed(4)} vs Foil ${ab.clsMargin.meanNonRel.toFixed(4)} (margin ${ab.clsMargin.margin >= 0 ? "+" : ""}${ab.clsMargin.margin.toFixed(4)}, ρ=${ab.rhoAsymVsCls.toFixed(2)})`;
+
+        $("tokStrip").replaceChildren(
+          el("span", {
+            className: "e5-sp-chip is-special",
+            textContent: `Query (${queryTokens} tok, ${queryUnks} <unk>)`,
+          }),
+          ...(queryPieces || []).map((p) =>
+            el("span", {
+              className: `e5-sp-chip${p.isSpecial ? " is-special" : p.isUnknown ? " is-unk" : ""}`,
+              textContent: `${p.piece} (${p.id})`,
+            })
+          ),
+        );
+
+        $("sentTbody").replaceChildren(
+          ...sentences.map((s) =>
+            el("tr", {}, [
+              el("td", { dir: "auto", textContent: `${s.relevant ? "[REL] " : ""}${s.text}` }),
+              el("td", { className: "e5-mono", textContent: s.scriptHint }),
+              el("td", { className: "num", textContent: String(s.tokens) }),
+              el("td", { className: s.unks > 0 ? "num e5-neg" : "num", textContent: String(s.unks) }),
+              el("td", { className: "num", textContent: s.asymCos.toFixed(4) }),
+              el("td", { className: "num", textContent: s.rawCos.toFixed(4) }),
+              el("td", { className: "num", textContent: s.symCos.toFixed(4) }),
+              el("td", { className: "num", textContent: s.clsCos.toFixed(4) }),
+            ])
+          ),
+        );
+      }
+
+      async function runAblation() {
+        if (!modelReady || busy) return;
+        const rawQuery = $("queryInput").value.trim();
+        const passages = $("passagesInput")
+          .value.split(/\n+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!rawQuery) {
+          hasInputError = true;
+          setStatus("Enter a query first.", { isError: true });
+          return;
+        }
+        if (passages.length < 2) {
+          hasInputError = true;
+          setStatus("Enter at least 2 passage lines to run the ablation.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running live 4-way Mean vs CLS & prefix ablation across ${passages.length} passages…`);
+
+        try {
+          const qAsym = formatE5Input(rawQuery, "query", true);
+          const qRaw = formatE5Input(rawQuery, "query", false);
+          const pAsym = passages.map((t) => formatE5Input(t, "passage", true));
+          const pRaw = passages.map((t) => formatE5Input(t, "passage", false));
+          const pSym = passages.map((t) => formatE5Input(t, "query", true));
+
+          const meanBatch = [qAsym, qRaw, ...pAsym, ...pRaw, ...pSym];
+          const meanRes = await engine.embed(meanBatch, { pooling: "mean" });
+          if (seq !== runSeq || !modelReady) return;
+
+          const clsRes = await engine.embed([qAsym, ...pAsym], { pooling: "cls" });
+          if (seq !== runSeq || !modelReady) return;
+
+          const n = passages.length;
+          const asymQueryVec = meanRes.embeddings[0];
+          const rawQueryVec = meanRes.embeddings[1];
+          const asymDocVecs = meanRes.embeddings.slice(2, 2 + n);
+          const rawDocVecs = meanRes.embeddings.slice(2 + n, 2 + 2 * n);
+          const symDocVecs = meanRes.embeddings.slice(2 + 2 * n, 2 + 3 * n);
+          const clsQueryVec = clsRes.embeddings[0];
+          const clsDocVecs = clsRes.embeddings.slice(1);
+
+          const relIndices = n >= 5 ? [0, 1, 2] : n >= 3 ? [0, 1] : [0];
+          const relSet = new Set(relIndices);
+
+          const ab = computeProtocolAblation({
+            asymQueryVec,
+            asymDocVecs,
+            rawQueryVec,
+            rawDocVecs,
+            symDocVecs,
+            clsQueryVec,
+            clsDocVecs,
+            relevantIndices: relIndices,
+          });
+
+          const sentences = passages.map((text, i) => {
+            const info = analyzeMultilingualText(text);
+            return {
+              text,
+              relevant: relSet.has(i),
+              scriptHint: info.scriptHint,
+              tokens: meanRes.tokenCounts[2 + i] ?? 0,
+              unks: meanRes.unkCounts[2 + i] ?? 0,
+              asymCos: cosineSimilarity(asymQueryVec, asymDocVecs[i]),
+              rawCos: cosineSimilarity(rawQueryVec, rawDocVecs[i]),
+              symCos: cosineSimilarity(asymQueryVec, symDocVecs[i]),
+              clsCos: cosineSimilarity(clsQueryVec, clsDocVecs[i]),
+            };
+          });
+
+          snapshot = {
+            query: rawQuery,
+            ab,
+            sentences,
+            queryPieces: meanRes.samplePieces[0] || [],
+            queryTokens: meanRes.tokenCounts[0] ?? 0,
+            queryUnks: meanRes.unkCounts[0] ?? 0,
+            nanCount: (meanRes.nanCount ?? 0) + (clsRes.nanCount ?? 0),
+            ms: (meanRes.ms ?? 0) + (clsRes.ms ?? 0),
+          };
+          renderResult();
+          setStatus(
+            `Completed 4-way E5 ablation in ${snapshot.ms} ms (${snapshot.nanCount} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (seq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Ablation failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("ablateStatus").classList.contains("err")) {
+          setStatus(modelReady ? "Ready." : "");
+        }
+        syncControls();
+      }
+
+      $("runBtn").addEventListener("click", () => void runAblation());
+      $("queryInput").addEventListener("input", clearInputError);
+      $("passagesInput").addEventListener("input", clearInputError);
+      $("queryInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !busy) {
+          e.preventDefault();
+          void runAblation();
+        }
+      });
+
+      function buildExportRows() {
+        if (!snapshot) return [];
+        return snapshot.sentences.map((s, idx) => ({
+          idx: idx + 1,
+          relevant: s.relevant,
+          script: s.scriptHint,
+          tokens: s.tokens,
+          unk_count: s.unks,
+          mean_asym_cos: s.asymCos.toFixed(6),
+          mean_raw_cos: s.rawCos.toFixed(6),
+          mean_sym_cos: s.symCos.toFixed(6),
+          cls_asym_cos: s.clsCos.toFixed(6),
+          text: s.text,
+        }));
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-ablation.csv",
+          formatExportCsv(rows, [
+            "idx",
+            "relevant",
+            "script",
+            "tokens",
+            "unk_count",
+            "mean_asym_cos",
+            "mean_raw_cos",
+            "mean_sym_cos",
+            "cls_asym_cos",
+            "text",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!snapshot) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-ablation.json",
+          formatExportJson({ route: "basics", ...snapshot }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-ablation.md",
+          formatExportMarkdown(
+            "Multilingual E5 Large 4-Way Protocol Ablation",
+            [
+              `Query: ${snapshot.query}`,
+              `Mean+Asym margin: ${snapshot.ab.asymMargin.margin.toFixed(4)}`,
+              `Mean+Raw margin: ${snapshot.ab.rawMargin.margin.toFixed(4)}`,
+              `CLS+Asym margin: ${snapshot.ab.clsMargin.margin.toFixed(4)}`,
+            ],
+            ["idx", "relevant", "tokens", "mean_asym_cos", "mean_raw_cos", "mean_sym_cos", "cls_asym_cos", "text"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (snapshot) renderResult();
+      });
+
+      applyPreset(BASICS_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Multilingual E5 Large",
+        model: {
+          modelId: "Xenova/multilingual-e5-large",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !busy && !snapshot) void runAblation();
+        },
+        onError: (err) => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Multilingual E5 Large released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          setStatus("Model released from memory. Cache stays intact.");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

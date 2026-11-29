@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/e5-large-v2/practical/" />
+    <meta property="og:url" content="https://webai.show/models/e5-large-v2/practical/" />
+    <title>Practical: Private Knowledge-Base &amp; FAQ Deduplicator · e5-large-v2</title>
+    <meta
+      name="description"
+      content="Local-first Knowledge-Base & FAQ Deduplicator powered by Xenova/e5-large-v2 (337.70 MB WASM q8, 1024-d): multiple .txt/.csv/.json file upload, drag-drop, cancellable FIFO batching, E5 prefix role selector, calibrated threshold clustering, and OWASP-safe CSV/JSON/Markdown exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../e5.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">e5-large-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Private Knowledge-Base &amp; FAQ Deduplicator</p>
+      <h1>Private Knowledge-Base &amp; FAQ Deduplicator</h1>
+      <p class="lede">
+        Upload or paste helpdesk FAQs, SRE incident tickets, or RAG knowledge chunks, embed every entry off the main
+        thread in 1024-d with <strong>e5-large-v2</strong>, and merge paraphrased duplicates locally with zero server calls.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="e5-large-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Prefix &amp; Pooling</a>
+      <a href="./" aria-current="page">Practical · KB Deduplicator</a>
+      <a href="../wild/">Wild · 6 Stress Probes</a>
+      <a href="../multi-model/">Multi-model · Bi vs Cross</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="dedup-h">
+        <h2 id="dedup-h" style="margin-top:0">1. Queue knowledge items &amp; embed off-main-thread</h2>
+        <div id="model-loader"></div>
+
+        <div class="e5-chips" id="presetChips" role="group" aria-label="Deduplication presets"></div>
+
+        <div class="e5-dropzone" id="dropZone">
+          <div class="e5-toolbar" style="margin:0">
+            <label class="e5-upload-label" id="uploadLabel" for="fileUpload">
+              <span>Upload .txt / .csv / .json (multiple)</span>
+              <input
+                id="fileUpload"
+                type="file"
+                multiple
+                accept=".txt,.md,.markdown,.csv,.json,text/plain,text/markdown,text/csv,application/json"
+              />
+            </label>
+            <span class="muted">Drop one or more files, or paste lines outside text boxes to load a batch.</span>
+          </div>
+        </div>
+
+        <div class="e5-grid-2">
+          <div class="e5-field">
+            <label for="newTitleInput">Optional item title / category</label>
+            <input id="newTitleInput" type="text" placeholder="e.g. Password Reset (Mobile)" autocomplete="off" />
+          </div>
+          <div class="e5-field">
+            <label for="newTextInput">Add custom FAQ / KB sentence</label>
+            <input id="newTextInput" type="text" placeholder="e.g. I forgot my password and need a reset link" autocomplete="off" />
+          </div>
+        </div>
+
+        <div class="e5-toolbar">
+          <button id="addItemBtn" type="button" class="secondary">Add item to queue</button>
+          <div class="e5-field" style="margin:0">
+            <label for="prefixRoleSelect">E5 Prefix for clustering</label>
+            <select id="prefixRoleSelect">
+              <option value="query" selected>Symmetric query: (recommended)</option>
+              <option value="passage">Passage prefix (passage:)</option>
+              <option value="none">Unprefixed raw</option>
+            </select>
+          </div>
+          <label class="e5-range" for="thresholdRange">
+            Duplicate threshold
+            <input id="thresholdRange" type="range" min="0.70" max="0.98" step="0.01" value="0.86" />
+            <output id="thresholdOut" for="thresholdRange">0.86</output>
+          </label>
+          <button id="runBtn" type="button" disabled>Embed &amp; detect duplicates</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="clearBtn" type="button" class="secondary">Clear queue</button>
+        </div>
+
+        <div class="e5-progress-row">
+          <progress id="batchProgress" max="1" value="0" aria-label="Embedding batch progress"></progress>
+          <span class="e5-mono" id="progressLabel">idle</span>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <details>
+          <summary id="queueSummary">Queued items (0)</summary>
+          <ol id="queueList" style="margin:0.55rem 0 0;padding-inline-start:1.25rem"></ol>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="out-h">
+        <h2 id="out-h" style="margin-top:0">2. Duplicate clusters &amp; top pairwise similarities</h2>
+
+        <div class="e5-metrics" id="summaryMetrics" hidden>
+          <div class="e5-metric"><span>Total items</span><b id="mTotal">–</b></div>
+          <div class="e5-metric"><span>Duplicate clusters</span><b id="mClusters">–</b></div>
+          <div class="e5-metric"><span>Duplicate pairs</span><b id="mPairs">–</b></div>
+          <div class="e5-metric"><span>Unique after merge</span><b id="mUnique">–</b></div>
+          <div class="e5-metric"><span>Max cosine</span><b id="mMaxCos">–</b></div>
+          <div class="e5-metric"><span>Latency / NaN</span><b id="mLatency">–</b></div>
+        </div>
+
+        <div class="e5-toolbar">
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div id="clustersMount" class="e5-grid-2">
+          <div class="e5-card">
+            <h3>Duplicate clusters</h3>
+            <p class="muted">Initialise e5-large-v2 above to embed the queue and cluster paraphrases.</p>
+          </div>
+        </div>
+
+        <div class="e5-table-wrap" style="margin-top:0.9rem">
+          <table class="e5-table">
+            <caption class="e5-sr-only">Top pairwise cosine similarities sorted descending</caption>
+            <thead>
+              <tr>
+                <th scope="col">Pair</th>
+                <th scope="col">Cosine</th>
+                <th scope="col">Status</th>
+                <th scope="col">Item A</th>
+                <th scope="col">Item B</th>
+              </tr>
+            </thead>
+            <tbody id="pairsTbody">
+              <tr><td colspan="5" class="muted">Waiting for batch embedding results…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../e5-core.mjs" data-lines="356-458">
+          <summary>Show the code: connected-component duplicate clustering (e5-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../e5-core.mjs" data-lines="520-595">
+          <summary>Show the code: multi-file .txt / .csv / .json parser (e5-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../e5-core.mjs" data-lines="599-643">
+          <summary>Show the code: OWASP formula-safe CSV, JSON &amp; Markdown exports (e5-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to e5-large-v2 →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        clusterDuplicates,
+        cosineSimilarityMatrix,
+        countNonFinite,
+        EMBEDDING_DIM,
+        formatE5Input,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseUploadedItems,
+        PRACTICAL_PRESETS,
+        stripE5Prefix,
+        UPSTREAM_MODEL,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../e5-core.mjs";
+      import {
+        E5LargeClient,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../e5.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new E5LargeClient();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let queueItems = [];
+      let modelReady = false;
+      let busy = false;
+      let evaluating = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let snapshot = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("runStatus");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        const el = $("runStatus");
+        if (el.classList.contains("err")) {
+          el.textContent = "";
+          el.classList.remove("err");
+          el.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        $("runBtn").disabled = !modelReady || locked || queueItems.length < 2;
+        $("cancelBtn").disabled = !evaluating;
+        $("clearBtn").disabled = locked;
+        $("addItemBtn").disabled = locked;
+        $("prefixRoleSelect").disabled = locked;
+        $("newTitleInput").disabled = locked;
+        $("newTextInput").disabled = locked;
+        $("fileUpload").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("exportCsvBtn").disabled = locked || !snapshot;
+        $("exportJsonBtn").disabled = locked || !snapshot;
+        $("exportMdBtn").disabled = locked || !snapshot;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "e5-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset?.id));
+          btn.addEventListener("click", () => {
+            if (busy || readingFile) return;
+            clearInputError();
+            loadPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function renderQueue() {
+        $("queueSummary").textContent = `Queued items (${queueItems.length})`;
+        const frag = document.createDocumentFragment();
+        for (const item of queueItems) {
+          const li = document.createElement("li");
+          const code = document.createElement("code");
+          code.textContent = item.id;
+          const strong = document.createElement("strong");
+          strong.textContent = ` ${item.title}: `;
+          const span = document.createElement("span");
+          span.textContent = item.text;
+          li.append(code, strong, span);
+          frag.append(li);
+        }
+        $("queueList").replaceChildren(frag);
+        syncControls();
+      }
+
+      function renderDeduplication() {
+        if (!snapshot) {
+          $("summaryMetrics").hidden = true;
+          const card = document.createElement("div");
+          card.className = "e5-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = "Duplicate clusters";
+          const p = document.createElement("p");
+          p.className = "muted";
+          p.textContent = "Initialise e5-large-v2 above to embed the queue and cluster paraphrases.";
+          card.append(h3, p);
+          $("clustersMount").replaceChildren(card);
+
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 5;
+          td.className = "muted";
+          td.textContent = "Waiting for batch embedding results…";
+          tr.append(td);
+          $("pairsTbody").replaceChildren(tr);
+          syncControls();
+          return;
+        }
+
+        const threshold = Number($("thresholdRange").value) || 0.86;
+        const dedup = clusterDuplicates(snapshot.items, snapshot.matrix, threshold);
+        snapshot.dedup = dedup;
+
+        $("summaryMetrics").hidden = false;
+        $("mTotal").textContent = String(dedup.totalItems);
+        $("mClusters").textContent = String(dedup.clusterCount);
+        $("mPairs").textContent = `${dedup.duplicatePairCount} / ${dedup.pairCount}`;
+        $("mUnique").textContent = `${dedup.uniqueAfterDedup} (-${dedup.reductionCount})`;
+        $("mMaxCos").textContent = dedup.maxSimilarity.toFixed(4);
+        $("mLatency").textContent = `${snapshot.ms} ms · ${snapshot.nanCount} NaN`;
+        $("mLatency").className = snapshot.nanCount === 0 ? "is-good" : "is-bad";
+
+        const cFrag = document.createDocumentFragment();
+        if (!dedup.clusters.length) {
+          const card = document.createElement("div");
+          card.className = "e5-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = `0 duplicate clusters at ≥ ${threshold.toFixed(2)}`;
+          const p = document.createElement("p");
+          p.className = "muted";
+          p.textContent = `Max pairwise cosine is ${dedup.maxSimilarity.toFixed(4)}. Lower the threshold slider to group looser paraphrases.`;
+          card.append(h3, p);
+          cFrag.append(card);
+        } else {
+          for (const cl of dedup.clusters) {
+            const card = document.createElement("div");
+            card.className = "e5-card";
+            const h3 = document.createElement("h3");
+            h3.textContent = `${cl.clusterId} · ${cl.members.length} items (mean ${cl.meanIntraSim.toFixed(4)})`;
+            const ul = document.createElement("ul");
+            ul.className = "e5-rank-list";
+            for (const m of cl.members) {
+              const li = document.createElement("li");
+              li.className = m.index === cl.canonicalIndex ? "e5-rank-item is-rel" : "e5-rank-item";
+              const head = document.createElement("div");
+              head.className = "e5-rank-head";
+              const title = document.createElement("strong");
+              title.textContent = `${m.id} · ${m.title}`;
+              const sim = document.createElement("span");
+              sim.className = "e5-mono";
+              sim.textContent = m.index === cl.canonicalIndex ? "canonical" : `cos ${m.simToCanonical.toFixed(4)}`;
+              head.append(title, sim);
+              const body = document.createElement("div");
+              body.style.fontSize = "0.82rem";
+              body.style.marginTop = "0.2rem";
+              body.textContent = m.text;
+              li.append(head, body);
+              ul.append(li);
+            }
+            card.append(h3, ul);
+            cFrag.append(card);
+          }
+        }
+        $("clustersMount").replaceChildren(cFrag);
+
+        const pFrag = document.createDocumentFragment();
+        for (const pair of dedup.pairs.slice(0, 18)) {
+          const tr = document.createElement("tr");
+          const c0 = document.createElement("td");
+          c0.className = "e5-mono";
+          c0.textContent = `${pair.idA} ↔ ${pair.idB}`;
+          const c1 = document.createElement("td");
+          c1.className = "e5-mono";
+          c1.textContent = pair.similarity.toFixed(4);
+          const c2 = document.createElement("td");
+          const pill = document.createElement("span");
+          pill.className = pair.isDuplicate ? "e5-pill is-good" : "e5-pill";
+          pill.textContent = pair.isDuplicate ? "duplicate" : "distinct";
+          c2.append(pill);
+          const c3 = document.createElement("td");
+          c3.textContent = pair.textA;
+          const c4 = document.createElement("td");
+          c4.textContent = pair.textB;
+          tr.append(c0, c1, c2, c3, c4);
+          pFrag.append(tr);
+        }
+        $("pairsTbody").replaceChildren(pFrag);
+        syncControls();
+      }
+
+      function loadPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        hasInputError = false;
+        queueItems = preset.items.map((x) => ({ ...x }));
+        $("thresholdRange").value = String(preset.threshold ?? 0.86);
+        $("thresholdOut").textContent = (preset.threshold ?? 0.86).toFixed(2);
+        snapshot = null;
+        renderPresetChips();
+        renderQueue();
+        renderDeduplication();
+        setStatus("");
+        if (autoRun && modelReady) void runBatch();
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy || readingFile) return;
+        if (queueItems.length < 2) {
+          hasInputError = true;
+          setStatus("Queue at least 2 items before running duplicate detection.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const role = $("prefixRoleSelect").value || "query";
+        const mySeq = ++runSeq;
+        const itemsSnap = queueItems.map((x) => ({ ...x }));
+        busy = true;
+        evaluating = true;
+        syncControls();
+
+        const chunkSize = 2;
+        const vectors = [];
+        let totalMs = 0;
+        let totalNan = 0;
+        $("batchProgress").max = itemsSnap.length;
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = `0/${itemsSnap.length}`;
+        setStatus(`Embedding ${itemsSnap.length} items (${role === "none" ? "raw" : `${role}:`}) in chunked FIFO batches…`);
+
+        try {
+          for (let start = 0; start < itemsSnap.length; start += chunkSize) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const slice = itemsSnap.slice(start, start + chunkSize);
+            const prefixed = slice.map((it) => formatE5Input(stripE5Prefix(it.text), role));
+            const res = await engine.embed(prefixed, { pooling: "mean", normalize: true });
+            if (mySeq !== runSeq || !modelReady) return;
+            vectors.push(...res.embeddings);
+            totalMs += res.ms;
+            totalNan += res.nanCount ?? countNonFinite(...res.embeddings);
+            const done = Math.min(itemsSnap.length, start + slice.length);
+            $("batchProgress").value = done;
+            $("progressLabel").textContent = `${done}/${itemsSnap.length}`;
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          const matrix = cosineSimilarityMatrix(vectors);
+          snapshot = {
+            items: itemsSnap,
+            role,
+            vectors,
+            matrix,
+            ms: Math.round(totalMs * 10) / 10,
+            nanCount: totalNan,
+            dedup: null,
+          };
+          renderDeduplication();
+          $("progressLabel").textContent = `${itemsSnap.length}/${itemsSnap.length} done`;
+          setStatus(
+            `Clustered ${itemsSnap.length} items into ${snapshot.dedup.clusterCount} duplicate clusters (${snapshot.dedup.duplicatePairCount} duplicate pairs) in ${snapshot.ms} ms · ${totalNan} NaN.`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Batch embedding failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            evaluating = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files, source) {
+        if (!files?.length || busy || readingFile) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        clearInputError();
+        try {
+          const collected = [];
+          for (const file of files) {
+            const raw = await readTextFile(file);
+            if (myUpload !== uploadSeq) return;
+            collected.push(...parseUploadedItems(raw, file.name));
+          }
+          if (!collected.length) {
+            hasInputError = true;
+            setStatus("Uploaded file(s) had no parseable FAQ or text items.", { isError: true });
+            return;
+          }
+          activePreset = null;
+          queueItems = collected;
+          snapshot = null;
+          renderPresetChips();
+          renderQueue();
+          renderDeduplication();
+          if (modelReady) {
+            readingFile = false;
+            syncControls();
+            await runBatch();
+          } else {
+            setStatus(`Loaded ${collected.length} items from ${files.length} file(s) via ${source}. Initialise the model above to embed.`, { isOk: true });
+          }
+        } catch (err) {
+          hasInputError = true;
+          setStatus(`File import failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          readingFile = false;
+          syncControls();
+        }
+      }
+
+      $("newTitleInput").addEventListener("input", clearInputError);
+      $("newTextInput").addEventListener("input", clearInputError);
+      $("prefixRoleSelect").addEventListener("change", () => {
+        clearInputError();
+        if (modelReady && !busy && !readingFile && queueItems.length >= 2) void runBatch();
+      });
+      $("thresholdRange").addEventListener("input", () => {
+        clearInputError();
+        const v = Number($("thresholdRange").value) || 0.86;
+        $("thresholdOut").textContent = v.toFixed(2);
+        if (snapshot) renderDeduplication();
+      });
+
+      $("addItemBtn").addEventListener("click", () => {
+        if (busy || readingFile) return;
+        const txt = stripE5Prefix($("newTextInput").value);
+        if (!txt) {
+          hasInputError = true;
+          setStatus("Enter a non-empty FAQ or ticket sentence to add to the queue.", { isError: true });
+          return;
+        }
+        clearInputError();
+        const title = $("newTitleInput").value.trim() || `Custom ${queueItems.length + 1}`;
+        queueItems.push({ id: `USR-${queueItems.length + 1}`, title, text: txt });
+        $("newTitleInput").value = "";
+        $("newTextInput").value = "";
+        activePreset = null;
+        snapshot = null;
+        renderPresetChips();
+        renderQueue();
+        renderDeduplication();
+        setStatus(`Added "${title}" (${queueItems.length} queued).`);
+      });
+
+      $("runBtn").addEventListener("click", () => void runBatch());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!evaluating) return;
+        runSeq += 1;
+        busy = false;
+        evaluating = false;
+        $("progressLabel").textContent = "cancelled";
+        syncControls();
+        setStatus("Batch cancelled cleanly. Queue preserved for retry.");
+      });
+      $("clearBtn").addEventListener("click", () => {
+        if (busy || readingFile) return;
+        runSeq += 1;
+        hasInputError = false;
+        activePreset = null;
+        queueItems = [];
+        snapshot = null;
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = "idle";
+        renderPresetChips();
+        renderQueue();
+        renderDeduplication();
+        setStatus("Queue cleared. Add items, upload files, or pick a preset.");
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!snapshot?.dedup) return;
+        const cols = ["pair", "cosine", "duplicate", "id_a", "title_a", "text_a", "id_b", "title_b", "text_b"];
+        const rows = snapshot.dedup.pairs.map((p) => ({
+          pair: `${p.idA}<->${p.idB}`,
+          cosine: p.similarity.toFixed(6),
+          duplicate: p.isDuplicate ? "yes" : "no",
+          id_a: p.idA,
+          title_a: p.titleA,
+          text_a: p.textA,
+          id_b: p.idB,
+          title_b: p.titleB,
+          text_b: p.textB,
+        }));
+        triggerBlobDownload("e5-large-v2-dedup.csv", formatExportCsv(rows, cols), "text/csv;charset=utf-8");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!snapshot?.dedup) return;
+        triggerBlobDownload(
+          "e5-large-v2-dedup.json",
+          formatExportJson({
+            upstreamModel: "intfloat/e5-large-v2",
+            loadedModel: "Xenova/e5-large-v2",
+            dim: EMBEDDING_DIM,
+            prefixRole: snapshot.role,
+            threshold: snapshot.dedup.threshold,
+            totalItems: snapshot.dedup.totalItems,
+            clusterCount: snapshot.dedup.clusterCount,
+            duplicatePairCount: snapshot.dedup.duplicatePairCount,
+            ms: snapshot.ms,
+            nanCount: snapshot.nanCount,
+            clusters: snapshot.dedup.clusters,
+            pairs: snapshot.dedup.pairs,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        if (!snapshot?.dedup) return;
+        const d = snapshot.dedup;
+        const md = formatExportMarkdown({
+          title: "e5-large-v2 Knowledge-Base Deduplication Report",
+          summaryLines: [
+            `Model: ${UPSTREAM_MODEL} (Xenova/e5-large-v2, WASM q8, 1024-d, prefix=${snapshot.role})`,
+            `Items: ${d.totalItems} -> ${d.uniqueAfterDedup} unique (${d.clusterCount} clusters, threshold=${d.threshold.toFixed(2)})`,
+            `Latency: ${snapshot.ms} ms · NaN: ${snapshot.nanCount}`,
+          ],
+          columns: ["Pair", "Cosine", "Status", "Item A", "Item B"],
+          rows: d.pairs.slice(0, 25).map((p) => ({
+            Pair: `${p.idA} <-> ${p.idB}`,
+            Cosine: p.similarity.toFixed(4),
+            Status: p.isDuplicate ? "duplicate" : "distinct",
+            "Item A": p.textA,
+            "Item B": p.textB,
+          })),
+        });
+        triggerBlobDownload("e5-large-v2-dedup.md", md, "text/markdown;charset=utf-8");
+      });
+
+      wireDocumentDropAndPaste({
+        input: $("fileUpload"),
+        dropZone: $("dropZone"),
+        onFiles: handleFiles,
+        onTextPaste: async (text) => {
+          clearInputError();
+          const parsed = parseUploadedItems(text, "paste.txt");
+          if (!parsed.length) return;
+          activePreset = null;
+          queueItems = parsed;
+          snapshot = null;
+          renderPresetChips();
+          renderQueue();
+          renderDeduplication();
+          if (modelReady) {
+            await runBatch();
+          } else {
+            setStatus(`Pasted ${parsed.length} items. Initialise the model above to embed.`, { isOk: true });
+          }
+        },
+        isLocked: () => busy || readingFile,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      loadPreset(PRACTICAL_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/e5-large-v2",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !snapshot && queueItems.length >= 2 && !busy) {
+            void runBatch();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          runSeq += 1;
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          engine.dispose("Model released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          evaluating = false;
+          snapshot = null;
+          $("batchProgress").value = 0;
+          $("progressLabel").textContent = "idle";
+          renderDeduplication();
+          setStatus(reason ? `Released from memory (${reason}).` : "Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,884 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/multilingual-e5-large/practical/" />
+    <meta property="og:url" content="https://webai.show/models/multilingual-e5-large/practical/" />
+    <title>Practical: 100-Language Enterprise KB Semantic Search Indexer — Multilingual E5 Large · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Upload multiple .txt, .md, .csv (RFC 4180 ragged-safe), or .json files, index passages sequentially FIFO off the main thread with mid-batch Cancel using intfloat/multilingual-e5-large, measure live MRR@5 / nDCG@5 / Recall@1, estimate 1024-d index storage, and export formula-safe CSV/JSON/Markdown."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../e5-large.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📚</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multilingual-e5-large</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · 100-Language KB Semantic Search Indexer · MRR@5 &amp; 1024-d Storage</p>
+      <h1><em>Multilingual E5 Large</em>: 100-Language KB Semantic Search Indexer</h1>
+      <p class="lede">
+        Upload multiple <code>.txt</code>, <code>.md</code>, <code>.csv</code> (RFC 4180 ragged-safe), or
+        <code>.json</code> files, index passages sequentially off the main thread with mid-batch
+        <strong>Cancel</strong>, evaluate live <strong>MRR@5 / nDCG@5 / Recall@1</strong>, and export
+        OWASP formula-safe CSV, JSON, or Markdown.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Multilingual E5 Large use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Prefix &amp; Mean vs CLS</a>
+      <a href="./" aria-current="page">Practical: 100-Lang KB Indexer</a>
+      <a href="../wild/">Wild: Stress &amp; 512-tok Cliff</a>
+      <a href="../multi-model/">Multi-model: E5 → BGE Reranker</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="kb-h">
+        <h2 id="kb-h" style="margin-top:0">1. Knowledge Base Queue &amp; Multi-File Upload</h2>
+        <div id="model-loader"></div>
+
+        <div class="e5-chips" id="presetChips" role="group" aria-label="Knowledge base presets"></div>
+
+        <div class="e5-dropzone" id="dropZone">
+          <p style="margin:0 0 0.45rem;font-size:0.86rem">
+            <strong>Batch queue:</strong> Check passages to include, drop or upload multiple <code>.txt</code> / <code>.md</code> / <code>.csv</code> / <code>.json</code> files, or paste text anywhere.
+          </p>
+          <div class="e5-toolbar" style="margin-top:0">
+            <label class="e5-upload-label" id="uploadLabel" for="fileUpload">
+              <span>Upload .txt / .md / .csv / .json</span>
+              <input id="fileUpload" type="file" accept=".txt,.md,.markdown,.csv,.json,text/plain" multiple />
+            </label>
+            <button id="selectAllBtn" type="button" class="secondary">Toggle all</button>
+            <button id="indexBtn" type="button" disabled>Index selected (FIFO)</button>
+            <button id="cancelBtn" type="button" class="secondary" disabled>Cancel</button>
+          </div>
+          <ul class="e5-queue" id="queueList" aria-label="Document queue"></ul>
+        </div>
+
+        <div class="e5-progress-row">
+          <progress id="batchProgress" value="0" max="1" aria-label="Indexing progress"></progress>
+          <span class="e5-mono" id="progressLabel">idle</span>
+        </div>
+
+        <div class="e5-grid-2" style="margin-top:0.5rem">
+          <div class="e5-field" style="margin:0">
+            <label for="newTitle">Custom doc title / language tag</label>
+            <input id="newTitle" type="text" placeholder="e.g. IT · Privacy Note" autocomplete="off" />
+          </div>
+          <div class="e5-field" style="margin:0">
+            <label for="newBody">Custom passage text</label>
+            <input id="newBody" type="text" dir="auto" placeholder="Add a multilingual passage to the queue…" autocomplete="off" />
+          </div>
+        </div>
+        <div class="e5-toolbar">
+          <button id="addDocBtn" type="button" class="secondary">Add passage to queue</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <p class="status" id="pracStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="search-h">
+        <h2 id="search-h" style="margin-top:0">2. Search Indexed 1024-d Vectors &amp; Benchmark Metrics</h2>
+        <div class="e5-toolbar" style="margin-top:0">
+          <div class="e5-field" style="flex:1;min-inline-size:14rem;margin:0">
+            <label for="searchInput">Ad-hoc cross-lingual query (with automatic E5 "query: " prefix)</label>
+            <input id="searchInput" type="search" dir="auto" autocomplete="off" spellcheck="false" />
+          </div>
+          <button id="searchBtn" type="button" disabled>Search Index</button>
+        </div>
+
+        <div class="e5-metrics" id="summaryMetrics" hidden>
+          <div class="e5-metric"><span>Indexed Docs</span><b id="mDocs">–</b></div>
+          <div class="e5-metric"><span>MRR@5</span><b id="mMrr">–</b></div>
+          <div class="e5-metric"><span>nDCG@5</span><b id="mNdcg">–</b></div>
+          <div class="e5-metric"><span>Top-1 Recall</span><b id="mRecall">–</b></div>
+          <div class="e5-metric"><span>Health (NaN)</span><b id="mNan">–</b></div>
+          <div class="e5-metric"><span>Index Latency</span><b id="mMs">–</b></div>
+        </div>
+
+        <div class="e5-grid-2">
+          <div class="e5-card">
+            <h3>Ranked Passages</h3>
+            <ol class="e5-results" id="rankedList" aria-label="Search results"></ol>
+          </div>
+          <div class="e5-card">
+            <h3>Benchmark Query Evaluation (MRR@5 / nDCG@5)</h3>
+            <div class="e5-table-wrap">
+              <table class="e5-table">
+                <caption class="e5-sr-only">Benchmark query accuracy over the indexed corpus</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Query</th>
+                    <th scope="col">Top-1</th>
+                    <th scope="col">Score</th>
+                    <th scope="col">MRR@5</th>
+                  </tr>
+                </thead>
+                <tbody id="benchTbody">
+                  <tr><td colspan="4" class="muted">Index a preset above to run multi-query evaluation.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="storage-h">
+        <h2 id="storage-h" style="margin-top:0">3. 1024-d Vector Index Storage Footprint</h2>
+        <div class="e5-toolbar" style="margin-top:0">
+          <div class="e5-field" style="margin:0">
+            <label for="scaleSelect">Corpus size projection</label>
+            <select id="scaleSelect">
+              <option value="1000">1,000 passages</option>
+              <option value="10000" selected>10,000 passages</option>
+              <option value="100000">100,000 passages</option>
+              <option value="1000000">1,000,000 passages</option>
+            </select>
+          </div>
+        </div>
+        <div class="e5-table-wrap">
+          <table class="e5-table">
+            <caption class="e5-sr-only">1024-dimensional storage footprint across quantization tiers</caption>
+            <thead>
+              <tr>
+                <th scope="col">Storage Tier</th>
+                <th scope="col">Bytes / Vector (1024-d)</th>
+                <th scope="col">Compression</th>
+                <th scope="col">Projected Index Size</th>
+              </tr>
+            </thead>
+            <tbody id="storageTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../e5-large-core.mjs" data-lines="395-430">
+          <summary>Show the code: live MRR@5 / nDCG@5 / Recall@1 evaluator (e5-large-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../e5-large-core.mjs" data-lines="653-744">
+          <summary>Show the code: ragged-safe CSV, JSON, MD, and TXT upload parser (e5-large-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Multilingual E5 Large overview →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        estimateVectorStorage,
+        evaluateBatchQueries,
+        formatE5Input,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        parseUploadedDocuments,
+        POOLING,
+        PRACTICAL_PRESETS,
+        rankByQuery,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../e5-large-core.mjs";
+      import {
+        E5LargeEngine,
+        el,
+        isDisposedError,
+        readTextFile,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../e5-large.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new E5LargeEngine();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let queueItems = [];
+      let modelReady = false;
+      let busy = false;
+      let indexing = false;
+      let readingFile = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let renderSeq = 0;
+      let hasInputError = false;
+      let hasUploadError = false;
+      let snapshot = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const node = $("pracStatus");
+        node.hidden = !text;
+        node.textContent = text;
+        node.classList.toggle("err", Boolean(isError));
+        node.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        const locked = busy || readingFile;
+        $("indexBtn").disabled = !modelReady || locked || queueItems.filter((x) => x.selected).length < 2;
+        $("cancelBtn").disabled = !indexing;
+        $("searchBtn").disabled = !modelReady || locked || !snapshot;
+        $("selectAllBtn").disabled = locked;
+        $("addDocBtn").disabled = locked;
+        $("fileUpload").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("exportCsvBtn").disabled = locked || !snapshot;
+        $("exportJsonBtn").disabled = locked || !snapshot;
+        $("exportMdBtn").disabled = locked || !snapshot;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+        for (const cb of $("queueList").querySelectorAll("input[type='checkbox']")) cb.disabled = locked;
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          frag.append(
+            el("button", {
+              type: "button",
+              className: "e5-chip",
+              "aria-pressed": String(activePreset?.id === p.id),
+              textContent: p.label,
+              onClick: () => {
+                if (busy || readingFile) return;
+                loadPreset(p, { autoRun: modelReady });
+              },
+            }),
+          );
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function renderQueue() {
+        const frag = document.createDocumentFragment();
+        queueItems.forEach((item, idx) => {
+          const cb = el("input", {
+            type: "checkbox",
+            id: `qchk-${idx}`,
+            checked: Boolean(item.selected),
+            disabled: busy || readingFile,
+            onChange: () => {
+              item.selected = cb.checked;
+              clearInputError();
+              syncControls();
+            },
+          });
+          const lbl = el("label", {
+            htmlFor: `qchk-${idx}`,
+            className: "e5-queue-text",
+            dir: "auto",
+            textContent: `[${item.id}] ${item.title}: ${item.text.slice(0, 120)}${item.text.length > 120 ? "…" : ""}`,
+          });
+          frag.append(el("li", { className: "e5-queue-item" }, [cb, lbl]));
+        });
+        $("queueList").replaceChildren(frag);
+        syncControls();
+      }
+
+      function clearAnalysis() {
+        snapshot = null;
+        $("summaryMetrics").hidden = true;
+        $("rankedList").replaceChildren();
+        $("benchTbody").replaceChildren(
+          el("tr", {}, [
+            el("td", {
+              colspan: "4",
+              className: "muted",
+              textContent: "Index selected passages above to view ranked results and benchmarks.",
+            }),
+          ]),
+        );
+        syncControls();
+      }
+
+      function loadPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        runSeq += 1;
+        busy = false;
+        indexing = false;
+        hasInputError = false;
+        hasUploadError = false;
+        if ($("pracStatus").classList.contains("err")) setStatus("");
+        queueItems = preset.docs.map((d) => ({ ...d, selected: true }));
+        $("searchInput").value = preset.queries?.[0]?.query || "";
+        $("batchProgress").value = 0;
+        $("batchProgress").max = Math.max(1, queueItems.length);
+        $("progressLabel").textContent = "idle";
+        clearAnalysis();
+        renderPresetChips();
+        renderQueue();
+        if (autoRun && modelReady) void runSequentialIndex();
+      }
+
+      function renderStorageTable() {
+        const count = Number($("scaleSelect").value) || 10000;
+        const tiers = estimateVectorStorage(count);
+        $("storageTbody").replaceChildren(
+          ...tiers.map((t) =>
+            el("tr", {}, [
+              el("td", { textContent: t.label }),
+              el("td", { className: "num", textContent: `${t.bytesPerVec.toLocaleString()} B` }),
+              el("td", { className: "num", textContent: `${t.ratio}×` }),
+              el("td", { className: "num", textContent: `${t.totalMB.toFixed(2)} MB` }),
+            ])
+          ),
+        );
+      }
+
+      async function renderAnalysis() {
+        const myRender = ++renderSeq;
+        if (!snapshot) {
+          clearAnalysis();
+          return;
+        }
+        const { docs, embeddings, tokenCounts, benchQueries, benchQueryVecs, adhocQueryVec, ms, nanCount } =
+          snapshot;
+
+        $("summaryMetrics").hidden = false;
+        $("mDocs").textContent = String(docs.length);
+        $("mNan").textContent = `${nanCount} NaN`;
+        $("mNan").className = nanCount === 0 ? "is-good" : "is-bad";
+        $("mMs").textContent = `${ms} ms`;
+
+        if (benchQueries?.length && benchQueryVecs?.length) {
+          const evalRes = evaluateBatchQueries(benchQueries, benchQueryVecs, embeddings, docs, { k: 5 });
+          $("mMrr").textContent = evalRes.meanMrr.toFixed(3);
+          $("mMrr").className = evalRes.meanMrr >= 0.8 ? "is-good" : "";
+          $("mNdcg").textContent = evalRes.meanNdcg.toFixed(3);
+          $("mRecall").textContent = `${(evalRes.top1Recall * 100).toFixed(0)}%`;
+
+          $("benchTbody").replaceChildren(
+            ...evalRes.rows.map((r) =>
+              el("tr", {}, [
+                el("td", { dir: "auto", textContent: `${r.queryId}: ${r.query}` }),
+                el("td", { className: r.top1Hit ? "e5-pos" : "e5-neg", textContent: r.top1Id }),
+                el("td", { className: "num", textContent: r.top1Score.toFixed(4) }),
+                el("td", { className: "num", textContent: r.mrr.toFixed(3) }),
+              ])
+            ),
+          );
+        } else {
+          $("mMrr").textContent = "–";
+          $("mNdcg").textContent = "–";
+          $("mRecall").textContent = "–";
+          $("benchTbody").replaceChildren(
+            el("tr", {}, [
+              el("td", {
+                colspan: "4",
+                className: "muted",
+                textContent: "Custom corpus indexed — run ad-hoc queries above.",
+              }),
+            ]),
+          );
+        }
+
+        if (adhocQueryVec) {
+          const ranked = rankByQuery(adhocQueryVec, embeddings, docs);
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < ranked.length; i++) {
+            const r = ranked[i];
+            const pct = Math.max(4, Math.min(100, ((r.score + 1) / 2) * 100));
+            frag.append(
+              el("li", { className: r.rank === 1 ? "e5-result is-top" : "e5-result" }, [
+                el("div", { className: "e5-result-head" }, [
+                  el("strong", { textContent: `#${r.rank} · ${r.item.id} (${r.item.title})` }),
+                  el("span", {
+                    className: "e5-mono",
+                    textContent: `cos ${r.score.toFixed(4)} · ${tokenCounts[r.index] ?? 0} tok`,
+                  }),
+                ]),
+                el("div", { className: "e5-bar-track" }, [
+                  el("div", { className: "e5-bar-fill", style: `inline-size:${pct.toFixed(1)}%` }),
+                ]),
+                el("p", {
+                  dir: "auto",
+                  style: "margin:0.3rem 0 0;font-size:0.86rem",
+                  textContent: r.item.text,
+                }),
+              ]),
+            );
+            if (i % 15 === 14) {
+              await yieldToMain();
+              if (myRender !== renderSeq) return;
+            }
+          }
+          $("rankedList").replaceChildren(frag);
+        }
+        syncControls();
+      }
+
+      async function runSequentialIndex() {
+        if (!modelReady || busy || readingFile) return;
+        const selected = queueItems.filter((x) => x.selected);
+        if (selected.length < 2) {
+          hasInputError = true;
+          setStatus("Select at least 2 passages to index.", { isError: true });
+          return;
+        }
+
+        hasInputError = false;
+        hasUploadError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        indexing = true;
+        renderQueue();
+        $("batchProgress").value = 0;
+        $("batchProgress").max = selected.length;
+        $("progressLabel").textContent = `0/${selected.length}`;
+        setStatus(`Indexing 1/${selected.length}: ${selected[0].title}…`);
+
+        const embeddings = [];
+        const tokenCounts = [];
+        let totalNan = 0;
+        let totalMs = 0;
+
+        try {
+          for (let i = 0; i < selected.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            $("progressLabel").textContent = `${i}/${selected.length}`;
+            setStatus(`Indexing ${i + 1}/${selected.length}: ${selected[i].title}…`);
+
+            const res = await engine.embed(
+              [formatE5Input(selected[i].text, "passage", true)],
+              { pooling: POOLING },
+            );
+            if (mySeq !== runSeq || !modelReady) return;
+
+            embeddings.push(res.embeddings[0]);
+            tokenCounts.push(res.tokenCounts[0] ?? 0);
+            totalNan += res.nanCount ?? 0;
+            totalMs += res.ms ?? 0;
+
+            $("batchProgress").value = i + 1;
+            $("progressLabel").textContent = `${i + 1}/${selected.length}`;
+
+            await yieldToMain();
+            if (mySeq !== runSeq || !modelReady) return;
+          }
+
+          let benchQueries = [];
+          let benchQueryVecs = [];
+          if (activePreset?.queries?.length) {
+            benchQueries = activePreset.queries;
+            const qRes = await engine.embed(
+              benchQueries.map((q) => formatE5Input(q.query, "query", true)),
+              { pooling: POOLING },
+            );
+            if (mySeq !== runSeq || !modelReady) return;
+            benchQueryVecs = qRes.embeddings;
+            totalNan += qRes.nanCount ?? 0;
+            totalMs += qRes.ms ?? 0;
+          }
+
+          const adhocQuery = $("searchInput").value.trim();
+          let adhocQueryVec = null;
+          if (adhocQuery) {
+            const aRes = await engine.embed(
+              [formatE5Input(adhocQuery, "query", true)],
+              { pooling: POOLING },
+            );
+            if (mySeq !== runSeq || !modelReady) return;
+            adhocQueryVec = aRes.embeddings[0];
+            totalNan += aRes.nanCount ?? 0;
+            totalMs += aRes.ms ?? 0;
+          }
+
+          snapshot = {
+            docs: selected,
+            embeddings,
+            tokenCounts,
+            benchQueries,
+            benchQueryVecs,
+            adhocQuery,
+            adhocQueryVec,
+            ms: totalMs,
+            nanCount: totalNan,
+          };
+
+          await renderAnalysis();
+          if (mySeq !== runSeq) return;
+          setStatus(
+            `Indexed ${selected.length} passage(s) in ${totalMs} ms (${totalNan} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Indexing failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            indexing = false;
+            renderQueue();
+            syncControls();
+          }
+        }
+      }
+
+      async function runSearchOnly() {
+        if (!modelReady || busy || readingFile || !snapshot) return;
+        const queryText = $("searchInput").value.trim();
+        if (!queryText) {
+          hasInputError = true;
+          setStatus("Enter a search query first.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const mySeq = ++runSeq;
+        busy = true;
+        indexing = false;
+        syncControls();
+        setStatus("Embedding query with E5 \"query: \" prefix…");
+        try {
+          const qRes = await engine.embed(
+            [formatE5Input(queryText, "query", true)],
+            { pooling: POOLING },
+          );
+          if (mySeq !== runSeq || !modelReady || !snapshot) return;
+          snapshot.adhocQuery = queryText;
+          snapshot.adhocQueryVec = qRes.embeddings[0];
+          snapshot.nanCount = (snapshot.nanCount ?? 0) + (qRes.nanCount ?? 0);
+          await renderAnalysis();
+          if (mySeq !== runSeq) return;
+          setStatus(`Ranked ${snapshot.docs.length} cached passages in ${qRes.ms} ms.`, { isOk: true });
+        } catch (err) {
+          if (mySeq !== runSeq || isDisposedError(err)) return;
+          setStatus(`Search failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelIndexing() {
+        if (!indexing) return;
+        const doneCount = Number($("batchProgress").value) || 0;
+        const totalCount = Number($("batchProgress").max) || queueItems.filter((x) => x.selected).length;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        indexing = false;
+        hasInputError = false;
+        if (doneCount < totalCount) clearAnalysis();
+        $("batchProgress").value = 0;
+        $("progressLabel").textContent = "cancelled";
+        renderQueue();
+        syncControls();
+        setStatus(`Indexing cancelled (${doneCount}/${totalCount} completed); queue ready.`);
+      }
+
+      function addCustomItem() {
+        if (busy || readingFile) return;
+        const bodyText = $("newBody").value.trim();
+        if (!bodyText) {
+          hasInputError = true;
+          setStatus("Enter passage text before adding.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const titleText = $("newTitle").value.trim() || `Custom #${queueItems.length + 1}`;
+        queueItems.push({
+          id: `DOC-${queueItems.length + 1}`,
+          title: titleText,
+          text: bodyText,
+          selected: true,
+        });
+        $("newTitle").value = "";
+        $("newBody").value = "";
+        setStatus(`Added "${titleText}". Click "Index selected (FIFO)" to re-index.`);
+        renderQueue();
+      }
+
+      async function handleFiles(files) {
+        if (busy || readingFile || !files?.length) return;
+        const myUpload = ++uploadSeq;
+        const mySeq = runSeq;
+        readingFile = true;
+        hasInputError = false;
+        hasUploadError = false;
+        syncControls();
+        let nextDocs = null;
+        try {
+          const collected = [];
+          for (const f of files) {
+            const raw = await readTextFile(f);
+            if (myUpload !== uploadSeq || mySeq !== runSeq || busy) return;
+            const parsed = parseUploadedDocuments(raw, f.name, { splitBlocks: true, maxItems: 80 });
+            parsed.forEach((doc) => collected.push({ ...doc, selected: true }));
+          }
+          if (myUpload !== uploadSeq || mySeq !== runSeq || busy) return;
+          if (collected.length < 2) {
+            throw new Error("Need at least 2 non-empty passages to index.");
+          }
+          nextDocs = collected.slice(0, 80);
+          activePreset = null;
+          queueItems = nextDocs;
+          clearAnalysis();
+          renderPresetChips();
+          renderQueue();
+          setStatus(`Loaded ${nextDocs.length} passage(s).`);
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            hasUploadError = true;
+            setStatus(`Upload failed: ${err?.message || err}`, { isError: true });
+          }
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+            if (!hasUploadError && nextDocs && modelReady) {
+              void runSequentialIndex();
+            }
+          }
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileUpload"),
+        dropZone: $("dropZone"),
+        onFiles: handleFiles,
+        onTextPaste: async (text) => {
+          if (busy || readingFile) return;
+          try {
+            const parsed = parseUploadedDocuments(text, "pasted.txt", { splitBlocks: true });
+            if (!parsed.length) return;
+            hasInputError = false;
+            hasUploadError = false;
+            if ($("pracStatus").classList.contains("err")) setStatus("");
+            const baseLen = queueItems.length;
+            parsed.forEach((d, idx) => {
+              queueItems.push({
+                id: `PASTE-${baseLen + idx + 1}`,
+                title: d.title,
+                text: d.text,
+                selected: true,
+              });
+            });
+            renderQueue();
+            setStatus(`Appended ${parsed.length} pasted passage(s).`);
+          } catch (err) {
+            hasInputError = true;
+            hasUploadError = true;
+            setStatus(`Paste failed: ${err?.message || err}`, { isError: true });
+          }
+        },
+        isLocked: () => busy || readingFile,
+        onError: (msg) => {
+          hasInputError = true;
+          hasUploadError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      function clearInputError() {
+        hasInputError = false;
+        hasUploadError = false;
+        if ($("pracStatus").classList.contains("err")) {
+          setStatus(modelReady ? "Ready." : "");
+        }
+        syncControls();
+      }
+
+      $("indexBtn").addEventListener("click", () => void runSequentialIndex());
+      $("cancelBtn").addEventListener("click", cancelIndexing);
+      $("addDocBtn").addEventListener("click", addCustomItem);
+      $("searchInput").addEventListener("input", clearInputError);
+      $("newTitle").addEventListener("input", clearInputError);
+      $("newBody").addEventListener("input", clearInputError);
+      $("newTitle").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter") {
+          e.preventDefault();
+          addCustomItem();
+        }
+      });
+      $("searchInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && !busy && !readingFile && snapshot) {
+          e.preventDefault();
+          void runSearchOnly();
+        }
+      });
+      $("selectAllBtn").addEventListener("click", () => {
+        if (busy || readingFile) return;
+        clearInputError();
+        const allSelected = queueItems.every((x) => x.selected);
+        queueItems.forEach((x) => {
+          x.selected = !allSelected;
+        });
+        renderQueue();
+      });
+      $("searchBtn").addEventListener("click", () => void runSearchOnly());
+      $("scaleSelect").addEventListener("change", () => {
+        clearInputError();
+        renderStorageTable();
+      });
+
+      function buildRankedExportRows() {
+        if (!snapshot) return [];
+        const ranked = snapshot.adhocQueryVec
+          ? rankByQuery(snapshot.adhocQueryVec, snapshot.embeddings, snapshot.docs)
+          : [];
+        return ranked.map((r) => ({
+          rank: r.rank,
+          id: r.item.id,
+          title: r.item.title,
+          tokens: snapshot.tokenCounts[r.index] ?? 0,
+          cosine: r.score.toFixed(6),
+          nan_count: snapshot.nanCount,
+        }));
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = buildRankedExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-practical.csv",
+          formatExportCsv(rows, ["rank", "id", "title", "tokens", "cosine", "nan_count"]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!snapshot) return;
+        const evalRes = snapshot.benchQueries?.length
+          ? evaluateBatchQueries(
+            snapshot.benchQueries,
+            snapshot.benchQueryVecs,
+            snapshot.embeddings,
+            snapshot.docs,
+            { k: 5 },
+          )
+          : null;
+        const rows = buildRankedExportRows();
+        triggerBlobDownload(
+          "multilingual-e5-large-practical.json",
+          formatExportJson({
+            route: "practical",
+            batchMs: snapshot.ms,
+            nanCount: snapshot.nanCount,
+            mrrAt5: evalRes?.meanMrr ?? null,
+            ndcgAt5: evalRes?.meanNdcg ?? null,
+            top1Recall: evalRes?.top1Recall ?? null,
+            ranked: rows,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const rows = buildRankedExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-practical.md",
+          formatExportMarkdown(
+            "Multilingual E5 Large KB Index Export",
+            [`Query: ${snapshot.adhocQuery || "(none)"}`, `Docs indexed: ${snapshot.docs.length}`, `Latency: ${snapshot.ms} ms`],
+            ["rank", "id", "title", "tokens", "cosine"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      renderStorageTable();
+      loadPreset(PRACTICAL_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Multilingual E5 Large",
+        model: {
+          modelId: "Xenova/multilingual-e5-large",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !hasUploadError && !busy && !readingFile && !snapshot) {
+            void runSequentialIndex();
+          }
+        },
+        onError: (err) => {
+          runSeq += 1;
+          uploadSeq += 1;
+          modelReady = false;
+          busy = false;
+          indexing = false;
+          readingFile = false;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          uploadSeq += 1;
+          renderSeq += 1;
+          readingFile = false;
+          modelReady = false;
+          busy = false;
+          indexing = false;
+          $("batchProgress").value = 0;
+          $("progressLabel").textContent = "idle";
+          engine.dispose("Multilingual E5 Large released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          uploadSeq += 1;
+          renderSeq += 1;
+          readingFile = false;
+          hasInputError = false;
+          hasUploadError = false;
+          modelReady = false;
+          busy = false;
+          indexing = false;
+          $("batchProgress").value = 0;
+          $("progressLabel").textContent = "idle";
+          setStatus("Model released from memory. Cache stays intact.");
+          renderQueue();
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        renderSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/multilingual-e5-large/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/multilingual-e5-large/multi-model/" />
+    <title>Multi-model: 2-Stage Multilingual E5 Large → BGE Reranker Base · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Two-stage 875.25 MB browser RAG pipeline: Stage 1 Xenova/multilingual-e5-large (578.85 MB q8 WASM) shortlists Top-K 100-language passages via query:/passage: embeddings, then Stage 2 Xenova/bge-reranker-base (296.40 MB q8 WASM) cross-encodes and reranks with raw relevance logits."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../e5-large.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔗</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multilingual-e5-large</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">multi-model</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Multi-model · 875.25 MB Two-Stage Cross-Lingual Retrieve → Cross-Encoder Rerank</p>
+      <h1>2-Stage Pipeline: <em>Multilingual E5 Large</em> → BGE Reranker Base</h1>
+      <p class="lede">
+        Chain two independent WASM models off the main thread: <strong>Stage 1: intfloat/multilingual-e5-large</strong>
+        (<code>Xenova/multilingual-e5-large</code>, 578.85 MB q8, 1024-d <code>query:</code>/<code>passage:</code>)
+        retrieves a Top-K shortlist, then <strong>Stage 2: BAAI/bge-reranker-base</strong>
+        (<code>Xenova/bge-reranker-base</code>, 279.30 MB ONNX + 17.10 MB tokenizer = 296.40 MB q8) cross-encodes
+        every <code>(query, passage)</code> pair jointly to eliminate lexical traps.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Multilingual E5 Large use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Prefix &amp; Mean vs CLS</a>
+      <a href="../practical/">Practical: 100-Lang KB Indexer</a>
+      <a href="../wild/">Wild: Stress &amp; 512-tok Cliff</a>
+      <a href="./" aria-current="page">Multi-model: E5 → BGE Reranker</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="pipe-h">
+        <h2 id="pipe-h" style="margin-top:0">1. Two independent on-device stages (875.25 MB total WASM q8)</h2>
+        <div data-model-pack></div>
+
+        <div class="stage-cards">
+          <div class="e5-card">
+            <p class="e5-loader-label">Stage 1 · Multilingual E5 Large (578.85 MB)</p>
+            <div id="loader-1"></div>
+          </div>
+          <div class="e5-card">
+            <p class="e5-loader-label">Stage 2 · BGE Reranker Base (296.40 MB)</p>
+            <div id="loader-2"></div>
+          </div>
+        </div>
+
+        <div class="e5-chips" id="presetChips" role="group" aria-label="Two-stage retrieval presets"></div>
+
+        <div class="e5-dropzone" id="dropZone">
+          <div class="e5-field" style="margin-top:0">
+            <label for="queryInput">Cross-lingual retrieval query (any of 100 languages)</label>
+            <input id="queryInput" type="text" dir="auto" spellcheck="false" />
+          </div>
+          <div class="e5-toolbar" style="margin-bottom:0">
+            <label class="e5-upload-label" id="uploadLabel" for="fileUpload">
+              <span>Upload corpus .txt / .md / .csv / .json</span>
+              <input id="fileUpload" type="file" accept=".txt,.md,.markdown,.csv,.json,text/plain" />
+            </label>
+            <div class="e5-field" style="margin:0">
+              <label for="topKSelect">Rerank Stage 1 Top-K</label>
+              <select id="topKSelect">
+                <option value="3">Top 3 hits</option>
+                <option value="4" selected>Top 4 hits</option>
+                <option value="5">Top 5 hits</option>
+                <option value="6">Top 6 hits</option>
+              </select>
+            </div>
+            <button id="runBtn" type="button" disabled>Run E5 Retrieve → BGE Rerank</button>
+            <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+            <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+            <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+          </div>
+        </div>
+
+        <p class="status" id="pipeStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="results-h">
+        <h2 id="results-h" style="margin-top:0">2. Live Stage 1 E5 Shortlist → Stage 2 Cross-Encoder Rerank</h2>
+
+        <div class="e5-metrics" id="summaryMetrics" hidden>
+          <div class="e5-metric"><span>Pipeline size</span><b>875.25 MB</b></div>
+          <div class="e5-metric"><span>Stage 1 E5 ms</span><b id="mS1Ms">–</b></div>
+          <div class="e5-metric"><span>Stage 2 BGE ms</span><b id="mS2Ms">–</b></div>
+          <div class="e5-metric"><span>Top-1 Relevant?</span><b id="mTop1">–</b></div>
+          <div class="e5-metric"><span>Stage 2 id2label</span><b id="mClass">–</b></div>
+          <div class="e5-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="e5-grid-2">
+          <div class="e5-card">
+            <h3>Stage 1 · Multilingual E5 Large (1024-d bi-encoder)</h3>
+            <p class="muted e5-mono" id="s1Meta">Load Stage 1 to embed the corpus and retrieve Top-K candidates.</p>
+            <ol class="e5-results" id="s1List"></ol>
+          </div>
+          <div class="e5-card">
+            <h3>Stage 2 · BGE Reranker Base (cross-encoder logit)</h3>
+            <p class="muted e5-mono" id="s2Meta">Load Stage 2 to cross-encode Stage 1 Top-K hits jointly.</p>
+            <ol class="e5-results" id="s2List"></ol>
+          </div>
+        </div>
+
+        <div class="e5-card" style="margin-top:1rem">
+          <h3>Stage 1 E5 Cosine vs Stage 2 BGE-Reranker Sigmoid &amp; Logit</h3>
+          <canvas
+            id="pipeCanvas"
+            class="e5-canvas"
+            role="img"
+            aria-label="Chart comparing Stage 1 Multilingual E5 Large cosine similarity and Stage 2 BGE Reranker Base sigmoid and raw logit"
+          ></canvas>
+        </div>
+
+        <div class="e5-card" style="margin-top:1rem">
+          <h3>Before / After Rerank Comparison Matrix</h3>
+          <div class="e5-table-wrap">
+            <table class="e5-table">
+              <caption class="e5-sr-only">Comparison of Stage 1 dense retrieval rank vs Stage 2 cross-encoder rank</caption>
+              <thead>
+                <tr>
+                  <th scope="col">S2 Rank</th>
+                  <th scope="col">Shift</th>
+                  <th scope="col">Doc / Lang</th>
+                  <th scope="col">E5 cos</th>
+                  <th scope="col">BGE logit</th>
+                  <th scope="col">Sigmoid</th>
+                  <th scope="col">Lexical</th>
+                  <th scope="col">Passage</th>
+                </tr>
+              </thead>
+              <tbody id="rerankTbody">
+                <tr><td colspan="8" class="muted">Run both stages above to populate live before/after rerank telemetry.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the code</h2>
+        <details class="show-code" data-src="../reranker-worker.js" data-lines="212-277">
+          <summary>Show the code: Stage 2 BGE-reranker-base cross-encoder forward pass (reranker-worker.js)</summary>
+        </details>
+        <details class="show-code" data-src="../e5-large-core.mjs" data-lines="820-855">
+          <summary>Show the code: Stage 1 + Stage 2 rerank merge helper (e5-large-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Multilingual E5 Large overview →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        COMBINED_PACK_SIZE_MB,
+        formatE5Input,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        mergeStage2Rerank,
+        MULTIMODEL_PRESETS,
+        parseUploadedDocuments,
+        POOLING,
+        rankByQuery,
+        STAGE2_DTYPE,
+        STAGE2_MODEL_ID,
+        STAGE2_SIZE_MB,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../e5-large-core.mjs";
+      import {
+        BgeRerankerClient,
+        E5LargeEngine,
+        el,
+        isDisposedError,
+        readTextFile,
+        renderRerankPipelineCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDocumentDropAndPaste,
+      } from "../e5-large.js";
+
+      const $ = (id) => document.getElementById(id);
+      const e5Engine = new E5LargeEngine();
+      const rerankEngine = new BgeRerankerClient();
+
+      let activePreset = MULTIMODEL_PRESETS[0];
+      let activeDocuments = MULTIMODEL_PRESETS[0].documents;
+      let s1Ready = false;
+      let s2Ready = false;
+      let s1Busy = false;
+      let s2Busy = false;
+      let readingFile = false;
+      let s1Seq = 0;
+      let s2Seq = 0;
+      let uploadSeq = 0;
+      let s1ReleasedAt = -Infinity;
+      let s2ReleasedAt = -Infinity;
+      let hasInputError = false;
+      let hasUploadError = false;
+
+      let s1Result = null;
+      let s2Result = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const node = $("pipeStatus");
+        node.hidden = !text;
+        node.textContent = text;
+        node.classList.toggle("err", Boolean(isError));
+        node.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function syncControls() {
+        const anyBusy = s1Busy || s2Busy || readingFile;
+        $("runBtn").disabled = !s1Ready || anyBusy;
+        $("queryInput").disabled = anyBusy;
+        $("topKSelect").disabled = anyBusy;
+        $("fileUpload").disabled = anyBusy;
+        $("uploadLabel").classList.toggle("is-disabled", anyBusy);
+        $("exportCsvBtn").disabled = anyBusy || !s1Result;
+        $("exportJsonBtn").disabled = anyBusy || !s1Result;
+        $("exportMdBtn").disabled = anyBusy || !s1Result;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = anyBusy;
+      }
+
+      function clearCanvas() {
+        const c = $("pipeCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of MULTIMODEL_PRESETS) {
+          frag.append(
+            el("button", {
+              type: "button",
+              className: "e5-chip",
+              "aria-pressed": String(p.id === activePreset?.id),
+              textContent: p.label,
+              onClick: () => {
+                if (s1Busy || s2Busy || readingFile) return;
+                applyPreset(p, { autoRun: s1Ready });
+              },
+            }),
+          );
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        activeDocuments = preset.documents;
+        s1Seq += 1;
+        s2Seq += 1;
+        s1Busy = false;
+        s2Busy = false;
+        hasInputError = false;
+        hasUploadError = false;
+        if ($("pipeStatus").classList.contains("err")) setStatus("");
+        $("queryInput").value = preset.query;
+        s1Result = null;
+        s2Result = null;
+        renderPresetChips();
+        renderAll();
+        if (autoRun && s1Ready) void runStage1();
+      }
+
+      function renderAll() {
+        syncControls();
+        const hasAny = Boolean(s1Result || s2Result);
+        $("summaryMetrics").hidden = !hasAny;
+
+        if (!s1Result) {
+          $("s1Meta").textContent = "Load Stage 1 to embed the corpus and retrieve Top-K candidates.";
+          $("s1List").replaceChildren();
+        } else {
+          $("s1Meta").textContent =
+            `Embedded ${s1Result.rankedAll.length} docs (1024-d mean) → Top ${s1Result.shortlist.length} (${s1Result.ms} ms, ${s1Result.nanCount} NaN)`;
+          $("s1List").replaceChildren(
+            ...s1Result.shortlist.map((item) => {
+              const pct = Math.max(5, Math.min(100, item.score * 100));
+              return el("li", { className: item.item.relevant ? "e5-result is-top" : "e5-result" }, [
+                el("div", { className: "e5-result-head" }, [
+                  el("strong", { textContent: `#${item.rank} · ${item.item.id} (${item.item.title})` }),
+                  el("span", { className: "e5-mono", textContent: `cos ${item.score.toFixed(4)}` }),
+                ]),
+                el("div", { className: "e5-bar-track" }, [
+                  el("div", { className: "e5-bar-fill", style: `inline-size:${pct.toFixed(1)}%` }),
+                ]),
+                el("p", {
+                  dir: "auto",
+                  style: "margin:0.3rem 0 0;font-size:0.84rem",
+                  textContent: item.item.text,
+                }),
+              ]);
+            }),
+          );
+        }
+
+        if (!s2Result) {
+          $("s2Meta").textContent = s1Result
+            ? (s2Ready ? "Ready to rerank Stage 1 Top-K hits…" : "Load Stage 2 (BGE Reranker Base) to rerank Top-K hits.")
+            : "Waiting for Stage 1 shortlist…";
+          $("s2List").replaceChildren();
+          clearCanvas();
+        } else {
+          $("s2Meta").textContent =
+            `Reranked ${s2Result.merged.length} hits (${s2Result.ms} ms, classNames: [${s2Result.classNames.join(", ")}], ${s2Result.nanCount} NaN)`;
+          $("s2List").replaceChildren(
+            ...s2Result.merged.map((row) => {
+              const shiftTxt = row.rankDelta > 0
+                ? `▲ +${row.rankDelta}`
+                : row.rankDelta < 0
+                ? `▼ ${row.rankDelta}`
+                : "–";
+              return el("li", { className: row.relevant ? "e5-result is-top" : "e5-result" }, [
+                el("div", { className: "e5-result-head" }, [
+                  el("strong", { textContent: `#${row.stage2Rank} · ${row.id} (was S1 #${row.stage1Rank} ${shiftTxt})` }),
+                  el("span", {
+                    className: "e5-mono",
+                    textContent: `logit ${row.rerankLogit.toFixed(2)} · σ ${(row.rerankProb * 100).toFixed(1)}%`,
+                  }),
+                ]),
+                el("p", {
+                  dir: "auto",
+                  style: "margin:0.3rem 0 0;font-size:0.86rem",
+                  textContent: row.text,
+                }),
+              ]);
+            }),
+          );
+          renderRerankPipelineCanvas($("pipeCanvas"), s2Result.merged);
+        }
+
+        $("mS1Ms").textContent = s1Result ? `${s1Result.ms} ms` : "–";
+        $("mS2Ms").textContent = s2Result ? `${s2Result.ms} ms` : "–";
+        const top1Rel = s2Result
+          ? Boolean(s2Result.merged?.[0]?.relevant)
+          : Boolean(s1Result?.shortlist?.[0]?.item?.relevant);
+        $("mTop1").textContent = hasAny ? (top1Rel ? "Yes" : "No") : "–";
+        $("mTop1").className = hasAny ? (top1Rel ? "is-good" : "is-bad") : "";
+        $("mClass").textContent = s2Result?.classNames?.join(", ") || "–";
+        const totalNan = (s1Result?.nanCount ?? 0) + (s2Result?.nanCount ?? 0);
+        $("mNan").textContent = `${totalNan} NaN`;
+        $("mNan").className = totalNan === 0 ? "is-good" : "is-bad";
+
+        if (s2Result) {
+          $("rerankTbody").replaceChildren(
+            ...s2Result.merged.map((r) => {
+              const shiftTxt = r.rankDelta > 0 ? `+${r.rankDelta}` : String(r.rankDelta);
+              return el("tr", {}, [
+                el("td", { className: "e5-mono", textContent: `#${r.stage2Rank}` }),
+                el("td", {
+                  className: r.rankDelta > 0 ? "num e5-pos" : r.rankDelta < 0 ? "num e5-neg" : "num",
+                  textContent: `${shiftTxt} (S1 #${r.stage1Rank})`,
+                }),
+                el("td", { textContent: `${r.id} · ${r.title} (${r.lang || ""})` }),
+                el("td", { className: "num", textContent: r.e5Cosine.toFixed(4) }),
+                el("td", { className: "num", textContent: r.rerankLogit.toFixed(3) }),
+                el("td", { className: "num", textContent: `${(r.rerankProb * 100).toFixed(1)}%` }),
+                el("td", { className: "num", textContent: `${(r.lexicalOverlap * 100).toFixed(0)}%` }),
+                el("td", { dir: "auto", textContent: r.text }),
+              ]);
+            }),
+          );
+        } else {
+          $("rerankTbody").replaceChildren(
+            el("tr", {}, [
+              el("td", {
+                colspan: "8",
+                className: "muted",
+                textContent: s1Result
+                  ? "Stage 1 shortlist ready — load Stage 2 above to cross-encode and rerank."
+                  : "Run both stages above to populate live before/after rerank telemetry.",
+              }),
+            ]),
+          );
+        }
+      }
+
+      async function runStage2() {
+        if (!s2Ready || s2Busy || s1Busy || readingFile || !s1Result) return;
+        const mySeq = ++s2Seq;
+        const snapS1 = s1Result;
+        s2Busy = true;
+        syncControls();
+        setStatus(`Stage 2: Cross-encoding Top-${snapS1.shortlist.length} hits with BGE Reranker Base…`);
+
+        try {
+          const passages = snapS1.shortlist.map((c) => c.item.text);
+          const res = await rerankEngine.rerank(snapS1.query, passages);
+          if (mySeq !== s2Seq || !s2Ready || s1Result !== snapS1) return;
+
+          const merged = mergeStage2Rerank(snapS1.shortlist, res);
+          s2Result = {
+            merged,
+            ms: Math.round(res.ms ?? 0),
+            classNames: res.classNames || ["LABEL_0"],
+            nanCount: res.nanCount ?? 0,
+          };
+          renderAll();
+          const totalNan = (snapS1.nanCount ?? 0) + (s2Result.nanCount ?? 0);
+          setStatus(
+            `Pipeline complete (${COMBINED_PACK_SIZE_MB} MB): Stage 1 ${snapS1.ms} ms + Stage 2 ${s2Result.ms} ms (${totalNan} NaN).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (mySeq !== s2Seq || isDisposedError(err)) return;
+          setStatus(`Stage 2 reranking failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === s2Seq) {
+            s2Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runStage1() {
+        if (!s1Ready || s1Busy || readingFile) return;
+        const query = $("queryInput").value.trim();
+        if (!query) {
+          hasInputError = true;
+          setStatus("Enter a cross-lingual query before running the pipeline.", { isError: true });
+          return;
+        }
+        if (activeDocuments.length < 2) {
+          hasInputError = true;
+          setStatus("Provide at least 2 corpus passages.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        hasUploadError = false;
+        const topK = Math.max(2, Math.min(activeDocuments.length, Number($("topKSelect").value) || 4));
+        const mySeq = ++s1Seq;
+        s1Busy = true;
+        s2Seq += 1;
+        s2Busy = false;
+        s2Result = null;
+        renderAll();
+        setStatus(`Stage 1: Embedding query + ${activeDocuments.length} passages via Multilingual E5 Large…`);
+
+        let shouldChainS2 = false;
+        try {
+          const qText = formatE5Input(query, "query", true);
+          const pTexts = activeDocuments.map((d) => formatE5Input(d.text, "passage", true));
+          const res = await e5Engine.embed([qText, ...pTexts], { pooling: POOLING });
+          if (mySeq !== s1Seq || !s1Ready) return;
+
+          const rankedAll = rankByQuery(res.embeddings[0], res.embeddings.slice(1), activeDocuments);
+          const shortlist = rankedAll.slice(0, topK);
+          s1Result = {
+            query,
+            topK,
+            rankedAll,
+            shortlist,
+            ms: res.ms,
+            nanCount: res.nanCount ?? 0,
+          };
+          renderAll();
+          shouldChainS2 = true;
+          if (!s2Ready) {
+            setStatus(`Stage 1 retrieved Top-${topK} hits in ${res.ms} ms. Load Stage 2 above to rerank.`);
+          }
+        } catch (err) {
+          if (mySeq !== s1Seq || isDisposedError(err)) return;
+          setStatus(`Stage 1 retrieval failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (mySeq === s1Seq) {
+            s1Busy = false;
+            syncControls();
+          }
+        }
+
+        if (shouldChainS2 && s1Result && s2Ready && !s2Busy) {
+          void runStage2();
+        }
+      }
+
+      async function handleFiles(files) {
+        if (s1Busy || s2Busy || readingFile || !files?.length) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        hasInputError = false;
+        hasUploadError = false;
+        syncControls();
+        try {
+          const docs = [];
+          for (const f of files) {
+            const raw = await readTextFile(f);
+            if (myUpload !== uploadSeq || s1Busy || s2Busy) return;
+            docs.push(...parseUploadedDocuments(raw, f.name, { splitBlocks: true, maxItems: 60 }));
+          }
+          if (myUpload !== uploadSeq || s1Busy || s2Busy) return;
+          if (docs.length < 2) {
+            throw new Error("Need at least 2 non-empty passages.");
+          }
+          activePreset = null;
+          activeDocuments = docs.slice(0, 60).map((d) => ({ ...d, lang: "Uploaded", relevant: false }));
+          s1Result = null;
+          s2Result = null;
+          renderPresetChips();
+          renderAll();
+          setStatus(`Loaded ${activeDocuments.length} corpus passage(s) from upload.`);
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            hasUploadError = true;
+            setStatus(`Upload failed: ${err?.message || err}`, { isError: true });
+          }
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+            if (!hasUploadError && s1Ready && $("queryInput").value.trim()) {
+              void runStage1();
+            }
+          }
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileUpload"),
+        dropZone: $("dropZone"),
+        onFiles: handleFiles,
+        onTextPaste: async (txt) => {
+          if (s1Busy || s2Busy || readingFile) return;
+          try {
+            const parsed = parseUploadedDocuments(txt, "pasted.txt", { splitBlocks: true, maxItems: 40 });
+            if (parsed.length < 2) {
+              throw new Error("Paste at least 2 non-empty passages to replace the Stage 1 corpus.");
+            }
+            hasInputError = false;
+            hasUploadError = false;
+            if ($("pipeStatus").classList.contains("err")) setStatus("");
+            activePreset = null;
+            activeDocuments = parsed.map((d) => ({ ...d, lang: "Pasted", relevant: false }));
+            s1Result = null;
+            s2Result = null;
+            renderPresetChips();
+            renderAll();
+            setStatus(`Loaded ${activeDocuments.length} pasted passage(s).`);
+            if (s1Ready && $("queryInput").value.trim()) void runStage1();
+          } catch (err) {
+            hasInputError = true;
+            hasUploadError = true;
+            setStatus(`Paste failed: ${err?.message || err}`, { isError: true });
+          }
+        },
+        isLocked: () => s1Busy || s2Busy || readingFile,
+        onError: (msg) => {
+          hasInputError = true;
+          hasUploadError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      function clearInputError() {
+        hasInputError = false;
+        hasUploadError = false;
+        if ($("pipeStatus").classList.contains("err")) {
+          setStatus(s1Ready ? "Ready." : "");
+        }
+        syncControls();
+      }
+
+      $("runBtn").addEventListener("click", () => void runStage1());
+      $("queryInput").addEventListener("input", clearInputError);
+      $("topKSelect").addEventListener("change", () => {
+        clearInputError();
+        if (s1Ready && !s1Busy && !s2Busy && !readingFile) void runStage1();
+      });
+      $("queryInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && s1Ready && !s1Busy && !s2Busy && !readingFile) {
+          e.preventDefault();
+          void runStage1();
+        }
+      });
+
+      function buildExportRows() {
+        if (!s1Result) return [];
+        if (s2Result) {
+          return s2Result.merged.map((r) => ({
+            stage2_rank: r.stage2Rank,
+            stage1_rank: r.stage1Rank,
+            rank_delta: r.rankDelta,
+            id: r.id,
+            title: r.title,
+            e5_cosine: r.e5Cosine.toFixed(6),
+            bge_logit: r.rerankLogit.toFixed(6),
+            bge_sigmoid: r.rerankProb.toFixed(6),
+            lexical_overlap: r.lexicalOverlap.toFixed(4),
+            text: r.text,
+          }));
+        }
+        return s1Result.shortlist.map((c) => ({
+          stage2_rank: "",
+          stage1_rank: c.rank,
+          rank_delta: "",
+          id: c.item.id,
+          title: c.item.title,
+          e5_cosine: c.score.toFixed(6),
+          bge_logit: "",
+          bge_sigmoid: "",
+          lexical_overlap: "",
+          text: c.item.text,
+        }));
+      }
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-bge-reranker.csv",
+          formatExportCsv(rows, [
+            "stage2_rank",
+            "stage1_rank",
+            "rank_delta",
+            "id",
+            "title",
+            "e5_cosine",
+            "bge_logit",
+            "bge_sigmoid",
+            "lexical_overlap",
+            "text",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!s1Result) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-bge-reranker.json",
+          formatExportJson({
+            route: "multi-model",
+            combinedSizeMB: COMBINED_PACK_SIZE_MB,
+            stage2Model: STAGE2_MODEL_ID,
+            stage2ClassNames: s2Result?.classNames ?? null,
+            query: s1Result.query,
+            topK: s1Result.topK,
+            stage1Ms: s1Result.ms,
+            stage2Ms: s2Result?.ms ?? null,
+            rows: buildExportRows(),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        const rows = buildExportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(
+          "multilingual-e5-large-bge-reranker.md",
+          formatExportMarkdown(
+            "Multilingual E5 Large -> BGE Reranker Base Pipeline",
+            [`Query: ${s1Result.query}`, `Combined size: ${COMBINED_PACK_SIZE_MB} MB`],
+            ["stage2_rank", "stage1_rank", "id", "e5_cosine", "bge_logit", "bge_sigmoid", "text"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (s2Result) renderRerankPipelineCanvas($("pipeCanvas"), s2Result.merged);
+      });
+
+      applyPreset(MULTIMODEL_PRESETS[0], { autoRun: false });
+
+      const loader1 = createModelLoader({
+        mount: $("loader-1"),
+        label: "Multilingual E5 Large",
+        group: false,
+        model: {
+          modelId: "Xenova/multilingual-e5-large",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          s1ReleasedAt = -Infinity;
+          await e5Engine.load(onProgress);
+          return e5Engine;
+        },
+        onReady: () => {
+          s1Ready = true;
+          s1ReleasedAt = -Infinity;
+          syncControls();
+          if (!hasInputError && !hasUploadError && !s1Result && !s1Busy) void runStage1();
+        },
+        onError: (err) => {
+          s1Ready = false;
+          s1Busy = false;
+          s1Seq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Stage 1 (Multilingual E5 Large) failed to load: ${err?.message || err}. Use Retry.`, {
+              isError: true,
+            });
+          }
+        },
+        dispose: async () => {
+          s1Seq += 1;
+          s2Seq += 1;
+          s1Ready = false;
+          s1Busy = false;
+          s2Busy = false;
+          s1Result = null;
+          s2Result = null;
+          s1ReleasedAt = performance.now();
+          e5Engine.dispose("Stage 1 (Multilingual E5 Large) released from memory");
+        },
+        onDispose: (reason) => {
+          s1Seq += 1;
+          s2Seq += 1;
+          hasInputError = false;
+          hasUploadError = false;
+          s1Ready = false;
+          s1Busy = false;
+          s2Busy = false;
+          s1Result = null;
+          s2Result = null;
+          s1ReleasedAt = performance.now();
+          renderAll();
+          const s2Snap = loader2.getSnapshot?.();
+          const bothReleased = Boolean(
+            (s2Snap &&
+              (s2Snap.isReleased ||
+                s2Snap.state === "released" ||
+                s2Snap.operation === "releasing" ||
+                s2Snap.operation === "clearing")) ||
+              performance.now() - s2ReleasedAt < 2000,
+          );
+          if (s2Ready) {
+            setStatus("Stage 1 (Multilingual E5 Large) released from memory. Stage 2 (BGE Reranker Base) remains ready.");
+          } else if (bothReleased) {
+            setStatus("Both stages released from memory.");
+          } else {
+            setStatus(reason ? `Stage 1 released (${reason}).` : "Stage 1 (Multilingual E5 Large) released from memory.");
+          }
+        },
+      });
+
+      const loader2 = createModelLoader({
+        mount: $("loader-2"),
+        label: "BGE Reranker Base",
+        group: false,
+        model: {
+          modelId: "Xenova/bge-reranker-base",
+          runtime: "transformers.js",
+          dtype: STAGE2_DTYPE,
+          sizeMB: STAGE2_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          s2ReleasedAt = -Infinity;
+          await rerankEngine.load(onProgress);
+          return rerankEngine;
+        },
+        onReady: () => {
+          s2Ready = true;
+          s2ReleasedAt = -Infinity;
+          syncControls();
+          if (!hasInputError && !hasUploadError && s1Result && !s1Busy && !s2Result && !s2Busy) {
+            void runStage2();
+          }
+        },
+        onError: (err) => {
+          s2Ready = false;
+          s2Busy = false;
+          s2Seq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Stage 2 (BGE Reranker Base) failed to load: ${err?.message || err}. Use Retry.`, {
+              isError: true,
+            });
+          }
+        },
+        dispose: async () => {
+          s2Seq += 1;
+          s2Ready = false;
+          s2Busy = false;
+          s2Result = null;
+          s2ReleasedAt = performance.now();
+          rerankEngine.dispose("Stage 2 (BGE Reranker Base) released from memory");
+        },
+        onDispose: (reason) => {
+          s2Seq += 1;
+          hasInputError = false;
+          hasUploadError = false;
+          s2Ready = false;
+          s2Busy = false;
+          s2Result = null;
+          s2ReleasedAt = performance.now();
+          renderAll();
+          const s1Snap = loader1.getSnapshot?.();
+          const bothReleased = Boolean(
+            (s1Snap &&
+              (s1Snap.isReleased ||
+                s1Snap.state === "released" ||
+                s1Snap.operation === "releasing" ||
+                s1Snap.operation === "clearing")) ||
+              performance.now() - s1ReleasedAt < 2000,
+          );
+          if (s1Ready) {
+            setStatus("Stage 2 (BGE Reranker Base) released from memory. Stage 1 (Multilingual E5 Large) remains ready.");
+          } else if (bothReleased) {
+            setStatus("Both stages released from memory.");
+          } else {
+            setStatus(reason ? `Stage 2 released (${reason}).` : "Stage 2 (BGE Reranker Base) released from memory.");
+          }
+        },
+      });
+
+      createModelPack({
+        mount: document.querySelector("[data-model-pack]"),
+        loaders: [loader1, loader2],
+      });
+
+      window.addEventListener("pagehide", () => {
+        s1Seq += 1;
+        s2Seq += 1;
+        uploadSeq += 1;
+        e5Engine.dispose("Page unloading");
+        rerankEngine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
