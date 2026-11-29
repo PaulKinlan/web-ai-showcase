@@ -1,14 +1,14 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T11:34:19.970Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T11:41:53.409Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **465** · scanned: **465** · unique HF repos health-checked: **587**
-  (461 cited · 440 weight-serving · 47 config/tokenizer-only)
+- Built routes: **466** · scanned: **466** · unique HF repos health-checked: **589**
+  (462 cited · 441 weight-serving · 47 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
 
-### Recorded vocabulary equivalences (38 routes)
+### Recorded vocabulary equivalences (39 routes)
 
 The transformers.js task a demo drives and the Hub `pipeline_tag` on the card are two vocabularies for the same work. These pairs are recorded in `scripts/model-task-vocabulary.mjs` as equivalent, with the reason, so they are reported as neither drift nor a defect — and an unrecorded mismatch is still reported:
 
@@ -17,13 +17,13 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `text-classification -> text-ranking` × 7 — reranker driven as a classification pipeline (TJS has no text-ranking task)
 - `audio-feature-extraction -> feature-extraction` × 2 — same behaviour — TJS audio task name vs card tag
 - `sentence-similarity -> feature-extraction` × 2 — same behaviour — TJS pipeline name vs card tag; the embedding is the retrieval model
+- `zero-shot-audio-classification -> feature-extraction` × 2 — demo runs the zero-shot audio pipeline over the encoder
 - `fill-mask -> text-generation` × 1 — spell-correction checkpoint driven as fill-mask over masked spans
 - `image-text-to-text -> text-generation` × 1 — card tag is a poor fit for this VLM; demo uses image-text-to-text
 - `image-to-image -> image-to-text` × 1 — card tag is a poor fit for this unwarping model; demo uses image-to-image
 - `image-to-image -> text-to-image` × 1 — card tag is a poor fit for this restoration model; demo uses image-to-image
 - `text-classification -> zero-shot-classification` × 1 — NLI checkpoint driven as classification
 - `text2text-generation -> text-generation` × 1 — TJS seq2seq task vs card tag
-- `zero-shot-audio-classification -> feature-extraction` × 1 — demo runs the zero-shot audio pipeline over the encoder
 - `zero-shot-image-classification -> feature-extraction` × 1 — demo runs the zero-shot image pipeline over the encoder
 - `zero-shot-object-detection -> object-detection` × 1 — demo runs the zero-shot detection pipeline (more specific than the card)
 
@@ -293,6 +293,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `modernbert-embed-base` (transformers.js, q8): `nomic-ai/modernbert-embed-base`
 - `code-embeddings` (transformers.js, q8): `jinaai/jina-embeddings-v2-base-code`
 - `distilroberta-finetuned-financial-news-sentiment-analysis` (transformers.js, q8): `Xenova/distilroberta-finetuned-financial-news-sentiment-analysis`
+- `larger-clap-music-and-speech` (transformers.js, q8): `Xenova/larger_clap_music_and_speech`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `opus-mt-ko-en` (transformers.js, q8): `Xenova/opus-mt-ko-en`
 - `face-parsing` (transformers.js, q8): `Xenova/face-parsing`
