@@ -578,6 +578,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: TABULAR_FILE_HANDLERS,
   }),
+  "room.webai.show": Object.freeze({
+    host: "room.webai.show",
+    slug: "room-studio",
+    mount: "/showcases/room-studio",
+    name: "Room & Scene Material Studio — Local Interior Visualizer · Web AI Showcase",
+    shortName: "Room Studio",
+    description:
+      "Zero-egress 3-model browser room & scene material studio in CPU WebAssembly (~64.55 MB total): SegFormer-B2 ADE20K surface masking (28.94 MB q8), D-FINE Small Obj365 furniture guard boxes (11.33 MB q8), and TinyCLIP ViT-8M/16 before-vs-after ambience shift scoring (24.28 MB q8).",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🛋️",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
