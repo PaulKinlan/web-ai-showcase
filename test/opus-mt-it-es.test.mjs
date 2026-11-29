@@ -576,6 +576,16 @@ test("All 5 Opus-MT IT→ES routes pass pin hygiene, literal modelId, Apache-2.0
   const css = fs.readFileSync(path.join(dir, "opus-ites.css"), "utf8");
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "opus-ites.css must have zero raw hex");
   assert.doesNotMatch(css, /var\(--(?:ok|err)\b/, "opus-ites.css must never use --ok/--err");
+  assert.match(
+    css,
+    /\.ites-ctrl\[hidden\][\s\S]*?display:\s*none\s*;/,
+    "opus-ites.css must preserve [hidden] display: none on .ites-ctrl",
+  );
+  assert.match(
+    css,
+    /\.ites-check-label\[hidden\][\s\S]*?display:\s*none\s*;/,
+    "opus-ites.css must preserve [hidden] display: none on .ites-check-label",
+  );
 
   const clientJs = fs.readFileSync(path.join(dir, "opus-ites-client.js"), "utf8");
   assert.doesNotMatch(
@@ -661,6 +671,12 @@ test("All 5 Opus-MT IT→ES routes pass pin hygiene, literal modelId, Apache-2.0
     assert.match(html, /readingSource/);
     assert.match(html, /hasInputError/);
   }
+  const practicalHtml = fs.readFileSync(path.join(dir, "practical/index.html"), "utf8");
+  assert.match(
+    practicalHtml,
+    /function setMode\b[\s\S]*?clearInputError\(\)/,
+    "practical/index.html setMode() must call clearInputError()",
+  );
 
   const multiHtml = fs.readFileSync(path.join(dir, "multi-model/index.html"), "utf8");
   assert.match(multiHtml, /<div data-model-pack><\/div>/);
