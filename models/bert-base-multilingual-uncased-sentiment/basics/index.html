@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="canonical"
+      href="https://webai.show/models/bert-base-multilingual-uncased-sentiment/basics/"
+    />
+    <meta
+      property="og:url"
+      content="https://webai.show/models/bert-base-multilingual-uncased-sentiment/basics/"
+    />
+    <title>
+      Basics: 5-Star Ordinal Calibration, Expected Rating E[S] &amp; Temperature · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Inside Xenova/bert-base-multilingual-uncased-sentiment (171.16 MB total WASM q8): compare 6-language star calibration (EN/NL/DE/FR/IT/ES), expected rating E[S] vs argmax & bimodal spread, softmax temperature scaling, and uncased folding invariance."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../nlptown.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">bert-base-multilingual-uncased-sentiment</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · 5-Star Ordinal Calibration &amp; Temperature Scaling · 171.16 MB WASM q8 · MIT
+      </p>
+      <h1>
+        5-Star Ordinal Calibration: <em>Expected Rating E[S] vs Argmax &amp; Temperature</em>
+      </h1>
+      <p class="lede">
+        Because <code>nlptown/bert-base-multilingual-uncased-sentiment</code> (<strong>MIT</strong>) outputs a full
+        5-star probability vector, <strong>expected rating</strong> (<code>E[S] = Σ k·P(k)</code>) and
+        <strong>spread</strong> (<code>σ</code>) distinguish genuinely lukewarm 3-star reviews from polarized
+        mixed reviews — across all six training languages.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Multilingual BERT 5-Star Sentiment use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · 5-Star Calibration</a>
+      <a href="../practical/">Practical · Review Triage</a>
+      <a href="../wild/">Wild · Bimodal &amp; Sarcasm</a>
+      <a href="../multi-model/">Multi-model · Language Guard</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="cal-batch-h">
+        <h2 id="cal-batch-h" style="margin-top:0">1. Cross-Lingual &amp; Unimodal vs Bimodal Star Calibration</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="nlt-chips" id="scenarioChips" role="group" aria-label="Calibration comparison scenarios"></div>
+        <p class="muted" id="scenarioDesc" style="margin:0 0 0.6rem;font-size:0.84rem"></p>
+
+        <div class="nlt-toolbar">
+          <button id="runCalBatchBtn" type="button" disabled>Score All 6 Reviews Live</button>
+          <button id="exportCalBtn" type="button" class="secondary" disabled>Export Calibration JSON</button>
+        </div>
+
+        <p class="status" id="batchStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="nlt-metrics" aria-label="5-star calibration metrics">
+          <div class="nlt-metric"><span>Mean E[S] Rating</span><b id="bMeanRating">–</b></div>
+          <div class="nlt-metric"><span>Mean Top Conf</span><b id="bMeanConf">–</b></div>
+          <div class="nlt-metric"><span>Mean Spread σ</span><b id="bMeanStd">–</b></div>
+          <div class="nlt-metric"><span>Mean 5-Way Entropy</span><b id="bEntropy">–</b></div>
+          <div class="nlt-metric"><span>High-Spread / Mixed</span><b id="bMixed">–</b></div>
+          <div class="nlt-metric"><span>6-Pass Latency / NaN</span><b id="bLatency">–</b></div>
+        </div>
+
+        <div class="nlt-card" style="margin-top:0.75rem">
+          <h3>Stacked 5-Star Probability Distribution (1★ → 5★)</h3>
+          <div id="calChart" class="nlt-cal-chart" aria-live="polite">
+            <span class="muted">Initialize the model above to plot live 5-star probability stacks.</span>
+          </div>
+        </div>
+
+        <div class="nlt-table-wrap" style="margin-top:0.85rem">
+          <table class="nlt-table">
+            <caption class="nlt-sr-only">5-star probabilities, expected rating E[S], spread sigma, raw logit margin, and entropy across six reviews</caption>
+            <thead>
+              <tr>
+                <th scope="col">Group</th>
+                <th scope="col">Target</th>
+                <th scope="col">Argmax Star</th>
+                <th scope="col">E[S] · σ</th>
+                <th scope="col">Margin / Entropy</th>
+                <th scope="col">Review Text</th>
+              </tr>
+            </thead>
+            <tbody id="calTbody">
+              <tr><td colspan="6" class="muted">Run the 6-review calibration suite above.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="temp-h">
+        <h2 id="temp-h" style="margin-top:0">2. Raw Softmax vs Temperature Scaling &amp; Uncased Folding Check</h2>
+        <p class="muted" style="margin-top:0">
+          Inspect unnormalized raw logits <code>[z₁ … z₅]</code>, adjust softmax temperature
+          (<code>T = 0.50 … 2.50</code>) client-side without re-running inference, and verify that
+          <code>do_lower_case: true</code> keeps uppercase reviews identical in logits to lowercase text.
+        </p>
+
+        <div class="nlt-chips" id="tempPresets" role="group" aria-label="Temperature calibration presets"></div>
+
+        <div class="nlt-field">
+          <label for="tempInput">Review to inspect raw 5-star logits, temperature scaling, and uncased invariance</label>
+          <textarea id="tempInput" class="nlt-textarea" dir="auto" rows="2" spellcheck="false"></textarea>
+        </div>
+
+        <div class="nlt-toolbar">
+          <button id="runTempBtn" type="button" disabled>Inspect Raw Logits</button>
+          <button id="compareCaseBtn" type="button" class="secondary" disabled>Compare UPPERCASE</button>
+          <div class="nlt-field" style="flex:1 1 13rem">
+            <label for="tempSlider">Softmax Temperature: <strong id="tempVal">T = 1.00</strong></label>
+            <input id="tempSlider" type="range" min="0.5" max="2.5" step="0.05" value="1.0" />
+          </div>
+        </div>
+
+        <p class="status" id="tempStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="nlt-metrics" aria-label="Logit calibration metrics">
+          <div class="nlt-metric"><span>Raw E[S] → Scaled E[S]</span><b id="cRatingShift">–</b></div>
+          <div class="nlt-metric"><span>Top-2 Logit Margin</span><b id="cMargin">–</b></div>
+          <div class="nlt-metric"><span>Raw Entropy</span><b id="cRawEnt">–</b></div>
+          <div class="nlt-metric"><span>Scaled Entropy (T)</span><b id="cScaledEnt">–</b></div>
+          <div class="nlt-metric"><span>WordPiece Tokens</span><b id="cTokens">–</b></div>
+          <div class="nlt-metric"><span>UPPERCASE Drift</span><b id="cCaseDrift">–</b></div>
+        </div>
+
+        <div class="nlt-grid-2">
+          <div class="nlt-card">
+            <h3>Raw Model Softmax (T = 1.00)</h3>
+            <div id="rawBars" class="nlt-bars" aria-live="polite">
+              <span class="muted">Run raw logit inspection above.</span>
+            </div>
+          </div>
+          <div class="nlt-card">
+            <h3>Temperature-Scaled Calibration (<span id="scaledHeading">T = 1.00</span>)</h3>
+            <div id="scaledBars" class="nlt-bars" aria-live="polite">
+              <span class="muted">Adjust temperature slider after inspection to calibrate confidence.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Temperature Softmax &amp; Raw Logit Helpers</h2>
+
+        <details class="show-code" data-src="../nlptown-core.mjs" data-lines="547-558">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>nlptown-core.mjs</code> — <code>softmaxLogits()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../nlptown-core.mjs" data-lines="563-600">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>nlptown-core.mjs</code> — <code>computeLogitStats()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>MIT</strong> (
+      <a
+        href="https://huggingface.co/nlptown/bert-base-multilingual-uncased-sentiment"
+        target="_blank"
+        rel="noopener"
+      >nlptown/bert-base-multilingual-uncased-sentiment</a>).
+      <a href="../practical/">Next: Practical Multilingual Review Triage →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_CALIBRATION_SCENARIOS,
+        BASICS_TEMPERATURE_PRESETS,
+        formatExportJson,
+        ONNX_MODEL_ID,
+        softmaxLogits,
+        STAR_META,
+        STAR_ORDER,
+        summarizeCalibrationBatch,
+        UPSTREAM_MODEL_ID,
+        WASM_DTYPE,
+        WASM_TOTAL_MB,
+      } from "../nlptown-core.mjs";
+      import {
+        el,
+        NlptownSentimentEngine,
+        renderStarDistributionBars,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../nlptown-client.js";
+
+      const engine = new NlptownSentimentEngine();
+
+      const scenarioChips = document.getElementById("scenarioChips");
+      const scenarioDesc = document.getElementById("scenarioDesc");
+      const runCalBatchBtn = document.getElementById("runCalBatchBtn");
+      const exportCalBtn = document.getElementById("exportCalBtn");
+      const batchStatus = document.getElementById("batchStatus");
+      const calChart = document.getElementById("calChart");
+      const calTbody = document.getElementById("calTbody");
+
+      const bMeanRating = document.getElementById("bMeanRating");
+      const bMeanConf = document.getElementById("bMeanConf");
+      const bMeanStd = document.getElementById("bMeanStd");
+      const bEntropy = document.getElementById("bEntropy");
+      const bMixed = document.getElementById("bMixed");
+      const bLatency = document.getElementById("bLatency");
+
+      const tempPresets = document.getElementById("tempPresets");
+      const tempInput = document.getElementById("tempInput");
+      const runTempBtn = document.getElementById("runTempBtn");
+      const compareCaseBtn = document.getElementById("compareCaseBtn");
+      const tempSlider = document.getElementById("tempSlider");
+      const tempVal = document.getElementById("tempVal");
+      const scaledHeading = document.getElementById("scaledHeading");
+      const tempStatus = document.getElementById("tempStatus");
+      const rawBars = document.getElementById("rawBars");
+      const scaledBars = document.getElementById("scaledBars");
+
+      const cRatingShift = document.getElementById("cRatingShift");
+      const cMargin = document.getElementById("cMargin");
+      const cRawEnt = document.getElementById("cRawEnt");
+      const cScaledEnt = document.getElementById("cScaledEnt");
+      const cTokens = document.getElementById("cTokens");
+      const cCaseDrift = document.getElementById("cCaseDrift");
+
+      let modelReady = false;
+      let batchBusy = false;
+      let tempBusy = false;
+      let hasInputError = false;
+      let batchSeq = 0;
+      let tempSeq = 0;
+      let activeScenarioId = BASICS_CALIBRATION_SCENARIOS[0].id;
+      let activeTempPresetId = BASICS_TEMPERATURE_PRESETS[0].id;
+      let batchSnapshot = null;
+      let currentTempResult = null;
+
+      function setBatchStatus(text, isErr = false) {
+        batchStatus.textContent = text;
+        batchStatus.hidden = !text;
+        batchStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function setTempStatus(text, isErr = false) {
+        tempStatus.textContent = text;
+        tempStatus.hidden = !text;
+        tempStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (tempStatus.classList.contains("err")) setTempStatus("");
+        syncControls();
+      }
+
+      function currentScenario() {
+        return BASICS_CALIBRATION_SCENARIOS.find((s) => s.id === activeScenarioId) ||
+          BASICS_CALIBRATION_SCENARIOS[0];
+      }
+
+      function syncControls() {
+        const hasTempText = tempInput.value.trim().length > 0;
+        runCalBatchBtn.disabled = !modelReady || batchBusy;
+        exportCalBtn.disabled = !batchSnapshot;
+        runTempBtn.disabled = !modelReady || tempBusy || hasInputError || !hasTempText;
+        compareCaseBtn.disabled = !modelReady || tempBusy || hasInputError || !hasTempText;
+      }
+
+      function renderScenarios() {
+        scenarioChips.replaceChildren();
+        for (const sc of BASICS_CALIBRATION_SCENARIOS) {
+          const btn = el("button", {
+            type: "button",
+            className: "nlt-chip",
+            dataset: { scenario: sc.id },
+            "aria-pressed": String(sc.id === activeScenarioId),
+            textContent: sc.label,
+          });
+          btn.addEventListener("click", () => {
+            if (batchBusy) return;
+            activeScenarioId = sc.id;
+            renderScenarios();
+            if (modelReady) runCalibrationBatch();
+          });
+          scenarioChips.append(btn);
+        }
+        scenarioDesc.textContent = currentScenario().description;
+      }
+
+      function renderTempPresets() {
+        tempPresets.replaceChildren();
+        for (const p of BASICS_TEMPERATURE_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "nlt-chip",
+            dataset: { preset: p.id },
+            "aria-pressed": String(p.id === activeTempPresetId),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            if (tempBusy) return;
+            activeTempPresetId = p.id;
+            tempInput.value = p.text;
+            for (const b of tempPresets.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.preset === activeTempPresetId));
+            }
+            cCaseDrift.textContent = "–";
+            clearInputError();
+            if (modelReady) runTempInspect();
+          });
+          tempPresets.append(btn);
+        }
+      }
+
+      function renderCalibrationResults(rows, ms) {
+        const summary = summarizeCalibrationBatch(rows);
+
+        bMeanRating.textContent = `${summary.meanExpectedRating.toFixed(2)} ★`;
+        bMeanConf.textContent = `${(summary.meanTopConfidence * 100).toFixed(1)}%`;
+        bMeanStd.textContent = `σ=${summary.meanStdDev.toFixed(2)}`;
+        bEntropy.textContent = `${summary.meanEntropyBits.toFixed(3)} bits`;
+        bMixed.textContent = `${summary.mixedOrUncertainCount} / ${summary.count}`;
+        bMixed.className = summary.mixedOrUncertainCount > 0 ? "warn" : "";
+        bLatency.textContent = `${ms} ms · ${summary.totalNanCount} NaN`;
+        bLatency.className = summary.totalNanCount === 0 ? "good" : "bad";
+
+        calChart.replaceChildren();
+        for (const r of rows) {
+          const meta = STAR_META[r.topLabel] || STAR_META["3 stars"];
+          const segs = STAR_ORDER.map((label, idx) =>
+            el("div", {
+              className: `nlt-seg-${idx + 1}`,
+              style: { inlineSize: `${(Number(r.byLabel?.[label] ?? 0) * 100).toFixed(1)}%` },
+              title: `${label}: ${(Number(r.byLabel?.[label] ?? 0) * 100).toFixed(1)}%`,
+            })
+          );
+          calChart.append(
+            el("div", { className: "nlt-cal-row" }, [
+              el("span", { className: `nlt-cal-tag nlt-${meta.badgeClass}`, textContent: `${r.group}` }),
+              el("div", {
+                className: "nlt-stacked-track",
+                role: "img",
+                "aria-label": `${r.group}: ${r.topLabel}, expected ${r.expectedRating.toFixed(2)} stars`,
+              }, segs),
+              el("span", {
+                className: "nlt-mono",
+                textContent: `${r.topStar}★ · E=${r.expectedRating.toFixed(2)}`,
+              }),
+            ]),
+          );
+        }
+
+        calTbody.replaceChildren();
+        for (const r of rows) {
+          const meta = STAR_META[r.topLabel] || STAR_META["3 stars"];
+          calTbody.append(
+            el("tr", {}, [
+              el("td", { className: "nlt-mono", textContent: r.group }),
+              el("td", {}, [el("span", { className: "nlt-badge", textContent: r.expectedTone })]),
+              el("td", {}, [
+                el("span", {
+                  className: `nlt-badge ${meta.badgeClass}`,
+                  textContent: `${r.topLabel} (${(r.topScore * 100).toFixed(1)}%)`,
+                }),
+              ]),
+              el("td", {
+                className: "nlt-mono",
+                textContent: `${r.expectedRating.toFixed(2)}★ · σ=${r.stdDev.toFixed(2)}`,
+              }),
+              el("td", {
+                className: "nlt-mono",
+                textContent: `${r.logitMargin.toFixed(2)} / ${r.entropyBits.toFixed(2)}b`,
+              }),
+              el("td", { textContent: r.text }),
+            ]),
+          );
+        }
+      }
+
+      async function runCalibrationBatch() {
+        if (!modelReady || batchBusy) return;
+        const sc = currentScenario();
+        const seq = ++batchSeq;
+        batchBusy = true;
+        setBatchStatus(`Scoring ${sc.items.length} calibration reviews off-main-thread…`);
+        syncControls();
+
+        try {
+          const res = await engine.classifyBatch(sc.items, {
+            includeLogits: true,
+            includeTokens: false,
+          });
+          if (seq !== batchSeq) return;
+          batchSnapshot = {
+            upstreamModel: UPSTREAM_MODEL_ID,
+            onnxRepo: ONNX_MODEL_ID,
+            scenarioId: sc.id,
+            scenarioLabel: sc.label,
+            ms: res.ms,
+            totalNanCount: res.totalNanCount,
+            rows: res.results,
+          };
+          renderCalibrationResults(res.results, res.ms);
+          setBatchStatus(
+            `Scored ${res.results.length} reviews in ${res.ms} ms (${res.totalNanCount} NaN).`,
+            res.totalNanCount > 0,
+          );
+          syncControls();
+        } catch (err) {
+          if (seq !== batchSeq || err?.isDisposed) return;
+          setBatchStatus(`Calibration batch failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === batchSeq) {
+            batchBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function renderTemperatureView() {
+        const T = Number(tempSlider.value) || 1;
+        tempVal.textContent = `T = ${T.toFixed(2)}`;
+        scaledHeading.textContent = `T = ${T.toFixed(2)}`;
+        if (!currentTempResult) return;
+
+        const r = currentTempResult;
+        const logits = r.logitsArray || [0, 0, 0, 0, 0];
+        const scaledProbs = softmaxLogits(logits, T);
+        const scaledByLabel = {};
+        let scaledExpected = 0;
+        let scaledEnt = 0;
+        for (let i = 0; i < STAR_ORDER.length; i++) {
+          const p = scaledProbs[i] ?? 0;
+          scaledByLabel[STAR_ORDER[i]] = p;
+          scaledExpected += (i + 1) * p;
+          if (p > 1e-12) scaledEnt -= p * Math.log2(p);
+        }
+
+        cRatingShift.textContent = `${r.expectedRating.toFixed(2)}★ → ${scaledExpected.toFixed(2)}★`;
+        cMargin.textContent = `${r.logitMargin.toFixed(2)} logits`;
+        cRawEnt.textContent = `${r.entropyBits.toFixed(3)} bits`;
+        cScaledEnt.textContent = `${scaledEnt.toFixed(3)} bits`;
+        cTokens.textContent = `${r.tokenCount} tok`;
+
+        renderStarDistributionBars(rawBars, r.byLabel);
+        renderStarDistributionBars(scaledBars, scaledByLabel);
+      }
+
+      async function runTempInspect({ compareUppercase = false } = {}) {
+        if (!modelReady || tempBusy) return;
+        const src = tempInput.value;
+        if (!src.trim()) {
+          setTempStatus("Enter text above to inspect raw 5-star logits.", true);
+          return;
+        }
+        const seq = ++tempSeq;
+        tempBusy = true;
+        setTempStatus(
+          compareUppercase
+            ? "Comparing original casing vs UPPERCASE under uncased mBERT WordPiece…"
+            : "Inspecting raw 5-star logits and uncased WordPiece tokens…",
+        );
+        syncControls();
+
+        try {
+          const baseRes = await engine.classify(src, { includeTokens: true, includeLogits: true });
+          if (seq !== tempSeq) return;
+          currentTempResult = baseRes;
+          renderTemperatureView();
+
+          if (compareUppercase) {
+            const upperRes = await engine.classify(src.toUpperCase(), {
+              includeTokens: true,
+              includeLogits: true,
+            });
+            if (seq !== tempSeq) return;
+            const deltaStars = upperRes.expectedRating - baseRes.expectedRating;
+            const tokDelta = upperRes.tokenCount - baseRes.tokenCount;
+            cCaseDrift.textContent = `${deltaStars >= 0 ? "+" : ""}${deltaStars.toFixed(3)}★ / ${tokDelta} tok`;
+            cCaseDrift.className = Math.abs(deltaStars) < 1e-4 ? "good" : "warn";
+            setTempStatus(
+              `Uncased invariance check complete: E[S] drift = ${deltaStars.toFixed(4)}★ (${baseRes.ms + upperRes.ms} ms, ${baseRes.nanCount + upperRes.nanCount} NaN).`,
+            );
+          } else {
+            setTempStatus(
+              `Inspected ${baseRes.tokenCount} tokens in ${baseRes.ms} ms (top ${baseRes.topLabel}, margin ${baseRes.logitMargin.toFixed(2)}, ${baseRes.nanCount} NaN).`,
+              baseRes.nanCount > 0,
+            );
+          }
+        } catch (err) {
+          if (seq !== tempSeq || err?.isDisposed) return;
+          setTempStatus(`Logit inspection failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === tempSeq) {
+            tempBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      tempInput.value = BASICS_TEMPERATURE_PRESETS[0].text;
+      renderScenarios();
+      renderTempPresets();
+      syncControls();
+
+      tempInput.addEventListener("input", () => {
+        activeTempPresetId = "";
+        for (const b of tempPresets.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        cCaseDrift.textContent = "–";
+        clearInputError();
+      });
+
+      tempSlider.addEventListener("input", () => {
+        renderTemperatureView();
+      });
+
+      runCalBatchBtn.addEventListener("click", () => runCalibrationBatch());
+      runTempBtn.addEventListener("click", () => runTempInspect({ compareUppercase: false }));
+      compareCaseBtn.addEventListener("click", () => runTempInspect({ compareUppercase: true }));
+
+      exportCalBtn.addEventListener("click", () => {
+        if (!batchSnapshot) return;
+        triggerBlobDownload(
+          "nlptown-5star-calibration.json",
+          formatExportJson(batchSnapshot),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "Xenova/bert-base-multilingual-uncased-sentiment",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_TOTAL_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: async () => {
+          modelReady = true;
+          syncControls();
+          await runCalibrationBatch();
+          if (!hasInputError && tempInput.value.trim()) {
+            await runTempInspect({ compareUppercase: false });
+          }
+        },
+        dispose: async () => {
+          batchSeq += 1;
+          tempSeq += 1;
+          batchBusy = false;
+          tempBusy = false;
+          hasInputError = false;
+          modelReady = false;
+          engine.dispose("Multilingual BERT 5-star model released from memory");
+        },
+        onDispose: () => {
+          batchSeq += 1;
+          tempSeq += 1;
+          batchBusy = false;
+          tempBusy = false;
+          hasInputError = false;
+          modelReady = false;
+          setBatchStatus("");
+          setTempStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        batchSeq += 1;
+        tempSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

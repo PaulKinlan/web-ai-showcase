@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T06:42:41.712Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T06:44:16.087Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **446** · scanned: **446** · unique HF repos health-checked: **550**
-  (442 cited · 421 weight-serving · 46 config/tokenizer-only)
+- Built routes: **447** · scanned: **447** · unique HF repos health-checked: **552**
+  (443 cited · 422 weight-serving · 46 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -213,6 +213,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `wav2vec2-large-xlsr-53-gender-recognition-librispeech` (transformers.js, q8): `Xenova/wav2vec2-large-xlsr-53-gender-recognition-librispeech`
 - `labse-embeddings` (transformers.js, q8): `Xenova/LaBSE`, `Xenova/nllb-200-distilled-600M`
 - `vit-base-patch16-224-in21k` (transformers.js, q8): `Xenova/vit-base-patch16-224-in21k`
+- `bert-base-multilingual-uncased-sentiment` (transformers.js, q8): `Xenova/bert-base-multilingual-uncased-sentiment`
 - `distilbert-base-multilingual-cased-sentiments-student` (transformers.js, q8): `Xenova/distilbert-base-multilingual-cased-sentiments-student`
 - `opus-mt-fr-en` (unknown, q8): `Xenova/opus-mt-fr-en`
 - `distilbart-cnn-12-6` (transformers.js, q8): `Xenova/distilbart-cnn-12-6`
