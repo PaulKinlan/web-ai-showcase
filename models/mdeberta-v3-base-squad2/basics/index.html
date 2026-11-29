@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/mdeberta-v3-base-squad2/basics/" />
+    <meta property="og:url" content="https://webai.show/models/mdeberta-v3-base-squad2/basics/" />
+    <title>Basics · SentencePiece Logits &amp; Multilingual Calibration · mDeBERTa-v3-base SQuAD2 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect 12-layer mDeBERTa-v3-base SQuAD2 internals (onnx-community/mdeberta-v3-base-squad2-ONNX, 333.45 MB q8 WASM, MIT): raw start_logits / end_logits vs [CLS] null logit, SentencePiece token boundaries, CSS.highlights focus, and a live 6-probe multilingual XQuAD/MLQA calibration curve."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../mdeberta.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">mDeBERTa-v3-base SQuAD2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="mDeBERTa-v3-base SQuAD2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">basics · see inside 12-layer mDeBERTa-v3 · SentencePiece logits &amp; XQuAD calibration · MIT</p>
+      <h1>SentencePiece Span Logits &amp; Multilingual Calibration</h1>
+      <p class="lede">
+        Every forward pass of <code>DebertaV2ForQuestionAnswering</code>
+        (<code>onnx-community/mdeberta-v3-base-squad2-ONNX</code>, <code>333.45 MB</code>
+        <code>q8</code> WASM, <strong>MIT</strong>) emits <code>start_logits</code> and
+        <code>end_logits</code> across a 512-token relative-attention sequence:
+        <code>[CLS] question [SEP] context [SEP]</code>. Index <code>0</code> (<code>[CLS]</code>)
+        is the SQuAD v2 <strong>null sink</strong>. Inspect live SentencePiece probabilities and sweep
+        threshold <code>τ</code> across 6 multilingual XQuAD/MLQA + SQuAD2 probes.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="init-h">
+        <h2 id="init-h" style="margin-top:0;border:0;padding:0">1 · Initialise mDeBERTa-v3-base SQuAD2</h2>
+        <div id="model-loader"></div>
+
+        <h2 style="margin-top:1.15rem;border:0;padding:0">2 · Raw Start/End Logits vs [CLS] Null Margin Inspector</h2>
+        <div class="qa-q-strip" role="group" aria-label="Quick multilingual and trap probes">
+          <button type="button" class="qa-chip" id="probeDeBtn" aria-pressed="true">
+            DE Answerable: In welchem Jahr erhielt Röntgen den Nobelpreis?
+          </button>
+          <button type="button" class="qa-chip" id="probeXlingBtn" aria-pressed="false">
+            EN→DE Cross-Lingual: In which city did Röntgen discover X-rays?
+          </button>
+          <button type="button" class="qa-chip" id="probeTrapBtn" aria-pressed="false">
+            DE Unanswerable: Wie viel Preisgeld erhielt Röntgen 1901?
+          </button>
+        </div>
+
+        <div class="qa-field">
+          <label for="contextInput">Passage (SentencePiece 251k vocab)</label>
+          <textarea id="contextInput" dir="auto" rows="4"></textarea>
+        </div>
+        <div class="qa-field">
+          <label for="questionInput">Question (same language or cross-lingual)</label>
+          <input id="questionInput" dir="auto" type="text" autocomplete="off" />
+        </div>
+
+        <div class="qa-toolbar">
+          <button type="button" id="inspectBtn" disabled>Inspect Start/End Logits</button>
+          <label for="topkSelect">
+            Top-K
+            <select id="topkSelect">
+              <option value="3">3 spans</option>
+              <option value="5" selected>5 spans</option>
+              <option value="8">8 spans</option>
+            </select>
+          </label>
+        </div>
+
+        <p class="status" id="inspectStatus" role="status" aria-live="polite">
+          Initialise mDeBERTa-v3-base SQuAD2 above to inspect SentencePiece start/end logits and [CLS] null margin.
+        </p>
+
+        <div class="qa-metrics" aria-label="Raw logit and offset telemetry">
+          <div class="qa-metric"><span>Top Span Score</span><strong id="mSpanScore">—</strong></div>
+          <div class="qa-metric"><span>Null P([CLS])</span><strong id="mNullProb">—</strong></div>
+          <div class="qa-metric"><span>Null Logit Sum</span><strong id="mNullLogit">—</strong></div>
+          <div class="qa-metric"><span>Best Span Logit Sum</span><strong id="mSpanLogit">—</strong></div>
+          <div class="qa-metric"><span>CLS Margin (Δ)</span><strong id="mMargin">—</strong></div>
+          <div class="qa-metric"><span>Char Range [s..e]</span><strong id="mCharRange">—</strong></div>
+          <div class="qa-metric"><span>Finite Check</span><strong id="mNan">—</strong></div>
+        </div>
+
+        <div class="qa-canvas-wrap">
+          <canvas
+            id="tokenCanvas"
+            class="qa-chart"
+            role="img"
+            aria-label="Bar chart comparing SQuAD v2 [CLS] null probability with per-token SentencePiece start and end probabilities across the context"
+          ></canvas>
+        </div>
+
+        <div class="qa-split">
+          <div class="qa-box">
+            <h3>Character Offset Span Inspector</h3>
+            <p class="muted" id="offsetNote" style="font-size:0.82rem;margin-top:0">
+              Hover or click any top-K candidate on the right to preview via <code>CSS.highlights</code> and inspect exact UTF-16 character offsets.
+            </p>
+            <div class="qa-passage-view" id="passageView" dir="auto"></div>
+          </div>
+          <div class="qa-box">
+            <h3>Top-K Span Probability Chart</h3>
+            <div class="qa-cand-list" id="candList"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="cal-h">
+        <h2 id="cal-h" style="margin-top:0;border:0;padding:0">3 · 6-Probe Multilingual XQuAD/MLQA &amp; SQuAD2 Calibration Curve</h2>
+        <p class="muted" style="margin-top:0.2rem">
+          Run 6 labeled multilingual probes (German, French, Chinese answerable spans + German, French,
+          English unanswerable traps) live through 12-layer mDeBERTa-v3-base SQuAD2, then drag threshold
+          <code>τ</code> across <code>0.00..1.00</code> to measure accuracy, hallucination rate (FP),
+          and false abstention rate (FN).
+        </p>
+
+        <div class="qa-toolbar">
+          <button type="button" id="calBtn" disabled>Run 6-Probe Calibration Sweep</button>
+          <label for="calThreshold">
+            Threshold τ: <strong id="calThresholdVal">0.25</strong>
+            <input type="range" id="calThreshold" min="0.00" max="1.00" step="0.05" value="0.25" />
+          </label>
+        </div>
+
+        <p class="status" id="calStatus" role="status" aria-live="polite">
+          Ready to calibrate once mDeBERTa-v3-base SQuAD2 is initialised.
+        </p>
+
+        <div class="qa-canvas-wrap">
+          <canvas
+            id="calCanvas"
+            class="qa-chart"
+            role="img"
+            aria-label="Abstention calibration curve plotting accuracy, hallucination rate, and false abstention rate across confidence thresholds from 0.00 to 1.00"
+          ></canvas>
+        </div>
+
+        <div class="qa-metrics" aria-label="Calibration metrics at selected threshold">
+          <div class="qa-metric"><span>Accuracy at τ</span><strong id="cAcc">—</strong></div>
+          <div class="qa-metric"><span>Hallucination Rate (FP)</span><strong id="cFp">—</strong></div>
+          <div class="qa-metric"><span>False Abstention (FN)</span><strong id="cFn">—</strong></div>
+          <div class="qa-metric"><span>Abstention Recall</span><strong id="cAbstainRec">—</strong></div>
+          <div class="qa-metric"><span>Optimal Threshold</span><strong id="cBestTau">—</strong></div>
+          <div class="qa-metric"><span>Sweep Time</span><strong id="cMs">—</strong></div>
+        </div>
+
+        <div class="qa-table-wrap">
+          <table class="qa-table" aria-label="Per-probe live multilingual calibration outcomes">
+            <thead>
+              <tr>
+                <th scope="col">Lang</th>
+                <th scope="col">Probe Question</th>
+                <th scope="col">Ground Truth</th>
+                <th scope="col">Top Span</th>
+                <th scope="col">Span Score</th>
+                <th scope="col">Null P([CLS])</th>
+                <th scope="col">Outcome at τ</th>
+              </tr>
+            </thead>
+            <tbody id="calBody">
+              <tr><td colspan="7" class="muted">Run the calibration sweep to populate live per-probe scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-labelledby="code-h">
+        <h2 id="code-h">4 · Show the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="117-256" data-title="worker.js — Direct DebertaV2ForQuestionAnswering logit pass">
+          <summary>View <code>worker.js</code> · <code>runLogitPass()</code> (lines 117–256)</summary>
+        </details>
+        <details class="show-code" data-src="../mdeberta-core.mjs" data-lines="337-400" data-title="mdeberta-core.mjs — SQuAD v2 threshold calibration sweep">
+          <summary>View <code>mdeberta-core.mjs</code> · <code>computeCalibrationCurve()</code> (lines 337–400)</summary>
+        </details>
+        <details class="show-code" data-src="../mdeberta-client.js" data-lines="825-957" data-title="mdeberta-client.js — Responsive HiDPI calibration canvas">
+          <summary>View <code>mdeberta-client.js</code> · <code>drawCalibrationCanvas()</code> (lines 825–957)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <p>
+        mDeBERTa-v3-base SQuAD2 Basics · <code>timpal0l/mdeberta-v3-base-squad2</code> via
+        <code>onnx-community/mdeberta-v3-base-squad2-ONNX</code> · MIT ·
+        <a href="../">Back to overview</a>
+      </p>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        CALIBRATION_PACK,
+        clampNumber,
+        computeCalibrationCurve,
+        decideAbstention,
+        DEFAULT_ABSTENTION_THRESHOLD,
+        MODEL_SIZE_MB,
+      } from "../mdeberta-core.mjs";
+      import {
+        clearChildren,
+        drawCalibrationCanvas,
+        drawTokenHeatmapCanvas,
+        MdebertaQaEngine,
+        renderHighlightedPassage,
+        renderProbabilityBars,
+        revokePendingDownloads,
+      } from "../mdeberta-client.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MdebertaQaEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let lastInspect = null;
+      let selectedCandIndex = 0;
+      let calibrationSamples = null;
+      let calibrationCurve = null;
+
+      $("contextInput").value = CALIBRATION_PACK.context;
+      $("questionInput").value = CALIBRATION_PACK.probes[0].question;
+
+      function setStatus(elId, text, cls = "") {
+        const el = $(elId);
+        el.textContent = text;
+        el.className = cls ? `status ${cls}` : "status";
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("inspectStatus").classList.contains("err")) {
+          setStatus(
+            "inspectStatus",
+            modelReady
+              ? "Ready — click Inspect Start/End Logits to run mDeBERTa-v3-base SQuAD2."
+              : "Initialise mDeBERTa-v3-base SQuAD2 above.",
+          );
+        }
+        syncControls();
+      }
+
+      function syncControls() {
+        $("inspectBtn").disabled = !modelReady || busy || hasInputError;
+        $("calBtn").disabled = !modelReady || busy;
+      }
+
+      function getCalThreshold() {
+        const v = Number($("calThreshold").value);
+        return Number.isFinite(v)
+          ? clampNumber(v, 0, 1, DEFAULT_ABSTENTION_THRESHOLD)
+          : DEFAULT_ABSTENTION_THRESHOLD;
+      }
+
+      function paintInspect(focusCand = null) {
+        if (!lastInspect) return;
+        const threshold = getCalThreshold();
+        const answers = lastInspect.answers || [];
+        const active = answers[selectedCandIndex] || answers[0] || null;
+        const decision = decideAbstention(lastInspect.topScore, lastInspect.nullProb, threshold);
+        const margin = lastInspect.bestSpanLogitSum - lastInspect.nullLogitSum;
+
+        $("mSpanScore").textContent = `${(lastInspect.topScore * 100).toFixed(2)}%`;
+        $("mNullProb").textContent = `${(lastInspect.nullProb * 100).toFixed(2)}%`;
+        $("mNullLogit").textContent = lastInspect.nullLogitSum.toFixed(2);
+        $("mSpanLogit").textContent = lastInspect.bestSpanLogitSum.toFixed(2);
+        $("mMargin").textContent = `${margin >= 0 ? "+" : ""}${margin.toFixed(2)}`;
+        $("mCharRange").textContent = active?.located
+          ? `[${active.start}..${active.end}] (${active.end - active.start} ch)`
+          : "unlocated";
+        $("mNan").textContent = lastInspect.nanCount === 0
+          ? "0 NaNs (clean)"
+          : `${lastInspect.nanCount} NaNs`;
+
+        $("offsetNote").textContent = decision.abstained
+          ? `Abstained at τ=${threshold.toFixed(2)} — top span ${(lastInspect.topScore * 100).toFixed(2)}% < τ (null logit ${lastInspect.nullLogitSum.toFixed(2)} vs span ${lastInspect.bestSpanLogitSum.toFixed(2)}).`
+          : `Highlighting candidate #${selectedCandIndex + 1} “${active?.answer ?? ""}” at chars [${active?.start ?? -1}..${active?.end ?? -1}].`;
+
+        renderHighlightedPassage(
+          $("passageView"),
+          lastInspect.context,
+          active?.start ?? -1,
+          active?.end ?? -1,
+          {
+            abstained: decision.abstained && selectedCandIndex === 0,
+            focusStart: focusCand?.located ? focusCand.start : -1,
+            focusEnd: focusCand?.located ? focusCand.end : -1,
+          },
+        );
+
+        renderProbabilityBars($("candList"), answers, {
+          threshold,
+          nullProb: lastInspect.nullProb,
+          activeIndex: selectedCandIndex,
+          onSelect: (_cand, idx) => {
+            selectedCandIndex = idx;
+            paintInspect();
+          },
+          onFocus: (cand) => {
+            if (!lastInspect) return;
+            renderHighlightedPassage(
+              $("passageView"),
+              lastInspect.context,
+              active?.start ?? -1,
+              active?.end ?? -1,
+              {
+                abstained: decision.abstained && selectedCandIndex === 0,
+                focusStart: cand?.located ? cand.start : -1,
+                focusEnd: cand?.located ? cand.end : -1,
+              },
+            );
+          },
+        });
+
+        drawTokenHeatmapCanvas($("tokenCanvas"), lastInspect.internals, {
+          nullProb: lastInspect.nullProb,
+          clsStartProb: lastInspect.clsStartProb,
+          clsEndProb: lastInspect.clsEndProb,
+        });
+      }
+
+      function paintCalibration() {
+        const tau = getCalThreshold();
+        $("calThresholdVal").textContent = tau.toFixed(2);
+        if (!calibrationSamples || !calibrationCurve) {
+          drawCalibrationCanvas($("calCanvas"), null, tau);
+          return;
+        }
+        drawCalibrationCanvas($("calCanvas"), calibrationCurve.points, tau);
+
+        let nearest = calibrationCurve.points[0];
+        let bestDist = Infinity;
+        for (const pt of calibrationCurve.points) {
+          const d = Math.abs(pt.threshold - tau);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = pt;
+          }
+        }
+        $("cAcc").textContent = `${(nearest.accuracy * 100).toFixed(1)}% (${
+          nearest.tp + nearest.tn
+        }/${calibrationSamples.length})`;
+        $("cFp").textContent = `${(nearest.hallucinationRate * 100).toFixed(1)}% (${nearest.fp} FP)`;
+        $("cFn").textContent = `${(nearest.falseAbstentionRate * 100).toFixed(1)}% (${nearest.fn} FN)`;
+        $("cAbstainRec").textContent = `${(nearest.abstentionRecall * 100).toFixed(1)}%`;
+        $("cBestTau").textContent = `τ=${calibrationCurve.bestPoint.threshold.toFixed(2)} (${
+          (calibrationCurve.bestPoint.accuracy * 100).toFixed(0)
+        }%)`;
+
+        const tbody = $("calBody");
+        clearChildren(tbody);
+        for (const s of calibrationSamples) {
+          const tr = document.createElement("tr");
+          const answered = s.topScore >= tau;
+          const correct = (s.answerable && answered) || (!s.answerable && !answered);
+
+          const tdLang = document.createElement("td");
+          tdLang.style.fontFamily = "var(--font-mono)";
+          tdLang.textContent = s.lang;
+
+          const tdQ = document.createElement("td");
+          tdQ.textContent = s.question;
+
+          const tdGt = document.createElement("td");
+          const gtPill = document.createElement("span");
+          gtPill.className = `qa-pill ${s.answerable ? "is-good" : "is-warn"}`;
+          gtPill.textContent = s.answerable ? "Answerable" : "Unanswerable";
+          tdGt.appendChild(gtPill);
+
+          const tdSpan = document.createElement("td");
+          tdSpan.textContent = answered ? `“${s.topAnswer}”` : "ABSTAINED";
+
+          const tdScore = document.createElement("td");
+          tdScore.style.fontFamily = "var(--font-mono)";
+          tdScore.textContent = `${(s.topScore * 100).toFixed(2)}%`;
+
+          const tdNull = document.createElement("td");
+          tdNull.style.fontFamily = "var(--font-mono)";
+          tdNull.textContent = `${(s.nullProb * 100).toFixed(2)}%`;
+
+          const tdOut = document.createElement("td");
+          const outPill = document.createElement("span");
+          outPill.className = `qa-pill ${correct ? "is-good" : "is-bad"}`;
+          if (s.answerable && answered) outPill.textContent = "TP · Grounded";
+          else if (!s.answerable && !answered) outPill.textContent = "TN · Honest abstain";
+          else if (!s.answerable && answered) outPill.textContent = "FP · Hallucinated";
+          else outPill.textContent = "FN · False abstain";
+          tdOut.appendChild(outPill);
+
+          tr.append(tdLang, tdQ, tdGt, tdSpan, tdScore, tdNull, tdOut);
+          tbody.appendChild(tr);
+        }
+      }
+
+      async function runInspect() {
+        if (!modelReady || busy) return;
+        const q = $("questionInput").value.trim();
+        const ctx = $("contextInput").value.trim();
+        if (!q || !ctx) {
+          hasInputError = true;
+          setStatus("inspectStatus", "Enter both a passage and a question to inspect logits.", "err");
+          syncControls();
+          return;
+        }
+        hasInputError = false;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("inspectStatus", "Running 12-layer mDeBERTa-v3-base SQuAD2 pipeline + raw logit pass…");
+        try {
+          const out = await engine.answer({
+            question: q,
+            context: ctx,
+            topk: Number($("topkSelect").value) || 5,
+            threshold: getCalThreshold(),
+            includeInternals: true,
+          });
+          if (seq !== runSeq || !modelReady) return;
+          lastInspect = out;
+          selectedCandIndex = 0;
+          paintInspect();
+          setStatus(
+            "inspectStatus",
+            `Inspected ${out.ctxTokenCount} SentencePiece tokens + [CLS] in ${out.ms} ms (span ${(out.topScore * 100).toFixed(2)}%, null ${(out.nullProb * 100).toFixed(2)}%, ${out.nanCount} NaNs).`,
+            "good",
+          );
+        } catch (err) {
+          if (seq === runSeq && !err?.isDisposed) {
+            setStatus("inspectStatus", `Inspection failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCalibration() {
+        if (!modelReady || busy) return;
+        const seq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("calStatus", "Running 6-probe multilingual XQuAD/MLQA + SQuAD2 calibration sweep…");
+        try {
+          const items = CALIBRATION_PACK.probes.map((p) => ({
+            key: p.id,
+            question: p.question,
+            context: p.context,
+          }));
+          const batch = await engine.runBatch(items, {
+            topk: 3,
+            threshold: getCalThreshold(),
+            onItemProgress: ({ completed, total }) => {
+              if (seq === runSeq) {
+                setStatus("calStatus", `Calibrating multilingual probe ${completed}/${total}…`);
+              }
+            },
+          });
+          if (seq !== runSeq || !modelReady) return;
+          calibrationSamples = CALIBRATION_PACK.probes.map((p, idx) => {
+            const res = batch.results[idx] || {};
+            return {
+              ...p,
+              topScore: res.topScore ?? 0,
+              nullProb: res.nullProb ?? 0,
+              topAnswer: res.answers?.[0]?.answer ?? "",
+            };
+          });
+          calibrationCurve = computeCalibrationCurve(calibrationSamples, 21);
+          $("cMs").textContent = `${batch.ms} ms (${batch.totalNanCount} NaNs)`;
+          paintCalibration();
+          setStatus(
+            "calStatus",
+            `Calibration complete in ${batch.ms} ms (${batch.totalNanCount} NaNs) — optimal accuracy ${(calibrationCurve.bestPoint.accuracy * 100).toFixed(0)}% at τ=${calibrationCurve.bestPoint.threshold.toFixed(2)}.`,
+            "good",
+          );
+        } catch (err) {
+          if (seq === runSeq && !err?.isDisposed) {
+            setStatus("calStatus", `Calibration sweep failed: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function setActiveProbe(btnId, questionText) {
+        for (const id of ["probeDeBtn", "probeXlingBtn", "probeTrapBtn"]) {
+          $(id).setAttribute("aria-pressed", id === btnId ? "true" : "false");
+        }
+        $("contextInput").value = CALIBRATION_PACK.context;
+        $("questionInput").value = questionText;
+        clearInputError();
+        if (modelReady && !busy) void runInspect();
+      }
+
+      $("probeDeBtn").addEventListener("click", () =>
+        setActiveProbe("probeDeBtn", CALIBRATION_PACK.probes[0].question)
+      );
+      $("probeXlingBtn").addEventListener("click", () =>
+        setActiveProbe("probeXlingBtn", "In which city did Wilhelm Conrad Röntgen discover the X-rays?")
+      );
+      $("probeTrapBtn").addEventListener("click", () =>
+        setActiveProbe("probeTrapBtn", CALIBRATION_PACK.probes[3].question)
+      );
+      $("contextInput").addEventListener("input", clearInputError);
+      $("questionInput").addEventListener("input", clearInputError);
+      $("inspectBtn").addEventListener("click", () => void runInspect());
+      $("calBtn").addEventListener("click", () => void runCalibration());
+      $("calThreshold").addEventListener("input", () => {
+        paintCalibration();
+        paintInspect();
+      });
+
+      window.addEventListener("resize", () => {
+        if (lastInspect) paintInspect();
+        if (calibrationCurve) paintCalibration();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "mDeBERTa-v3-base SQuAD2",
+        model: {
+          modelId: "onnx-community/mdeberta-v3-base-squad2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!busy && !hasInputError) void runInspect();
+        },
+        dispose: async () => {
+          runSeq++;
+          modelReady = false;
+          busy = false;
+          engine.dispose("mDeBERTa-v3-base SQuAD2 released from memory");
+        },
+        onDispose: () => {
+          runSeq++;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("inspectStatus", "Model released from memory. Reload from local cache above whenever ready.");
+        },
+      });
+
+      drawTokenHeatmapCanvas($("tokenCanvas"), null);
+      drawCalibrationCanvas($("calCanvas"), null, DEFAULT_ABSTENTION_THRESHOLD);
+      renderHighlightedPassage($("passageView"), CALIBRATION_PACK.context, -1, -1, {
+        abstained: true,
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
