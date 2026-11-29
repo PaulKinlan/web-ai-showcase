@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T14:11:56.594Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T14:48:38.896Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **482** · scanned: **482** · unique HF repos health-checked: **621**
-  (478 cited · 457 weight-serving · 50 config/tokenizer-only)
+- Built routes: **483** · scanned: **483** · unique HF repos health-checked: **623**
+  (479 cited · 458 weight-serving · 50 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -305,6 +305,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `tinyroberta-squad2` (transformers.js, q8): `onnx-community/tinyroberta-squad2-ONNX`
 - `opus-mt-es-en` (unknown, q8): `Xenova/opus-mt-es-en`
 - `bert-large-uncased-whole-word-masking-squad2` (unknown, q8): `onnx-community/bert-large-uncased-whole-word-masking-squad2-ONNX`
+- `segformer-b2-finetuned-ade-512-512` (unknown, q8): `Xenova/segformer-b2-finetuned-ade-512-512`
 - `convnextv2-tiny-1k-224` (transformers.js, q8): `Xenova/convnextv2-tiny-1k-224`
 - `segformer-b2-clothes` (transformers.js, q8): `Xenova/segformer_b2_clothes`
 - `opus-mt-ru-en` (transformers.js, q8): `Xenova/opus-mt-ru-en`
