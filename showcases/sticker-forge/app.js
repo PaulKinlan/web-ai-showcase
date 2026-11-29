@@ -904,7 +904,7 @@ export function initStickerForge({
 
     if (state.width && state.height) {
       imageMetaPill.textContent =
-        `${state.sourceLabel} · ${state.width}×${state.height} · 0 bytes uploaded`;
+        `${state.sourceLabel} · ${state.width}×${state.height} · Local only`;
     }
   }
 
@@ -977,7 +977,7 @@ export function initStickerForge({
           class: "sf-meta-pill",
           textContent: state.ready.stage1
             ? "No boxes above threshold — lower threshold or click image directly"
-            : "Load Stage 1 (RT-DETRv2) to auto-detect clickable objects",
+            : "Load the local models below to auto-detect objects, or click directly on the photo",
         }),
       );
       return;
@@ -1010,8 +1010,8 @@ export function initStickerForge({
   function renderCandidates() {
     if (!state.samResult || !Array.isArray(state.samResult.scores)) {
       candidateMetaEl.textContent = state.ready.stage2
-        ? "Click a proposal or image to decode 3 masks"
-        : "Load Stage 2 (SAM ViT-Base) to segment masks";
+        ? "Click an object or point to cut out"
+        : "Load local models below to cut out stickers";
       candidateRowEl.replaceChildren(
         ...MASK_LAYER_LABELS.map((lbl, idx) =>
           el(
@@ -1341,7 +1341,7 @@ export function initStickerForge({
       ctx.fillText("Your Die-Cut Vinyl Sticker Sheet", BOARD_W * 0.5, BOARD_H * 0.46);
       ctx.font = "18px sans-serif";
       ctx.fillText(
-        "Extract a sticker on the left and click Stamp to Board →",
+        "Cut out a sticker on the left and click Add to Board →",
         BOARD_W * 0.5,
         BOARD_H * 0.53,
       );
@@ -1705,7 +1705,7 @@ export function initStickerForge({
       setStatus(
         `Cutout ready (${MASK_LAYER_LABELS[state.chosenCandidate] || "Mask"}, IoU ${
           (res.scores?.[state.chosenCandidate] ?? 0).toFixed(2)
-        }) in ${state.samMetrics.segmentMs} ms — Stamp to Board or refine with +1/−1 points.`,
+        }) in ${state.samMetrics.segmentMs} ms — Add to Board or refine with Include/Exclude clicks.`,
         "ok",
       );
       return res;
@@ -1732,7 +1732,7 @@ export function initStickerForge({
       setStatus(
         `Selected "${prop.label}" (${
           Math.round(prop.score * 100)
-        }%). Load Stage 2 (SAM ViT-Base) above to extract its die-cut sticker.`,
+        }%). Load the local cutout model in Engine & Local Models below to create a sticker.`,
       );
       syncControls();
       return null;
@@ -2006,9 +2006,9 @@ export function initStickerForge({
     studioPack = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2],
-      title: "Sticker Forge Pack (~127 MB CPU WASM · RT-DETRv2 + SAM ViT-Base)",
+      title: "Local Vision Models (~127 MB · RT-DETRv2 + SAM ViT-Base)",
       description:
-        "Downloads & initialises Stage 1 (RT-DETRv2, ~21 MB) and Stage 2 (SAM ViT-Base, 105.99 MB) off the main thread in shared Cache Storage.",
+        "Downloads and initialises object detection (~21 MB) and cutout segmentation (105.99 MB) locally in shared browser storage.",
       tuckIndividual: true,
     });
     let packTeardownSeen = false;
@@ -2067,7 +2067,7 @@ export function initStickerForge({
     }
 
     if (!state.ready.stage2) {
-      setStatus("Load Stage 2 (SAM ViT-Base) above to segment point clicks into stickers.");
+      setStatus("Load the local cutout model in Engine & Local Models below to segment point clicks.");
       return;
     }
 

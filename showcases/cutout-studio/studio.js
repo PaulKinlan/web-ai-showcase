@@ -1512,7 +1512,7 @@ export async function initCutoutStudio({ createModelLoader }) {
     // Contextual stage interaction hint
     if (!stage1Result && !stage2Result) {
       stageHint.textContent =
-        "Initialise ORMBG (Stage 1) and/or Depth Anything v2 (Stage 2) above, then run the 3D Cutout Studio.";
+        "Load the cutout and/or depth models in Engine & Local Models below, then run the studio.";
     } else if (viewMode === "bokeh") {
       stageHint.textContent =
         "Click any point on the photo to pull synthetic focus onto that depth plane (0–255), or drag the Focus & Bokeh sliders.";
@@ -1633,7 +1633,7 @@ export async function initCutoutStudio({ createModelLoader }) {
       );
       if (!ormbgReady && !depthReady) {
         setStatus(
-          `Loaded local photo ${file.name} (${width}×${height}). Initialise Stage 1 and/or Stage 2 above to cut out & compute depth.`,
+          `Loaded ${file.name} (${width}×${height}). Load the local models below to cut out & compute depth.`,
         );
       }
     } catch (err) {
@@ -1656,7 +1656,7 @@ export async function initCutoutStudio({ createModelLoader }) {
     const wantDepth = mode === "depth-only" ? dUp : mode === "ormbg-only" ? false : dUp;
 
     if (!wantOrmbg && !wantDepth) {
-      setStatus("Initialise at least one model stage above before running inference.", "err");
+      setStatus("Load at least one model in Engine & Local Models below before running.", "err");
       return;
     }
 
@@ -1822,7 +1822,7 @@ export async function initCutoutStudio({ createModelLoader }) {
         ormbgErr ? `Stage 1 ORMBG failed: ${ormbgErr.message || ormbgErr}` : null,
         depthErr ? `Stage 2 Depth failed: ${depthErr.message || depthErr}` : null,
       ].filter(Boolean);
-      setStatus(`${errs.join(" · ")}. Reload the affected stage above to retry.`, "err");
+      setStatus(`${errs.join(" · ")}. Reload the affected model in Engine & Local Models below to retry.`, "err");
       return;
     }
 
@@ -2324,8 +2324,8 @@ export async function initCutoutStudio({ createModelLoader }) {
       if (!wasBusy && !depthBusy) {
         setStatus(
           stage2Result
-            ? "Stage 1 ORMBG released from memory. Stage 2 Depth bokeh & focus plane remain active; reload Stage 1 above anytime."
-            : "Stage 1 ORMBG released from memory. Cached files stay on disk — reload above anytime.",
+            ? "Cutout model released from memory. Depth bokeh & focus plane remain active; reload below anytime."
+            : "Cutout model released from memory. Cached files stay on disk — reload below anytime.",
         );
       }
       drawStage();
@@ -2366,8 +2366,8 @@ export async function initCutoutStudio({ createModelLoader }) {
       if (!wasBusy && !ormbgBusy) {
         setStatus(
           stage1Result
-            ? "Stage 2 Depth Anything v2 released from memory. Stage 1 ORMBG cutout & depth-sandwiched typography remain active."
-            : "Stage 2 Depth Anything v2 released from memory. Cached files stay on disk — reload above anytime.",
+            ? "Depth model released from memory. Cutout & behind-subject typography remain active."
+            : "Depth model released from memory. Cached files stay on disk — reload below anytime.",
         );
       }
       drawStage();

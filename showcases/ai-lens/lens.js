@@ -1344,7 +1344,7 @@ export function initAILensApp() {
     els.overlayCanvas.height = state.sceneHeight;
     els.stage.style.aspectRatio = `${state.sceneWidth} / ${state.sceneHeight}`;
     state.sceneDataURL = els.sceneCanvas.toDataURL("image/png");
-    els.sceneLabel.textContent = `Scene: ${spec.label} (${state.sceneWidth}×${state.sceneHeight} procedural canvas)`;
+    els.sceneLabel.textContent = `${spec.label} · ${state.sceneWidth}×${state.sceneHeight}`;
     syncSceneButtons();
   }
 
@@ -1684,7 +1684,7 @@ export function initAILensApp() {
 
     if (!client.ready) {
       clearOverlay();
-      setStatus(`Download or initialise ${spec.modelName} (~${spec.sizeMB} MB) above to activate ${spec.label}.`);
+      setStatus(`Download or initialise ${spec.modelName} (~${spec.sizeMB} MB) in Engine & Local Models below to activate ${spec.label}.`);
       updateTelemetryAndInspector();
       return;
     }
@@ -1937,9 +1937,13 @@ export function initAILensApp() {
     if (!res) {
       els.lensHud.textContent = `${spec.shortLabel} · awaiting model`;
       els.inspectorTitle.textContent = `Inside the Lens — ${spec.label}`;
-      els.inspectorBody.innerHTML = `<p class="muted" style="margin:0;font-family:var(--font-mono);font-size:0.82rem">
-        Load ${escapeHTML(spec.modelName)} above to run real local inference on this scene.
-      </p>`;
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.style.margin = "0";
+      p.style.fontFamily = "var(--font-mono)";
+      p.style.fontSize = "0.82rem";
+      p.textContent = `Load ${spec.modelName} in Engine & Local Models below to run local analysis on this scene.`;
+      els.inspectorBody.replaceChildren(p);
       return;
     }
 

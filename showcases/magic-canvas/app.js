@@ -1281,7 +1281,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     syncBackingCanvases();
     clearSelectionMasks();
 
-    imageMetaPill.textContent = `${width}×${height} working · 0 bytes uploaded`;
+    imageMetaPill.textContent = `${width}×${height} · Local only`;
     stageCaption.textContent =
       `${label} (${naturalWidth}×${naturalHeight} → ${width}×${height}) · ${attribution}`;
 
@@ -1309,7 +1309,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
       tctx.drawImage(img, 0, 0, dims.width, dims.height);
       const rgba = new Uint8ClampedArray(tctx.getImageData(0, 0, dims.width, dims.height).data);
 
-      uploadLabelText.textContent = "Upload / Drop Image";
+      uploadLabelText.textContent = "Open Photo";
       commitLoadedRgba({
         rgba,
         naturalWidth: nat.width,
@@ -1323,8 +1323,8 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
       });
       setStatus(
         state.ready.stage1
-          ? `Loaded "${plate.label}" — encoding Hiera image embeddings…`
-          : `Loaded "${plate.label}" — download/load SAM 2.1 + LaMa above, or start brushing a mask now.`,
+          ? `Loaded "${plate.label}" — preparing smart selection…`
+          : `Loaded "${plate.label}" — load the local models below, or start painting a mask now.`,
       );
       if (state.ready.stage1 && !state.packing) {
         void ensureEmbedded();
@@ -1525,7 +1525,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
   async function runErase() {
     if (!state.currentRgba || !state.width || !state.height) return null;
     if (!state.ready.stage2) {
-      handleInputError(new Error("Load Stage 2 (Carve/LaMa-ONNX) above before erasing."));
+      handleInputError(new Error("Load the inpainting model in Engine & Local Models below before erasing."));
       return null;
     }
     if (!state.finalMask || state.maskCoverage.count === 0) {
@@ -1812,9 +1812,9 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     studioPack = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2],
-      title: "Magic Canvas Studio Pack (~298 MB CPU WASM · SAM 2.1 + LaMa)",
+      title: "Local Vision Models (~298 MB · SAM 2.1 + LaMa)",
       description:
-        "Downloads & initialises Stage 1 (SAM 2.1 Hiera Tiny, ~90 MB) and Stage 2 (Carve/LaMa-ONNX, 208 MB) off the main thread in shared Cache Storage.",
+        "Downloads and initialises smart selection (~90 MB) and generative inpainting (208 MB) locally in shared browser storage.",
       tuckIndividual: true,
     });
     let packTeardownSeen = false;
@@ -1902,7 +1902,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     // Point prompt (+ Keep or - Exclude; right click always forces Exclude)
     if (!state.ready.stage1) {
       setStatus(
-        "Load Stage 1 (SAM 2.1) above for click/box selection, or switch to Brush (+) to paint a mask.",
+        "Load the selection model in Engine & Local Models below for click/box selection, or switch to Paint.",
       );
       return;
     }
@@ -1969,7 +1969,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
       if (!state.ready.stage1) {
         state.box = null;
         scheduleRender();
-        setStatus("Load Stage 1 (SAM 2.1) above to segment a box prompt.");
+        setStatus("Load the selection model in Engine & Local Models below to use Box Select.");
         return;
       }
       void runSegmentPrompt();
