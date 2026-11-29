@@ -262,14 +262,14 @@
         runStatus.classList.toggle("err", Boolean(isErr));
       }
 
-      function refreshCsvColumnPicker() {
+      function refreshCsvColumnPicker({ reset = false } = {}) {
         if (mode !== "csv") {
           csvColWrap.hidden = true;
           return;
         }
         csvColWrap.hidden = false;
         const header = parseCsvRows(batchInput.value)[0] || [];
-        const prevVal = csvColSelect.value;
+        const prevVal = reset ? "" : csvColSelect.value;
         csvColSelect.replaceChildren();
         if (!header.length) {
           csvColSelect.append(el("option", { value: "0", textContent: "(no columns)" }));
@@ -319,7 +319,7 @@
         syncControls();
       }
 
-      function applyMode(nextMode, { loadPreset = true } = {}) {
+      function applyMode(nextMode, { loadPreset = true, resetColumns = loadPreset } = {}) {
         abortActiveRun();
         mode = nextMode;
         for (const btn of modeChips.querySelectorAll("button")) {
@@ -328,7 +328,7 @@
         batchInputLabel.textContent = MODE_LABELS[mode];
         if (loadPreset) batchInput.value = MODE_PRESETS[mode];
         previewWrap.hidden = true;
-        refreshCsvColumnPicker();
+        refreshCsvColumnPicker({ reset: resetColumns });
         syncControls();
       }
 
@@ -503,7 +503,7 @@
               setStatus("Cancelled before any complete subtitle cue finished.", false);
               return;
             }
-            lastSnapshot = { mode: runMode, rawInput, numBeams, csvColIdx: -1, partial, srtCues, batchRes, normalized, curlyCount };
+            const candidateSnapshot = { mode: runMode, rawInput, numBeams, csvColIdx: -1, partial, srtCues, batchRes, normalized, curlyCount };
             setHead(["Cue", "Timestamp (verbatim)", "French source", "English translation"]);
             const ok = await renderRows(
               srtCues.map((cue) => () =>
@@ -518,13 +518,14 @@
               ),
             );
             if (!ok || mySeq !== runSeq) return;
+            lastSnapshot = candidateSnapshot;
             previewTitle.textContent = "Rebuilt English .SRT (verbatim cue numbers & timestamps)";
             docPreview.textContent = formatSrt(srtCues);
             previewWrap.hidden = false;
             finishStatus(batchRes, plan.unit, `${srtCues.length} cues rebuilt · timestamps preserved verbatim` + apostropheNote);
           } else if (runMode === "csv") {
             const outRows = plan.normalizedRows.slice(0, batchRes.completed).map((norm, idx) => ({ norm, translation: translations[idx] ?? "" }));
-            lastSnapshot = { mode: runMode, rawInput, numBeams, csvColIdx: plan.csvColIdx, partial, csvHeader: plan.header, csvRows: outRows, batchRes, normalized, curlyCount };
+            const candidateSnapshot = { mode: runMode, rawInput, numBeams, csvColIdx: plan.csvColIdx, partial, csvHeader: plan.header, csvRows: outRows, batchRes, normalized, curlyCount };
             const header = plan.header;
             const cols = [];
             for (let c = 0; c < header.length; c++) cols.push(header[c] || `col_${c + 1}`);
@@ -547,11 +548,12 @@
               }),
             );
             if (!ok || mySeq !== runSeq) return;
+            lastSnapshot = candidateSnapshot;
             finishStatus(batchRes, plan.unit, `column “${header[plan.csvColIdx]}” · all other columns preserved` + apostropheNote);
           } else {
             const segments = plan.segments.slice(0, batchRes.completed);
             const document = buildTxtDocument(segments, translations);
-            lastSnapshot = { mode: runMode, rawInput, numBeams, csvColIdx: -1, partial, segments, translations, document, batchRes, normalized, curlyCount };
+            const candidateSnapshot = { mode: runMode, rawInput, numBeams, csvColIdx: -1, partial, segments, translations, document, batchRes, normalized, curlyCount };
             setHead(["¶ · line", "French sentence", "English translation"]);
             const ok = await renderRows(
               segments.map((seg, idx) => () =>
@@ -565,6 +567,7 @@
               ),
             );
             if (!ok || mySeq !== runSeq) return;
+            lastSnapshot = candidateSnapshot;
             previewTitle.textContent = "Rebuilt English document (paragraphs & line breaks preserved)";
             docPreview.textContent = document;
             previewWrap.hidden = false;
@@ -585,18 +588,20 @@
 
       async function loadFile(file) {
         abortActiveRun();
+        const mySeq = runSeq;
         try {
           const text = await readTextFile(file);
+          if (mySeq !== runSeq) return;
           let inferred = "txt";
           if (/\.csv$/i.test(file.name)) inferred = "csv";
           else if (/\.srt$/i.test(file.name) || parseSrt(text).length > 0) inferred = "srt";
-          applyMode(inferred, { loadPreset: false });
           batchInput.value = text;
-          refreshCsvColumnPicker();
+          applyMode(inferred, { loadPreset: false, resetColumns: true });
           syncControls();
           setStatus(`Loaded ${file.name} locally (${inferred.toUpperCase()} mode, ${text.length} characters).`, false);
           if (modelReady) runBatch();
         } catch (err) {
+          if (mySeq !== runSeq) return;
           setStatus(`Could not read file: ${err?.message ?? err}`, true);
         }
       }

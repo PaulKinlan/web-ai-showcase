@@ -689,7 +689,26 @@ test("all 5 routes, worker, client, CSS, and artifacts satisfy strict static con
     );
   }
 
-  // Practical: renderSeq across yieldToMain, ragged CSV alignment, drop zone, cancel, normalisation
+  // Overview: upload mySeq guard (try + catch) and clearBtn resets stale tables/pills/metrics
+  const overviewHtml = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  assert.match(
+    overviewHtml,
+    /fileUpload\.addEventListener\("change",\s*async \(\) => \{[\s\S]*?abortActiveRun\(\);\s*\n\s*const mySeq = runSeq;[\s\S]*?await readTextFile\(file\);\s*\n\s*if \(mySeq !== runSeq\) return;[\s\S]*?catch \(err\) \{\s*\n\s*if \(mySeq !== runSeq\) return;/,
+  );
+  assert.match(
+    overviewHtml,
+    /clearBtn\.addEventListener\("click",\s*\(\) => \{[\s\S]*?alignTbody\.replaceChildren\([\s\S]*?wordPills\.replaceChildren\([\s\S]*?tokenPills\.replaceChildren\([\s\S]*?spSummary\.textContent =[\s\S]*?mNan\.textContent = "–";/,
+  );
+
+  // Basics: maxTokensSelect aborts active run and re-runs comparison
+  const basicsHtml = fs.readFileSync(path.join(MODEL_DIR, "basics", "index.html"), "utf8");
+  assert.match(
+    basicsHtml,
+    /maxTokensSelect\.addEventListener\("change",\s*\(\) => \{[\s\S]*?abortActiveRun\(\);\s*\n\s*runCompare\(\);/,
+  );
+
+  // Practical: renderSeq across yieldToMain, ragged CSV alignment, drop zone, cancel, normalisation,
+  // upload mySeq staleness guard, CSV column picker reset on mode/upload, post-render snapshot commit
   const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical", "index.html"), "utf8");
   assert.match(practicalHtml, /let renderSeq = 0;/);
   assert.match(practicalHtml, /const myRender = \+\+renderSeq;/);
@@ -703,6 +722,26 @@ test("all 5 routes, worker, client, CSS, and artifacts satisfy strict static con
   assert.match(practicalHtml, /accept="\.srt,\.csv,\.txt/);
   assert.match(practicalHtml, /engine\.cancelBatch\(activeJobId\)/);
   assert.match(practicalHtml, /normalizeTypographicApostrophes/);
+  assert.match(
+    practicalHtml,
+    /function refreshCsvColumnPicker\(\{ reset = false \} = \{\}\)[\s\S]*?const prevVal = reset \? "" : csvColSelect\.value;/,
+  );
+  assert.match(
+    practicalHtml,
+    /async function loadFile\(file\) \{[\s\S]*?abortActiveRun\(\);\s*\n\s*const mySeq = runSeq;[\s\S]*?await readTextFile\(file\);\s*\n\s*if \(mySeq !== runSeq\) return;[\s\S]*?batchInput\.value = text;\s*\n\s*applyMode\(inferred,\s*\{ loadPreset: false, resetColumns: true \}\);[\s\S]*?catch \(err\) \{\s*\n\s*if \(mySeq !== runSeq\) return;/,
+  );
+  assert.doesNotMatch(
+    practicalHtml,
+    /lastSnapshot\s*=\s*\{[\s\S]{0,600}await renderRows\(/,
+    "practical/index.html must not commit lastSnapshot before renderRows completes",
+  );
+  assert.equal(
+    (practicalHtml.match(
+      /if \(!ok \|\| mySeq !== runSeq\) return;\s*\n\s*lastSnapshot = candidateSnapshot;/g,
+    ) || []).length,
+    3,
+    "practical/index.html must commit lastSnapshot after renderRows in all 3 modes",
+  );
 
   // Multi-model: two loader boxes as the only children of .of-loaders, explicit labels, Stage 2 reuse
   const mmHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model", "index.html"), "utf8");
@@ -720,6 +759,10 @@ test("all 5 routes, worker, client, CSS, and artifacts satisfy strict static con
   );
   assert.match(mmHtml, /function clearStage2View\(/);
   assert.match(mmHtml, /mmInput\.addEventListener\("input", \(\) => \{[\s\S]*?clearStage2View\(/);
+  assert.match(
+    mmHtml,
+    /mmMultiLabel\.addEventListener\("change",\s*\(\) => \{[\s\S]*?stage2Seq \+= 1;\s*\n\s*stage2Busy = false;\s*\n\s*setStatus\(stage2Status,\s*""\);/,
+  );
   // Stage 1 onDispose must not clear Stage 2 output.
   const s1Dispose = mmHtml.match(
     /mount: \$\("loader-opus"\)[\s\S]*?onDispose: \(\) => \{([\s\S]*?)\n {8}\},/,
