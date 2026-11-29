@@ -121,6 +121,19 @@ const SOUND_LAB_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const VOICE_COPILOT_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "audio/*": Object.freeze([".wav", ".mp3", ".webm", ".ogg", ".m4a", ".flac", ".aac"]),
+      "audio/wav": Object.freeze([".wav"]),
+      "audio/mpeg": Object.freeze([".mp3"]),
+      "audio/webm": Object.freeze([".webm"]),
+      "audio/ogg": Object.freeze([".ogg"]),
+    }),
+  }),
+]);
+
 const TRUST_GUARD_FILE_HANDLERS = Object.freeze([
   Object.freeze({
     action: "/",
@@ -516,6 +529,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🎬",
     permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
     fileHandlers: VIDEO_NARRATOR_FILE_HANDLERS,
+  }),
+  "copilot.webai.show": Object.freeze({
+    host: "copilot.webai.show",
+    slug: "voice-copilot",
+    mount: "/showcases/voice-copilot",
+    name: "Voice Copilot — Hands-Free Local Voice Agent & Tool Co-Pilot · Web AI Showcase",
+    shortName: "Voice Copilot",
+    description:
+      "Zero-upload 5-stage browser voice agent chaining Silero VAD v5 (2.24 MB), Smart-Turn v3 (8.6 MB), Moonshine Tiny ASR (28.2 MB), DeBERTa-v3 Zero-Shot Tool Router (95.9 MB), and KittenTTS Nano 0.8 (27.65 MB) with live barge-in interrupt, stateful workspace tools, and WebMCP.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎙️",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: VOICE_COPILOT_FILE_HANDLERS,
   }),
 });
 

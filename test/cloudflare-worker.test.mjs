@@ -734,6 +734,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["video/*", "video/mp4", "video/webm", "video/quicktime"],
     sampleLocalFile: "app.js",
   },
+  "copilot.webai.show": {
+    mount: "/showcases/voice-copilot",
+    name: "Voice Copilot — Hands-Free Local Voice Agent & Tool Co-Pilot · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/webm", "audio/ogg"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -845,7 +852,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   );
   assert.deepEqual(
     micSelfHosts.sort(),
-    ["foley.webai.show", "melody.webai.show", "radio.webai.show", "scribe.webai.show", "stems.webai.show", "studio.webai.show", "voice.webai.show"],
+    ["copilot.webai.show", "foley.webai.show", "melody.webai.show", "radio.webai.show", "scribe.webai.show", "stems.webai.show", "studio.webai.show", "voice.webai.show"],
     "microphone=(self) granted only to audio apps",
   );
 
