@@ -1391,7 +1391,9 @@ export function captureStudioSnapshot({
   const ptByChannel = patchtstResult?.byChannel
     ? patchtstResult.byChannel.slice(0, channelNames.length).map((arr) => Array.from(arr))
     : null;
-  const tmBands = timestralResult?.bands
+  const tmAligned = timestralResult?.bands &&
+    (timestralResult.channelIndex === undefined || timestralResult.channelIndex === focusChannelIndex);
+  const tmBands = tmAligned
     ? {
         horizon: timestralResult.bands.horizon,
         p05: Array.from(timestralResult.bands.p05),
@@ -1518,4 +1520,66 @@ export function formatStudioForecastCsv(snapshot) {
 
 export function formatStudioReportJson(snapshot) {
   return JSON.stringify(snapshot, null, 2) + "\n";
+}
+
+// ── Pure Studio Invariant Helpers (channel alignment, query parsing, LOCO invalidation, gating) ──
+
+/**
+ * Parse a raw numeric What-If query input value. An empty / whitespace-only field stays ""
+ * so Kumo's preprocessing imputes it as a missing value (context mean) — never coerced to 0.
+ */
+export function parseQueryInputValue(raw) {
+  const s = raw === null || raw === undefined ? "" : String(raw);
+  if (s.trim() === "") return "";
+  const n = Number(s);
+  return Number.isFinite(n) ? n : "";
+}
+
+/**
+ * Return Timestral-5M bands only when the univariate result was computed for the currently
+ * focused channel; otherwise null so a stale channel's fan is never drawn, compared, or exported.
+ */
+export function alignedTimestralBands(timestralResult, focusChannelIndex) {
+  if (!timestralResult?.bands) return null;
+  return timestralResult.channelIndex === focusChannelIndex ? timestralResult.bands : null;
+}
+
+/**
+ * Apply a field patch to the Kumo query row (only known feature keys). Returns the next row and
+ * whether anything changed — callers MUST invalidate LOCO rankings when `changed` is true.
+ */
+export function applyQueryPatch(queryRow, patch = {}) {
+  const next = { ...(queryRow || {}) };
+  let changed = false;
+  for (const [key, value] of Object.entries(patch || {})) {
+    if (!(key in next)) continue;
+    if (next[key] !== value) {
+      next[key] = value;
+      changed = true;
+    }
+  }
+  return { queryRow: next, changed };
+}
+
+/** Validate a What-If shock sigma (finite, within [-4, 4]); never silently treat NaN as a reset. */
+export function validateShockSigma(sigma) {
+  const n = typeof sigma === "number" ? sigma : Number(sigma);
+  if (sigma === null || sigma === undefined || sigma === "" || !Number.isFinite(n)) {
+    return { ok: false, error: "sigma must be a finite number in [-4, 4]" };
+  }
+  if (n < -4 || n > 4) {
+    return { ok: false, error: `sigma ${n} is outside the allowed range [-4, 4]` };
+  }
+  return { ok: true, sigma: n };
+}
+
+/** True only when no inference, pack download, file ingestion, or shock paint is in progress. */
+export function isStudioIdle(state) {
+  return Boolean(state) && !state.busy && !state.packing && !state.isPaintingShock;
+}
+
+/** Sanitize a channel/dataset token for safe download filenames. */
+export function sanitizeFileToken(value, fallback = "data") {
+  const s = String(value ?? "").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "").toLowerCase();
+  return s || fallback;
 }

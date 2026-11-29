@@ -11,6 +11,8 @@
 // ZERO .innerHTML, ZERO runtime version pins, literal modelId strings at every loader call).
 
 import {
+  alignedTimestralBands,
+  applyQueryPatch,
   applyShockDeltas,
   buildPresetShockDeltas,
   buildTabularSpecFromRows,
@@ -25,17 +27,21 @@ import {
   formatStudioReportJson,
   FULL_STUDIO_STAGE_IDS,
   getOperationalDatasetById,
+  isStudioIdle,
   OPERATIONAL_DATASETS,
   packMultivariatePastValues,
   paintWhatIfShock,
+  parseQueryInputValue,
   parseSpreadsheetDataset,
   PATCHTST_CHANNELS,
   PATCHTST_HORIZON,
   resolvePipelineStatus,
+  sanitizeFileToken,
   SHOCK_WINDOW_STEPS,
   STAGE_BY_ID,
   TIMESTRAL_HORIZON,
   unpackPatchTSTPredictions,
+  validateShockSigma,
 } from "./instant-ml-core.mjs";
 
 export const STAGE_WORKER_URLS = Object.freeze({
@@ -449,7 +455,7 @@ export function registerStudioWebMcpTools(api, { nav = globalThis.navigator, con
         },
         required: ["sigma"],
       },
-      execute: async ({ sigma }) => api.applyShockSigma(Number(sigma)),
+      execute: async ({ sigma } = {}) => api.applyShockSigma(sigma),
     },
     {
       name: "instant_ml_classify_query",
@@ -686,12 +692,14 @@ function drawForecastCanvas(canvas, drawState) {
     hoverPlotStep,
     channelUnit,
     hasShock,
+    frozenDomain,
   } = drawState;
 
   const sliceStart = CONTEXT_LENGTH - DISPLAY_HISTORY_STEPS;
   const baseSlice = baseHistory512.subarray(sliceStart);
   const effSlice = effHistory512.subarray(sliceStart);
-  const domain = computeChartYDomain({ baseSlice, effSlice, ptForecast, tmBands });
+  // While a shock drag is in progress the Y-domain stays frozen so the painted point tracks the pointer.
+  const domain = frozenDomain || computeChartYDomain({ baseSlice, effSlice, ptForecast, tmBands });
   const { yMin, yMax } = domain;
 
   const xOf = (plotStep) => geom.padLeft + (plotStep / (geom.totalSteps - 1)) * geom.plotW;
@@ -1107,7 +1115,32 @@ export function initInstantMlStudio({ createModelLoader }) {
     hoverPlotStep: null,
     lastChartMetrics: null,
     isPaintingShock: false,
+    dragDomain: null,
+    kumoQueryDirty: false,
+    pendingRerun: false,
+    restoreFocusId: null,
   };
+
+  function focusedBands() {
+    return alignedTimestralBands(state.timestralResult, state.focusChannelIndex);
+  }
+
+  function cancelPendingTimers() {
+    if (state.queryDebounceTimer) {
+      clearTimeout(state.queryDebounceTimer);
+      state.queryDebounceTimer = null;
+    }
+    if (state.autoInitTimer) {
+      clearTimeout(state.autoInitTimer);
+      state.autoInitTimer = null;
+    }
+  }
+
+  function clearTimestralResult() {
+    state.timestralResult = null;
+    state.timingsMs.timestral = null;
+    state.nanCounts.timestral = 0;
+  }
 
   function setStatus(text, tone = "") {
     studioStatus.textContent = text;
@@ -1145,14 +1178,14 @@ export function initInstantMlStudio({ createModelLoader }) {
     const forecastPackReady = state.ready.patchtst && state.ready.timestral;
     const fullStudioReady = forecastPackReady && state.ready.kumo;
 
-    loadForecastPackBtn.disabled = state.packing || forecastPackReady;
+    loadForecastPackBtn.disabled = busyOrPack || forecastPackReady;
     loadForecastPackBtn.textContent = forecastPackReady
       ? "Forecast Pack Ready (PatchTST + Timestral)"
       : state.packing
       ? "Loading Pack…"
       : "Load Forecast Pack (~22 MB)";
 
-    loadFullStudioBtn.disabled = state.packing || fullStudioReady;
+    loadFullStudioBtn.disabled = busyOrPack || fullStudioReady;
     loadFullStudioBtn.textContent = fullStudioReady
       ? "Full Studio Ready (All 3 Models)"
       : state.packing
@@ -1183,6 +1216,37 @@ export function initInstantMlStudio({ createModelLoader }) {
     exportCsvBtn.disabled = busyOrPack || !hasExportable;
     exportJsonBtn.disabled = busyOrPack || !hasExportable;
     exportPngBtn.disabled = busyOrPack;
+
+    // Gate every state-mutating surface (datasets, channels, query row, target column) while busy.
+    for (const b of presetRow.querySelectorAll("button")) b.disabled = busyOrPack;
+    for (const b of channelBar.querySelectorAll("button")) b.disabled = busyOrPack;
+    for (const b of sparkGrid.querySelectorAll("button")) b.disabled = busyOrPack;
+    kumoTargetSelect.disabled = busyOrPack;
+    const active = document.activeElement;
+    if (busyOrPack && active && kumoQueryForm.contains(active) && active.id) {
+      state.restoreFocusId = active.id;
+    }
+    // Number inputs go readOnly (keeps caret/focus during the ~150 ms run); selects are disabled.
+    for (const inp of kumoQueryForm.querySelectorAll("input")) inp.readOnly = busyOrPack;
+    for (const sel of kumoQueryForm.querySelectorAll("select")) sel.disabled = busyOrPack;
+    if (!busyOrPack && state.restoreFocusId) {
+      const el = document.getElementById(state.restoreFocusId);
+      state.restoreFocusId = null;
+      if (el && kumoQueryForm.contains(el) && document.activeElement !== el) el.focus({ preventScroll: true });
+    }
+  }
+
+  function focusChannel(i) {
+    if (!isStudioIdle(state) || state.focusChannelIndex === i) return;
+    state.focusChannelIndex = i;
+    state.hoverPlotStep = null;
+    // Timestral-5M is univariate: its bands belong to the previous channel and must never be reused.
+    clearTimestralResult();
+    renderChannelBar();
+    renderChartAndMetrics();
+    renderSparkGrid();
+    syncButtons();
+    if (state.ready.timestral) void runTimestralOnly();
   }
 
   function renderPresetStrip() {
@@ -1200,8 +1264,9 @@ export function initInstantMlStudio({ createModelLoader }) {
         makeEl("strong", { text: ds.shortTitle }),
         makeEl("span", { text: ds.subtitle }),
       );
+      btn.disabled = state.busy || state.packing;
       btn.addEventListener("click", () => {
-        if (!state.busy && !state.packing) selectDataset(ds);
+        if (isStudioIdle(state)) selectDataset(ds);
       });
       presetRow.append(btn);
     }
@@ -1222,18 +1287,8 @@ export function initInstantMlStudio({ createModelLoader }) {
         "data-channel": String(i),
         text: shocked ? `${label} *` : label,
       });
-      btn.addEventListener("click", () => {
-        if (state.focusChannelIndex === i) return;
-        state.focusChannelIndex = i;
-        state.hoverPlotStep = null;
-        renderChannelBar();
-        renderChartAndMetrics();
-        renderSparkGrid();
-        // Re-run Timestral on the newly focused KPI channel (~23 ms) if ready!
-        if (state.ready.timestral && !state.busy && !state.packing) {
-          void runTimestralOnly();
-        }
-      });
+      btn.disabled = state.busy || state.packing;
+      btn.addEventListener("click", () => focusChannel(i));
       channelBar.append(btn);
     }
   }
@@ -1245,7 +1300,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     const base512 = state.packed.baseChannels[state.focusChannelIndex];
     const eff512 = state.packed.effectiveChannels[state.focusChannelIndex];
     const pt = state.patchtstResult?.byChannel?.[state.focusChannelIndex] || null;
-    const tm = state.timestralResult?.bands || null;
+    const tm = focusedBands();
 
     if (step == null) {
       const shockTag = hasAnyShockOnChannel() ? " · What-If shock active" : "";
@@ -1281,7 +1336,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     const base512 = state.packed.baseChannels[state.focusChannelIndex];
     const eff512 = state.packed.effectiveChannels[state.focusChannelIndex];
     const pt = state.patchtstResult?.byChannel?.[state.focusChannelIndex] || null;
-    const tm = state.timestralResult?.bands || null;
+    const tm = focusedBands();
 
     state.lastChartMetrics = drawForecastCanvas(forecastCanvas, {
       baseHistory512: base512,
@@ -1291,6 +1346,7 @@ export function initInstantMlStudio({ createModelLoader }) {
       hoverPlotStep: state.hoverPlotStep,
       channelUnit: ch?.unit || "",
       hasShock: hasAnyShockOnChannel(),
+      frozenDomain: state.isPaintingShock ? state.dragDomain : null,
     });
 
     const telem = computeForecastTelemetry({
@@ -1361,17 +1417,8 @@ export function initInstantMlStudio({ createModelLoader }) {
         ),
         canvas,
       );
-      card.addEventListener("click", () => {
-        if (state.focusChannelIndex === i) return;
-        state.focusChannelIndex = i;
-        state.hoverPlotStep = null;
-        renderChannelBar();
-        renderChartAndMetrics();
-        renderSparkGrid();
-        if (state.ready.timestral && !state.busy && !state.packing) {
-          void runTimestralOnly();
-        }
-      });
+      card.disabled = state.busy || state.packing;
+      card.addEventListener("click", () => focusChannel(i));
       sparkGrid.append(card);
       drawMiniSparkline(canvas, eff512, pt, active);
     }
@@ -1422,8 +1469,8 @@ export function initInstantMlStudio({ createModelLoader }) {
           }));
         }
         sel.addEventListener("change", () => {
-          state.queryRow[field.name] = sel.value;
-          scheduleLiveKumoClassify();
+          if (state.busy || state.packing) return;
+          onQueryFieldEdited(field.name, sel.value);
         });
         wrap.append(sel);
       } else {
@@ -1437,9 +1484,9 @@ export function initInstantMlStudio({ createModelLoader }) {
           step: field.step || "any",
         });
         inp.addEventListener("input", () => {
-          const v = Number(inp.value);
-          state.queryRow[field.name] = Number.isFinite(v) ? v : "";
-          scheduleLiveKumoClassify();
+          if (inp.readOnly) return;
+          // Empty field stays "" (Kumo imputes a missing value) — never Number("") === 0.
+          onQueryFieldEdited(field.name, parseQueryInputValue(inp.value));
         });
         wrap.append(inp);
       }
@@ -1553,7 +1600,19 @@ export function initInstantMlStudio({ createModelLoader }) {
     kumoLocoHost.append(list);
   }
 
+  function onQueryFieldEdited(name, value) {
+    const patched = applyQueryPatch(state.queryRow, { [name]: value });
+    state.queryRow = patched.queryRow;
+    if (!patched.changed) return;
+    state.kumoQueryDirty = true;
+    // LOCO ranking explained the previous query row; drop it rather than show stale importances.
+    state.locoRanking = null;
+    renderLocoRanking();
+    scheduleLiveKumoClassify();
+  }
+
   function selectDataset(dataset, { runIfReady = true } = {}) {
+    cancelPendingTimers();
     state.dataset = dataset;
     state.focusChannelIndex = dataset.defaultChannelIndex || 0;
     state.shocks = {};
@@ -1563,6 +1622,9 @@ export function initInstantMlStudio({ createModelLoader }) {
     state.kumoResult = null;
     state.locoRanking = null;
     state.hoverPlotStep = null;
+    state.kumoQueryDirty = false;
+    state.timingsMs = { patchtst: null, timestral: null, kumo: null, loco: null };
+    state.nanCounts = { patchtst: 0, timestral: 0, kumo: 0 };
 
     datasetMeta.textContent = dataset.description;
     repackDataset();
@@ -1620,7 +1682,8 @@ export function initInstantMlStudio({ createModelLoader }) {
 
   async function runStageTimestral(mySeq) {
     const myDispose = clients.timestral.disposeSeq;
-    const eff512 = state.packed.effectiveChannels[state.focusChannelIndex];
+    const capturedChannelIndex = state.focusChannelIndex;
+    const eff512 = state.packed.effectiveChannels[capturedChannelIndex];
     const ctxCopy = eff512.slice();
     let allNonNeg = true;
     for (let i = 0; i < ctxCopy.length; i++) {
@@ -1638,10 +1701,17 @@ export function initInstantMlStudio({ createModelLoader }) {
       }),
       { transfer: [ctxCopy.buffer] },
     );
-    if (mySeq !== state.runSeq || myDispose !== clients.timestral.disposeSeq) return null;
+    if (
+      mySeq !== state.runSeq ||
+      myDispose !== clients.timestral.disposeSeq ||
+      capturedChannelIndex !== state.focusChannelIndex
+    ) {
+      return null;
+    }
     const bands = extractTimestralBands(res.quantiles, TIMESTRAL_HORIZON);
     const nanCount = (res.nanCount ?? 0) + bands.nanCount;
     state.timestralResult = {
+      channelIndex: capturedChannelIndex,
       bands,
       summary: res.summary,
       outputShape: res.outputShape,
@@ -1683,6 +1753,7 @@ export function initInstantMlStudio({ createModelLoader }) {
         ms: res.baseline.ms,
       };
       state.locoRanking = res.ranking || [];
+      state.kumoQueryDirty = false;
       state.timingsMs.kumo = res.baseline.inferMs ?? res.baseline.ms;
       state.timingsMs.loco = res.totalMs;
       state.nanCounts.kumo = res.baseline.nanCount ?? 0;
@@ -1692,6 +1763,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     const res = await clients.kumo.request((id) => ({ type: "classify", id, payload }));
     if (mySeq !== state.runSeq || myDispose !== clients.kumo.disposeSeq) return null;
     state.kumoResult = res;
+    state.kumoQueryDirty = false;
     state.timingsMs.kumo = res.inferMs ?? res.ms;
     state.nanCounts.kumo = res.nanCount ?? 0;
     return { label: "Kumo Tabular", ms: state.timingsMs.kumo, nanCount: state.nanCounts.kumo };
@@ -1766,6 +1838,11 @@ export function initInstantMlStudio({ createModelLoader }) {
 
     const resolved = resolvePipelineStatus(outcomes);
     setStatus(resolved.text, resolved.tone);
+
+    if (state.pendingRerun && isStudioIdle(state)) {
+      state.pendingRerun = false;
+      void runFullPipeline({ includeLoco: Boolean(state.ready.kumo && !state.locoRanking) });
+    }
   }
 
   async function runTimestralOnly() {
@@ -1778,7 +1855,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     if (state.queryDebounceTimer) clearTimeout(state.queryDebounceTimer);
     state.queryDebounceTimer = setTimeout(() => {
       state.queryDebounceTimer = null;
-      if (!state.busy && !state.packing && state.ready.kumo) {
+      if (isStudioIdle(state) && state.ready.kumo) {
         void runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: false });
       }
     }, 150);
@@ -1834,7 +1911,9 @@ export function initInstantMlStudio({ createModelLoader }) {
     }
 
     const readyInPack = stageIds.filter((id) => state.ready[id]);
-    if (readyInPack.length > 0 && !state.busy) {
+    if (readyInPack.length > 0 && state.busy) {
+      state.pendingRerun = true; // runFullPipeline() picks this up once the in-flight run settles
+    } else if (readyInPack.length > 0) {
       const runForecasts = readyInPack.includes("patchtst") || readyInPack.includes("timestral");
       const runKumo = readyInPack.includes("kumo");
       await runFullPipeline({
@@ -1858,11 +1937,11 @@ export function initInstantMlStudio({ createModelLoader }) {
     renderLocoRanking();
 
     // Suppress per-stage auto-runs while downloadPack() coordinates multiple stages
-    if (state.packing || state.busy) return;
+    if (!isStudioIdle(state)) return;
     if (state.autoInitTimer) clearTimeout(state.autoInitTimer);
     state.autoInitTimer = setTimeout(() => {
       state.autoInitTimer = null;
-      if (state.packing || state.busy) return;
+      if (!isStudioIdle(state)) return;
       const needForecast = (state.ready.patchtst && !state.patchtstResult) ||
         (state.ready.timestral && !state.timestralResult);
       const needKumo = state.ready.kumo && !state.kumoResult && state.dataset.tabular?.available !== false;
@@ -1883,9 +1962,7 @@ export function initInstantMlStudio({ createModelLoader }) {
       state.timingsMs.patchtst = null;
       state.nanCounts.patchtst = 0;
     } else if (stageId === "timestral") {
-      state.timestralResult = null;
-      state.timingsMs.timestral = null;
-      state.nanCounts.timestral = 0;
+      clearTimestralResult();
     } else if (stageId === "kumo") {
       state.kumoResult = null;
       state.locoRanking = null;
@@ -1969,14 +2046,11 @@ export function initInstantMlStudio({ createModelLoader }) {
     const nextDeltas = paintWhatIfShock(base512, state.shocks[chIdx], proj.contextStepIndex, proj.dataVal, { radius: 2 });
     state.shocks[chIdx] = nextDeltas;
     repackDataset();
-    renderChannelBar();
-    renderChartAndMetrics();
-    renderSparkGrid();
-    syncButtons();
+    renderChartAndMetrics(); // spark grid + channel pills refresh once on pointerup
   }
 
   forecastCanvas.addEventListener("pointerdown", (e) => {
-    if (state.busy || state.packing || !state.lastChartMetrics) return;
+    if (!isStudioIdle(state) || !state.lastChartMetrics) return;
     const rect = forecastCanvas.getBoundingClientRect();
     const relX = e.clientX - rect.left;
     const relY = e.clientY - rect.top;
@@ -1987,8 +2061,11 @@ export function initInstantMlStudio({ createModelLoader }) {
       renderChartAndMetrics();
       return;
     }
+    cancelPendingTimers();
+    state.dragDomain = { yMin, yMax };
     state.isPaintingShock = true;
     forecastCanvas.setPointerCapture?.(e.pointerId);
+    syncButtons();
     paintShockFromPointer(e);
   });
 
@@ -2010,8 +2087,20 @@ export function initInstantMlStudio({ createModelLoader }) {
   function finishShockPaint() {
     if (!state.isPaintingShock) return;
     state.isPaintingShock = false;
-    if ((state.ready.patchtst || state.ready.timestral) && !state.busy && !state.packing) {
-      void runFullPipeline({ runForecasts: true, runKumo: false });
+    state.dragDomain = null;
+    renderChannelBar();
+    renderChartAndMetrics();
+    renderSparkGrid();
+    syncButtons();
+    // Also catch up any Kumo work whose debounce/auto-init timer was cancelled by this drag.
+    const runKumo = Boolean(
+      state.ready.kumo &&
+        state.dataset.tabular?.available !== false &&
+        (state.kumoQueryDirty || !state.kumoResult),
+    );
+    const runForecasts = state.ready.patchtst || state.ready.timestral;
+    if ((runForecasts || runKumo) && !state.busy && !state.packing) {
+      void runFullPipeline({ runForecasts, runKumo, includeLoco: runKumo && !state.locoRanking });
     }
   }
 
@@ -2027,7 +2116,11 @@ export function initInstantMlStudio({ createModelLoader }) {
 
   // ── Accessible Shock Presets, Forecast->Risk Sync & File Import ───────────────────────────────
 
-  async function applyShockSigma(sigma) {
+  async function applyShockSigma(rawSigma) {
+    if (!isStudioIdle(state)) return { busy: true };
+    const checked = validateShockSigma(rawSigma);
+    if (!checked.ok) return { error: checked.error };
+    const sigma = checked.sigma;
     const chIdx = state.focusChannelIndex;
     const base512 = state.packed.baseChannels[chIdx];
     if (!sigma) {
@@ -2047,11 +2140,11 @@ export function initInstantMlStudio({ createModelLoader }) {
   }
 
   shockSurgeBtn.addEventListener("click", () => {
-    if (!state.busy && !state.packing) void applyShockSigma(2.2);
+    void applyShockSigma(2.2);
   });
 
   shockDropBtn.addEventListener("click", () => {
-    if (!state.busy && !state.packing) void applyShockSigma(-2.2);
+    void applyShockSigma(-2.2);
   });
 
   shockResetBtn.addEventListener("click", () => {
@@ -2073,11 +2166,13 @@ export function initInstantMlStudio({ createModelLoader }) {
       state.dataset,
       state.queryRow,
       state.patchtstResult.byChannel,
-      state.timestralResult?.bands || null,
+      focusedBands(),
       state.focusChannelIndex,
     );
     if (!bridged.updatedFields.length) return;
     state.queryRow = bridged.queryRow;
+    state.kumoQueryDirty = true;
+    state.locoRanking = null;
     renderKumoQueryForm();
     if (state.ready.kumo) {
       void runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: true });
@@ -2104,7 +2199,10 @@ export function initInstantMlStudio({ createModelLoader }) {
   kumoResetQueryBtn.addEventListener("click", () => {
     if (state.busy || state.packing) return;
     state.queryRow = { ...(state.dataset.tabular?.defaultQueryRow || {}) };
+    state.kumoQueryDirty = true;
+    state.locoRanking = null;
     renderKumoQueryForm();
+    renderLocoRanking();
     if (state.ready.kumo) {
       void runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: false });
     }
@@ -2132,25 +2230,33 @@ export function initInstantMlStudio({ createModelLoader }) {
   });
 
   async function ingestUploadedFile(file) {
-    if (!file || state.busy || state.packing) return;
+    if (!file || !isStudioIdle(state)) return;
     if (file.size > 15 * 1024 * 1024) {
       setStatus("File exceeds 15 MB browser safety limit. Please select a smaller CSV/TSV/JSON file.", "err");
       return;
     }
+    cancelPendingTimers();
+    state.busy = true; // hold across the async read + parse so no run/edit can interleave
+    syncButtons();
     setStatus(`Parsing ${file.name} locally…`);
+    let parsed = null;
     try {
       const text = await file.text();
       await yieldToMain();
-      const parsed = parseSpreadsheetDataset(text, { fileName: file.name });
-      selectDataset(parsed, { runIfReady: true });
-      if (!state.ready.patchtst && !state.ready.timestral && !state.ready.kumo) {
-        setStatus(
-          `Loaded ${file.name} (${parsed.totalRows} rows · ${parsed.channels.length} numeric channels) locally. Click Load Forecast Pack (~22 MB) or Load Full Studio (~138 MB).`,
-          "ok",
-        );
-      }
+      parsed = parseSpreadsheetDataset(text, { fileName: file.name });
     } catch (err) {
       setStatus(`Could not parse ${file.name}: ${String(err?.message || err)}`, "err");
+    } finally {
+      state.busy = false;
+      syncButtons();
+    }
+    if (!parsed) return;
+    selectDataset(parsed, { runIfReady: true });
+    if (!state.ready.patchtst && !state.ready.timestral && !state.ready.kumo) {
+      setStatus(
+        `Loaded ${file.name} (${parsed.totalRows} rows · ${parsed.channels.length} numeric channels) locally. Click Load Forecast Pack (~22 MB) or Load Full Studio (~138 MB).`,
+        "ok",
+      );
     }
   }
 
@@ -2199,13 +2305,13 @@ export function initInstantMlStudio({ createModelLoader }) {
       baseHistory512: base512,
       effectiveHistory512: eff512,
       patchtstChannel: state.patchtstResult?.byChannel?.[state.focusChannelIndex] || null,
-      timestralBands: state.timestralResult?.bands || null,
+      timestralBands: focusedBands(),
     });
     return captureStudioSnapshot({
       dataset: state.dataset,
       focusChannelIndex: state.focusChannelIndex,
       patchtstResult: state.patchtstResult,
-      timestralResult: state.timestralResult,
+      timestralResult: focusedBands() ? state.timestralResult : null,
       kumoResult: state.kumoResult,
       locoRanking: state.locoRanking,
       queryRow: state.queryRow,
@@ -2219,7 +2325,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     const snap = buildSnapshot();
     const csv = formatStudioForecastCsv(snap);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    deliverBlobDownload(blob, `instant-ml-${snap.datasetId}-${snap.focusChannelName.toLowerCase()}.csv`);
+    deliverBlobDownload(blob, `instant-ml-${sanitizeFileToken(snap.datasetId)}-${sanitizeFileToken(snap.focusChannelName)}.csv`);
     setExportStatus(`Exported formula-safe RFC 4180 CSV (${snap.channelNames.length} channels · ${snap.datasetTitle}).`, "ok");
   });
 
@@ -2228,7 +2334,7 @@ export function initInstantMlStudio({ createModelLoader }) {
     const snap = buildSnapshot();
     const json = formatStudioReportJson(snap);
     const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-    deliverBlobDownload(blob, `instant-ml-${snap.datasetId}-report.json`);
+    deliverBlobDownload(blob, `instant-ml-${sanitizeFileToken(snap.datasetId)}-report.json`);
     setExportStatus(`Exported immutable JSON report (${snap.datasetTitle}).`, "ok");
   });
 
@@ -2240,7 +2346,7 @@ export function initInstantMlStudio({ createModelLoader }) {
         setExportStatus("PNG chart encoding failed in this browser.", "err");
         return;
       }
-      deliverBlobDownload(blob, `instant-ml-${snap.datasetId}-${snap.focusChannelName.toLowerCase()}.png`);
+      deliverBlobDownload(blob, `instant-ml-${sanitizeFileToken(snap.datasetId)}-${sanitizeFileToken(snap.focusChannelName)}.png`);
       setExportStatus(`Saved high-DPI forecast chart PNG (${forecastCanvas.width}×${forecastCanvas.height}).`, "ok");
     }, "image/png");
   });
@@ -2265,26 +2371,34 @@ export function initInstantMlStudio({ createModelLoader }) {
     getSnapshot: () => buildSnapshot(),
     applyShockSigma: (sigma) => applyShockSigma(sigma),
     classifyQueryPatch: async (patch) => {
+      if (!isStudioIdle(state)) return { busy: true };
       if (state.dataset.tabular?.available === false) {
         return { error: state.dataset.tabular.unavailableReason };
       }
-      for (const [k, v] of Object.entries(patch || {})) {
-        if (k in state.queryRow) state.queryRow[k] = v;
+      const patched = applyQueryPatch(state.queryRow, patch || {});
+      state.queryRow = patched.queryRow;
+      if (patched.changed) {
+        state.kumoQueryDirty = true;
+        state.locoRanking = null; // non-LOCO classify below: never pair new query with stale LOCO
       }
       renderKumoQueryForm();
-      if (state.ready.kumo && !state.busy && !state.packing) {
+      renderLocoRanking();
+      if (state.ready.kumo) {
         await runFullPipeline({ runForecasts: false, runKumo: true, includeLoco: false });
       }
       return buildSnapshot();
     },
   });
 
-  window.addEventListener("pagehide", () => {
+  function teardown() {
+    cancelPendingTimers();
     mcpHandle.cleanup();
     revokePendingDownloads();
     ro?.disconnect?.();
     darkMq?.removeEventListener?.("change", onThemeChange);
-  });
+  }
+
+  window.addEventListener("pagehide", teardown);
 
   // Initial synchronous workbench render (instant above-the-fold interactivity before models download!)
   selectDataset(OPERATIONAL_DATASETS[0], { runIfReady: false });
@@ -2295,10 +2409,6 @@ export function initInstantMlStudio({ createModelLoader }) {
     buildSnapshot,
     applyShockSigma,
     downloadPack,
-    cleanup: () => {
-      mcpHandle.cleanup();
-      revokePendingDownloads();
-      ro?.disconnect?.();
-    },
+    cleanup: teardown,
   };
 }

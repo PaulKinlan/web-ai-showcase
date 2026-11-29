@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  alignedTimestralBands,
+  applyQueryPatch,
   applyShockDeltas,
   buildPresetShockDeltas,
   buildTabularSpecFromRows,
@@ -25,16 +27,19 @@ import {
   formatStudioReportJson,
   FULL_STUDIO_SIZE_MB,
   getOperationalDatasetById,
+  isStudioIdle,
   KUMO_MODEL_ID,
   OPERATIONAL_DATASETS,
   packMultivariatePastValues,
   paintWhatIfShock,
   parseDelimitedRows,
+  parseQueryInputValue,
   parseSpreadsheetDataset,
   PATCHTST_CHANNELS,
   PATCHTST_HORIZON,
   PATCHTST_MODEL_ID,
   resolvePipelineStatus,
+  sanitizeFileToken,
   SHOCK_WINDOW_STEPS,
   STAGE_IDS,
   STUDIO_STAGES,
@@ -43,7 +48,9 @@ import {
   TIMESTRAL_NQ,
   TIMESTRAL_Q_IDX,
   unpackPatchTSTPredictions,
+  validateShockSigma,
 } from "../showcases/instant-ml/instant-ml-core.mjs";
+import { prepareKumoTensors } from "../models/kumo-tabular-classifier/kumo-core.mjs";
 
 import {
   computeChartGeometry,
@@ -721,4 +728,108 @@ test("showcases/instant-ml/ satisfies app-shell, studio-bar, zero hex, zero inne
     thumbBuf.byteLength > 8_000 && thumbBuf.byteLength < 350_000,
     `unexpected thumbnail size: ${thumbBuf.byteLength} bytes`,
   );
+});
+
+test("Timestral bands are channel-aligned: stale channel fans are never drawn, compared, or exported", () => {
+  const qFlat = new Float64Array(TIMESTRAL_HORIZON * TIMESTRAL_NQ).fill(42);
+  const bands = extractTimestralBands(qFlat);
+  const result = { channelIndex: 2, bands };
+  assert.equal(alignedTimestralBands(result, 2), bands);
+  assert.equal(alignedTimestralBands(result, 0), null, "channel 2 bands must not render on channel 0");
+  assert.equal(alignedTimestralBands(null, 0), null);
+
+  const ds = OPERATIONAL_DATASETS[0];
+  const snapMis = captureStudioSnapshot({ dataset: ds, focusChannelIndex: 0, timestralResult: result });
+  assert.equal(snapMis.timestralBands, null, "snapshot must drop misaligned Timestral bands");
+  const snapOk = captureStudioSnapshot({ dataset: ds, focusChannelIndex: 2, timestralResult: result });
+  assert.equal(snapOk.timestralBands.p50[0], 42);
+
+  // Controller wiring: capture + verify channel before commit, clear on channel switch, gate switches
+  const js = readFileSync(join(ROOT, "showcases/instant-ml/instant-ml.js"), "utf8");
+  assert.match(js, /const capturedChannelIndex = state\.focusChannelIndex;/);
+  assert.match(js, /capturedChannelIndex !== state\.focusChannelIndex/);
+  assert.match(js, /channelIndex: capturedChannelIndex,/);
+  assert.match(js, /function focusChannel\(i\) \{\s*if \(!isStudioIdle\(state\)/);
+  assert.match(js, /function focusChannel[\s\S]{0,400}clearTimestralResult\(\);/);
+  assert.doesNotMatch(js, /state\.timestralResult\?\.bands/, "all band reads must go through alignedTimestralBands");
+});
+
+test("empty numeric query fields stay missing (never 0) and Kumo imputes them as context mean", () => {
+  assert.equal(parseQueryInputValue(""), "");
+  assert.equal(parseQueryInputValue("   "), "");
+  assert.equal(parseQueryInputValue(null), "");
+  assert.equal(parseQueryInputValue("abc"), "");
+  assert.equal(parseQueryInputValue("0"), 0);
+  assert.equal(parseQueryInputValue("-3.5"), -3.5);
+
+  const tab = OPERATIONAL_DATASETS[0].tabular;
+  const featureColumns = tab.featureSchema.map((f) => f.name);
+  const columnTypes = Object.fromEntries(tab.featureSchema.map((f) => [f.name, f.type]));
+  const run = (oil) => prepareKumoTensors({
+    contextRows: tab.contextRows,
+    yContextLabels: tab.yContextLabels,
+    queryRows: [{ ...tab.defaultQueryRow, oil_temp_c: oil }],
+    featureColumns,
+    columnTypes,
+    classNames: tab.riskClasses,
+  });
+  const missing = run(parseQueryInputValue(""));
+  const zero = run(0);
+  const col = missing.keptColumns.indexOf("oil_temp_c");
+  const qOff = missing.contextCount * missing.numFeatures + col;
+  assert.equal(missing.x[qOff], 0, "missing value imputes to the standardized context mean (0.0)");
+  assert.ok(zero.x[qOff] < -3.9, "a literal 0 °C would be a far out-of-distribution (sigma-clipped) value");
+});
+
+test("query edits invalidate stale LOCO; WebMCP + controls are busy-gated with validated sigma", () => {
+  const base = { oil_temp_c: 70.5, cooling_mode: "Natural" };
+  const same = applyQueryPatch(base, { oil_temp_c: 70.5 });
+  assert.equal(same.changed, false);
+  const edited = applyQueryPatch(base, { oil_temp_c: 80, unknown_field: 1 });
+  assert.equal(edited.changed, true);
+  assert.equal(edited.queryRow.oil_temp_c, 80);
+  assert.ok(!("unknown_field" in edited.queryRow), "unknown keys must be ignored");
+  assert.equal(base.oil_temp_c, 70.5, "applyQueryPatch must not mutate its input");
+
+  assert.equal(isStudioIdle({ busy: false, packing: false, isPaintingShock: false }), true);
+  assert.equal(isStudioIdle({ busy: true, packing: false, isPaintingShock: false }), false);
+  assert.equal(isStudioIdle({ busy: false, packing: true, isPaintingShock: false }), false);
+  assert.equal(isStudioIdle({ busy: false, packing: false, isPaintingShock: true }), false);
+
+  assert.deepEqual(validateShockSigma(2.2), { ok: true, sigma: 2.2 });
+  assert.deepEqual(validateShockSigma(0), { ok: true, sigma: 0 });
+  for (const bad of [Number.NaN, undefined, null, "", "x", 4.5, -9, Infinity]) {
+    assert.equal(validateShockSigma(bad).ok, false, `sigma ${String(bad)} must be rejected`);
+  }
+  assert.equal(sanitizeFileToken("°C/../evil name"), "c-evil-name");
+  assert.equal(sanitizeFileToken("///"), "data");
+
+  const js = readFileSync(join(ROOT, "showcases/instant-ml/instant-ml.js"), "utf8");
+  // LOCO invalidation on every query mutation path
+  assert.match(js, /function onQueryFieldEdited[\s\S]{0,400}state\.locoRanking = null;/);
+  assert.match(js, /kumoResetQueryBtn\.addEventListener[\s\S]{0,400}state\.locoRanking = null;/);
+  assert.match(js, /classifyQueryPatch: async[\s\S]{0,500}state\.locoRanking = null;/);
+  // Busy gating of WebMCP + query form + target select + pack buttons
+  assert.match(js, /classifyQueryPatch: async \(patch\) => \{\s*if \(!isStudioIdle\(state\)\) return \{ busy: true \};/);
+  assert.match(js, /async function applyShockSigma\(rawSigma\) \{\s*if \(!isStudioIdle\(state\)\) return \{ busy: true \};\s*const checked = validateShockSigma\(rawSigma\);/);
+  assert.match(js, /execute: async \(\{ sigma \} = \{\}\) => api\.applyShockSigma\(sigma\)/, "WebMCP must not coerce sigma with Number()");
+  assert.match(js, /kumoTargetSelect\.disabled = busyOrPack;/);
+  assert.match(js, /inp\.readOnly = busyOrPack;/);
+  assert.match(js, /sel\.disabled = busyOrPack;/);
+  assert.match(js, /loadForecastPackBtn\.disabled = busyOrPack \|\|/);
+  assert.match(js, /loadFullStudioBtn\.disabled = busyOrPack \|\|/);
+  assert.doesNotMatch(js, /Number\(inp\.value\)/, "numeric inputs must use parseQueryInputValue");
+  // Ingestion holds busy across async parse; selectDataset resets timings/NaNs + cancels timers
+  assert.match(js, /async function ingestUploadedFile[\s\S]{0,600}state\.busy = true;[\s\S]{0,600}finally \{\s*state\.busy = false;/);
+  assert.match(js, /function selectDataset\([^)]*\) \{\s*cancelPendingTimers\(\);/);
+  assert.match(js, /state\.timingsMs = \{ patchtst: null, timestral: null, kumo: null, loco: null \};/);
+  assert.match(js, /state\.nanCounts = \{ patchtst: 0, timestral: 0, kumo: 0 \};/);
+  // Shock painting cancels timers, freezes Y-domain, defers spark redraw; sanitized filenames; teardown
+  assert.match(js, /cancelPendingTimers\(\);\s*state\.dragDomain = \{ yMin, yMax \};\s*state\.isPaintingShock = true;/);
+  assert.match(js, /frozenDomain: state\.isPaintingShock \? state\.dragDomain : null/);
+  assert.match(js, /sanitizeFileToken\(snap\.focusChannelName\)/);
+  assert.match(js, /function teardown\(\) \{\s*cancelPendingTimers\(\);[\s\S]{0,250}darkMq\?\.removeEventListener/);
+  assert.match(js, /cleanup: teardown,/);
+  const html = readFileSync(join(ROOT, "showcases/instant-ml/index.html"), "utf8");
+  assert.match(html, /\.file-btn input\[type="file"\]:disabled \{\s*cursor: not-allowed;/);
 });
