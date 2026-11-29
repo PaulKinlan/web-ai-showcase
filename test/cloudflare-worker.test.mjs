@@ -703,6 +703,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["text/plain", "text/html"],
     sampleLocalFile: "app.js",
   },
+  "erase.webai.show": {
+    mount: "/showcases/magic-canvas",
+    name: "Magic Canvas — Generative Object Removal Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -809,7 +816,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["3d.webai.show", "darkroom.webai.show", "lens.webai.show", "motion.webai.show", "vault.webai.show"],
+    ["3d.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "vault.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(

@@ -142,6 +142,15 @@ const CLEAR_WRITE_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const MAGIC_CANVAS_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "image/*": Object.freeze([".png", ".jpg", ".jpeg", ".webp", ".avif", ".bmp"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -453,6 +462,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "✍️",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: CLEAR_WRITE_FILE_HANDLERS,
+  }),
+  "erase.webai.show": Object.freeze({
+    host: "erase.webai.show",
+    slug: "magic-canvas",
+    mount: "/showcases/magic-canvas",
+    name: "Magic Canvas — Generative Object Removal Studio · Web AI Showcase",
+    shortName: "Magic Canvas",
+    description:
+      "Zero-egress Magic Eraser and generative inpainting studio running SAM 2.1 Hiera Tiny (~90 MB) and Carve/LaMa-ONNX (208 MB) locally in your browser with interactive mask refinement, undo/redo history, and split-screen before/after inspection.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🪄",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
   }),
 });
 

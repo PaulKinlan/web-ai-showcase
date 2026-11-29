@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/showcases/magic-canvas/" />
+    <meta property="og:url" content="https://webai.show/showcases/magic-canvas/" />
+    <title>Magic Canvas — Generative Object Removal Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress Magic Eraser & Generative Canvas Studio running SAM 2.1 Hiera Tiny (~90 MB fp16) and Carve/LaMa-ONNX (208 MB fp32) locally in your browser with interactive point/box selection, coalesced brush refinement, mask dilation, Undo/Redo history, and split-screen before/after wipe."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='rgb(63 53 232)'/><rect x='2.5' y='3' width='11' height='10' rx='1.5' fill='rgb(249 248 244)'/><path d='M8 3.5 V12.5' stroke='rgb(63 53 232)' stroke-width='1.3' stroke-dasharray='2 1.5'/><circle cx='5.5' cy='8' r='1.8' fill='rgb(63 53 232)'/></svg>"
+    />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        declarative-dialog-popover-control (commandfor/command invokers + <dialog closedby="any"> + initStudioBar fallback),
+        css-layout (@container studio 2-col vs stacked mobile layout, min-inline-size: 0, 0px horizontal overflow),
+        accessibility (>= 44x44px tap targets, native <button>/<input type="range">, polite role="status" live region, no headings in <summary>),
+        break-up-long-tasks (FIFO module Web Workers + yieldToMain() before composite),
+        forms (explicit <label for> associations, accessible file input without hidden/.sr-only).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Magic Canvas</a>
+
+    <header class="studio-bar" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Magic Canvas</h1>
+      </nav>
+      <div class="studio-pills" aria-label="On-device object removal pipeline">
+        <span class="tag tag-run">SAM 2.1 + LaMa · WASM</span>
+        <span class="tag">~298 MB Local</span>
+        <span class="tag">0 Bytes Uploaded</span>
+      </div>
+      <div class="studio-actions" role="group" aria-label="Documentation and standalone app options">
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/magic-canvas/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Launch <strong>Magic Canvas</strong> on its dedicated origin to install it as an offline desktop or mobile
+        PWA with direct <code>image/*</code> file handlers.
+      </p>
+      <a class="button studio-popover-cta" href="https://erase.webai.show" rel="noopener">
+        Open erase.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>erase.webai.show</code> stores its own
+        local weights. Staying on <strong>webai.show</strong> shares cached weights with the SAM 2.1 and LaMa model pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <section class="mc-top-deck" aria-label="Sample plates, image input, and local models">
+        <div class="mc-source-bar">
+          <div class="sample-strip" id="sampleStrip" role="group" aria-label="Curated sample plates"></div>
+          <div class="mc-ingest-actions">
+            <label class="file-btn" id="uploadDrop" for="imageFileInput">
+              <span id="uploadLabelText">Upload / Drop Image</span>
+              <input
+                type="file"
+                id="imageFileInput"
+                accept="image/*"
+                data-no-media-enhance
+                aria-label="Upload a local image file (PNG, JPEG, WebP, or AVIF)"
+              />
+            </label>
+            <button type="button" class="secondary" id="cameraOpenBtn">Camera</button>
+          </div>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip mc-stage-cards" aria-label="Two CPU WASM vision workers">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · SAM 2.1 Segmentation (~90 MB fp16 · Apache-2.0)</p>
+            <div id="loader-stage1"></div>
+            <p class="mc-stage-sub"><code>onnx-community/sam2.1-hiera-tiny-ONNX</code> · Reused Worker</p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · LaMa Generative Inpainting (208 MB fp32 · Apache-2.0)</p>
+            <div id="loader-stage2"></div>
+            <p class="mc-stage-sub"><code>Carve/LaMa-ONNX</code> · Reused ORT 1.21.0 Worker</p>
+          </div>
+        </div>
+
+        <div class="mc-status-bar">
+          <p class="status" id="studioStatus" role="status" aria-live="polite">
+            0 bytes uploaded. Load SAM 2.1 + LaMa above, or switch to Brush (+) immediately. Ctrl/Cmd+V paste supported.
+          </p>
+          <span class="mc-meta-pill" id="imageMetaPill">Working canvas · 0 bytes uploaded</span>
+        </div>
+
+        <div class="mc-diag-strip" aria-label="Live segmentation and inpainting diagnostics">
+          <div class="mc-diag-tile"><span>SAM 2.1 Encode</span><strong id="diagEncode">Awaiting SAM 2.1</strong></div>
+          <div class="mc-diag-tile"><span>Mask &amp; IoU</span><strong id="diagMask">No mask yet</strong></div>
+          <div class="mc-diag-tile"><span>LaMa Inpaint</span><strong id="diagLama">Awaiting LaMa</strong></div>
+          <div class="mc-diag-tile"><span>Edit History</span><strong id="diagHistory">Original</strong></div>
+        </div>
+      </section>
+
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Magic Canvas interactive editor and before/after wipe"
+      >
+        <div class="mc-panes">
+          <!-- Left Column: Interactive Canvas + Before/After Split Wipe -->
+          <div class="mc-col">
+            <div class="mc-pane-head">
+              <div class="mc-toolbar-group" id="viewTabs" role="group" aria-label="Canvas view mode">
+                <button type="button" class="secondary mc-view-btn" data-view="edit" aria-pressed="true">
+                  Edit Mask
+                </button>
+                <button type="button" class="secondary mc-view-btn" data-view="wipe" aria-pressed="false" disabled>
+                  Before | After Wipe
+                </button>
+                <button type="button" class="secondary mc-view-btn" data-view="fill" aria-pressed="false" disabled>
+                  Fill Map
+                </button>
+              </div>
+              <div class="mc-toolbar-group" role="group" aria-label="Undo and redo history">
+                <button type="button" class="secondary" id="undoBtn" disabled>Undo</button>
+                <button type="button" class="secondary" id="redoBtn" disabled>Redo</button>
+                <button type="button" class="secondary" id="resetHistoryBtn" disabled>Reset</button>
+              </div>
+            </div>
+
+            <div class="stage-frame">
+              <div class="viewport-stage">
+                <div class="viewport-box" id="viewportBox">
+                  <canvas
+                    id="stageCanvas"
+                    class="mc-canvas"
+                    tabindex="0"
+                    role="application"
+                    aria-label="Magic Canvas — click to place SAM 2.1 points, drag a box, brush a mask, or drag the Before/After wipe divider. Arrow keys move the keyboard crosshair and Enter places a point."
+                  ></canvas>
+                  <div class="wipe-divider" id="wipeDivider" hidden aria-hidden="true">
+                    <span class="wipe-knob">⇄</span>
+                  </div>
+                  <span class="corner-badge is-before" id="badgeBefore" hidden>Original</span>
+                  <span class="corner-badge is-after" id="badgeAfter" hidden>Erased</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="wipe-bar" id="wipeBar" hidden>
+              <label for="wipeRange">Before / After Wipe</label>
+              <input
+                type="range"
+                id="wipeRange"
+                min="0"
+                max="100"
+                step="1"
+                value="50"
+                aria-label="Before and after split wipe percentage"
+              />
+              <output id="wipeOutput" for="wipeRange">50%</output>
+            </div>
+
+            <p class="stage-caption" id="stageCaption">Loading sample plate…</p>
+          </div>
+
+          <!-- Right Column: Prompt Tools, Candidate Masks, Refinement, Erase & Export -->
+          <div class="mc-col">
+            <section class="mc-card" aria-labelledby="tools-h">
+              <div class="mc-pane-head">
+                <h2 id="tools-h" style="font-size:1rem">1. Selection &amp; Mask Tools</h2>
+                <div class="mc-toolbar-group">
+                  <button type="button" class="secondary" id="clearPointsBtn" disabled>Clear Points</button>
+                  <button type="button" class="secondary" id="clearMaskBtn" disabled>Clear Mask</button>
+                </div>
+              </div>
+              <div class="mc-chip-grid" id="toolGroup" role="group" aria-label="Selection and painting tool">
+                <button type="button" class="mc-chip-btn" data-tool="point-keep" aria-pressed="true">+ Keep Point</button>
+                <button type="button" class="mc-chip-btn" data-tool="point-exclude" aria-pressed="false">
+                  − Exclude Point
+                </button>
+                <button type="button" class="mc-chip-btn" data-tool="box" aria-pressed="false">Drag Box</button>
+                <button type="button" class="mc-chip-btn" data-tool="brush" aria-pressed="false">Brush (+)</button>
+                <button type="button" class="mc-chip-btn" data-tool="erase" aria-pressed="false">Eraser (−)</button>
+              </div>
+            </section>
+
+            <section class="mc-card" aria-labelledby="cands-h">
+              <div class="mc-pane-head">
+                <h2 id="cands-h" style="font-size:1rem">2. SAM 2.1 Candidate Masks</h2>
+                <span class="mc-meta-pill" id="candidateMeta">Click or box to generate 3 masks</span>
+              </div>
+              <div class="mc-cand-row" id="candidateRow" role="group" aria-label="SAM 2.1 mask candidates"></div>
+            </section>
+
+            <section class="mc-card" aria-labelledby="refine-h">
+              <h2 id="refine-h" style="font-size:1rem">3. Mask Refinement</h2>
+              <div class="mc-slider-row">
+                <label for="brushSizeInput">Brush Size</label>
+                <input type="range" id="brushSizeInput" min="8" max="96" step="2" value="32" />
+                <output id="brushSizeOut" for="brushSizeInput">32 px</output>
+              </div>
+              <div class="mc-slider-row">
+                <label for="dilationInput">Mask Dilation</label>
+                <input type="range" id="dilationInput" min="0" max="16" step="1" value="4" />
+                <output id="dilationOut" for="dilationInput">4 px</output>
+              </div>
+            </section>
+
+            <section class="mc-card" aria-labelledby="erase-h">
+              <h2 id="erase-h" style="font-size:1rem">4. Generative Object Removal</h2>
+              <button type="button" class="mc-primary-cta" id="eraseBtn" disabled>Erase Selected Object</button>
+              <button type="button" class="secondary" id="reEmbedBtn" disabled>
+                Re-encode Canvas for Next Object
+              </button>
+            </section>
+
+            <section class="mc-card" aria-labelledby="export-h">
+              <div class="mc-pane-head">
+                <h2 id="export-h" style="font-size:1rem">5. Export &amp; Clipboard</h2>
+                <span class="mc-meta-pill" id="exportReadout">–</span>
+              </div>
+              <div class="mc-export-grid" role="group" aria-label="Export edited image or JSON metadata">
+                <button type="button" id="copyImageBtn" disabled>Copy Image</button>
+                <button type="button" class="secondary" id="exportPngBtn" disabled>PNG</button>
+                <button type="button" class="secondary" id="exportWebpBtn" disabled>WebP</button>
+                <button type="button" class="secondary" id="exportJsonBtn" disabled>JSON</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Magic Canvas Works</h2>
+          <p class="lede">
+            Two existing WebAssembly vision workers chained strictly off the main thread —
+            <a href="../../models/sam2-segmentation/">SAM 2.1 Hiera Tiny</a> (<code>onnx-community/sam2.1-hiera-tiny-ONNX</code>,
+            ~90 MB fp16, Apache-2.0) and
+            <a href="../../models/lama-image-inpainting/">Carve/LaMa-ONNX</a> (208 MB fp32 Fourier-convolution inpainting,
+            Apache-2.0) — sharing Cache Storage with zero duplicate weights.
+          </p>
+        </div>
+
+        <aside class="question-box" aria-labelledby="question-h">
+          <strong id="question-h">The Engineering Question</strong>
+          <p>
+            Can a zero-server browser studio combine one-click/box SAM 2.1 promptable segmentation, coalesced freehand
+            mask refinement with exact Euclidean dilation, Fourier-convolution LaMa inpainting, non-destructive Undo/Redo
+            history, and a 60 fps split-screen Before/After wipe — keeping every pixel untouched outside the mask and
+            never uploading a single byte?
+          </p>
+        </aside>
+
+        <div class="findings-grid">
+          <article class="finding-card">
+            <h3>Reused Workers &amp; Shared Cache</h3>
+            <p>
+              Both workers are imported directly from <code>../../models/sam2-segmentation/worker.js</code> and
+              <code>../../models/lama-image-inpainting/worker.js</code> with zero new CDN pins and shared Cache Storage
+              validation.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Exact Euclidean Mask Dilation</h3>
+            <p>
+              <code>dilateMask()</code> computes an exact two-pass O(W×H) squared Euclidean distance transform so
+              expanding a mask by 0–16 px stays circular and instant at 60 fps.
+            </p>
+          </article>
+          <article class="finding-card">
+            <h3>Pixel-Exact Feathered Composite</h3>
+            <p>
+              <code>compositeInpaintedRegion()</code> copies every unmasked pixel 1:1 from your working canvas while
+              blending LaMa's 512² Fourier fill cleanly across a 2 px interior feather.
+            </p>
+          </article>
+        </div>
+
+        <div class="model-links" aria-label="Underlying model documentation pages">
+          <a class="model-link-pill" href="../../models/sam2-segmentation/">SAM 2.1 Hiera Tiny (~90 MB) →</a>
+          <a class="model-link-pill" href="../../models/lama-image-inpainting/">LaMa Inpainting (208 MB) →</a>
+        </div>
+
+        <details
+          class="show-code"
+          data-src="./canvas-core.mjs"
+          data-lines="156-232"
+          data-label="canvas-core.mjs — dilateMask()"
+        >
+          <summary>Show the code — dilateMask() exact O(W×H) circular mask dilation</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./canvas-core.mjs"
+          data-lines="321-381"
+          data-label="canvas-core.mjs — compositeInpaintedRegion()"
+        >
+          <summary>Show the code — compositeInpaintedRegion() pixel-exact unmasked preservation</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./canvas-core.mjs"
+          data-lines="440-506"
+          data-label="canvas-core.mjs — formatMagicCanvasJson()"
+        >
+          <summary>Show the code — formatMagicCanvasJson() upstreamModel provenance bundle</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./app.js"
+          data-lines="93-310"
+          data-label="app.js — StageWorkerClient()"
+        >
+          <summary>Show the code — StageWorkerClient FIFO queue, bitmap transfer &amp; clean termination</summary>
+        </details>
+
+        <details
+          class="show-code"
+          data-src="./app.js"
+          data-lines="325-433"
+          data-label="app.js — CameraCaptureController()"
+        >
+          <summary>Show the code — CameraCaptureController generation-guarded local camera capture</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- User-Initiated Local Camera Capture Modal -->
+    <dialog id="cameraDialog" class="camera-dialog" closedby="any" aria-labelledby="cameraDialogTitle">
+      <div class="camera-head">
+        <h2 id="cameraDialogTitle">Capture Local Photo</h2>
+        <button type="button" class="secondary" id="cameraCloseBtn" aria-label="Close camera dialog">Close</button>
+      </div>
+      <p class="camera-rationale">
+        <strong>Privacy first:</strong> Your camera is only accessed after you click <em>Enable Camera</em> below.
+        Every frame stays inside your browser tab — zero pixels are ever uploaded, and all camera tracks stop
+        immediately after capture or when closing this dialog.
+      </p>
+      <div class="camera-preview-wrap">
+        <video id="cameraVideo" class="camera-video" playsinline muted autoplay></video>
+      </div>
+      <p class="camera-alert" id="cameraAlert" role="alert" hidden></p>
+      <p class="status" id="cameraStatus" role="status" aria-live="polite" style="margin:0.55rem 0 0"></p>
+      <div class="camera-actions" role="group" aria-label="Camera capture controls">
+        <button type="button" id="cameraStartBtn">Enable Camera</button>
+        <button type="button" class="secondary" id="cameraFlipBtn" disabled>Flip Camera</button>
+        <button type="button" id="cameraSnapBtn" disabled>Capture Photo</button>
+        <button type="button" class="secondary" id="cameraStopBtn" disabled>Stop Camera</button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      Part of <a href="../../">Web AI Showcase</a> ·
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="../../models/sam2-segmentation/">SAM 2.1 Hiera Tiny (Apache-2.0)</a> ·
+      <a href="../../models/lama-image-inpainting/">Carve/LaMa-ONNX (Apache-2.0)</a> ·
+      <a href="../../image-credits/">Image Credits</a> ·
+      <a href="../">← All Visual Showcases</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import "../../lib/show-code.js";
+      import { initMagicCanvas } from "./app.js";
+
+      initMagicCanvas({ createModelLoader, createModelPack, initStudioBar });
+    </script>
+    <script type="module" src="../../public/image-credit.js"></script>
+  </body>
+</html>
