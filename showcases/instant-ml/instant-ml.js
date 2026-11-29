@@ -1505,7 +1505,7 @@ export function initInstantMlStudio({ createModelLoader }) {
       kumoPredClass.className = "risk-badge";
       kumoPredMeta.textContent = state.ready.kumo
         ? "Click Re-classify Now or tweak any What-If query feature below."
-        : "Click Load Full Studio (~138 MB) or download Stage 3 above to run zero-training in-context classification.";
+        : "Click Load Full Studio (~138 MB) or enable Kumo in Engine & Local Models below to run zero-training classification.";
       return;
     }
 

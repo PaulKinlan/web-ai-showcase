@@ -2055,9 +2055,10 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     ? createModelPack({
         mount: packMount,
         loaders: [clipLoader, dinoLoader, dfineLoader],
-        title: "Smart Photo Vault Pack (~99.3 MB)",
+        tuckIndividual: true,
+        title: "Local Vision Pack (~99.3 MB)",
         description:
-          "Chains MobileCLIP-S0 (natural-language search), Meta DINOv3 ViT-S/16 (visual similarity & 2D PCA constellation), and D-FINE Obj365 (365-class object auto-tagger) in shared browser cache.",
+          "MobileCLIP-S0 (text search), Meta DINOv3 ViT-S/16 (visual similarity & map), and D-FINE Obj365 (365-class object tags) in shared browser cache.",
       })
     : null;
 

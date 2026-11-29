@@ -1482,14 +1482,14 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
       turnLed.dataset.state = gate.state;
       const srcNote = state.turnResult.source === "header" ? " (stamped)" : "";
       turnLedText.textContent = gate.complete
-        ? `● READY TO TRANSMIT · ${pct}%${srcNote}`
-        : `▲ MID-SENTENCE · HOLD (${pct}%)${srcNote}`;
+        ? `Ready to transmit · ${pct}%${srcNote}`
+        : `Mid-sentence · hold (${pct}%)${srcNote}`;
       mTurnGate.textContent = `${gate.shortLabel} · ${pct}%`;
     } else {
       turnLed.dataset.state = "idle";
       turnLedText.textContent = state.ready.turn
-        ? "○ TURN GATE READY"
-        : "○ TURN GATE STANDBY (8.6 MB)";
+        ? "Turn gate ready"
+        : "Turn gate standby";
       mTurnGate.textContent = state.ready.turn ? "Ready" : "Standby";
     }
 
@@ -1507,25 +1507,25 @@ export function initCodecRadio({ createModelLoader, setupInvokerFallback }) {
     if (state.enrolledSender && vpEval.senderCosine != null) {
       sealLed.dataset.state = vpEval.senderMatch ? "good" : "bad";
       sealLedText.textContent = vpEval.senderMatch
-        ? `✓ SENDER MATCH (${state.enrolledSender.label}) · ${vpEval.senderCosine.toFixed(2)} cos`
-        : `✕ SPEAKER MISMATCH vs ${state.enrolledSender.label} · ${vpEval.senderCosine.toFixed(2)} cos`;
+        ? `Sender match (${state.enrolledSender.label}) · ${vpEval.senderCosine.toFixed(2)}`
+        : `Speaker mismatch vs ${state.enrolledSender.label} · ${vpEval.senderCosine.toFixed(2)}`;
       mVoiceprint.textContent = `${vpEval.senderCosine.toFixed(3)} cos (vs ${state.enrolledSender.label})`;
     } else if (vpEval.fidelityCosine != null) {
       sealLed.dataset.state = vpEval.fidelityOk ? "good" : "warn";
-      const tag = vpEval.fidelitySource === "exact-256d" ? "Orig↔1k" : "16B Seal";
+      const tag = vpEval.fidelitySource === "exact-256d" ? "Orig↔1k" : "16B seal";
       sealLedText.textContent = vpEval.fidelityOk
-        ? `✓ VOICEPRINT MATCH · ${vpEval.fidelityCosine.toFixed(2)} cos (${tag})`
-        : `▲ VOICEPRINT DRIFT · ${vpEval.fidelityCosine.toFixed(2)} cos (${tag})`;
+        ? `Voiceprint match · ${vpEval.fidelityCosine.toFixed(2)} (${tag})`
+        : `Voiceprint drift · ${vpEval.fidelityCosine.toFixed(2)} (${tag})`;
       mVoiceprint.textContent = `${vpEval.fidelityCosine.toFixed(3)} cos (${tag})`;
     } else if (state.voiceprintDigest) {
       sealLed.dataset.state = "idle";
-      sealLedText.textContent = `◈ SEAL ${voiceprintDigestToHex(state.voiceprintDigest).slice(0, 9)}… (Load WeSpeaker to verify)`;
+      sealLedText.textContent = `Seal ${voiceprintDigestToHex(state.voiceprintDigest).slice(0, 9)}… (load WeSpeaker to verify)`;
       mVoiceprint.textContent = "16 B sealed";
     } else {
       sealLed.dataset.state = "idle";
       sealLedText.textContent = state.ready.speaker
-        ? "○ VOICEPRINT READY"
-        : "○ VOICEPRINT SEAL STANDBY (6.7 MB)";
+        ? "Voiceprint ready"
+        : "Voiceprint seal standby";
       mVoiceprint.textContent = state.ready.speaker ? "Ready" : "Standby";
     }
 
