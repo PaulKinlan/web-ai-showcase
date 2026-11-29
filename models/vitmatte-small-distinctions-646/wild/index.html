@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/vitmatte-small-distinctions-646/wild/" />
+    <meta property="og:url" content="https://webai.show/models/vitmatte-small-distinctions-646/wild/" />
+    <title>Wild: Background Compositor &amp; Fringe/Halo Robustness Lab — ViTMatte-Small · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test ViTMatte-Small (27.50 MB q8 WASM) against tight vs wide unknown bands, shifted trimaps, and FG/BG brush leaks while compositing cutouts onto editorial backdrops with live alpha difference heatmaps."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../vitmatte.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ViTMatte-Small</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <header class="vm-header">
+      <p class="vm-meta-line">
+        <span>wild · compositor &amp; fringe robustness</span>
+        <span class="vm-meta-sep" aria-hidden="true">·</span>
+        <span>WASM q8 · 27.5 MB</span>
+        <span class="vm-meta-sep" aria-hidden="true">·</span>
+        <span>5 Trimap Perturbations + Delta Heatmap</span>
+      </p>
+      <h1>Background Compositor &amp; Fringe/Halo Robustness Explorer</h1>
+      <p class="lede">
+        How forgiving is ViTMatte when a trimap is painted sloppily, shifted off-center, or drawn too
+        tight? Compare a clean baseline composite against live perturbed trimap inferences (tight band,
+        wide band, shifted offset, BG leak, FG leak) with pixel-accurate halo heatmaps and spill decontamination.
+      </p>
+      <nav class="ladder-nav" aria-label="ViTMatte-Small use-case ladder">
+        <a href="../">Overview</a>
+        <a href="../basics/">Basics: Calibration</a>
+        <a href="../practical/">Practical: Batch Queue</a>
+        <a href="./" aria-current="page">Wild: Compositor &amp; Fringe</a>
+        <a href="../multi-model/">Multi-model: ORMBG → ViTMatte</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="vm-studio vm-drop-surface" id="drop-zone" aria-labelledby="wild-h">
+        <div class="vm-top-bar">
+          <h2 id="wild-h" style="margin:0;padding:0;border:0;font-size:1.15rem">
+            Compositor &amp; Trimap Perturbation Ablation
+          </h2>
+          <div class="vm-toolbar">
+            <label class="vm-file-btn" for="file-input">
+              <span>Upload photo</span>
+              <input id="file-input" type="file" accept="image/*" aria-label="Upload photo for fringe robustness testing" />
+            </label>
+            <button id="run-probe-btn" type="button" disabled>Run Selected Perturbation</button>
+            <button id="run-suite-btn" type="button" class="secondary" disabled>Run Full 5-Probe Suite</button>
+            <button id="exp-json-btn" type="button" class="secondary" disabled>Export JSON</button>
+          </div>
+        </div>
+
+        <div id="model-loader"></div>
+
+        <div class="vm-samples sample-strip" id="samples" role="group" aria-label="Rights-verified sample photographs"></div>
+
+        <div class="vm-controls-grid">
+          <div class="vm-field">
+            <label for="probe-mode">
+              <span>Trimap perturbation</span>
+              <output id="probe-mode-out" for="probe-mode">Wide sloppy band</output>
+            </label>
+            <select id="probe-mode">
+              <option value="wide-band" selected>Wide sloppy band (erode 18 / dilate 28 px)</option>
+              <option value="tight-band">Tight constrained band (erode 4 / dilate 5 px)</option>
+              <option value="shift-offset">Shifted offset (+12 px X, +6 px Y)</option>
+              <option value="bg-leak">Over-painted FG (BG leak halo risk)</option>
+              <option value="fg-leak">Aggressive BG trim (hair/fur clip risk)</option>
+            </select>
+          </div>
+          <div class="vm-field">
+            <label for="probe-strength">
+              <span>Perturbation strength</span>
+              <output id="probe-strength-out" for="probe-strength">1.0×</output>
+            </label>
+            <input id="probe-strength" type="range" min="0.5" max="2.0" step="0.25" value="1" />
+          </div>
+          <label class="vm-checkbox-row" for="decontam">
+            <input id="decontam" type="checkbox" checked />
+            <span>Edge color-spill decontamination</span>
+          </label>
+        </div>
+
+        <div class="vm-segmented" id="backdrop-strip" role="group" aria-label="Compositor studio backdrop"></div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Loading sample photo…
+        </p>
+
+        <div class="vm-stage-grid-3">
+          <article class="vm-pane" aria-labelledby="base-h">
+            <div class="vm-pane-head">
+              <h3 id="base-h">Baseline Composite (22 px band)</h3>
+              <span id="base-meta" class="vm-pane-meta">Awaiting baseline…</span>
+            </div>
+            <div class="vm-canvas-frame">
+              <canvas id="base-canvas" role="img" aria-label="Baseline ViTMatte composite over selected studio backdrop"></canvas>
+            </div>
+          </article>
+
+          <article class="vm-pane" aria-labelledby="pert-h">
+            <div class="vm-pane-head">
+              <h3 id="pert-h">Perturbed Composite</h3>
+              <span id="pert-meta" class="vm-pane-meta">Awaiting perturbation…</span>
+            </div>
+            <div class="vm-canvas-frame">
+              <canvas id="pert-canvas" role="img" aria-label="Perturbed trimap ViTMatte composite"></canvas>
+            </div>
+          </article>
+
+          <article class="vm-pane" aria-labelledby="diff-h">
+            <div class="vm-pane-head">
+              <h3 id="diff-h">Fringe / Halo Delta Heatmap</h3>
+              <span id="diff-meta" class="vm-pane-meta">|Perturbed − Baseline|</span>
+            </div>
+            <div class="vm-canvas-frame">
+              <canvas id="diff-canvas" role="img" aria-label="Per-pixel alpha difference heatmap highlighting fringe and halo shifts"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <div class="vm-metrics" aria-label="Perturbation robustness metrics">
+          <div class="vm-metric"><span>Global Alpha MAD</span><strong id="m-mad">–</strong></div>
+          <div class="vm-metric"><span>Unknown-Band MAD</span><strong id="m-unk-mad">–</strong></div>
+          <div class="vm-metric"><span>Binary FG IoU</span><strong id="m-iou">–</strong></div>
+          <div class="vm-metric"><span>Fringe Delta (&ge;10%)</span><strong id="m-fringe">–</strong></div>
+          <div class="vm-metric"><span>Soft-Edge Delta</span><strong id="m-soft-delta">–</strong></div>
+          <div class="vm-metric"><span>Probe Latency</span><strong id="m-ms">–</strong></div>
+        </div>
+
+        <div class="vm-table-wrap">
+          <table class="vm-table">
+            <caption>Empirical trimap robustness ablation results</caption>
+            <thead>
+              <tr>
+                <th scope="col">Perturbation</th>
+                <th scope="col">Unknown Share</th>
+                <th scope="col">Global MAD</th>
+                <th scope="col">Unknown MAD</th>
+                <th scope="col">Binary IoU</th>
+                <th scope="col">Fringe Pixels (&ge;10%)</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="suite-tbody">
+              <tr>
+                <td colspan="7" class="muted">Run a probe or the full 5-probe suite to measure ViTMatte fringe/halo robustness.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">See inside the perturbation lab</h2>
+        <details class="show-code" data-src="../vitmatte-core.mjs" data-lines="485-558" data-label="vitmatte-core.mjs — perturbTrimap()">
+          <summary>Show the code — deterministic trimap perturbation modes</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model (ORMBG → ViTMatte) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        BACKDROP_PRESETS,
+        compareAlphaMattes,
+        DEFAULT_MAX_EDGE,
+        DTYPE,
+        generateAutoTrimap,
+        perturbTrimap,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+      } from "../vitmatte-core.mjs";
+      import {
+        downloadTextFile,
+        loadImageFile,
+        loadSamplePhoto,
+        prepareWorkingFrame,
+        renderCompositeCanvas,
+        renderDeltaHeatmapCanvas,
+        renderSampleStrip,
+        revokePendingDownloads,
+        VitMatteEngine,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../vitmatte-client.js";
+
+      const PROBE_LABELS = {
+        "wide-band": "Wide sloppy band",
+        "tight-band": "Tight constrained band",
+        "shift-offset": "Shifted offset",
+        "bg-leak": "Over-painted FG (BG leak)",
+        "fg-leak": "Aggressive BG trim (FG leak)",
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const runProbeBtn = $("run-probe-btn");
+      const runSuiteBtn = $("run-suite-btn");
+      const expJsonBtn = $("exp-json-btn");
+      const fileInput = $("file-input");
+      const probeModeSel = $("probe-mode");
+      const probeStrengthInput = $("probe-strength");
+      const decontamInput = $("decontam");
+      const backdropStrip = $("backdrop-strip");
+
+      const engine = new VitMatteEngine(new URL("../worker.js", import.meta.url));
+      let modelReady = false;
+      let busy = false;
+      let currentSample = SAMPLE_PHOTOS[0];
+      let currentName = SAMPLE_PHOTOS[0].id;
+      let frame = null;
+      let baselineTrimap = null;
+      let baselineAlpha = null;
+      let baselineMs = null;
+      let perturbedAlpha = null;
+      let activeBackdrop = BACKDROP_PRESETS[3]; // Studio Indigo shows fringe/halo vividly
+      let recordedProbes = [];
+
+      function setStatus(text, tone = "") {
+        statusEl.textContent = text;
+        statusEl.className = tone ? `status ${tone}` : "status";
+      }
+
+      function syncControls() {
+        runProbeBtn.disabled = !modelReady || !frame || busy;
+        runSuiteBtn.disabled = !modelReady || !frame || busy;
+        expJsonBtn.disabled = recordedProbes.length === 0;
+        probeModeSel.disabled = busy;
+        probeStrengthInput.disabled = busy;
+      }
+
+      function renderBackdropButtons() {
+        const frag = document.createDocumentFragment();
+        for (const preset of BACKDROP_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "vm-backdrop-btn";
+          btn.setAttribute("aria-pressed", preset.id === activeBackdrop.id ? "true" : "false");
+          btn.textContent = preset.label;
+          btn.addEventListener("click", () => {
+            activeBackdrop = preset;
+            for (const b of backdropStrip.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+            }
+            redrawComposites();
+          });
+          frag.append(btn);
+        }
+        backdropStrip.replaceChildren(frag);
+      }
+
+      function redrawComposites() {
+        if (!frame) return;
+        const opts = { decontaminate: decontamInput.checked };
+        if (baselineAlpha) {
+          renderCompositeCanvas(
+            $("base-canvas"),
+            frame.rgba,
+            baselineAlpha,
+            frame.width,
+            frame.height,
+            activeBackdrop,
+            opts,
+          );
+        }
+        if (perturbedAlpha) {
+          renderCompositeCanvas(
+            $("pert-canvas"),
+            frame.rgba,
+            perturbedAlpha,
+            frame.width,
+            frame.height,
+            activeBackdrop,
+            opts,
+          );
+        }
+        if (baselineAlpha && perturbedAlpha) {
+          renderDeltaHeatmapCanvas($("diff-canvas"), perturbedAlpha, baselineAlpha, frame.width, frame.height);
+        }
+      }
+
+      function renderSuiteTable() {
+        const tbody = $("suite-tbody");
+        if (!recordedProbes.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent =
+            "Run a probe or the full 5-probe suite to measure ViTMatte fringe/halo robustness.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const r of recordedProbes) {
+          const tr = document.createElement("tr");
+          const vals = [
+            `${r.label} (${r.strength.toFixed(2)}×)`,
+            `${r.unknownPct.toFixed(1)}%`,
+            `${r.diff.madPct.toFixed(2)}%`,
+            `${r.diff.unknownMadPct.toFixed(2)}%`,
+            `${r.diff.binaryIoUPct.toFixed(1)}%`,
+            `${r.diff.fringeDeltaPixels.toLocaleString()} (${r.diff.fringeDeltaPct.toFixed(2)}%)`,
+            `${r.inferMs} ms`,
+          ];
+          vals.forEach((v, idx) => {
+            const cell = document.createElement(idx === 0 ? "th" : "td");
+            if (idx === 0) cell.scope = "row";
+            cell.textContent = v;
+            tr.append(cell);
+          });
+          frag.append(tr);
+        }
+        tbody.replaceChildren(frag);
+      }
+
+      async function ensureBaseline() {
+        if (baselineAlpha) return;
+        setStatus("Computing clean 22 px baseline matte…");
+        const res = await engine.matte({
+          width: frame.width,
+          height: frame.height,
+          rgb: frame.rgb,
+          trimap: baselineTrimap,
+        });
+        if (res.cutout) {
+          try {
+            res.cutout.close();
+          } catch { /* ignore */ }
+        }
+        baselineAlpha = res.alpha;
+        baselineMs = res.inferMs;
+        $("base-meta").textContent =
+          `${res.inferMs} ms · Soft ${res.metrics.softEdgePct.toFixed(1)}%`;
+        redrawComposites();
+      }
+
+      async function runSingleProbe(mode, strength) {
+        await ensureBaseline();
+        setStatus(`Running perturbation: ${PROBE_LABELS[mode]} (${strength.toFixed(2)}×)…`);
+        await yieldToMain();
+        const pTrimap = perturbTrimap(baselineTrimap, frame.width, frame.height, mode, strength);
+        const res = await engine.matte({
+          width: frame.width,
+          height: frame.height,
+          rgb: frame.rgb,
+          trimap: pTrimap,
+        });
+        if (res.cutout) {
+          try {
+            res.cutout.close();
+          } catch { /* ignore */ }
+        }
+        perturbedAlpha = res.alpha;
+        const diff = compareAlphaMattes(perturbedAlpha, baselineAlpha, baselineTrimap);
+        const record = {
+          mode,
+          label: PROBE_LABELS[mode],
+          strength,
+          inferMs: res.inferMs,
+          unknownPct: res.trimapStats.unknownPct,
+          diff,
+        };
+        const existingIdx = recordedProbes.findIndex((x) => x.mode === mode);
+        if (existingIdx >= 0) recordedProbes[existingIdx] = record;
+        else recordedProbes.push(record);
+
+        $("pert-meta").textContent = `${record.label} · ${res.inferMs} ms`;
+        $("diff-meta").textContent =
+          `MAD ${diff.madPct.toFixed(2)}% · IoU ${diff.binaryIoUPct.toFixed(1)}%`;
+        $("m-mad").textContent = `${diff.madPct.toFixed(2)}%`;
+        $("m-unk-mad").textContent = `${diff.unknownMadPct.toFixed(2)}%`;
+        $("m-iou").textContent = `${diff.binaryIoUPct.toFixed(1)}%`;
+        $("m-fringe").textContent = `${diff.fringeDeltaPct.toFixed(2)}%`;
+        $("m-soft-delta").textContent =
+          `${diff.softDeltaPixels >= 0 ? "+" : ""}${diff.softDeltaPixels.toLocaleString()} px`;
+        $("m-ms").textContent = `${res.inferMs} ms`;
+
+        redrawComposites();
+        renderSuiteTable();
+        return record;
+      }
+
+      async function runSelectedProbe() {
+        if (!modelReady || !frame || busy) return;
+        busy = true;
+        syncControls();
+        try {
+          const rec = await runSingleProbe(probeModeSel.value, Number(probeStrengthInput.value));
+          setStatus(
+            `Probe "${rec.label}" complete: Global MAD ${rec.diff.madPct.toFixed(2)}%, Binary IoU ${rec.diff.binaryIoUPct.toFixed(1)}% (${rec.inferMs} ms).`,
+            "ok",
+          );
+        } catch (err) {
+          if (err?.isDisposed) return;
+          setStatus(`Probe failed: ${err?.message || err}`, "err");
+        } finally {
+          busy = false;
+          syncControls();
+        }
+      }
+
+      async function runFullSuite() {
+        if (!modelReady || !frame || busy) return;
+        busy = true;
+        syncControls();
+        const strength = Number(probeStrengthInput.value);
+        try {
+          for (const mode of Object.keys(PROBE_LABELS)) {
+            await runSingleProbe(mode, strength);
+          }
+          setStatus(
+            `Completed all 5 trimap perturbation probes against the ${baselineMs} ms baseline.`,
+            "ok",
+          );
+        } catch (err) {
+          if (err?.isDisposed) return;
+          setStatus(`Suite failed: ${err?.message || err}`, "err");
+        } finally {
+          busy = false;
+          syncControls();
+        }
+      }
+
+      function applyImage(img, { sample = null, name = "uploaded-photo" }) {
+        frame = prepareWorkingFrame(img, DEFAULT_MAX_EDGE);
+        currentSample = sample;
+        currentName = name;
+        baselineTrimap = generateAutoTrimap(frame.rgba, frame.width, frame.height, {
+          bandWidth: 22,
+          prior: sample?.prior || null,
+        });
+        baselineAlpha = null;
+        perturbedAlpha = null;
+        recordedProbes = [];
+        renderSuiteTable();
+        for (const id of ["m-mad", "m-unk-mad", "m-iou", "m-fringe", "m-soft-delta", "m-ms"]) {
+          $(id).textContent = "–";
+        }
+        $("base-meta").textContent = "Awaiting baseline…";
+        $("pert-meta").textContent = "Awaiting perturbation…";
+        $("base-canvas").width = frame.width;
+        $("base-canvas").height = frame.height;
+        $("base-canvas").getContext("2d").drawImage(frame.canvas, 0, 0);
+        syncControls();
+        if (modelReady) {
+          runSelectedProbe();
+        } else {
+          setStatus(`Photo ready (${frame.width}×${frame.height}). Download ViTMatte-Small to run robustness probes.`);
+        }
+      }
+
+      async function selectSample(sample) {
+        try {
+          setStatus(`Loading ${sample.label}…`);
+          const img = await loadSamplePhoto(sample, "../../../");
+          applyImage(img, { sample, name: sample.id });
+        } catch (err) {
+          setStatus(`Could not load sample: ${err?.message || err}`, "err");
+        }
+      }
+
+      async function handleUpload(file) {
+        try {
+          const img = await loadImageFile(file);
+          sampleStrip.setActive(null);
+          applyImage(img, { sample: null, name: (file.name || "photo").replace(/\.[^.]+$/, "") });
+        } catch (err) {
+          setStatus(`Upload failed: ${err?.message || err}`, "err");
+        }
+      }
+
+      probeModeSel.addEventListener("change", () => {
+        $("probe-mode-out").textContent = PROBE_LABELS[probeModeSel.value] || probeModeSel.value;
+      });
+      probeStrengthInput.addEventListener("input", () => {
+        $("probe-strength-out").textContent = `${Number(probeStrengthInput.value).toFixed(2)}×`;
+      });
+      decontamInput.addEventListener("change", redrawComposites);
+
+      runProbeBtn.addEventListener("click", runSelectedProbe);
+      runSuiteBtn.addEventListener("click", runFullSuite);
+      expJsonBtn.addEventListener("click", () => {
+        const json = JSON.stringify(
+          {
+            schema: "webai.vitmatte.robustness.v1",
+            generatedAt: new Date().toISOString(),
+            image: currentName,
+            width: frame?.width,
+            height: frame?.height,
+            baselineMs,
+            probes: recordedProbes,
+          },
+          null,
+          2,
+        );
+        downloadTextFile(json, `${currentName}-vitmatte-robustness.json`);
+        setStatus("Exported trimap robustness JSON report.", "ok");
+      });
+
+      fileInput.addEventListener("change", () => {
+        const f = fileInput.files?.[0];
+        if (f) handleUpload(f);
+        fileInput.value = "";
+      });
+      wireDropZone($("drop-zone"), (files) => files[0] && handleUpload(files[0]));
+      wirePasteImage((file) => handleUpload(file));
+
+      renderBackdropButtons();
+      const sampleStrip = renderSampleStrip($("samples"), SAMPLE_PHOTOS, {
+        activeId: SAMPLE_PHOTOS[0].id,
+        depthToRoot: "../../../",
+        onSelect: selectSample,
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "ViTMatte-Small (Distinctions-646)",
+        model: {
+          modelId: "Xenova/vitmatte-small-distinctions-646",
+          runtime: "wasm",
+          dtype: DTYPE,
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (frame && !baselineAlpha) runSelectedProbe();
+        },
+        dispose: async () => {
+          await engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          baselineAlpha = null;
+          perturbedAlpha = null;
+          syncControls();
+          setStatus("Model released from memory. Cached files stay on your device.");
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          setStatus(`Could not load ViTMatte-Small: ${err?.message || err}`, "err");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose();
+      });
+
+      selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>

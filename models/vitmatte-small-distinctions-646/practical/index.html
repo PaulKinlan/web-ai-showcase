@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/vitmatte-small-distinctions-646/practical/" />
+    <meta property="og:url" content="https://webai.show/models/vitmatte-small-distinctions-646/practical/" />
+    <title>Practical: Batch Portrait &amp; Product Cutout Queue — ViTMatte-Small · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run a local, cancellable batch cutout queue using ViTMatte-Small (27.50 MB q8 WASM, Apache-2.0): multi-image upload, auto-trimap generation, Pause/Resume/Cancel controls, transparent RGBA PNG downloads, and OWASP-safe CSV/JSON manifest export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../vitmatte.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📦</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ViTMatte-Small</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <header class="vm-header">
+      <p class="vm-meta-line">
+        <span>practical · batch studio queue</span>
+        <span class="vm-meta-sep" aria-hidden="true">·</span>
+        <span>WASM q8 · 27.5 MB</span>
+        <span class="vm-meta-sep" aria-hidden="true">·</span>
+        <span>Pause / Resume / Cancel · RGBA PNG + JSON/CSV</span>
+      </p>
+      <h1>Batch Studio Portrait &amp; Product Cutout Queue</h1>
+      <p class="lede">
+        Queue multiple product or portrait photos, auto-generate adaptive trimaps, and pull transparent
+        RGBA cutouts sequentially off-main-thread with Pause/Resume/Cancel, per-item PNG downloads, and
+        an OWASP-safe CSV + JSON studio manifest — zero cloud uploads.
+      </p>
+      <nav class="ladder-nav" aria-label="ViTMatte-Small use-case ladder">
+        <a href="../">Overview</a>
+        <a href="../basics/">Basics: Calibration</a>
+        <a href="./" aria-current="page">Practical: Batch Queue</a>
+        <a href="../wild/">Wild: Compositor &amp; Fringe</a>
+        <a href="../multi-model/">Multi-model: ORMBG → ViTMatte</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="vm-studio vm-drop-surface" id="drop-zone" aria-labelledby="queue-h">
+        <div class="vm-top-bar">
+          <h2 id="queue-h" style="margin:0;padding:0;border:0;font-size:1.15rem">
+            Local Cutout Batch Queue
+          </h2>
+          <div class="vm-toolbar">
+            <label class="vm-file-btn" for="file-input">
+              <span>Add local images</span>
+              <input
+                id="file-input"
+                type="file"
+                accept="image/*"
+                multiple
+                aria-label="Add multiple local photos to the ViTMatte batch cutout queue"
+              />
+            </label>
+            <button id="start-btn" type="button" disabled>Start Batch</button>
+            <button id="pause-btn" type="button" class="secondary" disabled>Pause</button>
+            <button id="cancel-btn" type="button" class="secondary" disabled>Cancel</button>
+          </div>
+        </div>
+
+        <div id="model-loader"></div>
+
+        <div class="vm-samples sample-strip" id="samples" role="group" aria-label="Click a curated studio photo to add to queue"></div>
+
+        <div class="vm-controls-grid">
+          <div class="vm-field">
+            <label for="band-width">
+              <span>Auto-trimap band width</span>
+              <output id="band-width-out" for="band-width">22 px</output>
+            </label>
+            <input id="band-width" type="range" min="10" max="44" step="2" value="22" />
+          </div>
+          <div class="vm-field">
+            <label for="max-edge">
+              <span>Output max edge</span>
+              <output id="max-edge-out" for="max-edge">512 px</output>
+            </label>
+            <select id="max-edge">
+              <option value="384">384 px (fast batch)</option>
+              <option value="512" selected>512 px (balanced)</option>
+              <option value="640">640 px (studio detail)</option>
+            </select>
+          </div>
+          <div class="vm-toolbar" style="justify-content:flex-end">
+            <button id="load-pack-btn" type="button" class="secondary">Load 3-Photo Starter Pack</button>
+            <button id="exp-csv-btn" type="button" class="secondary" disabled>Export CSV</button>
+            <button id="exp-json-btn" type="button" class="secondary" disabled>Export JSON Manifest</button>
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Loading starter studio queue (3 rights-verified images)…
+        </p>
+
+        <div class="vm-metrics" aria-label="Batch queue telemetry">
+          <div class="vm-metric"><span>Queued</span><strong id="m-total">0</strong></div>
+          <div class="vm-metric"><span>Completed</span><strong id="m-done">0</strong></div>
+          <div class="vm-metric"><span>Cancelled / Pending</span><strong id="m-rem">0</strong></div>
+          <div class="vm-metric"><span>Mean Latency</span><strong id="m-mean-ms">–</strong></div>
+          <div class="vm-metric"><span>Mean Soft Edge</span><strong id="m-mean-soft">–</strong></div>
+        </div>
+
+        <div class="vm-queue-list" id="queue-list" aria-label="Batch cutout items"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">See inside the batch exporter</h2>
+        <details class="show-code" data-src="../vitmatte-core.mjs" data-lines="855-903" data-label="vitmatte-core.mjs — OWASP-safe CSV & JSON manifest">
+          <summary>Show the code — OWASP formula-safe CSV and JSON cutout manifest</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (Compositor &amp; Fringe Lab) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        BACKDROP_PRESETS,
+        DTYPE,
+        formatBatchCsv,
+        formatBatchJson,
+        generateAutoTrimap,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+      } from "../vitmatte-core.mjs";
+      import {
+        downloadTextFile,
+        exportTransparentPng,
+        loadImageFile,
+        loadSamplePhoto,
+        prepareWorkingFrame,
+        renderCompositeCanvas,
+        renderPureTrimapCanvas,
+        renderSampleStrip,
+        revokePendingDownloads,
+        VitMatteEngine,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../vitmatte-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const startBtn = $("start-btn");
+      const pauseBtn = $("pause-btn");
+      const cancelBtn = $("cancel-btn");
+      const loadPackBtn = $("load-pack-btn");
+      const expCsvBtn = $("exp-csv-btn");
+      const expJsonBtn = $("exp-json-btn");
+      const fileInput = $("file-input");
+      const bandWidthInput = $("band-width");
+      const maxEdgeSel = $("max-edge");
+      const queueList = $("queue-list");
+
+      const engine = new VitMatteEngine(new URL("../worker.js", import.meta.url));
+      let modelReady = false;
+      let loadingPack = false;
+      let running = false;
+      let paused = false;
+      let cancelRequested = false;
+      let pauseResolver = null;
+      let nextItemSeq = 1;
+      let items = [];
+
+      function setStatus(text, tone = "") {
+        statusEl.textContent = text;
+        statusEl.className = tone ? `status ${tone}` : "status";
+      }
+
+      function syncControls() {
+        const hasPending = items.some((it) => it.status === "queued" || it.status === "cancelled");
+        const hasDone = items.some((it) => it.status === "done");
+        startBtn.disabled = !modelReady || loadingPack || running || !hasPending;
+        pauseBtn.disabled = !running;
+        pauseBtn.textContent = paused ? "Resume" : "Pause";
+        cancelBtn.disabled = !running;
+        loadPackBtn.disabled = running || loadingPack;
+        expCsvBtn.disabled = !hasDone;
+        expJsonBtn.disabled = !hasDone;
+
+        const doneItems = items.filter((it) => it.status === "done");
+        $("m-total").textContent = String(items.length);
+        $("m-done").textContent = String(doneItems.length);
+        $("m-rem").textContent = String(items.length - doneItems.length);
+        if (doneItems.length) {
+          const avgMs = Math.round(
+            doneItems.reduce((s, it) => s + (it.inferMs || 0), 0) / doneItems.length,
+          );
+          const avgSoft =
+            doneItems.reduce((s, it) => s + (it.metrics?.softEdgePct || 0), 0) / doneItems.length;
+          $("m-mean-ms").textContent = `${avgMs} ms`;
+          $("m-mean-soft").textContent = `${avgSoft.toFixed(1)}%`;
+        } else {
+          $("m-mean-ms").textContent = "–";
+          $("m-mean-soft").textContent = "–";
+        }
+      }
+
+      function renderQueue() {
+        const frag = document.createDocumentFragment();
+        for (const it of items) {
+          const card = document.createElement("article");
+          card.className = "vm-queue-item";
+
+          const head = document.createElement("div");
+          head.className = "vm-queue-head";
+          const title = document.createElement("span");
+          title.className = "vm-queue-title";
+          title.textContent = it.name;
+          const st = document.createElement("span");
+          st.className = `vm-queue-state ${
+            it.status === "done" ? "is-done" : it.status === "running" ? "is-run" : it.status === "error" ? "is-err" : ""
+          }`;
+          st.textContent =
+            it.status === "done"
+              ? `Done · ${it.inferMs} ms`
+              : it.status === "running"
+                ? "Matting…"
+                : it.status === "cancelled"
+                  ? "Cancelled"
+                  : it.status === "error"
+                    ? "Error"
+                    : "Queued";
+          head.append(title, st);
+
+          const thumbRow = document.createElement("div");
+          thumbRow.className = "vm-queue-thumb-row";
+
+          const cIn = document.createElement("canvas");
+          cIn.setAttribute("role", "img");
+          cIn.setAttribute("aria-label", `${it.name} auto-trimap preview`);
+          renderPureTrimapCanvas(cIn, it.trimap, it.frame.width, it.frame.height);
+
+          const cOut = document.createElement("canvas");
+          cOut.setAttribute("role", "img");
+          cOut.setAttribute("aria-label", `${it.name} transparent cutout preview`);
+          if (it.alpha) {
+            renderCompositeCanvas(
+              cOut,
+              it.frame.rgba,
+              it.alpha,
+              it.frame.width,
+              it.frame.height,
+              BACKDROP_PRESETS[0],
+            );
+          } else {
+            cOut.width = it.frame.width;
+            cOut.height = it.frame.height;
+            cOut.getContext("2d").drawImage(it.frame.canvas, 0, 0);
+          }
+          thumbRow.append(cIn, cOut);
+
+          const meta = document.createElement("p");
+          meta.className = "vm-pane-meta";
+          meta.style.margin = "0";
+          meta.textContent = it.metrics
+            ? `${it.frame.width}×${it.frame.height} · FG ${it.metrics.solidFgPct.toFixed(1)}% · Soft ${it.metrics.softEdgePct.toFixed(1)}%`
+            : `${it.frame.width}×${it.frame.height} · Band ${it.bandWidth} px`;
+
+          const actions = document.createElement("div");
+          actions.className = "vm-toolbar";
+
+          const pngBtn = document.createElement("button");
+          pngBtn.type = "button";
+          pngBtn.className = "secondary";
+          pngBtn.textContent = "Download PNG";
+          pngBtn.disabled = !it.alpha;
+          pngBtn.addEventListener("click", async () => {
+            try {
+              await exportTransparentPng(
+                it.frame.rgba,
+                it.alpha,
+                it.frame.width,
+                it.frame.height,
+                `${it.slug}-cutout.png`,
+              );
+              setStatus(`Exported ${it.slug}-cutout.png.`, "ok");
+            } catch (err) {
+              setStatus(`PNG export failed: ${err?.message || err}`, "err");
+            }
+          });
+
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "secondary";
+          rmBtn.textContent = "Remove";
+          rmBtn.disabled = running;
+          rmBtn.addEventListener("click", () => {
+            if (running) return;
+            items = items.filter((x) => x.id !== it.id);
+            renderQueue();
+            syncControls();
+          });
+
+          actions.append(pngBtn, rmBtn);
+          card.append(head, thumbRow, meta, actions);
+          frag.append(card);
+        }
+        queueList.replaceChildren(frag);
+      }
+
+      async function enqueueImage(img, { name, slug, prior = null }) {
+        const maxEdge = Number(maxEdgeSel.value);
+        const bandWidth = Number(bandWidthInput.value);
+        const frame = prepareWorkingFrame(img, maxEdge);
+        const trimap = generateAutoTrimap(frame.rgba, frame.width, frame.height, {
+          bandWidth,
+          prior,
+        });
+        items.push({
+          id: `item-${nextItemSeq++}`,
+          name,
+          slug,
+          frame,
+          trimap,
+          bandWidth,
+          status: "queued",
+          alpha: null,
+          metrics: null,
+          trimapStats: null,
+          paddedDims: null,
+          inferMs: null,
+        });
+        renderQueue();
+        syncControls();
+      }
+
+      async function loadStarterPack() {
+        if (running || loadingPack) return;
+        loadingPack = true;
+        items = [];
+        syncControls();
+        try {
+          const starter = [SAMPLE_PHOTOS[0], SAMPLE_PHOTOS[2], SAMPLE_PHOTOS[5]];
+          const loaded = await Promise.all(
+            starter.map(async (s) => ({
+              sample: s,
+              img: await loadSamplePhoto(s, "../../../"),
+            })),
+          );
+          const maxEdge = Number(maxEdgeSel.value);
+          const bandWidth = Number(bandWidthInput.value);
+          items = loaded.map(({ sample, img }) => {
+            const frame = prepareWorkingFrame(img, maxEdge);
+            const trimap = generateAutoTrimap(frame.rgba, frame.width, frame.height, {
+              bandWidth,
+              prior: sample.prior,
+            });
+            return {
+              id: `item-${nextItemSeq++}`,
+              name: sample.label,
+              slug: sample.id,
+              frame,
+              trimap,
+              bandWidth,
+              status: "queued",
+              alpha: null,
+              metrics: null,
+              trimapStats: null,
+              paddedDims: null,
+              inferMs: null,
+            };
+          });
+          renderQueue();
+          setStatus(
+            modelReady
+              ? `Loaded ${items.length} studio photos. Press Start Batch to pull transparent cutouts.`
+              : `Loaded ${items.length} studio photos. Download ViTMatte-Small above to begin batch matting.`,
+          );
+        } catch (err) {
+          setStatus(`Could not load starter pack: ${err?.message || err}`, "err");
+        } finally {
+          loadingPack = false;
+          syncControls();
+        }
+      }
+
+      async function waitIfPaused() {
+        if (!paused) return;
+        setStatus("Batch paused. Press Resume to continue or Cancel to stop remaining items.");
+        await new Promise((resolve) => {
+          pauseResolver = resolve;
+        });
+        pauseResolver = null;
+      }
+
+      async function runBatch() {
+        if (!modelReady || running) return;
+        running = true;
+        paused = false;
+        cancelRequested = false;
+        for (const it of items) {
+          if (it.status === "cancelled" || it.status === "error") {
+            it.status = "queued";
+          }
+        }
+        renderQueue();
+        syncControls();
+
+        let completedNow = 0;
+        try {
+          for (const it of items) {
+            if (it.status !== "queued") continue;
+            await waitIfPaused();
+            if (cancelRequested) {
+              it.status = "cancelled";
+              continue;
+            }
+
+            it.status = "running";
+            renderQueue();
+            setStatus(`Matting ${it.name} (${it.frame.width}×${it.frame.height})…`);
+            await yieldToMain();
+
+            try {
+              const res = await engine.matte({
+                width: it.frame.width,
+                height: it.frame.height,
+                rgb: it.frame.rgb,
+                trimap: it.trimap,
+              });
+              if (res.cutout) {
+                try {
+                  res.cutout.close();
+                } catch { /* ignore */ }
+              }
+              it.alpha = res.alpha;
+              it.metrics = res.metrics;
+              it.trimapStats = res.trimapStats;
+              it.paddedDims = `[${res.inputDims.join(", ")}]`;
+              it.inferMs = res.inferMs;
+              it.status = "done";
+              completedNow += 1;
+            } catch (err) {
+              if (err?.isDisposed) {
+                cancelRequested = true;
+                it.status = "cancelled";
+                break;
+              }
+              it.status = "error";
+              setStatus(`Item ${it.name} failed: ${err?.message || err}`, "err");
+            }
+            renderQueue();
+            syncControls();
+          }
+
+          if (cancelRequested) {
+            for (const it of items) {
+              if (it.status === "queued") it.status = "cancelled";
+            }
+            renderQueue();
+            setStatus(`Batch stopped cleanly (${completedNow} completed, remaining cancelled).`);
+          } else {
+            const doneCount = items.filter((x) => x.status === "done").length;
+            setStatus(
+              `Batch complete: ${doneCount}/${items.length} transparent cutouts ready for PNG / CSV / JSON export.`,
+              "ok",
+            );
+          }
+        } finally {
+          running = false;
+          paused = false;
+          cancelRequested = false;
+          if (pauseResolver) pauseResolver();
+          renderQueue();
+          syncControls();
+        }
+      }
+
+      function buildManifestRecords() {
+        return items.map((it) => ({
+          id: it.id,
+          name: it.name,
+          width: it.frame.width,
+          height: it.frame.height,
+          paddedDims: it.paddedDims,
+          bandWidth: it.bandWidth,
+          inferMs: it.inferMs,
+          solidFgPct: it.metrics?.solidFgPct ?? null,
+          softEdgePct: it.metrics?.softEdgePct ?? null,
+          unknownPct: it.trimapStats?.unknownPct ?? null,
+          meanAlpha: it.metrics?.meanAlpha ?? null,
+          status: it.status,
+        }));
+      }
+
+      startBtn.addEventListener("click", runBatch);
+
+      pauseBtn.addEventListener("click", () => {
+        if (!running) return;
+        paused = !paused;
+        if (!paused && pauseResolver) {
+          pauseResolver();
+          setStatus("Batch resumed…");
+        }
+        syncControls();
+      });
+
+      cancelBtn.addEventListener("click", () => {
+        if (!running) return;
+        cancelRequested = true;
+        paused = false;
+        if (pauseResolver) pauseResolver();
+        setStatus("Cancelling after active frame finishes…");
+      });
+
+      loadPackBtn.addEventListener("click", loadStarterPack);
+
+      expCsvBtn.addEventListener("click", () => {
+        const csv = formatBatchCsv(buildManifestRecords());
+        downloadTextFile(csv, "vitmatte-batch-cutouts.csv", "text/csv;charset=utf-8");
+        setStatus("Exported OWASP-safe CSV batch manifest.", "ok");
+      });
+
+      expJsonBtn.addEventListener("click", () => {
+        const json = formatBatchJson(buildManifestRecords(), {
+          bandWidth: Number(bandWidthInput.value),
+          maxEdge: Number(maxEdgeSel.value),
+        });
+        downloadTextFile(json, "vitmatte-batch-manifest.json", "application/json;charset=utf-8");
+        setStatus("Exported JSON cutout manifest.", "ok");
+      });
+
+      bandWidthInput.addEventListener("input", () => {
+        $("band-width-out").textContent = `${bandWidthInput.value} px`;
+      });
+
+      maxEdgeSel.addEventListener("change", () => {
+        $("max-edge-out").textContent = `${maxEdgeSel.value} px`;
+      });
+
+      async function handleFiles(fileList) {
+        if (running) return;
+        for (const f of fileList) {
+          try {
+            const img = await loadImageFile(f);
+            const cleanName = f.name || "uploaded-photo";
+            await enqueueImage(img, {
+              name: cleanName,
+              slug: cleanName.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "-"),
+            });
+          } catch (err) {
+            setStatus(`Skipped ${f.name}: ${err?.message || err}`, "err");
+          }
+        }
+      }
+
+      fileInput.addEventListener("change", () => {
+        const files = Array.from(fileInput.files || []);
+        if (files.length) handleFiles(files);
+        fileInput.value = "";
+      });
+
+      wireDropZone($("drop-zone"), (files) => handleFiles(files));
+      wirePasteImage((file) => handleFiles([file]));
+
+      renderSampleStrip($("samples"), SAMPLE_PHOTOS, {
+        activeId: null,
+        depthToRoot: "../../../",
+        onSelect: async (s) => {
+          if (running) return;
+          try {
+            const img = await loadSamplePhoto(s, "../../../");
+            await enqueueImage(img, { name: s.label, slug: s.id, prior: s.prior });
+            setStatus(`Added ${s.label} to batch queue (${items.length} total).`);
+          } catch (err) {
+            setStatus(`Could not add ${s.label}: ${err?.message || err}`, "err");
+          }
+        },
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "ViTMatte-Small (Distinctions-646)",
+        model: {
+          modelId: "Xenova/vitmatte-small-distinctions-646",
+          runtime: "wasm",
+          dtype: DTYPE,
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setStatus("ViTMatte-Small ready. Press Start Batch to process queued photos.", "ok");
+        },
+        dispose: async () => {
+          cancelRequested = true;
+          if (pauseResolver) pauseResolver();
+          await engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          running = false;
+          paused = false;
+          syncControls();
+          setStatus("Model released from memory. Cached files stay on your device.");
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          setStatus(`Could not load ViTMatte-Small: ${err?.message || err}`, "err");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose();
+      });
+
+      loadStarterPack();
+    </script>
+  </body>
+</html>

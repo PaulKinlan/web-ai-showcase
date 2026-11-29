@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/vitmatte-small-distinctions-646/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/vitmatte-small-distinctions-646/multi-model/" />
+    <title>Multi-model: ORMBG Auto-Mask → Morphological Trimap → ViTMatte Soft Alpha · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Two-stage local matting pipeline (71.8 MB total WASM q8, both Apache-2.0): Stage 1 ORMBG (onnx-community/ormbg-ONNX, 44.3 MB) generates an automatic foreground mask, Euclidean erode/dilate builds a precision trimap band, and Stage 2 ViTMatte-Small (Xenova/vitmatte-small-distinctions-646, 27.5 MB) refines soft hair and fur alpha edges."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../vitmatte.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>⛓️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ViTMatte-Small</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Multi-model</span>
+    </nav>
+
+    <header class="vm-header">
+      <p class="vm-meta-line">
+        <span>multi-model · 2 Web Workers · 71.8 MB total</span>
+        <span class="vm-meta-sep" aria-hidden="true">·</span>
+        <span>ORMBG (44.3 MB) → Morphological Trimap → ViTMatte (27.5 MB)</span>
+        <span class="vm-meta-sep" aria-hidden="true">·</span>
+        <span>Both Apache-2.0 WASM q8</span>
+      </p>
+      <h1>Auto-Mask → Morphological Trimap → ViTMatte Refinement</h1>
+      <p class="lede">
+        Zero manual trimap brushing: <strong>Stage 1</strong> runs commercial-safe
+        <code>onnx-community/ormbg-ONNX</code> (44.3 MB IS-Net) to isolate the foreground silhouette,
+        an exact Euclidean distance transform erodes &amp; dilates the boundary into a 3-class trimap,
+        and <strong>Stage 2</strong> runs <code>Xenova/vitmatte-small-distinctions-646</code> (27.5 MB)
+        to recover fine hair, whiskers, and fur alpha transitions.
+      </p>
+      <nav class="ladder-nav" aria-label="ViTMatte-Small use-case ladder">
+        <a href="../">Overview</a>
+        <a href="../basics/">Basics: Calibration</a>
+        <a href="../practical/">Practical: Batch Queue</a>
+        <a href="../wild/">Wild: Compositor &amp; Fringe</a>
+        <a href="./" aria-current="page">Multi-model: ORMBG → ViTMatte</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="vm-studio vm-drop-surface" id="drop-zone" aria-labelledby="pipe-h">
+        <div class="vm-top-bar">
+          <h2 id="pipe-h" style="margin:0;padding:0;border:0;font-size:1.15rem">
+            Two-Stage Automatic Hair &amp; Fur Refinement Pipeline
+          </h2>
+          <div class="vm-toolbar">
+            <label class="vm-file-btn" for="file-input">
+              <span>Upload photo</span>
+              <input id="file-input" type="file" accept="image/*" aria-label="Upload photo for ORMBG to ViTMatte pipeline" />
+            </label>
+            <button id="run-both-btn" type="button" disabled>Run Full Pipeline</button>
+            <button id="run-s1-btn" type="button" class="secondary" disabled>Stage 1 Only</button>
+            <button id="run-s2-btn" type="button" class="secondary" disabled>Re-run Stage 2</button>
+            <button id="export-png-btn" type="button" class="secondary" disabled>Export Refined PNG</button>
+            <button id="export-json-btn" type="button" class="secondary" disabled>Export JSON</button>
+          </div>
+        </div>
+
+        <div class="vm-samples sample-strip" id="samples" role="group" aria-label="Rights-verified sample photographs"></div>
+
+        <div class="vm-controls-grid">
+          <div class="vm-field">
+            <label for="erode-r">
+              <span>Morphological erode (Definite FG margin)</span>
+              <output id="erode-r-out" for="erode-r">10 px</output>
+            </label>
+            <input id="erode-r" type="range" min="2" max="28" step="1" value="10" />
+          </div>
+          <div class="vm-field">
+            <label for="dilate-r">
+              <span>Morphological dilate (Outer unknown halo)</span>
+              <output id="dilate-r-out" for="dilate-r">16 px</output>
+            </label>
+            <input id="dilate-r" type="range" min="4" max="36" step="1" value="16" />
+          </div>
+          <div class="vm-field">
+            <label for="mask-thr">
+              <span>Stage 1 binary split threshold</span>
+              <output id="mask-thr-out" for="mask-thr">128</output>
+            </label>
+            <input id="mask-thr" type="range" min="32" max="224" step="4" value="128" />
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Loading sample photo…
+        </p>
+
+        <div class="vm-stage-grid-4">
+          <article class="vm-pane" aria-labelledby="v1-h">
+            <div class="vm-pane-head">
+              <h3 id="v1-h">Stage 1 · ORMBG Cutout</h3>
+              <span id="v1-meta" class="vm-pane-meta">Awaiting Stage 1…</span>
+            </div>
+            <div class="vm-canvas-frame">
+              <canvas id="c-s1" role="img" aria-label="Stage 1 ORMBG coarse foreground cutout"></canvas>
+            </div>
+          </article>
+
+          <article class="vm-pane" aria-labelledby="v2-h">
+            <div class="vm-pane-head">
+              <h3 id="v2-h">Morphological Trimap</h3>
+              <span id="v2-meta" class="vm-pane-meta">Erode 10 / Dilate 16 px</span>
+            </div>
+            <div class="vm-canvas-frame">
+              <canvas id="c-tri" role="img" aria-label="Auto-generated morphological trimap from Stage 1 mask"></canvas>
+            </div>
+          </article>
+
+          <article class="vm-pane" aria-labelledby="v3-h">
+            <div class="vm-pane-head">
+              <h3 id="v3-h">Stage 2 · ViTMatte Refined</h3>
+              <span id="v3-meta" class="vm-pane-meta">Awaiting Stage 2…</span>
+            </div>
+            <div class="vm-canvas-frame">
+              <canvas id="c-s2" role="img" aria-label="Stage 2 ViTMatte refined soft alpha cutout"></canvas>
+            </div>
+          </article>
+
+          <article class="vm-pane" aria-labelledby="v4-h">
+            <div class="vm-pane-head">
+              <h3 id="v4-h">Refinement Delta Heatmap</h3>
+              <span id="v4-meta" class="vm-pane-meta">|ViTMatte − ORMBG|</span>
+            </div>
+            <div class="vm-canvas-frame">
+              <canvas id="c-diff" role="img" aria-label="Alpha refinement delta heatmap between Stage 2 ViTMatte and Stage 1 ORMBG"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <div class="vm-metrics" aria-label="Two-stage pipeline telemetry">
+          <div class="vm-metric"><span>Stage 1 (ORMBG)</span><strong id="m-s1-ms">–</strong></div>
+          <div class="vm-metric"><span>Stage 2 (ViTMatte)</span><strong id="m-s2-ms">–</strong></div>
+          <div class="vm-metric"><span>Unknown Trimap Band</span><strong id="m-unk-pct">–</strong></div>
+          <div class="vm-metric"><span>Unknown-Band MAD</span><strong id="m-unk-mad">–</strong></div>
+          <div class="vm-metric"><span>Binary FG IoU</span><strong id="m-iou">–</strong></div>
+          <div class="vm-metric"><span>Soft-Edge Gain (S2−S1)</span><strong id="m-soft-gain">–</strong></div>
+          <div class="vm-metric"><span>4-Ch Tensor Dims</span><strong id="m-dims">–</strong></div>
+        </div>
+      </section>
+
+      <section class="vm-engine-section" aria-labelledby="models-h">
+        <h2 id="models-h">Engine &amp; Local Models (71.8 MB total)</h2>
+        <div data-model-pack></div>
+        <div class="loaders-strip">
+          <div class="vm-stage-card">
+            <h3>Stage 1 · ORMBG Foreground Mask (44.3 MB)</h3>
+            <p class="muted">Reuses <code>../../ormbg-background-removal/worker.js</code> — <code>onnx-community/ormbg-ONNX</code>, Apache-2.0 IS-Net WASM q8.</p>
+            <div id="loader-s1"></div>
+          </div>
+          <div class="vm-stage-card">
+            <h3>Stage 2 · ViTMatte-Small Alpha Refiner (27.5 MB)</h3>
+            <p class="muted">Runs <code>../worker.js</code> — <code>Xenova/vitmatte-small-distinctions-646</code>, Apache-2.0 4-ch ViTDet WASM q8.</p>
+            <div id="loader-s2"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h" style="margin-top:1.1rem">
+        <h2 id="code-h" style="margin-top:0">See inside the morphological trimap bridge</h2>
+        <details class="show-code" data-src="../vitmatte-core.mjs" data-lines="301-330" data-label="vitmatte-core.mjs — generateTrimapFromMask()">
+          <summary>Show the code — exact Euclidean distance erode/dilate trimap synthesis</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../wild/">← Wild</a> ·
+      <a href="../">Back to ViTMatte-Small overview →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../../lib/model-loader.js";
+      import {
+        analyzeTrimap,
+        BACKDROP_PRESETS,
+        compareAlphaMattes,
+        DEFAULT_MAX_EDGE,
+        DTYPE,
+        formatComparisonJson,
+        generateTrimapFromMask,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+        STAGE1_ORMBG_SIZE_MB,
+      } from "../vitmatte-core.mjs";
+      import {
+        downloadTextFile,
+        exportTransparentPng,
+        frameToDataUrl,
+        loadImageFile,
+        loadSamplePhoto,
+        OrmbgStageClient,
+        prepareWorkingFrame,
+        renderCompositeCanvas,
+        renderDeltaHeatmapCanvas,
+        renderPureTrimapCanvas,
+        renderSampleStrip,
+        revokePendingDownloads,
+        VitMatteEngine,
+        wireDropZone,
+        wirePasteImage,
+      } from "../vitmatte-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const runBothBtn = $("run-both-btn");
+      const runS1Btn = $("run-s1-btn");
+      const runS2Btn = $("run-s2-btn");
+      const exportPngBtn = $("export-png-btn");
+      const exportJsonBtn = $("export-json-btn");
+      const fileInput = $("file-input");
+      const erodeInput = $("erode-r");
+      const dilateInput = $("dilate-r");
+      const maskThrInput = $("mask-thr");
+
+      const stage1Engine = new OrmbgStageClient(
+        new URL("../../ormbg-background-removal/worker.js", import.meta.url),
+      );
+      const stage2Engine = new VitMatteEngine(new URL("../worker.js", import.meta.url));
+
+      let s1Ready = false;
+      let s2Ready = false;
+      let busy = false;
+      let currentName = SAMPLE_PHOTOS[0].id;
+      let frame = null;
+      let stage1Alpha = null;
+      let stage1Ms = null;
+      let morphTrimap = null;
+      let stage2Alpha = null;
+      let stage2Ms = null;
+      let stage2InputDims = null;
+      let lastDiff = null;
+
+      function setStatus(text, tone = "") {
+        statusEl.textContent = text;
+        statusEl.className = tone ? `status ${tone}` : "status";
+      }
+
+      function syncButtons() {
+        runBothBtn.disabled = !s1Ready || !s2Ready || !frame || busy;
+        runS1Btn.disabled = !s1Ready || !frame || busy;
+        runS2Btn.disabled = !s2Ready || !frame || !morphTrimap || busy;
+        exportPngBtn.disabled = !frame || !stage2Alpha || busy;
+        exportJsonBtn.disabled = !lastDiff || busy;
+      }
+
+      function rebuildMorphTrimap() {
+        if (!frame || !stage1Alpha) return;
+        const erodeRadius = Number(erodeInput.value);
+        const dilateRadius = Number(dilateInput.value);
+        const threshold = Number(maskThrInput.value);
+        $("erode-r-out").textContent = `${erodeRadius} px`;
+        $("dilate-r-out").textContent = `${dilateRadius} px`;
+        $("mask-thr-out").textContent = String(threshold);
+
+        morphTrimap = generateTrimapFromMask(stage1Alpha, frame.width, frame.height, {
+          threshold,
+          erodeRadius,
+          dilateRadius,
+        });
+        const tStats = analyzeTrimap(morphTrimap);
+        renderPureTrimapCanvas($("c-tri"), morphTrimap, frame.width, frame.height);
+        $("v2-meta").textContent =
+          `E${erodeRadius} / D${dilateRadius} px · Unk ${tStats.unknownPct.toFixed(1)}%`;
+        $("m-unk-pct").textContent = `${tStats.unknownPct.toFixed(1)}%`;
+        syncButtons();
+      }
+
+      function resampleAlphaToFrame(alpha, srcW, srcH, dstW, dstH) {
+        if (srcW === dstW && srcH === dstH) return alpha;
+        const out = new Uint8Array(dstW * dstH);
+        const sx = srcW / dstW;
+        const sy = srcH / dstH;
+        for (let y = 0; y < dstH; y++) {
+          const fy = Math.min(srcH - 1, Math.floor(y * sy));
+          for (let x = 0; x < dstW; x++) {
+            const fx = Math.min(srcW - 1, Math.floor(x * sx));
+            out[y * dstW + x] = alpha[fy * srcW + fx];
+          }
+        }
+        return out;
+      }
+
+      async function runStage1Only() {
+        if (!s1Ready || !frame) return false;
+        setStatus("Stage 1 · Running ORMBG IS-Net foreground segmentation…");
+        const dataUrl = frameToDataUrl(frame, "image/jpeg", 0.94);
+        const res = await stage1Engine.segment(dataUrl);
+        if (res.cutout) {
+          try {
+            res.cutout.close();
+          } catch { /* ignore */ }
+        }
+        stage1Alpha = resampleAlphaToFrame(res.alpha, res.width, res.height, frame.width, frame.height);
+        stage1Ms = res.ms;
+        renderCompositeCanvas(
+          $("c-s1"),
+          frame.rgba,
+          stage1Alpha,
+          frame.width,
+          frame.height,
+          BACKDROP_PRESETS[0],
+        );
+        $("v1-meta").textContent = `${res.ms} ms · Soft ${res.metrics.softEdgePct.toFixed(1)}%`;
+        $("m-s1-ms").textContent = `${res.ms} ms`;
+        rebuildMorphTrimap();
+        return true;
+      }
+
+      async function runStage2Only() {
+        if (!s2Ready || !frame || !morphTrimap) return false;
+        setStatus("Stage 2 · Refining unknown boundary band with ViTMatte-Small…");
+        const res = await stage2Engine.matte({
+          width: frame.width,
+          height: frame.height,
+          rgb: frame.rgb,
+          trimap: morphTrimap,
+        });
+        if (res.cutout) {
+          try {
+            res.cutout.close();
+          } catch { /* ignore */ }
+        }
+        stage2Alpha = res.alpha;
+        stage2Ms = res.inferMs;
+        stage2InputDims = res.inputDims;
+
+        renderCompositeCanvas(
+          $("c-s2"),
+          frame.rgba,
+          stage2Alpha,
+          frame.width,
+          frame.height,
+          BACKDROP_PRESETS[0],
+        );
+        renderDeltaHeatmapCanvas($("c-diff"), stage2Alpha, stage1Alpha, frame.width, frame.height);
+
+        lastDiff = compareAlphaMattes(stage2Alpha, stage1Alpha, morphTrimap);
+        $("v3-meta").textContent = `${res.inferMs} ms · Soft ${res.metrics.softEdgePct.toFixed(1)}%`;
+        $("v4-meta").textContent = `Unk MAD ${lastDiff.unknownMadPct.toFixed(2)}%`;
+        $("m-s2-ms").textContent = `${res.inferMs} ms`;
+        $("m-unk-mad").textContent = `${lastDiff.unknownMadPct.toFixed(2)}%`;
+        $("m-iou").textContent = `${lastDiff.binaryIoUPct.toFixed(1)}%`;
+        $("m-soft-gain").textContent =
+          `${lastDiff.softDeltaPixels >= 0 ? "+" : ""}${lastDiff.softDeltaPixels.toLocaleString()} px`;
+        $("m-dims").textContent = `[${res.inputDims.join(", ")}]`;
+        return true;
+      }
+
+      async function runPipeline({ stage1 = true, stage2 = true } = {}) {
+        if (busy || !frame) return;
+        busy = true;
+        syncButtons();
+        try {
+          if (stage1) await runStage1Only();
+          if (stage2 && morphTrimap) await runStage2Only();
+          if (stage1 && stage2 && lastDiff) {
+            setStatus(
+              `2-stage pipeline complete: Stage 1 ORMBG (${stage1Ms} ms) → Morphological Trimap → Stage 2 ViTMatte (${stage2Ms} ms, Unknown-Band MAD ${lastDiff.unknownMadPct.toFixed(2)}%, IoU ${lastDiff.binaryIoUPct.toFixed(1)}%).`,
+              "ok",
+            );
+          } else if (stage1) {
+            setStatus(`Stage 1 ORMBG complete (${stage1Ms} ms) and morphological trimap synthesized.`, "ok");
+          } else if (stage2) {
+            setStatus(`Stage 2 ViTMatte refined in ${stage2Ms} ms.`, "ok");
+          }
+        } catch (err) {
+          if (err?.isDisposed) return;
+          setStatus(`Pipeline failed: ${err?.message || err}`, "err");
+        } finally {
+          busy = false;
+          syncButtons();
+        }
+      }
+
+      function applyImage(img, name) {
+        frame = prepareWorkingFrame(img, DEFAULT_MAX_EDGE);
+        currentName = name;
+        stage1Alpha = null;
+        morphTrimap = null;
+        stage2Alpha = null;
+        lastDiff = null;
+        for (const cid of ["c-s1", "c-tri", "c-s2", "c-diff"]) {
+          const c = $(cid);
+          c.width = frame.width;
+          c.height = frame.height;
+          c.getContext("2d").clearRect(0, 0, frame.width, frame.height);
+        }
+        $("c-s1").getContext("2d").drawImage(frame.canvas, 0, 0);
+        for (const id of ["m-s1-ms", "m-s2-ms", "m-unk-pct", "m-unk-mad", "m-iou", "m-soft-gain", "m-dims"]) {
+          $(id).textContent = "–";
+        }
+        $("v1-meta").textContent = "Awaiting Stage 1…";
+        $("v3-meta").textContent = "Awaiting Stage 2…";
+        syncButtons();
+        if (s1Ready && s2Ready) {
+          runPipeline({ stage1: true, stage2: true });
+        } else {
+          setStatus(
+            `Photo ready (${frame.width}×${frame.height}). Download both models below (71.8 MB total) to run the 2-stage pipeline.`,
+          );
+        }
+      }
+
+      async function selectSample(sample) {
+        try {
+          setStatus(`Loading ${sample.label}…`);
+          const img = await loadSamplePhoto(sample, "../../../");
+          applyImage(img, sample.id);
+        } catch (err) {
+          setStatus(`Failed to load sample: ${err?.message || err}`, "err");
+        }
+      }
+
+      async function handleUpload(file) {
+        try {
+          const img = await loadImageFile(file);
+          sampleStrip.setActive(null);
+          applyImage(img, (file.name || "photo").replace(/\.[^.]+$/, ""));
+        } catch (err) {
+          setStatus(`Upload failed: ${err?.message || err}`, "err");
+        }
+      }
+
+      erodeInput.addEventListener("input", rebuildMorphTrimap);
+      dilateInput.addEventListener("input", rebuildMorphTrimap);
+      maskThrInput.addEventListener("input", rebuildMorphTrimap);
+
+      runBothBtn.addEventListener("click", () => runPipeline({ stage1: true, stage2: true }));
+      runS1Btn.addEventListener("click", () => runPipeline({ stage1: true, stage2: false }));
+      runS2Btn.addEventListener("click", () => runPipeline({ stage1: false, stage2: true }));
+
+      exportPngBtn.addEventListener("click", async () => {
+        if (!frame || !stage2Alpha) return;
+        try {
+          await exportTransparentPng(
+            frame.rgba,
+            stage2Alpha,
+            frame.width,
+            frame.height,
+            `${currentName}-ormbg-vitmatte-refined.png`,
+          );
+          setStatus("Exported Stage 2 refined transparent PNG.", "ok");
+        } catch (err) {
+          setStatus(`PNG export failed: ${err?.message || err}`, "err");
+        }
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!lastDiff) return;
+        const json = formatComparisonJson({
+          image: currentName,
+          width: frame?.width,
+          height: frame?.height,
+          erodeRadius: Number(erodeInput.value),
+          dilateRadius: Number(dilateInput.value),
+          maskThreshold: Number(maskThrInput.value),
+          stage1Ms,
+          stage2Ms,
+          stage2InputDims,
+          comparison: lastDiff,
+        });
+        downloadTextFile(json, `${currentName}-ormbg-vitmatte-metrics.json`);
+        setStatus("Exported two-stage refinement JSON metrics.", "ok");
+      });
+
+      fileInput.addEventListener("change", () => {
+        const f = fileInput.files?.[0];
+        if (f) handleUpload(f);
+        fileInput.value = "";
+      });
+      wireDropZone($("drop-zone"), (files) => files[0] && handleUpload(files[0]));
+      wirePasteImage((file) => handleUpload(file));
+
+      const sampleStrip = renderSampleStrip($("samples"), SAMPLE_PHOTOS, {
+        activeId: SAMPLE_PHOTOS[0].id,
+        depthToRoot: "../../../",
+        onSelect: selectSample,
+      });
+
+      function maybeAutoRunBoth() {
+        if (s1Ready && s2Ready && frame && !stage2Alpha && !busy) {
+          runPipeline({ stage1: true, stage2: true });
+        }
+      }
+
+      const stage1Loader = createModelLoader({
+        mount: $("loader-s1"),
+        label: "Stage 1 · ORMBG",
+        group: false,
+        model: {
+          modelId: "onnx-community/ormbg-ONNX",
+          runtime: "wasm",
+          dtype: DTYPE,
+          sizeMB: STAGE1_ORMBG_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => stage1Engine.load(onProgress),
+        onReady: () => {
+          s1Ready = true;
+          syncButtons();
+          maybeAutoRunBoth();
+        },
+        dispose: async () => {
+          await stage1Engine.dispose();
+        },
+        onDispose: () => {
+          s1Ready = false;
+          syncButtons();
+          setStatus("Stage 1 ORMBG released from memory. Cached files stay on your device.");
+        },
+        onError: (err) => {
+          s1Ready = false;
+          syncButtons();
+          setStatus(`Stage 1 ORMBG failed: ${err?.message || err}`, "err");
+        },
+      });
+
+      const stage2Loader = createModelLoader({
+        mount: $("loader-s2"),
+        label: "Stage 2 · ViTMatte-Small",
+        group: false,
+        model: {
+          modelId: "Xenova/vitmatte-small-distinctions-646",
+          runtime: "wasm",
+          dtype: DTYPE,
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => stage2Engine.load(onProgress),
+        onReady: () => {
+          s2Ready = true;
+          syncButtons();
+          maybeAutoRunBoth();
+        },
+        dispose: async () => {
+          await stage2Engine.dispose();
+        },
+        onDispose: () => {
+          s2Ready = false;
+          syncButtons();
+          setStatus("Stage 2 ViTMatte-Small released from memory. Cached files stay on your device.");
+        },
+        onError: (err) => {
+          s2Ready = false;
+          syncButtons();
+          setStatus(`Stage 2 ViTMatte-Small failed: ${err?.message || err}`, "err");
+        },
+      });
+
+      createModelPack({
+        mount: document.querySelector("[data-model-pack]"),
+        loaders: [stage1Loader, stage2Loader],
+        title: "Two-stage matting pipeline (71.8 MB total)",
+        description:
+          "Stage 1 ORMBG (44.3 MB) extracts a coarse foreground mask → Euclidean erode/dilate trimap → Stage 2 ViTMatte-Small (27.5 MB) refines fine hair and fur edges.",
+        tuckIndividual: true,
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        stage1Engine.dispose();
+        stage2Engine.dispose();
+      });
+
+      selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>
