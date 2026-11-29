@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T14:48:38.896Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T17:39:30.674Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **483** · scanned: **483** · unique HF repos health-checked: **623**
-  (479 cited · 458 weight-serving · 50 config/tokenizer-only)
+- Built routes: **484** · scanned: **484** · unique HF repos health-checked: **625**
+  (480 cited · 459 weight-serving · 50 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
+- Local version overrides: `4.3.0` on 18 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
 
 ### Recorded vocabulary equivalences (40 routes)
@@ -151,6 +151,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `jina-reranker-v2` (transformers.js, q8): `jinaai/jina-reranker-v2-base-multilingual`
 - `mmarco-reranker` (transformers.js, fp32): `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`
 - `mxbai-embed` (transformers.js, q8): `mixedbread-ai/mxbai-embed-large-v1`
+- `clip-vit-b-32-laion2b-s34b-b79k` (transformers.js, q8): `onnx-community/CLIP-ViT-B-32-laion2B-s34B-b79K-ONNX`
 - `bge-small-zh-v1-5` (transformers.js, q8): `Xenova/bge-small-zh-v1.5`
 - `distilbert-base-uncased-finetuned-sst-2-english` (transformers.js, q8): `Xenova/distilbert-base-uncased-finetuned-sst-2-english`
 - `bart-zero-shot` (transformers.js, q4f16): `Xenova/bart-large-mnli`
