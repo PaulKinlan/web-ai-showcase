@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T13:40:39.947Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T13:45:44.457Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **476** · scanned: **476** · unique HF repos health-checked: **609**
-  (472 cited · 451 weight-serving · 49 config/tokenizer-only)
+- Built routes: **478** · scanned: **478** · unique HF repos health-checked: **613**
+  (474 cited · 453 weight-serving · 49 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -296,6 +296,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `code-embeddings` (transformers.js, q8): `jinaai/jina-embeddings-v2-base-code`
 - `distilroberta-finetuned-financial-news-sentiment-analysis` (transformers.js, q8): `Xenova/distilroberta-finetuned-financial-news-sentiment-analysis`
 - `larger-clap-music-and-speech` (transformers.js, q8): `Xenova/larger_clap_music_and_speech`
+- `rtdetr-r50vd-coco-o365` (unknown, q8): `onnx-community/rtdetr_r50vd_coco_o365`
 - `dpt-depth` (transformers.js, fp16): `Xenova/dpt-hybrid-midas`
 - `opus-mt-ko-en` (transformers.js, q8): `Xenova/opus-mt-ko-en`
 - `ruri-v3-30m` (transformers.js, q8): `onnx-community/ruri-v3-30m-ONNX` · config-only: `cl-nagoya/ruri-v3-30m`
@@ -307,6 +308,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `segformer-b2-clothes` (transformers.js, q8): `Xenova/segformer_b2_clothes`
 - `opus-mt-ru-en` (transformers.js, q8): `Xenova/opus-mt-ru-en`
 - `distilbert-base-multilingual-cased-ner-hrl` (unknown, q8): `Xenova/distilbert-base-multilingual-cased-ner-hrl`
+- `opus-mt-tc-big-en-tr` (transformers.js, q8): no explicit model id in source
 - `opus-mt-tc-big-tr-en` (transformers.js, q8): `onnx-community/opus-mt-tc-big-tr-en`
 - `esm2-t30-150m-ur50d` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/esm2_t30_150M_UR50D`
 - `deberta-v3-base-mnli-fever-anli` (transformers.js, q8): `Xenova/DeBERTa-v3-base-mnli-fever-anli`

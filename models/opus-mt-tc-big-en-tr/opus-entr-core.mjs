@@ -12,7 +12,7 @@ export const DEVICE = "wasm";
 export const WASM_DTYPE = "q8";
 
 // Verified exact byte sizes from onnx-community/opus-mt-tc-big-en-tr (?blobs=true)
-// and confirmed live via Chrome Network telemetry on @huggingface/transformers@3.7.5.
+// and confirmed live via Chrome Network telemetry on Transformers.js v3.7.5.
 export const ENCODER_BYTES = 135_730_164; // onnx/encoder_model_quantized.onnx
 export const DECODER_BYTES = 395_716_769; // onnx/decoder_model_merged_quantized.onnx
 export const ONNX_WEIGHTS_BYTES = ENCODER_BYTES + DECODER_BYTES; // 531,446,933 B (531.45 MB)
