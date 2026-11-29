@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/mediapipe-selfie-segmentation/practical/" />
+    <meta property="og:url" content="https://webai.show/models/mediapipe-selfie-segmentation/practical/" />
+    <title>Practical: Multi-Photo Headshot &amp; Avatar Batch Cutter · MediaPipe Selfie Segmentation · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Batch-cut transparent PNG headshots and avatars sequentially on CPU WASM q8 (0.22 MB onnx-community/mediapipe_selfie_segmentation, Apache-2.0) with mid-batch Cancel, side-by-side PNG downloads, and OWASP formula-safe RFC 4180 CSV + JSON manifest export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../selfie.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✂️</text></svg>"
+    />
+    <style>
+      .ss-cutout-thumb {
+        inline-size: 64px;
+        block-size: 64px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">MediaPipe Selfie Segmentation</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="ss-badges">
+        <span class="ss-badge">image-segmentation · practical</span>
+        <span class="ss-badge ss-badge-accent">Multi-Photo Batch FIFO · Transparent PNG</span>
+        <span class="ss-badge">WASM q8 · 0.22 MB</span>
+        <span class="ss-badge ss-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Practical: Multi-Photo Headshot &amp; Avatar Batch Cutter</h1>
+      <p class="lede">
+        Drop or select multiple portraits to segment them sequentially in a cancellable FIFO Web Worker queue
+        (~20 ms/photo on CPU WASM). Download transparent PNG cutouts or blurred studio headshots per photo,
+        and export an OWASP formula-safe CSV + JSON batch manifest.
+      </p>
+      <nav class="ladder-nav" aria-label="MediaPipe Selfie Segmentation use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="../basics/">Basics: Threshold Sweep &amp; q8 vs fp32</a>
+        <a href="./" aria-current="page">Practical: Batch Headshot Cutter</a>
+        <a href="../wild/">Wild: Stress &amp; Failure-Mode Lab</a>
+        <a href="../multi-model/">Multi-model: Selfie Seg + YuNet Privacy</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="batch-h">
+        <h2 id="batch-h">1 · Batch queue &amp; cutout settings</h2>
+        <div id="model-loader"></div>
+
+        <label class="ss-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop multiple portraits here, press Ctrl/Cmd+V to paste, or click to select</strong>
+          <span class="muted">Supports multi-file selection (<code>multiple</code>) · max 30 photos · 100% local</span>
+          <input
+            id="file-input"
+            type="file"
+            accept="image/*"
+            multiple
+            aria-label="Upload multiple portraits for batch cutout segmentation"
+          />
+        </label>
+
+        <div class="ss-sliders">
+          <div class="ss-field">
+            <label for="mode-select">Export backdrop</label>
+            <select id="mode-select">
+              <option value="cutout" selected>Transparent PNG Cutout</option>
+              <option value="blur">Soft Background Blur (14 px)</option>
+              <option value="paper">Studio Paper Backdrop</option>
+            </select>
+          </div>
+          <div class="ss-field">
+            <label for="thresh-range">Alpha threshold: <output id="thresh-out" for="thresh-range">0.50</output></label>
+            <input id="thresh-range" type="range" min="0.1" max="0.9" step="0.05" value="0.50" />
+          </div>
+          <div class="ss-field">
+            <label for="feather-range">Edge feather: <output id="feather-out" for="feather-range">0.12</output></label>
+            <input id="feather-range" type="range" min="0" max="0.3" step="0.02" value="0.12" />
+          </div>
+        </div>
+
+        <div class="ss-toolbar">
+          <button id="run-btn" class="primary" type="button" disabled>Cut batch queue</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+          <button id="starter-btn" class="secondary" type="button">Load starter portrait batch (6 photos)</button>
+          <button id="clear-btn" class="secondary" type="button" disabled>Clear queue</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="ss-table-wrap">
+          <table class="ss-table">
+            <caption id="queue-caption">Queue (0 photos)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Original</th>
+                <th scope="col">Cutout</th>
+                <th scope="col">Name</th>
+                <th scope="col">State</th>
+                <th scope="col">Foreground %</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Download PNG</th>
+                <th scope="col">Remove</th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody">
+              <tr><td colspan="8" class="muted">Queue is empty. Load the starter portrait batch or upload photos above.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="summary-h">
+        <h2 id="summary-h">2 · Batch manifest &amp; formula-safe export</h2>
+        <div class="ss-metrics" aria-label="Batch summary telemetry">
+          <div class="ss-metric"><span>Cutouts completed</span><strong id="m-done">0 / 0</strong></div>
+          <div class="ss-metric"><span>Mean foreground %</span><strong id="m-fg">–</strong></div>
+          <div class="ss-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+          <div class="ss-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+        </div>
+        <div class="ss-toolbar">
+          <button id="csv-btn" class="secondary" type="button">Export CSV</button>
+          <button id="json-btn" class="secondary" type="button" disabled>Export JSON manifest</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../selfie-core.mjs" data-lines="418-462">
+          <summary>Show the code — selfie-core.mjs: computeAlphaEdgeFeather() (smoothstep cutout edge matte)</summary>
+        </details>
+        <details class="show-code" data-src="../selfie-core.mjs" data-lines="763-772">
+          <summary>Show the code — selfie-core.mjs: escapeCsvCell() (OWASP CSV injection guard)</summary>
+        </details>
+        <details class="show-code" data-src="../selfie-core.mjs" data-lines="774-782">
+          <summary>Show the code — selfie-core.mjs: formatExportCsv() (RFC 4180 CRLF exporter with 0-row header)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li>
+            <a
+              href="https://huggingface.co/onnx-community/mediapipe_selfie_segmentation"
+              target="_blank"
+              rel="noopener"
+            >onnx-community/mediapipe_selfie_segmentation (Apache-2.0 model card)</a>
+          </li>
+          <li>
+            <a href="https://owasp.org/www-community/attacks/CSV_Injection" target="_blank" rel="noopener">OWASP: CSV Formula Injection mitigation</a>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (Stress &amp; Failure-Mode Lab) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        analyzeAlphaField,
+        DEFAULT_FEATHER,
+        DEFAULT_THRESHOLD,
+        formatExportCsv,
+        formatExportJson,
+        PRACTICAL_STARTER_PRESETS,
+        Q8_SIZE_MB,
+      } from "../selfie-core.mjs";
+      import {
+        canvasToPngBlob,
+        compositeSegmentation,
+        downloadText,
+        loadImageElement,
+        loadUploadedImageFile,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        SelfieSegEngine,
+        sourceToRgba,
+        triggerBlobDownload,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../selfie.js";
+
+      const MAX_QUEUE = 30;
+      const CSV_COLS = ["index", "name", "state", "mode", "threshold", "foreground_pct", "uncertain_pct", "infer_ms", "nan_count"];
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const modeSelect = $("mode-select");
+      const threshRange = $("thresh-range");
+      const featherRange = $("feather-range");
+      const runBtn = $("run-btn");
+      const stopBtn = $("stop-btn");
+      const starterBtn = $("starter-btn");
+      const clearBtn = $("clear-btn");
+      const csvBtn = $("csv-btn");
+      const jsonBtn = $("json-btn");
+
+      const engine = new SelfieSegEngine();
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let runSeq = 0;
+      let nextItemId = 1;
+      let queue = [];
+      let hasInputError = false;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function revokeItemUrls(item) {
+        if (item?.objectUrl) {
+          try {
+            URL.revokeObjectURL(item.objectUrl);
+          } catch { /* ignore */ }
+        }
+      }
+
+      function syncControls() {
+        const activeBusy = busy || readingFile;
+        runBtn.disabled = !modelReady || activeBusy || queue.length === 0;
+        stopBtn.disabled = !busy;
+        starterBtn.disabled = activeBusy;
+        clearBtn.disabled = activeBusy || queue.length === 0;
+        fileInput.disabled = activeBusy;
+        jsonBtn.disabled = busy || !queue.some((item) => item.result);
+      }
+
+      function renderSummary() {
+        const done = queue.filter((i) => i.result);
+        $("m-done").textContent = `${done.length} / ${queue.length}`;
+        if (!done.length) {
+          $("m-fg").textContent = "–";
+          $("m-ms").textContent = "–";
+          $("m-nan").textContent = "0";
+          return;
+        }
+        const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
+        const meanFg = done.reduce((acc, i) => acc + analyzeAlphaField(i.result.alphas, { threshold: thr }).foregroundPct, 0) / done.length;
+        const meanMs = done.reduce((acc, i) => acc + i.result.inferMs, 0) / done.length;
+        const totalNan = done.reduce((acc, i) => acc + (i.result.nanCount || 0), 0);
+        $("m-fg").textContent = `${meanFg.toFixed(1)}%`;
+        $("m-ms").textContent = `${Math.round(meanMs)} ms`;
+        $("m-nan").textContent = String(totalNan);
+      }
+
+      function renderQueue() {
+        $("queue-caption").textContent = `Queue (${queue.length} photo${queue.length === 1 ? "" : "s"})`;
+        if (!queue.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 8;
+          td.className = "muted";
+          td.textContent = "Queue is empty. Load the starter portrait batch or upload photos above.";
+          tr.append(td);
+          $("queue-tbody").replaceChildren(tr);
+          renderSummary();
+          syncControls();
+          return;
+        }
+
+        const mode = modeSelect.value || "cutout";
+        const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
+        const feather = Number(featherRange.value) ?? DEFAULT_FEATHER;
+
+        const frag = document.createDocumentFragment();
+        for (const item of queue) {
+          const tr = document.createElement("tr");
+
+          const tdOrig = document.createElement("td");
+          const origImg = document.createElement("img");
+          origImg.className = "ss-thumb";
+          origImg.src = item.thumbSrc;
+          origImg.alt = item.alt || item.name;
+          tdOrig.append(origImg);
+
+          const tdCut = document.createElement("td");
+          if (item.result) {
+            const cutCanvas = document.createElement("canvas");
+            cutCanvas.className = "ss-cutout-thumb ss-checker";
+            cutCanvas.setAttribute("aria-label", `Segmented cutout preview for ${item.name}`);
+            compositeSegmentation(
+              cutCanvas,
+              item.img,
+              item.result.alphas,
+              item.result.maskWidth,
+              item.result.maskHeight,
+              { mode, threshold: thr, feather, blurPx: 14, maxEdge: 160 },
+            );
+            tdCut.append(cutCanvas);
+          } else {
+            const ph = document.createElement("span");
+            ph.className = "muted ss-mono";
+            ph.textContent = item.state === "cancelled" ? "Cancelled" : "Pending";
+            tdCut.append(ph);
+          }
+
+          const tdName = document.createElement("td");
+          tdName.textContent = item.name;
+
+          const tdState = document.createElement("td");
+          const pill = document.createElement("span");
+          pill.className = "ss-pill";
+          if (item.state === "done") pill.classList.add("is-good");
+          else if (item.state === "error") pill.classList.add("is-bad");
+          else if (item.state === "cancelled") pill.classList.add("is-warn");
+          pill.textContent = item.state;
+          tdState.append(pill);
+
+          const tdFg = document.createElement("td");
+          tdFg.className = "ss-mono";
+          if (item.result) {
+            const m = analyzeAlphaField(item.result.alphas, { threshold: thr });
+            tdFg.textContent = `${m.foregroundPct.toFixed(1)}%`;
+          } else {
+            tdFg.textContent = "–";
+          }
+
+          const tdMs = document.createElement("td");
+          tdMs.className = "ss-mono";
+          tdMs.textContent = item.result ? `${item.result.inferMs} ms` : "–";
+
+          const tdDl = document.createElement("td");
+          const dlBtn = document.createElement("button");
+          dlBtn.type = "button";
+          dlBtn.className = "secondary";
+          dlBtn.textContent = "PNG";
+          dlBtn.setAttribute("aria-label", `Download PNG cutout for ${item.name}`);
+          dlBtn.disabled = !item.result;
+          dlBtn.addEventListener("click", async () => {
+            if (!item.result) return;
+            const outCanvas = document.createElement("canvas");
+            compositeSegmentation(
+              outCanvas,
+              item.img,
+              item.result.alphas,
+              item.result.maskWidth,
+              item.result.maskHeight,
+              {
+                mode: modeSelect.value || "cutout",
+                threshold: Number(threshRange.value) || DEFAULT_THRESHOLD,
+                feather: Number(featherRange.value) ?? DEFAULT_FEATHER,
+                blurPx: 14,
+                maxEdge: 1280,
+              },
+            );
+            const blob = await canvasToPngBlob(outCanvas);
+            const base = item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "avatar";
+            triggerBlobDownload(blob, `${base}-${modeSelect.value || "cutout"}.png`);
+          });
+          tdDl.append(dlBtn);
+
+          const tdRm = document.createElement("td");
+          const rmBtn = document.createElement("button");
+          rmBtn.type = "button";
+          rmBtn.className = "secondary";
+          rmBtn.textContent = "Remove";
+          rmBtn.setAttribute("aria-label", `Remove ${item.name} from queue`);
+          rmBtn.disabled = busy;
+          rmBtn.addEventListener("click", () => {
+            if (busy) return;
+            revokeItemUrls(item);
+            queue = queue.filter((x) => x.id !== item.id);
+            renderQueue();
+          });
+          tdRm.append(rmBtn);
+
+          tr.append(tdOrig, tdCut, tdName, tdState, tdFg, tdMs, tdDl, tdRm);
+          frag.append(tr);
+        }
+        $("queue-tbody").replaceChildren(frag);
+        renderSummary();
+        syncControls();
+      }
+
+      async function runBatchQueue() {
+        if (!modelReady || busy || readingFile || !queue.length) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        hasInputError = false;
+        syncControls();
+
+        let completed = 0;
+        const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
+        try {
+          for (let i = 0; i < queue.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const item = queue[i];
+            item.state = "running";
+            renderQueue();
+            setStatus(`Cutting portrait ${i + 1} / ${queue.length}: "${item.name}"…`);
+            try {
+              const prep = sourceToRgba(item.img, { maxEdge: 768 });
+              const res = await engine.segment({ ...prep, dtype: "q8", threshold: thr });
+              if (mySeq !== runSeq || !modelReady) {
+                item.state = item.result ? "done" : "cancelled";
+                renderQueue();
+                return;
+              }
+              item.result = res;
+              item.state = "done";
+              completed += 1;
+            } catch (err) {
+              if (mySeq !== runSeq || !modelReady || err?.isDisposed) {
+                item.state = item.result ? "done" : "cancelled";
+                renderQueue();
+                return;
+              }
+              item.state = "error";
+            }
+            renderQueue();
+            await yieldToMain();
+          }
+          if (mySeq === runSeq) {
+            setStatus(`Batch complete: ${completed} / ${queue.length} cutouts ready for PNG download.`, { ok: true });
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function loadStarterBatch() {
+        if (busy || readingFile) return;
+        const mySeq = ++runSeq;
+        readingFile = true;
+        hasInputError = false;
+        syncControls();
+        setStatus("Loading starter portrait batch (6 ledgered photos)…");
+        try {
+          for (const item of queue) revokeItemUrls(item);
+          const loaded = [];
+          for (const p of PRACTICAL_STARTER_PRESETS) {
+            const url = resolveMediaUrl(p.repoPath);
+            const img = await loadImageElement(url);
+            if (mySeq !== runSeq) return;
+            loaded.push({
+              id: nextItemId++,
+              name: p.label,
+              alt: p.alt,
+              thumbSrc: url,
+              objectUrl: null,
+              img,
+              state: "queued",
+              result: null,
+            });
+          }
+          queue = loaded;
+          renderQueue();
+          setStatus(
+            modelReady
+              ? "Loaded 6 starter portraits. Click Cut batch queue to generate transparent cutouts."
+              : "Loaded 6 starter portraits. Initialise the model above to run batch cutting.",
+          );
+        } catch (err) {
+          hasInputError = true;
+          setStatus(`Could not load starter batch: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        if (!files?.length || busy || readingFile) return;
+        const mySeq = ++runSeq;
+        readingFile = true;
+        hasInputError = false;
+        syncControls();
+        const slice = files.slice(0, Math.max(0, MAX_QUEUE - queue.length));
+        if (!slice.length) {
+          readingFile = false;
+          syncControls();
+          setStatus(`Queue limit (${MAX_QUEUE} photos) reached. Clear some rows first.`, { err: true });
+          return;
+        }
+        setStatus(`Decoding ${slice.length} uploaded photo(s)…`);
+        try {
+          for (const file of slice) {
+            const { img, objectUrl, name } = await loadUploadedImageFile(file);
+            if (mySeq !== runSeq) {
+              try {
+                URL.revokeObjectURL(objectUrl);
+              } catch { /* ignore */ }
+              return;
+            }
+            queue.push({
+              id: nextItemId++,
+              name,
+              alt: name,
+              thumbSrc: objectUrl,
+              objectUrl,
+              img,
+              state: "queued",
+              result: null,
+            });
+          }
+          renderQueue();
+          setStatus(`Added ${slice.length} photo(s) to queue (${queue.length} total).`);
+        } catch (err) {
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), {
+        isBusy: () => busy || readingFile,
+        multiple: true,
+      });
+
+      modeSelect.addEventListener("change", () => renderQueue());
+      threshRange.addEventListener("input", () => {
+        $("thresh-out").textContent = Number(threshRange.value).toFixed(2);
+        renderQueue();
+      });
+      featherRange.addEventListener("input", () => {
+        $("feather-out").textContent = Number(featherRange.value).toFixed(2);
+        renderQueue();
+      });
+
+      runBtn.addEventListener("click", () => void runBatchQueue());
+      stopBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        let doneCount = 0;
+        for (const item of queue) {
+          if (item.result) {
+            item.state = "done";
+            doneCount += 1;
+          } else if (item.state === "running" || item.state === "queued") {
+            item.state = "cancelled";
+          }
+        }
+        renderQueue();
+        // Zero .status.err flashes on user Cancel
+        setStatus(`Batch cancelled after ${doneCount}/${queue.length} photos.`);
+      });
+      starterBtn.addEventListener("click", () => void loadStarterBatch());
+      clearBtn.addEventListener("click", () => {
+        if (busy || readingFile) return;
+        for (const item of queue) revokeItemUrls(item);
+        queue = [];
+        renderQueue();
+        setStatus("Queue cleared.");
+      });
+
+      csvBtn.addEventListener("click", () => {
+        const mode = modeSelect.value || "cutout";
+        const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
+        const rows = queue.map((item, idx) => {
+          const m = item.result ? analyzeAlphaField(item.result.alphas, { threshold: thr }) : null;
+          return {
+            index: idx + 1,
+            name: item.name,
+            state: item.state,
+            mode,
+            threshold: thr.toFixed(2),
+            foreground_pct: m ? m.foregroundPct.toFixed(2) : "",
+            uncertain_pct: m ? m.uncertainPct.toFixed(2) : "",
+            infer_ms: item.result ? item.result.inferMs : "",
+            nan_count: item.result ? item.result.nanCount : "",
+          };
+        });
+        const csv = formatExportCsv(rows, CSV_COLS);
+        downloadText(csv, "mediapipe-selfie-segmentation-batch.csv", "text/csv;charset=utf-8");
+        setStatus(`Exported formula-safe CSV (${rows.length} row(s)).`);
+      });
+
+      jsonBtn.addEventListener("click", () => {
+        const mode = modeSelect.value || "cutout";
+        const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
+        downloadText(
+          formatExportJson({
+            mode,
+            threshold: thr,
+            feather: Number(featherRange.value) ?? DEFAULT_FEATHER,
+            items: queue.map((item, idx) => {
+              const m = item.result ? analyzeAlphaField(item.result.alphas, { threshold: thr }) : null;
+              return {
+                index: idx + 1,
+                name: item.name,
+                state: item.state,
+                foregroundPct: m ? Number(m.foregroundPct.toFixed(2)) : null,
+                uncertainPct: m ? Number(m.uncertainPct.toFixed(2)) : null,
+                inferMs: item.result?.inferMs ?? null,
+                nanCount: item.result?.nanCount ?? null,
+              };
+            }),
+          }),
+          "mediapipe-selfie-segmentation-batch.json",
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "MediaPipe Selfie Segmentation (q8)",
+        model: {
+          modelId: "onnx-community/mediapipe_selfie_segmentation",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model ready (0.22 MB WASM q8). Click Cut batch queue to generate transparent cutouts.");
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          busy = false;
+          engine.dispose("User released model");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model released from memory (cached weights stay on device).");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        for (const item of queue) revokeItemUrls(item);
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void loadStarterBatch();
+    </script>
+  </body>
+</html>

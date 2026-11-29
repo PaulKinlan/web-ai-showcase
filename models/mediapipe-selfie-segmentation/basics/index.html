@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/mediapipe-selfie-segmentation/basics/" />
+    <meta property="og:url" content="https://webai.show/models/mediapipe-selfie-segmentation/basics/" />
+    <title>Basics: Inside the 224 KB Segmentation Head (Threshold Sweep &amp; q8 vs fp32) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Inspect the 256×256 MobileNetV3-Small segmentation head of onnx-community/mediapipe_selfie_segmentation (Apache-2.0): live alpha threshold sweep (0.1 to 0.9), probability histogram, and real q8 (0.22 MB) vs fp32 (0.46 MB) precision diff."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../selfie.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✂️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">MediaPipe Selfie Segmentation</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="ss-badges">
+        <span class="ss-badge">image-segmentation · basics</span>
+        <span class="ss-badge ss-badge-accent">Threshold Sweep · Probability Histogram · q8 vs fp32</span>
+        <span class="ss-badge">0.22 MB q8 vs 0.46 MB fp32</span>
+        <span class="ss-badge ss-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Basics: Inside a 224 KB MobileNetV3-Small Segmentation Head</h1>
+      <p class="lede">
+        Explore how the continuous <code>[1, 1, 256, 256]</code> probability field responds across thresholds
+        <code>0.1 → 0.9</code>, inspect where pixels cluster in the 10-bin histogram, and measure the real
+        per-pixel difference between <strong>INT8 quantized (<code>q8</code>, 0.22 MB)</strong> and
+        <strong>full-precision (<code>fp32</code>, 0.46 MB)</strong> ONNX weights.
+      </p>
+      <nav class="ladder-nav" aria-label="MediaPipe Selfie Segmentation use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: Threshold Sweep &amp; q8 vs fp32</a>
+        <a href="../practical/">Practical: Batch Headshot Cutter</a>
+        <a href="../wild/">Wild: Stress &amp; Failure-Mode Lab</a>
+        <a href="../multi-model/">Multi-model: Selfie Seg + YuNet Privacy</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h">1 · Live alpha threshold sweep (0.1 → 0.9) &amp; histogram</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared starter photos"></div>
+
+        <label class="ss-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop an image, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Inspect threshold sensitivity and q8 vs fp32 quantization error locally</span>
+          <input
+            id="file-input"
+            type="file"
+            accept="image/*"
+            aria-label="Upload an image for threshold sweep and q8 vs fp32 inspection"
+          />
+        </label>
+
+        <div class="ss-sliders">
+          <div class="ss-field">
+            <label for="thresh-range">Active alpha threshold: <output id="thresh-out" for="thresh-range">0.50</output></label>
+            <input id="thresh-range" type="range" min="0.1" max="0.9" step="0.1" value="0.5" />
+          </div>
+        </div>
+
+        <div class="ss-toolbar">
+          <button id="run-btn" class="primary" type="button" disabled>Run q8 inference + threshold sweep</button>
+          <button id="diff-btn" class="secondary" type="button" disabled>Run q8 vs fp32 precision diff (0.46 MB)</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="ss-grid-2">
+          <div class="ss-stage">
+            <canvas
+              id="curve-canvas"
+              width="480"
+              height="205"
+              aria-label="Foreground coverage percentage across thresholds 0.1 to 0.9"
+            ></canvas>
+            <p class="ss-stage-note">Foreground coverage curve across thresholds <code>0.1 → 0.9</code> (green dot = selected threshold).</p>
+          </div>
+          <div class="ss-stage">
+            <canvas
+              id="hist-canvas"
+              width="480"
+              height="205"
+              aria-label="10-bin alpha probability histogram"
+            ></canvas>
+            <p class="ss-stage-note">Bimodal distribution: confident background (<code>0.0–0.1</code>) vs person (<code>0.9–1.0</code>) vs edge hair/clothing.</p>
+          </div>
+        </div>
+
+        <div class="ss-table-wrap">
+          <table class="ss-table">
+            <caption>Alpha threshold sweep across all 65,536 (256×256) matte pixels</caption>
+            <thead>
+              <tr>
+                <th scope="col">Threshold</th>
+                <th scope="col">Foreground %</th>
+                <th scope="col">Background %</th>
+                <th scope="col">Boundary band (±0.1)</th>
+                <th scope="col">Coverage</th>
+              </tr>
+            </thead>
+            <tbody id="sweep-tbody">
+              <tr><td colspan="5" class="muted">Run inference above to populate the threshold sweep.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="diff-h">
+        <h2 id="diff-h">2 · Real q8 (0.22 MB) vs fp32 (0.46 MB) quantization diff</h2>
+        <p class="muted">
+          <code>onnx-community/mediapipe_selfie_segmentation</code> publishes both <code>onnx/model_quantized.onnx</code>
+          (<code>q8</code>, 224,004 B) and <code>onnx/model.onnx</code> (<code>fp32</code>, 462,352 B). Run both
+          weights sequentially in the worker to measure exact IoU, Dice, and amplified per-pixel quantization error.
+        </p>
+
+        <div class="ss-metrics" aria-label="q8 vs fp32 precision metrics">
+          <div class="ss-metric"><span>Mask IoU (@ thr)</span><strong id="m-iou">–</strong></div>
+          <div class="ss-metric"><span>Dice coefficient</span><strong id="m-dice">–</strong></div>
+          <div class="ss-metric"><span>Mean |q8 − fp32|</span><strong id="m-mae">–</strong></div>
+          <div class="ss-metric"><span>Max |q8 − fp32|</span><strong id="m-maxae">–</strong></div>
+          <div class="ss-metric"><span>Flipped pixels</span><strong id="m-flip">–</strong></div>
+          <div class="ss-metric"><span>q8 / fp32 latency</span><strong id="m-lat">–</strong></div>
+          <div class="ss-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+        </div>
+
+        <div class="ss-grid-3">
+          <div class="ss-stage">
+            <canvas id="q8-canvas" width="256" height="256" aria-label="q8 quantized alpha matte"></canvas>
+            <p class="ss-stage-note" id="q8-note">q8 matte (0.22 MB)</p>
+          </div>
+          <div class="ss-stage">
+            <canvas id="fp32-canvas" width="256" height="256" aria-label="fp32 full-precision alpha matte"></canvas>
+            <p class="ss-stage-note" id="fp32-note">fp32 matte (0.46 MB)</p>
+          </div>
+          <div class="ss-stage">
+            <canvas id="err-canvas" width="256" height="256" aria-label="5x amplified absolute difference between q8 and fp32"></canvas>
+            <p class="ss-stage-note" id="err-note">5× amplified |q8 − fp32| difference map</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../selfie-core.mjs" data-lines="522-550">
+          <summary>Show the code — selfie-core.mjs: computeThresholdSweep() (0.1 → 0.9 coverage &amp; boundary band)</summary>
+        </details>
+        <details class="show-code" data-src="../selfie-core.mjs" data-lines="555-615">
+          <summary>Show the code — selfie-core.mjs: computeMaskIoU() (IoU, Dice, MAE, and flipped pixel %)</summary>
+        </details>
+        <details class="show-code" data-src="../selfie.js" data-lines="827-896">
+          <summary>Show the code — selfie.js: drawThresholdCurveCanvas() (token-styled threshold curve)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li>
+            <a
+              href="https://huggingface.co/onnx-community/mediapipe_selfie_segmentation"
+              target="_blank"
+              rel="noopener"
+            >onnx-community/mediapipe_selfie_segmentation (Apache-2.0 ONNX &amp; blobs)</a>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Batch Headshot Cutter) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        analyzeAlphaField,
+        computeMaskIoU,
+        computeThresholdSweep,
+        DEFAULT_THRESHOLD,
+        OVERVIEW_PRESETS,
+        Q8_SIZE_MB,
+      } from "../selfie-core.mjs";
+      import {
+        drawAlphaDiffCanvas,
+        drawHistogramCanvas,
+        drawThresholdCurveCanvas,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPresetStrip,
+        resolveMediaUrl,
+        SelfieSegEngine,
+        sourceToRgba,
+        wireDropZone,
+        wirePasteImage,
+      } from "../selfie.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const threshRange = $("thresh-range");
+      const runBtn = $("run-btn");
+      const diffBtn = $("diff-btn");
+
+      const engine = new SelfieSegEngine();
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let hasInputError = false;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentLabel = OVERVIEW_PRESETS[0].label;
+      let q8Res = null;
+      let fp32Res = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try {
+          URL.revokeObjectURL(currentObjectUrl);
+        } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        const activeBusy = busy || readingFile;
+        runBtn.disabled = !modelReady || activeBusy || !currentImg;
+        diffBtn.disabled = !modelReady || activeBusy || !currentImg;
+        fileInput.disabled = activeBusy;
+        strip.setDisabled(activeBusy);
+      }
+
+      function renderViews() {
+        const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
+        if (!q8Res) {
+          drawThresholdCurveCanvas($("curve-canvas"), [], thr);
+          drawHistogramCanvas($("hist-canvas"), new Array(10).fill(0), 0);
+          return;
+        }
+        const sweep = computeThresholdSweep(q8Res.alphas);
+        const metrics = analyzeAlphaField(q8Res.alphas, { threshold: thr });
+        drawThresholdCurveCanvas($("curve-canvas"), sweep, thr);
+        drawHistogramCanvas($("hist-canvas"), metrics.histogram, metrics.validCount);
+
+        const frag = document.createDocumentFragment();
+        for (const row of sweep) {
+          const tr = document.createElement("tr");
+          if (Math.abs(row.threshold - thr) < 0.05) tr.style.fontWeight = "600";
+          const c1 = document.createElement("td");
+          c1.className = "ss-mono";
+          c1.textContent = row.threshold.toFixed(1);
+          const c2 = document.createElement("td");
+          c2.className = "ss-mono";
+          c2.textContent = `${row.fgPct.toFixed(1)}%`;
+          const c3 = document.createElement("td");
+          c3.className = "ss-mono";
+          c3.textContent = `${row.bgPct.toFixed(1)}%`;
+          const c4 = document.createElement("td");
+          c4.className = "ss-mono";
+          c4.textContent = `${row.boundaryBandPct.toFixed(1)}%`;
+          const c5 = document.createElement("td");
+          const track = document.createElement("span");
+          track.className = "ss-bar-track";
+          const fill = document.createElement("span");
+          fill.className = "ss-bar-fill is-good";
+          fill.style.inlineSize = `${row.fgPct.toFixed(1)}%`;
+          track.append(fill);
+          c5.append(track);
+          tr.append(c1, c2, c3, c4, c5);
+          frag.append(tr);
+        }
+        $("sweep-tbody").replaceChildren(frag);
+        drawAlphaDiffCanvas($("q8-canvas"), q8Res.alphas, null, q8Res.maskWidth, q8Res.maskHeight);
+        $("q8-note").textContent = `q8 matte (0.22 MB) · ${q8Res.inferMs} ms · fg ${metrics.foregroundPct.toFixed(1)}%`;
+
+        if (fp32Res) {
+          const cmp = computeMaskIoU(q8Res.alphas, fp32Res.alphas, thr);
+          const fpMetrics = analyzeAlphaField(fp32Res.alphas, { threshold: thr });
+          drawAlphaDiffCanvas($("fp32-canvas"), fp32Res.alphas, null, fp32Res.maskWidth, fp32Res.maskHeight);
+          drawAlphaDiffCanvas(
+            $("err-canvas"),
+            q8Res.alphas,
+            fp32Res.alphas,
+            q8Res.maskWidth,
+            q8Res.maskHeight,
+          );
+          $("fp32-note").textContent = `fp32 matte (0.46 MB) · ${fp32Res.inferMs} ms · fg ${fpMetrics.foregroundPct.toFixed(1)}%`;
+          $("err-note").textContent = `5× amplified |q8 − fp32| · max diff ${cmp.maxAbsDiff.toFixed(4)}`;
+          $("m-iou").textContent = `${(cmp.iou * 100).toFixed(2)}%`;
+          $("m-dice").textContent = `${(cmp.dice * 100).toFixed(2)}%`;
+          $("m-mae").textContent = cmp.meanAbsDiff.toFixed(5);
+          $("m-maxae").textContent = cmp.maxAbsDiff.toFixed(4);
+          $("m-flip").textContent = `${cmp.flippedPixelPct.toFixed(2)}%`;
+          $("m-lat").textContent = `${q8Res.inferMs} / ${fp32Res.inferMs} ms`;
+          $("m-nan").textContent = String((q8Res.nanCount || 0) + (fp32Res.nanCount || 0));
+        } else {
+          $("m-nan").textContent = String(q8Res.nanCount || 0);
+        }
+      }
+
+      async function runQ8Pass() {
+        if (!modelReady || !currentImg || busy || readingFile) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running q8 inference + threshold sweep on "${currentLabel}"…`);
+        try {
+          const prep = sourceToRgba(currentImg, { maxEdge: 768 });
+          const res = await engine.segment({
+            ...prep,
+            dtype: "q8",
+            threshold: Number(threshRange.value) || DEFAULT_THRESHOLD,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          q8Res = res;
+          renderViews();
+          setStatus(
+            `Threshold sweep ready for "${currentLabel}" (${res.inferMs} ms q8 WASM, nanCount=${res.nanCount}).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Inference failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runPrecisionDiff() {
+        if (!modelReady || !currentImg || busy || readingFile) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running real q8 (0.22 MB) + fp32 (0.46 MB) comparison on "${currentLabel}"…`);
+        try {
+          const prep = sourceToRgba(currentImg, { maxEdge: 768 });
+          const thr = Number(threshRange.value) || DEFAULT_THRESHOLD;
+          const rQ8 = await engine.segment({ ...prep, dtype: "q8", threshold: thr });
+          if (mySeq !== runSeq || !modelReady) return;
+          const rFp32 = await engine.segment({ ...prep, dtype: "fp32", threshold: thr });
+          if (mySeq !== runSeq || !modelReady) return;
+          // Restore default q8 session cleanly
+          await engine.load(null, { dtype: "q8" });
+          if (mySeq !== runSeq || !modelReady) return;
+          q8Res = rQ8;
+          fp32Res = rFp32;
+          renderViews();
+          const cmp = computeMaskIoU(q8Res.alphas, fp32Res.alphas, thr);
+          setStatus(
+            `q8 vs fp32 complete on "${currentLabel}": IoU ${(cmp.iou * 100).toFixed(2)}%, MAE ${cmp.meanAbsDiff.toFixed(5)} (${rQ8.inferMs} ms vs ${rFp32.inferMs} ms).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Precision diff failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function adoptImage(img, label, objectUrl = null) {
+        hasInputError = false;
+        runSeq += 1;
+        busy = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        q8Res = null;
+        fp32Res = null;
+        renderViews();
+        syncControls();
+        if (modelReady) await runQ8Pass();
+        else setStatus(`Loaded "${label}". Initialise the model above to inspect thresholds.`);
+      }
+
+      async function selectPreset(preset) {
+        if (busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          await adoptImage(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy || readingFile) return;
+        const myImgSeq = ++imgSeq;
+        readingFile = true;
+        syncControls();
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try {
+              URL.revokeObjectURL(objectUrl);
+            } catch { /* ignore */ }
+            return;
+          }
+          strip.markActive("");
+          await adoptImage(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myImgSeq === imgSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      const strip = renderPresetStrip($("sample-strip"), OVERVIEW_PRESETS, (p) => void selectPreset(p), {
+        activeId: OVERVIEW_PRESETS[0].id,
+      });
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        onReject: (msg) => {
+          imgSeq += 1;
+          readingFile = false;
+          hasInputError = true;
+          syncControls();
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: () => busy || readingFile });
+
+      threshRange.addEventListener("input", () => {
+        $("thresh-out").textContent = Number(threshRange.value).toFixed(2);
+        renderViews();
+      });
+      runBtn.addEventListener("click", () => void runQ8Pass());
+      diffBtn.addEventListener("click", () => void runPrecisionDiff());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "MediaPipe Selfie Segmentation (q8)",
+        model: {
+          modelId: "onnx-community/mediapipe_selfie_segmentation",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { dtype: "q8" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          hasInputError = false;
+          syncControls();
+          setStatus("MediaPipe Selfie Segmentation ready (q8, 0.22 MB).");
+          if (currentImg && !busy && !readingFile && !q8Res) {
+            void runQ8Pass();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          busy = false;
+          engine.dispose("User released model");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("Model released from memory (cached weights remain on device).");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(OVERVIEW_PRESETS[0]);
+    </script>
+  </body>
+</html>
