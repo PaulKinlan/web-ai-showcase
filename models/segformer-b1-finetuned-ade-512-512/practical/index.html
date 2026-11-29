@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/segformer-b1-finetuned-ade-512-512/practical/" />
+    <meta property="og:url" content="https://webai.show/models/segformer-b1-finetuned-ade-512-512/practical/" />
+    <title>Practical: Cancellable FIFO ADE20K Batch Scene Audit · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Queue curated or uploaded photos and run nvidia/segformer-b1-finetuned-ade-512-512 (14.49 MB q8 WASM) in a strict FIFO Web Worker queue with mid-batch Cancel, ADE20K class audit, target checklist, and OWASP-safe CSV / JSON / Markdown exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../segformer-b1.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗺️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">SegFormer-B1 (ADE20K)</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="sb-badges">
+        <span class="sb-badge">use case · practical</span>
+        <span class="sb-badge sb-badge-accent">Xenova/segformer-b1-finetuned-ade-512-512 · q8 WASM</span>
+        <span class="sb-badge">FIFO batch · mid-batch Cancel</span>
+        <span class="sb-badge sb-badge-warn">NVIDIA Source Code License</span>
+      </div>
+      <h1>Practical: Cancellable FIFO Scene-Audit Pipeline</h1>
+      <p class="lede">
+        Queue multiple photos (curated zero-person batches, multi-file upload, drop, Ctrl/⌘ + V paste, or
+        camera snapshots) and run SegFormer-B1 sequentially off the main thread. Cancel mid-batch anytime,
+        audit ADE20K presence &amp; softmax confidence against a target checklist, and export OWASP-safe CSV, JSON, or Markdown.
+      </p>
+      <nav class="ladder-nav" aria-label="SegFormer-B1 use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="../basics/">Basics: Scaling &amp; Stride Ablation</a>
+        <a href="./" aria-current="page">Practical: Batch Scene Audit</a>
+        <a href="../wild/">Wild: Robustness &amp; Confidence Drift</a>
+        <a href="../multi-model/">Multi-model: SegFormer-B1 vs B0</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1 · Batch queue &amp; scene presets</h2>
+        <div id="model-loader"></div>
+
+        <label class="sb-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop photos here, or click / tap to choose several</strong>
+          <span class="muted">Paste (Ctrl/⌘ + V) and Take photo work too. Everything stays on this device.</span>
+          <input
+            id="file-input"
+            type="file"
+            accept="image/*"
+            multiple
+            aria-label="Add photos to the SegFormer-B1 batch audit queue"
+          />
+        </label>
+
+        <div class="sb-row" role="group" aria-label="Curated scene batches">
+          <button type="button" class="secondary" data-preset="interiors">Interiors (3)</button>
+          <button type="button" class="secondary" data-preset="landscapes">Landscapes &amp; transit (3)</button>
+          <button type="button" class="secondary" data-preset="outdoor">Outdoor &amp; texture (3)</button>
+          <button type="button" class="secondary" data-preset="all">All 9 zero-person scenes</button>
+          <button id="cam-open-btn" type="button" class="secondary">Take photo</button>
+        </div>
+
+        <div class="sb-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device. Capture a snapshot to add it to the queue.</p>
+          <div class="sb-row">
+            <button id="cam-snap-btn" type="button" class="primary" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" type="button" class="secondary">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <div class="sb-row">
+          <button id="run-btn" type="button" class="primary" disabled>Run batch</button>
+          <button id="cancel-btn" type="button" class="secondary" disabled>Cancel batch</button>
+          <button id="retry-btn" type="button" class="secondary" disabled>Re-queue failed / cancelled</button>
+          <button id="clear-btn" type="button" class="secondary">Clear queue</button>
+        </div>
+
+        <progress id="queue-progress" class="sb-progress" max="1" value="0" aria-label="Batch queue progress"></progress>
+        <p id="status" class="status" role="status" aria-live="polite">Seeding curated "Interiors" batch…</p>
+
+        <div class="sb-metrics" aria-label="Batch telemetry">
+          <div class="sb-metric"><span>Images</span><strong id="m-total">0</strong></div>
+          <div class="sb-metric"><span>Done</span><strong id="m-done">0</strong></div>
+          <div class="sb-metric"><span>Pending</span><strong id="m-pending">0</strong></div>
+          <div class="sb-metric"><span>Cancelled / err</span><strong id="m-failed">0</strong></div>
+          <div class="sb-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+          <div class="sb-metric"><span>Unique classes</span><strong id="m-classes">0</strong></div>
+        </div>
+
+        <div class="sb-table-wrap">
+          <table class="sb-table sb-queue-table">
+            <caption>FIFO audit queue — press a photo name to inspect its semantic mask</caption>
+            <thead>
+              <tr>
+                <th scope="col" class="sb-col-opt">#</th>
+                <th scope="col">Image</th>
+                <th scope="col" class="sb-col-opt">Size</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="sb-col-opt">Latency</th>
+                <th scope="col"><span class="visually-hidden">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody">
+              <tr><td colspan="6" class="muted">The queue is empty.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inv-h">
+        <h2 id="inv-h">2 · Aggregated ADE20K audit &amp; target checklist</h2>
+        <div class="sb-row">
+          <div class="sb-field">
+            <label for="min-cov">Minimum class share: <output id="min-cov-out" for="min-cov">0.50%</output></label>
+            <input id="min-cov" type="range" min="0" max="10" step="0.25" value="0.5" />
+          </div>
+        </div>
+
+        <div class="sb-row">
+          <div class="sb-field">
+            <label for="target-select">Target ADE20K class checklist</label>
+            <select id="target-select"></select>
+          </div>
+          <button id="target-add" type="button" class="secondary">Add target</button>
+          <button id="target-clear" type="button" class="secondary">Clear checklist</button>
+        </div>
+        <div class="sb-chips" id="target-chips" role="group" aria-label="Target checklist items — press to remove"></div>
+        <p id="checklist-summary" class="muted" role="status" aria-live="polite"></p>
+
+        <div class="sb-table-wrap">
+          <table class="sb-table">
+            <caption>Aggregated ADE20K class presence, mean share &amp; softmax confidence</caption>
+            <thead>
+              <tr>
+                <th scope="col">ADE20K ID</th>
+                <th scope="col">Class</th>
+                <th scope="col">Group</th>
+                <th scope="col">Images present</th>
+                <th scope="col">Mean share</th>
+                <th scope="col">Mean conf</th>
+              </tr>
+            </thead>
+            <tbody id="inv-tbody">
+              <tr><td colspan="6" class="muted">Run the batch to aggregate ADE20K classes.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="sb-row">
+          <button id="exp-csv" type="button" class="secondary" disabled>Classes CSV</button>
+          <button id="exp-bcsv" type="button" class="secondary" disabled>Batch CSV</button>
+          <button id="exp-json" type="button" class="secondary" disabled>Batch JSON</button>
+          <button id="exp-md" type="button" class="secondary" disabled>Markdown report</button>
+        </div>
+        <p id="export-status" class="muted" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="preview-h">
+        <h2 id="preview-h">3 · Scene mask preview</h2>
+        <p id="preview-caption" class="muted">Select an image from the queue to inspect its semantic mask.</p>
+        <div class="sb-stage">
+          <canvas id="preview" role="img" aria-label="Selected batch photo with SegFormer-B1 semantic overlay" width="640" height="360"></canvas>
+        </div>
+        <div class="sb-class-list" id="preview-legend" role="list" aria-label="Classes in selected batch photo"></div>
+        <details class="show-code" data-src="../segformer-b1-core.mjs" data-lines="977-1058" data-label="segformer-b1-core.mjs — aggregateBatchSegmentation()">
+          <summary>Show the code — batch ADE20K audit &amp; target checklist aggregator</summary>
+        </details>
+        <details class="show-code" data-src="../segformer-b1-core.mjs" data-lines="1415-1419" data-label="segformer-b1-core.mjs — escapeCsvCell()">
+          <summary>Show the code — OWASP spreadsheet formula-injection neutraliser</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild →</a> ·
+      <a href="../">Overview</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        ADE20K_LABELS,
+        aggregateBatchSegmentation,
+        formatBatchCsv,
+        formatBatchJson,
+        formatBatchMarkdown,
+        formatClassesCsv,
+        MAX_FRAME_EDGE,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+        summarizeQueue,
+      } from "../segformer-b1-core.mjs";
+      import {
+        downloadText,
+        drawSegmentationScene,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        releaseResultResources,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        SegformerB1Engine,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../segformer-b1-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const minCovRange = $("min-cov");
+      const fileInput = $("file-input");
+      const previewCanvas = $("preview");
+
+      const engine = new SegformerB1Engine();
+      let modelReady = false;
+      let running = false;
+      let cancelRequested = false;
+      let isReading = false;
+      let batchSeq = 0;
+      let itemSeq = 0;
+      let selectedItemId = null;
+      const items = [];
+      const targets = new Set(["sky", "wall", "floor", "tree", "building", "bed", "chair"]);
+
+      const PRESET_GROUPS = {
+        interiors: ["obj-room", "obj-cat", "food-pizza"],
+        landscapes: ["obj-river", "night-city", "mountain-landscape"],
+        outdoor: ["bicycle-object", "dog-outdoor", "wood-texture"],
+        all: SAMPLE_PHOTOS.map((s) => s.id),
+      };
+
+      const isLocked = () => running || isReading;
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+      const emptyRow = (tbody, cols, text) => {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      };
+
+      for (const l of ADE20K_LABELS) {
+        const opt = document.createElement("option");
+        opt.value = l;
+        opt.textContent = l;
+        $("target-select").append(opt);
+      }
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: isLocked,
+        onSnapshot: (snapCanvas) => {
+          clearInputError();
+          const item = {
+            id: ++itemSeq,
+            name: `camera-snapshot-${itemSeq}.png`,
+            src: snapCanvas,
+            objectUrl: null,
+            thumbUrl: snapCanvas.toDataURL("image/jpeg", 0.7),
+            width: snapCanvas.width,
+            height: snapCanvas.height,
+            status: "queued",
+            ms: 0,
+            meanConf: 0,
+            classes: [],
+            result: null,
+            error: "",
+          };
+          items.push(item);
+          selectedItemId = item.id;
+          render();
+          setStatus(`Added camera snapshot (${snapCanvas.width}×${snapCanvas.height}) to queue.`);
+          if (modelReady && !running) void runBatch();
+        },
+      });
+
+      function cleanupItem(it) {
+        releaseResultResources(it.result);
+        it.result = null;
+        if (it.objectUrl) {
+          try { URL.revokeObjectURL(it.objectUrl); } catch { /* ignore */ }
+          it.objectUrl = null;
+        }
+      }
+
+      function syncControls() {
+        const sum = summarizeQueue(items);
+        $("run-btn").disabled = !modelReady || running || sum.queued === 0;
+        $("cancel-btn").disabled = !running;
+        $("retry-btn").disabled = running || (sum.error + sum.cancelled === 0);
+        $("clear-btn").disabled = running || items.length === 0;
+        fileInput.disabled = isLocked();
+        for (const b of document.querySelectorAll("[data-preset]")) b.disabled = isLocked();
+        camCtl.sync();
+        const doneCount = sum.done;
+        $("exp-csv").disabled = doneCount === 0;
+        $("exp-bcsv").disabled = doneCount === 0;
+        $("exp-json").disabled = doneCount === 0;
+        $("exp-md").disabled = doneCount === 0;
+      }
+
+      function renderQueue() {
+        const tbody = $("queue-tbody");
+        if (!items.length) {
+          emptyRow(tbody, 6, "The queue is empty — add curated scenes or upload/drop/paste photos.");
+          return;
+        }
+        const minFrac = Number(minCovRange.value) / 100;
+        tbody.replaceChildren(...items.map((it, idx) => {
+          const tr = document.createElement("tr");
+          if (it.id === selectedItemId) tr.setAttribute("aria-current", "true");
+
+          const tdName = document.createElement("td");
+          const pick = document.createElement("button");
+          pick.type = "button";
+          pick.className = "secondary sb-name";
+          pick.setAttribute("aria-pressed", it.id === selectedItemId ? "true" : "false");
+          if (it.thumbUrl) {
+            const img = document.createElement("img");
+            img.src = it.thumbUrl;
+            img.alt = "";
+            img.className = "sb-thumb";
+            pick.append(img);
+          }
+          const span = document.createElement("span");
+          span.textContent = it.name;
+          pick.append(span);
+          pick.addEventListener("click", () => {
+            selectedItemId = it.id;
+            render();
+          });
+          tdName.append(pick);
+
+          const tdStatus = document.createElement("td");
+          if (it.status === "done") {
+            const kept = it.classes.filter((c) => c.coverage >= minFrac).length;
+            tdStatus.textContent = `${kept} cls (${(it.meanConf * 100).toFixed(0)}%)`;
+            tdStatus.className = "sb-good";
+          } else if (it.status === "running") {
+            tdStatus.textContent = "Running…";
+          } else if (it.status === "error") {
+            tdStatus.textContent = "Error";
+            tdStatus.className = "sb-bad";
+            if (it.error) {
+              const small = document.createElement("span");
+              small.className = "sb-err-text";
+              small.textContent = it.error;
+              tdStatus.append(small);
+            }
+          } else if (it.status === "cancelled") {
+            tdStatus.textContent = "Cancelled";
+            tdStatus.className = "sb-warn";
+          } else {
+            tdStatus.textContent = "Queued";
+            tdStatus.className = "muted";
+          }
+
+          const tdRm = document.createElement("td");
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "secondary";
+          rm.textContent = "Remove";
+          rm.disabled = running;
+          rm.setAttribute("aria-label", `Remove ${it.name}`);
+          rm.addEventListener("click", () => {
+            if (running) return;
+            const i = items.findIndex((x) => x.id === it.id);
+            if (i >= 0) {
+              cleanupItem(items[i]);
+              items.splice(i, 1);
+              if (selectedItemId === it.id) selectedItemId = items[0]?.id ?? null;
+              render();
+            }
+          });
+          tdRm.append(rm);
+
+          tr.append(
+            cell(String(idx + 1), "sb-mono sb-col-opt"),
+            tdName,
+            cell(it.width ? `${it.width}×${it.height}` : "–", "sb-mono sb-col-opt"),
+            tdStatus,
+            cell(it.ms ? `${it.ms} ms` : "–", "sb-mono sb-col-opt"),
+            tdRm,
+          );
+          return tr;
+        }));
+      }
+
+      function renderInventoryAndChecklist() {
+        const minCov = Number(minCovRange.value);
+        const inv = aggregateBatchSegmentation(items, { minCoveragePct: minCov, targets });
+        $("m-classes").textContent = String(inv.uniqueClasses);
+
+        $("target-chips").replaceChildren(...inv.checklist.map((c) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `sb-chip ${inv.imageCount ? (c.found ? "sb-chip-found" : "sb-chip-missing") : ""}`;
+          btn.textContent = inv.imageCount
+            ? `${c.label}: ${c.found ? `${c.images}/${inv.imageCount} (${c.meanCoveragePct.toFixed(1)}%)` : "0"}`
+            : `${c.label} ×`;
+          btn.setAttribute("aria-label", `Remove ${c.label} from checklist`);
+          btn.addEventListener("click", () => {
+            targets.delete(c.label);
+            renderInventoryAndChecklist();
+          });
+          return btn;
+        }));
+
+        const foundN = inv.checklist.filter((c) => c.found).length;
+        $("checklist-summary").textContent = inv.imageCount
+          ? `Checklist: ${foundN}/${inv.checklist.length} target ADE20K classes present across ${inv.imageCount} completed scene(s).`
+          : `Checklist tracks ${targets.size} ADE20K class(es); run the batch to evaluate presence.`;
+
+        if (!inv.classes.length) {
+          emptyRow(
+            $("inv-tbody"),
+            6,
+            inv.imageCount ? `No ADE20K classes ≥ ${minCov.toFixed(2)}% in completed scenes.` : "Run the batch to aggregate ADE20K classes.",
+          );
+          return inv;
+        }
+        $("inv-tbody").replaceChildren(...inv.classes.slice(0, 40).map((c) => {
+          const tr = document.createElement("tr");
+          const clsCell = cell("");
+          const sw = document.createElement("span");
+          sw.className = "sb-swatch";
+          sw.style.background = c.color;
+          sw.style.display = "inline-block";
+          sw.style.marginInlineEnd = "0.4rem";
+          clsCell.append(sw, document.createTextNode(c.label));
+          tr.append(
+            cell(`#${c.id}`, "sb-mono"),
+            clsCell,
+            cell(c.group),
+            cell(`${c.images} / ${inv.imageCount}`, "sb-mono"),
+            cell(`${c.meanCoveragePct.toFixed(2)}%`, "sb-mono"),
+            cell(`${(c.meanConf * 100).toFixed(1)}%`, "sb-mono"),
+          );
+          return tr;
+        }));
+        return inv;
+      }
+
+      function renderPreview() {
+        const it = items.find((x) => x.id === selectedItemId) || items[0] || null;
+        if (!it || !it.src) {
+          $("preview-caption").textContent = "Select an image from the queue to inspect its semantic mask.";
+          const ctx = previewCanvas.getContext("2d");
+          ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+          $("preview-legend").replaceChildren();
+          return;
+        }
+        selectedItemId = it.id;
+        const minFrac = Number(minCovRange.value) / 100;
+        const kept = it.status === "done" ? it.classes.filter((c) => c.coverage >= minFrac) : [];
+        const allowed = it.status === "done" && minFrac > 0 ? new Set(kept.map((c) => c.id)) : null;
+        drawSegmentationScene(previewCanvas, it.src, it.result, { opacity: 0.62, allowedClassIds: allowed });
+        $("preview-caption").textContent = it.status === "done"
+          ? `${it.name} — ${kept.length} classes ≥ ${(minFrac * 100).toFixed(2)}% in ${it.ms} ms (mean conf ${(it.meanConf * 100).toFixed(1)}%)`
+          : `${it.name} (${it.status})`;
+        $("preview-legend").replaceChildren(...kept.slice(0, 14).map((c) => {
+          const pill = document.createElement("span");
+          pill.className = "sb-class-btn";
+          pill.setAttribute("role", "listitem");
+          const sw = document.createElement("span");
+          sw.className = "sb-swatch";
+          sw.style.background = `rgb(${c.r} ${c.g} ${c.b})`;
+          const txt = document.createTextNode(`${c.label} `);
+          const pct = document.createElement("span");
+          pct.className = "sb-pct";
+          pct.textContent = `${(c.coverage * 100).toFixed(1)}%`;
+          pill.append(sw, txt, pct);
+          return pill;
+        }));
+      }
+
+      function render() {
+        $("min-cov-out").textContent = `${Number(minCovRange.value).toFixed(2)}%`;
+        const sum = summarizeQueue(items);
+        $("m-total").textContent = String(sum.total);
+        $("m-done").textContent = String(sum.done);
+        $("m-pending").textContent = String(sum.pending);
+        $("m-failed").textContent = String(sum.error + sum.cancelled);
+        $("m-ms").textContent = sum.meanMs ? `${sum.meanMs} ms` : "–";
+        const finished = sum.done + sum.error + sum.cancelled;
+        $("queue-progress").max = Math.max(1, sum.total);
+        $("queue-progress").value = finished;
+        renderQueue();
+        renderInventoryAndChecklist();
+        renderPreview();
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || running) return;
+        clearInputError();
+        const myBatch = ++batchSeq;
+        running = true;
+        cancelRequested = false;
+        syncControls();
+
+        try {
+          let item;
+          while (!cancelRequested && modelReady && myBatch === batchSeq && (item = items.find((x) => x.status === "queued"))) {
+            item.status = "running";
+            item.error = "";
+            selectedItemId = item.id;
+            render();
+            setStatus(`Segmenting ${item.name}…`);
+            try {
+              const prep = prepareRgb(item.src, { maxEdge: MAX_FRAME_EDGE });
+              const res = await engine.segment({
+                rgb: prep.rgb,
+                width: prep.width,
+                height: prep.height,
+              });
+              if (myBatch !== batchSeq || !modelReady) {
+                releaseResultResources(res);
+                item.status = "cancelled";
+                break;
+              }
+              releaseResultResources(item.result);
+              item.result = res;
+              item.classes = res.classes;
+              item.meanConf = res.meanConf;
+              item.ms = res.ms;
+              item.status = "done";
+            } catch (err) {
+              if (err?.isDisposed || myBatch !== batchSeq) {
+                item.status = "cancelled";
+                break;
+              }
+              item.status = "error";
+              item.error = err?.message || String(err);
+            }
+            render();
+            await yieldToMain();
+          }
+
+          if (myBatch !== batchSeq) return;
+          if (cancelRequested) {
+            for (const it of items) {
+              if (it.status === "queued" || it.status === "running") it.status = "cancelled";
+            }
+            render();
+            const sum = summarizeQueue(items);
+            setStatus(`Batch cancelled — ${sum.done} completed, ${sum.cancelled} cancelled.`);
+          } else if (modelReady) {
+            const sum = summarizeQueue(items);
+            setStatus(`Batch finished: ${sum.done} segmented, ${sum.error} error(s), mean ${sum.meanMs} ms/image.`, sum.error ? "err" : "ok");
+          }
+        } finally {
+          if (myBatch === batchSeq) {
+            running = false;
+            cancelRequested = false;
+            render();
+          }
+        }
+      }
+
+      async function seedPreset(key) {
+        if (isLocked()) return;
+        clearInputError();
+        const ids = PRESET_GROUPS[key] || PRESET_GROUPS.interiors;
+        const selected = SAMPLE_PHOTOS.filter((s) => ids.includes(s.id));
+        isReading = true;
+        syncControls();
+        setStatus(`Loading ${selected.length} curated scene(s)…`);
+        try {
+          for (const s of selected) {
+            const img = await loadImageElement(resolveMediaUrl(s.path));
+            items.push({
+              id: ++itemSeq,
+              name: `${s.id}.jpg`,
+              src: img,
+              objectUrl: null,
+              thumbUrl: resolveMediaUrl(s.path),
+              width: img.naturalWidth,
+              height: img.naturalHeight,
+              status: "queued",
+              ms: 0,
+              meanConf: 0,
+              classes: [],
+              result: null,
+              error: "",
+            });
+          }
+          if (!selectedItemId && items.length) selectedItemId = items[0].id;
+          render();
+          setStatus(`Queued ${selected.length} scene(s).`);
+          if (modelReady) void runBatch();
+        } catch (err) {
+          setStatus(`Failed to load preset: ${err?.message || err}`, "err");
+        } finally {
+          isReading = false;
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const list = [...(files || [])].filter(Boolean);
+        if (!list.length || isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        isReading = true;
+        syncControls();
+        setStatus(`Decoding ${list.length} file(s)…`);
+        let added = 0;
+        let lastErr = "";
+        try {
+          for (const file of list) {
+            try {
+              const { img, objectUrl, name } = await loadImageFile(file);
+              items.push({
+                id: ++itemSeq,
+                name,
+                src: img,
+                objectUrl,
+                thumbUrl: objectUrl,
+                width: img.naturalWidth,
+                height: img.naturalHeight,
+                status: "queued",
+                ms: 0,
+                meanConf: 0,
+                classes: [],
+                result: null,
+                error: "",
+              });
+              selectedItemId = itemSeq;
+              added += 1;
+            } catch (err) {
+              lastErr = err?.message || String(err);
+            }
+          }
+          render();
+          if (added && !lastErr) {
+            setStatus(`Added ${added} photo(s) to queue.`);
+            if (modelReady) void runBatch();
+          } else if (added && lastErr) {
+            setStatus(`Added ${added} photo(s); one file failed: ${lastErr}`, "err");
+          } else if (lastErr) {
+            setStatus(`Image error: ${lastErr}`, "err");
+          }
+        } finally {
+          isReading = false;
+          fileInput.value = "";
+          syncControls();
+        }
+      }
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked,
+        onReject: (msg, { locked = false } = {}) => setStatus(msg, locked ? "" : "err"),
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: isLocked, multiple: true });
+
+      for (const b of document.querySelectorAll("[data-preset]")) {
+        b.addEventListener("click", () => void seedPreset(b.dataset.preset));
+      }
+      minCovRange.addEventListener("input", render);
+      $("run-btn").addEventListener("click", () => void runBatch());
+      $("cancel-btn").addEventListener("click", () => {
+        if (!running) return;
+        cancelRequested = true;
+        setStatus("Cancelling after active image finishes…");
+      });
+      $("retry-btn").addEventListener("click", () => {
+        if (running) return;
+        for (const it of items) {
+          if (it.status === "error" || it.status === "cancelled") {
+            it.status = "queued";
+            it.error = "";
+          }
+        }
+        render();
+        if (modelReady) void runBatch();
+      });
+      $("clear-btn").addEventListener("click", () => {
+        if (running) return;
+        for (const it of items) cleanupItem(it);
+        items.length = 0;
+        selectedItemId = null;
+        render();
+        setStatus("Queue cleared.");
+      });
+      $("target-add").addEventListener("click", () => {
+        targets.add($("target-select").value);
+        renderInventoryAndChecklist();
+      });
+      $("target-clear").addEventListener("click", () => {
+        targets.clear();
+        renderInventoryAndChecklist();
+      });
+
+      $("exp-csv").addEventListener("click", () => {
+        const inv = aggregateBatchSegmentation(items, { minCoveragePct: Number(minCovRange.value), targets });
+        const selected = items.find((x) => x.id === selectedItemId && x.status === "done") || inv.perImage[0];
+        if (!selected) return;
+        downloadText(
+          formatClassesCsv(selected.classes, {
+            name: selected.name,
+            width: selected.width,
+            height: selected.height,
+          }),
+          "segformer-b1-scene-classes.csv",
+          "text/csv;charset=utf-8",
+        );
+        $("export-status").textContent = "Exported OWASP-safe scene classes CSV.";
+      });
+      $("exp-bcsv").addEventListener("click", () => {
+        const inv = aggregateBatchSegmentation(items, { minCoveragePct: Number(minCovRange.value), targets });
+        if (!inv.imageCount) return;
+        downloadText(formatBatchCsv(inv), "segformer-b1-batch-audit.csv", "text/csv;charset=utf-8");
+        $("export-status").textContent = "Exported OWASP-safe batch audit CSV.";
+      });
+      $("exp-json").addEventListener("click", () => {
+        const inv = aggregateBatchSegmentation(items, { minCoveragePct: Number(minCovRange.value), targets });
+        if (!inv.imageCount) return;
+        downloadText(
+          formatBatchJson(inv, { minCoveragePct: Number(minCovRange.value) }),
+          "segformer-b1-batch-audit.json",
+          "application/json;charset=utf-8",
+        );
+        $("export-status").textContent = "Exported batch audit JSON.";
+      });
+      $("exp-md").addEventListener("click", () => {
+        const inv = aggregateBatchSegmentation(items, { minCoveragePct: Number(minCovRange.value), targets });
+        if (!inv.imageCount) return;
+        downloadText(formatBatchMarkdown(inv), "segformer-b1-batch-audit.md", "text/markdown;charset=utf-8");
+        $("export-status").textContent = "Exported Markdown scene audit report.";
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SegFormer-B1 (ADE20K)",
+        model: {
+          modelId: "Xenova/segformer-b1-finetuned-ade-512-512",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          if (!statusEl.classList.contains("err")) {
+            setStatus("SegFormer-B1 ready (WASM q8, 14.49 MB).");
+          }
+          if (summarizeQueue(items).queued > 0 && !running) void runBatch();
+        },
+        onError: (err) => {
+          modelReady = false;
+          running = false;
+          cancelRequested = false;
+          for (const it of items) {
+            if (it.status === "running") it.status = "cancelled";
+          }
+          render();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+          }
+        },
+        dispose: async () => {
+          batchSeq += 1;
+          modelReady = false;
+          running = false;
+          cancelRequested = false;
+          engine.dispose("SegFormer-B1 released from memory");
+        },
+        onDispose: () => {
+          batchSeq += 1;
+          modelReady = false;
+          running = false;
+          cancelRequested = false;
+          for (const it of items) {
+            if (it.status === "running") it.status = "cancelled";
+          }
+          render();
+          setStatus("SegFormer-B1 released from memory. Reload to keep processing batches.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        batchSeq += 1;
+        camCtl.destroy();
+        for (const it of items) cleanupItem(it);
+        revokePendingDownloads();
+        engine.dispose("Page closed");
+      });
+
+      void seedPreset("interiors");
+    </script>
+  </body>
+</html>

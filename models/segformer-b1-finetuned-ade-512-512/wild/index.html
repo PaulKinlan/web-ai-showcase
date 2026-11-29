@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/segformer-b1-finetuned-ade-512-512/wild/" />
+    <meta property="og:url" content="https://webai.show/models/segformer-b1-finetuned-ade-512-512/wild/" />
+    <title>Wild: SegFormer-B1 Robustness &amp; Confidence-Drift Suite · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test nvidia/segformer-b1-finetuned-ade-512-512 (14.49 MB q8 WASM) across low light, motion blur, 0.25x downscale, border crop, harsh contrast, heavy JPEG blockiness, and custom occlusion — measuring pixel agreement, mIoU, class retention, and softmax confidence drift."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../segformer-b1.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗺️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">SegFormer-B1 (ADE20K)</a>
+      <span aria-hidden="true">/</span>
+      <span>Wild</span>
+    </nav>
+
+    <header>
+      <div class="sb-badges">
+        <span class="sb-badge">use case · wild</span>
+        <span class="sb-badge sb-badge-accent">Xenova/segformer-b1-finetuned-ade-512-512 · q8 WASM</span>
+        <span class="sb-badge">Empirical mIoU &amp; softmax confidence drift</span>
+        <span class="sb-badge sb-badge-warn">NVIDIA Source Code License</span>
+      </div>
+      <h1>Wild: Empirical Robustness &amp; Softmax Confidence-Drift Suite</h1>
+      <p class="lede">
+        Every perturbation renders deterministically in the exact same bounded <code>(W × H)</code> frame as the
+        clean baseline, runs SegFormer-B1 live in a Web Worker, and measures pixel agreement, macro
+        class mIoU, class retention, and mean softmax confidence drift from the <code>128×128</code> decoder logits.
+      </p>
+      <nav class="ladder-nav" aria-label="SegFormer-B1 use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="../basics/">Basics: Scaling &amp; Stride Ablation</a>
+        <a href="../practical/">Practical: Batch Scene Audit</a>
+        <a href="./" aria-current="page">Wild: Robustness &amp; Confidence Drift</a>
+        <a href="../multi-model/">Multi-model: SegFormer-B1 vs B0</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="probe-h">
+        <h2 id="probe-h">1 · Select scene &amp; degradation probe</h2>
+        <div id="model-loader"></div>
+
+        <div class="sb-samples sample-strip" id="samples" role="group" aria-label="Curated zero-person scenes"></div>
+
+        <label class="sb-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop, paste, or choose your own photo to stress-test</strong>
+          <span class="muted">Ctrl/⌘ + V paste and live camera snapshot work too. Everything stays on this device.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Choose a photo for SegFormer-B1 robustness suite" />
+        </label>
+
+        <div class="sb-row">
+          <button id="cam-open-btn" type="button" class="secondary">Take photo</button>
+          <button id="run-probe-btn" type="button" class="primary" disabled>Run active probe</button>
+          <button id="run-suite-btn" type="button" class="secondary" disabled>Run all 6 probes</button>
+          <button id="cancel-btn" type="button" class="secondary" hidden>Cancel suite</button>
+          <button id="exp-json" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="sb-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device.</p>
+          <div class="sb-row">
+            <button id="cam-snap-btn" type="button" class="primary" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" type="button" class="secondary">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <div class="sb-chips" id="probe-chips" role="group" aria-label="Degradation probe presets"></div>
+
+        <div class="sb-row">
+          <div class="sb-field">
+            <label for="blur-r">Motion / defocus blur (px): <output id="blur-out" for="blur-r">0.0</output></label>
+            <input id="blur-r" type="range" min="0" max="6" step="0.5" value="0" />
+          </div>
+          <div class="sb-field">
+            <label for="bright-r">Brightness (%): <output id="bright-out" for="bright-r">100</output></label>
+            <input id="bright-r" type="range" min="25" max="140" step="5" value="100" />
+          </div>
+          <div class="sb-field">
+            <label for="contrast-r">Contrast (%): <output id="contrast-out" for="contrast-r">100</output></label>
+            <input id="contrast-r" type="range" min="35" max="180" step="5" value="100" />
+          </div>
+          <div class="sb-field">
+            <label for="occ-r">Center occlusion (%): <output id="occ-out" for="occ-r">0</output></label>
+            <input id="occ-r" type="range" min="0" max="50" step="5" value="0" />
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading a curated scene…</p>
+
+        <div class="sb-compare-grid">
+          <article class="sb-compare-card" aria-labelledby="base-h">
+            <h3 id="base-h">Clean baseline mask</h3>
+            <canvas id="base-canvas" role="img" aria-label="Clean baseline semantic segmentation mask"></canvas>
+          </article>
+          <article class="sb-compare-card" aria-labelledby="deg-h">
+            <h3 id="deg-h">Degraded probe mask</h3>
+            <canvas id="probe-canvas" role="img" aria-label="Degraded probe semantic segmentation mask"></canvas>
+          </article>
+          <article class="sb-compare-card" aria-labelledby="diff-h">
+            <h3 id="diff-h">Pixel agreement map (green = match, red = flip)</h3>
+            <canvas id="diff-canvas" role="img" aria-label="Pixel-level semantic label agreement heatmap"></canvas>
+          </article>
+        </div>
+
+        <div class="sb-metrics" aria-label="Probe retention metrics">
+          <div class="sb-metric"><span>Pixel agreement</span><strong id="m-acc">–</strong></div>
+          <div class="sb-metric"><span>Mean class IoU</span><strong id="m-miou">–</strong></div>
+          <div class="sb-metric"><span>Class retention</span><strong id="m-ret">–</strong></div>
+          <div class="sb-metric"><span>Retained / base</span><strong id="m-counts">–</strong></div>
+          <div class="sb-metric"><span>Mean conf drift</span><strong id="m-drift">–</strong></div>
+          <div class="sb-metric"><span>Probe latency</span><strong id="m-ms">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="table-h">
+        <h2 id="table-h">2 · Empirical robustness &amp; confidence-drift ledger</h2>
+        <div class="sb-table-wrap">
+          <table class="sb-table">
+            <caption>Measured pixel agreement, macro IoU, class retention &amp; softmax confidence shift across probes</caption>
+            <thead>
+              <tr>
+                <th scope="col">Probe</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Pixel agree</th>
+                <th scope="col">Mean IoU</th>
+                <th scope="col">Retained / Base</th>
+                <th scope="col">Conf drift</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="suite-tbody">
+              <tr><td colspan="7" class="muted">Run the active probe or full 6-probe suite to record robustness metrics.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../segformer-b1-core.mjs" data-lines="1165-1259" data-label="segformer-b1-core.mjs — computeSegmentationDrift()">
+          <summary>Show the code — pixel agreement, macro mIoU &amp; softmax confidence drift engine</summary>
+        </details>
+        <details class="show-code" data-src="../segformer-b1-client.js" data-lines="642-712" data-label="segformer-b1-client.js — renderProbeFrame()">
+          <summary>Show the code — aligned-frame perturbation renderer</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        computeSegmentationDrift,
+        formatComparisonJson,
+        MAX_FRAME_EDGE,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+        WILD_DEGRADATION_PROBES,
+      } from "../segformer-b1-core.mjs";
+      import {
+        downloadText,
+        drawDiffOverlay,
+        drawSegmentationScene,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        releaseResultResources,
+        renderPresetStrip,
+        renderProbeFrame,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        SegformerB1Engine,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../segformer-b1-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const blurR = $("blur-r");
+      const brightR = $("bright-r");
+      const contrastR = $("contrast-r");
+      const occR = $("occ-r");
+
+      const engine = new SegformerB1Engine();
+      let modelReady = false;
+      let busy = false;
+      let suiteRunning = false;
+      let cancelRequested = false;
+      let isReading = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let activeProbeId = "low-light";
+      let baselineRun = null;
+      let probeRun = null;
+      const suiteResults = new Map();
+
+      const isLocked = () => busy || suiteRunning || isReading;
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function resetProbeMetrics() {
+        for (const id of ["m-acc", "m-miou", "m-ret", "m-counts", "m-drift", "m-ms"]) {
+          $(id).textContent = "–";
+        }
+      }
+
+      function clearSuiteResults() {
+        releaseResultResources(baselineRun?.result);
+        releaseResultResources(probeRun?.result);
+        for (const entry of suiteResults.values()) releaseResultResources(entry.result);
+        baselineRun = null;
+        probeRun = null;
+        suiteResults.clear();
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: isLocked,
+        onSnapshot: (snapCanvas) => {
+          imgSeq += 1;
+          clearInputError();
+          strip.markActive("");
+          $("drop-title").textContent = `Camera snapshot (${snapCanvas.width}×${snapCanvas.height})`;
+          void setSource(snapCanvas, "camera-snapshot.png");
+        },
+      });
+
+      function currentProbeSpec() {
+        const preset = WILD_DEGRADATION_PROBES.find((p) => p.id === activeProbeId);
+        if (preset) return preset;
+        return {
+          id: "custom",
+          label: "Custom perturbation",
+          kind: "Custom",
+          scale: 1,
+          blurPx: Number(blurR.value) || 0,
+          brightnessPct: Number(brightR.value) || 100,
+          contrastPct: Number(contrastR.value) || 100,
+          occFraction: (Number(occR.value) || 0) / 100,
+          borderCropFrac: 0,
+          jpegDownscale: 1,
+        };
+      }
+
+      function applyProbeSliders(spec) {
+        blurR.value = String(spec.blurPx || 0);
+        brightR.value = String(spec.brightnessPct || 100);
+        contrastR.value = String(spec.contrastPct || 100);
+        occR.value = String(Math.round((spec.occFraction || 0) * 100));
+        $("blur-out").textContent = Number(blurR.value).toFixed(1);
+        $("bright-out").textContent = String(brightR.value);
+        $("contrast-out").textContent = String(contrastR.value);
+        $("occ-out").textContent = String(occR.value);
+      }
+
+      function renderProbeChips() {
+        const chips = WILD_DEGRADATION_PROBES.slice(1).map((p) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sb-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", activeProbeId === p.id ? "true" : "false");
+          btn.disabled = isLocked();
+          btn.addEventListener("click", () => {
+            activeProbeId = p.id;
+            releaseResultResources(probeRun?.result);
+            probeRun = null;
+            applyProbeSliders(p);
+            renderProbeChips();
+            drawPreviewPair();
+            if (modelReady && source && !isLocked()) void runSingleProbe(p);
+          });
+          return btn;
+        });
+        $("probe-chips").replaceChildren(...chips);
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        fileInput.disabled = locked;
+        strip.setDisabled(locked);
+        camCtl.sync();
+        blurR.disabled = locked;
+        brightR.disabled = locked;
+        contrastR.disabled = locked;
+        occR.disabled = locked;
+        $("run-probe-btn").disabled = !modelReady || locked || !source;
+        $("run-suite-btn").disabled = !modelReady || locked || !source;
+        $("cancel-btn").hidden = !suiteRunning;
+        $("exp-json").disabled = suiteResults.size === 0 && !probeRun;
+        renderProbeChips();
+      }
+
+      function formatDriftPp(drift) {
+        const pp = drift * 100;
+        return `${pp >= 0 ? "+" : ""}${pp.toFixed(1)} pp`;
+      }
+
+      function renderSuiteTable() {
+        const tbody = $("suite-tbody");
+        if (!suiteResults.size) {
+          const tr = document.createElement("tr");
+          const td = cell("Run the active probe or full 6-probe suite to record robustness metrics.", "muted");
+          td.colSpan = 7;
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        tbody.replaceChildren(...[...suiteResults.values()].map((entry) => {
+          const tr = document.createElement("tr");
+          if (entry.probe.id === activeProbeId) tr.setAttribute("aria-current", "true");
+          tr.append(
+            cell(entry.probe.label),
+            cell(entry.probe.kind),
+            cell(`${(entry.drift.pixelAgreement * 100).toFixed(1)}%`, "sb-mono"),
+            cell(`${(entry.drift.meanIou * 100).toFixed(1)}%`, "sb-mono"),
+            cell(`${entry.drift.retainedClassCount} / ${entry.drift.baseClassCount}`, "sb-mono"),
+            cell(formatDriftPp(entry.drift.meanConfDrift), "sb-mono"),
+            cell(`${entry.result.ms} ms`, "sb-mono"),
+          );
+          return tr;
+        }));
+      }
+
+      function drawPreviewPair() {
+        $("blur-out").textContent = Number(blurR.value).toFixed(1);
+        $("bright-out").textContent = String(brightR.value);
+        $("contrast-out").textContent = String(contrastR.value);
+        $("occ-out").textContent = String(occR.value);
+
+        if (!source) {
+          resetProbeMetrics();
+          return;
+        }
+
+        const basePrep = baselineRun ? baselineRun.canvas : prepareRgb(source, { maxEdge: MAX_FRAME_EDGE }).canvas;
+        drawSegmentationScene($("base-canvas"), basePrep, baselineRun?.result || null, { opacity: 0.6 });
+
+        const spec = currentProbeSpec();
+        const probeValid = Boolean(probeRun && probeRun.probe.id === spec.id);
+        const probeFrame = probeValid
+          ? probeRun.canvas
+          : renderProbeFrame(source, spec, { maxEdge: MAX_FRAME_EDGE }).canvas;
+        drawSegmentationScene($("probe-canvas"), probeFrame, probeValid ? probeRun.result : null, { opacity: 0.6 });
+
+        if (baselineRun?.result && probeValid && probeRun?.result) {
+          const drift = computeSegmentationDrift(
+            baselineRun.result.labelMap,
+            baselineRun.result.confMap,
+            probeRun.result.labelMap,
+            probeRun.result.confMap,
+            baselineRun.result.width,
+            baselineRun.result.height,
+          );
+          drawDiffOverlay(
+            $("diff-canvas"),
+            basePrep,
+            drift.diffRgba,
+            baselineRun.result.width,
+            baselineRun.result.height,
+          );
+          $("m-acc").textContent = `${(drift.pixelAgreement * 100).toFixed(1)}%`;
+          $("m-miou").textContent = `${(drift.meanIou * 100).toFixed(1)}%`;
+          $("m-ret").textContent = `${(drift.classRetention * 100).toFixed(1)}%`;
+          $("m-counts").textContent = `${drift.retainedClassCount} / ${drift.baseClassCount}`;
+          $("m-drift").textContent = formatDriftPp(drift.meanConfDrift);
+          $("m-ms").textContent = `${probeRun.result.ms} ms`;
+        } else {
+          drawDiffOverlay($("diff-canvas"), basePrep, null, basePrep.width, basePrep.height);
+          resetProbeMetrics();
+        }
+      }
+
+      async function ensureBaseline(mySeq) {
+        if (baselineRun) return baselineRun;
+        const prep = prepareRgb(source, { maxEdge: MAX_FRAME_EDGE });
+        const result = await engine.segment({ rgb: prep.rgb, width: prep.width, height: prep.height });
+        if (mySeq !== runSeq || !modelReady) {
+          releaseResultResources(result);
+          return null;
+        }
+        baselineRun = { canvas: prep.canvas, result };
+        return baselineRun;
+      }
+
+      async function runSingleProbe(spec, { silent = false } = {}) {
+        if (!modelReady || !source || busy) return null;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          if (!baselineRun) {
+            if (!silent) setStatus(`Computing clean baseline on ${sourceLabel}…`);
+            const base = await ensureBaseline(mySeq);
+            if (!base) return null;
+          }
+          if (!silent) setStatus(`Running probe "${spec.label}" on ${sourceLabel}…`);
+          const prep = renderProbeFrame(source, spec, { maxEdge: MAX_FRAME_EDGE });
+          const result = await engine.segment({ rgb: prep.rgb, width: prep.width, height: prep.height });
+          if (mySeq !== runSeq || !modelReady) {
+            releaseResultResources(result);
+            return null;
+          }
+          releaseResultResources(probeRun?.result);
+          probeRun = { probe: spec, canvas: prep.canvas, result };
+          const drift = computeSegmentationDrift(
+            baselineRun.result.labelMap,
+            baselineRun.result.confMap,
+            result.labelMap,
+            result.confMap,
+            baselineRun.result.width,
+            baselineRun.result.height,
+          );
+          if (suiteResults.has(spec.id)) releaseResultResources(suiteResults.get(spec.id).result);
+          suiteResults.set(spec.id, { probe: spec, result, drift });
+          drawPreviewPair();
+          renderSuiteTable();
+          if (!silent) {
+            setStatus(
+              `Probe "${spec.label}": ${(drift.pixelAgreement * 100).toFixed(1)}% pixel agree, ${(drift.meanIou * 100).toFixed(1)}% mIoU, ${formatDriftPp(drift.meanConfDrift)} conf drift (${result.ms} ms).`,
+              "ok",
+            );
+          }
+          return { probe: spec, result, drift };
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return null;
+          clearSuiteResults();
+          drawPreviewPair();
+          renderSuiteTable();
+          setStatus(`Probe failed: ${err?.message || err}`, "err");
+          return null;
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFullSuite() {
+        if (!modelReady || !source || isLocked()) return;
+        clearInputError();
+        suiteRunning = true;
+        cancelRequested = false;
+        const suiteSrc = source;
+        syncControls();
+        try {
+          for (const spec of WILD_DEGRADATION_PROBES.slice(1)) {
+            if (cancelRequested || !modelReady || source !== suiteSrc) break;
+            activeProbeId = spec.id;
+            applyProbeSliders(spec);
+            renderProbeChips();
+            setStatus(`Stress suite: running "${spec.label}"…`);
+            const res = await runSingleProbe(spec, { silent: true });
+            if (!res) break;
+            await yieldToMain();
+          }
+          if (cancelRequested) {
+            setStatus(`Stress suite cancelled (${suiteResults.size} probe(s) recorded).`);
+          } else if (modelReady && source === suiteSrc) {
+            setStatus(`Completed ${suiteResults.size}-probe robustness stress suite on ${sourceLabel}.`, "ok");
+          }
+        } finally {
+          suiteRunning = false;
+          cancelRequested = false;
+          syncControls();
+        }
+      }
+
+      function revokeObjectUrl() {
+        if (!objectUrl) return;
+        try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+        objectUrl = null;
+      }
+
+      async function setSource(newSource, label, url = null) {
+        clearInputError();
+        revokeObjectUrl();
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        runSeq += 1;
+        busy = false;
+        suiteRunning = false;
+        cancelRequested = false;
+        clearSuiteResults();
+        renderSuiteTable();
+        drawPreviewPair();
+        syncControls();
+        if (modelReady) await runSingleProbe(currentProbeSpec());
+        else setStatus(`"${label}" ready — download/load SegFormer-B1 above to run stress probes.`);
+      }
+
+      async function selectSample(sample) {
+        if (isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive(sample.id);
+        $("drop-title").textContent = "Drop, paste, or choose your own photo to stress-test";
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          isReading = false;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) {
+            clearSuiteResults();
+            renderSuiteTable();
+            drawPreviewPair();
+            setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive("");
+        setStatus(`Decoding "${file.name || "image"}"…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+            return;
+          }
+          isReading = false;
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) {
+            clearSuiteResults();
+            renderSuiteTable();
+            drawPreviewPair();
+            setStatus(`Image error: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+      }
+
+      const strip = renderPresetStrip(
+        $("samples"),
+        SAMPLE_PHOTOS.slice(0, 6),
+        (s) => void selectSample(s),
+        { activeId: SAMPLE_PHOTOS[0].id },
+      );
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked,
+        onReject: (msg, { locked = false } = {}) => setStatus(msg, locked ? "" : "err"),
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: isLocked });
+
+      for (const slider of [blurR, brightR, contrastR, occR]) {
+        slider.addEventListener("input", () => {
+          activeProbeId = "custom";
+          releaseResultResources(probeRun?.result);
+          probeRun = null;
+          renderProbeChips();
+          drawPreviewPair();
+          syncControls();
+        });
+      }
+
+      $("run-probe-btn").addEventListener("click", () => void runSingleProbe(currentProbeSpec()));
+      $("run-suite-btn").addEventListener("click", () => void runFullSuite());
+      $("cancel-btn").addEventListener("click", () => {
+        if (!suiteRunning) return;
+        cancelRequested = true;
+        setStatus("Cancelling after active probe completes…");
+      });
+
+      $("exp-json").addEventListener("click", () => {
+        const probes = [...suiteResults.values()].map((e) => ({
+          id: e.probe.id,
+          label: e.probe.label,
+          kind: e.probe.kind,
+          pixelAgreement: Number(e.drift.pixelAgreement.toFixed(4)),
+          meanIou: Number(e.drift.meanIou.toFixed(4)),
+          classRetention: Number(e.drift.classRetention.toFixed(4)),
+          meanConfDrift: Number(e.drift.meanConfDrift.toFixed(4)),
+          ms: e.result.ms,
+        }));
+        downloadText(
+          formatComparisonJson({ image: sourceLabel, probes }),
+          "segformer-b1-robustness-suite.json",
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SegFormer-B1 (ADE20K)",
+        model: {
+          modelId: "Xenova/segformer-b1-finetuned-ade-512-512",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          if (!statusEl.classList.contains("err")) {
+            setStatus("SegFormer-B1 ready (WASM q8, 14.49 MB).");
+            if (source && !isLocked()) void runSingleProbe(currentProbeSpec());
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          cancelRequested = false;
+          clearSuiteResults();
+          renderSuiteTable();
+          drawPreviewPair();
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          cancelRequested = false;
+          engine.dispose("SegFormer-B1 released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          cancelRequested = false;
+          clearSuiteResults();
+          renderSuiteTable();
+          drawPreviewPair();
+          syncControls();
+          setStatus("SegFormer-B1 released from memory. Reload to keep running probes.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        camCtl.destroy();
+        revokeObjectUrl();
+        revokePendingDownloads();
+        clearSuiteResults();
+        engine.dispose("Page closed");
+      });
+
+      applyProbeSliders(currentProbeSpec());
+      renderProbeChips();
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>
