@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="canonical"
+      href="https://webai.show/models/distilroberta-finetuned-financial-news-sentiment-analysis/practical/"
+    />
+    <meta
+      property="og:url"
+      content="https://webai.show/models/distilroberta-finetuned-financial-news-sentiment-analysis/practical/"
+    />
+    <title>
+      Practical: Batch Earnings Transcript &amp; Headline Feed Scorer · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Score multi-line earnings call transcripts, RFC 4180 ragged CSV feeds with auto-column picker, and JSON headline wires sequentially off-main-thread using Xenova/distilroberta-finetuned-financial-news-sentiment-analysis (82.76 MB WASM q8)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../fin-news.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📊</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilroberta-finetuned-financial-news-sentiment-analysis</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Practical · Batch Earnings Transcript &amp; Market Headline Feed Scorer · 82.76 MB WASM q8 · Apache-2.0
+      </p>
+      <h1>
+        Batch Earnings Transcript &amp; <em>Market Headline Feed Scorer</em>
+      </h1>
+      <p class="lede">
+        Upload or paste <code>.csv</code> (RFC 4180 ragged-safe with auto-column picker), <code>.json</code>,
+        or <code>.txt</code> earnings-call transcripts and score every line sequentially off-main-thread with
+        <code>mrm8488/distilroberta-finetuned-financial-news-sentiment-analysis</code> (<strong>Apache-2.0</strong>).
+        Cancel mid-batch cleanly, inspect the Sentiment Index sparkline, and export formula-safe CSV or JSON.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilRoBERTa Financial News Sentiment use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Word-Flip Attribution</a>
+      <a href="./" aria-current="page">Practical · Batch Transcript Scorer</a>
+      <a href="../wild/">Wild · Polarity Traps Lab</a>
+      <a href="../multi-model/">Multi-model · Sentiment × Event Triage</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <div class="fn-callout warn" role="note">
+        <strong>Educational NLP Disclaimer:</strong> Batch Sentiment Index and polarity timeline measure
+        Financial PhraseBank tone across text lines — <strong>NOT financial or investment advice</strong>.
+      </div>
+
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0">1. Load Earnings Transcript, CSV Feed, or JSON Wire</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="fn-chips" id="datasetChips" role="group" aria-label="Curated batch datasets"></div>
+
+        <div class="fn-dropzone" id="batchDropzone">
+          <div class="fn-field">
+            <label for="bulkInput">Batch queue (lines, RFC 4180 CSV with header, or JSON array — up to 60 items)</label>
+            <textarea id="bulkInput" class="fn-textarea mono" rows="6" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <div class="fn-toolbar">
+          <label class="fn-upload-label" id="bulkUploadLabel" for="bulkFile">
+            <span>Upload .csv / .json / .txt</span>
+            <input
+              id="bulkFile"
+              type="file"
+              accept=".csv,.json,.txt,.md,text/csv,application/json,text/plain"
+            />
+          </label>
+          <div class="fn-field" style="flex:0 1 13rem">
+            <label for="inputFormat">Input format</label>
+            <select id="inputFormat" class="fn-input">
+              <option value="lines" selected>Line-by-line (.txt / Transcript)</option>
+              <option value="csv">RFC 4180 CSV (Auto-Column Picker)</option>
+              <option value="json">JSON Array / Feed</option>
+            </select>
+          </div>
+          <div class="fn-field" id="csvColWrap" style="flex:1 1 13rem" hidden>
+            <label for="csvColSelect">CSV text column</label>
+            <select id="csvColSelect" class="fn-input"></select>
+          </div>
+        </div>
+
+        <div class="fn-toolbar">
+          <button id="scoreBatchBtn" type="button" disabled>Score Batch Sequentially</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export Formula-Safe CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export Audit JSON</button>
+        </div>
+
+        <p class="status" id="practicalStatus" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="summary-h">
+        <h2 id="summary-h" style="margin-top:0">2. Sentiment Index, Polarity Timeline &amp; Scored Feed</h2>
+
+        <div class="fn-metrics" aria-label="Batch sentiment aggregates">
+          <div class="fn-metric"><span>Items scored</span><b id="pRows">–</b></div>
+          <div class="fn-metric"><span>Sentiment Index (0–100)</span><b id="pIndex">–</b></div>
+          <div class="fn-metric"><span>Positive / Neutral / Negative</span><b id="pSplit">–</b></div>
+          <div class="fn-metric"><span>Mean Net Polarity</span><b id="pMeanNet">–</b></div>
+          <div class="fn-metric"><span>NaN score check</span><b id="pNan">–</b></div>
+          <div class="fn-metric"><span>Batch latency</span><b id="pLatency">–</b></div>
+        </div>
+
+        <div class="fn-sparkline-wrap">
+          <p class="muted" style="margin:0 0 0.35rem;font-size:0.8rem">
+            <strong>Net Polarity Timeline</strong> (dashed center = 0.0 neutral, above = bullish, below = bearish)
+          </p>
+          <div id="sparklineBox" aria-live="polite">
+            <span class="muted">Run a batch above to plot the polarity trajectory.</span>
+          </div>
+        </div>
+
+        <div class="fn-callout good">
+          <strong>Formula-safe RFC 4180 CSV export:</strong> Cells matching
+          <code>/^[\t\r\n ]*[=+\-@\t\r]/</code> are prefixed with a leading single quote before RFC 4180 quoting,
+          and explicit headers are always emitted even on 0 rows.
+        </div>
+
+        <div class="fn-table-wrap">
+          <table class="fn-table">
+            <caption class="fn-sr-only">Per-line financial sentiment verdict, class probabilities, net polarity, and latency</caption>
+            <thead>
+              <tr>
+                <th scope="col">#</th>
+                <th scope="col">Source / Tag</th>
+                <th scope="col">Verdict</th>
+                <th scope="col">Pos / Neu / Neg</th>
+                <th scope="col">Net Polarity</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Text</th>
+              </tr>
+            </thead>
+            <tbody id="batchTbody">
+              <tr><td colspan="7" class="muted">Run the sequential batch scorer above to inspect results.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Formula-Safe CSV Export Helpers</h2>
+
+        <details class="show-code" data-src="../fin-news-core.mjs" data-lines="776-785">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>fin-news-core.mjs</code> — <code>csvCell()</code> (spreadsheet formula neutralization)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../fin-news-core.mjs" data-lines="790-796">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>fin-news-core.mjs</code> — <code>formatExportCsv()</code> (explicit header RFC 4180 CSV)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>Apache-2.0</strong> (
+      <a
+        href="https://huggingface.co/mrm8488/distilroberta-finetuned-financial-news-sentiment-analysis"
+        target="_blank"
+        rel="noopener"
+      >mrm8488/distilroberta-finetuned-financial-news-sentiment-analysis</a>).
+      <a href="../wild/">Next: Wild Polarity Traps &amp; Domain Shift Lab →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        formatExportCsv,
+        formatExportJson,
+        inspectCsvTable,
+        LABEL_META,
+        MAX_BATCH_ROWS,
+        parseBatchInput,
+        PRACTICAL_PRESETS,
+        summarizeSentimentIndex,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../fin-news-core.mjs";
+      import {
+        el,
+        FinNewsSentimentEngine,
+        readTextFile,
+        renderSparklineSvg,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../fin-news.js";
+
+      const engine = new FinNewsSentimentEngine();
+
+      const datasetChips = document.getElementById("datasetChips");
+      const batchDropzone = document.getElementById("batchDropzone");
+      const bulkInput = document.getElementById("bulkInput");
+      const bulkFile = document.getElementById("bulkFile");
+      const bulkUploadLabel = document.getElementById("bulkUploadLabel");
+      const inputFormat = document.getElementById("inputFormat");
+      const csvColWrap = document.getElementById("csvColWrap");
+      const csvColSelect = document.getElementById("csvColSelect");
+      const scoreBatchBtn = document.getElementById("scoreBatchBtn");
+      const cancelBtn = document.getElementById("cancelBtn");
+      const exportCsvBtn = document.getElementById("exportCsvBtn");
+      const exportJsonBtn = document.getElementById("exportJsonBtn");
+      const practicalStatus = document.getElementById("practicalStatus");
+      const sparklineBox = document.getElementById("sparklineBox");
+      const batchTbody = document.getElementById("batchTbody");
+
+      const pRows = document.getElementById("pRows");
+      const pIndex = document.getElementById("pIndex");
+      const pSplit = document.getElementById("pSplit");
+      const pMeanNet = document.getElementById("pMeanNet");
+      const pNan = document.getElementById("pNan");
+      const pLatency = document.getElementById("pLatency");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasUploadError = false;
+      let runSeq = 0;
+      let renderSeq = 0;
+      let uploadSeq = 0;
+      let exportSnapshot = null;
+
+      function setStatus(text, isErr = false) {
+        practicalStatus.textContent = text;
+        practicalStatus.hidden = !text;
+        practicalStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function resetBatchDisplay(msg = "Run the sequential batch scorer above to inspect results.") {
+        pRows.textContent = "–";
+        pIndex.textContent = "–";
+        pIndex.className = "";
+        pSplit.textContent = "–";
+        pMeanNet.textContent = "–";
+        pMeanNet.className = "";
+        pNan.textContent = "–";
+        pNan.className = "";
+        pLatency.textContent = "–";
+        renderSparklineSvg(sparklineBox, []);
+        batchTbody.replaceChildren(
+          el("tr", {}, [el("td", { colSpan: 7, className: "muted", textContent: msg })]),
+        );
+      }
+
+      function syncCsvColumnPicker() {
+        if (inputFormat.value !== "csv") {
+          csvColWrap.hidden = true;
+          csvColSelect.replaceChildren();
+          return;
+        }
+        try {
+          const table = inspectCsvTable(bulkInput.value);
+          const prev = Number(csvColSelect.value);
+          csvColSelect.replaceChildren();
+          table.headers.forEach((h, idx) => {
+            csvColSelect.append(
+              el("option", {
+                value: String(idx),
+                textContent: `${h}${idx === table.suggestedColIndex ? " (auto)" : ""}`,
+              }),
+            );
+          });
+          if (Number.isInteger(prev) && prev >= 0 && prev < table.headers.length && csvColSelect.dataset.userPicked === "true") {
+            csvColSelect.value = String(prev);
+          } else {
+            csvColSelect.value = String(table.suggestedColIndex);
+          }
+          csvColWrap.hidden = false;
+        } catch {
+          csvColWrap.hidden = true;
+        }
+      }
+
+      function syncControls() {
+        scoreBatchBtn.disabled = !modelReady || busy || !bulkInput.value.trim();
+        cancelBtn.disabled = !busy;
+        bulkFile.disabled = busy;
+        bulkUploadLabel.classList.toggle("is-disabled", busy);
+        inputFormat.disabled = busy;
+        csvColSelect.disabled = busy;
+        const hasSnap = Boolean(exportSnapshot);
+        exportCsvBtn.disabled = !hasSnap || busy;
+        exportJsonBtn.disabled = !hasSnap || busy;
+      }
+
+      function renderDatasetChips() {
+        datasetChips.replaceChildren();
+        for (const preset of Object.values(PRACTICAL_PRESETS)) {
+          const btn = el("button", {
+            type: "button",
+            className: "fn-chip",
+            dataset: { dataset: preset.id },
+            "aria-pressed": String(preset.id === "transcript"),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            applyDatasetPreset(preset.id);
+            if (modelReady) runSequentialBatch();
+          });
+          datasetChips.append(btn);
+        }
+      }
+
+      function applyDatasetPreset(id) {
+        uploadSeq += 1;
+        readingFile = false;
+        hasUploadError = false;
+        exportSnapshot = null;
+        csvColSelect.dataset.userPicked = "false";
+        const preset = PRACTICAL_PRESETS[id] || PRACTICAL_PRESETS.transcript;
+        bulkInput.value = preset.content;
+        inputFormat.value = preset.format;
+        for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.dataset === preset.id));
+        }
+        syncCsvColumnPicker();
+        resetBatchDisplay();
+        syncControls();
+      }
+
+      async function renderScoredRows(parsed, scoredItems, totalMs) {
+        const myRender = ++renderSeq;
+        const summary = summarizeSentimentIndex(scoredItems);
+        const frag = document.createDocumentFragment();
+        let deadline = performance.now() + 45;
+
+        for (let i = 0; i < scoredItems.length; i++) {
+          const item = scoredItems[i];
+          const meta = LABEL_META[item.topLabel] || LABEL_META.neutral;
+          const netPts = (item.netPolarity * 100).toFixed(1);
+          frag.append(
+            el("tr", {}, [
+              el("td", { className: "fn-mono", textContent: `#${item.rowNumber}` }),
+              el("td", { className: "fn-mono muted", textContent: item.sourceLabel }),
+              el("td", {}, [
+                el("span", {
+                  className: `fn-badge ${meta.badgeClass}`,
+                  textContent: `${item.topLabel} (${(item.topScore * 100).toFixed(1)}%)`,
+                }),
+              ]),
+              el("td", {
+                className: "fn-mono",
+                textContent: `${(item.byLabel.positive * 100).toFixed(0)} / ${(item.byLabel.neutral * 100).toFixed(0)} / ${(item.byLabel.negative * 100).toFixed(0)}%`,
+              }),
+              el("td", {
+                className: "fn-mono",
+                textContent: `${item.netPolarity >= 0 ? "+" : ""}${netPts} pts`,
+              }),
+              el("td", { className: "fn-mono", textContent: `${item.ms} ms` }),
+              el("td", { textContent: item.text }),
+            ]),
+          );
+          if (performance.now() >= deadline) {
+            await yieldToMain();
+            if (myRender !== renderSeq) return;
+            deadline = performance.now() + 45;
+          }
+        }
+
+        if (myRender !== renderSeq) return;
+        batchTbody.replaceChildren(frag);
+        renderSparklineSvg(sparklineBox, scoredItems);
+
+        pRows.textContent = String(summary.count);
+        pIndex.textContent = `${summary.sentimentIndex.toFixed(1)} / 100`;
+        pIndex.className = summary.sentimentIndex >= 58 ? "good" : summary.sentimentIndex <= 42 ? "bad" : "";
+        pSplit.textContent = `${summary.positiveCount} / ${summary.neutralCount} / ${summary.negativeCount}`;
+        const meanPts = (summary.meanNetPolarity * 100).toFixed(1);
+        pMeanNet.textContent = `${summary.meanNetPolarity >= 0 ? "+" : ""}${meanPts} pts`;
+        pMeanNet.className = summary.meanNetPolarity > 0.1 ? "good" : summary.meanNetPolarity < -0.1 ? "bad" : "";
+        pNan.textContent = summary.totalNanCount === 0 ? "0 NaN" : `${summary.totalNanCount} NaN`;
+        pNan.className = summary.totalNanCount === 0 ? "good" : "bad";
+        pLatency.textContent = `${totalMs} ms`;
+
+        exportSnapshot = {
+          upstreamModel: "mrm8488/distilroberta-finetuned-financial-news-sentiment-analysis",
+          onnxRepo: "Xenova/distilroberta-finetuned-financial-news-sentiment-analysis",
+          license: "Apache-2.0",
+          dtype: WASM_DTYPE,
+          format: parsed.format,
+          ms: totalMs,
+          summary,
+          rows: scoredItems.map((r) => ({
+            rowNumber: r.rowNumber,
+            sourceLabel: r.sourceLabel,
+            topLabel: r.topLabel,
+            positive: Number(r.byLabel.positive.toFixed(6)),
+            neutral: Number(r.byLabel.neutral.toFixed(6)),
+            negative: Number(r.byLabel.negative.toFixed(6)),
+            netPolarity: Number(r.netPolarity.toFixed(6)),
+            entropyBits: Number(r.entropyBits.toFixed(6)),
+            ms: r.ms,
+            nanCount: r.nanCount,
+            text: r.text,
+          })),
+        };
+        syncControls();
+      }
+
+      async function runSequentialBatch() {
+        if (!modelReady || busy) return;
+        exportSnapshot = null;
+        let parsed;
+        try {
+          const pickedCol =
+            inputFormat.value === "csv" && csvColSelect.value !== "" ? Number(csvColSelect.value) : null;
+          parsed = parseBatchInput(bulkInput.value, inputFormat.value, {
+            textColIndex: pickedCol,
+            maxRows: MAX_BATCH_ROWS,
+          });
+        } catch (err) {
+          resetBatchDisplay("Fix input syntax above to score items.");
+          setStatus(`Input parse error: ${err?.message ?? err}`, true);
+          syncControls();
+          return;
+        }
+
+        const seq = ++runSeq;
+        busy = true;
+        const scoredItems = [];
+        let totalMs = 0;
+
+        setStatus(`Scoring item 1 of ${parsed.items.length} sequentially (FIFO)…`);
+        syncControls();
+
+        try {
+          for (let i = 0; i < parsed.items.length; i++) {
+            if (seq !== runSeq) return;
+            const entry = parsed.items[i];
+            setStatus(`Scoring ${i + 1} / ${parsed.items.length} off-main-thread…`);
+            const res = await engine.classify(entry.text);
+            if (seq !== runSeq) return;
+            scoredItems.push({
+              rowNumber: entry.rowNumber,
+              sourceLabel: entry.sourceLabel,
+              ...res,
+            });
+            totalMs += Number(res.ms ?? 0);
+            await yieldToMain();
+            if (seq !== runSeq) return;
+          }
+
+          await renderScoredRows(parsed, scoredItems, totalMs);
+          if (seq !== runSeq || !exportSnapshot) return;
+          const s = exportSnapshot.summary;
+          setStatus(
+            `Scored ${s.count} item(s) in ${totalMs} ms — Sentiment Index ${s.sentimentIndex.toFixed(1)}/100 (${s.positiveCount} pos / ${s.neutralCount} neu / ${s.negativeCount} neg, ${s.totalNanCount} NaN).`,
+            s.totalNanCount > 0,
+          );
+        } catch (err) {
+          if (seq !== runSeq || err?.isDisposed) return;
+          setStatus(`Batch scoring failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleBatchFile(file) {
+        if (busy) return;
+        runSeq += 1;
+        renderSeq += 1;
+        readingFile = true;
+        const myUpload = ++uploadSeq;
+        try {
+          const text = await readTextFile(file);
+          if (myUpload !== uploadSeq) return;
+          const name = file.name.toLowerCase();
+          const detectedFmt = name.endsWith(".csv")
+            ? "csv"
+            : name.endsWith(".json")
+              ? "json"
+              : "lines";
+          // Validate BEFORE mutating queue or auto-running so malformed uploads preserve .status.err and never run stale queue.
+          parseBatchInput(text, detectedFmt, { maxRows: MAX_BATCH_ROWS });
+          hasUploadError = false;
+          exportSnapshot = null;
+          csvColSelect.dataset.userPicked = "false";
+          bulkInput.value = text;
+          inputFormat.value = detectedFmt;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncCsvColumnPicker();
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+          else setStatus(`Loaded ${file.name} (${detectedFmt}). Initialize model to score.`);
+        } catch (err) {
+          if (myUpload !== uploadSeq) return;
+          runSeq += 1;
+          renderSeq += 1;
+          busy = false;
+          hasUploadError = true;
+          exportSnapshot = null;
+          resetBatchDisplay("Upload error — fix or choose another preset above.");
+          syncControls();
+          setStatus(`Upload failed (${file.name}): ${err?.message ?? err}`, true);
+        } finally {
+          if (myUpload === uploadSeq) readingFile = false;
+        }
+      }
+
+      renderDatasetChips();
+      applyDatasetPreset("transcript");
+
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        exportSnapshot = null;
+        resetBatchDisplay("Batch scoring cancelled cleanly — no partial results kept.");
+        syncControls();
+        setStatus("Batch scoring cancelled cleanly — partial queue discarded.", false);
+      });
+
+      inputFormat.addEventListener("change", () => {
+        csvColSelect.dataset.userPicked = "false";
+        syncCsvColumnPicker();
+        syncControls();
+      });
+
+      csvColSelect.addEventListener("change", () => {
+        csvColSelect.dataset.userPicked = "true";
+        if (modelReady && !busy) runSequentialBatch();
+      });
+
+      bulkInput.addEventListener("input", () => {
+        uploadSeq += 1;
+        readingFile = false;
+        hasUploadError = false;
+        for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+          btn.setAttribute("aria-pressed", "false");
+        }
+        syncCsvColumnPicker();
+        syncControls();
+      });
+
+      scoreBatchBtn.addEventListener("click", () => {
+        uploadSeq += 1;
+        readingFile = false;
+        hasUploadError = false;
+        runSequentialBatch();
+      });
+
+      bulkFile.addEventListener("change", async () => {
+        const file = bulkFile.files?.[0];
+        bulkFile.value = "";
+        if (!file) return;
+        await handleBatchFile(file);
+      });
+
+      function clearBatchDragHover() {
+        batchDropzone.classList.remove("is-dragover");
+      }
+
+      window.addEventListener("drop", clearBatchDragHover, true);
+      window.addEventListener("dragend", clearBatchDragHover);
+
+      batchDropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        batchDropzone.classList.add("is-dragover");
+      });
+      batchDropzone.addEventListener("dragleave", (e) => {
+        if (!batchDropzone.contains(e.relatedTarget)) clearBatchDragHover();
+      });
+      batchDropzone.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        clearBatchDragHover();
+        if (busy) return;
+        const file = e.dataTransfer?.files?.[0];
+        if (file) {
+          await handleBatchFile(file);
+          return;
+        }
+        const droppedText = e.dataTransfer?.getData("text/plain");
+        if (droppedText) {
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          bulkInput.value = droppedText;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncCsvColumnPicker();
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+        }
+      });
+
+      window.addEventListener("paste", async (e) => {
+        if (e.defaultPrevented || busy) return;
+        const pastedFile = e.clipboardData?.files?.[0];
+        if (pastedFile) {
+          e.preventDefault();
+          await handleBatchFile(pastedFile);
+          return;
+        }
+        const pastedText = e.clipboardData?.getData("text/plain");
+        if (pastedText && document.activeElement !== bulkInput) {
+          e.preventDefault();
+          uploadSeq += 1;
+          readingFile = false;
+          hasUploadError = false;
+          bulkInput.value = pastedText;
+          for (const btn of datasetChips.querySelectorAll("button[data-dataset]")) {
+            btn.setAttribute("aria-pressed", "false");
+          }
+          syncCsvColumnPicker();
+          syncControls();
+          if (modelReady) await runSequentialBatch();
+        }
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        const csv = formatExportCsv(exportSnapshot.rows, [
+          "rowNumber",
+          "sourceLabel",
+          "topLabel",
+          "positive",
+          "neutral",
+          "negative",
+          "netPolarity",
+          "entropyBits",
+          "ms",
+          "nanCount",
+          "text",
+        ]);
+        triggerBlobDownload("distilroberta-financial-batch.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!exportSnapshot) return;
+        triggerBlobDownload(
+          "distilroberta-financial-batch.json",
+          formatExportJson(exportSnapshot),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "Xenova/distilroberta-finetuned-financial-news-sentiment-analysis",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasUploadError && !readingFile) runSequentialBatch();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          modelReady = false;
+          busy = false;
+          engine.dispose("DistilRoBERTa Financial Sentiment released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          renderSeq += 1;
+          uploadSeq += 1;
+          readingFile = false;
+          modelReady = false;
+          busy = false;
+          if (!hasUploadError) setStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
