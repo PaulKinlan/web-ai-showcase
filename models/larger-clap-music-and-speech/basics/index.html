@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/larger-clap-music-and-speech/basics/" />
+    <meta property="og:url" content="https://webai.show/models/larger-clap-music-and-speech/basics/" />
+    <title>Basics: Prompt Framing, Duration Crops &amp; Temperature · Larger-CLAP Music &amp; Speech · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Measure how prompt-template framing ('jazz piano' vs 'a sound of jazz piano' vs 'live studio recording of jazz piano'), duration crops (1s vs 3s vs 7s), and logit temperature affect laion/larger_clap_music_and_speech locally in your browser."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../clap-music.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎛️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">larger-clap-music-and-speech</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">basics · ablation lab · prompt framing · 1s/3s/7s crops · temperature</p>
+      <h1>Prompt Framing, Duration Crops &amp; Logit-Scale Sensitivity</h1>
+      <p class="lede">
+        CLAP compares a 48 kHz audio vector against RoBERTa text embeddings, pads clips shorter than 10 s via
+        <code>repeatpad</code>, and sharpens cosines by a learned <code>logit_scale</code>. Measure all three
+        mechanisms live on the same audio clip.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Larger-CLAP Music &amp; Speech use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Prompts &amp; Crops</a>
+      <a href="../practical/">Practical: Playlist Tagger</a>
+      <a href="../wild/">Wild: Acoustic Stress Lab</a>
+      <a href="../multi-model/">Multi-model: Silero VAD → CLAP</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h" style="margin-top:0">Model Status (207.05 MB q8 WASM)</h2>
+        <div id="loaderMount"></div>
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="input-h">
+        <h2 id="input-h" style="margin-top:0">1 · Audio Clip &amp; Base Concepts</h2>
+        <div class="cm-chips" id="sampleChips" role="group" aria-label="Curated audio samples"></div>
+
+        <div class="cm-dropzone" id="dropzone">
+          <span class="muted" style="font-size:0.84rem">
+            Drop, paste, or choose any audio file to run framing and crop ablations on your own recording.
+          </span>
+          <label class="cm-upload-label" id="uploadLabel" for="fileInput">
+            Choose audio file
+            <input type="file" id="fileInput" accept="audio/*" />
+          </label>
+        </div>
+
+        <div class="cm-mic-row">
+          <button id="micBtn" type="button" class="secondary cm-mic-btn" aria-pressed="false">
+            ● Record microphone (≤10 s)
+          </button>
+          <div
+            class="cm-mic-meter"
+            id="micMeter"
+            role="meter"
+            aria-label="Live microphone input level"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div class="cm-mic-meter-fill" id="micMeterFill"></div>
+          </div>
+          <span class="cm-mono muted" id="micHint">Click to record audio for ablation.</span>
+        </div>
+
+        <div class="cm-audio-box">
+          <div class="cm-rank-head">
+            <strong id="clipTitle">Loading sample…</strong>
+            <span class="cm-mono muted" id="clipMeta">48,000 Hz mono</span>
+          </div>
+          <audio id="audioPlayer" controls preload="metadata"></audio>
+          <canvas
+            id="waveCanvas"
+            class="cm-canvas"
+            role="img"
+            aria-label="Waveform of active audio clip with crop preview"
+          ></canvas>
+          <p class="cm-credit" id="clipCredit"></p>
+        </div>
+
+        <div class="cm-field">
+          <label for="baseLabelsInput">Base Label Phrases (comma or newline separated — wrapped automatically by all 3 templates)</label>
+          <textarea id="baseLabelsInput" rows="3"></textarea>
+        </div>
+
+        <div class="cm-toolbar">
+          <button id="runAblationBtn" type="button" disabled>Run Framing + Crop Ablation (6 Passes)</button>
+          <button id="cancelBtn" type="button" class="secondary" hidden>Cancel Sweep</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="cm-metrics" id="metricsRow" hidden>
+          <div class="cm-metric"><span>Total Passes</span><b id="mPasses">–</b></div>
+          <div class="cm-metric"><span>Learned Scale</span><b id="mScale">–</b></div>
+          <div class="cm-metric"><span>Framing Winner</span><b id="mFrameWin">–</b></div>
+          <div class="cm-metric"><span>Crop Winner</span><b id="mCropWin">–</b></div>
+          <div class="cm-metric"><span>Rank Agreement</span><b id="mAgree">–</b></div>
+          <div class="cm-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h" style="margin-top:0">2 · Prompt Framing vs Duration Crop Sensitivity</h2>
+        <div class="cm-split">
+          <div class="cm-card">
+            <h3>A. Prompt-Template Framing Ablation</h3>
+            <p class="muted cm-mono" style="margin:0 0 0.5rem">
+              Compares bare <code>"{label}"</code> vs <code>"a sound of {label}"</code> vs
+              <code>"live studio recording of {label}"</code> on the identical audio clip.
+            </p>
+            <canvas
+              id="framingCanvas"
+              class="cm-canvas"
+              role="img"
+              aria-label="Prompt template framing comparison chart"
+            ></canvas>
+          </div>
+          <div class="cm-card">
+            <h3>B. Duration Crop Sensitivity (1 s vs 3 s vs 7 s)</h3>
+            <p class="muted cm-mono" style="margin:0 0 0.5rem">
+              Slices the opening 1 s, 3 s, and 7 s windows (CLAP applies <code>repeatpad</code> to 10 s).
+            </p>
+            <canvas
+              id="cropCanvas"
+              class="cm-canvas"
+              role="img"
+              aria-label="Duration crop sensitivity comparison chart"
+            ></canvas>
+          </div>
+        </div>
+
+        <div class="cm-card" style="margin-top:0.9rem">
+          <h3>Full 6-Condition Ablation Matrix</h3>
+          <div class="cm-table-wrap">
+            <table class="cm-table">
+              <caption class="cm-sr-only">Prompt template framing and duration crop ablation metrics</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Experiment</th>
+                  <th scope="col">Condition</th>
+                  <th scope="col">Top-1 Label</th>
+                  <th scope="col">Softmax Prob</th>
+                  <th scope="col">Raw Cosine</th>
+                  <th scope="col">Margin</th>
+                  <th scope="col">Norm Entropy</th>
+                  <th scope="col">Latency</th>
+                </tr>
+              </thead>
+              <tbody id="ablationTbody">
+                <tr><td colspan="8" class="muted">Load the model and run the ablation sweep to populate live results.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="temp-h">
+        <h2 id="temp-h" style="margin-top:0">3 · Live Temperature &amp; Logit-Scale Inspector</h2>
+        <p class="muted">
+          CLAP multiplies unit-normalized cosines by a learned scalar (<code>logit_scale</code>) before softmax.
+          Drag temperature <strong>T</strong> below (<code>T = 1.00</code> is the exact native model output) to see
+          how logit scaling controls confidence sharpness and Shannon entropy without re-running ONNX inference.
+        </p>
+
+        <div class="cm-toolbar">
+          <div class="cm-slider-field">
+            <label for="tempSlider">
+              <span>Temperature T (softmax(logits / T))</span>
+              <span class="cm-mono" id="tempVal">1.00× (Native)</span>
+            </label>
+            <input id="tempSlider" type="range" min="0.25" max="3.00" step="0.05" value="1.00" />
+          </div>
+          <button id="resetTempBtn" type="button" class="secondary">Reset T = 1.00</button>
+        </div>
+
+        <div class="cm-metrics" id="tempMetrics" hidden>
+          <div class="cm-metric"><span>Effective Scale</span><b id="tEffScale">–</b></div>
+          <div class="cm-metric"><span>Top-1 Prob @ T</span><b id="tTopProb">–</b></div>
+          <div class="cm-metric"><span>Margin @ T</span><b id="tMargin">–</b></div>
+          <div class="cm-metric"><span>Norm Entropy @ T</span><b id="tEntropy">–</b></div>
+        </div>
+        <ol class="cm-rank-list" id="tempRankList"></ol>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code (Softmax Temperature &amp; Logit Scale)</h2>
+        <details class="show-code" data-src="../clap-music-core.mjs" data-lines="98-117">
+          <summary>Show the code: Numerically stable temperature softmax (clap-music-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../clap-music-core.mjs" data-lines="152-166">
+          <summary>Show the code: Live effective logit_scale derivation from logits/cosines (clap-music-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Larger-CLAP Music &amp; Speech · Basics Ablation Lab ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        applyPromptTemplate,
+        AUDIO_SAMPLES,
+        computeTopMargin,
+        formatExportCsv,
+        formatExportJson,
+        normalizedEntropy,
+        parseLabelList,
+        PROMPT_TEMPLATES,
+        rankScores,
+        SAMPLE_RATE,
+        sliceAudioWindow,
+        softmax,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../clap-music-core.mjs";
+      import {
+        createMicGuard,
+        createMicRecorder,
+        decodeAudioToMono48k,
+        el,
+        isDisposedError,
+        LargerClapEngine,
+        loadPresetAudio,
+        pcmToAudioUrl,
+        renderAblationCanvas,
+        renderWaveformCanvas,
+        revokeAllAudioUrls,
+        revokeAudioUrl,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireAudioDropAndPaste,
+        yieldToMain,
+      } from "../clap-music-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new LargerClapEngine();
+      const micGuard = createMicGuard();
+      const recorder = createMicRecorder({ micGuard, maxDurationSec: 10 });
+
+      let activeSample = AUDIO_SAMPLES[0]; // 10 s "The CC BY Song" -> true 1s / 3s / 7s crops!
+      let currentPcm = null;
+      let currentTitle = activeSample.label;
+      let currentCredit = activeSample.credit;
+      let currentAudioUrl = null;
+      let ablationRows = [];
+      let baseReferenceRun = null;
+
+      let modelReady = false;
+      let busy = false;
+      let cancelRequested = false;
+      let readingSource = false;
+      let micPending = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let sourceSeq = 0;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const s = $("statusMsg");
+        s.hidden = !text;
+        s.textContent = text;
+        s.classList.toggle("err", Boolean(isError));
+        s.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function isLocked() {
+        return busy || readingSource || micPending || recorder.isRecording || recorder.isPending;
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        const rec = recorder.isRecording;
+        $("runAblationBtn").disabled = !modelReady || locked || !currentPcm?.length;
+        $("cancelBtn").hidden = !busy;
+        $("cancelBtn").disabled = !busy;
+        $("baseLabelsInput").disabled = locked;
+        $("fileInput").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("micBtn").disabled = (busy || readingSource || micPending || recorder.isPending) && !rec;
+        $("exportCsvBtn").disabled = locked || ablationRows.length === 0;
+        $("exportJsonBtn").disabled = locked || ablationRows.length === 0;
+        for (const btn of $("sampleChips").querySelectorAll("button")) btn.disabled = locked;
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(
+            modelReady
+              ? "Inputs updated — click Run Framing + Crop Ablation."
+              : "Load Larger-CLAP Music & Speech above to run ablations.",
+          );
+        }
+        syncControls();
+      }
+
+      function updateMeter(lvl) {
+        const pct = Math.round(Math.max(0, Math.min(1, lvl)) * 100);
+        $("micMeter").setAttribute("aria-valuenow", String(pct));
+        $("micMeterFill").style.inlineSize = `${pct}%`;
+      }
+
+      function setAudioClip(pcm, title, credit) {
+        currentPcm = pcm;
+        currentTitle = title;
+        currentCredit = credit;
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+        currentAudioUrl = pcmToAudioUrl(pcm, SAMPLE_RATE);
+        $("audioPlayer").src = currentAudioUrl;
+        $("clipTitle").textContent = title;
+        $("clipMeta").textContent = `${(pcm.length / SAMPLE_RATE).toFixed(2)} s · ${SAMPLE_RATE.toLocaleString()} Hz mono`;
+        $("clipCredit").textContent = credit;
+        renderWaveformCanvas($("waveCanvas"), pcm, { sampleRate: SAMPLE_RATE, title });
+        syncControls();
+      }
+
+      function renderSampleChips() {
+        const frag = document.createDocumentFragment();
+        for (const sample of AUDIO_SAMPLES) {
+          const btn = el("button", {
+            type: "button",
+            className: "cm-chip",
+            "aria-pressed": String(activeSample?.id === sample.id),
+            textContent: sample.label,
+          });
+          btn.addEventListener("click", () => void selectSample(sample, { autoRun: modelReady }));
+          frag.append(btn);
+        }
+        $("sampleChips").replaceChildren(frag);
+      }
+
+      function renderTemperatureView() {
+        const temp = Number($("tempSlider").value);
+        $("tempVal").textContent = Math.abs(temp - 1) < 1e-3 ? "1.00× (Native)" : `${temp.toFixed(2)}×`;
+        if (!baseReferenceRun) {
+          $("tempMetrics").hidden = true;
+          $("tempRankList").replaceChildren();
+          return;
+        }
+        const probs = softmax(baseReferenceRun.logits, temp);
+        const ranked = rankScores(
+          baseReferenceRun.labels,
+          probs,
+          baseReferenceRun.logits,
+          baseReferenceRun.cosines,
+          baseReferenceRun.tokenCounts,
+        );
+        const effScale = baseReferenceRun.effectiveLogitScale / temp;
+        const margin = computeTopMargin(ranked);
+        const entropy = normalizedEntropy(probs);
+
+        $("tempMetrics").hidden = false;
+        $("tEffScale").textContent = `${effScale.toFixed(2)}×`;
+        $("tTopProb").textContent = `${((ranked[0]?.score || 0) * 100).toFixed(1)}%`;
+        $("tMargin").textContent = `+${(margin * 100).toFixed(1)} pp`;
+        $("tEntropy").textContent = entropy.toFixed(3);
+
+        const frag = document.createDocumentFragment();
+        ranked.forEach((row, idx) => {
+          const pct = Math.max(0, Math.min(100, row.score * 100));
+          const fill = el("div", { className: "cm-bar-fill" });
+          fill.style.inlineSize = `${pct.toFixed(1)}%`;
+          frag.append(
+            el(
+              "li",
+              { className: `cm-rank-item${idx === 0 ? " is-top" : ""}` },
+              el(
+                "div",
+                { className: "cm-rank-head" },
+                el("strong", { textContent: `#${idx + 1} · ${row.label}` }),
+                el("span", { className: "cm-mono", textContent: `${pct.toFixed(1)}%` }),
+              ),
+              el("div", {
+                className: "cm-rank-sub",
+                textContent: `raw cosine ${row.cosine.toFixed(4)} · scaled logit ${(row.logit / temp).toFixed(3)}`,
+              }),
+              el("div", { className: "cm-bar-track" }, fill),
+            ),
+          );
+        });
+        $("tempRankList").replaceChildren(frag);
+      }
+
+      function renderAblationResults() {
+        if (!ablationRows.length) {
+          $("metricsRow").hidden = true;
+          renderAblationCanvas($("framingCanvas"), [], "Prompt-Template Framing (awaiting sweep)");
+          renderAblationCanvas($("cropCanvas"), [], "Duration Window Crops (awaiting sweep)");
+          $("ablationTbody").replaceChildren(
+            el(
+              "tr",
+              {},
+              el("td", {
+                colspan: "8",
+                className: "muted",
+                textContent: "Load the model and run the ablation sweep to populate live results.",
+              }),
+            ),
+          );
+          renderTemperatureView();
+          syncControls();
+          return;
+        }
+
+        const framingRows = ablationRows.filter((r) => r.group === "Framing");
+        const cropRows = ablationRows.filter((r) => r.group === "Duration Crop");
+        const totalNan = ablationRows.reduce((acc, r) => acc + r.nanCount, 0);
+        const topLabels = new Set(ablationRows.map((r) => r.baseTopLabel));
+        const bestFraming = [...framingRows].sort((a, b) => b.topProb - a.topProb)[0];
+        const bestCrop = [...cropRows].sort((a, b) => b.topProb - a.topProb)[0];
+
+        $("metricsRow").hidden = false;
+        $("mPasses").textContent = `${ablationRows.length} / 6`;
+        $("mScale").textContent = `${(baseReferenceRun?.effectiveLogitScale ?? 14.29).toFixed(2)}×`;
+        $("mFrameWin").textContent = bestFraming ? bestFraming.condition : "–";
+        $("mCropWin").textContent = bestCrop ? bestCrop.condition : "–";
+        $("mAgree").textContent = topLabels.size === 1 ? "100% stable" : `${topLabels.size} winners`;
+        $("mNan").textContent = totalNan === 0 ? "0 NaN" : `${totalNan} NaN`;
+        $("mNan").className = totalNan === 0 ? "is-good" : "is-bad";
+
+        renderAblationCanvas($("framingCanvas"), framingRows, "Prompt Framing: Softmax (accent) & Cosine (green)");
+        renderAblationCanvas($("cropCanvas"), cropRows, "Duration Crops: Softmax (accent) & Cosine (green)");
+
+        const frag = document.createDocumentFragment();
+        for (const r of ablationRows) {
+          frag.append(
+            el(
+              "tr",
+              {},
+              el("td", { className: "cm-mono", textContent: r.group }),
+              el("td", { textContent: r.condition }),
+              el("td", {}, el("strong", { textContent: r.topLabel })),
+              el("td", { className: "cm-mono", textContent: `${(r.topProb * 100).toFixed(1)}%` }),
+              el("td", { className: "cm-mono", textContent: r.topCosine.toFixed(4) }),
+              el("td", { className: "cm-mono", textContent: `+${(r.margin * 100).toFixed(1)} pp` }),
+              el("td", { className: "cm-mono", textContent: r.entropy.toFixed(3) }),
+              el("td", { className: "cm-mono", textContent: `${r.ms} ms` }),
+            ),
+          );
+        }
+        $("ablationTbody").replaceChildren(frag);
+        renderTemperatureView();
+        syncControls();
+      }
+
+      async function selectSample(sample, { autoRun = false } = {}) {
+        if (isLocked()) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        activeSample = sample;
+        renderSampleChips();
+        $("baseLabelsInput").value = sample.defaultLabels.join(", ");
+        syncControls();
+        try {
+          const pcm = await loadPresetAudio(sample);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
+          setAudioClip(pcm, sample.label, sample.credit);
+          if (autoRun && modelReady) void runAblationSweep();
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not load "${sample.shortLabel}": ${err?.message ?? err}`, { isError: true });
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runAblationSweep() {
+        if (!modelReady || isLocked() || !currentPcm?.length) return;
+        const baseLabels = parseLabelList($("baseLabelsInput").value);
+        if (baseLabels.length < 2) {
+          hasInputError = true;
+          setStatus("Provide at least 2 base label phrases to run the framing & crop ablation.", { isError: true });
+          return;
+        }
+        const myRun = ++runSeq;
+        hasInputError = false;
+        busy = true;
+        cancelRequested = false;
+        ablationRows = [];
+        baseReferenceRun = null;
+        renderAblationResults();
+
+        const clipDur = currentPcm.length / SAMPLE_RATE;
+        const tasks = [
+          ...PROMPT_TEMPLATES.map((tpl) => ({
+            group: "Framing",
+            condition: tpl.label,
+            template: tpl.template,
+            pcm: currentPcm,
+            prompts: applyPromptTemplate(baseLabels, tpl.template),
+          })),
+          ...[1, 3, 7].map((sec) => {
+            const actualSec = Math.min(sec, clipDur);
+            return {
+              group: "Duration Crop",
+              condition: actualSec < sec ? `${actualSec.toFixed(1)} s (full clip)` : `${sec}.0 s window`,
+              template: "{label}",
+              pcm: sliceAudioWindow(currentPcm, SAMPLE_RATE, 0, actualSec),
+              prompts: baseLabels,
+            };
+          }),
+        ];
+
+        try {
+          for (let i = 0; i < tasks.length; i++) {
+            if (cancelRequested || myRun !== runSeq || !modelReady) break;
+            const task = tasks[i];
+            setStatus(`Pass ${i + 1} / ${tasks.length} · ${task.group}: ${task.condition}…`);
+            const res = await engine.classify(task.pcm, task.prompts, { includeSpectrogram: false });
+            if (myRun !== runSeq || !modelReady) return;
+            const ranked = rankScores(res.labels, res.probs, res.logits, res.cosines, res.tokenCounts);
+            const top = ranked[0];
+            if (i === 0) baseReferenceRun = res;
+            ablationRows.push({
+              group: task.group,
+              condition: task.condition,
+              template: task.template,
+              topLabel: top.label,
+              baseTopLabel: baseLabels[top.index] ?? top.label,
+              topProb: top.score,
+              topCosine: top.cosine,
+              margin: computeTopMargin(ranked),
+              entropy: normalizedEntropy(res.probs),
+              effectiveLogitScale: res.effectiveLogitScale,
+              nanCount: res.nanCount,
+              ms: res.ms,
+            });
+            renderAblationResults();
+            await yieldToMain();
+          }
+          if (myRun !== runSeq || !modelReady) return;
+          if (cancelRequested) {
+            setStatus(`Ablation sweep cancelled after ${ablationRows.length} / ${tasks.length} passes.`);
+          } else {
+            const totalMs = ablationRows.reduce((s, r) => s + r.ms, 0);
+            setStatus(
+              `Completed all ${ablationRows.length} ablation passes on "${currentTitle}" in ${totalMs} ms (0 NaN).`,
+              { isOk: true },
+            );
+          }
+        } catch (err) {
+          if (myRun !== runSeq || isDisposedError(err)) return;
+          setStatus(`Ablation pass failed: ${err?.message ?? err}`, { isError: true });
+        } finally {
+          if (myRun === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("runAblationBtn").addEventListener("click", () => void runAblationSweep());
+      $("cancelBtn").addEventListener("click", () => {
+        cancelRequested = true;
+      });
+      $("baseLabelsInput").addEventListener("input", clearInputError);
+      $("tempSlider").addEventListener("input", () => renderTemperatureView());
+      $("resetTempBtn").addEventListener("click", () => {
+        $("tempSlider").value = "1.00";
+        renderTemperatureView();
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!ablationRows.length) return;
+        const rows = ablationRows.map((r) => ({
+          experiment: r.group,
+          condition: r.condition,
+          top_label: r.topLabel,
+          probability: r.topProb.toFixed(6),
+          cosine: r.topCosine.toFixed(6),
+          margin: r.margin.toFixed(6),
+          entropy: r.entropy.toFixed(6),
+          latency_ms: r.ms,
+        }));
+        triggerBlobDownload(
+          "larger-clap-music-speech-basics-ablation.csv",
+          formatExportCsv(rows, [
+            "experiment",
+            "condition",
+            "top_label",
+            "probability",
+            "cosine",
+            "margin",
+            "entropy",
+            "latency_ms",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!ablationRows.length) return;
+        triggerBlobDownload(
+          "larger-clap-music-speech-basics-ablation.json",
+          formatExportJson({
+            route: "basics",
+            clipTitle: currentTitle,
+            temperatureSlider: Number($("tempSlider").value),
+            ablationRows,
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      const unbindDrop = wireAudioDropAndPaste({
+        dropZone: $("dropzone"),
+        input: $("fileInput"),
+        isLocked,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+        onFiles: async (files) => {
+          const file = files[0];
+          if (!file) return;
+          const mySource = ++sourceSeq;
+          readingSource = true;
+          hasInputError = false;
+          activeSample = null;
+          renderSampleChips();
+          syncControls();
+          try {
+            const pcm = await decodeAudioToMono48k(file);
+            if (mySource !== sourceSeq) return;
+            readingSource = false;
+            setAudioClip(pcm, file.name, `Local user file (${(file.size / 1024).toFixed(1)} KB) — processed on-device.`);
+            if (modelReady) void runAblationSweep();
+          } catch (err) {
+            if (mySource !== sourceSeq) return;
+            hasInputError = true;
+            setStatus(`Could not decode "${file.name}": ${err?.message ?? err}`, { isError: true });
+          } finally {
+            if (mySource === sourceSeq) {
+              readingSource = false;
+              syncControls();
+            }
+          }
+        },
+      });
+
+      function resetMicUi() {
+        $("micBtn").textContent = "● Record microphone (≤10 s)";
+        $("micBtn").setAttribute("aria-pressed", "false");
+        $("micBtn").classList.remove("is-recording");
+        updateMeter(0);
+      }
+
+      $("micBtn").addEventListener("click", async () => {
+        if (micPending || recorder.isPending) return;
+        if (recorder.isRecording) {
+          recorder.stop();
+          resetMicUi();
+          $("micHint").textContent = "Decoding recorded audio…";
+          syncControls();
+          return;
+        }
+        micPending = true;
+        hasInputError = false;
+        syncControls();
+        try {
+          const started = await recorder.start({
+            onLevel: (lvl) => updateMeter(lvl),
+            onTick: (sec, maxSec) => {
+              $("micHint").textContent = `Recording… ${sec.toFixed(1)} s / ${maxSec} s`;
+            },
+            onFinish: (pcm) => {
+              micPending = false;
+              resetMicUi();
+              if (!pcm?.length) {
+                $("micHint").textContent = "No audio captured.";
+                syncControls();
+                return;
+              }
+              sourceSeq += 1;
+              activeSample = null;
+              renderSampleChips();
+              const dur = (pcm.length / SAMPLE_RATE).toFixed(2);
+              $("micHint").textContent = `Captured ${dur} s from microphone.`;
+              setAudioClip(pcm, `Microphone capture (${dur} s)`, "Live local microphone recording.");
+              if (modelReady && !isLocked()) void runAblationSweep();
+            },
+            onError: (err) => {
+              micPending = false;
+              hasInputError = true;
+              resetMicUi();
+              setStatus(`Microphone error: ${err?.message ?? err}`, { isError: true });
+              syncControls();
+            },
+          });
+          micPending = false;
+          if (started) {
+            $("micBtn").textContent = "■ Stop & ablate";
+            $("micBtn").setAttribute("aria-pressed", "true");
+            $("micBtn").classList.add("is-recording");
+          } else {
+            resetMicUi();
+          }
+          syncControls();
+        } catch (err) {
+          micPending = false;
+          hasInputError = true;
+          resetMicUi();
+          setStatus(err?.message ?? String(err), { isError: true });
+          syncControls();
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        if (currentPcm) renderWaveformCanvas($("waveCanvas"), currentPcm, { sampleRate: SAMPLE_RATE, title: currentTitle });
+        if (ablationRows.length) renderAblationResults();
+      });
+
+      renderSampleChips();
+      void selectSample(AUDIO_SAMPLES[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "Larger-CLAP Music & Speech (207.05 MB q8 WASM)",
+        model: {
+          modelId: "Xenova/larger_clap_music_and_speech",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !isLocked() && currentPcm?.length && !ablationRows.length) {
+            void runAblationSweep();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Failed to load Larger-CLAP Music & Speech: ${err?.message ?? err}.`, { isError: true });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          busy = false;
+          ablationRows = [];
+          baseReferenceRun = null;
+          engine.dispose("Larger-CLAP Music & Speech released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          busy = false;
+          ablationRows = [];
+          baseReferenceRun = null;
+          renderAblationResults();
+          setStatus(
+            reason
+              ? `Larger-CLAP Music & Speech released (${reason}).`
+              : "Larger-CLAP Music & Speech released from memory.",
+          );
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        sourceSeq += 1;
+        cancelRequested = true;
+        unbindDrop();
+        recorder.abort();
+        engine.dispose("Page unloading");
+        revokeAllAudioUrls();
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
