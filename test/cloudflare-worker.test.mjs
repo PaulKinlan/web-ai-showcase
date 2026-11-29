@@ -626,6 +626,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["text/csv", "text/tab-separated-values", "application/json", "text/plain"],
     sampleLocalFile: "instant-ml.js",
   },
+  "3d.webai.show": {
+    mount: "/showcases/photo-3d",
+    name: "Photo 3D Studio — Parallax, Point Cloud & Cutout Lab",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/png", "image/jpeg", "image/webp"],
+    sampleLocalFile: "photo-3d.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -732,7 +739,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["darkroom.webai.show", "lens.webai.show"],
+    ["3d.webai.show", "darkroom.webai.show", "lens.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(

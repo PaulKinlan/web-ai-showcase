@@ -697,9 +697,29 @@ test("review regression guards: regex literals with quotes, malformed loader inp
     const wf = bySlug.get(slug);
     assert.ok(wf && wf.stages.length >= 2, `${slug} must resolve Stage 2 cleanly`);
   }
-  // mbert-language-detection (28 MB + unknown OPUS-MT) must NOT appear in Instant (< 50 MB)
+  // Incomplete-size workflows (totalSizeComplete: false) must NEVER appear in Instant (< 50 MB) or < 100 MB
+  const incompleteSmall = {
+    slug: "synthetic-incomplete-small",
+    title: "Incomplete small workflow",
+    description: "Stage 1 is 28 MB, Stage 2 size unknown.",
+    category: "Text & Safety / Moderation",
+    modality: "text",
+    task: "text-classification",
+    backend: "wasm",
+    totalSizeMB: 28,
+    totalSizeComplete: false,
+    stageCount: 2,
+    stages: [
+      { modelId: "org/stage-1", label: "Stage 1", sizeMB: 28 },
+      { modelId: "org/stage-2", label: "Stage 2", sizeMB: null },
+    ],
+    modelIds: ["org/stage-1", "org/stage-2"],
+  };
+  assert.equal(filterWorkflows([incompleteSmall], { maxSizeMB: 50 }).length, 0);
+  assert.equal(filterWorkflows([incompleteSmall], { maxSizeMB: 100 }).length, 0);
+  // mbert-language-detection (28 MB + 107.5 MB OPUS-MT FR-EN = 135.5 MB) is also excluded from < 50 / < 100 MB
   const mbert = bySlug.get("mbert-language-detection");
-  assert.equal(mbert.totalSizeComplete, false);
+  assert.ok(mbert && mbert.totalSizeMB > 100);
   assert.equal(filterWorkflows([mbert], { maxSizeMB: 50 }).length, 0);
   assert.equal(filterWorkflows([mbert], { maxSizeMB: 100 }).length, 0);
 

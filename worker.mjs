@@ -206,6 +206,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: TABULAR_FILE_HANDLERS,
   }),
+  "3d.webai.show": Object.freeze({
+    host: "3d.webai.show",
+    slug: "photo-3d",
+    mount: "/showcases/photo-3d",
+    name: "Photo 3D Studio — Parallax, Point Cloud & Cutout Lab",
+    shortName: "Photo 3D",
+    description:
+      "Turn any photo into an interactive 3D parallax scene, RGBD point cloud, and EdgeTAM foreground pop-out with .PLY and 16-bit depth PNG export locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🧊",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
