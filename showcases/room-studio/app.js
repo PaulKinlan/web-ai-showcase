@@ -328,7 +328,16 @@ export class RoomWorkerClient {
     return new Promise((resolve, reject) => {
       this._pendingOps.set(id, { stage: "tinyclip", resolve, reject });
       worker.postMessage(
-        { type: "score-ambience", stage: "tinyclip", id, rgb: copy.buffer, width, height, labels, slot },
+        {
+          type: "score-ambience",
+          stage: "tinyclip",
+          id,
+          rgb: copy.buffer,
+          width,
+          height,
+          labels,
+          slot,
+        },
         [copy.buffer],
       );
     });
@@ -428,8 +437,14 @@ export function registerRoomStudioWebMcpTools(
       inputSchema: {
         type: "object",
         properties: {
-          surface: { type: "string", description: "ADE20K surface label, e.g. wall, floor, curtain" },
-          swatchId: { type: "string", description: "Swatch id such as sage-plaster, nordic-slate, warm-sand" },
+          surface: {
+            type: "string",
+            description: "ADE20K surface label, e.g. wall, floor, curtain",
+          },
+          swatchId: {
+            type: "string",
+            description: "Swatch id such as sage-plaster, nordic-slate, warm-sand",
+          },
           opacity: { type: "number", minimum: 0, maximum: 1 },
         },
         required: ["surface", "swatchId"],
@@ -637,9 +652,10 @@ export function initRoomStudio({
     resetEditsBtn.disabled = !hasEdits;
     exportPngBtn.disabled = !hasImage;
     exportJsonBtn.disabled = !hasImage;
-    clearSurfaceBtn.disabled =
-      state.selectedClassId == null || !state.surfaceEdits.has(state.selectedClassId);
-    rescoreAmbienceBtn.disabled = !hasImage || !state.ready.tinyclip || state.scoringAmbience || state.analyzing;
+    clearSurfaceBtn.disabled = state.selectedClassId == null ||
+      !state.surfaceEdits.has(state.selectedClassId);
+    rescoreAmbienceBtn.disabled = !hasImage || !state.ready.tinyclip || state.scoringAmbience ||
+      state.analyzing;
     guardToggleBtn.setAttribute("aria-pressed", String(state.guardEnabled));
 
     for (const btn of viewModeGroup.querySelectorAll("button[data-view]")) {
@@ -846,7 +862,9 @@ export function initRoomStudio({
   }
 
   function syncMaterialSlidersForSelection() {
-    const edit = state.selectedClassId != null ? state.surfaceEdits.get(state.selectedClassId) : null;
+    const edit = state.selectedClassId != null
+      ? state.surfaceEdits.get(state.selectedClassId)
+      : null;
     const activeSwatchId = edit?.swatchId || "";
     for (const btn of swatchGrid.querySelectorAll("button[data-swatch-id]")) {
       btn.setAttribute("aria-pressed", String(btn.dataset.swatchId === activeSwatchId));
@@ -873,7 +891,9 @@ export function initRoomStudio({
     const cls = state.classes.find((c) => c.id === classId);
     if (cls) {
       setStatus(
-        `Selected ${formatSurfaceName(cls.label)} (${(cls.coverage * 100).toFixed(1)}% of scene). Choose a paint swatch or adjust lighting.`,
+        `Selected ${formatSurfaceName(cls.label)} (${
+          (cls.coverage * 100).toFixed(1)
+        }% of scene). Choose a paint swatch or adjust lighting.`,
       );
     }
   }
@@ -884,7 +904,9 @@ export function initRoomStudio({
         const initial = chooseInitialSurface(state.classes);
         state.selectedClassId = initial?.id ?? null;
       } else {
-        setStatus("Run Analyze Room first so paints lock onto detected walls, floors, and fabrics.");
+        setStatus(
+          "Run Analyze Room first so paints lock onto detected walls, floors, and fabrics.",
+        );
         return { ok: false, reason: "no-surfaces" };
       }
     }
@@ -904,7 +926,9 @@ export function initRoomStudio({
     scheduleCompositeAndPaint();
     const cls = state.classes.find((c) => c.id === state.selectedClassId);
     setStatus(
-      `Applied ${swatch.name} (${swatch.finish}) to ${formatSurfaceName(cls?.label || "surface")}. Drag the wipe divider to compare.`,
+      `Applied ${swatch.name} (${swatch.finish}) to ${
+        formatSurfaceName(cls?.label || "surface")
+      }. Drag the wipe divider to compare.`,
     );
     return { ok: true, surface: cls?.label || "", swatch: swatch.name };
   }
@@ -1125,7 +1149,9 @@ export function initRoomStudio({
         attribution: preset.attribution,
         license: preset.license,
       });
-      setStatus("Modern Living Room ready. Click Analyze Room to segment walls, guard furniture, and score ambience.");
+      setStatus(
+        "Modern Living Room ready. Click Analyze Room to segment walls, guard furniture, and score ambience.",
+      );
       return;
     }
 
@@ -1184,7 +1210,9 @@ export function initRoomStudio({
         attribution: "Local device photo (never uploaded)",
       });
       setStatus(
-        `Loaded ${file.name || "local photo"} (${state.width}×${state.height}) locally. Click Analyze Room to segment surfaces.`,
+        `Loaded ${
+          file.name || "local photo"
+        } (${state.width}×${state.height}) locally. Click Analyze Room to segment surfaces.`,
       );
     } catch (err) {
       setStatus(`Failed to read image: ${String(err?.message || err)}`, "err");
@@ -1276,7 +1304,8 @@ export function initRoomStudio({
       const selName = initialSurface ? formatSurfaceName(initialSurface.label) : "a surface";
       setStatus(
         `Room analyzed in ${
-          state.diagnostics.segformerMs + state.diagnostics.dfineMs + state.diagnostics.tinyclipBeforeMs
+          state.diagnostics.segformerMs + state.diagnostics.dfineMs +
+          state.diagnostics.tinyclipBeforeMs
         } ms — ${state.classes.length} surfaces, ${state.detections.length} objects detected. Pick a paint swatch for ${selName} or click directly on the photo.`,
       );
     } catch (err) {
@@ -1297,8 +1326,7 @@ export function initRoomStudio({
     try {
       recomputeEditedPixels();
       const queries = parseAmbienceQueries(ambienceInput.value, DEFAULT_AMBIENCE_STYLES);
-      const queriesChanged =
-        queries.length !== state.ambienceQueries.length ||
+      const queriesChanged = queries.length !== state.ambienceQueries.length ||
         queries.some((q, i) => q !== state.ambienceQueries[i]);
       state.ambienceQueries = queries;
 
@@ -1338,7 +1366,9 @@ export function initRoomStudio({
       if (biggest) {
         const sign = biggest.deltaPct > 0 ? "+" : "";
         setStatus(
-          `Ambience re-scored (${afterRes.ms} ms): "${biggest.label}" shifted ${sign}${biggest.deltaPct.toFixed(1)}% (${biggest.beforePct.toFixed(1)}% → ${biggest.afterPct.toFixed(1)}%).`,
+          `Ambience re-scored (${afterRes.ms} ms): "${biggest.label}" shifted ${sign}${
+            biggest.deltaPct.toFixed(1)
+          }% (${biggest.beforePct.toFixed(1)}% → ${biggest.afterPct.toFixed(1)}%).`,
         );
       } else {
         setStatus(`Ambience re-scored in ${afterRes.ms} ms.`);
@@ -1370,7 +1400,11 @@ export function initRoomStudio({
     } else {
       out.width = w;
       out.height = h;
-      out.getContext("2d").putImageData(new ImageData(state.editedRgba || state.sourceRgba, w, h), 0, 0);
+      out.getContext("2d").putImageData(
+        new ImageData(state.editedRgba || state.sourceRgba, w, h),
+        0,
+        0,
+      );
     }
     out.toBlob((blob) => {
       if (!blob) {
@@ -1380,7 +1414,9 @@ export function initRoomStudio({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = state.viewMode === "split" ? "room-studio-before-after.png" : "room-studio-edited.png";
+      a.download = state.viewMode === "split"
+        ? "room-studio-before-after.png"
+        : "room-studio-edited.png";
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setStatus(`Exported ${a.download} (${Math.round(blob.size / 1024)} KB) locally.`);
@@ -1425,7 +1461,12 @@ export function initRoomStudio({
     const rect = stageCanvas.getBoundingClientRect();
     const nx = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
     const ny = clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
-    return { nx, ny, px: Math.round(nx * (state.width - 1)), py: Math.round(ny * (state.height - 1)) };
+    return {
+      nx,
+      ny,
+      px: Math.round(nx * (state.width - 1)),
+      py: Math.round(ny * (state.height - 1)),
+    };
   }
 
   stageCanvas.addEventListener("pointerdown", (e) => {
@@ -1438,7 +1479,14 @@ export function initRoomStudio({
       return;
     }
     if (state.labelIds) {
-      const picked = pickSurfaceAtPixel(state.labelIds, state.width, state.height, px, py, state.classes);
+      const picked = pickSurfaceAtPixel(
+        state.labelIds,
+        state.width,
+        state.height,
+        px,
+        py,
+        state.classes,
+      );
       if (picked) selectSurface(picked.id);
     } else if (state.viewMode === "split") {
       state.wipePct = Math.round(nx * 100);
@@ -1491,7 +1539,14 @@ export function initRoomStudio({
       if (state.labelIds) {
         const px = Math.round(state.cursorX * (state.width - 1));
         const py = Math.round(state.cursorY * (state.height - 1));
-        const picked = pickSurfaceAtPixel(state.labelIds, state.width, state.height, px, py, state.classes);
+        const picked = pickSurfaceAtPixel(
+          state.labelIds,
+          state.width,
+          state.height,
+          px,
+          py,
+          state.classes,
+        );
         if (picked) selectSurface(picked.id);
       }
     }
@@ -1668,7 +1723,7 @@ export function initRoomStudio({
     group: false,
     label: "Stage 1 · SegFormer-B2 Surfaces",
     model: {
-      modelId: SEGFORMER_MODEL_ID,
+      modelId: "Xenova/segformer-b2-finetuned-ade-512-512",
       runtime: "transformers.js",
       dtype: MODEL_DTYPE,
       sizeMB: SEGFORMER_SIZE_MB,
@@ -1696,7 +1751,7 @@ export function initRoomStudio({
     group: false,
     label: "Stage 2 · D-FINE Furniture Guard",
     model: {
-      modelId: DFINE_MODEL_ID,
+      modelId: "onnx-community/dfine_s_obj365-ONNX",
       runtime: "transformers.js",
       dtype: MODEL_DTYPE,
       sizeMB: DFINE_SIZE_MB,
@@ -1724,7 +1779,7 @@ export function initRoomStudio({
     group: false,
     label: "Stage 3 · TinyCLIP Ambience",
     model: {
-      modelId: TINYCLIP_MODEL_ID,
+      modelId: "onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX",
       runtime: "transformers.js",
       dtype: MODEL_DTYPE,
       sizeMB: TINYCLIP_SIZE_MB,
@@ -1769,8 +1824,9 @@ export function initRoomStudio({
       if (!cls) return { ok: false, error: `Surface "${surface}" not currently segmented.` };
       if (!swatch) return { ok: false, error: `Unknown swatch "${swatchId}".` };
       state.selectedClassId = cls.id;
-      const customSwatch =
-        typeof opacity === "number" ? { ...swatch, defaultOpacity: clamp(opacity, 0, 1) } : swatch;
+      const customSwatch = typeof opacity === "number"
+        ? { ...swatch, defaultOpacity: clamp(opacity, 0, 1) }
+        : swatch;
       return applySwatchToSelectedSurface(customSwatch);
     },
     exportSpec: getCurrentMaterialSpecJson,

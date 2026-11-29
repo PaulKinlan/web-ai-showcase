@@ -12,34 +12,19 @@
 
 import { TRANSFORMERS_URL } from "../../lib/webai.js";
 import {
-  DFINE_MODEL_ID,
   DFINE_SIZE_MB,
   MODEL_DEVICE,
   MODEL_DTYPE,
   normalizeAdeLabel,
-  SEGFORMER_MODEL_ID,
   SEGFORMER_SIZE_MB,
   softmax,
-  TINYCLIP_MODEL_ID,
   TINYCLIP_SIZE_MB,
 } from "./room-math.js";
 
-const STAGE_CONFIG = Object.freeze({
-  segformer: Object.freeze({
-    task: "image-segmentation",
-    modelId: SEGFORMER_MODEL_ID,
-    sizeMB: SEGFORMER_SIZE_MB,
-  }),
-  dfine: Object.freeze({
-    task: "object-detection",
-    modelId: DFINE_MODEL_ID,
-    sizeMB: DFINE_SIZE_MB,
-  }),
-  tinyclip: Object.freeze({
-    task: "zero-shot-image-classification",
-    modelId: TINYCLIP_MODEL_ID,
-    sizeMB: TINYCLIP_SIZE_MB,
-  }),
+const STAGE_SIZE_MB = Object.freeze({
+  segformer: SEGFORMER_SIZE_MB,
+  dfine: DFINE_SIZE_MB,
+  tinyclip: TINYCLIP_SIZE_MB,
 });
 
 let mod = null;
@@ -96,8 +81,7 @@ async function disposePipeInstance(instance) {
 }
 
 async function ensureStageLoaded(stage, reqDisposeEpoch = disposeEpochs[stage]) {
-  const cfg = STAGE_CONFIG[stage];
-  if (!cfg) throw new Error(`Unknown worker stage: ${stage}`);
+  if (!(stage in STAGE_SIZE_MB)) throw new Error(`Unknown worker stage: ${stage}`);
   if (reqDisposeEpoch !== disposeEpochs[stage]) {
     throw makeCancelError(`${stage} load cancelled before start`);
   }
@@ -112,11 +96,31 @@ async function ensureStageLoaded(stage, reqDisposeEpoch = disposeEpochs[stage]) 
     if (!mod) mod = await import(TRANSFORMERS_URL);
     if (isStale()) throw makeCancelError(`${stage} load cancelled by dispose`);
     mod.env.allowLocalModels = false;
-    const loaded = await mod.pipeline(cfg.task, cfg.modelId, {
+    const opts = {
       device: MODEL_DEVICE,
       dtype: MODEL_DTYPE,
       progress_callback: makeProgressReporter(stage),
-    });
+    };
+    let loaded;
+    if (stage === "segformer") {
+      loaded = await mod.pipeline(
+        "image-segmentation",
+        "Xenova/segformer-b2-finetuned-ade-512-512",
+        opts,
+      );
+    } else if (stage === "dfine") {
+      loaded = await mod.pipeline(
+        "object-detection",
+        "onnx-community/dfine_s_obj365-ONNX",
+        opts,
+      );
+    } else {
+      loaded = await mod.pipeline(
+        "zero-shot-image-classification",
+        "onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX",
+        opts,
+      );
+    }
     if (isStale()) {
       await disposePipeInstance(loaded);
       throw makeCancelError(`${stage} load cancelled by dispose`);
@@ -393,7 +397,7 @@ self.addEventListener("message", async (e) => {
         loadId: data.loadId ?? null,
         device: MODEL_DEVICE,
         dtype: MODEL_DTYPE,
-        sizeMB: STAGE_CONFIG[stage]?.sizeMB ?? 0,
+        sizeMB: STAGE_SIZE_MB[stage] ?? 0,
       });
     } else if (type === "segment") {
       const reqDisposeEpoch = disposeEpochs.segformer;
@@ -405,7 +409,7 @@ self.addEventListener("message", async (e) => {
       const reqDisposeEpoch = disposeEpochs.tinyclip;
       await enqueueOp(() => runTinyclip(data, reqDisposeEpoch));
     } else if (type === "dispose-stage") {
-      if (!STAGE_CONFIG[stage]) return;
+      if (!(stage in STAGE_SIZE_MB)) return;
       disposeEpochs[stage] += 1;
       loadEpochs[stage] += 1;
       loadingPromises[stage] = null;
@@ -416,13 +420,13 @@ self.addEventListener("message", async (e) => {
         post({ type: "disposed", stage, id: data.id ?? null });
       });
     } else if (type === "dispose-all") {
-      for (const s of Object.keys(STAGE_CONFIG)) {
+      for (const s of Object.keys(STAGE_SIZE_MB)) {
         disposeEpochs[s] += 1;
         loadEpochs[s] += 1;
         loadingPromises[s] = null;
       }
       await enqueueOp(async () => {
-        for (const s of Object.keys(STAGE_CONFIG)) {
+        for (const s of Object.keys(STAGE_SIZE_MB)) {
           const old = pipes[s];
           pipes[s] = null;
           await disposePipeInstance(old);

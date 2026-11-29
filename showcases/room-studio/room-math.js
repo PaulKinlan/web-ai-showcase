@@ -662,7 +662,9 @@ export function buildMaterialSpecJson({
         coveragePct: Number(((cls?.coverage || 0) * 100).toFixed(2)),
         swatchName: sanitizeSpecText(edit.name || "Custom Paint"),
         finish: sanitizeSpecText(edit.finish || "Custom"),
-        rgb: Array.isArray(edit.rgb) ? edit.rgb.map((v) => Math.round(clamp(v, 0, 255))) : [128, 128, 128],
+        rgb: Array.isArray(edit.rgb)
+          ? edit.rgb.map((v) => Math.round(clamp(v, 0, 255)))
+          : [128, 128, 128],
         opacity: Number(clamp(edit.opacity ?? 0.8, 0, 1).toFixed(2)),
         lightnessShift: Number(clamp(edit.lightness ?? 0, -0.4, 0.4).toFixed(2)),
         saturationScale: Number(clamp(edit.saturation ?? 1, 0, 2).toFixed(2)),

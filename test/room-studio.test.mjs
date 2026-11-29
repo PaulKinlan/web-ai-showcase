@@ -85,7 +85,10 @@ test("grounded 3-model CPU WASM budget (~64.55 MB) and verified media/assets pre
   assert.equal(TINYCLIP_MODEL_ID, "onnx-community/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M-ONNX");
   assert.equal(MODEL_DEVICE, "wasm");
   assert.equal(MODEL_DTYPE, "q8");
-  assert.equal(TOTAL_PACK_SIZE_MB, Number((SEGFORMER_SIZE_MB + DFINE_SIZE_MB + TINYCLIP_SIZE_MB).toFixed(2)));
+  assert.equal(
+    TOTAL_PACK_SIZE_MB,
+    Number((SEGFORMER_SIZE_MB + DFINE_SIZE_MB + TINYCLIP_SIZE_MB).toFixed(2)),
+  );
   assert.ok(TOTAL_PACK_SIZE_MB > 60 && TOTAL_PACK_SIZE_MB < 70);
 
   assert.equal(SCENE_PRESETS.length, 4);
@@ -93,7 +96,10 @@ test("grounded 3-model CPU WASM budget (~64.55 MB) and verified media/assets pre
   assert.equal(photoPresets.length, 3);
   for (const p of photoPresets) {
     assert.ok(existsSync(resolve(DIR, p.src)), `missing scene asset: ${p.src}`);
-    assert.ok(existsSync(resolve(DIR, p.fallbackSrc)), `missing fallback scene asset: ${p.fallbackSrc}`);
+    assert.ok(
+      existsSync(resolve(DIR, p.fallbackSrc)),
+      `missing fallback scene asset: ${p.fallbackSrc}`,
+    );
     assert.ok(p.attribution.length > 5);
   }
   assert.ok(SCENE_PRESETS.some((p) => p.kind === "procedural"));
@@ -179,7 +185,10 @@ test("HSL roundtrip, white-flattened rgbaToRgb, furniture guard protection, and 
   const brightWallR = res.editedRgba[(0 * w + 2) * 4];
   const darkWallG = res.editedRgba[(1 * w + 2) * 4 + 1];
   assert.ok(brightWallG > brightWallR + 15, "wall pixel should take green paint hue");
-  assert.ok(brightWallG > darkWallG + 20, "luminance-preserving blend must preserve shadow hierarchy");
+  assert.ok(
+    brightWallG > darkWallG + 20,
+    "luminance-preserving blend must preserve shadow hierarchy",
+  );
   // Floor pixel (0,2) must stay untouched
   assert.deepEqual([...res.editedRgba.slice((2 * w) * 4, (2 * w) * 4 + 3)], [140, 140, 140]);
 
@@ -228,7 +237,7 @@ test("ambience query parsing, signed deltas, softmax, and OWASP-safe Material Sp
   assert.equal(vintage.deltaPct, -21.0);
 
   // OWASP formula neutralization & control character stripping
-  assert.equal(sanitizeSpecText("=HYPERLINK(\"http://evil\")"), "'=HYPERLINK(\"http://evil\")");
+  assert.equal(sanitizeSpecText('=HYPERLINK("http://evil")'), '\'=HYPERLINK("http://evil")');
   assert.equal(sanitizeSpecText("+cmd|' /C calc'!A0"), "'+cmd|' /C calc'!A0");
   assert.equal(sanitizeSpecText("Sage\u0000\nPlaster"), "Sage Plaster");
 
@@ -239,11 +248,27 @@ test("ambience query parsing, signed deltas, softmax, and OWASP-safe Material Sp
     warmth: 12,
     contrast: 5,
     classes: [{ id: 0, label: "wall", coverage: 0.34, pixels: 133693 }],
-    surfaceEdits: new Map([[0, { name: "Sage Plaster", finish: "Matte", rgb: [146, 166, 146], opacity: 0.85 }]]),
-    detections: [{ id: "obj-0", label: "@Lamp", score: 0.91, box: { xmin: 10, ymin: 20, xmax: 80, ymax: 120 } }],
+    surfaceEdits: new Map([[0, {
+      name: "Sage Plaster",
+      finish: "Matte",
+      rgb: [146, 166, 146],
+      opacity: 0.85,
+    }]]),
+    detections: [{
+      id: "obj-0",
+      label: "@Lamp",
+      score: 0.91,
+      box: { xmin: 10, ymin: 20, xmax: 80, ymax: 120 },
+    }],
     enabledGuardIds: new Set(["obj-0"]),
     ambienceDeltas: deltas,
-    diagnostics: { segformerMs: 420, dfineMs: 310, tinyclipBeforeMs: 95, tinyclipAfterMs: 88, nanCount: 0 },
+    diagnostics: {
+      segformerMs: 420,
+      dfineMs: 310,
+      tinyclipBeforeMs: 95,
+      tinyclipAfterMs: 88,
+      nanCount: 0,
+    },
   });
   const parsed = JSON.parse(jsonStr);
   assert.equal(parsed.schema, "webai.room-material-spec.v1");
@@ -284,7 +309,11 @@ test("procedural living room renderer draws cleanly and RoomWorkerClient isolate
   const dfineLoad = client.loadStage("dfine");
   assert.equal(fakeWorker.posted.length, 2);
 
-  fakeWorker.emit({ type: "progress", stage: "segformer", p: { status: "progress", loaded: 50, total: 100 } });
+  fakeWorker.emit({
+    type: "progress",
+    stage: "segformer",
+    p: { status: "progress", loaded: 50, total: 100 },
+  });
   assert.equal(progressEvents.length, 1);
 
   // Dispose segformer while dfine is still pending -> segformer rejects with disposed=true, dfine still resolves!
@@ -332,10 +361,17 @@ test("registerRoomStudioWebMcpTools registers 3 tools with AbortController clean
     fakeContext,
   );
 
-  assert.deepEqual(reg.registered, ["inspect_room_surfaces", "apply_surface_material", "export_material_spec"]);
+  assert.deepEqual(reg.registered, [
+    "inspect_room_surfaces",
+    "apply_surface_material",
+    "export_material_spec",
+  ]);
   const inspected = await tools.get("inspect_room_surfaces").execute();
   assert.equal(inspected.surfaces[0].label, "wall");
-  const applied = await tools.get("apply_surface_material").execute({ surface: "wall", swatchId: "sage-plaster" });
+  const applied = await tools.get("apply_surface_material").execute({
+    surface: "wall",
+    swatchId: "sage-plaster",
+  });
   assert.equal(applied.ok, true);
   const spec = await tools.get("export_material_spec").execute();
   assert.match(spec.spec, /room-material-spec/);
@@ -359,7 +395,10 @@ test("showcases/room-studio static invariants: app-first layout, zero .innerHTML
   const wsPos = html.indexOf('id="workspaceFrame"');
   const engPos = html.indexOf('id="engine-models"');
   const aboutPos = html.indexOf('id="about-code"');
-  assert.ok(wsPos > 0 && engPos > wsPos && aboutPos > engPos, "workspace must precede #engine-models and #about-code");
+  assert.ok(
+    wsPos > 0 && engPos > wsPos && aboutPos > engPos,
+    "workspace must precede #engine-models and #about-code",
+  );
 
   // Standalone PWA target & canonical URL
   assert.match(html, /rel="canonical" href="https:\/\/webai\.show\/showcases\/room-studio\/"/);
@@ -370,31 +409,62 @@ test("showcases/room-studio static invariants: app-first layout, zero .innerHTML
   assert.match(html, /createModelPack/);
   assert.match(html, /hydrateShowCode/);
 
-  // Shared runtime pin + tucked pack
+  // Shared runtime pin + tucked pack + NON_LITERAL_STAGE_PATTERNS compliance
   assert.match(workerJs, /from "\.\.\/\.\.\/lib\/webai\.js"/);
   assert.doesNotMatch(workerJs, /cdn\.jsdelivr\.net|unpkg\.com|esm\.sh/);
   assert.match(appJs, /tuckIndividual:\s*true/);
 
+  const NON_LITERAL_STAGE_PATTERNS = [
+    /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+    /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+  ];
+  for (
+    const [name, src] of [
+      ["app.js", appJs],
+      ["worker.js", workerJs],
+      ["room-math.js", mathJs],
+    ]
+  ) {
+    for (const re of NON_LITERAL_STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      const m = re.exec(src);
+      assert.equal(m, null, `non-literal stage load in ${name}: ${m?.[0] || ""}`);
+    }
+  }
+  for (const sm of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    for (const re of NON_LITERAL_STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      const m = re.exec(sm[1]);
+      assert.equal(m, null, `non-literal stage load in index.html script: ${m?.[0] || ""}`);
+    }
+  }
+
   // Zero .innerHTML anywhere in showcase JS/HTML
-  for (const [name, src] of [
-    ["index.html", html],
-    ["app.js", appJs],
-    ["worker.js", workerJs],
-    ["room-math.js", mathJs],
-  ]) {
+  for (
+    const [name, src] of [
+      ["index.html", html],
+      ["app.js", appJs],
+      ["worker.js", workerJs],
+      ["room-math.js", mathJs],
+    ]
+  ) {
     assert.doesNotMatch(src, /\.innerHTML\b/, `${name} must not use .innerHTML`);
   }
 
   // Zero raw hex literals anywhere in CSS, HTML, manifest, SVG, or JS
-  for (const [name, src] of [
-    ["styles.css", css],
-    ["index.html", html],
-    ["manifest.webmanifest", manifest],
-    ["icon.svg", iconSvg],
-    ["app.js", appJs],
-    ["worker.js", workerJs],
-    ["room-math.js", mathJs],
-  ]) {
+  for (
+    const [name, src] of [
+      ["styles.css", css],
+      ["index.html", html],
+      ["manifest.webmanifest", manifest],
+      ["icon.svg", iconSvg],
+      ["app.js", appJs],
+      ["worker.js", workerJs],
+      ["room-math.js", mathJs],
+    ]
+  ) {
     assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b/, `${name} must not contain raw hex literals`);
   }
 
@@ -410,7 +480,11 @@ test("showcases/room-studio static invariants: app-first layout, zero .innerHTML
   assert.match(iconSvg, /<svg\b/);
 
   // Every show-code panel points to a real file with valid data-lines range
-  const panels = [...html.matchAll(/<details\b[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/g)];
+  const panels = [
+    ...html.matchAll(
+      /<details\b[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/g,
+    ),
+  ];
   assert.ok(panels.length >= 4, `expected >= 4 show-code panels, got ${panels.length}`);
   for (const [, src, startStr, endStr] of panels) {
     const abs = resolve(DIR, src);
@@ -418,7 +492,10 @@ test("showcases/room-studio static invariants: app-first layout, zero .innerHTML
     const totalLines = readFileSync(abs, "utf8").split("\n").length;
     const start = Number(startStr);
     const end = Number(endStr);
-    assert.ok(start >= 1 && end >= start && end <= totalLines, `invalid data-lines ${start}-${end} for ${src} (${totalLines} lines)`);
+    assert.ok(
+      start >= 1 && end >= start && end <= totalLines,
+      `invalid data-lines ${start}-${end} for ${src} (${totalLines} lines)`,
+    );
   }
 
   // Thumbnail exists & is non-empty WebP
