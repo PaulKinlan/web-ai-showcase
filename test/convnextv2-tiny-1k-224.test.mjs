@@ -1,0 +1,648 @@
+// Unit, saliency-math, triage-export, perturbation-suite, cam-guard, worker-lifecycle,
+// drop/paste-wiring, and static-invariant tests for models/convnextv2-tiny-1k-224/.
+// Browser-free, network-free.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  aggregateBatch,
+  analyzeClassification,
+  BATCH_CSV_COLUMNS,
+  buildBatchCsvRows,
+  buildPerturbationFilter,
+  computeBoundedDimensions,
+  computeFramingModes,
+  computeOcclusionGrid,
+  computeOcclusionSaliency,
+  DEVICE,
+  DFINE_ONNX_REPO,
+  DFINE_SIZE_MB,
+  DTYPE,
+  escapeCsvCell,
+  evaluatePerturbation,
+  expandCropBox,
+  findLabelScore,
+  findPreset,
+  flattenRgbaToWhiteRgb,
+  formatExportCsv,
+  formatExportJson,
+  LICENSE_NAME,
+  MULTI_MODEL_PRESETS,
+  ONNX_REPO,
+  OVERVIEW_CSV_COLUMNS,
+  PERTURBATION_SPECS,
+  PIPELINE_SIZE_MB,
+  PRESET_IMAGES,
+  Q8_BYTES,
+  Q8_SIZE_MB,
+  shannonEntropyBits,
+  SLUG,
+  summarizeStressSuite,
+  TASK,
+  triageClassification,
+  triageLabel,
+  UPSTREAM_MODEL,
+  validateImageDimensions,
+} from "../models/convnextv2-tiny-1k-224/convnext-core.mjs";
+import {
+  ConvNextEngine,
+  createCamGuard,
+  Dfine365StageClient,
+  wireDropZone,
+  wirePasteImage,
+} from "../models/convnextv2-tiny-1k-224/convnext.js";
+import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const MODEL_DIR = path.join(ROOT, "models/convnextv2-tiny-1k-224");
+
+const NON_LITERAL_STAGE_PATTERNS = [
+  /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+  /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+  /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+  /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+];
+
+const close = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
+
+test("model metadata, exact blob size, and ledgered multi-domain presets", () => {
+  assert.equal(SLUG, "convnextv2-tiny-1k-224");
+  assert.equal(UPSTREAM_MODEL, "facebook/convnextv2-tiny-1k-224");
+  assert.equal(ONNX_REPO, "Xenova/convnextv2-tiny-1k-224");
+  assert.equal(TASK, "image-classification");
+  assert.equal(DTYPE, "q8");
+  assert.equal(DEVICE, "wasm");
+  assert.equal(LICENSE_NAME, "Apache-2.0");
+  assert.equal(Q8_BYTES, 29538332);
+  assert.equal(Q8_SIZE_MB, Number((Q8_BYTES / 1e6).toFixed(2)));
+  assert.equal(DFINE_ONNX_REPO, "onnx-community/dfine_s_obj365-ONNX");
+  assert.equal(DFINE_SIZE_MB, 11.33);
+  assert.ok(close(PIPELINE_SIZE_MB, 40.87));
+
+  const ledger = JSON.parse(
+    fs.readFileSync(path.join(ROOT, "image-provenance/ledger.json"), "utf8"),
+  );
+  for (const p of [...PRESET_IMAGES, ...MULTI_MODEL_PRESETS]) {
+    assert.ok(fs.existsSync(path.join(ROOT, p.repoPath)), `${p.repoPath} must exist on disk`);
+    const entry = ledger.entries.find((e) => e.paths.includes(p.repoPath));
+    assert.ok(entry, `${p.repoPath} must be recorded in image-provenance/ledger.json`);
+    assert.equal(entry.rightsCleared, true, `${p.repoPath} must be rightsCleared`);
+    assert.ok(p.alt && p.creator && p.license);
+  }
+  assert.equal(findPreset("obj-cat").label, "Domestic Cat");
+  assert.equal(findPreset("missing"), null);
+});
+
+test("analyzeClassification ranks, clamps topK, counts real NaNs, computes margin and entropy", () => {
+  const res = analyzeClassification(
+    [
+      { label: "tabby", score: 0.25 },
+      { label: "Egyptian cat", score: 0.6 },
+      { label: "broken", score: Number.NaN },
+      { label: "tiger cat", score: 0.1 },
+      { label: "inf", score: Number.POSITIVE_INFINITY },
+      { label: "lynx", score: 0.05 },
+    ],
+    { topK: 3 },
+  );
+  assert.equal(res.valid, true);
+  assert.equal(res.nanCount, 2);
+  assert.equal(res.top.length, 3);
+  assert.equal(res.all.length, 4);
+  assert.equal(res.top1.label, "Egyptian cat");
+  assert.equal(res.top2.label, "tabby");
+  assert.ok(close(res.margin, 0.35));
+  assert.ok(res.entropyBits > 0);
+  assert.equal(findLabelScore(res.all, "egyptian cat"), 0.6);
+  assert.equal(findLabelScore(res.all, "not-present"), 0);
+
+  const empty = analyzeClassification([]);
+  assert.equal(empty.valid, false);
+  assert.equal(empty.top1, null);
+  assert.equal(empty.nanCount, 0);
+  assert.equal(shannonEntropyBits([]), 0);
+});
+
+test("occlusion grid, saliency calculation, and framing modes", () => {
+  const grid = computeOcclusionGrid(4, 224, 224);
+  assert.equal(grid.length, 16);
+  assert.deepEqual(
+    { x: grid[0].x, y: grid[0].y, w: grid[0].w, h: grid[0].h },
+    { x: 0, y: 0, w: 56, h: 56 },
+  );
+  assert.deepEqual(
+    { x: grid[15].x, y: grid[15].y, w: grid[15].w, h: grid[15].h },
+    { x: 168, y: 168, w: 56, h: 56 },
+  );
+
+  const sal = computeOcclusionSaliency(0.8, "Egyptian cat", [
+    { ...grid[0], targetScore: 0.78, top1Label: "Egyptian cat", top1Score: 0.78 },
+    { ...grid[5], targetScore: 0.2, top1Label: "tabby", top1Score: 0.45 },
+    { ...grid[10], targetScore: 0.6, top1Label: "Egyptian cat", top1Score: 0.6 },
+  ]);
+  assert.equal(sal.flipCount, 1);
+  assert.equal(sal.mostCritical.index, 5);
+  assert.ok(close(sal.mostCritical.drop, 0.6));
+  assert.ok(close(sal.mostCritical.importance, 1));
+  assert.equal(sal.cells[0].labelFlipped, false);
+  assert.equal(sal.cells[1].labelFlipped, true);
+
+  const modes = computeFramingModes(1600, 1200);
+  assert.deepEqual(modes.fullFrame, {
+    id: "fullFrame",
+    label: "Full-frame (no center crop)",
+    x: 0,
+    y: 0,
+    w: 1600,
+    h: 1200,
+  });
+  assert.equal(modes.center875.w, 1050);
+  assert.equal(modes.center875.h, 1050);
+  assert.equal(modes.tight60.w, 720);
+  assert.throws(() => computeFramingModes(0, 100), /Invalid image dimensions/);
+});
+
+test("triage, batch aggregation, formula-safe RFC 4180 CSV (incl. 0 rows), and JSON export", () => {
+  assert.equal(triageClassification(0.7, { high: 0.55, low: 0.25 }), "high");
+  assert.equal(triageClassification(0.4, { high: 0.55, low: 0.25 }), "ambiguous");
+  assert.equal(triageClassification(0.15, { high: 0.55, low: 0.25 }), "low");
+  assert.equal(triageLabel("high"), "High");
+  assert.equal(triageLabel("ambiguous"), "Ambiguous");
+  assert.equal(triageLabel("low"), "Low");
+
+  const items = [
+    {
+      name: "=SUM(A1:A2).jpg",
+      state: "done",
+      ms: 210,
+      nanCount: 0,
+      analysis: analyzeClassification([
+        { label: "Egyptian cat", score: 0.72 },
+        { label: "tabby", score: 0.18 },
+      ]),
+    },
+    {
+      name: " +cmd.png",
+      state: "done",
+      ms: 230,
+      nanCount: 1,
+      analysis: analyzeClassification([
+        { label: "pizza", score: 0.4 },
+        { label: "plate", score: 0.3 },
+      ]),
+    },
+    { name: "failed.jpg", state: "failed", ms: 0, nanCount: 0, analysis: null },
+  ];
+
+  const agg = aggregateBatch(items);
+  assert.equal(agg.count, 2);
+  assert.equal(agg.highCount, 1);
+  assert.equal(agg.ambiguousCount, 1);
+  assert.equal(agg.lowCount, 0);
+  assert.equal(agg.meanMs, 220);
+  assert.equal(agg.uniqueTop1Count, 2);
+
+  const rows = buildBatchCsvRows(items);
+  assert.equal(rows.length, 2);
+  const csv = formatExportCsv(rows, BATCH_CSV_COLUMNS);
+  assert.ok(csv.includes("'=SUM(A1:A2).jpg"));
+  assert.ok(csv.includes("' +cmd.png"));
+  assert.equal(escapeCsvCell("@evil"), "'@evil");
+  assert.equal(escapeCsvCell("-1+1"), "'-1+1");
+  assert.equal(escapeCsvCell('a,"b"'), '"a,""b"""');
+
+  // Explicit header row emitted even on 0 rows
+  const emptyCsv = formatExportCsv([], BATCH_CSV_COLUMNS);
+  assert.equal(emptyCsv, `${BATCH_CSV_COLUMNS.join(",")}\r\n`);
+  const emptyOverviewCsv = formatExportCsv([], OVERVIEW_CSV_COLUMNS);
+  assert.equal(emptyOverviewCsv, `${OVERVIEW_CSV_COLUMNS.join(",")}\r\n`);
+
+  const json = JSON.parse(formatExportJson({ summary: agg, rows }));
+  assert.equal(json.upstreamModel, UPSTREAM_MODEL);
+  assert.equal(json.onnxRepo, ONNX_REPO);
+  assert.equal(json.license, LICENSE_NAME);
+});
+
+test("perturbation specs, retention evaluation, stress summary, and crop box expansion", () => {
+  assert.equal(PERTURBATION_SPECS.length, 11);
+  assert.equal(buildPerturbationFilter({}), "none");
+  assert.equal(
+    buildPerturbationFilter({ brightness: 42, contrast: 90, blur: 3, grayscale: 100 }),
+    "brightness(42%) contrast(90%) blur(3px) grayscale(100%)",
+  );
+
+  const base = analyzeClassification([
+    { label: "pizza", score: 0.8 },
+    { label: "plate", score: 0.1 },
+  ]);
+  const shifted = analyzeClassification([
+    { label: "pizza", score: 0.72 },
+    { label: "plate", score: 0.12 },
+  ]);
+  const rotated = analyzeClassification([
+    { label: "plate", score: 0.45 },
+    { label: "pizza", score: 0.24 },
+  ]);
+
+  const evShift = evaluatePerturbation(base, shifted, PERTURBATION_SPECS[1]);
+  assert.equal(evShift.labelMatch, true);
+  assert.ok(close(evShift.retentionPct, 90));
+
+  const evRot = evaluatePerturbation(base, rotated, PERTURBATION_SPECS[5]);
+  assert.equal(evRot.labelMatch, false);
+  assert.ok(close(evRot.retentionPct, 30));
+
+  const sum = summarizeStressSuite([
+    evaluatePerturbation(base, base, PERTURBATION_SPECS[0]),
+    evShift,
+    evRot,
+  ]);
+  assert.equal(sum.shiftFlipCount, 0);
+  assert.equal(sum.allFlipCount, 1);
+  assert.ok(close(sum.shiftMeanRetentionPct, 90));
+  assert.equal(sum.worstRow.id, "rot-90");
+
+  assert.deepEqual(
+    expandCropBox({ xmin: 10, ymin: 20, xmax: 110, ymax: 120 }, 200, 200, 0.1),
+    { x: 0, y: 10, w: 120, h: 120 },
+  );
+  assert.equal(expandCropBox({ xmin: 0, ymin: 0, xmax: 10, ymax: 10 }, 0, 100), null);
+});
+
+test("pixel prep, dimension guards, and alpha white-flattening", () => {
+  assert.equal(validateImageDimensions(0, 100).ok, false);
+  assert.equal(validateImageDimensions(224, 224).ok, true);
+  const bounded = computeBoundedDimensions(1600, 800, 448);
+  assert.deepEqual({ width: bounded.width, height: bounded.height }, { width: 448, height: 224 });
+
+  const rgba = new Uint8ClampedArray([
+    0,
+    0,
+    0,
+    0, // fully transparent -> white (255,255,255)
+    100,
+    50,
+    20,
+    255, // opaque -> (100,50,20)
+  ]);
+  const rgb = flattenRgbaToWhiteRgb(rgba, 2, 1);
+  assert.deepEqual([...rgb], [255, 255, 255, 100, 50, 20]);
+});
+
+test("createCamGuard aborts stale starts, cleans tracks on play error and pagehide", async () => {
+  const listeners = new Map();
+  const fakeWin = {
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type) {
+      listeners.delete(type);
+    },
+  };
+  let stopped = 0;
+  const makeStream = () => ({
+    getTracks: () => [{
+      stop: () => {
+        stopped += 1;
+      },
+    }],
+  });
+
+  let resolveFirst;
+  const cam = createCamGuard({
+    win: fakeWin,
+    getUserMedia: () =>
+      new Promise((resolve) => {
+        resolveFirst = () => resolve(makeStream());
+      }),
+  });
+
+  const startPromise = cam.start({ play: async () => {} });
+  cam.stop();
+  resolveFirst();
+  const res = await startPromise;
+  assert.equal(res.aborted, true);
+  assert.equal(stopped, 1);
+
+  const failCam = createCamGuard({
+    win: fakeWin,
+    getUserMedia: async () => makeStream(),
+  });
+  await assert.rejects(
+    failCam.start({
+      play: async () => {
+        throw new Error("Autoplay blocked");
+      },
+    }),
+    /Autoplay blocked/,
+  );
+  assert.equal(failCam.isActive, false);
+  assert.equal(stopped, 2);
+
+  const okCam = createCamGuard({
+    win: fakeWin,
+    getUserMedia: async () => makeStream(),
+  });
+  const ok = await okCam.start({ play: async () => {} });
+  assert.equal(ok.aborted, false);
+  assert.equal(okCam.isActive, true);
+  listeners.get("pagehide")();
+  assert.equal(okCam.isActive, false);
+  assert.equal(stopped, 3);
+});
+
+test("ConvNextEngine & Dfine365StageClient coalesce loads, enforce FIFO, and reject dispose with isDisposed", async () => {
+  class FakeWorker {
+    constructor() {
+      this.listeners = new Map();
+      this.posted = [];
+      this.terminated = false;
+    }
+    addEventListener(t, fn) {
+      if (!this.listeners.has(t)) this.listeners.set(t, []);
+      this.listeners.get(t).push(fn);
+    }
+    postMessage(msg) {
+      this.posted.push(msg);
+      if (msg.type === "load") {
+        setTimeout(() => {
+          this.emit("message", {
+            data: {
+              type: "ready",
+              device: "wasm",
+              dtype: "q8",
+              sizeMB: Q8_SIZE_MB,
+              loadId: msg.loadId,
+            },
+          });
+        }, 5);
+      } else if (msg.type === "classify") {
+        setTimeout(() => {
+          this.emit("message", {
+            data: {
+              type: "result",
+              id: msg.id,
+              scores: [{ label: "Egyptian cat", score: 0.72 }, { label: "tabby", score: 0.19 }],
+              nanCount: 0,
+              ms: 215,
+              width: msg.width,
+              height: msg.height,
+            },
+          });
+        }, 10);
+      }
+    }
+    emit(t, evt) {
+      for (const fn of this.listeners.get(t) || []) fn(evt);
+    }
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  let workerInst;
+  const engine = new ConvNextEngine({
+    workerFactory: () => {
+      workerInst = new FakeWorker();
+      return workerInst;
+    },
+  });
+
+  const [l1, l2] = await Promise.all([engine.load(), engine.load()]);
+  assert.equal(l1.dtype, "q8");
+  assert.equal(l2.sizeMB, Q8_SIZE_MB);
+  assert.equal(workerInst.posted.filter((m) => m.type === "load").length, 1);
+
+  const rgba = new Uint8ClampedArray(4 * 4 * 4);
+  const p1 = engine.classify({ rgba, width: 4, height: 4, topK: 5 });
+  const p2 = engine.classify({ rgba, width: 4, height: 4, topK: 5 });
+  // Second job must be queued behind first job (FIFO)
+  assert.equal(workerInst.posted.filter((m) => m.type === "classify").length, 1);
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1.analysis.top1.label, "Egyptian cat");
+  assert.equal(r2.ms, 215);
+
+  const p3 = engine.classify({ rgba, width: 4, height: 4 });
+  engine.dispose("Release");
+  await assert.rejects(p3, (err) => err?.isDisposed === true);
+  assert.equal(workerInst.terminated, true);
+
+  // Dfine365StageClient smoke check
+  let dfWorker;
+  const det = new Dfine365StageClient({
+    workerFactory: () => {
+      dfWorker = new FakeWorker();
+      dfWorker.postMessage = (msg) => {
+        dfWorker.posted.push(msg);
+        if (msg.type === "load") {
+          setTimeout(
+            () =>
+              dfWorker.emit("message", {
+                data: {
+                  type: "ready",
+                  device: "wasm",
+                  dtype: "q8",
+                  sizeMB: DFINE_SIZE_MB,
+                  loadId: msg.loadId,
+                },
+              }),
+            5,
+          );
+        } else if (msg.type === "detect") {
+          setTimeout(
+            () =>
+              dfWorker.emit("message", {
+                data: {
+                  type: "result",
+                  id: msg.id,
+                  detections: [{
+                    label: "Cat",
+                    score: 0.9,
+                    box: { xmin: 1, ymin: 1, xmax: 3, ymax: 3 },
+                  }],
+                  ms: 120,
+                },
+              }),
+            5,
+          );
+        }
+      };
+      return dfWorker;
+    },
+  });
+  await det.load();
+  const dres = await det.detect({ rgb: new Uint8ClampedArray(4 * 4 * 3), width: 4, height: 4 });
+  assert.equal(dres.detections[0].label, "Cat");
+  det.dispose("done");
+});
+
+test("wireDropZone calls preventDefault without stopPropagation and wirePasteImage checks defaultPrevented", () => {
+  const zoneListeners = new Map();
+  const inputListeners = new Map();
+  const zone = {
+    classList: { add() {}, remove() {} },
+    addEventListener(t, fn) {
+      zoneListeners.set(t, fn);
+    },
+    removeEventListener(t) {
+      zoneListeners.delete(t);
+    },
+  };
+  const input = {
+    disabled: false,
+    multiple: false,
+    files: [],
+    value: "",
+    addEventListener(t, fn) {
+      inputListeners.set(t, fn);
+    },
+    removeEventListener(t) {
+      inputListeners.delete(t);
+    },
+  };
+  const dropped = [];
+  const rejected = [];
+  wireDropZone(zone, input, (f) => dropped.push(...f), { onReject: (m) => rejected.push(m) });
+
+  let prevented = false;
+  let stopped = false;
+  zoneListeners.get("drop")({
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+    dataTransfer: { files: [{ name: "a.jpg", type: "image/jpeg" }] },
+  });
+  assert.equal(prevented, true);
+  assert.equal(stopped, false);
+  assert.equal(dropped.length, 1);
+
+  zoneListeners.get("drop")({
+    preventDefault() {},
+    dataTransfer: { files: [{ name: "bad.txt", type: "text/plain" }] },
+  });
+  assert.equal(rejected.length, 1);
+
+  // wirePasteImage source contract check
+  const convnextJs = fs.readFileSync(path.join(MODEL_DIR, "convnext.js"), "utf8");
+  assert.match(convnextJs, /e\.defaultPrevented/);
+});
+
+test("static invariants across all 5 routes: tokens, a11y, literal modelIds, show-code lines, conformance", () => {
+  const routes = [
+    path.join(MODEL_DIR, "index.html"),
+    path.join(MODEL_DIR, "basics/index.html"),
+    path.join(MODEL_DIR, "practical/index.html"),
+    path.join(MODEL_DIR, "wild/index.html"),
+    path.join(MODEL_DIR, "multi-model/index.html"),
+  ];
+
+  const css = fs.readFileSync(path.join(MODEL_DIR, "convnext.css"), "utf8");
+  assert.doesNotMatch(
+    css,
+    /#[0-9a-f]{3,8}\b/i,
+    "convnext.css must use design tokens only, zero raw hex",
+  );
+  assert.doesNotMatch(
+    css,
+    /--(?:ok|err)\b/,
+    "convnext.css must use --good/--bad, never --ok/--err",
+  );
+
+  const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
+  assert.match(
+    workerSrc,
+    /from "\.\.\/\.\.\/lib\/webai\.js"/,
+    "worker.js must use shared lib/webai.js",
+  );
+  assert.doesNotMatch(
+    workerSrc,
+    /@huggingface\/transformers@/,
+    "worker.js must not override shared pin",
+  );
+
+  for (const routePath of routes) {
+    const html = fs.readFileSync(routePath, "utf8");
+    const rel = path.relative(MODEL_DIR, routePath);
+    assert.match(html, /<main\b/, `${rel} must contain <main>`);
+    assert.match(html, /<nav class="crumbs"/, `${rel} must contain nav.crumbs`);
+    assert.match(html, /<nav class="ladder-nav"/, `${rel} must contain nav.ladder-nav`);
+    assert.match(html, /aria-current="page"/, `${rel} must mark current page in ladder-nav`);
+    assert.match(html, /public\/styles\.css/, `${rel} must link public/styles.css`);
+    assert.match(html, /convnext\.css/, `${rel} must link convnext.css`);
+    assert.match(html, /public\/image-credit\.js/, `${rel} must load public/image-credit.js`);
+    assert.doesNotMatch(html, /\.innerHTML\b/, `${rel} must not use .innerHTML`);
+    assert.doesNotMatch(html, /--(?:ok|err)\b/, `${rel} must not use --ok/--err`);
+    assert.doesNotMatch(
+      html,
+      /@huggingface\/transformers@3\.7\.5[.,:;)\]]/,
+      `${rel} must have zero punctuation directly after @huggingface/transformers@3.7.5`,
+    );
+
+    for (const pat of NON_LITERAL_STAGE_PATTERNS) {
+      pat.lastIndex = 0;
+      const scriptBlocks = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+        .map((m) => m[1])
+        .join("\n");
+      assert.equal(
+        pat.test(scriptBlocks),
+        false,
+        `${rel} matched non-literal stage pattern ${pat}`,
+      );
+    }
+
+    // Check every <details class="show-code"> has explicit <summary> and valid in-bounds data-lines
+    const detailsMatches = [
+      ...html.matchAll(/<details class="show-code"([^>]*)>([\s\S]*?)<\/details>/g),
+    ];
+    assert.ok(detailsMatches.length >= 2, `${rel} must include Show-the-code panels`);
+    for (const [, attrs, inner] of detailsMatches) {
+      assert.match(
+        inner,
+        /<summary>[^<]+<\/summary>/,
+        `${rel} show-code must have explicit <summary>`,
+      );
+      const srcMatch = attrs.match(/data-src="([^"]+)"/);
+      const linesMatch = attrs.match(/data-lines="(\d+)-(\d+)"/);
+      assert.ok(srcMatch && linesMatch, `${rel} show-code must specify data-src and data-lines`);
+      const targetFile = path.resolve(path.dirname(routePath), srcMatch[1]);
+      const lineCount = fs.readFileSync(targetFile, "utf8").split("\n").length;
+      const start = Number(linesMatch[1]);
+      const end = Number(linesMatch[2]);
+      assert.ok(
+        start >= 1 && end >= start && end <= lineCount,
+        `${rel} data-lines ${start}-${end} out of bounds (1..${lineCount}) for ${srcMatch[1]}`,
+      );
+    }
+  }
+
+  const mmHtml = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
+  assert.match(mmHtml, /<div data-model-pack><\/div>/, "multi-model must mount [data-model-pack]");
+  assert.equal(
+    (mmHtml.match(/group:\s*false/g) || []).length,
+    2,
+    "multi-model must set group: false on both loaders",
+  );
+  assert.equal(
+    (mmHtml.match(/createModelPack\s*\(/g) || []).length,
+    1,
+    "multi-model must mount createModelPack",
+  );
+  assert.match(mmHtml, /"onnx-community\/dfine_s_obj365-ONNX"/);
+  assert.match(mmHtml, /"Xenova\/convnextv2-tiny-1k-224"/);
+
+  const conformance = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
+  assert.deepEqual(validateSuite(conformance), []);
+  const critique = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "_questions.json"), "utf8"));
+  assert.deepEqual(validateCritique(critique), []);
+  assert.equal(
+    fs.existsSync(path.join(MODEL_DIR, "acceptance.json")),
+    false,
+    "must NOT commit acceptance.json",
+  );
+});

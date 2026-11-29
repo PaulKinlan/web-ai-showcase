@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/convnextv2-tiny-1k-224/practical/" />
+    <meta property="og:url" content="https://webai.show/models/convnextv2-tiny-1k-224/practical/" />
+    <title>Practical: Multi-Photo ImageNet-1k Batch Classifier &amp; Triage · ConvNeXt V2 Tiny · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run ConvNeXt V2 Tiny (Xenova/convnextv2-tiny-1k-224, Apache-2.0, 29.54 MB WASM q8) sequentially over multiple uploaded or starter photos with mid-batch Cancel, High/Ambiguous/Low confidence triage, and formula-safe RFC 4180 CSV + JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../convnext.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ConvNeXt V2 Tiny</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="cn-badges">
+        <span class="cn-badge">image-classification · practical</span>
+        <span class="cn-badge cn-badge-accent">Batch FIFO · Confidence Triage</span>
+        <span class="cn-badge">WASM q8 · 29.54 MB</span>
+        <span class="cn-badge cn-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Practical: Multi-Photo ImageNet-1k Batch Classifier &amp; Triage</h1>
+      <p class="lede">
+        Drop a whole folder or multi-select photos to classify them sequentially in a FIFO Web Worker queue
+        (~221 ms/photo on CPU WASM). Filter items by <strong>High / Ambiguous / Low</strong> confidence, cancel
+        mid-batch cleanly, and export formula-safe RFC 4180 CSV or JSON reports without uploading a single byte.
+      </p>
+      <nav class="ladder-nav" aria-label="ConvNeXt V2 Tiny use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="../basics/">Basics: Occlusion Heatmap &amp; Crop</a>
+        <a href="./" aria-current="page">Practical: Batch Classifier &amp; Triage</a>
+        <a href="../wild/">Wild: Shift &amp; Perturbation Lab</a>
+        <a href="../multi-model/">Multi-model: D-FINE 365 → ConvNeXt V2</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1 · Batch queue &amp; confidence thresholds</h2>
+        <div id="model-loader"></div>
+
+        <label class="cn-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop multiple images here, paste from clipboard, or click to select</strong>
+          <span class="muted">Supports multi-file selection (<code>multiple</code>) · max 40 photos · 100% local</span>
+          <input
+            id="file-input"
+            type="file"
+            accept="image/*"
+            multiple
+            aria-label="Upload one or more photos for batch ImageNet-1k triage"
+          />
+        </label>
+
+        <div class="cn-sliders">
+          <div class="cn-field">
+            <label for="high-range">High-confidence threshold: <output id="high-out" for="high-range">55%</output></label>
+            <input id="high-range" type="range" min="0.35" max="0.9" step="0.05" value="0.55" />
+          </div>
+          <div class="cn-field">
+            <label for="low-range">Ambiguous floor (below = Low): <output id="low-out" for="low-range">25%</output></label>
+            <input id="low-range" type="range" min="0.05" max="0.5" step="0.05" value="0.25" />
+          </div>
+        </div>
+
+        <div class="cn-toolbar">
+          <button id="run-btn" class="primary" type="button" disabled>Classify queue</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+          <button id="starter-btn" class="secondary" type="button">Load starter album (8 photos)</button>
+          <button id="clear-btn" class="secondary" type="button" disabled>Clear queue</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="cn-table-wrap">
+          <table class="cn-table">
+            <caption id="queue-caption">Queue (0 photos)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Photo</th>
+                <th scope="col">Name</th>
+                <th scope="col">State</th>
+                <th scope="col">Top-1 class</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Margin</th>
+                <th scope="col">Entropy</th>
+                <th scope="col">Triage</th>
+                <th scope="col">Latency</th>
+                <th scope="col">Remove</th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="summary-h">
+        <h2 id="summary-h">2 · Triage summary &amp; export</h2>
+        <div class="cn-metrics" aria-label="Batch triage summary">
+          <div class="cn-metric"><span>Photos analysed</span><strong id="m-count">0</strong></div>
+          <div class="cn-metric"><span>High confidence</span><strong id="m-high" class="is-good">0</strong></div>
+          <div class="cn-metric"><span>Ambiguous</span><strong id="m-amb">0</strong></div>
+          <div class="cn-metric"><span>Low confidence</span><strong id="m-low" class="is-bad">0</strong></div>
+          <div class="cn-metric"><span>Mean Top-1</span><strong id="m-mean">–</strong></div>
+          <div class="cn-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+        </div>
+        <div class="cn-toolbar">
+          <button id="csv-btn" class="secondary" type="button">Export CSV</button>
+          <button id="json-btn" class="secondary" type="button" disabled>Export JSON</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../convnext-core.mjs" data-lines="414-462">
+          <summary>Show the code — convnext-core.mjs: triageClassification() &amp; aggregateBatch()</summary>
+        </details>
+        <details class="show-code" data-src="../convnext-core.mjs" data-lines="483-502">
+          <summary>Show the code — convnext-core.mjs: buildBatchCsvRows() (queue triage rows)</summary>
+        </details>
+        <details class="show-code" data-src="../convnext-core.mjs" data-lines="686-706">
+          <summary>Show the code — convnext-core.mjs: escapeCsvCell() &amp; formatExportCsv() (OWASP formula guard)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/facebook/convnextv2-tiny-1k-224" target="_blank" rel="noopener">facebook/convnextv2-tiny-1k-224 (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/Xenova/convnextv2-tiny-1k-224" target="_blank" rel="noopener">Xenova/convnextv2-tiny-1k-224 (ONNX weights)</a></li>
+          <li><a href="https://owasp.org/www-community/attacks/CSV_Injection" target="_blank" rel="noopener">OWASP: CSV formula injection</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (Shift &amp; Perturbation Lab) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        aggregateBatch,
+        BATCH_CSV_COLUMNS,
+        buildBatchCsvRows,
+        clamp,
+        formatExportCsv,
+        formatExportJson,
+        formatPct,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        triageClassification,
+        triageLabel,
+      } from "../convnext-core.mjs";
+      import {
+        ConvNextEngine,
+        downloadText,
+        loadImageElement,
+        loadUploadedImageFile,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        sourceToRgba,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../convnext.js";
+
+      const MAX_QUEUE = 40;
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const highRange = $("high-range");
+      const lowRange = $("low-range");
+      const runBtn = $("run-btn");
+      const stopBtn = $("stop-btn");
+      const starterBtn = $("starter-btn");
+      const clearBtn = $("clear-btn");
+      const csvBtn = $("csv-btn");
+      const jsonBtn = $("json-btn");
+
+      const engine = new ConvNextEngine();
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let queueEpoch = 0;
+      let uploadErrPending = false;
+      let nextId = 1;
+      let queue = [];
+      let lastSnapshot = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function getThresholds() {
+        const high = clamp(Number(highRange.value), 0.35, 0.9);
+        const low = clamp(Number(lowRange.value), 0.05, Math.min(0.5, high - 0.05));
+        if (Number(lowRange.value) !== low) lowRange.value = String(low);
+        $("high-out").textContent = `${Math.round(high * 100)}%`;
+        $("low-out").textContent = `${Math.round(low * 100)}%`;
+        return { high, low };
+      }
+
+      function syncControls() {
+        const hasPending = queue.some((it) => it.state === "queued");
+        runBtn.disabled = !modelReady || busy || !hasPending;
+        stopBtn.disabled = !busy;
+        clearBtn.disabled = busy || !queue.length;
+        starterBtn.disabled = busy;
+        fileInput.disabled = busy;
+        csvBtn.disabled = busy;
+        jsonBtn.disabled = busy || !lastSnapshot || !lastSnapshot.rows.length;
+      }
+
+      function releaseItem(it) {
+        if (it.objectUrl) {
+          try { URL.revokeObjectURL(it.objectUrl); } catch { /* ignore */ }
+          it.objectUrl = null;
+        }
+      }
+
+      function td(text, className = "") {
+        const cell = document.createElement("td");
+        if (className) cell.className = className;
+        cell.textContent = text;
+        return cell;
+      }
+
+      function renderQueueAndSummary() {
+        const thresholds = getThresholds();
+        $("queue-caption").textContent = `Queue (${queue.length} photo${queue.length === 1 ? "" : "s"})`;
+
+        const rows = queue.map((it) => {
+          const tr = document.createElement("tr");
+          const thumbTd = document.createElement("td");
+          const img = document.createElement("img");
+          img.className = "cn-thumb";
+          img.src = it.src;
+          img.alt = it.alt;
+          img.width = 52;
+          img.height = 52;
+          img.loading = "lazy";
+          thumbTd.append(img);
+          tr.append(thumbTd, td(it.name));
+
+          const stateText = it.state === "failed" ? `Failed: ${it.error}` : it.state;
+          tr.append(td(stateText, it.state === "failed" ? "is-bad" : "mono"));
+
+          const a = it.analysis;
+          if (it.state === "done" && a?.valid && a.top1) {
+            const tier = triageClassification(a.top1.score, thresholds);
+            tr.append(
+              td(a.top1.label),
+              td(formatPct(a.top1.score), "mono"),
+              td(formatPct(a.margin), "mono"),
+              td(`${a.entropyBits.toFixed(2)} bits`, "mono"),
+            );
+            const tagTd = document.createElement("td");
+            const tag = document.createElement("span");
+            tag.className = "cn-tag";
+            tag.dataset.tier = tier;
+            tag.textContent = triageLabel(tier);
+            tagTd.append(tag);
+            tr.append(tagTd);
+            tr.append(td(`${it.ms} ms`, "mono"));
+          } else {
+            tr.append(td("–"), td("–"), td("–"), td("–"), td("–"), td("–"));
+          }
+
+          const rmTd = document.createElement("td");
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "secondary cn-row-btn";
+          rm.textContent = "Remove";
+          rm.setAttribute("aria-label", `Remove ${it.name} from the queue`);
+          rm.disabled = busy;
+          rm.addEventListener("click", () => {
+            queue = queue.filter((q) => q.id !== it.id);
+            releaseItem(it);
+            renderAll();
+          });
+          rmTd.append(rm);
+          tr.append(rmTd);
+          return tr;
+        });
+
+        $("queue-tbody").replaceChildren(...rows);
+
+        const agg = aggregateBatch(queue, thresholds);
+        $("m-count").textContent = String(agg.count);
+        $("m-high").textContent = String(agg.highCount);
+        $("m-amb").textContent = String(agg.ambiguousCount);
+        $("m-low").textContent = String(agg.lowCount);
+        $("m-mean").textContent = agg.meanTop1 == null ? "–" : formatPct(agg.meanTop1);
+        $("m-ms").textContent = agg.meanMs == null ? "–" : `${agg.meanMs} ms`;
+
+        const csvRows = buildBatchCsvRows(queue, thresholds);
+        lastSnapshot = {
+          thresholds,
+          summary: agg,
+          rows: csvRows,
+        };
+      }
+
+      function renderAll() {
+        renderQueueAndSummary();
+        syncControls();
+      }
+
+      async function runBatch() {
+        if (!modelReady || busy) return;
+        const targets = queue.filter((it) => it.state === "queued");
+        if (!targets.length) return;
+
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        let doneCount = 0;
+        let hadError = false;
+        try {
+          for (let i = 0; i < targets.length; i++) {
+            const it = targets[i];
+            if (mySeq !== runSeq || !modelReady) return;
+            it.state = "running";
+            renderAll();
+            setStatus(`Classifying ${i + 1} / ${targets.length}: "${it.name}"…`);
+            try {
+              const img = it.img || (await loadImageElement(it.src));
+              if (mySeq !== runSeq || !modelReady) return;
+              it.img = img;
+              const prep = sourceToRgba(img);
+              const res = await engine.classify({ ...prep, topK: 5 });
+              if (mySeq !== runSeq || !modelReady) return;
+              it.analysis = res.analysis;
+              it.ms = res.ms;
+              it.nanCount = res.nanCount;
+              it.state = "done";
+              doneCount += 1;
+            } catch (err) {
+              if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+              it.state = "failed";
+              it.error = String(err?.message || err);
+              hadError = true;
+            }
+            renderAll();
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          const agg = lastSnapshot?.summary;
+          setStatus(
+            `Batch finished: ${doneCount} classified (${agg?.highCount ?? 0} High, ` +
+              `${agg?.ambiguousCount ?? 0} Ambiguous, ${agg?.lowCount ?? 0} Low)${hadError ? " · some items failed" : ""}.`,
+            { ok: !hadError, err: hadError },
+          );
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelBatch() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        for (const it of queue) {
+          if (it.state === "running") it.state = "queued";
+        }
+        renderAll();
+        setStatus("Batch cancelled. Queued remaining photos can be resumed or cleared.");
+      }
+
+      function loadStarterAlbum({ autoRun = false } = {}) {
+        if (busy) return;
+        uploadErrPending = false;
+        queueEpoch += 1;
+        for (const it of queue) releaseItem(it);
+        queue = PRESET_IMAGES.slice(0, 8).map((p) => ({
+          id: nextId++,
+          name: p.label,
+          alt: p.alt,
+          src: resolveMediaUrl(p.repoPath),
+          objectUrl: null,
+          img: null,
+          state: "queued",
+          error: "",
+          analysis: null,
+          ms: 0,
+          nanCount: 0,
+        }));
+        renderAll();
+        if (autoRun && modelReady) void runBatch();
+        else setStatus(`Loaded ${queue.length} curated starter photos. Ready to classify.`);
+      }
+
+      async function addUploadedFiles(files) {
+        if (busy) return;
+        const myEpoch = queueEpoch;
+        const incoming = [...(files || [])].slice(0, Math.max(0, MAX_QUEUE - queue.length));
+        if (!incoming.length) {
+          uploadErrPending = true;
+          setStatus(`Queue is at the ${MAX_QUEUE}-photo limit. Remove items or Clear queue first.`, { err: true });
+          return;
+        }
+        let added = 0;
+        let lastErr = "";
+        for (const file of incoming) {
+          if (file.type && !file.type.startsWith("image/")) {
+            lastErr = `Skipped "${file.name || "file"}" (${file.type || "non-image"}) — only image files are supported.`;
+            continue;
+          }
+          try {
+            const { img, objectUrl, name } = await loadUploadedImageFile(file);
+            if (myEpoch !== queueEpoch) {
+              try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+              return;
+            }
+            queue.push({
+              id: nextId++,
+              name,
+              alt: `Uploaded photo ${name}`,
+              src: objectUrl,
+              objectUrl,
+              img,
+              state: "queued",
+              error: "",
+              analysis: null,
+              ms: 0,
+              nanCount: 0,
+            });
+            added += 1;
+          } catch (err) {
+            lastErr = String(err?.message || err);
+          }
+        }
+        if (myEpoch !== queueEpoch) return;
+        renderAll();
+        if (added === 0) {
+          // Preserve .status.err on failed upload and NEVER auto-run a stale queue.
+          uploadErrPending = true;
+          setStatus(lastErr || "No valid image files could be decoded.", { err: true });
+          return;
+        }
+        uploadErrPending = false;
+        if (lastErr) {
+          setStatus(`Added ${added} photo(s), skipped invalid file: ${lastErr}`, { err: true });
+          if (modelReady) void runBatch();
+          return;
+        }
+        if (modelReady) void runBatch();
+        else setStatus(`Added ${added} photo(s) to the queue. Prepare ConvNeXt V2 Tiny above to classify.`);
+      }
+
+      function clearQueue() {
+        if (busy) return;
+        uploadErrPending = false;
+        queueEpoch += 1;
+        for (const it of queue) releaseItem(it);
+        queue = [];
+        renderAll();
+        setStatus("Queue cleared.");
+      }
+
+      highRange.addEventListener("input", renderAll);
+      lowRange.addEventListener("input", renderAll);
+      runBtn.addEventListener("click", () => void runBatch());
+      stopBtn.addEventListener("click", cancelBatch);
+      starterBtn.addEventListener("click", () => loadStarterAlbum({ autoRun: modelReady }));
+      clearBtn.addEventListener("click", clearQueue);
+
+      csvBtn.addEventListener("click", () => {
+        const rows = lastSnapshot ? lastSnapshot.rows : [];
+        const csv = formatExportCsv(rows, BATCH_CSV_COLUMNS);
+        downloadText(csv, "convnextv2-tiny-batch-triage.csv", "text/csv;charset=utf-8");
+      });
+
+      jsonBtn.addEventListener("click", () => {
+        if (!lastSnapshot || !lastSnapshot.rows.length) return;
+        downloadText(
+          formatExportJson(lastSnapshot),
+          "convnextv2-tiny-batch-triage.json",
+          "application/json;charset=utf-8",
+        );
+      });
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void addUploadedFiles(files), {
+        onReject: (msg) => {
+          uploadErrPending = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void addUploadedFiles(files), {
+        isBusy: () => busy,
+        multiple: true,
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "ConvNeXt V2 Tiny (ImageNet-1k)",
+        model: {
+          modelId: "Xenova/convnextv2-tiny-1k-224",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (queue.some((it) => it.state === "queued") && !busy && !uploadErrPending) void runBatch();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("ConvNeXt V2 Tiny released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          for (const it of queue) {
+            if (it.state === "running") it.state = "queued";
+          }
+          renderAll();
+          setStatus("ConvNeXt V2 Tiny released from memory. Reload above whenever you're ready.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        for (const it of queue) releaseItem(it);
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      loadStarterAlbum({ autoRun: false });
+    </script>
+  </body>
+</html>

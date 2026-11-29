@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/convnextv2-tiny-1k-224/basics/" />
+    <meta property="og:url" content="https://webai.show/models/convnextv2-tiny-1k-224/basics/" />
+    <title>Inside ConvNeXt V2: 4×4 Occlusion Sensitivity Heatmap &amp; Crop Scale · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run a live 4×4 sliding-patch occlusion sensitivity map (16 real ~200 ms WASM forward passes) and center-vs-full crop scale comparison on ConvNeXt V2 Tiny (Xenova/convnextv2-tiny-1k-224, Apache-2.0)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../convnext.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+    <style>
+      #heat-canvas {
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .cn-check-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        min-block-size: 44px;
+        font-size: 0.88rem;
+        cursor: pointer;
+      }
+      .cn-crop-stats {
+        margin: 0.5rem 0;
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        display: grid;
+        gap: 0.2rem;
+      }
+      .cn-crop-card .cn-row {
+        font-size: 0.72rem;
+        grid-template-columns: minmax(5.5rem, 8.5rem) minmax(0, 1fr) minmax(3.2rem, auto);
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">ConvNeXt V2 Tiny</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="cn-badges">
+        <span class="cn-badge">image-classification · basics</span>
+        <span class="cn-badge cn-badge-accent">4×4 Occlusion Map · 16 live passes</span>
+        <span class="cn-badge">WASM q8 · 29.54 MB</span>
+        <span class="cn-badge cn-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Inside ConvNeXt V2: Occlusion Sensitivity Heatmap &amp; Crop Scale</h1>
+      <p class="lede">
+        Because ConvNeXt V2 runs in ~221 ms on CPU WASM, we can probe its spatial 7×7 receptive fields directly:
+        slide a <strong>56×56 occlusion patch</strong> across a <strong>4×4 grid</strong> (16 real forward passes),
+        measure how much the top-1 ImageNet-1k probability drops at each cell, and compare <code>crop_pct: 0.875</code>
+        center framing against full-frame and tight 60% crops.
+      </p>
+      <nav class="ladder-nav" aria-label="ConvNeXt V2 Tiny use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: Occlusion Heatmap &amp; Crop</a>
+        <a href="../practical/">Practical: Batch Classifier &amp; Triage</a>
+        <a href="../wild/">Wild: Shift &amp; Perturbation Lab</a>
+        <a href="../multi-model/">Multi-model: D-FINE 365 → ConvNeXt V2</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="occ-h">
+        <h2 id="occ-h">1 · Live 4×4 sliding-patch occlusion heatmap</h2>
+        <p class="muted">
+          Pick a starter photo or upload/drop/paste your own. Each pass masks one 56×56 spatial cell of the
+          224×224 input and re-runs ConvNeXt V2 Tiny to measure which regions drive its top-1 decision.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared starter photos"></div>
+
+        <label class="cn-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop an image, press Ctrl/Cmd+V to paste, or click to upload</strong>
+          <span class="muted">Runs 1 baseline + 16 masked passes locally in your browser</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload an image for occlusion sensitivity analysis" />
+        </label>
+
+        <div class="cn-toolbar">
+          <div class="cn-field">
+            <label for="mask-select">Occlusion mask fill</label>
+            <select id="mask-select">
+              <option value="neutral" selected>Neutral mid-gray (ImageNet mean)</option>
+              <option value="black">Solid black (0, 0, 0)</option>
+            </select>
+          </div>
+          <button id="overlay-btn" class="cn-chip" type="button" aria-pressed="true">Heatmap overlay: On</button>
+          <button id="run-btn" class="primary" type="button" disabled>Run 4×4 occlusion map (16 passes)</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="cn-grid-2">
+          <div class="cn-stage">
+            <canvas
+              id="heat-canvas"
+              width="448"
+              height="448"
+              aria-label="4 by 4 occlusion sensitivity heatmap over the 224 by 224 input image; click any cell to inspect"
+            ></canvas>
+            <div class="cn-heatmap-legend">
+              <span>Low impact</span>
+              <span class="cn-heat-bar" aria-hidden="true"></span>
+              <span>Critical patch (large score drop)</span>
+            </div>
+            <p class="cn-stage-note" id="heat-note">Click any cell after running to inspect that masked pass.</p>
+          </div>
+
+          <div>
+            <div class="cn-metrics" aria-label="Occlusion saliency diagnostics">
+              <div class="cn-metric"><span>Target class</span><strong id="m-target">–</strong></div>
+              <div class="cn-metric"><span>Baseline score</span><strong id="m-base">–</strong></div>
+              <div class="cn-metric"><span>Peak patch drop</span><strong id="m-peak">–</strong></div>
+              <div class="cn-metric"><span>Label flips (of 16)</span><strong id="m-flips">–</strong></div>
+              <div class="cn-metric"><span>Mean pass ms</span><strong id="m-ms">–</strong></div>
+              <div class="cn-metric"><span>NaN / invalid</span><strong id="m-nan">0</strong></div>
+            </div>
+
+            <div class="cn-stage" id="cell-inspector">
+              <p class="cn-stage-note" id="cell-detail">Selected cell details appear here after running.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="cn-table-wrap">
+          <table class="cn-table">
+            <caption>4×4 patch sensitivity ranking (sorted by target-class probability drop)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Cell</th>
+                <th scope="col">56×56 region</th>
+                <th scope="col">Occluded score</th>
+                <th scope="col">Score drop</th>
+                <th scope="col">Occluded Top-1</th>
+                <th scope="col">Inspect</th>
+              </tr>
+            </thead>
+            <tbody id="occ-tbody">
+              <tr><td colspan="6" class="muted">Run the 4×4 occlusion sweep to populate patch sensitivity scores.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="crop-h">
+        <h2 id="crop-h">2 · Center-crop vs full-frame aspect scale comparison</h2>
+        <p class="muted">
+          <code>ConvNextImageProcessor</code> crops the central 87.5% square before resizing to 224×224. Compare
+          what happens when ConvNeXt V2 sees that default center crop, the uncropped full frame, or a tight 60% crop.
+        </p>
+        <div class="cn-toolbar">
+          <button id="crop-btn" class="secondary" type="button" disabled>Compare 3 crop scales</button>
+        </div>
+        <div class="cn-crop-grid" id="crop-grid">
+          <p class="muted">Run the crop comparison (or run the occlusion sweep) to compare all three scales.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../convnext-core.mjs" data-lines="301-376">
+          <summary>Show the code — convnext-core.mjs: computeOcclusionGrid() &amp; computeOcclusionSaliency()</summary>
+        </details>
+        <details class="show-code" data-src="../convnext-core.mjs" data-lines="379-411">
+          <summary>Show the code — convnext-core.mjs: computeFramingModes() (87.5% center vs full-frame vs 60%)</summary>
+        </details>
+        <details class="show-code" data-src="../worker.js" data-lines="133-196">
+          <summary>Show the code — worker.js: classifyImage() (off-main-thread allScores classification)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/facebook/convnextv2-tiny-1k-224" target="_blank" rel="noopener">facebook/convnextv2-tiny-1k-224 (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/Xenova/convnextv2-tiny-1k-224/blob/main/preprocessor_config.json" target="_blank" rel="noopener">Xenova/convnextv2-tiny-1k-224 preprocessor_config.json (crop_pct: 0.875)</a></li>
+          <li><a href="https://arxiv.org/abs/1311.2901" target="_blank" rel="noopener">Visualizing and Understanding Convolutional Networks — Occlusion Sensitivity (Zeiler &amp; Fergus)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Batch Classifier &amp; Triage) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        computeFramingModes,
+        computeOcclusionGrid,
+        computeOcclusionSaliency,
+        findLabelScore,
+        formatPct,
+        INPUT_SIZE,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+      } from "../convnext-core.mjs";
+      import {
+        ConvNextEngine,
+        drawOcclusionHeatmap,
+        getSourceDimensions,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPerturbedInput,
+        renderPresetStrip,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        sourceToRgba,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../convnext.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const maskSelect = $("mask-select");
+      const overlayBtn = $("overlay-btn");
+      let showOverlay = true;
+      const runBtn = $("run-btn");
+      const stopBtn = $("stop-btn");
+      const cropBtn = $("crop-btn");
+      const heatCanvas = $("heat-canvas");
+
+      const engine = new ConvNextEngine();
+      let modelReady = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let hasInputError = false;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentLabel = "";
+      let saliency = null;
+      let selectedCellIdx = -1;
+      let baselineCrop = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        runBtn.disabled = !modelReady || busy || !currentImg;
+        cropBtn.disabled = !modelReady || busy || !currentImg;
+        stopBtn.disabled = !busy;
+        strip.setDisabled(busy);
+        fileInput.disabled = busy;
+        maskSelect.disabled = busy;
+      }
+
+      function renderHeatmapCanvas() {
+        if (!currentImg) return;
+        const { width, height } = getSourceDimensions(currentImg);
+        const modes = computeFramingModes(width, height);
+        baselineCrop = modes.center875;
+        const basePreview = renderPerturbedInput(currentImg, {
+          size: INPUT_SIZE,
+          crop: baselineCrop,
+        }).canvas;
+        const cells = saliency?.cells || computeOcclusionGrid(4, INPUT_SIZE, INPUT_SIZE);
+        drawOcclusionHeatmap(heatCanvas, basePreview, cells, {
+          size: 448,
+          selectedIndex: selectedCellIdx,
+          showHeat: Boolean(saliency) && showOverlay,
+        });
+      }
+
+      function selectCell(idx) {
+        selectedCellIdx = idx;
+        renderHeatmapCanvas();
+        const cell = saliency?.cells?.find((c) => c.index === idx);
+        if (!cell) {
+          $("cell-detail").textContent = "Run the 4×4 occlusion sweep to inspect individual 56×56 patches.";
+          return;
+        }
+        const sign = cell.drop >= 0 ? "-" : "+";
+        $("cell-detail").textContent =
+          `Cell [${cell.row + 1}, ${cell.col + 1}] (${cell.x}..${cell.x + cell.w}, ${cell.y}..${cell.y + cell.h}): ` +
+          `target "${saliency.targetLabel}" went from ${formatPct(saliency.baselineScore)} → ${formatPct(cell.targetScore)} ` +
+          `(${sign}${formatPct(Math.abs(cell.drop))}) · Top-1: ${cell.top1Label} (${formatPct(cell.top1Score)})` +
+          (cell.labelFlipped ? " [LABEL FLIPPED]" : "");
+      }
+
+      function renderOcclusionTable() {
+        const tbody = $("occ-tbody");
+        if (!saliency || !saliency.cells.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 6;
+          td.className = "muted";
+          td.textContent = "Run the 4×4 occlusion sweep to populate patch sensitivity scores.";
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        const sorted = [...saliency.cells].sort((a, b) => b.drop - a.drop);
+        const rows = sorted.map((c) => {
+          const tr = document.createElement("tr");
+          const cells = [
+            `[${c.row + 1}, ${c.col + 1}]`,
+            `(${c.x},${c.y}) ${c.w}×${c.h}`,
+            formatPct(c.targetScore),
+            `${c.drop >= 0 ? "-" : "+"}${formatPct(Math.abs(c.drop))}`,
+            `${c.top1Label} (${formatPct(c.top1Score)})${c.labelFlipped ? " · flip" : ""}`,
+          ];
+          cells.forEach((txt, i) => {
+            const td = document.createElement("td");
+            if (i > 0) td.className = "mono";
+            if (i === 3 && c.drop > 0.05) td.classList.add("is-bad");
+            if (i === 4 && c.labelFlipped) td.classList.add("is-bad");
+            td.textContent = txt;
+            tr.append(td);
+          });
+          const actTd = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary cn-row-btn";
+          btn.textContent = "Focus";
+          btn.setAttribute("aria-label", `Focus cell ${c.row + 1}, ${c.col + 1}`);
+          btn.addEventListener("click", () => selectCell(c.index));
+          actTd.append(btn);
+          tr.append(actTd);
+          return tr;
+        });
+        tbody.replaceChildren(...rows);
+      }
+
+      function clearResults() {
+        saliency = null;
+        selectedCellIdx = -1;
+        for (const id of ["m-target", "m-base", "m-peak", "m-flips", "m-ms"]) $(id).textContent = "–";
+        $("m-nan").textContent = "0";
+        $("cell-detail").textContent = "Click any cell after running to inspect that masked pass.";
+        renderOcclusionTable();
+        $("crop-grid").replaceChildren(
+          Object.assign(document.createElement("p"), {
+            className: "muted",
+            textContent: "Run the occlusion sweep or click Compare 3 crop scales.",
+          }),
+        );
+      }
+
+      async function runCropComparison(mySeq) {
+        if (!currentImg || !modelReady) return;
+        const { width, height } = getSourceDimensions(currentImg);
+        const modes = computeFramingModes(width, height);
+        const order = [modes.center875, modes.fullFrame, modes.tight60];
+        const cards = [];
+
+        for (const mode of order) {
+          if (mySeq !== runSeq || !modelReady) return;
+          const prep = sourceToRgba(currentImg, { crop: mode, targetSize: INPUT_SIZE });
+          const res = await engine.classify({ ...prep, topK: 3 });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const card = document.createElement("article");
+          card.className = "cn-crop-card";
+          const h3 = document.createElement("h3");
+          h3.textContent = mode.label;
+          const canvas = prep.canvas;
+          canvas.setAttribute("aria-label", `${mode.label} 224 by 224 preview`);
+          const stats = document.createElement("div");
+          stats.className = "cn-crop-stats";
+          const a = res.analysis;
+          const lines = [
+            `Region: ${mode.w}×${mode.h}px at (${mode.x}, ${mode.y})`,
+            `Top-1: ${a.top1?.label || "–"} (${formatPct(a.top1?.score)})`,
+            `Entropy: ${a.entropyBits.toFixed(2)} bits · ${res.ms} ms`,
+          ];
+          for (const line of lines) {
+            const p = document.createElement("span");
+            p.textContent = line;
+            stats.append(p);
+          }
+          const bars = document.createElement("div");
+          renderProbabilityBars(bars, a.top);
+          card.append(h3, canvas, stats, bars);
+          cards.push(card);
+          $("crop-grid").replaceChildren(...cards);
+          await yieldToMain();
+        }
+      }
+
+      async function runOcclusionSweep() {
+        if (!modelReady || busy || !currentImg) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        saliency = null;
+        selectedCellIdx = -1;
+        syncControls();
+        renderHeatmapCanvas();
+
+        try {
+          const { width, height } = getSourceDimensions(currentImg);
+          const crop = computeFramingModes(width, height).center875;
+          setStatus(`Running baseline 224×224 pass for "${currentLabel}"…`);
+          const baseInput = renderPerturbedInput(currentImg, { size: INPUT_SIZE, crop });
+          const baseRes = await engine.classify({ ...baseInput, topK: 5, allScores: true });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const baseTop1 = baseRes.analysis.top1;
+          if (!baseTop1) throw new Error("Baseline pass returned zero valid classes.");
+          const targetLabel = baseTop1.label;
+          const baselineScore = baseTop1.score;
+          $("m-target").textContent = targetLabel;
+          $("m-base").textContent = formatPct(baselineScore);
+
+          let totalMs = baseRes.ms;
+          let totalNan = baseRes.nanCount;
+          const grid = computeOcclusionGrid(4, INPUT_SIZE, INPUT_SIZE);
+          const cellRuns = [];
+          const maskMode = maskSelect.value === "black" ? "black" : "neutral";
+
+          for (let i = 0; i < grid.length; i++) {
+            if (mySeq !== runSeq || !modelReady) return;
+            const cell = grid[i];
+            setStatus(`Occlusion pass ${i + 1} / ${grid.length} (cell [${cell.row + 1}, ${cell.col + 1}])…`);
+            const masked = renderPerturbedInput(currentImg, {
+              size: INPUT_SIZE,
+              crop,
+              maskRect: cell,
+              maskMode,
+            });
+            const res = await engine.classify({ ...masked, topK: 5, allScores: true });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            totalMs += res.ms;
+            totalNan += res.nanCount;
+            const targetScore = findLabelScore(res.scores, targetLabel);
+            const occTop1 = res.analysis.top1 || { label: "", score: 0 };
+            cellRuns.push({
+              ...cell,
+              targetScore,
+              top1Label: occTop1.label,
+              top1Score: occTop1.score,
+              ms: res.ms,
+            });
+            saliency = computeOcclusionSaliency(baselineScore, targetLabel, cellRuns);
+            renderHeatmapCanvas();
+            await yieldToMain();
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          saliency = computeOcclusionSaliency(baselineScore, targetLabel, cellRuns);
+          const meanMs = Math.round(totalMs / (grid.length + 1));
+          $("m-peak").textContent = saliency.mostCritical
+            ? `-${formatPct(Math.max(0, saliency.mostCritical.drop))} [${saliency.mostCritical.row + 1},${saliency.mostCritical.col + 1}]`
+            : "–";
+          $("m-flips").textContent = `${saliency.flipCount} / ${grid.length}`;
+          $("m-ms").textContent = `${meanMs} ms`;
+          $("m-nan").textContent = String(totalNan);
+          renderOcclusionTable();
+          selectCell(saliency.mostCritical ? saliency.mostCritical.index : 0);
+
+          setStatus(`Comparing 3 crop scales for "${currentLabel}"…`);
+          await runCropComparison(mySeq);
+          if (mySeq !== runSeq || !modelReady) return;
+
+          setStatus(
+            `Occlusion map complete (${grid.length} masked passes, ${meanMs} ms/pass): ` +
+              `peak drop at cell [${(saliency.mostCritical?.row ?? 0) + 1}, ${(saliency.mostCritical?.col ?? 0) + 1}], ` +
+              `${saliency.flipCount} label flip(s).`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Occlusion sweep failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runCropsOnly() {
+        if (!modelReady || busy || !currentImg) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Comparing 3 crop scales on "${currentLabel}"…`);
+        try {
+          await runCropComparison(mySeq);
+          if (mySeq !== runSeq || !modelReady) return;
+          setStatus(`Crop scale comparison complete for "${currentLabel}".`, { ok: true });
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Crop comparison failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function cancelSweep() {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        setStatus(
+          saliency
+            ? `Sweep cancelled after ${saliency.cells.length} / 16 masked passes.`
+            : "Sweep cancelled.",
+        );
+      }
+
+      async function adoptImage(img, label, objectUrl = null) {
+        hasInputError = false;
+        runSeq += 1;
+        busy = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        clearResults();
+        renderHeatmapCanvas();
+        $("heat-note").textContent = `${label} · 224×224 center 87.5% input (click any cell after sweep)`;
+        syncControls();
+        if (modelReady) await runOcclusionSweep();
+        else setStatus(`Loaded "${label}". Prepare ConvNeXt V2 Tiny above to run the 4×4 occlusion sweep.`);
+      }
+
+      async function selectPreset(preset) {
+        if (busy) return;
+        const myImgSeq = ++imgSeq;
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          await adoptImage(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy) return;
+        const myImgSeq = ++imgSeq;
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          strip.markActive("");
+          await adoptImage(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      heatCanvas.addEventListener("click", (evt) => {
+        if (!saliency?.cells?.length) return;
+        const rect = heatCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const col = Math.min(3, Math.max(0, Math.floor(((evt.clientX - rect.left) / rect.width) * 4)));
+        const row = Math.min(3, Math.max(0, Math.floor(((evt.clientY - rect.top) / rect.height) * 4)));
+        selectCell(row * 4 + col);
+      });
+
+      const strip = renderPresetStrip($("sample-strip"), PRESET_IMAGES, (p) => void selectPreset(p), {
+        activeId: PRESET_IMAGES[0].id,
+      });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        onReject: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { err: true });
+        },
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: () => busy });
+
+      overlayBtn.addEventListener("click", () => {
+        showOverlay = !showOverlay;
+        overlayBtn.setAttribute("aria-pressed", showOverlay ? "true" : "false");
+        overlayBtn.textContent = showOverlay ? "Heatmap overlay: On" : "Heatmap overlay: Off";
+        renderHeatmapCanvas();
+      });
+      runBtn.addEventListener("click", () => void runOcclusionSweep());
+      stopBtn.addEventListener("click", cancelSweep);
+      cropBtn.addEventListener("click", () => void runCropsOnly());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "ConvNeXt V2 Tiny (ImageNet-1k)",
+        model: {
+          modelId: "Xenova/convnextv2-tiny-1k-224",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentImg && !busy && !hasInputError) void runOcclusionSweep();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("ConvNeXt V2 Tiny released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("ConvNeXt V2 Tiny released from memory. Reload above whenever you're ready.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>
