@@ -1,0 +1,903 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/clip-vit-b-32-laion2b-s34b-b79k/basics/" />
+    <meta property="og:url" content="https://webai.show/models/clip-vit-b-32-laion2b-s34b-b79k/basics/" />
+    <title>Basics: 7×7 ViT-B/32 Patches, Prompt Sweep &amp; Temperature Calibration · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore CLIP ViT-B/32 LAION-2B (152.71 MB WASM q8, MIT) internals: interactive 7x7=49 coarse 32x32 patch grid with real patch occlusion, 6-template prompt sensitivity sweep, and live temperature-scaled softmax calibration."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../clip-b32-laion2b.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">CLIP ViT-B/32 LAION-2B</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="clip-badges">
+        <span class="clip-badge clip-badge-accent">Basics</span>
+        <span class="clip-badge">7×7 = 49 Coarse Patches</span>
+        <span class="clip-badge">Prompt Sweep</span>
+        <span class="clip-badge clip-badge-good">Temperature Calibration</span>
+      </div>
+      <h1>Basics: 7×7 Patch Grid, Prompt Sensitivity &amp; Softmax Calibration</h1>
+      <p class="lede">
+        ViT-B/32 sees a 224×224 center crop as exactly <strong>7×7 = 49 spatial 32×32 patches</strong>
+        plus <code>[CLS]</code>. Probe how occluding individual 32×32 patches shifts real logits,
+        measure how 6 prompt templates change cosine margins, and tune softmax temperature <code>τ</code>
+        over real model logits.
+      </p>
+      <nav class="ladder-nav" aria-label="CLIP ViT-B/32 LAION-2B use-case ladder">
+        <a href="../">Overview &amp; Live Classifier</a>
+        <a href="./" aria-current="page">Basics: 7×7 Patches &amp; Calibration</a>
+        <a href="../practical/">Practical: NL Library Organizer</a>
+        <a href="../wild/">Wild: Adversarial &amp; Degradation Lab</a>
+        <a href="../multi-model/">Multi-model: LAION-2B B/32 vs OpenAI B/16</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="setup-h">
+        <h2 id="setup-h">1 · Model, image &amp; candidate concepts</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="samples" role="group" aria-label="Verified zero-person starter photos"></div>
+
+        <label class="clip-upload-zone" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop a photo here, or click / tap to choose one</strong>
+          <span class="muted">Paste (Ctrl/⌘+V) works too · processed locally in WebAssembly.</span>
+          <input id="file-input" type="file" accept="image/*" data-no-media-enhance aria-label="Upload an image for patch grid and calibration experiments" />
+        </label>
+
+        <div class="clip-split">
+          <div class="clip-col">
+            <div class="clip-field">
+              <label for="labels-input">Candidate labels (first label = target concept)</label>
+              <textarea id="labels-input" rows="3">a dog on grass, a cat on a sofa, a pizza on a plate, a mountain bicycle, a cozy bedroom</textarea>
+            </div>
+          </div>
+          <div class="clip-col">
+            <div class="clip-toolbar">
+              <button id="run-lab-btn" type="button" disabled>Run patch baseline + template sweep</button>
+              <button id="cancel-sweep-btn" type="button" class="secondary" hidden>Cancel sweep</button>
+            </div>
+            <p class="muted">
+              Running the lab computes the unoccluded 224×224 baseline logits (for calibration and patch
+              ablation) plus a 6-template prompt sensitivity sweep.
+            </p>
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading starter photo…</p>
+      </section>
+
+      <section class="panel" aria-labelledby="patch-h">
+        <h2 id="patch-h">2 · 7×7 = 49 ViT-B/32 coarse-patch grid &amp; occlusion</h2>
+        <p class="muted">
+          Click any cell on the 224×224 grid or pick Row/Column (0–6) below to inspect its exact
+          <code>32×32 px</code> patch coordinates and vision token index (<code>#1..#49</code> after
+          <code>[CLS] #0</code>), then run real inference with that 32×32 patch occluded.
+        </p>
+
+        <div class="clip-split">
+          <div class="clip-col">
+            <div class="clip-stage-wrap">
+              <canvas id="patch-canvas" class="clip-patch-canvas" role="img" aria-label="224x224 center-cropped image divided into 7x7 ViT-B/32 32x32 patches"></canvas>
+            </div>
+          </div>
+          <div class="clip-col">
+            <div class="clip-toolbar">
+              <div class="clip-field">
+                <label for="patch-row-select">Patch row (0–6)</label>
+                <select id="patch-row-select"></select>
+              </div>
+              <div class="clip-field">
+                <label for="patch-col-select">Patch col (0–6)</label>
+                <select id="patch-col-select"></select>
+              </div>
+            </div>
+
+            <div class="clip-metrics" aria-label="Selected patch token coordinates">
+              <div class="clip-metric"><span>Vision token</span><strong id="p-token">Token #25 ([CLS] = #0)</strong></div>
+              <div class="clip-metric"><span>Pixel box (224²)</span><strong id="p-box">x:96..128, y:96..128</strong></div>
+              <div class="clip-metric"><span>Baseline top-1</span><strong id="p-base">–</strong></div>
+              <div class="clip-metric"><span>Occluded top-1</span><strong id="p-occ">–</strong></div>
+              <div class="clip-metric"><span>Target Δ logit</span><strong id="p-dlogit">–</strong></div>
+            </div>
+
+            <div class="clip-toolbar">
+              <button id="occlude-btn" type="button" disabled>Occlude selected 32×32 patch</button>
+              <button id="clear-occ-btn" type="button" class="secondary" disabled>Clear occlusion</button>
+              <button id="scan-patches-btn" type="button" class="secondary" disabled>Probe 5 key patches</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="clip-table-wrap">
+          <table class="clip-table">
+            <caption>Measured 32×32 patch occlusion impact vs unoccluded 224×224 baseline</caption>
+            <thead>
+              <tr>
+                <th scope="col">Patch</th>
+                <th scope="col">Vision token</th>
+                <th scope="col">Pixel bounds</th>
+                <th scope="col">Top-1 after occlusion</th>
+                <th scope="col">Target %</th>
+                <th scope="col">Target logit Δ</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="patch-rows">
+              <tr><td colspan="7" class="muted">Click "Occlude selected 32×32 patch" or "Probe 5 key patches" after loading the model.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../clip-b32-laion2b-client.js" data-lines="747-795">
+          <summary>Show the code — renderPatchGridCanvas() 7×7=49 ViT-B/32 patch grid &amp; occlusion</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="tpl-h">
+        <h2 id="tpl-h">3 · Prompt-template sensitivity sweep</h2>
+        <p class="muted">
+          Tests your candidate concepts across 6 prompt templates sequentially off the main thread.
+          Compare consensus agreement, top-1 margin, and cosine alignment.
+        </p>
+
+        <div class="clip-metrics" aria-label="Template sweep summary">
+          <div class="clip-metric"><span>Consensus top-1</span><strong id="t-consensus">–</strong></div>
+          <div class="clip-metric"><span>Template agreement</span><strong id="t-agree">–</strong></div>
+          <div class="clip-metric"><span>Best margin template</span><strong id="t-best">–</strong></div>
+          <div class="clip-metric"><span>NaN count</span><strong id="t-nan">–</strong></div>
+        </div>
+
+        <div class="clip-table-wrap">
+          <table class="clip-table">
+            <caption>Live classification metrics across 6 prompt templates</caption>
+            <thead>
+              <tr>
+                <th scope="col">Template</th>
+                <th scope="col">Top-1</th>
+                <th scope="col">Top-1 %</th>
+                <th scope="col">Margin vs #2</th>
+                <th scope="col">Top cosine</th>
+                <th scope="col">Entropy (bits)</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="tpl-rows">
+              <tr><td colspan="7" class="muted">Load CLIP ViT-B/32 LAION-2B above to run the 6-template sweep.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../clip-b32-laion2b-core.mjs" data-lines="680-731">
+          <summary>Show the code — comparePromptTemplateRuns() template sensitivity aggregator</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="cal-h">
+        <h2 id="cal-h">4 · Temperature-scaled softmax calibration lab</h2>
+        <p class="muted">
+          Rescales the real raw <code>logits_per_image</code> vector from the baseline run by
+          <code>1 / τ</code> before softmax: low temperature (<code>τ &lt; 1</code>) sharpens top-1
+          confidence, while higher temperature (<code>τ &gt; 1</code>) softens probability mass and
+          raises Shannon entropy <code>H(p)</code>.
+        </p>
+
+        <div class="clip-toolbar">
+          <div class="clip-field">
+            <label for="temp-range">Softmax temperature τ: <output id="temp-out" for="temp-range">1.00</output></label>
+            <input id="temp-range" type="range" min="0.25" max="3.00" step="0.05" value="1.00" />
+          </div>
+          <button id="temp-reset-btn" type="button" class="secondary">Reset τ = 1.00</button>
+        </div>
+
+        <div class="clip-metrics" aria-label="Calibration telemetry">
+          <div class="clip-metric"><span>Temperature τ</span><strong id="c-temp">1.00</strong></div>
+          <div class="clip-metric"><span>Top-1 calibrated</span><strong id="c-top1">–</strong></div>
+          <div class="clip-metric"><span>Margin Δ</span><strong id="c-margin">–</strong></div>
+          <div class="clip-metric"><span>Entropy H(p)</span><strong id="c-ent">–</strong></div>
+          <div class="clip-metric"><span>Eff. choices (2^H)</span><strong id="c-eff">–</strong></div>
+        </div>
+
+        <div class="clip-bars" id="cal-bars" aria-live="polite" aria-label="Temperature-calibrated probability distribution"></div>
+
+        <details class="show-code" data-src="../clip-b32-laion2b-core.mjs" data-lines="639-662">
+          <summary>Show the code — calibrateRankedFromLogits() temperature-scaled softmax</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Back to Overview</a> ·
+      <a href="../practical/">Next: Practical NL Library Organizer →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        PATCH_GRID_SIDE,
+        PRESET_IMAGES,
+        PROMPT_TEMPLATES,
+        Q8_SIZE_MB,
+        calibrateRankedFromLogits,
+        comparePromptTemplateRuns,
+        describeVitB32Patch,
+        parseCandidateLabels,
+      } from "../clip-b32-laion2b-core.mjs";
+      import {
+        ClipLaionB32Engine,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderPatchGridCanvas,
+        renderProbabilityBars,
+        resolveMediaUrl,
+        wireImageInput,
+        yieldToMain,
+      } from "../clip-b32-laion2b-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const dropZone = $("drop-zone");
+      const patchCanvas = $("patch-canvas");
+      const labelsInput = $("labels-input");
+      const patchRowSelect = $("patch-row-select");
+      const patchColSelect = $("patch-col-select");
+      const tempRange = $("temp-range");
+      const tempOut = $("temp-out");
+      const runLabBtn = $("run-lab-btn");
+      const cancelSweepBtn = $("cancel-sweep-btn");
+      const occludeBtn = $("occlude-btn");
+      const clearOccBtn = $("clear-occ-btn");
+      const scanPatchesBtn = $("scan-patches-btn");
+
+      const engine = new ClipLaionB32Engine();
+      let modelReady = false;
+      let busy = false;
+      let cancelRequested = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let currentSource = null;
+      let currentLabel = "";
+      let currentObjectUrl = null;
+      let selectedPatch = 24; // Center patch (row 3, col 3)
+      let occludedPatch = -1;
+      let baselineRun = null;
+      let patchLogRows = [];
+      let hasInputError = false;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("good", Boolean(ok));
+        statusEl.classList.toggle("err", Boolean(err));
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        }
+        currentObjectUrl = null;
+      }
+
+      function populatePatchSelectors() {
+        const makeOpts = () =>
+          Array.from({ length: PATCH_GRID_SIDE }, (_, i) => {
+            const opt = document.createElement("option");
+            opt.value = String(i);
+            opt.textContent = `Index ${i} (${i * 32}..${(i + 1) * 32} px)`;
+            return opt;
+          });
+        patchRowSelect.replaceChildren(...makeOpts());
+        patchColSelect.replaceChildren(...makeOpts());
+        patchRowSelect.value = "3";
+        patchColSelect.value = "3";
+      }
+
+      function updatePatchMetadata() {
+        const row = Math.floor(selectedPatch / PATCH_GRID_SIDE);
+        const col = selectedPatch % PATCH_GRID_SIDE;
+        patchRowSelect.value = String(row);
+        patchColSelect.value = String(col);
+        const info = describeVitB32Patch(row, col);
+        $("p-token").textContent = `Token #${info.visionTokenIndex} (patch ${info.patchIndex}/48, [CLS]=#0)`;
+        $("p-box").textContent = `x:${info.xStart}..${info.xEnd}, y:${info.yStart}..${info.yEnd}`;
+        if (currentSource) {
+          renderPatchGridCanvas(currentSource, patchCanvas, { selectedPatch, occludedPatch });
+        }
+      }
+
+      function renderCalibration() {
+        const tau = Number(tempRange.value) || 1;
+        tempOut.textContent = tau.toFixed(2);
+        $("c-temp").textContent = tau.toFixed(2);
+        if (!baselineRun?.rawLogits?.length) {
+          $("c-top1").textContent = "–";
+          $("c-margin").textContent = "–";
+          $("c-ent").textContent = "–";
+          $("c-eff").textContent = "–";
+          $("cal-bars").replaceChildren();
+          return;
+        }
+        const cal = calibrateRankedFromLogits(baselineRun.rawLabels, baselineRun.rawLogits, tau);
+        const top1 = cal.ranked[0];
+        $("c-top1").textContent = top1 ? `${top1.label} (${(top1.score * 100).toFixed(1)}%)` : "–";
+        $("c-margin").textContent = `+${(cal.entropy.top1Margin * 100).toFixed(1)} pp`;
+        $("c-ent").textContent = `${cal.entropy.entropyBits.toFixed(3)} / ${cal.entropy.maxEntropyBits.toFixed(3)} b`;
+        $("c-eff").textContent = cal.entropy.effectiveChoices.toFixed(2);
+        renderProbabilityBars($("cal-bars"), cal.ranked);
+      }
+
+      function renderPatchRows() {
+        if (!patchLogRows.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = "Click \"Occlude selected 32×32 patch\" or \"Probe 5 key patches\" after loading the model.";
+          tr.append(td);
+          $("patch-rows").replaceChildren(tr);
+          return;
+        }
+        const rows = patchLogRows.map((r) => {
+          const tr = document.createElement("tr");
+          const cells = [
+            `(${r.row}, ${r.col})`,
+            `#${r.visionTokenIndex}`,
+            `${r.xStart}..${r.xEnd}, ${r.yStart}..${r.yEnd}`,
+            `${r.top1Label} (${(r.top1Score * 100).toFixed(1)}%)`,
+            `${(r.targetScore * 100).toFixed(1)}%`,
+            `${r.logitDelta >= 0 ? "+" : ""}${r.logitDelta.toFixed(3)}`,
+            `${r.ms} ms`,
+          ];
+          cells.forEach((val, idx) => {
+            const td = document.createElement("td");
+            if (idx !== 3) td.className = "clip-mono";
+            if (idx === 5 && r.logitDelta < -0.5) td.classList.add("clip-bad");
+            td.textContent = val;
+            tr.append(td);
+          });
+          return tr;
+        });
+        $("patch-rows").replaceChildren(...rows);
+      }
+
+      function renderTemplateComparison(cmp, totalNan) {
+        if (!cmp || !cmp.rows?.length) {
+          $("t-consensus").textContent = "–";
+          $("t-agree").textContent = "–";
+          $("t-best").textContent = "–";
+          $("t-nan").textContent = "–";
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.className = "muted";
+          td.textContent = "Load CLIP ViT-B/32 LAION-2B above to run the 6-template sweep.";
+          tr.append(td);
+          $("tpl-rows").replaceChildren(tr);
+          return;
+        }
+        $("t-consensus").textContent = cmp.consensusLabel || "–";
+        $("t-agree").textContent = `${Math.round(cmp.agreementRate * 100)}% (${cmp.rows.length} templates)`;
+        $("t-best").textContent = cmp.bestMarginTemplate || "–";
+        $("t-nan").textContent = String(totalNan);
+
+        const rows = cmp.rows.map((r) => {
+          const tr = document.createElement("tr");
+          const vals = [
+            r.template,
+            r.top1Label,
+            `${(r.top1Score * 100).toFixed(1)}%`,
+            `+${(r.margin * 100).toFixed(1)}%`,
+            r.topCosine != null ? r.topCosine.toFixed(4) : "–",
+            r.entropyBits.toFixed(3),
+            `${r.ms} ms`,
+          ];
+          vals.forEach((val, idx) => {
+            const td = document.createElement("td");
+            if (idx !== 1) td.className = "clip-mono";
+            td.textContent = val;
+            tr.append(td);
+          });
+          return tr;
+        });
+        $("tpl-rows").replaceChildren(...rows);
+      }
+
+      function resetDerivedPanels() {
+        baselineRun = null;
+        occludedPatch = -1;
+        patchLogRows = [];
+        $("p-base").textContent = "–";
+        $("p-occ").textContent = "–";
+        $("p-dlogit").textContent = "–";
+        renderPatchRows();
+        renderTemplateComparison(null, 0);
+        renderCalibration();
+        if (currentSource) {
+          renderPatchGridCanvas(currentSource, patchCanvas, { selectedPatch, occludedPatch });
+        }
+        syncControls();
+      }
+
+      function syncControls() {
+        const locked = busy;
+        fileInput.disabled = locked;
+        patchRowSelect.disabled = locked;
+        patchColSelect.disabled = locked;
+        runLabBtn.disabled = !modelReady || locked || !currentSource;
+        cancelSweepBtn.hidden = !busy;
+        occludeBtn.disabled = !modelReady || locked || !currentSource;
+        clearOccBtn.disabled = locked || occludedPatch < 0;
+        scanPatchesBtn.disabled = !modelReady || locked || !currentSource;
+        tempRange.disabled = locked || !baselineRun?.rawLogits?.length;
+        $("temp-reset-btn").disabled = locked || !baselineRun?.rawLogits?.length;
+        for (const btn of document.querySelectorAll(".clip-sample-btn")) btn.disabled = locked;
+      }
+
+      function renderSamples() {
+        const nodes = PRESET_IMAGES.slice(0, 6).map((preset, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "clip-sample-btn";
+          btn.dataset.presetId = preset.id;
+          btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+
+          const img = document.createElement("img");
+          img.src = resolveMediaUrl(preset.repoPath);
+          img.alt = preset.alt;
+          img.loading = idx < 4 ? "eager" : "lazy";
+          img.decoding = "async";
+
+          const span = document.createElement("span");
+          span.textContent = preset.label;
+          btn.append(img, span);
+          btn.addEventListener("click", () => void selectPreset(preset));
+          return btn;
+        });
+        $("samples").replaceChildren(...nodes);
+      }
+
+      function markActivePreset(id) {
+        for (const btn of document.querySelectorAll(".clip-sample-btn")) {
+          btn.setAttribute("aria-pressed", btn.dataset.presetId === id ? "true" : "false");
+        }
+      }
+
+      async function ensureBaseline(labels, mySeq) {
+        if (
+          baselineRun &&
+          baselineRun.source === currentSource &&
+          baselineRun.labelsKey === labels.join("\n")
+        ) {
+          return baselineRun;
+        }
+        const prep = renderPatchGridCanvas(currentSource, patchCanvas, {
+          selectedPatch,
+          occludedPatch: -1,
+        });
+        const res = await engine.classify({
+          rgb: prep.rgb,
+          width: prep.width,
+          height: prep.height,
+          labels,
+          template: "a photo of {}",
+        });
+        if (mySeq !== runSeq || !modelReady) return null;
+        baselineRun = { ...res, source: currentSource, labelsKey: labels.join("\n") };
+        const top1 = res.ranked[0];
+        $("p-base").textContent = top1 ? `${top1.label} (${(top1.score * 100).toFixed(1)}%)` : "–";
+        renderCalibration();
+        return baselineRun;
+      }
+
+      async function runLabSuite() {
+        if (!modelReady || busy || !currentSource) return;
+        const labels = parseCandidateLabels(labelsInput.value);
+        if (!labels.length) {
+          resetDerivedPanels();
+          setStatus("Enter at least one candidate label.", { err: true });
+          return;
+        }
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+
+        try {
+          setStatus(`Running 224×224 baseline on "${currentLabel}"…`);
+          const base = await ensureBaseline(labels, mySeq);
+          if (!base || mySeq !== runSeq || cancelRequested || !modelReady) return;
+
+          const templateRuns = [];
+          let totalNan = base.nanCount || 0;
+          occludedPatch = -1;
+          updatePatchMetadata();
+          const prep = renderPatchGridCanvas(currentSource, patchCanvas, {
+            selectedPatch,
+            occludedPatch: -1,
+          });
+
+          for (let i = 0; i < PROMPT_TEMPLATES.length; i++) {
+            if (mySeq !== runSeq || cancelRequested || !modelReady) break;
+            const tpl = PROMPT_TEMPLATES[i];
+            setStatus(`Prompt sweep ${i + 1}/${PROMPT_TEMPLATES.length}: "${tpl.template}"…`);
+            const res = await engine.classify({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              labels,
+              template: tpl.template,
+            });
+            if (mySeq !== runSeq || cancelRequested || !modelReady) break;
+            totalNan += res.nanCount || 0;
+            templateRuns.push({ ...res, templateId: tpl.id, template: tpl.template });
+            renderTemplateComparison(comparePromptTemplateRuns(templateRuns), totalNan);
+            await yieldToMain();
+          }
+
+          if (mySeq === runSeq && modelReady) {
+            if (cancelRequested) {
+              setStatus(`Prompt sweep cancelled after ${templateRuns.length}/${PROMPT_TEMPLATES.length} templates.`);
+            } else {
+              const cmp = comparePromptTemplateRuns(templateRuns);
+              setStatus(
+                `Lab ready: ${Math.round(cmp.agreementRate * 100)}% template agreement ("${cmp.consensusLabel}"), ${totalNan} NaN.`,
+                { ok: true },
+              );
+            }
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          resetDerivedPanels();
+          setStatus(`Lab failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runPatchOcclusion(patchIdx) {
+        if (!modelReady || busy || !currentSource) return;
+        const labels = parseCandidateLabels(labelsInput.value);
+        if (!labels.length) {
+          resetDerivedPanels();
+          setStatus("Enter at least one candidate label.", { err: true });
+          return;
+        }
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+
+        try {
+          const base = await ensureBaseline(labels, mySeq);
+          if (!base || mySeq !== runSeq || !modelReady) return;
+          const targetLabel = base.ranked[0]?.label || labels[0];
+          const baseTargetLogit = base.ranked.find((r) => r.label === targetLabel)?.logit ?? 0;
+
+          selectedPatch = patchIdx;
+          occludedPatch = patchIdx;
+          updatePatchMetadata();
+          const row = Math.floor(patchIdx / PATCH_GRID_SIDE);
+          const col = patchIdx % PATCH_GRID_SIDE;
+          const info = describeVitB32Patch(row, col);
+
+          setStatus(`Occluding 32×32 patch (${row},${col}) [Token #${info.visionTokenIndex}]…`);
+          const prep = renderPatchGridCanvas(currentSource, patchCanvas, { selectedPatch, occludedPatch });
+          const res = await engine.classify({
+            rgb: prep.rgb,
+            width: prep.width,
+            height: prep.height,
+            labels,
+            template: "a photo of {}",
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+
+          const top1 = res.ranked[0];
+          const occTarget = res.ranked.find((r) => r.label === targetLabel);
+          const logitDelta = (occTarget?.logit ?? 0) - baseTargetLogit;
+          $("p-occ").textContent = top1 ? `${top1.label} (${(top1.score * 100).toFixed(1)}%)` : "–";
+          $("p-dlogit").textContent = `${logitDelta >= 0 ? "+" : ""}${logitDelta.toFixed(3)}`;
+
+          patchLogRows.unshift({
+            ...info,
+            top1Label: top1?.label || "–",
+            top1Score: top1?.score || 0,
+            targetScore: occTarget?.score || 0,
+            logitDelta,
+            ms: res.ms,
+          });
+          renderPatchRows();
+          setStatus(
+            `Patch (${row},${col}) occluded -> "${top1?.label}" (${(top1?.score * 100).toFixed(1)}%, Δ logit ${logitDelta.toFixed(2)}) in ${res.ms} ms.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Patch occlusion error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function probeFivePatches() {
+        if (!modelReady || busy || !currentSource) return;
+        const labels = parseCandidateLabels(labelsInput.value);
+        if (!labels.length) {
+          resetDerivedPanels();
+          setStatus("Enter at least one candidate label.", { err: true });
+          return;
+        }
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+
+        const keyPatches = [24, 0, 6, 42, 48]; // Center + 4 corners
+        try {
+          const base = await ensureBaseline(labels, mySeq);
+          if (!base || mySeq !== runSeq || !modelReady) return;
+          const targetLabel = base.ranked[0]?.label || labels[0];
+          const baseTargetLogit = base.ranked.find((r) => r.label === targetLabel)?.logit ?? 0;
+
+          for (let i = 0; i < keyPatches.length; i++) {
+            if (mySeq !== runSeq || cancelRequested || !modelReady) break;
+            const pIdx = keyPatches[i];
+            selectedPatch = pIdx;
+            occludedPatch = pIdx;
+            updatePatchMetadata();
+            const info = describeVitB32Patch(Math.floor(pIdx / 7), pIdx % 7);
+            setStatus(`Probing patch ${i + 1}/5: (${info.row},${info.col}) Token #${info.visionTokenIndex}…`);
+            const prep = renderPatchGridCanvas(currentSource, patchCanvas, { selectedPatch, occludedPatch });
+            const res = await engine.classify({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              labels,
+              template: "a photo of {}",
+            });
+            if (mySeq !== runSeq || cancelRequested || !modelReady) break;
+            const top1 = res.ranked[0];
+            const occTarget = res.ranked.find((r) => r.label === targetLabel);
+            const logitDelta = (occTarget?.logit ?? 0) - baseTargetLogit;
+            $("p-occ").textContent = top1 ? `${top1.label} (${(top1.score * 100).toFixed(1)}%)` : "–";
+            $("p-dlogit").textContent = `${logitDelta >= 0 ? "+" : ""}${logitDelta.toFixed(3)}`;
+            patchLogRows.unshift({
+              ...info,
+              top1Label: top1?.label || "–",
+              top1Score: top1?.score || 0,
+              targetScore: occTarget?.score || 0,
+              logitDelta,
+              ms: res.ms,
+            });
+            renderPatchRows();
+            await yieldToMain();
+          }
+          if (mySeq === runSeq && modelReady) {
+            setStatus(
+              cancelRequested
+                ? "Patch scan cancelled."
+                : "Completed 5-patch center + corner occlusion sweep.",
+              { ok: !cancelRequested },
+            );
+          }
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Patch scan error: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            cancelRequested = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function setActiveSource(source, label, objectUrl = null) {
+        runSeq += 1;
+        busy = false;
+        cancelRequested = false;
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentSource = source;
+        currentLabel = label;
+        resetDerivedPanels();
+        updatePatchMetadata();
+        if (modelReady) {
+          await runLabSuite();
+        } else {
+          setStatus(`"${label}" ready. Download or wait for CLIP ViT-B/32 LAION-2B above.`);
+        }
+      }
+
+      async function selectPreset(preset) {
+        if (busy) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        clearInputError();
+        markActivePreset(preset.id);
+        labelsInput.value = preset.defaultLabels.join(", ");
+        $("drop-title").textContent = "Drop a photo here, or click / tap to choose one";
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          await setActiveSource(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          resetDerivedPanels();
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || busy) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        setStatus(`Decoding "${file.name}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          clearInputError();
+          markActivePreset("");
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setActiveSource(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          hasInputError = true;
+          resetDerivedPanels();
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      wireImageInput({
+        input: fileInput,
+        dropZone,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg) => {
+          imgSeq += 1;
+          runSeq += 1;
+          hasInputError = true;
+          resetDerivedPanels();
+          setStatus(msg, { err: true });
+        },
+        isLocked: () => busy,
+      });
+
+      patchCanvas.addEventListener("click", (e) => {
+        if (busy || !currentSource) return;
+        const rect = patchCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const col = Math.max(0, Math.min(6, Math.floor(((e.clientX - rect.left) / rect.width) * 7)));
+        const row = Math.max(0, Math.min(6, Math.floor(((e.clientY - rect.top) / rect.height) * 7)));
+        selectedPatch = row * PATCH_GRID_SIDE + col;
+        updatePatchMetadata();
+      });
+
+      for (const sel of [patchRowSelect, patchColSelect]) {
+        sel.addEventListener("change", () => {
+          if (busy) return;
+          const row = Number(patchRowSelect.value) || 0;
+          const col = Number(patchColSelect.value) || 0;
+          selectedPatch = row * PATCH_GRID_SIDE + col;
+          updatePatchMetadata();
+        });
+      }
+
+      runLabBtn.addEventListener("click", () => void runLabSuite());
+      cancelSweepBtn.addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        setStatus("Cancelling sweep after active inference…");
+      });
+      occludeBtn.addEventListener("click", () => void runPatchOcclusion(selectedPatch));
+      clearOccBtn.addEventListener("click", () => {
+        if (busy) return;
+        occludedPatch = -1;
+        $("p-occ").textContent = "–";
+        $("p-dlogit").textContent = "–";
+        updatePatchMetadata();
+        syncControls();
+      });
+      scanPatchesBtn.addEventListener("click", () => void probeFivePatches());
+      tempRange.addEventListener("input", renderCalibration);
+      $("temp-reset-btn").addEventListener("click", () => {
+        tempRange.value = "1.00";
+        renderCalibration();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "CLIP ViT-B/32 LAION-2B",
+        model: {
+          modelId: "onnx-community/CLIP-ViT-B-32-laion2B-s34B-b79K-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentSource && !busy && !hasInputError) void runLabSuite();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          resetDerivedPanels();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          cancelRequested = true;
+          modelReady = false;
+          busy = false;
+          engine.dispose("CLIP ViT-B/32 LAION-2B released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          resetDerivedPanels();
+          setStatus("CLIP ViT-B/32 LAION-2B released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      populatePatchSelectors();
+      renderSamples();
+      updatePatchMetadata();
+      syncControls();
+      void selectPreset(PRESET_IMAGES[0]);
+    </script>
+  </body>
+</html>
