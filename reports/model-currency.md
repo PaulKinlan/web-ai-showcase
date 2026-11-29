@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T10:44:51.010Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T10:52:04.889Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **459** · scanned: **459** · unique HF repos health-checked: **575**
-  (455 cited · 434 weight-serving · 47 config/tokenizer-only)
+- Built routes: **460** · scanned: **460** · unique HF repos health-checked: **577**
+  (456 cited · 435 weight-serving · 47 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -184,6 +184,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `bert-ner` (transformers.js, q8): `Xenova/bert-base-NER`
 - `biomedical-ner` (transformers.js, q8): `onnx-community/biomedical-ner-all-ONNX`
 - `japanese-xlsr-asr` (transformers.js, fp32): `FinDIT-Studio/wav2vec2-large-xlsr-53-japanese-onnx` · config-only: `jonatasgrosman/wav2vec2-large-xlsr-53-japanese`
+- `sapbert-from-pubmedbert-fulltext` (transformers.js, q8): `Xenova/SapBERT-from-PubMedBERT-fulltext`
 - `paraphrase-minilm-l3-v2` (transformers.js, q8): `Xenova/paraphrase-MiniLM-L3-v2`
 - `siglip-zero-shot` (transformers.js, q8): `Xenova/siglip-base-patch16-224`
 - `siglip2-zero-shot` (transformers.js, q8): `onnx-community/siglip2-base-patch16-224-ONNX`
