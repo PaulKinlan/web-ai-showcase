@@ -752,7 +752,8 @@ function readThemePalette() {
 
 // ── Main Darkroom Studio Controller ─────────────────────────────────────────────────────────────
 
-export function initPhotoDarkroom({ createModelLoader }) {
+export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
+  const studioBar = typeof initStudioBar === "function" ? initStudioBar() : null;
   const $ = (id) => document.getElementById(id);
 
   const stageFrame = $("stageFrame");
@@ -2514,6 +2515,7 @@ export function initPhotoDarkroom({ createModelLoader }) {
   window.addEventListener("pagehide", () => {
     if (state.rafId) cancelAnimationFrame(state.rafId);
     clearTimeout(state.exportTimerId);
+    studioBar?.destroy?.();
     stopCameraPreview();
     revokeAllDownloadUrls();
     void Promise.allSettled(STAGE_IDS.map((id) => clients[id].dispose("Page unloaded")));

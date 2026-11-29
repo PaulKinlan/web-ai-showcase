@@ -2086,10 +2086,14 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
     buildExport: (kind) => buildExport(kind),
   });
 
+  const scrollHints = setupTableScrollHints(document);
+
   window.addEventListener("pagehide", () => {
     if (state.autoRunTimer) clearTimeout(state.autoRunTimer);
     if (resizeRaf) cancelAnimationFrame(resizeRaf);
     canvasObserver?.disconnect();
+    scrollHints.destroy();
+    shell?.destroy?.();
     webMcp.cleanup();
     clients.stage1.dispose("Page unloading");
     clients.stage2.dispose("Page unloading");
@@ -2099,6 +2103,7 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
 
   // Boot initial preset
   void selectPreset(BRAND_PRESETS[0].id);
+  scrollHints.refresh();
 
   return {
     state,
@@ -2111,5 +2116,111 @@ export function initBrandPulse({ createModelLoader, createModelPack, initStudioB
     cancelBatchRun,
     runSimulator,
     buildExport,
+  };
+}
+
+/**
+ * Progressive horizontal scrollability affordances (edge shadows, visible directional cue,
+ * and keyboard-focusable scroll region when overflowing) for `.bp-table-wrap`.
+ */
+export function setupTableScrollHints(root = globalThis.document) {
+  if (!root || typeof root.querySelectorAll !== "function") {
+    return { refresh: () => {}, destroy: () => {} };
+  }
+  const cleanups = [];
+  const updaters = [];
+
+  for (const shell of root.querySelectorAll("[data-scroll-shell]")) {
+    const wrap = shell.querySelector("[data-scroll-wrap]");
+    if (!wrap) continue;
+    const table = wrap.querySelector("table");
+    const hint = shell.querySelector("[data-scroll-hint]");
+    const hintText = shell.querySelector("[data-scroll-hint-text]") || hint;
+    const baseLabel = table?.getAttribute("aria-label") || "Scrollable data table";
+    let rafId = 0;
+
+    const update = () => {
+      rafId = 0;
+      const isHidden = Boolean(wrap.hidden);
+      const maxScroll = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
+      const scrollable = !isHidden && maxScroll > 2;
+      const left = wrap.scrollLeft;
+      const canLeft = scrollable && left > 2;
+      const canRight = scrollable && left < maxScroll - 2;
+
+      shell.dataset.scrollable = scrollable ? "true" : "false";
+      shell.dataset.canScrollLeft = canLeft ? "true" : "false";
+      shell.dataset.canScrollRight = canRight ? "true" : "false";
+
+      if (scrollable) {
+        wrap.setAttribute("tabindex", "0");
+        wrap.setAttribute("role", "region");
+        wrap.setAttribute("aria-label", `${baseLabel} (horizontally scrollable)`);
+        if (hint?.id) wrap.setAttribute("aria-describedby", hint.id);
+        if (hint) hint.hidden = false;
+        if (hintText) {
+          hintText.textContent = canLeft && canRight
+            ? "← Swipe or scroll columns →"
+            : canRight
+            ? "Scroll horizontally for all columns →"
+            : "← Scrolled to last column";
+        }
+      } else {
+        wrap.removeAttribute("tabindex");
+        wrap.removeAttribute("role");
+        wrap.removeAttribute("aria-label");
+        wrap.removeAttribute("aria-describedby");
+        if (hint) hint.hidden = true;
+      }
+    };
+
+    const schedule = () => {
+      if (rafId || typeof requestAnimationFrame !== "function") {
+        if (!rafId) update();
+        return;
+      }
+      rafId = requestAnimationFrame(update);
+    };
+
+    wrap.addEventListener("scroll", schedule, { passive: true });
+    cleanups.push(() => wrap.removeEventListener("scroll", schedule));
+
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(schedule);
+      ro.observe(wrap);
+      if (table) ro.observe(table);
+      cleanups.push(() => ro.disconnect());
+    }
+    if (typeof MutationObserver === "function") {
+      const mo = new MutationObserver(schedule);
+      mo.observe(wrap, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden"],
+      });
+      cleanups.push(() => mo.disconnect());
+    }
+    cleanups.push(() => {
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+    });
+
+    updaters.push(update);
+    update();
+  }
+
+  const onResize = () => {
+    for (const fn of updaters) fn();
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("resize", onResize, { passive: true });
+    cleanups.push(() => window.removeEventListener("resize", onResize));
+  }
+
+  return {
+    refresh: onResize,
+    destroy() {
+      for (const fn of cleanups) fn();
+    },
   };
 }
