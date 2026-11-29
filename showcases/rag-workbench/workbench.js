@@ -162,7 +162,9 @@ export class EmbedStageClient {
     while (!this._running && this._runQueue.length > 0) {
       const next = this._runQueue.shift();
       if (this.worker !== next.worker || !this.ready) {
-        next.reject(createDisposedError("all-MiniLM-L6-v2 was released before this embedding run started."));
+        next.reject(
+          createDisposedError("all-MiniLM-L6-v2 was released before this embedding run started."),
+        );
         continue;
       }
       this._running = true;
@@ -345,7 +347,9 @@ export class RerankStageClient {
     while (!this._running && this._runQueue.length > 0) {
       const next = this._runQueue.shift();
       if (this.worker !== next.worker || !this.ready) {
-        next.reject(createDisposedError("MS MARCO MiniLM was released before this rerank pass started."));
+        next.reject(
+          createDisposedError("MS MARCO MiniLM was released before this rerank pass started."),
+        );
         continue;
       }
       this._running = true;
@@ -436,7 +440,9 @@ export class RerankStageClient {
       return Promise.reject(new Error("MS MARCO MiniLM is not initialised yet."));
     }
     if (!query || !Array.isArray(passages) || passages.length === 0) {
-      return Promise.reject(new Error("A query and at least one passage are required for reranking."));
+      return Promise.reject(
+        new Error("A query and at least one passage are required for reranking."),
+      );
     }
     const worker = this.worker;
     return new Promise((resolve, reject) => {
@@ -637,7 +643,7 @@ Chunk size and overlap strongly shape retrieval recall. Very short chunks lose s
 
 // ── Main Interactive Workbench Controller ───────────────────────────────────────────────────────
 
-export function initRagWorkbench({ createModelLoader }) {
+export function initRagWorkbench({ createModelLoader, createModelPack = null }) {
   const $ = (id) => document.getElementById(id);
 
   const corpusStrip = $("corpusStrip");
@@ -658,6 +664,7 @@ export function initRagWorkbench({ createModelLoader }) {
   const runDenseBtn = $("runDenseBtn");
   const runBm25Btn = $("runBm25Btn");
   const stageStatus = $("stageStatus");
+  const ragProgress = $("ragProgress");
   const staleQueryBadge = $("staleQueryBadge");
 
   const constellationCanvas = $("constellationCanvas");
@@ -702,6 +709,12 @@ export function initRagWorkbench({ createModelLoader }) {
   let rerankReady = false;
   let embedBusy = false;
   let rerankBusy = false;
+  let packing = false;
+  let packPercent = null;
+  let pendingSearchMode = null;
+  let packBar = null;
+  let embedLoader = null;
+  let rerankLoader = null;
   let pendingStageReadyRerun = false;
   let runSeq = 0;
   let pulseRaf = null;
@@ -800,19 +813,30 @@ export function initRagWorkbench({ createModelLoader }) {
     const busy = anyBusy();
     const embedUp = embedReady && embedClient.ready;
     const rerankUp = rerankReady && rerankClient.ready;
+    const canActivatePack = Boolean(packBar || embedLoader);
+    const pctSuffix = packing && packPercent != null ? ` (${packPercent}%)` : "";
 
     runBm25Btn.disabled = busy || currentChunks.length === 0;
-    runDenseBtn.disabled = !embedUp || busy || currentChunks.length === 0;
-    runFullBtn.disabled = (!embedUp && !rerankUp) || busy || currentChunks.length === 0;
+    runDenseBtn.disabled = busy || packing || currentChunks.length === 0 ||
+      (!embedUp && !embedLoader);
+    runFullBtn.disabled = busy || packing || currentChunks.length === 0 ||
+      (!embedUp && !rerankUp && !canActivatePack);
 
-    if (embedUp && rerankUp) {
+    if (packing) {
+      runFullBtn.textContent = `Loading AI${pctSuffix}…`;
+      runDenseBtn.textContent = "Loading…";
+    } else if (embedUp && rerankUp) {
       runFullBtn.textContent = "Search";
+      runDenseBtn.textContent = "Embeddings";
     } else if (embedUp) {
       runFullBtn.textContent = "Search + Embeddings";
+      runDenseBtn.textContent = "Embeddings";
     } else if (rerankUp) {
       runFullBtn.textContent = "Search + Rerank";
+      runDenseBtn.textContent = "Enable Embeddings";
     } else {
-      runFullBtn.textContent = "Search";
+      runFullBtn.textContent = "Enable AI & Search (~46 MB)";
+      runDenseBtn.textContent = "Enable Embeddings";
     }
 
     const hasExport = Boolean(currentSnapshot && currentSnapshot.rows.length > 0);
@@ -894,7 +918,11 @@ export function initRagWorkbench({ createModelLoader }) {
 
     // Honest BM25-only preview before Stage 1 embeddings are available
     if (!lastPca || !lastPca.points.length) {
-      lastLayout = { nodes: [], queryNode: null, plotRect: { x: 24, y: 24, w: cssW - 48, h: cssH - 48 } };
+      lastLayout = {
+        nodes: [],
+        queryNode: null,
+        plotRect: { x: 24, y: 24, w: cssW - 48, h: cssH - 48 },
+      };
       drawPreEmbeddingPreview(ctx, cssW, cssH, rows, clusterColors, theme);
       return;
     }
@@ -1005,7 +1033,8 @@ export function initRagWorkbench({ createModelLoader }) {
         if (!node || !row || row.denseScore == null) continue;
         const sim = Math.max(0, row.denseScore);
         const isActive = activeIdx === idx;
-        const isTopWinner = row.rerankRank === 1 || (!currentSnapshot.stagesAvailable.rerank && row.denseRank === 1);
+        const isTopWinner = row.rerankRank === 1 ||
+          (!currentSnapshot.stagesAvailable.rerank && row.denseRank === 1);
         const beamColor = isTopWinner ? theme.good : theme.accent;
 
         ctx.save();
@@ -1121,10 +1150,9 @@ export function initRagWorkbench({ createModelLoader }) {
 
       // Compact chunk ID tag near top-3 or active node with strict collision & clearance selection
       if (isTop3 || isActive) {
-        const deltaStr =
-          row.deltaBm25ToRerank != null && row.deltaBm25ToRerank !== 0
-            ? ` (${formatDeltaLabel(row.deltaBm25ToRerank)})`
-            : "";
+        const deltaStr = row.deltaBm25ToRerank != null && row.deltaBm25ToRerank !== 0
+          ? ` (${formatDeltaLabel(row.deltaBm25ToRerank)})`
+          : "";
         const tag = `${row.id}${deltaStr}`;
         ctx.font = `600 ${compact ? 9.5 : 10}px ${theme.fontMono}`;
         const tw = ctx.measureText(tag).width;
@@ -1147,7 +1175,11 @@ export function initRagWorkbench({ createModelLoader }) {
         let bestPenalty = Infinity;
 
         for (const cand of candidates) {
-          const lx = cand.align === "right" ? cand.x - tw : cand.align === "center" ? cand.x - tw / 2 : cand.x;
+          const lx = cand.align === "right"
+            ? cand.x - tw
+            : cand.align === "center"
+            ? cand.x - tw / 2
+            : cand.x;
           const ly = cand.y - th / 2;
           if (lx < 8 || lx + tw > cssW - 8 || ly < topBound || ly + th > botBound) continue;
 
@@ -1263,7 +1295,9 @@ export function initRagWorkbench({ createModelLoader }) {
     if (activeIdx != null && nodes[activeIdx] && rows[activeIdx]) {
       const node = nodes[activeIdx];
       const row = rows[activeIdx];
-      const line1 = `${row.id} · ${row.title.length > 32 ? `${row.title.slice(0, 31)}…` : row.title}`;
+      const line1 = `${row.id} · ${
+        row.title.length > 32 ? `${row.title.slice(0, 31)}…` : row.title
+      }`;
       const parts = [
         `BM25 #${row.bm25Rank}`,
         row.denseRank != null ? `Cos ${row.denseScore.toFixed(2)} (#${row.denseRank})` : null,
@@ -1281,7 +1315,9 @@ export function initRagWorkbench({ createModelLoader }) {
       const boxW = Math.min(cssW - 20, Math.max(w1, w2) + 20);
       const boxH = 42;
       const boxX = Math.max(10, Math.min(cssW - boxW - 10, node.cx - boxW / 2));
-      const boxY = node.cy >= boxH + 22 ? node.cy - boxH - 16 : Math.min(cssH - boxH - 10, node.cy + 18);
+      const boxY = node.cy >= boxH + 22
+        ? node.cy - boxH - 16
+        : Math.min(cssH - boxH - 10, node.cy + 18);
 
       ctx.fillStyle = theme.bgRaised;
       ctx.strokeStyle = theme.accent;
@@ -1333,7 +1369,7 @@ export function initRagWorkbench({ createModelLoader }) {
     ctx.font = `500 ${compact ? 10 : 11}px ${theme.fontBody}`;
     const subEndY = drawWrappedCanvasText(
       ctx,
-      "Download the local bi-encoder below to project 384-d passage embeddings.",
+      "Click Enable AI & Search (~46 MB) above to project 384-d MiniLM passage embeddings into 2D PCA.",
       padX,
       titleEndY + 4,
       innerW,
@@ -1387,7 +1423,8 @@ export function initRagWorkbench({ createModelLoader }) {
     if (!currentSnapshot || !currentSnapshot.rows.length) {
       const p = document.createElement("p");
       p.className = "muted empty-hint";
-      p.textContent = "Run a query to inspect rank trajectories across BM25, Bi-Encoder, and Cross-Encoder.";
+      p.textContent =
+        "Run a query to inspect rank trajectories across BM25, Bi-Encoder, and Cross-Encoder.";
       bumpChartHost.append(p);
       return;
     }
@@ -1416,7 +1453,9 @@ export function initRagWorkbench({ createModelLoader }) {
 
     // Re-index display slots 0..visibleCount-1 for each column so paths never clip out of viewBox
     const slotFor = (key) => {
-      const sorted = [...visibleIndices].sort((a, b) => (rows[a][key] ?? 999) - (rows[b][key] ?? 999));
+      const sorted = [...visibleIndices].sort((a, b) =>
+        (rows[a][key] ?? 999) - (rows[b][key] ?? 999)
+      );
       const map = new Map();
       sorted.forEach((idx, slot) => map.set(idx, slot));
       return map;
@@ -1453,7 +1492,9 @@ export function initRagWorkbench({ createModelLoader }) {
         x: colX[1],
         title: bumpMiddleColumn === "hybrid" ? "HYBRID" : "EMBEDDINGS",
         sub: bumpMiddleColumn === "hybrid"
-          ? (fusionMode === "rrf" ? `RRF k=${fusionRrfK} α=${fusionAlpha.toFixed(2)}` : `Linear α=${fusionAlpha.toFixed(2)}`)
+          ? (fusionMode === "rrf"
+            ? `RRF k=${fusionRrfK} α=${fusionAlpha.toFixed(2)}`
+            : `Linear α=${fusionAlpha.toFixed(2)}`)
           : (stagesAvailable.dense ? "all-MiniLM-L6 (384-d)" : "Not loaded"),
       },
       {
@@ -1555,7 +1596,9 @@ export function initRagWorkbench({ createModelLoader }) {
       else if (isDemotion) toneClass = "bump-tone-bad";
       else if ((row.rerankRank ?? row.denseRank ?? 99) <= 3) toneClass = "bump-tone-accent";
 
-      const pathCls = `bump-ribbon ${toneClass}${isDimmed ? " is-dim" : ""}${isActive ? " is-active" : ""}`;
+      const pathCls = `bump-ribbon ${toneClass}${isDimmed ? " is-dim" : ""}${
+        isActive ? " is-active" : ""
+      }`;
 
       // Segment 1 -> 2
       if (y2 != null) {
@@ -1596,7 +1639,9 @@ export function initRagWorkbench({ createModelLoader }) {
       // navigation live on the linked node rail and passage cards so mobile SVG pills never fail 44px checks)
       const addPill = (cx, cy, rankNum, scoreStr, deltaVal, stageLabel) => {
         const g = svgEl("g", {
-          class: `bump-pill ${toneClass}${isDimmed ? " is-dim" : ""}${isActive ? " is-active" : ""}`,
+          class: `bump-pill ${toneClass}${isDimmed ? " is-dim" : ""}${
+            isActive ? " is-active" : ""
+          }`,
         });
         const tip = svgEl("title");
         tip.textContent = `${row.id} ${row.title} — ${stageLabel} #${rankNum} (${scoreStr}${
@@ -1625,10 +1670,9 @@ export function initRagWorkbench({ createModelLoader }) {
         rankText.textContent = `#${rankNum} ${row.id}`;
         g.append(rankText);
 
-        const rightLabel =
-          deltaVal != null && deltaVal !== 0
-            ? `${scoreStr} ${formatDeltaLabel(deltaVal)}`
-            : scoreStr;
+        const rightLabel = deltaVal != null && deltaVal !== 0
+          ? `${scoreStr} ${formatDeltaLabel(deltaVal)}`
+          : scoreStr;
         const scoreText = svgEl("text", {
           x: cx + rectW / 2 - 7,
           y: cy + 3.5,
@@ -1649,13 +1693,29 @@ export function initRagWorkbench({ createModelLoader }) {
       addPill(colX[0], y1, row.bm25Rank, row.bm25Score.toFixed(1), null, "BM25 Lexical");
       if (y2 != null) {
         if (bumpMiddleColumn === "hybrid") {
-          addPill(colX[1], y2, row.hybridRank, row.hybridScore.toFixed(3), row.deltaBm25ToHybrid, "Hybrid Fusion");
+          addPill(
+            colX[1],
+            y2,
+            row.hybridRank,
+            row.hybridScore.toFixed(3),
+            row.deltaBm25ToHybrid,
+            "Hybrid Fusion",
+          );
         } else {
-          addPill(colX[1], y2, row.denseRank, row.denseScore.toFixed(2), row.deltaBm25ToDense, "Bi-Encoder");
+          addPill(
+            colX[1],
+            y2,
+            row.denseRank,
+            row.denseScore.toFixed(2),
+            row.deltaBm25ToDense,
+            "Bi-Encoder",
+          );
         }
       }
       if (y3 != null) {
-        const logitTxt = row.rerankLogit >= 0 ? `+${row.rerankLogit.toFixed(1)}` : row.rerankLogit.toFixed(1);
+        const logitTxt = row.rerankLogit >= 0
+          ? `+${row.rerankLogit.toFixed(1)}`
+          : row.rerankLogit.toFixed(1);
         addPill(colX[2], y3, row.rerankRank, logitTxt, row.deltaBm25ToRerank, "Cross-Encoder");
       }
     }
@@ -1724,7 +1784,8 @@ export function initRagWorkbench({ createModelLoader }) {
     if (!ordered.length) {
       const p = document.createElement("p");
       p.className = "muted empty-hint";
-      p.textContent = "Enter a query and run retrieval to inspect ranked passages and lexical highlights.";
+      p.textContent =
+        "Enter a query and run retrieval to inspect ranked passages and lexical highlights.";
       resultsListHost.append(p);
       return;
     }
@@ -1810,7 +1871,9 @@ export function initRagWorkbench({ createModelLoader }) {
       addScoreChip(
         "Cross-Encoder",
         row.rerankRank != null
-          ? `#${row.rerankRank} (logit ${row.rerankLogit >= 0 ? "+" : ""}${row.rerankLogit.toFixed(2)} · ${(row.rerankProb * 100).toFixed(0)}%)`
+          ? `#${row.rerankRank} (logit ${row.rerankLogit >= 0 ? "+" : ""}${
+            row.rerankLogit.toFixed(2)
+          } · ${(row.rerankProb * 100).toFixed(0)}%)`
           : "pending",
         row.rerankRank === 1 ? "is-good" : "",
       );
@@ -1849,11 +1912,17 @@ export function initRagWorkbench({ createModelLoader }) {
     const totalChars = currentChunks.reduce((s, c) => s + c.text.length, 0);
     const avgChars = Math.round(totalChars / currentChunks.length);
     const totalTokens = currentChunks.reduce((s, c) => s + (c.tokenEstimate || 0), 0);
-    const hasVecs = Boolean(cachedCorpusEmbeddings && cachedCorpusEmbeddings.signature === corpusSignature);
+    const hasVecs = Boolean(
+      cachedCorpusEmbeddings && cachedCorpusEmbeddings.signature === corpusSignature,
+    );
     summary.textContent =
       `${currentChunks.length} chunks · avg ${avgChars} chars · ~${totalTokens} est. tokens` +
-      (hasVecs ? ` · ${cachedCorpusEmbeddings.dim}-d unit vectors cached` : " · embeddings not cached yet") +
-      (customTruncatedCount > 0 ? ` · ${customTruncatedCount} extra chunks truncated at 48-chunk cap` : "");
+      (hasVecs
+        ? ` · ${cachedCorpusEmbeddings.dim}-d unit vectors cached`
+        : " · embeddings not cached yet") +
+      (customTruncatedCount > 0
+        ? ` · ${customTruncatedCount} extra chunks truncated at 48-chunk cap`
+        : "");
     chunkInspectorHost.append(summary);
 
     const grid = document.createElement("div");
@@ -1871,8 +1940,7 @@ export function initRagWorkbench({ createModelLoader }) {
       const statsEl = document.createElement("span");
       statsEl.className = "chunk-inspect-meta";
       const norm = hasVecs ? cachedCorpusEmbeddings.norms[idx] : null;
-      statsEl.textContent =
-        `${chunk.charLength} chars · ~${chunk.tokenEstimate} tok` +
+      statsEl.textContent = `${chunk.charLength} chars · ~${chunk.tokenEstimate} tok` +
         (chunk.hasOverlap ? " · overlap" : "") +
         (norm != null ? ` · ‖v‖=${norm.toFixed(2)}` : "");
 
@@ -1889,7 +1957,10 @@ export function initRagWorkbench({ createModelLoader }) {
         const vec = cachedCorpusEmbeddings.embeddings[idx];
         const strip = document.createElement("div");
         strip.className = "vec-fingerprint";
-        strip.setAttribute("aria-label", `First 32 of ${vec.length} embedding dimensions for ${chunk.id}`);
+        strip.setAttribute(
+          "aria-label",
+          `First 32 of ${vec.length} embedding dimensions for ${chunk.id}`,
+        );
         const slice = vec.slice(0, 32);
         const maxAbs = Math.max(0.01, ...slice.map(Math.abs));
         for (const val of slice) {
@@ -1915,18 +1986,23 @@ export function initRagWorkbench({ createModelLoader }) {
     if (activeIdx == null || !currentSnapshot?.rows?.[activeIdx]) {
       constellationHint.textContent = lastPca
         ? "Hover, click, or use the passage buttons / Arrow keys to cross-link across the map, rank chart, and results."
-        : "Keyword ranks are active now. Download the local models below to light up the semantic map and neural rank ribbons.";
+        : "Keyword ranks are active now. Click Enable AI & Search (~46 MB) above to light up the semantic constellation and neural rank ribbons.";
       return;
     }
     const row = currentSnapshot.rows[activeIdx];
     const pinned = selectedIndex === activeIdx ? " [pinned]" : "";
-    const denseBit = row.denseRank != null ? ` · Bi-Encoder #${row.denseRank} (cos ${row.denseScore.toFixed(3)})` : "";
-    const rerankBit =
-      row.rerankRank != null
-        ? ` · Cross-Encoder #${row.rerankRank} (logit ${row.rerankLogit >= 0 ? "+" : ""}${row.rerankLogit.toFixed(2)}, ${formatDeltaLabel(row.deltaBm25ToRerank)})`
-        : "";
+    const denseBit = row.denseRank != null
+      ? ` · Bi-Encoder #${row.denseRank} (cos ${row.denseScore.toFixed(3)})`
+      : "";
+    const rerankBit = row.rerankRank != null
+      ? ` · Cross-Encoder #${row.rerankRank} (logit ${row.rerankLogit >= 0 ? "+" : ""}${
+        row.rerankLogit.toFixed(2)
+      }, ${formatDeltaLabel(row.deltaBm25ToRerank)})`
+      : "";
     constellationHint.textContent =
-      `${row.id}${pinned} (${row.cluster}): "${row.title}" · BM25 #${row.bm25Rank} (${row.bm25Score.toFixed(2)})${denseBit}${rerankBit}`;
+      `${row.id}${pinned} (${row.cluster}): "${row.title}" · BM25 #${row.bm25Rank} (${
+        row.bm25Score.toFixed(2)
+      })${denseBit}${rerankBit}`;
   }
 
   function syncLinkedHighlights(scrollCard = false) {
@@ -1995,7 +2071,8 @@ export function initRagWorkbench({ createModelLoader }) {
     // Update Fusion Lab callouts
     const { biggestRescue, biggestDemotion, kendallBm25Rerank, kendallBm25Dense } = fused.metrics;
     if (biggestRescue) {
-      rescueCallout.textContent = `Top lift: ${biggestRescue.id} moved #${biggestRescue.fromRank} → #${biggestRescue.toRank} (+${biggestRescue.delta})`;
+      rescueCallout.textContent =
+        `Top lift: ${biggestRescue.id} moved #${biggestRescue.fromRank} → #${biggestRescue.toRank} (+${biggestRescue.delta})`;
     } else if (fused.stagesAvailable.rerank || fused.stagesAvailable.dense) {
       rescueCallout.textContent = "Top lift: Top-3 already matched keyword order on this query";
     } else {
@@ -2003,11 +2080,13 @@ export function initRagWorkbench({ createModelLoader }) {
     }
 
     if (biggestDemotion) {
-      demotionCallout.textContent = `Lexical decoy: ${biggestDemotion.id} dropped #${biggestDemotion.fromRank} → #${biggestDemotion.toRank} (${biggestDemotion.delta})`;
+      demotionCallout.textContent =
+        `Lexical decoy: ${biggestDemotion.id} dropped #${biggestDemotion.fromRank} → #${biggestDemotion.toRank} (${biggestDemotion.delta})`;
     } else if (fused.stagesAvailable.rerank || fused.stagesAvailable.dense) {
       demotionCallout.textContent = "Lexical decoy: No top-3 keyword result demoted";
     } else {
-      demotionCallout.textContent = "Lexical decoy: download local models below to inspect demotions";
+      demotionCallout.textContent =
+        "Lexical decoy: download local models below to inspect demotions";
     }
 
     // Update Telemetry Strip
@@ -2137,7 +2216,9 @@ export function initRagWorkbench({ createModelLoader }) {
     applyCustomText({ autoRun: false });
   }
 
-  function applyCustomText({ title = "Custom Pasted Corpus", autoRun = true, preParsed = null } = {}) {
+  function applyCustomText(
+    { title = "Custom Pasted Corpus", autoRun = true, preParsed = null } = {},
+  ) {
     const maxChars = Number(chunkSizeInput.value) || DEFAULT_CHUNK_OPTS.maxChars;
     const overlapChars = Number(chunkOverlapInput.value) || DEFAULT_CHUNK_OPTS.overlapChars;
 
@@ -2171,12 +2252,18 @@ export function initRagWorkbench({ createModelLoader }) {
     const avgLen = Math.round(chunks.reduce((s, c) => s + c.charLength, 0) / chunks.length);
     const isJsonImport = Boolean(preParsed && preParsed.format === "json");
     customMeta.textContent = isJsonImport
-      ? `Imported "${title}" (${chunks.length} JSON passage${chunks.length === 1 ? "" : "s"} · avg ${avgLen} chars)` +
+      ? `Imported "${title}" (${chunks.length} JSON passage${
+        chunks.length === 1 ? "" : "s"
+      } · avg ${avgLen} chars)` +
         (truncatedCount > 0 ? ` — capped at 48 chunks (${truncatedCount} omitted)` : "")
-      : `Chunked "${title}" into ${chunks.length} passage${chunks.length === 1 ? "" : "s"} (avg ${avgLen} chars · overlap ${overlapChars} chars)` +
+      : `Chunked "${title}" into ${chunks.length} passage${
+        chunks.length === 1 ? "" : "s"
+      } (avg ${avgLen} chars · overlap ${overlapChars} chars)` +
         (truncatedCount > 0 ? ` — capped at 48 chunks (${truncatedCount} omitted)` : "");
 
-    if (!queryInput.value.trim() || CORPORA.some((c) => c.defaultQuery === queryInput.value.trim())) {
+    if (
+      !queryInput.value.trim() || CORPORA.some((c) => c.defaultQuery === queryInput.value.trim())
+    ) {
       queryInput.value = "why combine BM25 lexical search with a cross-encoder?";
     }
 
@@ -2224,7 +2311,7 @@ export function initRagWorkbench({ createModelLoader }) {
 
     if (!embedReady && !rerankReady) {
       setStatus(
-        `Keyword search scored ${currentChunks.length} passages in ${ms} ms. Download the local models below for semantic search and reranking.`,
+        `Keyword search scored ${currentChunks.length} passages in ${ms} ms. Click Enable AI & Search (~46 MB) above for semantic search and reranking.`,
       );
     } else {
       setStatus(`Keyword search scored ${currentChunks.length} passages in ${ms} ms.`, "ok");
@@ -2270,7 +2357,7 @@ export function initRagWorkbench({ createModelLoader }) {
       syncQueryChipActive();
       refreshDerivedViews();
       setStatus(
-        `Keyword search completed in ${bm25Ms} ms (${currentChunks.length} passages). Download the local models below for semantic embeddings and reranking.`,
+        `Keyword search completed in ${bm25Ms} ms (${currentChunks.length} passages). Click Enable AI & Search (~46 MB) above for semantic embeddings and reranking.`,
       );
       return;
     }
@@ -2297,7 +2384,9 @@ export function initRagWorkbench({ createModelLoader }) {
     // Build Stage 1 embedding task (reusing cached corpus vectors when signature matches!)
     const runStage1 = async () => {
       if (!wantEmbed) return null;
-      const cacheHit = Boolean(cachedCorpusEmbeddings && cachedCorpusEmbeddings.signature === activeSig);
+      const cacheHit = Boolean(
+        cachedCorpusEmbeddings && cachedCorpusEmbeddings.signature === activeSig,
+      );
       if (cacheHit) {
         const res = await embedClient.embed([query]);
         return {
@@ -2364,7 +2453,10 @@ export function initRagWorkbench({ createModelLoader }) {
         pca = fitPca2D(ev.chunkEmbeddings, queryVec);
         embedMs = ev.ms;
         embedCacheHit = ev.cacheHit;
-      } else if (embedSettled.status === "rejected" && !isDisposedError(embedSettled.reason) && !embedDisposedDuringRun) {
+      } else if (
+        embedSettled.status === "rejected" && !isDisposedError(embedSettled.reason) &&
+        !embedDisposedDuringRun
+      ) {
         embedErr = embedSettled.reason;
       }
     }
@@ -2377,7 +2469,10 @@ export function initRagWorkbench({ createModelLoader }) {
       if (rerankSettled.status === "fulfilled" && rerankSettled.value && !rerankDisposedDuringRun) {
         rerankByIndex = rerankSettled.value.byIndex;
         rerankMs = rerankSettled.value.ms;
-      } else if (rerankSettled.status === "rejected" && !isDisposedError(rerankSettled.reason) && !rerankDisposedDuringRun) {
+      } else if (
+        rerankSettled.status === "rejected" && !isDisposedError(rerankSettled.reason) &&
+        !rerankDisposedDuringRun
+      ) {
         rerankErr = rerankSettled.reason;
       }
     }
@@ -2431,10 +2526,9 @@ export function initRagWorkbench({ createModelLoader }) {
         ? currentSnapshot.orders.dense[0]
         : currentSnapshot.orders.bm25[0]
     ];
-    const deltaNote =
-      topRow?.deltaBm25ToRerank != null && topRow.deltaBm25ToRerank > 0
-        ? ` — Cross-Encoder lifted ${topRow.id} from BM25 #${topRow.bm25Rank} to #1 (+${topRow.deltaBm25ToRerank})`
-        : "";
+    const deltaNote = topRow?.deltaBm25ToRerank != null && topRow.deltaBm25ToRerank > 0
+      ? ` — Cross-Encoder lifted ${topRow.id} from BM25 #${topRow.bm25Rank} to #1 (+${topRow.deltaBm25ToRerank})`
+      : "";
     setStatus(
       `Done (${parts.join(" · ")} · 0 bytes uploaded)${deltaNote}.`,
       "ok",
@@ -2444,8 +2538,7 @@ export function initRagWorkbench({ createModelLoader }) {
     // auto-init race), immediately execute one follow-up pass so both neural stages populate.
     if (pendingStageReadyRerun && mode === "auto") {
       pendingStageReadyRerun = false;
-      const missingReadyStage =
-        (embedReady && embedClient.ready && !denseScores) ||
+      const missingReadyStage = (embedReady && embedClient.ready && !denseScores) ||
         (rerankReady && rerankClient.ready && !rerankByIndex);
       if (missingReadyStage) {
         void runPipeline({ mode: "auto" });
@@ -2455,8 +2548,9 @@ export function initRagWorkbench({ createModelLoader }) {
 
   // ── Shared Auto-Init Model Loaders (Exact Cache Keys — Zero Weight Duplication) ───────────────
 
-  createModelLoader({
+  embedLoader = createModelLoader({
     mount: $("loader-embed"),
+    group: typeof createModelPack === "function" ? false : true,
     model: {
       modelId: EMBED_MODEL_ID,
       runtime: "transformers.js",
@@ -2469,10 +2563,13 @@ export function initRagWorkbench({ createModelLoader }) {
     onReady: () => {
       embedReady = true;
       syncControls();
-      if (!anyBusy()) {
-        runPipeline({ mode: "auto" });
-      } else {
-        pendingStageReadyRerun = true;
+      if (!packing) {
+        if (!anyBusy()) {
+          runPipeline({ mode: pendingSearchMode || "auto" });
+          pendingSearchMode = null;
+        } else {
+          pendingStageReadyRerun = true;
+        }
       }
     },
     onDispose: () => {
@@ -2496,8 +2593,9 @@ export function initRagWorkbench({ createModelLoader }) {
     },
   });
 
-  createModelLoader({
+  rerankLoader = createModelLoader({
     mount: $("loader-rerank"),
+    group: typeof createModelPack === "function" ? false : true,
     model: {
       modelId: RERANK_MODEL_ID,
       runtime: "transformers.js",
@@ -2510,10 +2608,13 @@ export function initRagWorkbench({ createModelLoader }) {
     onReady: () => {
       rerankReady = true;
       syncControls();
-      if (!anyBusy()) {
-        runPipeline({ mode: "auto" });
-      } else {
-        pendingStageReadyRerun = true;
+      if (!packing) {
+        if (!anyBusy()) {
+          runPipeline({ mode: pendingSearchMode || "auto" });
+          pendingSearchMode = null;
+        } else {
+          pendingStageReadyRerun = true;
+        }
       }
     },
     onDispose: () => {
@@ -2535,6 +2636,98 @@ export function initRagWorkbench({ createModelLoader }) {
       setStatus(`Cross-encoder reranker failed to load: ${err?.message || err}`, "err");
     },
   });
+
+  const packMount = document.querySelector("[data-model-pack]");
+  if (packMount && typeof createModelPack === "function") {
+    packBar = createModelPack({
+      mount: packMount,
+      loaders: [embedLoader, rerankLoader],
+      title: "Local Search & Rerank Models (~46 MB · CPU WASM)",
+      description:
+        "Downloads and initialises all-MiniLM-L6-v2 (~23 MB) and MS MARCO MiniLM-L-6-v2 (~23 MB) locally in your browser.",
+      tuckIndividual: true,
+    });
+    let packTeardownSeen = false;
+    packBar.subscribe((packSnap) => {
+      const wasPacking = packing;
+      const isBusy = packSnap.state === "busy";
+      packPercent = isBusy && Number.isFinite(packSnap.progress?.percent)
+        ? Math.round(packSnap.progress.percent)
+        : null;
+      if (isBusy) {
+        const anyTeardown = Boolean(
+          packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
+        );
+        if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !anyBusy()) {
+          if (ragProgress) {
+            ragProgress.hidden = false;
+            if (packPercent != null) ragProgress.value = packPercent;
+            else ragProgress.removeAttribute("value");
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Loading local retrieval models (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
+      }
+      packing = isBusy;
+      syncControls();
+      if (wasPacking && !packing) {
+        if (ragProgress) {
+          ragProgress.hidden = true;
+          ragProgress.value = 0;
+        }
+        const wasTeardown = packTeardownSeen;
+        packTeardownSeen = false;
+        if (wasTeardown) {
+          pendingSearchMode = null;
+          return;
+        }
+        const mode = pendingSearchMode || "auto";
+        pendingSearchMode = null;
+        const pSnap = packBar?.getSnapshot?.();
+        if (pSnap?.state === "ready" || embedReady || rerankReady) {
+          queueMicrotask(() => {
+            if (!packing && !anyBusy() && currentChunks.length > 0) {
+              runPipeline({ mode });
+            }
+          });
+        }
+      }
+    });
+  }
+
+  async function triggerSearchOrEnablePack(mode = "auto") {
+    const embedUp = embedReady && embedClient.ready;
+    const rerankUp = rerankReady && rerankClient.ready;
+    if (mode === "dense-only") {
+      if (embedUp) {
+        await runPipeline({ mode: "dense-only" });
+        return;
+      }
+      if (embedLoader) {
+        pendingSearchMode = "dense-only";
+        setStatus("Downloading & initialising all-MiniLM-L6-v2 bi-encoder (~23 MB) locally…");
+        syncControls();
+        await embedLoader.triggerPrimaryAction();
+      }
+      return;
+    }
+    if (embedUp || rerankUp) {
+      await runPipeline({ mode: "auto" });
+      return;
+    }
+    if (packBar) {
+      pendingSearchMode = "auto";
+      setStatus("Downloading & initialising MiniLM + MS MARCO models (~46 MB) locally…");
+      syncControls();
+      await packBar.triggerPrimaryAction();
+    } else if (embedLoader) {
+      pendingSearchMode = "auto";
+      await embedLoader.triggerPrimaryAction();
+    }
+  }
 
   // ── UI Event Wiring ───────────────────────────────────────────────────────────────────────────
 
@@ -2630,8 +2823,8 @@ export function initRagWorkbench({ createModelLoader }) {
     }
   });
 
-  runFullBtn.addEventListener("click", () => runPipeline({ mode: "auto" }));
-  runDenseBtn.addEventListener("click", () => runPipeline({ mode: "dense-only" }));
+  runFullBtn.addEventListener("click", () => void triggerSearchOrEnablePack("auto"));
+  runDenseBtn.addEventListener("click", () => void triggerSearchOrEnablePack("dense-only"));
   runBm25Btn.addEventListener("click", () => runPipeline({ mode: "bm25-only" }));
 
   // Bump chart Column 2 switcher
@@ -2661,7 +2854,9 @@ export function initRagWorkbench({ createModelLoader }) {
 
   alphaInput.addEventListener("input", () => {
     fusionAlpha = Number(alphaInput.value);
-    alphaOut.textContent = `${Math.round(fusionAlpha * 100)}% dense / ${Math.round((1 - fusionAlpha) * 100)}% BM25`;
+    alphaOut.textContent = `${Math.round(fusionAlpha * 100)}% dense / ${
+      Math.round((1 - fusionAlpha) * 100)
+    }% BM25`;
     refreshDerivedViews();
   });
 

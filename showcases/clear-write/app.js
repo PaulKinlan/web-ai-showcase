@@ -766,6 +766,9 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     stageSnap: { stage1: null, stage2: null, stage3: null },
     timings: { stage1Ms: null, stage2Ms: null, stage3Ms: null },
     packing: false,
+    packPercent: null,
+    pendingAction: null,
+    stage3Loading: false,
     autoRunTimer: null,
   };
 
@@ -882,10 +885,38 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     const validDoc = !state.hasInputError && !state.readingFile && Boolean(state.rawText.trim());
     const busyNow = anyBusy();
     const hunks = countHunkTotals();
+    const canActivateCore = Boolean(corePack);
+    const canActivateStage3 = Boolean(loaders.stage3);
+    const pctSuffix = state.packing && state.packPercent != null ? ` (${state.packPercent}%)` : "";
 
-    proofBtn.disabled = !validDoc || !state.ready.stage1 || busyNow;
-    simplifyBtn.disabled = !validDoc || !state.ready.stage3 || busyNow;
-    speakBtn.disabled = !validDoc || !state.ready.stage2 || busyNow;
+    proofBtn.disabled = !validDoc || busyNow || state.packing ||
+      (!state.ready.stage1 && !canActivateCore);
+    if (state.packing) {
+      proofBtn.textContent = `Loading Writer Models${pctSuffix}…`;
+    } else if (!state.ready.stage1) {
+      proofBtn.textContent = `Enable Writer Models & Proof (~${
+        Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB)
+      } MB)`;
+    } else {
+      proofBtn.textContent = "Proof grammar";
+    }
+
+    speakBtn.disabled = !validDoc || busyNow || state.packing ||
+      (!state.ready.stage2 && !canActivateCore);
+    speakBtn.textContent = state.packing
+      ? "Loading…"
+      : !state.ready.stage2
+      ? "Enable & Read aloud"
+      : "Read aloud";
+
+    simplifyBtn.disabled = !validDoc || busyNow || state.stage3Loading ||
+      (!state.ready.stage3 && !canActivateStage3);
+    simplifyBtn.textContent = state.stage3Loading
+      ? "Loading Simplifier…"
+      : !state.ready.stage3
+      ? `Enable Simplifier (~${Math.round(STAGE3_SIZE_MB)} MB)`
+      : "Simplify";
+
     cancelBtn.disabled = !busyNow;
 
     acceptAllBtn.disabled = !validDoc || hunks.pending === 0;
@@ -1162,8 +1193,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
       spokenTimelineEl.replaceChildren(
         el("p", {
           class: "cw-empty-msg",
-          textContent:
-            "Synthesize read-aloud audio to scrub spoken clauses in sync with playback.",
+          textContent: "Synthesize read-aloud audio to scrub spoken clauses in sync with playback.",
         }),
       );
       return;
@@ -1261,8 +1291,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     builtInOutputEl.textContent = "";
     revokeAudioUrl();
     draftEditor.value = parsed.text;
-    sourceMetaPill.textContent =
-      `${parsed.format.toUpperCase()} · ${state.clauses.length} clauses`;
+    sourceMetaPill.textContent = `${parsed.format.toUpperCase()} · ${state.clauses.length} clauses`;
     renderAll();
   }
 
@@ -1286,7 +1315,7 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     setStatus(
       state.ready.stage1
         ? `Loaded "${preset.label}" (${state.clauses.length} clauses).`
-        : `Loaded "${preset.label}" (${state.clauses.length} clauses). Download local models below for proofing and read-aloud.`,
+        : `Loaded "${preset.label}" (${state.clauses.length} clauses). Click Enable Writer Models & Proof above to proof grammar and read aloud locally.`,
     );
     if (state.ready.stage1 && !anyBusy() && !state.packing) {
       await runGrammarProofing();
@@ -1734,25 +1763,93 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     corePack.subscribe((packSnap) => {
       const wasPacking = state.packing;
       const isBusy = packSnap.state === "busy";
+      state.packPercent = isBusy && Number.isFinite(packSnap.progress?.percent)
+        ? Math.round(packSnap.progress.percent)
+        : null;
       if (isBusy) {
         const anyTeardown = Boolean(
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !anyBusy()) {
+          if (state.packPercent != null) {
+            setProgress(state.packPercent, 100);
+          } else {
+            runProgressEl.hidden = false;
+            runProgressEl.removeAttribute("value");
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Loading local writing & voice models (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        setProgress(0, 0);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
-        if (wasTeardown) return;
+        if (wasTeardown) {
+          state.pendingAction = null;
+          return;
+        }
+        const pending = state.pendingAction;
+        state.pendingAction = null;
         queueMicrotask(() => {
           if (state.packing || state.hasInputError || state.readingFile || anyBusy()) return;
-          if (state.ready.stage1 && state.rawText.trim()) {
+          if (pending === "speak" && state.ready.stage2 && state.rawText.trim()) {
+            void runReadAloud();
+          } else if (state.ready.stage1 && state.rawText.trim()) {
             void runGrammarProofing();
           }
         });
       }
     });
+  }
+
+  async function triggerCoreOrRun(action) {
+    if (action === "proof" && state.ready.stage1) {
+      await runGrammarProofing();
+      return;
+    }
+    if (action === "speak" && state.ready.stage2) {
+      await runReadAloud();
+      return;
+    }
+    if (!corePack) return;
+    state.pendingAction = action;
+    setStatus(
+      `Downloading & initialising Writer Models (~${
+        Math.round(STAGE1_SIZE_MB + STAGE2_SIZE_MB)
+      } MB) locally…`,
+    );
+    syncControls();
+    await corePack.triggerPrimaryAction();
+  }
+
+  async function triggerSimplifierOrRun() {
+    if (state.ready.stage3) {
+      await runPlainSimplifier();
+      return;
+    }
+    if (!loaders.stage3) return;
+    state.stage3Loading = true;
+    setStatus(
+      `Downloading & initialising Plain-Language Simplifier (~${
+        Math.round(STAGE3_SIZE_MB)
+      } MB) locally…`,
+    );
+    syncControls();
+    try {
+      await loaders.stage3.triggerPrimaryAction();
+      if (state.ready.stage3 && !state.hasInputError && state.rawText.trim()) {
+        await runPlainSimplifier();
+      }
+    } finally {
+      state.stage3Loading = false;
+      syncControls();
+    }
   }
 
   // ── UI Event Bindings ──────────────────────────────────────────────────────
@@ -1855,9 +1952,9 @@ export function initClearWrite({ createModelLoader, createModelPack, initStudioB
     renderSpokenTimeline();
   });
 
-  proofBtn.addEventListener("click", () => void runGrammarProofing());
-  simplifyBtn.addEventListener("click", () => void runPlainSimplifier());
-  speakBtn.addEventListener("click", () => void runReadAloud());
+  proofBtn.addEventListener("click", () => void triggerCoreOrRun("proof"));
+  simplifyBtn.addEventListener("click", () => void triggerSimplifierOrRun());
+  speakBtn.addEventListener("click", () => void triggerCoreOrRun("speak"));
   cancelBtn.addEventListener("click", cancelActiveRun);
   acceptAllBtn.addEventListener("click", () => decideAllHunks("accepted"));
   resetDecisionsBtn.addEventListener("click", () => decideAllHunks("pending"));

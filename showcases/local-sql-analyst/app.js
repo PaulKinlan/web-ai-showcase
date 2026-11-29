@@ -674,6 +674,8 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
     stageSnap: { embed: null, sql: null },
     timings: { embedMs: null, sqlMs: null, queryMs: null, embedNan: 0, sqlNan: 0 },
     packing: false,
+    packPercent: null,
+    pendingAsk: false,
     hasSavedOpfs: false,
   };
 
@@ -737,8 +739,20 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
     const validTables = !state.hasInputError && !state.readingFile && state.tables.length > 0;
     const busyNow = state.busy.ask;
     const anyAiReady = state.ready.embed || state.ready.sql;
+    const canActivatePack = Boolean(packBar);
+    const hasQuestion = Boolean(questionInput.value.trim());
 
-    askBtn.disabled = !validTables || !anyAiReady || busyNow || !questionInput.value.trim();
+    askBtn.disabled = !validTables || busyNow || state.packing || !hasQuestion ||
+      (!anyAiReady && !canActivatePack);
+    if (state.packing) {
+      const pct = state.packPercent != null ? ` (${state.packPercent}%)` : "";
+      askBtn.textContent = `Loading AI${pct}…`;
+    } else if (!anyAiReady) {
+      askBtn.textContent = `Enable AI & Ask (~${Math.round(TOTAL_PACK_SIZE_MB)} MB)`;
+    } else {
+      askBtn.textContent = "Ask in Plain English";
+    }
+
     runSqlBtn.disabled = !validTables || busyNow || !sqlEditor.value.trim();
     cancelBtn.disabled = !busyNow;
 
@@ -860,6 +874,7 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
               const id = `${t.name}.${c.name}`;
               const match = linkScoreById.get(id);
               const isTop = match && match.rank < 4;
+              const pct = match ? Math.max(4, Math.min(100, Math.round(match.score * 100))) : 0;
               const chipBtn = el(
                 "button",
                 {
@@ -869,13 +884,28 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
                     ? `Samples: ${c.samples.join(", ")}`
                     : `${c.name} (${c.type})`,
                 },
-                el("span", { class: "lsa-col-name", textContent: c.name }),
-                el("span", { class: "lsa-col-type", textContent: c.type }),
+                el(
+                  "span",
+                  { class: "lsa-col-row-top" },
+                  el("span", { class: "lsa-col-name", textContent: c.name }),
+                  el(
+                    "span",
+                    { class: "lsa-col-right" },
+                    el("span", { class: "lsa-col-type", textContent: c.type }),
+                    match
+                      ? el("span", {
+                        class: "lsa-col-score",
+                        textContent: `${Math.round(match.score * 100)}%`,
+                      })
+                      : null,
+                  ),
+                ),
                 match
-                  ? el("span", {
-                    class: "lsa-col-score",
-                    textContent: `${Math.round(match.score * 100)}%`,
-                  })
+                  ? el(
+                    "span",
+                    { class: "lsa-col-meter-track", "aria-hidden": "true" },
+                    el("span", { class: "lsa-col-meter-fill", style: `inline-size: ${pct}%` }),
+                  )
                   : null,
               );
               chipBtn.addEventListener("click", () => {
@@ -1780,9 +1810,73 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
         `Downloads & initialises BGE-Small schema linker (${EMBED_SIZE_MB} MB ${EMBED_LICENSE}) + T5-Small Text-to-SQL (${SQL_SIZE_MB} MB ${SQL_LICENSE}) in CPU WASM (~${TOTAL_PACK_SIZE_MB} MB total, zero WebGPU required).`,
       tuckIndividual: true,
     });
+    let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {
-      state.packing = packSnap.state === "busy";
+      const wasPacking = state.packing;
+      const isBusy = packSnap.state === "busy";
+      state.packPercent = isBusy && Number.isFinite(packSnap.progress?.percent)
+        ? Math.round(packSnap.progress.percent)
+        : null;
+      if (isBusy) {
+        const anyTeardown = Boolean(
+          packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
+        );
+        if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !state.busy.ask) {
+          if (state.packPercent != null) {
+            setProgress(state.packPercent, 100);
+          } else {
+            pipelineProgressEl.hidden = false;
+            pipelineProgressEl.removeAttribute("value");
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Loading local SQL models (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
+      }
+      state.packing = isBusy;
+      syncControls();
+      if (wasPacking && !state.packing) {
+        setProgress(0, 0);
+        const wasTeardown = packTeardownSeen;
+        packTeardownSeen = false;
+        if (wasTeardown) {
+          state.pendingAsk = false;
+          return;
+        }
+        const pSnap = packBar?.getSnapshot?.();
+        if (
+          (pSnap?.state === "ready" || state.ready.embed || state.ready.sql) && state.pendingAsk
+        ) {
+          state.pendingAsk = false;
+          queueMicrotask(() => {
+            if (!state.packing && !state.busy.ask && questionInput.value.trim()) {
+              void runAskPipeline();
+            }
+          });
+        } else if (state.pendingAsk) {
+          state.pendingAsk = false;
+        }
+      }
     });
+  }
+
+  async function triggerAskOrEnablePack() {
+    if (!questionInput.value.trim()) return;
+    if (state.ready.embed || state.ready.sql) {
+      await runAskPipeline();
+      return;
+    }
+    if (!packBar) return;
+    state.pendingAsk = true;
+    setStatus(
+      `Downloading & initialising BGE-Small + T5-Small SQL models (~${
+        Math.round(TOTAL_PACK_SIZE_MB)
+      } MB) locally…`,
+    );
+    syncControls();
+    await packBar.triggerPrimaryAction();
   }
 
   // ── UI Bindings ────────────────────────────────────────────────────────────
@@ -1796,14 +1890,9 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
           class: "lsa-dataset-btn",
           "data-dataset-id": ds.id,
           "aria-pressed": String(ds.id === state.datasetId),
+          title: `${ds.label} (${ds.badge}) — ${ds.summary}`,
         },
-        el(
-          "span",
-          { class: "lsa-dataset-head" },
-          el("strong", { textContent: ds.label }),
-          el("span", { class: "lsa-dataset-badge", textContent: ds.badge }),
-        ),
-        el("span", { class: "lsa-dataset-sub", textContent: ds.summary }),
+        ds.label,
       );
       btn.addEventListener("click", () => {
         clearInputError();
@@ -1828,7 +1917,7 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
   questionInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !askBtn.disabled) {
       e.preventDefault();
-      void runAskPipeline();
+      void triggerAskOrEnablePack();
     }
   });
 
@@ -1845,7 +1934,7 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
   });
 
   askBtn.addEventListener("click", () => {
-    void runAskPipeline();
+    void triggerAskOrEnablePack();
   });
   runSqlBtn.addEventListener("click", () => {
     runLocalSqlQuery(sqlEditor.value, { source: "manual" });
@@ -1883,7 +1972,9 @@ export function initLocalSqlAnalyst({ createModelLoader, createModelPack, initSt
   clearOpfsBtn.addEventListener("click", async () => {
     await opfsStore.clear();
     state.hasSavedOpfs = false;
-    opfsStatusPill.textContent = opfsStore.isSupported() ? "Local storage ready" : "Local storage unavailable";
+    opfsStatusPill.textContent = opfsStore.isSupported()
+      ? "Local storage ready"
+      : "Local storage unavailable";
     syncControls();
     setStatus("Cleared OPFS saved table workspace.");
   });

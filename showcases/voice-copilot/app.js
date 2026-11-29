@@ -720,6 +720,9 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
   const ringCanvas = $("ringCanvas");
   const dialCanvas = $("dialCanvas");
   const ringStatePill = $("ringStatePill");
+  const stageBeacon = $("stageBeacon");
+  const acousticStage = $("acousticStage");
+  const stageHintText = $("stageHintText");
   const turnStatePill = $("turnStatePill");
   const transcriptBox = $("transcriptBox");
   const nliListEl = $("nliList");
@@ -747,6 +750,13 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
   const manualExpAmount = $("manualExpAmount");
   const manualExpMemo = $("manualExpMemo");
   const resetWorkspaceBtn = $("resetWorkspaceBtn");
+  const tabCountTasks = $("tabCountTasks");
+  const tabCountTimers = $("tabCountTimers");
+  const tabCountExpenses = $("tabCountExpenses");
+  const tabCountNotes = $("tabCountNotes");
+  const tabCountHistory = $("tabCountHistory");
+  const wsTabButtons = [...document.querySelectorAll('[role="tab"][data-ws-tab]')];
+  const wsTabPanels = [...document.querySelectorAll('[role="tabpanel"][data-ws-panel]')];
 
   const dlJsonBtn = $("dlJsonBtn");
   const dlMdBtn = $("dlMdBtn");
@@ -780,6 +790,9 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     builtinAiAvailability: "checking",
     persistMode: "Memory",
     packing: false,
+    packPercent: null,
+    pendingAction: null,
+    activeWsTab: "tasks",
     synthesizing: false,
     running: false,
     speakingReply: false,
@@ -791,7 +804,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     runSeq: 0,
     autoRunDone: false,
     autoRunTimer: null,
-    floorLabel: "Idle",
+    floorLabel: "Ready",
     ringBins: new Float32Array(36),
     liveMicVadProb: 0,
     ready: { stage1: false, stage2: false, stage3: false, stage4: false, stage5: false },
@@ -937,12 +950,72 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     }
   }
 
-  // ── Canvas Renderers (Acoustic Ring + Smart-Turn Dial) ─────────────────────
+  // ── Canvas Renderers (Sculptural Acoustic Ring + Smart-Turn Dial) ──────────
+
+  function resolveAcousticStageState() {
+    if (state.speakingReply) {
+      return {
+        key: "speaking",
+        label: "Speaking — Tap to Interrupt",
+        hint: "KittenTTS 24 kHz active · Tap ring or press Interrupt to barge in",
+      };
+    }
+    if (micGuard.active) {
+      return {
+        key: "listening",
+        label: "Listening",
+        hint: "Live mic open · Silero VAD gating speech at 16 kHz",
+      };
+    }
+    if (state.latestRun?.heldFloor && !state.running) {
+      return {
+        key: "holding",
+        label: "Smart-Turn Holding Mid-Thought",
+        hint: "Speaker paused mid-sentence · Holding the floor until turn completes",
+      };
+    }
+    if (state.running || state.synthesizing) {
+      return {
+        key: "thinking",
+        label: "Thinking",
+        hint: "Running Silero VAD → Smart-Turn v3 → Moonshine ASR → DeBERTa-v3 locally",
+      };
+    }
+    if (state.packing) {
+      const pct = state.packPercent != null ? ` (${state.packPercent}%)` : "";
+      return {
+        key: "thinking",
+        label: `Loading Local AI${pct}`,
+        hint: "Downloading and initialising 5 CPU-WASM voice models locally",
+      };
+    }
+    return {
+      key: "ready",
+      label: "Ready",
+      hint: "Ready · Silero VAD 16 kHz · Smart-Turn v3 · Moonshine · DeBERTa · KittenTTS",
+    };
+  }
+
+  function syncStageVisualState() {
+    const stage = resolveAcousticStageState();
+    if (stageBeacon) stageBeacon.dataset.stageState = stage.key;
+    if (acousticStage) acousticStage.dataset.stageState = stage.key;
+    if (ringStatePill) {
+      ringStatePill.textContent = stage.label;
+      ringStatePill.className = stage.key === "holding"
+        ? "vc-meta-chip is-warn"
+        : stage.key === "ready"
+        ? "vc-meta-chip"
+        : "vc-meta-chip is-active";
+    }
+    if (stageHintText) stageHintText.textContent = stage.hint;
+  }
 
   function drawRingCanvas() {
     if (!ringCanvas) return;
-    const w = 300;
-    const h = 160;
+    syncStageVisualState();
+    const w = 380;
+    const h = 200;
     const ctx = setupCanvasDpr(ringCanvas, w, h);
     const pal = readThemePalette();
     ctx.clearRect(0, 0, w, h);
@@ -950,61 +1023,76 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     ctx.fillRect(0, 0, w, h);
 
     const cx = w / 2;
-    const cy = h / 2 - 4;
-    const baseR = 36;
+    const cy = h / 2 - 2;
+    const baseR = 46;
     const bins = state.ringBins;
     const count = bins.length;
     const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const stage = resolveAcousticStageState();
 
     let ringColor = pal.accent;
-    if (state.bargeInTriggered) ringColor = pal.warn;
+    if (state.bargeInTriggered || stage.key === "holding") ringColor = pal.warn;
     else if (state.speakingReply) ringColor = pal.good;
     else if (micGuard.active) ringColor = pal.bad;
 
+    // Subtle concentric studio telemetry circles
+    ctx.save();
     ctx.strokeStyle = pal.border;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.lineWidth = 1;
+    for (const rOff of [baseR - 14, baseR, baseR + 28, baseR + 46]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOff, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
 
+    // Sculptural radial acoustic spectrum bars
     ctx.strokeStyle = ringColor;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 3.2;
     ctx.lineCap = "round";
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 - Math.PI / 2;
-      const amp = reduced ? Math.min(0.65, bins[i] || 0.14) : (bins[i] || 0.08);
-      const len = 6 + amp * 26;
-      const x0 = cx + Math.cos(angle) * (baseR + 3);
-      const y0 = cy + Math.sin(angle) * (baseR + 3);
-      const x1 = cx + Math.cos(angle) * (baseR + 3 + len);
-      const y1 = cy + Math.sin(angle) * (baseR + 3 + len);
+      const idleWave = 0.14 + 0.08 * Math.sin(i * 0.7);
+      const rawBin = bins[i] || 0;
+      const amp = rawBin > 0.02 ? (reduced ? Math.min(0.65, rawBin) : rawBin) : idleWave;
+      const len = 7 + amp * 30;
+      const x0 = cx + Math.cos(angle) * (baseR + 4);
+      const y0 = cy + Math.sin(angle) * (baseR + 4);
+      const x1 = cx + Math.cos(angle) * (baseR + 4 + len);
+      const y1 = cy + Math.sin(angle) * (baseR + 4 + len);
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(x1, y1);
       ctx.stroke();
     }
 
+    // Center telemetry readout
     ctx.fillStyle = pal.text;
-    ctx.font = "600 12px ui-monospace, Menlo, monospace";
+    ctx.font = '600 13px "SF Mono", ui-monospace, Menlo, monospace';
     ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     ctx.fillText(
       state.latestRun?.vadSpeechRatio != null
         ? `VAD ${Math.round(state.latestRun.vadSpeechRatio * 100)}%`
         : micGuard.active
         ? `MIC ${Math.round(state.liveMicVadProb * 100)}%`
-        : "SILERO VAD",
+        : "16 kHz",
       cx,
-      cy + 4,
+      cy - 5,
     );
     ctx.fillStyle = pal.muted;
-    ctx.font = "500 10px ui-monospace, Menlo, monospace";
-    ctx.fillText(state.floorLabel, cx, h - 10);
+    ctx.font = '500 10.5px "Avenir Next", system-ui, -apple-system, sans-serif';
+    ctx.fillText(
+      stage.key === "speaking" ? "Tap to interrupt" : state.floorLabel || "Ready",
+      cx,
+      cy + 12,
+    );
   }
 
   function drawTurnDialCanvas() {
     if (!dialCanvas) return;
-    const w = 300;
-    const h = 160;
+    const w = 260;
+    const h = 150;
     const ctx = setupCanvasDpr(dialCanvas, w, h);
     const pal = readThemePalette();
     ctx.clearRect(0, 0, w, h);
@@ -1012,13 +1100,13 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     ctx.fillRect(0, 0, w, h);
 
     const cx = w / 2;
-    const cy = 114;
-    const r = 68;
+    const cy = 104;
+    const r = 62;
     const prob = state.latestRun?.turnProb;
     const complete = state.latestRun?.turnComplete;
 
     // Background arc
-    ctx.lineWidth = 14;
+    ctx.lineWidth = 12;
     ctx.lineCap = "round";
     ctx.strokeStyle = pal.bgSecondary;
     ctx.beginPath();
@@ -1030,31 +1118,31 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     ctx.strokeStyle = pal.muted;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(threshAngle) * (r - 11), cy + Math.sin(threshAngle) * (r - 11));
-    ctx.lineTo(cx + Math.cos(threshAngle) * (r + 11), cy + Math.sin(threshAngle) * (r + 11));
+    ctx.moveTo(cx + Math.cos(threshAngle) * (r - 10), cy + Math.sin(threshAngle) * (r - 10));
+    ctx.lineTo(cx + Math.cos(threshAngle) * (r + 10), cy + Math.sin(threshAngle) * (r + 10));
     ctx.stroke();
 
     if (prob != null && Number.isFinite(prob)) {
       ctx.strokeStyle = complete ? pal.good : pal.warn;
-      ctx.lineWidth = 14;
+      ctx.lineWidth = 12;
       ctx.beginPath();
       ctx.arc(cx, cy, r, Math.PI, Math.PI + clampNumber(prob, 0, 1, 0) * Math.PI);
       ctx.stroke();
     }
 
     ctx.fillStyle = pal.text;
-    ctx.font = "700 22px ui-monospace, Menlo, monospace";
+    ctx.font = '700 20px "SF Mono", ui-monospace, Menlo, monospace';
     ctx.textAlign = "center";
-    ctx.fillText(prob != null ? `${(prob * 100).toFixed(1)}%` : "–", cx, cy - 16);
+    ctx.fillText(prob != null ? `${(prob * 100).toFixed(1)}%` : "–", cx, cy - 14);
 
     ctx.fillStyle = prob == null ? pal.muted : complete ? pal.good : pal.warn;
-    ctx.font = "600 11px ui-monospace, Menlo, monospace";
+    ctx.font = '600 11px "Avenir Next", system-ui, -apple-system, sans-serif';
     ctx.fillText(
       prob == null
-        ? "AWAITING SMART-TURN v3"
+        ? "Awaiting Smart-Turn v3"
         : complete
-        ? "COMPLETE · EXECUTE TOOL"
-        : "INCOMPLETE · HOLD FLOOR",
+        ? "Turn complete · Execute tool"
+        : "Mid-thought · Holding floor",
       cx,
       cy + 20,
     );
@@ -1066,7 +1154,7 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     const run = state.latestRun;
     if (!run) {
       transcriptBox.textContent =
-        "Speak, upload audio, or try a command above to see your live transcript and reply.";
+        "Speak, upload audio, or try a command below to see your live transcript and reply.";
       nliListEl.replaceChildren();
       toolCallPre.textContent = '{\n  "status": "awaiting_turn"\n}';
       return;
@@ -1117,9 +1205,28 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     );
   }
 
+  function activateWorkspaceTab(tabName) {
+    if (!tabName || !wsTabButtons.length) return;
+    state.activeWsTab = tabName;
+    for (const btn of wsTabButtons) {
+      const active = btn.dataset.wsTab === tabName;
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      btn.classList.toggle("is-active", active);
+    }
+    for (const panel of wsTabPanels) {
+      panel.hidden = panel.dataset.wsPanel !== tabName;
+    }
+  }
+
   function renderWorkspace() {
     const ws = state.workspace;
     persistPill.textContent = `Saved · ${state.persistMode}`;
+    if (tabCountTasks) tabCountTasks.textContent = String(ws.tasks.filter((t) => !t.done).length);
+    if (tabCountTimers) tabCountTimers.textContent = String(ws.timers.length);
+    if (tabCountExpenses) tabCountExpenses.textContent = String(ws.expenses.length);
+    if (tabCountNotes) tabCountNotes.textContent = String(ws.notes.length);
+    if (tabCountHistory) tabCountHistory.textContent = String(ws.trace.length);
 
     // Tasks
     taskListEl.replaceChildren(
@@ -1311,14 +1418,35 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
       state.ready.stage3 &&
       state.ready.stage4 &&
       state.ready.stage5;
+    const canActivatePack = Boolean(packBar);
+    const packBusy = state.packing;
+    const pctSuffix = packBusy && state.packPercent != null ? ` (${state.packPercent}%)` : "";
 
-    speakRunBtn.disabled = busy || !state.ready.stage5 || !state.ready.stage1 ||
-      !state.ready.stage2 || !state.ready.stage3 || !state.ready.stage4;
-    typedRunBtn.disabled = busy || !state.ready.stage4;
-    micBtn.disabled = busy || !state.ready.stage1 || !micGuard.isSupported();
+    speakRunBtn.disabled = busy || packBusy || (!allVoiceReady && !canActivatePack);
+    if (packBusy) {
+      speakRunBtn.textContent = `Loading AI${pctSuffix}…`;
+    } else if (!allVoiceReady) {
+      speakRunBtn.textContent = `Enable AI & Speak (~${Math.round(TOTAL_PACK_SIZE_MB)} MB)`;
+    } else {
+      speakRunBtn.textContent = "Speak";
+    }
+
+    typedRunBtn.disabled = busy || packBusy || (!state.ready.stage4 && !canActivatePack);
+    typedRunBtn.textContent = packBusy
+      ? "Loading…"
+      : !state.ready.stage4
+      ? "Enable AI & Run"
+      : "Run";
+
+    micBtn.disabled = busy || packBusy || !micGuard.isSupported() ||
+      (!state.ready.stage1 && !canActivatePack);
     micBtn.classList.toggle("is-recording", micGuard.active);
     micBtn.setAttribute("aria-pressed", String(micGuard.active));
-    micBtn.textContent = micGuard.active ? "Stop Mic" : "Live Mic";
+    micBtn.textContent = micGuard.active
+      ? "Stop Mic"
+      : !state.ready.stage1
+      ? "Enable AI & Mic"
+      : "Live Mic";
     bargeInBtn.disabled = !state.speakingReply && !micGuard.active;
 
     dlJsonBtn.disabled = false;
@@ -1332,11 +1460,9 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
 
     for (const btn of presetRow.querySelectorAll("button[data-preset-id]")) {
       btn.setAttribute("aria-pressed", String(btn.dataset.presetId === state.activePresetId));
-      btn.disabled = busy || (!allVoiceReady && btn.dataset.presetKind !== "audio-url") ||
-        (btn.dataset.presetKind === "audio-url" &&
-          (!state.ready.stage1 || !state.ready.stage2 || !state.ready.stage3 ||
-            !state.ready.stage4));
+      btn.disabled = busy || packBusy;
     }
+    syncStageVisualState();
   }
 
   // ── Chrome Built-in AI (`LanguageModel`) Honest Probe & Optional Upgrade ───
@@ -1563,6 +1689,16 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     };
 
     renderNliAndToolCall();
+    const toolToTab = {
+      add_task: "tasks",
+      complete_task: "tasks",
+      start_timer: "timers",
+      add_expense: "expenses",
+      append_note: "notes",
+      summarize_workspace: "history",
+    };
+    const nextTab = toolToTab[enhanced.toolCall?.tool];
+    if (nextTab) activateWorkspaceTab(nextTab);
     renderWorkspace();
     drawRingCanvas();
     drawTurnDialCanvas();
@@ -2247,27 +2383,117 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
     packBar.subscribe((packSnap) => {
       const wasPacking = state.packing;
       const isBusy = packSnap.state === "busy";
+      state.packPercent = isBusy && Number.isFinite(packSnap.progress?.percent)
+        ? Math.round(packSnap.progress.percent)
+        : null;
       if (isBusy) {
         const anyTeardown = Boolean(
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !state.running) {
+          const pct = state.packPercent;
+          if (pct != null) {
+            pipelineProgress.hidden = false;
+            pipelineProgress.max = 100;
+            pipelineProgress.value = pct;
+          } else {
+            pipelineProgress.hidden = false;
+            pipelineProgress.removeAttribute("value");
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Loading local voice models (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
       }
       state.packing = isBusy;
+      syncControls();
+      drawRingCanvas();
       if (wasPacking && !state.packing) {
+        pipelineProgress.hidden = true;
+        pipelineProgress.max = 5;
+        pipelineProgress.value = 0;
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
-        if (wasTeardown) return;
+        if (wasTeardown) {
+          state.pendingAction = null;
+          return;
+        }
         const pSnap = packBar?.getSnapshot?.();
         if (pSnap?.state === "ready") {
+          const pending = state.pendingAction;
+          state.pendingAction = null;
           queueMicrotask(() => {
-            if (!state.packing && !state.hasInputError && !state.readingFile && !state.running) {
+            if (state.packing || state.hasInputError || state.readingFile || state.running) return;
+            if (pending) {
+              void executePendingVoiceAction(pending);
+            } else {
               scheduleAutoRun();
             }
           });
+        } else if (state.pendingAction) {
+          state.pendingAction = null;
         }
       }
     });
+  }
+
+  async function ensurePackAndRun(action) {
+    const allVoiceReady = state.ready.stage1 &&
+      state.ready.stage2 &&
+      state.ready.stage3 &&
+      state.ready.stage4 &&
+      state.ready.stage5;
+    const needsAll = action.type === "speak" || action.type === "preset";
+    const readyNow = needsAll
+      ? allVoiceReady
+      : action.type === "typed"
+      ? state.ready.stage4
+      : action.type === "mic"
+      ? state.ready.stage1
+      : allVoiceReady;
+    if (readyNow) {
+      await executePendingVoiceAction(action);
+      return;
+    }
+    if (!packBar) return;
+    state.pendingAction = action;
+    setStatus(
+      `Downloading & initialising local voice models (~${
+        Math.round(TOTAL_PACK_SIZE_MB)
+      } MB) — runs 100% locally…`,
+    );
+    syncControls();
+    await packBar.triggerPrimaryAction();
+  }
+
+  async function executePendingVoiceAction(action) {
+    if (!action) return;
+    if (action.type === "preset") {
+      await runPreset(action.presetId, { playAudio: true });
+      return;
+    }
+    if (action.type === "speak") {
+      const resolved = resolveSpeakRunAction(state.activePresetId, utteranceInput.value);
+      if (resolved.mode === "custom") {
+        state.activePresetId = null;
+        state.utterance = resolved.text;
+        sourceMetaPill.textContent = "Custom command";
+        syncControls();
+        await runSpokenUtterance(resolved.text, { playAudio: true });
+        return;
+      }
+      await runPreset(resolved.presetId, { playAudio: true });
+      return;
+    }
+    if (action.type === "typed") {
+      await runTypedCommand(utteranceInput.value);
+      return;
+    }
+    if (action.type === "mic") {
+      micBtn.click();
+    }
   }
 
   // ── Live Mic Capture & Streaming Silero VAD Barge-In Tap ───────────────────
@@ -2343,6 +2569,10 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
       teardownLiveMicTap();
       return;
     }
+    if (!state.ready.stage1 && packBar) {
+      void ensurePackAndRun({ type: "mic" });
+      return;
+    }
     try {
       clearInputError(state);
       stopAssistantSpeech({ bargeIn: false });
@@ -2407,27 +2637,51 @@ export function initVoiceCopilot({ createModelLoader, createModelPack, initStudi
         },
         p.label,
       );
-      btn.addEventListener("click", () => void runPreset(p.id, { playAudio: true }));
+      btn.addEventListener("click", () => {
+        state.activePresetId = p.id;
+        state.utterance = p.utterance;
+        utteranceInput.value = p.utterance;
+        sourceMetaPill.textContent = p.label;
+        syncControls();
+        void ensurePackAndRun({ type: "preset", presetId: p.id });
+      });
       return btn;
     }),
   );
 
   utteranceInput.value = state.utterance;
-  speakRunBtn.addEventListener("click", () => {
-    const action = resolveSpeakRunAction(state.activePresetId, utteranceInput.value);
-    if (action.mode === "custom") {
-      state.activePresetId = null;
-      state.utterance = action.text;
-      sourceMetaPill.textContent = "Custom command";
-      syncControls();
-      void runSpokenUtterance(action.text, { playAudio: true });
-      return;
+  utteranceInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !speakRunBtn.disabled) {
+      e.preventDefault();
+      void ensurePackAndRun({ type: "speak" });
     }
-    void runPreset(action.presetId, { playAudio: true });
+  });
+  speakRunBtn.addEventListener("click", () => {
+    void ensurePackAndRun({ type: "speak" });
   });
 
-  typedRunBtn.addEventListener("click", () => void runTypedCommand(utteranceInput.value));
+  typedRunBtn.addEventListener("click", () => void ensurePackAndRun({ type: "typed" }));
   bargeInBtn.addEventListener("click", () => stopAssistantSpeech({ bargeIn: true }));
+  ringCanvas?.addEventListener("click", () => {
+    if (state.speakingReply) stopAssistantSpeech({ bargeIn: true });
+  });
+
+  wsTabButtons.forEach((btn, idx) => {
+    btn.addEventListener("click", () => activateWorkspaceTab(btn.dataset.wsTab));
+    btn.addEventListener("keydown", (e) => {
+      let targetIdx = null;
+      if (e.key === "ArrowRight") targetIdx = (idx + 1) % wsTabButtons.length;
+      else if (e.key === "ArrowLeft") {
+        targetIdx = (idx - 1 + wsTabButtons.length) % wsTabButtons.length;
+      } else if (e.key === "Home") targetIdx = 0;
+      else if (e.key === "End") targetIdx = wsTabButtons.length - 1;
+      if (targetIdx !== null) {
+        e.preventDefault();
+        activateWorkspaceTab(wsTabButtons[targetIdx].dataset.wsTab);
+        wsTabButtons[targetIdx].focus();
+      }
+    });
+  });
 
   autoPlayToggle.addEventListener("change", () => {
     state.autoPlayReply = Boolean(autoPlayToggle.checked);
