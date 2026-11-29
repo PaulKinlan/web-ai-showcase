@@ -689,6 +689,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/ogg", "audio/webm", "audio/flac"],
     sampleLocalFile: "app.js",
   },
+  "guard.webai.show": {
+    mount: "/showcases/trust-guard",
+    name: "Trust Guard — Local Security & Email Triage Firewall · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["message/rfc822", "text/plain", "text/html"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {

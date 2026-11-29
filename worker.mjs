@@ -121,6 +121,17 @@ const SOUND_LAB_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const TRUST_GUARD_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "message/rfc822": Object.freeze([".eml"]),
+      "text/plain": Object.freeze([".txt", ".msg"]),
+      "text/html": Object.freeze([".html", ".htm"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -404,6 +415,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🎧",
     permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
     fileHandlers: SOUND_LAB_FILE_HANDLERS,
+  }),
+  "guard.webai.show": Object.freeze({
+    host: "guard.webai.show",
+    slug: "trust-guard",
+    mount: "/showcases/trust-guard",
+    name: "Trust Guard — Local Security & Email Triage Firewall · Web AI Showcase",
+    shortName: "Trust Guard",
+    description:
+      "Triage emails, headers, URLs, and homoglyph lures locally in CPU WebAssembly by chaining DistilBERT Phishing Detection (64 MB), mBERT 201-Language ID (28 MB), and MobileBERT-MNLI Social-Engineering Tactic Breakdown (25 MB) — ~117 MB total, zero bytes uploaded.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🛡️",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: TRUST_GUARD_FILE_HANDLERS,
   }),
 });
 
