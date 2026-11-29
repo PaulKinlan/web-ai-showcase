@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/fairface-age-image-detection/practical/" />
+    <meta property="og:url" content="https://webai.show/models/fairface-age-image-detection/practical/" />
+    <title>Local Photo-Archive Age-Distribution Auditor (Batch + CSV/JSON) · FairFace Age Classifier · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Queue many photos and audit the apparent-age distribution of a local archive with the FairFace ViT (onnx-community/fairface_age_image_detection-ONNX, Apache-2.0, 87.34 MB WASM q8): soft vs hard 9-bracket totals, high-uncertainty flagging, and formula-safe CSV/JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../age.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+    <style>
+      button,
+      .button,
+      select,
+      input[type="range"],
+      summary,
+      .ladder-nav a,
+      .crumbs a,
+      footer a,
+      .ff-upload-zone {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .crumbs a,
+      footer a,
+      #ref-list a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .ff-upload-zone {
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.25rem;
+        padding: 0.9rem 1rem;
+        margin: 0.75rem 0;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        color: var(--color);
+        text-align: center;
+        cursor: pointer;
+      }
+      .ff-upload-zone:hover,
+      .ff-upload-zone.is-drag {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
+      }
+      .ff-upload-zone:focus-within,
+      .ff-upload-zone:has(input:focus-visible) {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .ff-upload-zone:has(:disabled) {
+        opacity: 0.52;
+        cursor: not-allowed;
+      }
+      .ff-upload-zone input[type="file"] {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+        opacity: 0;
+        cursor: pointer;
+        margin: 0;
+      }
+      .ff-queue-table td {
+        font-size: 0.8rem;
+      }
+      .ff-row-btn {
+        padding: 0.3rem 0.6rem;
+        font-size: 0.78rem;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">FairFace Age Classifier</a>
+      <span aria-hidden="true">/</span>
+      <span>Practical</span>
+    </nav>
+
+    <header>
+      <div class="ff-badges">
+        <span class="ff-badge">image-classification · practical</span>
+        <span class="ff-badge ff-badge-accent">Batch queue · CSV/JSON</span>
+        <span class="ff-badge">WASM q8 · 87.34 MB</span>
+        <span class="ff-badge ff-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Local Photo-Archive Age-Distribution Auditor</h1>
+      <p class="lede">
+        Curators and dataset builders often want to know whether a photo collection skews young or old.
+        Queue a folder of images, and get the archive-level 9-bracket distribution computed two ways —
+        <strong>soft</strong> (averaging each photo's full probabilities) and <strong>hard</strong> (counting only
+        top-1 labels) — with every high-uncertainty photo flagged. Nothing is uploaded anywhere.
+      </p>
+      <nav class="ladder-nav" aria-label="FairFace age use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="../basics/">Basics: Crop &amp; Framing Sensitivity</a>
+        <a href="./" aria-current="page">Practical: Photo-Archive Auditor</a>
+        <a href="../wild/">Wild: Lighting/Blur Stress-Tester</a>
+        <a href="../multi-model/">Multi-model: YuNet → FairFace</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h">1 · Build the queue</h2>
+        <div class="ff-ethics" role="note">
+          <strong>Audit the collection, not the people.</strong>
+          <p>
+            Use aggregate, uncertainty-aware totals to spot dataset skew. Per-photo labels are apparent age
+            under the FairFace taxonomy and are frequently wrong — never use them to age-gate, profile, or
+            make decisions about the individuals pictured.
+          </p>
+        </div>
+
+        <div id="model-loader"></div>
+
+        <label class="ff-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop photos here, paste, or click to add many at once</strong>
+          <span class="muted">Up to 40 images · decoded and analysed locally, one at a time</span>
+          <input id="file-input" type="file" accept="image/*" multiple aria-label="Add photos to the archive audit queue" />
+        </label>
+
+        <div class="ff-toolbar">
+          <button id="curated-btn" class="secondary" type="button">Add curated portrait batch (8 rights-cleared photos)</button>
+          <button id="run-btn" class="primary" type="button" disabled>Analyse queue</button>
+          <button id="stop-btn" class="secondary" type="button" disabled>Stop</button>
+          <button id="clear-btn" class="secondary" type="button" disabled>Clear queue</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+
+        <div class="ff-table-wrap">
+          <table class="ff-table ff-queue-table">
+            <caption id="queue-caption">Queue (0 photos)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Photo</th>
+                <th scope="col">Name</th>
+                <th scope="col">State</th>
+                <th scope="col">Top-1</th>
+                <th scope="col">Expected</th>
+                <th scope="col">80% interval</th>
+                <th scope="col">Entropy</th>
+                <th scope="col">Uncertainty</th>
+                <th scope="col">Remove</th>
+              </tr>
+            </thead>
+            <tbody id="queue-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="agg-h">
+        <h2 id="agg-h">2 · Archive-level distribution</h2>
+        <div class="ff-metrics" aria-label="Archive summary">
+          <div class="ff-metric"><span>Photos analysed</span><strong id="m-count">–</strong></div>
+          <div class="ff-metric"><span>Mean expected age</span><strong id="m-age">–</strong></div>
+          <div class="ff-metric"><span>High-uncertainty</span><strong id="m-flagged">–</strong></div>
+          <div class="ff-metric"><span>Mean entropy</span><strong id="m-entropy">–</strong></div>
+          <div class="ff-metric"><span>Soft vs hard gap (TV)</span><strong id="m-tv">–</strong></div>
+          <div class="ff-metric"><span>Mean latency</span><strong id="m-ms">–</strong></div>
+        </div>
+        <div id="agg-dist"><p class="muted">Analyse the queue to see the archive distribution.</p></div>
+        <p class="muted">
+          Soft totals keep each photo's doubt (a 40% / 35% split counts as both); hard totals pretend every
+          top-1 label is certain. A large gap means the archive skew you'd report depends on that choice.
+        </p>
+        <div class="ff-toolbar">
+          <button id="csv-btn" class="secondary" type="button" disabled>Export CSV</button>
+          <button id="json-btn" class="secondary" type="button" disabled>Export JSON</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="413-442">
+          <summary>Show the code — age-core.mjs: aggregateBatch() (soft vs hard archive totals)</summary>
+        </details>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="477-502">
+          <summary>Show the code — age-core.mjs: buildBatchCsvRows() (one row per rendered photo)</summary>
+        </details>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="446-451">
+          <summary>Show the code — age-core.mjs: escapeCsvCell() (RFC 4180 + formula-injection guard)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/dima806/fairface_age_image_detection" target="_blank" rel="noopener">dima806/fairface_age_image_detection (Apache-2.0 model card)</a></li>
+          <li><a href="https://arxiv.org/abs/1908.04913" target="_blank" rel="noopener">FairFace dataset paper (balanced race, gender, age)</a></li>
+          <li><a href="https://owasp.org/www-community/attacks/CSV_Injection" target="_blank" rel="noopener">OWASP: CSV formula injection</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (Stress-Tester) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        aggregateBatch,
+        BATCH_CSV_COLUMNS,
+        buildBatchCsvRows,
+        formatAge,
+        formatExportCsv,
+        formatExportJson,
+        formatInterval,
+        formatPct,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        uncertaintyLabel,
+      } from "../age-core.mjs";
+      import {
+        AgeEngine,
+        downloadText,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderDistribution,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        sourceToRgba,
+        wireDropZone,
+        yieldToMain,
+      } from "../age.js";
+
+      const MAX_QUEUE = 40;
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const runBtn = $("run-btn");
+      const stopBtn = $("stop-btn");
+      const clearBtn = $("clear-btn");
+      const curatedBtn = $("curated-btn");
+      const csvBtn = $("csv-btn");
+      const jsonBtn = $("json-btn");
+
+      const engine = new AgeEngine();
+      let modelReady = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let nextId = 1;
+      let queue = [];
+      let lastSnapshot = null;
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function syncControls() {
+        const pending = queue.some((it) => it.state !== "done");
+        runBtn.disabled = !modelReady || busy || !queue.length || !pending;
+        stopBtn.disabled = !busy;
+        clearBtn.disabled = busy || !queue.length;
+        curatedBtn.disabled = busy;
+        fileInput.disabled = busy;
+        const hasResults = Boolean(lastSnapshot && lastSnapshot.rows.length);
+        csvBtn.disabled = !hasResults;
+        jsonBtn.disabled = !hasResults;
+      }
+
+      function releaseItem(it) {
+        if (it.objectUrl) {
+          try { URL.revokeObjectURL(it.objectUrl); } catch { /* ignore */ }
+          it.objectUrl = null;
+        }
+      }
+
+      function td(text, className = "") {
+        const cell = document.createElement("td");
+        if (className) cell.className = className;
+        cell.textContent = text;
+        return cell;
+      }
+
+      function renderQueue() {
+        $("queue-caption").textContent = `Queue (${queue.length} photo${queue.length === 1 ? "" : "s"})`;
+        const rows = queue.map((it) => {
+          const tr = document.createElement("tr");
+          const thumbTd = document.createElement("td");
+          const img = document.createElement("img");
+          img.className = "ff-thumb";
+          img.src = it.src;
+          img.alt = it.alt;
+          img.width = 52;
+          img.height = 52;
+          img.loading = "lazy";
+          thumbTd.append(img);
+          tr.append(thumbTd, td(it.name));
+          const stateLabel = it.state === "failed" ? `Failed: ${it.error}` : it.state;
+          tr.append(td(stateLabel, it.state === "failed" ? "is-bad" : "mono"));
+          const s = it.res?.stats;
+          if (s?.valid) {
+            tr.append(
+              td(`${s.top1.label} (${formatPct(s.top1.p)})`, "mono"),
+              td(formatAge(s.expectedAge), "mono"),
+              td(formatInterval(s.interval80), "mono"),
+              td(`${s.entropyBits.toFixed(2)} bits`, "mono"),
+            );
+            const tagTd = document.createElement("td");
+            const tag = document.createElement("span");
+            tag.className = "ff-tag";
+            tag.dataset.level = s.uncertainty;
+            tag.textContent = s.flagged ? `⚑ ${uncertaintyLabel(s.uncertainty)}` : uncertaintyLabel(s.uncertainty);
+            tagTd.append(tag);
+            tr.append(tagTd);
+          } else {
+            tr.append(td("–"), td("–"), td("–"), td("–"), td("–"));
+          }
+          const rmTd = document.createElement("td");
+          const rm = document.createElement("button");
+          rm.type = "button";
+          rm.className = "secondary ff-row-btn";
+          rm.textContent = "Remove";
+          rm.setAttribute("aria-label", `Remove ${it.name} from the queue`);
+          rm.disabled = busy;
+          rm.addEventListener("click", () => {
+            queue = queue.filter((q) => q.id !== it.id);
+            releaseItem(it);
+            renderAll();
+          });
+          rmTd.append(rm);
+          tr.append(rmTd);
+          return tr;
+        });
+        if (!rows.length) {
+          const tr = document.createElement("tr");
+          const cell = td("Queue is empty — add photos above or the curated batch.", "muted");
+          cell.colSpan = 9;
+          tr.append(cell);
+          rows.push(tr);
+        }
+        $("queue-tbody").replaceChildren(...rows);
+      }
+
+      function renderAggregate() {
+        const done = queue.filter((it) => it.state === "done" && it.res);
+        const items = done.map((it) => ({ name: it.name, source: it.source, probs: it.res.probs, ms: it.res.ms }));
+        const agg = aggregateBatch(items);
+        // The export snapshot is built from EXACTLY what is rendered here.
+        lastSnapshot = { items, agg, rows: buildBatchCsvRows(items), takenAt: new Date().toISOString() };
+        if (!agg.count) {
+          for (const id of ["m-count", "m-age", "m-flagged", "m-entropy", "m-tv", "m-ms"]) $(id).textContent = "–";
+          const p = document.createElement("p");
+          p.className = "muted";
+          p.textContent = "Analyse the queue to see the archive distribution.";
+          $("agg-dist").replaceChildren(p);
+          return;
+        }
+        $("m-count").textContent = `${agg.count}${agg.failed ? ` (+${agg.failed} failed)` : ""}`;
+        $("m-age").textContent = formatAge(agg.meanExpectedAge);
+        $("m-flagged").textContent = `${agg.flagged} (${agg.flaggedPct.toFixed(0)}%)`;
+        $("m-entropy").textContent = `${agg.meanEntropyBits.toFixed(2)} bits`;
+        $("m-tv").textContent = agg.softVsHardTv.toFixed(3);
+        $("m-ms").textContent = `${Math.round(items.reduce((a, it) => a + it.ms, 0) / items.length)} ms`;
+        renderDistribution($("agg-dist"), agg.softProbs, {
+          compare: agg.hardProbs,
+          caption: `Archive distribution across ${agg.count} photo(s): soft (bars) vs hard top-1 counts (thin bars)`,
+          mainLabel: "soft (mean probabilities)",
+          compareLabel: "hard (top-1 share)",
+        });
+      }
+
+      function renderAll() {
+        renderQueue();
+        renderAggregate();
+        syncControls();
+      }
+
+      function enqueue(entries) {
+        const room = MAX_QUEUE - queue.length;
+        const accepted = entries.slice(0, Math.max(0, room));
+        for (const e of entries.slice(accepted.length)) releaseItem(e);
+        queue.push(...accepted);
+        renderAll();
+        return { added: accepted.length, dropped: entries.length - accepted.length };
+      }
+
+      async function addCurated() {
+        if (busy) return;
+        const existing = new Set(queue.map((q) => q.presetId).filter(Boolean));
+        const entries = PRESET_IMAGES.filter((p) => !existing.has(p.id)).map((p) => ({
+          id: `preset-${nextId++}`,
+          presetId: p.id,
+          name: p.label,
+          source: "preset",
+          src: resolveMediaUrl(p.repoPath),
+          alt: p.alt,
+          objectUrl: null,
+          state: "queued",
+          res: null,
+        }));
+        const { added, dropped } = enqueue(entries);
+        setStatus(`Added ${added} curated portrait(s)${dropped ? `; ${dropped} skipped (queue limit ${MAX_QUEUE})` : ""}.`);
+      }
+
+      async function handleFiles(files) {
+        if (busy) return;
+        const myImgSeq = ++imgSeq;
+        const images = files.filter((f) => !f.type || f.type.startsWith("image/"));
+        const entries = images.map((f) => {
+          const objectUrl = URL.createObjectURL(f);
+          return {
+            id: `upload-${nextId++}`,
+            presetId: null,
+            name: f.name || "Pasted image",
+            source: "upload",
+            src: objectUrl,
+            alt: `Uploaded photo ${f.name || ""}`.trim(),
+            objectUrl,
+            state: "queued",
+            res: null,
+          };
+        });
+        if (myImgSeq !== imgSeq) {
+          entries.forEach(releaseItem);
+          return;
+        }
+        const { added, dropped } = enqueue(entries);
+        const skipped = files.length - images.length;
+        setStatus(
+          `Queued ${added} photo(s)` +
+            (dropped ? `; ${dropped} over the ${MAX_QUEUE}-photo limit` : "") +
+            (skipped ? `; ${skipped} non-image file(s) ignored` : "") +
+            ".",
+          { err: added === 0 && files.length > 0 },
+        );
+      }
+
+      async function analyseQueue() {
+        if (!modelReady || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        renderQueue();
+        let done = 0;
+        let failed = 0;
+        const todo = queue.filter((it) => it.state !== "done");
+        try {
+          for (const it of todo) {
+            if (mySeq !== runSeq || !modelReady) return;
+            if (!queue.includes(it)) continue;
+            it.state = "analysing";
+            renderQueue();
+            setStatus(`Analysing ${done + failed + 1} of ${todo.length}: "${it.name}"…`);
+            try {
+              const img = await loadImageElement(it.src);
+              const prep = sourceToRgba(img);
+              const res = await engine.classify(prep);
+              if (mySeq !== runSeq || !modelReady) return;
+              it.res = res;
+              it.state = "done";
+              done += 1;
+            } catch (err) {
+              if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+              it.state = "failed";
+              it.error = err?.message || String(err);
+              failed += 1;
+            }
+            renderAll();
+            await yieldToMain();
+          }
+          const agg = lastSnapshot?.agg;
+          setStatus(
+            `Analysed ${done} photo(s)${failed ? `, ${failed} failed` : ""}. ` +
+              (agg?.count ? `Archive mean expected age ${formatAge(agg.meanExpectedAge)}; ${agg.flagged} flagged as high-uncertainty.` : ""),
+            { ok: failed === 0, err: failed > 0 && done === 0 },
+          );
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            for (const it of queue) if (it.state === "analysing") it.state = "queued";
+            renderAll();
+          }
+        }
+      }
+
+      function stopRun() {
+        runSeq += 1;
+        busy = false;
+        for (const it of queue) if (it.state === "analysing") it.state = "queued";
+        renderAll();
+        setStatus("Stopped. Finished photos keep their results; press Analyse queue to continue.");
+      }
+
+      function exportCsv() {
+        if (!lastSnapshot?.rows.length) return;
+        downloadText(formatExportCsv(lastSnapshot.rows, BATCH_CSV_COLUMNS), "fairface-age-archive-audit.csv", "text/csv;charset=utf-8");
+        setStatus(`Exported ${lastSnapshot.rows.length} row(s) to CSV (formula-safe).`, { ok: true });
+      }
+
+      function exportJson() {
+        if (!lastSnapshot?.rows.length) return;
+        const { agg, rows, takenAt } = lastSnapshot;
+        const json = formatExportJson({
+          exportedAt: takenAt,
+          photos: rows,
+          archive: {
+            count: agg.count,
+            meanExpectedAge: Number(agg.meanExpectedAge.toFixed(2)),
+            flagged: agg.flagged,
+            meanEntropyBits: Number(agg.meanEntropyBits.toFixed(3)),
+            softProbs: agg.softProbs.map((p) => Number(p.toFixed(4))),
+            hardCounts: agg.hardCounts,
+            softVsHardTotalVariation: Number(agg.softVsHardTv.toFixed(4)),
+          },
+        });
+        downloadText(json, "fairface-age-archive-audit.json", "application/json");
+        setStatus(`Exported ${rows.length} photo(s) + archive summary to JSON.`, { ok: true });
+      }
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        onReject: (msg) => setStatus(msg, { err: true }),
+      });
+      curatedBtn.addEventListener("click", () => void addCurated());
+      runBtn.addEventListener("click", () => void analyseQueue());
+      stopBtn.addEventListener("click", stopRun);
+      clearBtn.addEventListener("click", () => {
+        if (busy) return;
+        queue.forEach(releaseItem);
+        queue = [];
+        renderAll();
+        setStatus("Queue cleared.");
+      });
+      csvBtn.addEventListener("click", exportCsv);
+      jsonBtn.addEventListener("click", exportJson);
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "FairFace Age Classifier (ViT)",
+        model: {
+          modelId: "onnx-community/fairface_age_image_detection-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (queue.some((it) => it.state !== "done") && !busy) void analyseQueue();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Model released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          for (const it of queue) if (it.state === "analysing") it.state = "queued";
+          renderAll();
+          setStatus("FairFace age model released from memory. Queue and results are kept; load again to continue.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        queue.forEach(releaseItem);
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderAll();
+      void addCurated();
+    </script>
+  </body>
+</html>

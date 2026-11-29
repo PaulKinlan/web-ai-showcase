@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/fairface-age-image-detection/basics/" />
+    <meta property="og:url" content="https://webai.show/models/fairface-age-image-detection/basics/" />
+    <title>Inside FairFace ViT: Crop Tightness &amp; Framing Sensitivity Lab · FairFace Age Classifier · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run the FairFace ViT age classifier (onnx-community/fairface_age_image_detection-ONNX, Apache-2.0, 87.34 MB WASM q8) on a full scene, a head-and-shoulders crop, and a tight face crop of the same photo to see how strongly framing moves the 9-bracket apparent-age distribution."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../age.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+    <style>
+      button,
+      .button,
+      select,
+      input[type="range"],
+      summary,
+      .ladder-nav a,
+      .crumbs a,
+      footer a,
+      .ff-upload-zone {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .crumbs a,
+      footer a,
+      #ref-list a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .ff-upload-zone {
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.25rem;
+        padding: 0.9rem 1rem;
+        margin: 0.75rem 0;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        color: var(--color);
+        text-align: center;
+        cursor: pointer;
+      }
+      .ff-upload-zone:hover,
+      .ff-upload-zone.is-drag {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
+      }
+      .ff-upload-zone:focus-within,
+      .ff-upload-zone:has(input:focus-visible) {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .ff-upload-zone:has(:disabled) {
+        opacity: 0.52;
+        cursor: not-allowed;
+      }
+      .ff-upload-zone input[type="file"] {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+        opacity: 0;
+        cursor: pointer;
+        margin: 0;
+      }
+      #anchor-canvas {
+        cursor: crosshair;
+        touch-action: manipulation;
+      }
+      .ff-crop-card .ff-dist-list {
+        gap: 0.18rem;
+      }
+      .ff-crop-card .ff-row {
+        font-size: 0.72rem;
+        grid-template-columns: minmax(4.2rem, auto) minmax(0, 1fr) minmax(3.4rem, auto);
+      }
+      .ff-crop-stats {
+        margin: 0.45rem 0;
+        font-family: var(--font-mono);
+        font-size: 0.8rem;
+        display: grid;
+        gap: 0.15rem;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">FairFace Age Classifier</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="ff-badges">
+        <span class="ff-badge">image-classification · basics</span>
+        <span class="ff-badge ff-badge-accent">3 framings · 1 photo</span>
+        <span class="ff-badge">WASM q8 · 87.34 MB</span>
+        <span class="ff-badge ff-badge-good">License: Apache-2.0</span>
+      </div>
+      <h1>Inside FairFace ViT: Crop Tightness &amp; Framing Sensitivity Lab</h1>
+      <p class="lede">
+        The ViT never sees "a person" — it sees a 224×224 square of pixels. Run the same photo three ways
+        (full scene, head-and-shoulders, tight face) and measure empirically how much the apparent-age
+        distribution moves when background and shoulders are cropped in or out.
+      </p>
+      <nav class="ladder-nav" aria-label="FairFace age use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="./" aria-current="page">Basics: Crop &amp; Framing Sensitivity</a>
+        <a href="../practical/">Practical: Photo-Archive Auditor</a>
+        <a href="../wild/">Wild: Lighting/Blur Stress-Tester</a>
+        <a href="../multi-model/">Multi-model: YuNet → FairFace</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h">Framing lab</h2>
+        <div class="ff-ethics" role="note">
+          <strong>Why this matters.</strong>
+          <p>
+            If a crop alone can shift the top bracket, a single label is not a fact about the person. This
+            is apparent age under the FairFace taxonomy — never use it for age-gating or decisions about people.
+          </p>
+        </div>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared sample portraits"></div>
+
+        <label class="ff-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop, paste, or click to upload a photo</strong>
+          <span class="muted">Then tap the face on the canvas to anchor the crops · stays on your device</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload a photo for the framing sensitivity lab" />
+        </label>
+
+        <div class="ff-grid-2">
+          <div class="ff-stage">
+            <canvas
+              id="anchor-canvas"
+              width="480"
+              height="320"
+              aria-label="Photo with the three crop frames drawn on it. Tap or click the face to move the crop anchor."
+            ></canvas>
+            <p class="ff-stage-note" id="anchor-note">Tap the face to re-anchor the medium and tight crops.</p>
+          </div>
+          <div>
+            <div class="ff-sliders">
+              <div class="ff-field">
+                <label for="cx-range">Face centre X: <output id="cx-out" for="cx-range">0.50</output></label>
+                <input id="cx-range" type="range" min="0" max="1" step="0.01" value="0.5" />
+              </div>
+              <div class="ff-field">
+                <label for="cy-range">Face centre Y: <output id="cy-out" for="cy-range">0.40</output></label>
+                <input id="cy-range" type="range" min="0" max="1" step="0.01" value="0.4" />
+              </div>
+              <div class="ff-field">
+                <label for="fh-range">Face height (fraction of photo): <output id="fh-out" for="fh-range">0.35</output></label>
+                <input id="fh-range" type="range" min="0.05" max="0.95" step="0.01" value="0.35" />
+              </div>
+            </div>
+            <div class="ff-toolbar">
+              <button id="run-btn" class="primary" type="button" disabled>Run all 3 framings</button>
+            </div>
+            <p id="status" class="status" role="status" aria-live="polite">Initialising model loader…</p>
+          </div>
+        </div>
+
+        <div class="ff-crop-grid" id="crop-grid" aria-live="polite"></div>
+
+        <h3>Framing sensitivity</h3>
+        <div class="ff-metrics" aria-label="Framing sensitivity summary">
+          <div class="ff-metric"><span>Expected-age spread</span><strong id="m-spread">–</strong></div>
+          <div class="ff-metric"><span>Top-1 agrees?</span><strong id="m-agree">–</strong></div>
+          <div class="ff-metric"><span>Max JS divergence</span><strong id="m-js">–</strong></div>
+          <div class="ff-metric"><span>Total latency</span><strong id="m-ms">–</strong></div>
+        </div>
+        <div class="ff-table-wrap">
+          <table class="ff-table">
+            <caption>Pairwise distribution shift between framings</caption>
+            <thead>
+              <tr>
+                <th scope="col">Pair</th>
+                <th scope="col">Top-1</th>
+                <th scope="col">Δ expected age</th>
+                <th scope="col">Δ entropy</th>
+                <th scope="col">Total variation</th>
+                <th scope="col">JS divergence</th>
+              </tr>
+            </thead>
+            <tbody id="pair-tbody">
+              <tr><td colspan="6" class="muted">Run all 3 framings to compare.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h">Inside: what the ViT actually sees</h2>
+        <p>
+          <code>ViTFeatureExtractor</code> resizes every input straight to <strong>224×224</strong> (no aspect-ratio
+          preservation), rescales by 1/255 and normalises with mean 0.5 / std 0.5, then splits it into
+          14×14 = 196 patches of 16×16 px. A full-scene photo squeezes the face into a handful of patches and
+          stretches it; a tight crop gives the face almost every patch. The thumbnails above are drawn at the
+          model's own 224×224 resolution so you see the same squash the processor applies.
+        </p>
+        <p class="muted">
+          Medium crop = a square 2.6× the face height, nudged down to include shoulders; tight crop =
+          1.15× the face height. Both are clamped (shifted, never squashed) inside the photo.
+        </p>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="296-311">
+          <summary>Show the code — age-core.mjs: computeFramingCrops() (full / medium / tight squares)</summary>
+        </details>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="255-271">
+          <summary>Show the code — age-core.mjs: distributionShift() (Δ age, Δ entropy, TV, JS)</summary>
+        </details>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="314-334">
+          <summary>Show the code — age-core.mjs: framingSensitivity() (spread + top-1 agreement)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/dima806/fairface_age_image_detection" target="_blank" rel="noopener">dima806/fairface_age_image_detection (Apache-2.0 model card)</a></li>
+          <li><a href="https://huggingface.co/onnx-community/fairface_age_image_detection-ONNX/blob/main/preprocessor_config.json" target="_blank" rel="noopener">preprocessor_config.json (224×224 resize, mean/std 0.5)</a></li>
+          <li><a href="https://arxiv.org/abs/2010.11929" target="_blank" rel="noopener">An Image is Worth 16x16 Words (ViT, arXiv:2010.11929)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Photo-Archive Auditor) →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        computeFramingCrops,
+        FRAMING_IDS,
+        FRAMING_LABELS,
+        formatAge,
+        formatPct,
+        framingSensitivity,
+        INPUT_SIZE,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        uncertaintyLabel,
+      } from "../age-core.mjs";
+      import {
+        AgeEngine,
+        drawBoxesCanvas,
+        eventToImageCoords,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderDistribution,
+        renderPresetStrip,
+        resolveMediaUrl,
+        sourceToRgba,
+        wireDropZone,
+      } from "../age.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const runBtn = $("run-btn");
+      const fileInput = $("file-input");
+      const anchorCanvas = $("anchor-canvas");
+      const ranges = { cx: $("cx-range"), cy: $("cy-range"), faceH: $("fh-range") };
+      const outs = { cx: $("cx-out"), cy: $("cy-out"), faceH: $("fh-out") };
+
+      const engine = new AgeEngine();
+      let modelReady = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentLabel = "";
+      let anchor = { cx: 0.5, cy: 0.4, faceH: 0.35 };
+      let crops = null;
+      let results = {};
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        runBtn.disabled = !modelReady || busy || !currentImg;
+        strip.setDisabled(busy);
+        fileInput.disabled = busy;
+      }
+
+      function syncAnchorInputs() {
+        ranges.cx.value = String(anchor.cx);
+        ranges.cy.value = String(anchor.cy);
+        ranges.faceH.value = String(anchor.faceH);
+        outs.cx.textContent = anchor.cx.toFixed(2);
+        outs.cy.textContent = anchor.cy.toFixed(2);
+        outs.faceH.textContent = anchor.faceH.toFixed(2);
+      }
+
+      function drawAnchor() {
+        if (!currentImg) return;
+        crops = computeFramingCrops(currentImg.naturalWidth, currentImg.naturalHeight, anchor);
+        drawBoxesCanvas(
+          anchorCanvas,
+          currentImg,
+          [
+            { ...crops.medium, label: "Medium", tone: "good" },
+            { ...crops.tight, label: "Tight", tone: "bad" },
+          ],
+          { maxWidth: 720, maxHeight: 520 },
+        );
+        $("anchor-note").textContent =
+          `${currentLabel} · anchor (${anchor.cx.toFixed(2)}, ${anchor.cy.toFixed(2)}), face height ${anchor.faceH.toFixed(2)}. ` +
+          "Full scene = whole photo. Tap the face to re-anchor.";
+      }
+
+      function clearResults() {
+        results = {};
+        $("crop-grid").replaceChildren();
+        for (const id of ["m-spread", "m-agree", "m-js", "m-ms"]) $(id).textContent = "–";
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "muted";
+        td.textContent = "Run all 3 framings to compare.";
+        tr.append(td);
+        $("pair-tbody").replaceChildren(tr);
+      }
+
+      function renderCropCard(id, res) {
+        const card = document.createElement("article");
+        card.className = "ff-crop-card";
+        const h = document.createElement("h3");
+        h.textContent = FRAMING_LABELS[id];
+        const view = document.createElement("canvas");
+        view.width = INPUT_SIZE;
+        view.height = INPUT_SIZE;
+        view.setAttribute("role", "img");
+        view.setAttribute("aria-label", `${FRAMING_LABELS[id]} as the model sees it (224×224)`);
+        const c = crops[id];
+        view.getContext("2d").drawImage(currentImg, c.x, c.y, c.w, c.h, 0, 0, INPUT_SIZE, INPUT_SIZE);
+        const s = res.stats;
+        const statsEl = document.createElement("div");
+        statsEl.className = "ff-crop-stats";
+        const lines = [
+          `Crop ${c.w}×${c.h}px → 224×224`,
+          `Top-1 ${s.top1.label} (${formatPct(s.top1.p)})`,
+          `Expected ${formatAge(s.expectedAge)}`,
+          `Entropy ${s.entropyBits.toFixed(2)} bits · ${uncertaintyLabel(s.uncertainty)}`,
+          `${res.ms} ms`,
+        ];
+        for (const line of lines) {
+          const span = document.createElement("span");
+          span.textContent = line;
+          statsEl.append(span);
+        }
+        const dist = document.createElement("div");
+        renderDistribution(dist, res.probs, { caption: `${FRAMING_LABELS[id]} distribution` });
+        card.append(h, view, statsEl, dist);
+        return card;
+      }
+
+      function renderSensitivity() {
+        const sens = framingSensitivity(Object.fromEntries(FRAMING_IDS.map((id) => [id, results[id]?.probs])));
+        if (!sens.valid) return sens;
+        $("m-spread").textContent = `${sens.spread.toFixed(1)} y`;
+        $("m-agree").textContent = sens.top1Agree ? `Yes (${sens.distinctTop1[0]})` : `No (${sens.distinctTop1.join(" / ")})`;
+        $("m-agree").className = sens.top1Agree ? "is-good" : "is-bad";
+        $("m-js").textContent = `${sens.maxJsBits.toFixed(3)} bits`;
+        $("m-ms").textContent = `${FRAMING_IDS.reduce((a, id) => a + (results[id]?.ms || 0), 0)} ms`;
+        const rows = sens.pairs.map((p) => {
+          const tr = document.createElement("tr");
+          const cells = [
+            `${FRAMING_LABELS[p.a].split(" (")[0]} → ${FRAMING_LABELS[p.b].split(" (")[0]}`,
+            p.top1Changed ? `${p.from} → ${p.to}` : `${p.from} (same)`,
+            `${p.expectedDelta >= 0 ? "+" : ""}${p.expectedDelta.toFixed(1)} y`,
+            `${p.entropyDelta >= 0 ? "+" : ""}${p.entropyDelta.toFixed(2)} bits`,
+            p.totalVariation.toFixed(3),
+            `${p.jsBits.toFixed(3)} bits`,
+          ];
+          cells.forEach((text, i) => {
+            const td = document.createElement("td");
+            td.className = i ? "mono" : "";
+            td.textContent = text;
+            if (i === 1 && p.top1Changed) td.classList.add("is-bad");
+            tr.append(td);
+          });
+          return tr;
+        });
+        $("pair-tbody").replaceChildren(...rows);
+        return sens;
+      }
+
+      async function runAll() {
+        if (!modelReady || busy || !currentImg || !crops) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        clearResults();
+        try {
+          const cards = [];
+          for (const id of FRAMING_IDS) {
+            setStatus(`Classifying ${FRAMING_LABELS[id].toLowerCase()}…`);
+            const prep = sourceToRgba(currentImg, { crop: crops[id] });
+            const res = await engine.classify(prep);
+            if (mySeq !== runSeq || !modelReady) return;
+            results[id] = res;
+            cards.push(renderCropCard(id, res));
+            $("crop-grid").replaceChildren(...cards);
+          }
+          const sens = renderSensitivity();
+          setStatus(
+            `Framing changes the expected age by ${sens.spread.toFixed(1)} years; top-1 bracket ` +
+              (sens.top1Agree ? `stays ${sens.distinctTop1[0]}.` : `flips between ${sens.distinctTop1.join(", ")}.`),
+            { ok: true },
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Framing run failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function setAnchor(next, { rerun = true } = {}) {
+        anchor = {
+          cx: Math.min(1, Math.max(0, next.cx)),
+          cy: Math.min(1, Math.max(0, next.cy)),
+          faceH: Math.min(0.95, Math.max(0.05, next.faceH)),
+        };
+        runSeq += 1;
+        busy = false;
+        syncAnchorInputs();
+        clearResults();
+        drawAnchor();
+        syncControls();
+        if (rerun && modelReady) void runAll();
+      }
+
+      async function adoptImage(img, label, presetAnchor, objectUrl = null) {
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        setAnchor(presetAnchor || { cx: 0.5, cy: 0.4, faceH: 0.35 }, { rerun: false });
+        if (modelReady) await runAll();
+        else setStatus(`Loaded "${label}". Prepare the model above, then run all 3 framings.`);
+      }
+
+      async function selectPreset(preset) {
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        busy = false;
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          await adoptImage(img, preset.label, preset.anchor);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || busy) return;
+        const myImgSeq = ++imgSeq;
+        runSeq += 1;
+        strip.markActive("");
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          await adoptImage(img, name, null, objectUrl);
+          if (!modelReady) setStatus(`Loaded "${name}". Tap the face on the canvas, then run all 3 framings.`);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+          syncControls();
+        }
+      }
+
+      anchorCanvas.addEventListener("click", (e) => {
+        if (!currentImg || busy) return;
+        const pt = eventToImageCoords(anchorCanvas, e, currentImg.naturalWidth, currentImg.naturalHeight);
+        setAnchor({ cx: pt.nx, cy: pt.ny, faceH: anchor.faceH });
+      });
+      for (const key of Object.keys(ranges)) {
+        ranges[key].addEventListener("input", () => {
+          outs[key].textContent = Number(ranges[key].value).toFixed(2);
+        });
+        ranges[key].addEventListener("change", () => {
+          setAnchor({ ...anchor, [key]: Number(ranges[key].value) });
+        });
+      }
+
+      const startPreset = PRESET_IMAGES.find((p) => p.id === "portrait-person") || PRESET_IMAGES[0];
+      const strip = renderPresetStrip($("sample-strip"), PRESET_IMAGES, (p) => void selectPreset(p), { activeId: startPreset.id });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        onReject: (msg) => setStatus(msg, { err: true }),
+      });
+      runBtn.addEventListener("click", () => void runAll());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "FairFace Age Classifier (ViT)",
+        model: {
+          modelId: "onnx-community/fairface_age_image_detection-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (currentImg && !busy) void runAll();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load failed: ${err?.message || err}. Use Retry above.`, { err: true });
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Model released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("FairFace age model released from memory. Load it again above whenever you're ready.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        revokeCurrentObjectUrl();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(startPreset);
+    </script>
+  </body>
+</html>

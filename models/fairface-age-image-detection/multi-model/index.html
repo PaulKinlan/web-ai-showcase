@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/fairface-age-image-detection/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/fairface-age-image-detection/multi-model/" />
+    <title>2-Stage Multi-Face Detect → Crop → FairFace Age Estimator (YuNet → ViT) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Two on-device models in Web Workers: OpenCV YuNet (opencv/face_detection_yunet, 0.23 MB, MIT) finds and crops every face in a group photo, then the FairFace ViT (onnx-community/fairface_age_image_detection-ONNX, Apache-2.0, 87.34 MB q8) estimates each face's 9-bracket apparent-age distribution and compares it with the full-frame prediction."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../age.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+    <style>
+      button,
+      .button,
+      select,
+      input[type="range"],
+      summary,
+      .ladder-nav a,
+      .crumbs a,
+      footer a,
+      .ff-upload-zone {
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .crumbs a,
+      footer a,
+      #ref-list a {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+        min-inline-size: 44px;
+      }
+      .ff-upload-zone {
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.25rem;
+        padding: 0.9rem 1rem;
+        margin: 0.75rem 0;
+        border: 2px dashed var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg-secondary);
+        color: var(--color);
+        text-align: center;
+        cursor: pointer;
+      }
+      .ff-upload-zone:hover,
+      .ff-upload-zone.is-drag {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 8%, var(--bg-raised));
+      }
+      .ff-upload-zone:focus-within,
+      .ff-upload-zone:has(input:focus-visible) {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .ff-upload-zone:has(:disabled) {
+        opacity: 0.52;
+        cursor: not-allowed;
+      }
+      .ff-upload-zone input[type="file"] {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+        min-inline-size: 44px;
+        min-block-size: 44px;
+        opacity: 0;
+        cursor: pointer;
+        margin: 0;
+      }
+      .ff-stage-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+        gap: 0.9rem;
+        margin-block-start: 0.6rem;
+      }
+      .ff-stage-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        padding: 0.8rem;
+        min-inline-size: 0;
+      }
+      .ff-stage-card h3 {
+        margin: 0 0 0.35rem;
+        font-size: 1rem;
+      }
+      .ff-stage-card p {
+        margin: 0 0 0.5rem;
+        font-size: 0.84rem;
+      }
+      .ff-face-card .ff-dist-list {
+        gap: 0.16rem;
+      }
+      .ff-face-card .ff-row {
+        font-size: 0.72rem;
+        grid-template-columns: minmax(4.2rem, auto) minmax(0, 1fr) minmax(3.4rem, auto);
+      }
+      .ff-face-card canvas {
+        inline-size: 4.5rem;
+        block-size: 4.5rem;
+        border-radius: 6px;
+        flex: none;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">FairFace Age Classifier</a>
+      <span aria-hidden="true">/</span>
+      <span>Multi-model</span>
+    </nav>
+
+    <header>
+      <div class="ff-badges">
+        <span class="ff-badge">face-detection → image-classification</span>
+        <span class="ff-badge ff-badge-accent">2 models · 2 Web Workers</span>
+        <span class="ff-badge">0.23 MB + 87.34 MB WASM</span>
+        <span class="ff-badge ff-badge-good">MIT + Apache-2.0</span>
+      </div>
+      <h1>2-Stage Multi-Face Detect → Crop → FairFace Age Estimator</h1>
+      <p class="lede">
+        Stage 1, <strong>OpenCV YuNet</strong> (<code>opencv/face_detection_yunet</code>, 0.23 MB, MIT), finds every
+        face in a group photo. Each face is cropped to a square with a margin and handed to Stage 2, the
+        <strong>FairFace ViT</strong> (<code>onnx-community/fairface_age_image_detection-ONNX</code>, 87.34 MB q8,
+        Apache-2.0), which returns that face's full 9-bracket apparent-age distribution — compared side by side
+        with what the model says when it sees the whole frame at once.
+      </p>
+      <nav class="ladder-nav" aria-label="FairFace age use-case ladder">
+        <a href="../">Overview &amp; Inside</a>
+        <a href="../basics/">Basics: Crop &amp; Framing Sensitivity</a>
+        <a href="../practical/">Practical: Photo-Archive Auditor</a>
+        <a href="../wild/">Wild: Lighting/Blur Stress-Tester</a>
+        <a href="./" aria-current="page">Multi-model: YuNet → FairFace</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="stages-h">
+        <h2 id="stages-h">1 · Workflow models</h2>
+        <div data-model-pack></div>
+        <div class="ff-stage-cards">
+          <div class="ff-stage-card">
+            <h3>Stage 1 · OpenCV YuNet face detector (0.23 MB)</h3>
+            <p class="muted">Reuses <code>../yunet-face-detection/worker.js</code> — raw onnxruntime-web WASM, 5 landmarks + NMS.</p>
+            <div id="loader-det"></div>
+          </div>
+          <div class="ff-stage-card">
+            <h3>Stage 2 · FairFace Age Classifier ViT (87.34 MB)</h3>
+            <p class="muted">Uses <code>./worker.js</code> — shared Transformers.js <code>image-classification</code>, q8 WASM.</p>
+            <div id="loader-age"></div>
+          </div>
+        </div>
+        <p id="det-err" class="status" role="status" aria-live="polite" hidden></p>
+        <p id="age-err" class="status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h">2 · Detect, crop, estimate</h2>
+        <div class="ff-ethics" role="note">
+          <strong>Group photos amplify mistakes.</strong>
+          <p>
+            Per-face apparent-age guesses are noisy and taxonomy-bound. Never use them to age-gate, identify, or
+            sort real people. Everything runs on this device.
+          </p>
+        </div>
+
+        <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared group and portrait photos"></div>
+
+        <label class="ff-upload-zone" id="drop-zone" for="file-input">
+          <strong>Drop, paste, or click to upload a group photo</strong>
+          <span class="muted">Every detected face is cropped and estimated locally</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Upload a group photo for multi-face age estimation" />
+        </label>
+
+        <div class="ff-sliders">
+          <div class="ff-field">
+            <label for="score-range">YuNet face score threshold: <output id="score-out" for="score-range">0.60</output></label>
+            <input id="score-range" type="range" min="0.4" max="0.95" step="0.05" value="0.6" />
+          </div>
+          <div class="ff-field">
+            <label for="margin-range">Face crop margin: <output id="margin-out" for="margin-range">1.6×</output></label>
+            <input id="margin-range" type="range" min="1" max="2.4" step="0.1" value="1.6" />
+          </div>
+        </div>
+
+        <div class="ff-toolbar">
+          <button id="run-btn" class="primary" type="button" disabled>Detect faces &amp; estimate ages</button>
+          <button id="json-btn" class="secondary" type="button" disabled>Export JSON</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialising the two-stage workflow…</p>
+
+        <div class="ff-stage">
+          <canvas id="faces-canvas" width="640" height="420" aria-label="Group photo with numbered face boxes and each face's top apparent-age bracket"></canvas>
+          <p class="ff-stage-note" id="faces-note">No photo analysed yet.</p>
+        </div>
+
+        <div class="ff-metrics" aria-label="Pipeline diagnostics">
+          <div class="ff-metric"><span>Faces found</span><strong id="m-faces">–</strong></div>
+          <div class="ff-metric"><span>Stage 1 (YuNet)</span><strong id="m-s1">–</strong></div>
+          <div class="ff-metric"><span>Stage 2 (ViT) total</span><strong id="m-s2">–</strong></div>
+          <div class="ff-metric"><span>Full-frame top-1</span><strong id="m-full">–</strong></div>
+          <div class="ff-metric"><span>Full-frame entropy</span><strong id="m-full-ent">–</strong></div>
+          <div class="ff-metric"><span>High-uncertainty faces</span><strong id="m-flagged">–</strong></div>
+        </div>
+
+        <h3>Full frame vs each face crop</h3>
+        <div id="full-dist"></div>
+        <div class="ff-face-grid" id="face-grid" aria-live="polite"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h">See inside the code</h2>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="339-348">
+          <summary>Show the code — age-core.mjs: expandFaceBox() (YuNet box → square crop with margin)</summary>
+        </details>
+        <details class="show-code" data-src="../worker.js" data-lines="122-176">
+          <summary>Show the code — worker.js: classifyImage() (Stage 2 per-face ViT inference)</summary>
+        </details>
+        <details class="show-code" data-src="../age-core.mjs" data-lines="255-271">
+          <summary>Show the code — age-core.mjs: distributionShift() (face crop vs full frame)</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul id="ref-list">
+          <li><a href="https://huggingface.co/opencv/face_detection_yunet" target="_blank" rel="noopener">opencv/face_detection_yunet (MIT)</a></li>
+          <li><a href="https://huggingface.co/dima806/fairface_age_image_detection" target="_blank" rel="noopener">dima806/fairface_age_image_detection (Apache-2.0)</a></li>
+          <li><a href="https://huggingface.co/onnx-community/fairface_age_image_detection-ONNX" target="_blank" rel="noopener">onnx-community/fairface_age_image_detection-ONNX</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <a href="../wild/">← Wild</a> ·
+      <a href="../">Back to the FairFace overview →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        computeAgeStats,
+        distributionShift,
+        expandFaceBox,
+        formatAge,
+        formatExportJson,
+        formatInterval,
+        formatPct,
+        GROUP_PRESETS,
+        PRESET_IMAGES,
+        Q8_SIZE_MB,
+        uncertaintyLabel,
+        YUNET_SIZE_MB,
+      } from "../age-core.mjs";
+      import {
+        AgeEngine,
+        downloadText,
+        drawBoxesCanvas,
+        loadImageElement,
+        loadUploadedImageFile,
+        prepareYuNetInput,
+        renderDistribution,
+        renderPresetStrip,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        sourceToRgba,
+        wireDropZone,
+        yieldToMain,
+        YunetStageClient,
+      } from "../age.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const runBtn = $("run-btn");
+      const jsonBtn = $("json-btn");
+      const fileInput = $("file-input");
+      const facesCanvas = $("faces-canvas");
+      const scoreRange = $("score-range");
+      const marginRange = $("margin-range");
+
+      const detector = new YunetStageClient();
+      const ager = new AgeEngine();
+      let s1Ready = false;
+      let s2Ready = false;
+      let s1Busy = false;
+      let s2Busy = false;
+      const isBusy = () => s1Busy || s2Busy;
+      let imgSeq = 0;
+      let detSeq = 0;
+      let ageSeq = 0;
+      let currentImg = null;
+      let currentObjectUrl = null;
+      let currentLabel = "";
+      let faces = [];
+      let s1Ms = 0;
+      let fullRes = null;
+      let faceResults = [];
+
+      function setStatus(text, { ok = false, err = false } = {}) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", ok);
+        statusEl.classList.toggle("err", err);
+      }
+
+      function setStageError(which, text) {
+        const node = $(which === "det" ? "det-err" : "age-err");
+        node.textContent = text;
+        node.hidden = !text;
+        node.classList.toggle("err", Boolean(text));
+      }
+
+      function revokeCurrentObjectUrl() {
+        if (!currentObjectUrl) return;
+        try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+        currentObjectUrl = null;
+      }
+
+      function syncControls() {
+        const busy = isBusy();
+        runBtn.disabled = !s1Ready || busy || !currentImg;
+        jsonBtn.disabled = busy || !faceResults.length;
+        strip.setDisabled(busy);
+        fileInput.disabled = busy;
+      }
+
+      function drawFaces() {
+        if (!currentImg) return;
+        const boxes = faces.map((f, i) => {
+          const r = faceResults[i];
+          const s = r?.stats;
+          return {
+            ...f.box,
+            label: s?.valid ? `#${i + 1} ${s.top1.label}` : `#${i + 1} ${(f.score * 100).toFixed(0)}%`,
+            tone: s?.flagged ? "bad" : s?.valid ? "good" : "accent",
+          };
+        });
+        drawBoxesCanvas(facesCanvas, currentImg, boxes, { maxWidth: 960, maxHeight: 640 });
+        $("faces-note").textContent = currentImg
+          ? `${currentLabel} · ${currentImg.naturalWidth}×${currentImg.naturalHeight}px · ${faces.length} face(s) at score ≥ ${Number(scoreRange.value).toFixed(2)}`
+          : "No photo analysed yet.";
+      }
+
+      // Clear every Stage 2 output so nothing stale survives an image / Stage 1 change.
+      function clearStage2() {
+        ageSeq += 1;
+        fullRes = null;
+        faceResults = [];
+        for (const id of ["m-s2", "m-full", "m-full-ent", "m-flagged"]) $(id).textContent = "–";
+        $("full-dist").replaceChildren();
+        $("face-grid").replaceChildren();
+        drawFaces();
+        syncControls();
+      }
+
+      function clearStage1() {
+        detSeq += 1;
+        faces = [];
+        s1Ms = 0;
+        $("m-faces").textContent = "–";
+        $("m-s1").textContent = "–";
+        clearStage2();
+      }
+
+      function faceCard(i, face, crop, res) {
+        const card = document.createElement("article");
+        card.className = "ff-face-card";
+        const head = document.createElement("div");
+        head.className = "ff-face-head";
+        const thumb = document.createElement("canvas");
+        thumb.width = 112;
+        thumb.height = 112;
+        thumb.setAttribute("role", "img");
+        thumb.setAttribute("aria-label", `Face ${i + 1} crop sent to the age model`);
+        thumb.getContext("2d").drawImage(currentImg, crop.x, crop.y, crop.w, crop.h, 0, 0, 112, 112);
+        const s = res.stats;
+        const shift = distributionShift(fullRes.probs, res.probs);
+        const info = document.createElement("p");
+        const lines = [
+          `Face #${i + 1} · YuNet ${(face.score * 100).toFixed(0)}%`,
+          `Top-1 ${s.top1.label} (${formatPct(s.top1.p)})`,
+          `Expected ${formatAge(s.expectedAge)} · 80% ${formatInterval(s.interval80)}`,
+          `Entropy ${s.entropyBits.toFixed(2)} bits · ${uncertaintyLabel(s.uncertainty)}`,
+          `vs full frame: ${shift.expectedDelta >= 0 ? "+" : ""}${shift.expectedDelta.toFixed(1)} y · JS ${shift.jsBits.toFixed(3)}`,
+        ];
+        lines.forEach((line, idx) => {
+          if (idx) info.append(document.createElement("br"));
+          info.append(document.createTextNode(line));
+        });
+        head.append(thumb, info);
+        const dist = document.createElement("div");
+        renderDistribution(dist, res.probs, {
+          compare: fullRes.probs,
+          caption: `Face #${i + 1} (bars) vs full frame (thin bars)`,
+          mainLabel: `face #${i + 1}`,
+          compareLabel: "full frame",
+        });
+        card.append(head, dist);
+        return card;
+      }
+
+      async function runStage2() {
+        if (!s2Ready || !currentImg || isBusy()) return;
+        const myAge = ++ageSeq;
+        const myDet = detSeq;
+        s2Busy = true;
+        faceResults = [];
+        syncControls();
+        const t0 = performance.now();
+        try {
+          setStatus("Stage 2: estimating the full-frame distribution…");
+          const full = await ager.classify(sourceToRgba(currentImg));
+          if (myAge !== ageSeq || myDet !== detSeq || !s2Ready) return;
+          fullRes = full;
+          $("m-full").textContent = `${full.stats.top1.label} (${formatPct(full.stats.top1.p)})`;
+          $("m-full-ent").textContent = `${full.stats.entropyBits.toFixed(2)} bits`;
+          renderDistribution($("full-dist"), full.probs, { caption: `Full frame "${currentLabel}" (the ViT sees every face at once)` });
+          const margin = Number(marginRange.value);
+          const cards = [];
+          for (let i = 0; i < faces.length; i++) {
+            setStatus(`Stage 2: face ${i + 1} of ${faces.length}…`);
+            const crop = expandFaceBox(faces[i].box, currentImg.naturalWidth, currentImg.naturalHeight, margin);
+            const res = await ager.classify(sourceToRgba(currentImg, { crop }));
+            if (myAge !== ageSeq || myDet !== detSeq || !s2Ready) return;
+            faceResults[i] = { ...res, crop };
+            cards.push(faceCard(i, faces[i], crop, res));
+            $("face-grid").replaceChildren(...cards);
+            drawFaces();
+            await yieldToMain();
+          }
+          const totalMs = Math.round(performance.now() - t0);
+          const flagged = faceResults.filter((r) => r.stats.flagged).length;
+          $("m-s2").textContent = `${totalMs} ms (${faces.length + 1} crops)`;
+          $("m-flagged").textContent = `${flagged} of ${faces.length}`;
+          setStatus(
+            faces.length
+              ? `Estimated ${faces.length} face(s) in ${totalMs} ms. ${flagged} flagged as high-uncertainty; full frame says ${full.stats.top1.label}.`
+              : `No faces above the threshold — showing the full-frame distribution only (${full.stats.top1.label}). Lower the threshold to find more.`,
+            { ok: true },
+          );
+        } catch (err) {
+          if (myAge !== ageSeq || err?.isDisposed) return;
+          setStatus(`Stage 2 failed: ${err?.message || err}`, { err: true });
+        } finally {
+          if (myAge === ageSeq) {
+            s2Busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runPipeline() {
+        if (!s1Ready || !currentImg || isBusy()) return;
+        clearStage1();
+        const myDet = detSeq;
+        s1Busy = true;
+        syncControls();
+        try {
+          setStatus("Stage 1: detecting faces with YuNet…");
+          const prep = prepareYuNetInput(currentImg);
+          const out = await detector.detect(prep, { scoreThreshold: Number(scoreRange.value), maxDetections: 40 });
+          if (myDet !== detSeq || !s1Ready) return;
+          faces = out.faces;
+          s1Ms = out.ms;
+          $("m-faces").textContent = String(faces.length);
+          $("m-s1").textContent = `${Math.round(s1Ms)} ms`;
+          drawFaces();
+        } catch (err) {
+          if (myDet !== detSeq || err?.isDisposed) return;
+          s1Busy = false;
+          syncControls();
+          setStatus(`Stage 1 failed: ${err?.message || err}`, { err: true });
+          return;
+        } finally {
+          if (myDet === detSeq) {
+            s1Busy = false;
+            syncControls();
+          }
+        }
+        if (s2Ready) await runStage2();
+        else setStatus(`Stage 1 found ${faces.length} face(s). Load Stage 2 (FairFace) above to estimate each face's age distribution.`);
+      }
+
+      async function adoptImage(img, label, objectUrl = null) {
+        revokeCurrentObjectUrl();
+        currentObjectUrl = objectUrl;
+        currentImg = img;
+        currentLabel = label;
+        s1Busy = false;
+        s2Busy = false;
+        clearStage1();
+        drawFaces();
+        if (s1Ready) await runPipeline();
+        else setStatus(`Loaded "${label}". Prepare the workflow models above to detect and estimate.`);
+      }
+
+      async function selectPreset(preset) {
+        if (isBusy()) return;
+        const myImgSeq = ++imgSeq;
+        strip.markActive(preset.id);
+        setStatus(`Loading "${preset.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(preset.repoPath));
+          if (myImgSeq !== imgSeq) return;
+          await adoptImage(img, preset.label);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          setStatus(`Sample load failed: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files[0];
+        if (!file || isBusy()) return;
+        const myImgSeq = ++imgSeq;
+        strip.markActive("");
+        setStatus(`Decoding "${file.name || "photo"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(file);
+          if (myImgSeq !== imgSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          await adoptImage(img, name, objectUrl);
+        } catch (err) {
+          if (myImgSeq !== imgSeq) return;
+          setStatus(`Image error: ${err?.message || err}`, { err: true });
+        }
+      }
+
+      function exportJson() {
+        if (!faceResults.length || !fullRes) return;
+        const json = formatExportJson({
+          pipeline: ["opencv/face_detection_yunet", "onnx-community/fairface_age_image_detection-ONNX"],
+          photo: currentLabel,
+          cropMargin: Number(marginRange.value),
+          scoreThreshold: Number(scoreRange.value),
+          fullFrame: { top1: fullRes.stats.top1.label, expectedAge: Number(fullRes.stats.expectedAge.toFixed(2)), probs: fullRes.probs.map((p) => Number(p.toFixed(4))) },
+          faces: faceResults.map((r, i) => ({
+            face: i + 1,
+            yunetScore: Number(faces[i].score.toFixed(3)),
+            crop: r.crop,
+            top1: r.stats.top1.label,
+            expectedAge: Number(r.stats.expectedAge.toFixed(2)),
+            entropyBits: Number(r.stats.entropyBits.toFixed(3)),
+            uncertainty: r.stats.uncertainty,
+            probs: r.probs.map((p) => Number(p.toFixed(4))),
+          })),
+        });
+        downloadText(json, "fairface-multi-face-ages.json", "application/json");
+      }
+
+      scoreRange.addEventListener("input", () => { $("score-out").textContent = Number(scoreRange.value).toFixed(2); });
+      scoreRange.addEventListener("change", () => { if (!isBusy()) void runPipeline(); });
+      marginRange.addEventListener("input", () => { $("margin-out").textContent = `${Number(marginRange.value).toFixed(1)}×`; });
+      marginRange.addEventListener("change", () => {
+        if (isBusy()) return;
+        clearStage2();
+        void runStage2();
+      });
+      runBtn.addEventListener("click", () => void runPipeline());
+      jsonBtn.addEventListener("click", exportJson);
+
+      const presets = [...GROUP_PRESETS, ...PRESET_IMAGES.slice(0, 3)];
+      const strip = renderPresetStrip($("sample-strip"), presets, (p) => void selectPreset(p), { activeId: presets[0].id });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        onReject: (msg) => setStatus(msg, { err: true }),
+      });
+
+      createModelLoader({
+        mount: $("loader-det"),
+        label: "Stage 1 · OpenCV YuNet face detector",
+        model: {
+          modelId: "opencv/face_detection_yunet",
+          runtime: "onnxruntime-web",
+          dtype: "fp32",
+          sizeMB: YUNET_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await detector.load(onProgress);
+          return detector;
+        },
+        onReady: () => {
+          s1Ready = true;
+          setStageError("det", "");
+          syncControls();
+          if (currentImg && !isBusy() && !faces.length) void runPipeline();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          s1Ready = false;
+          s1Busy = false;
+          syncControls();
+          setStageError("det", `Stage 1 (YuNet) failed to load: ${err?.message || err}. Use Retry.`);
+        },
+        dispose: async () => {
+          detSeq += 1;
+          s1Ready = false;
+          s1Busy = false;
+          detector.dispose("Stage 1 released from memory");
+        },
+        onDispose: () => {
+          detSeq += 1;
+          s1Ready = false;
+          s1Busy = false;
+          setStageError("det", "");
+          syncControls();
+          setStatus("Stage 1 (YuNet) released from memory. Stage 2 stays independently loaded.");
+        },
+      });
+
+      createModelLoader({
+        mount: $("loader-age"),
+        label: "Stage 2 · FairFace Age Classifier (ViT)",
+        model: {
+          modelId: "onnx-community/fairface_age_image_detection-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: Q8_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await ager.load(onProgress);
+          return ager;
+        },
+        onReady: () => {
+          s2Ready = true;
+          setStageError("age", "");
+          syncControls();
+          if (currentImg && s1Ready && !isBusy() && !faceResults.length) {
+            if (faces.length) void runStage2();
+            else void runPipeline();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          s2Ready = false;
+          s2Busy = false;
+          syncControls();
+          setStageError("age", `Stage 2 (FairFace) failed to load: ${err?.message || err}. Use Retry.`);
+        },
+        dispose: async () => {
+          ageSeq += 1;
+          s2Ready = false;
+          s2Busy = false;
+          ager.dispose("Stage 2 released from memory");
+        },
+        onDispose: () => {
+          ageSeq += 1;
+          s2Ready = false;
+          s2Busy = false;
+          setStageError("age", "");
+          syncControls();
+          setStatus("Stage 2 (FairFace) released from memory. Stage 1 stays independently loaded.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        detSeq += 1;
+        ageSeq += 1;
+        revokeCurrentObjectUrl();
+        revokePendingDownloads();
+        detector.dispose("Page unloading");
+        ager.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      void selectPreset(presets[0]);
+    </script>
+  </body>
+</html>
