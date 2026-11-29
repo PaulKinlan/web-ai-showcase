@@ -1,0 +1,710 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/segformer-b2-finetuned-ade-512-512/basics/" />
+    <meta property="og:url" content="https://webai.show/models/segformer-b2-finetuned-ade-512-512/basics/" />
+    <title>Basics: MiT-B2 Resolution, Threshold &amp; ADE20K Category Ablation · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore nvidia/segformer-b2-finetuned-ade-512-512 (28.94 MB q8 WASM) from the inside: live input resolution ablation (256→768 px), area-threshold sweep, overlay mode ablation, ADE20K super-category breakdown, and class-pixel histogram."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../segformer-b2.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗺️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">SegFormer-B2 (ADE20K)</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="sf-badges">
+        <span class="sf-badge">use case · basics</span>
+        <span class="sf-badge sf-badge-accent">Xenova/segformer-b2-finetuned-ade-512-512 · q8 WASM</span>
+        <span class="sf-badge">Resolution &amp; threshold ablation</span>
+        <span class="sf-badge sf-badge-warn">NVIDIA Source Code License</span>
+      </div>
+      <h1>Basics: MiT-B2 Resolution, Threshold &amp; ADE20K Category Breakdown</h1>
+      <p class="lede">
+        Test how input detail (`256px` → `768px`) before the <code>512×512</code> preprocessor resize affects
+        tiny-object discovery and pixel agreement, sweep minimum area thresholds, switch overlay modes,
+        and inspect the 6 ADE20K semantic super-categories and class-pixel histogram.
+      </p>
+      <nav class="ladder-nav" aria-label="SegFormer-B2 use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="./" aria-current="page">Basics: MiT-B2 Ablation &amp; Categories</a>
+        <a href="../practical/">Practical: Batch Scene Inventory</a>
+        <a href="../wild/">Wild: Robustness Stress Suite</a>
+        <a href="../multi-model/">Multi-model: SegFormer-B2 vs B0</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="bench-h">
+        <h2 id="bench-h">1 · Paper benchmarks: MiT-B2 vs MiT-B0 on ADE20K</h2>
+        <p class="muted">
+          Published ADE20K validation metrics from Xie et al. (arXiv:2105.15203): expanding the hierarchical
+          transformer backbone from B0 to B2 adds +9.1 single-scale mIoU using the same all-MLP decoder design.
+        </p>
+        <div class="sf-table-wrap">
+          <table class="sf-table">
+            <caption>SegFormer ADE20K validation benchmarks (512×512 crop)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Model</th>
+                <th scope="col">Params (Enc / Dec)</th>
+                <th scope="col">FLOPs</th>
+                <th scope="col">Single-scale mIoU</th>
+                <th scope="col">Multi-scale mIoU</th>
+                <th scope="col">ONNX q8</th>
+              </tr>
+            </thead>
+            <tbody id="bench-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h">2 · Resolution, threshold &amp; overlay ablation lab</h2>
+        <div id="model-loader"></div>
+
+        <div class="sf-samples sample-strip" id="samples" role="group" aria-label="Curated zero-person scenes"></div>
+
+        <label class="sf-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop, paste, or choose your own photo</strong>
+          <span class="muted">Ctrl/⌘ + V paste and live camera snapshot work too. Processed 100% locally.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Choose a photo for SegFormer-B2 ablation" />
+        </label>
+
+        <div class="sf-row">
+          <button id="cam-open-btn" type="button" class="secondary">Take photo</button>
+          <button id="run-res-btn" type="button" class="primary" disabled>Run 4-resolution ablation (256→768 px)</button>
+        </div>
+
+        <div class="sf-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device.</p>
+          <div class="sf-row">
+            <button id="cam-snap-btn" type="button" class="primary" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" type="button" class="secondary">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <div class="sf-chips" id="res-chips" role="group" aria-label="Active input max-edge resolution"></div>
+        <div class="sf-chips" id="mode-chips" role="group" aria-label="Overlay presentation mode"></div>
+
+        <div class="sf-row">
+          <div class="sf-field">
+            <label for="opacity">Overlay opacity: <output id="opacity-out" for="opacity">60%</output></label>
+            <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.6" />
+          </div>
+          <div class="sf-field">
+            <label for="min-cov">Minimum class share: <output id="min-cov-out" for="min-cov">0.00%</output></label>
+            <input id="min-cov" type="range" min="0" max="10" step="0.25" value="0" />
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading a curated scene…</p>
+
+        <div class="sf-stage">
+          <canvas id="stage" role="img" aria-label="SegFormer-B2 ablation canvas output"></canvas>
+        </div>
+
+        <div class="sf-metrics" aria-label="Active ablation metrics">
+          <div class="sf-metric"><span>Active feed edge</span><strong id="m-edge">–</strong></div>
+          <div class="sf-metric"><span>Latency</span><strong id="m-ms">–</strong></div>
+          <div class="sf-metric"><span>All classes</span><strong id="m-total">–</strong></div>
+          <div class="sf-metric"><span>Above threshold</span><strong id="m-kept">–</strong></div>
+          <div class="sf-metric"><span>Tiny (&lt;2% area)</span><strong id="m-tiny">–</strong></div>
+          <div class="sf-metric"><span>Top category</span><strong id="m-cat">–</strong></div>
+        </div>
+
+        <div class="sf-compare-grid">
+          <div class="sf-table-wrap">
+            <table class="sf-table">
+              <caption>Input resolution ablation (measured live vs 512 px reference)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Max edge</th>
+                  <th scope="col">Classes</th>
+                  <th scope="col">Tiny (&lt;2%)</th>
+                  <th scope="col">Pixel agree vs 512</th>
+                  <th scope="col">Latency</th>
+                </tr>
+              </thead>
+              <tbody id="res-tbody"><tr><td colspan="5" class="muted">Run the 4-resolution ablation or click a resolution chip.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="sf-table-wrap">
+            <table class="sf-table">
+              <caption>Area-threshold sweep (press a row to apply)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Min share</th>
+                  <th scope="col">Classes</th>
+                  <th scope="col">Tiny kept</th>
+                  <th scope="col">Retained area</th>
+                </tr>
+              </thead>
+              <tbody id="sweep-tbody"><tr><td colspan="4" class="muted">Load the model to sweep area thresholds.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="cat-h">
+        <h2 id="cat-h">3 · ADE20K top-category breakdown &amp; class-pixel histogram</h2>
+        <div class="sf-compare-grid">
+          <div class="sf-table-wrap">
+            <table class="sf-table">
+              <caption>ADE20K semantic super-category coverage</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Category</th>
+                  <th scope="col">Classes</th>
+                  <th scope="col">Share</th>
+                  <th scope="col">Top labels</th>
+                </tr>
+              </thead>
+              <tbody id="cat-tbody"><tr><td colspan="4" class="muted">Load the model to summarize categories.</td></tr></tbody>
+            </table>
+          </div>
+          <article class="sf-compare-card" aria-labelledby="hist-h">
+            <h3 id="hist-h">Class-pixel area histogram</h3>
+            <div id="hist"></div>
+          </article>
+        </div>
+        <details class="show-code" data-src="../segformer-b2-core.mjs" data-lines="750-765" data-label="segformer-b2-core.mjs — summarizePixelHistogram()">
+          <summary>Show the code — class-pixel area distribution histogram</summary>
+        </details>
+        <details class="show-code" data-src="../segformer-b2-core.mjs" data-lines="767-781" data-label="segformer-b2-core.mjs — thresholdCoverageSweep()">
+          <summary>Show the code — area-threshold survival sweep</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        compareAdeLabelMaps,
+        DEFAULT_OPACITY,
+        filterClasses,
+        PAPER_BENCHMARKS,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+        summarizeCategoryBreakdown,
+        summarizePixelHistogram,
+        thresholdCoverageSweep,
+        TINY_CLASS_THRESHOLD_PCT,
+      } from "../segformer-b2-core.mjs";
+      import {
+        drawSegmentationScene,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        releaseResultResources,
+        renderPixelHistogram,
+        renderPresetStrip,
+        resolveMediaUrl,
+        SegformerB2Engine,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../segformer-b2-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const opacityRange = $("opacity");
+      const minCovRange = $("min-cov");
+
+      const RESOLUTIONS = [256, 384, 512, 768];
+      const MODES = [
+        { id: "blended", label: "Blended overlay" },
+        { id: "mask", label: "Pure argmax mask" },
+        { id: "spotlight", label: "Spotlight top class" },
+      ];
+
+      const engine = new SegformerB2Engine();
+      let modelReady = false;
+      let busy = false;
+      let suiteRunning = false;
+      let isReading = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let activeEdge = 512;
+      let activeMode = "blended";
+      const runsByEdge = new Map();
+
+      const isLocked = () => busy || suiteRunning || isReading;
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function cell(text, cls) {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      }
+
+      function emptyRow(tbody, cols, text) {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      }
+
+      $("bench-tbody").replaceChildren(...PAPER_BENCHMARKS.map((b) => {
+        const tr = document.createElement("tr");
+        if (b.id === "b2") tr.setAttribute("aria-current", "true");
+        tr.append(
+          cell(b.label),
+          cell(`${b.paramsM}M (${b.encoderParamsM}M / ${b.decoderParamsM}M)`, "sf-mono"),
+          cell(`${b.gflops}G`, "sf-mono"),
+          cell(`${b.mIoUSS.toFixed(1)}%`, "sf-mono"),
+          cell(`${b.mIoUMS.toFixed(1)}%`, "sf-mono"),
+          cell(`${b.q8MB.toFixed(2)} MB`, "sf-mono"),
+        );
+        return tr;
+      }));
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: isLocked,
+        onSnapshot: (snapCanvas) => {
+          imgSeq += 1;
+          clearInputError();
+          strip.markActive("");
+          $("drop-title").textContent = `Camera snapshot (${snapCanvas.width}×${snapCanvas.height})`;
+          void setSource(snapCanvas, "camera-snapshot.png");
+        },
+      });
+
+      function clearRuns() {
+        for (const r of runsByEdge.values()) releaseResultResources(r);
+        runsByEdge.clear();
+      }
+
+      function renderChips() {
+        $("res-chips").replaceChildren(...RESOLUTIONS.map((edge) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sf-chip";
+          btn.textContent = edge === 512 ? `${edge} px (native)` : `${edge} px`;
+          btn.setAttribute("aria-pressed", activeEdge === edge ? "true" : "false");
+          btn.disabled = isLocked();
+          btn.addEventListener("click", () => {
+            activeEdge = edge;
+            renderChips();
+            if (runsByEdge.has(edge)) render();
+            else if (modelReady && source) void runAtEdge(edge);
+          });
+          return btn;
+        }));
+        $("mode-chips").replaceChildren(...MODES.map((m) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sf-chip";
+          btn.textContent = m.label;
+          btn.setAttribute("aria-pressed", activeMode === m.id ? "true" : "false");
+          btn.addEventListener("click", () => {
+            activeMode = m.id;
+            renderChips();
+            render();
+          });
+          return btn;
+        }));
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        fileInput.disabled = locked;
+        strip.setDisabled(locked);
+        camCtl.sync();
+        $("run-res-btn").disabled = !modelReady || locked || !source;
+        renderChips();
+      }
+
+      function render() {
+        const opacity = Number(opacityRange.value);
+        const minCov = Number(minCovRange.value);
+        $("opacity-out").textContent = `${Math.round(opacity * 100)}%`;
+        $("min-cov-out").textContent = `${minCov.toFixed(2)}%`;
+
+        const activeRun = runsByEdge.get(activeEdge) || null;
+        if (source) {
+          const shown = activeRun ? filterClasses(activeRun.classes, { minCoveragePct: minCov }) : [];
+          const allowed = activeRun && minCov > 0 ? new Set(shown.map((c) => c.id)) : null;
+          const spotlightId = activeMode === "spotlight" && shown[0] ? shown[0].id : null;
+          drawSegmentationScene($("stage"), source, activeRun, {
+            opacity,
+            mapOnly: activeMode === "mask",
+            highlightClassId: spotlightId,
+            allowedClassIds: allowed,
+          });
+        }
+
+        if (!activeRun) {
+          for (const id of ["m-edge", "m-ms", "m-total", "m-kept", "m-tiny", "m-cat"]) $(id).textContent = "–";
+          emptyRow($("res-tbody"), 5, modelReady ? "Run the 4-resolution ablation or click a resolution chip." : "Load the model to run resolution ablation.");
+          emptyRow($("sweep-tbody"), 4, modelReady ? "Segmenting…" : "Load the model to sweep area thresholds.");
+          emptyRow($("cat-tbody"), 4, modelReady ? "Segmenting…" : "Load the model to summarize categories.");
+          renderPixelHistogram($("hist"), { bins: [], total: 0 });
+          syncControls();
+          return;
+        }
+
+        const kept = filterClasses(activeRun.classes, { minCoveragePct: minCov });
+        const tinyCount = kept.filter((c) => c.coveragePct < TINY_CLASS_THRESHOLD_PCT).length;
+        const cats = summarizeCategoryBreakdown(kept);
+
+        $("m-edge").textContent = `${activeEdge} px (${activeRun.width}×${activeRun.height})`;
+        $("m-ms").textContent = `${activeRun.ms} ms`;
+        $("m-total").textContent = String(activeRun.classCount);
+        $("m-kept").textContent = String(kept.length);
+        $("m-tiny").textContent = String(tinyCount);
+        $("m-cat").textContent = cats[0] && cats[0].classCount ? `${cats[0].category} (${(cats[0].coverage * 100).toFixed(1)}%)` : "–";
+
+        const ref512 = runsByEdge.get(512) || null;
+        $("res-tbody").replaceChildren(...RESOLUTIONS.map((edge) => {
+          const r = runsByEdge.get(edge);
+          const tr = document.createElement("tr");
+          if (edge === activeEdge) tr.setAttribute("aria-current", "true");
+          if (!r) {
+            tr.append(
+              cell(`${edge} px`, "sf-mono"),
+              cell("–", "sf-mono"),
+              cell("–", "sf-mono"),
+              cell("pending", "muted"),
+              cell("–", "sf-mono"),
+            );
+            return tr;
+          }
+          let agreeTxt = edge === 512 ? "reference" : "run 512 px";
+          if (edge !== 512 && ref512) {
+            // Compare in the 512px reference coordinate frame by upsampling/downsampling nearest-neighbor
+            const scaled = new Int16Array(ref512.width * ref512.height);
+            for (let y = 0; y < ref512.height; y++) {
+              const sy = Math.min(r.height - 1, Math.floor((y * r.height) / ref512.height));
+              for (let x = 0; x < ref512.width; x++) {
+                const sx = Math.min(r.width - 1, Math.floor((x * r.width) / ref512.width));
+                scaled[y * ref512.width + x] = r.adeMap[sy * r.width + sx];
+              }
+            }
+            const cmp = compareAdeLabelMaps(ref512.adeMap, scaled, ref512.width, ref512.height);
+            agreeTxt = `${(cmp.pixelAccuracy * 100).toFixed(1)}%`;
+          }
+          const tiny = r.classes.filter((c) => c.coveragePct < TINY_CLASS_THRESHOLD_PCT).length;
+          tr.append(
+            cell(`${edge} px (${r.width}×${r.height})`, "sf-mono"),
+            cell(String(r.classCount), "sf-mono"),
+            cell(String(tiny), "sf-mono"),
+            cell(agreeTxt, "sf-mono"),
+            cell(`${r.ms} ms`, "sf-mono"),
+          );
+          return tr;
+        }));
+
+        const sweep = thresholdCoverageSweep(activeRun.classes);
+        $("sweep-tbody").replaceChildren(...sweep.map((row) => {
+          const tr = document.createElement("tr");
+          if (Math.abs(row.minCoveragePct - minCov) < 0.01) tr.setAttribute("aria-current", "true");
+          const tdBtn = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary";
+          btn.textContent = `${row.minCoveragePct.toFixed(2)}%`;
+          btn.setAttribute("aria-label", `Apply minimum class share ${row.minCoveragePct.toFixed(2)}%`);
+          btn.addEventListener("click", () => {
+            minCovRange.value = String(row.minCoveragePct);
+            render();
+          });
+          tdBtn.append(btn);
+          tr.append(
+            tdBtn,
+            cell(String(row.classCount), "sf-mono"),
+            cell(String(row.tinyCount), "sf-mono"),
+            cell(`${row.retainedCoveragePct.toFixed(1)}%`, "sf-mono"),
+          );
+          return tr;
+        }));
+
+        $("cat-tbody").replaceChildren(...cats.filter((c) => c.classCount > 0).map((c) => {
+          const tr = document.createElement("tr");
+          tr.append(
+            cell(c.category),
+            cell(String(c.classCount), "sf-mono"),
+            cell(`${(c.coverage * 100).toFixed(1)}%`, "sf-mono"),
+            cell(c.topLabels.join(", ")),
+          );
+          return tr;
+        }));
+
+        renderPixelHistogram($("hist"), summarizePixelHistogram(kept));
+        syncControls();
+      }
+
+      async function runAtEdge(edge, { silent = false } = {}) {
+        if (!modelReady || !source || busy) return null;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        if (!silent) setStatus(`Segmenting ${sourceLabel} at ${edge} px max edge…`);
+        try {
+          const prep = prepareRgb(source, { maxEdge: edge });
+          const res = await engine.segment({
+            rgb: prep.rgb,
+            width: prep.width,
+            height: prep.height,
+          });
+          if (mySeq !== runSeq) {
+            releaseResultResources(res);
+            return null;
+          }
+          releaseResultResources(runsByEdge.get(edge));
+          runsByEdge.set(edge, res);
+          render();
+          if (!silent) {
+            setStatus(`Segmented ${edge} px (${res.width}×${res.height}): ${res.classCount} classes in ${res.ms} ms.`, "ok");
+          }
+          return res;
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return null;
+          clearRuns();
+          render();
+          setStatus(`Segmentation failed: ${err?.message || err}`, "err");
+          return null;
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runResolutionSuite() {
+        if (!modelReady || !source || isLocked()) return;
+        clearInputError();
+        suiteRunning = true;
+        const suiteSrc = source;
+        syncControls();
+        try {
+          for (const edge of RESOLUTIONS) {
+            if (!modelReady || source !== suiteSrc) break;
+            activeEdge = edge;
+            renderChips();
+            setStatus(`Resolution ablation: running ${edge} px on ${sourceLabel}…`);
+            const res = await runAtEdge(edge, { silent: true });
+            if (!res) break;
+            await yieldToMain();
+          }
+          if (runsByEdge.size === RESOLUTIONS.length) {
+            setStatus(`Completed 4-resolution ablation (${RESOLUTIONS.join(" / ")} px) on ${sourceLabel}.`, "ok");
+          }
+        } finally {
+          suiteRunning = false;
+          syncControls();
+        }
+      }
+
+      function revokeObjectUrl() {
+        if (!objectUrl) return;
+        try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+        objectUrl = null;
+      }
+
+      async function setSource(newSource, label, url = null) {
+        clearInputError();
+        revokeObjectUrl();
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        runSeq += 1;
+        busy = false;
+        suiteRunning = false;
+        clearRuns();
+        render();
+        if (modelReady) await runAtEdge(activeEdge);
+        else setStatus(`"${label}" ready — download/load SegFormer-B2 above to run ablation.`);
+      }
+
+      async function selectSample(sample) {
+        if (isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive(sample.id);
+        $("drop-title").textContent = "Drop, paste, or choose your own photo";
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          isReading = false;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) {
+            clearRuns();
+            render();
+            setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive("");
+        setStatus(`Decoding "${file.name || "image"}"…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+            return;
+          }
+          isReading = false;
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) {
+            clearRuns();
+            render();
+            setStatus(`Image error: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+      }
+
+      const strip = renderPresetStrip(
+        $("samples"),
+        SAMPLE_PHOTOS.slice(0, 6),
+        (s) => void selectSample(s),
+        { activeId: SAMPLE_PHOTOS[0].id },
+      );
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked,
+        onReject: (msg, { locked = false } = {}) => setStatus(msg, locked ? "" : "err"),
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: isLocked });
+
+      opacityRange.addEventListener("input", render);
+      minCovRange.addEventListener("input", render);
+      $("run-res-btn").addEventListener("click", () => void runResolutionSuite());
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SegFormer-B2 (ADE20K)",
+        model: {
+          modelId: "Xenova/segformer-b2-finetuned-ade-512-512",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          if (!statusEl.classList.contains("err")) {
+            setStatus("SegFormer-B2 ready (WASM q8, 28.94 MB).");
+            if (source) void runAtEdge(activeEdge);
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          clearRuns();
+          render();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          engine.dispose("SegFormer-B2 released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          clearRuns();
+          render();
+          setStatus("SegFormer-B2 released from memory. Reload to keep running ablations.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        camCtl.destroy();
+        revokeObjectUrl();
+        clearRuns();
+        engine.dispose("Page closed");
+      });
+
+      opacityRange.value = String(DEFAULT_OPACITY);
+      renderChips();
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>

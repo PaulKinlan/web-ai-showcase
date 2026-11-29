@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/segformer-b2-finetuned-ade-512-512/wild/" />
+    <meta property="og:url" content="https://webai.show/models/segformer-b2-finetuned-ade-512-512/wild/" />
+    <title>Wild: SegFormer-B2 Robustness Stress Suite · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test nvidia/segformer-b2-finetuned-ade-512-512 (28.94 MB q8 WASM) across downscale, motion blur, low light, contrast haze, border crop, JPEG blockiness, and custom occlusion — measuring live pixel agreement and class IoU retention."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../segformer-b2.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗺️</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">SegFormer-B2 (ADE20K)</a>
+      <span aria-hidden="true">/</span>
+      <span>Wild</span>
+    </nav>
+
+    <header>
+      <div class="sf-badges">
+        <span class="sf-badge">use case · wild</span>
+        <span class="sf-badge sf-badge-accent">Xenova/segformer-b2-finetuned-ade-512-512 · q8 WASM</span>
+        <span class="sf-badge">Empirical IoU &amp; pixel-retention probes</span>
+        <span class="sf-badge sf-badge-warn">NVIDIA Source Code License</span>
+      </div>
+      <h1>Wild: Empirical Robustness Stress Suite</h1>
+      <p class="lede">
+        Every perturbation renders deterministically in the exact same bounded <code>(W × H)</code> frame as the
+        clean baseline, runs SegFormer-B2 live in a Web Worker, and computes per-pixel class agreement,
+        mean class IoU retention, and tiny-object survival against the clean segmentation map.
+      </p>
+      <nav class="ladder-nav" aria-label="SegFormer-B2 use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="../basics/">Basics: MiT-B2 Ablation &amp; Categories</a>
+        <a href="../practical/">Practical: Batch Scene Inventory</a>
+        <a href="./" aria-current="page">Wild: Robustness Stress Suite</a>
+        <a href="../multi-model/">Multi-model: SegFormer-B2 vs B0</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="probe-h">
+        <h2 id="probe-h">1 · Select scene &amp; degradation probe</h2>
+        <div id="model-loader"></div>
+
+        <div class="sf-samples sample-strip" id="samples" role="group" aria-label="Curated zero-person scenes"></div>
+
+        <label class="sf-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop, paste, or choose your own photo to stress-test</strong>
+          <span class="muted">Ctrl/⌘ + V paste and live camera snapshot work too. Everything stays on this device.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Choose a photo for SegFormer-B2 robustness stress suite" />
+        </label>
+
+        <div class="sf-row">
+          <button id="cam-open-btn" type="button" class="secondary">Take photo</button>
+          <button id="run-probe-btn" type="button" class="primary" disabled>Run active probe</button>
+          <button id="run-suite-btn" type="button" class="secondary" disabled>Run all 6 probes</button>
+          <button id="cancel-btn" type="button" class="secondary" hidden>Cancel suite</button>
+          <button id="exp-json" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <div class="sf-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device.</p>
+          <div class="sf-row">
+            <button id="cam-snap-btn" type="button" class="primary" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" type="button" class="secondary">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <div class="sf-chips" id="probe-chips" role="group" aria-label="Degradation probe presets"></div>
+
+        <div class="sf-row">
+          <div class="sf-field">
+            <label for="blur-r">Motion / defocus blur (px): <output id="blur-out" for="blur-r">0.0</output></label>
+            <input id="blur-r" type="range" min="0" max="6" step="0.5" value="0" />
+          </div>
+          <div class="sf-field">
+            <label for="bright-r">Brightness (%): <output id="bright-out" for="bright-r">100</output></label>
+            <input id="bright-r" type="range" min="25" max="140" step="5" value="100" />
+          </div>
+          <div class="sf-field">
+            <label for="contrast-r">Contrast (%): <output id="contrast-out" for="contrast-r">100</output></label>
+            <input id="contrast-r" type="range" min="35" max="150" step="5" value="100" />
+          </div>
+          <div class="sf-field">
+            <label for="occ-r">Center occlusion (%): <output id="occ-out" for="occ-r">0</output></label>
+            <input id="occ-r" type="range" min="0" max="50" step="5" value="0" />
+          </div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading a curated scene…</p>
+
+        <div class="sf-compare-grid">
+          <article class="sf-compare-card" aria-labelledby="base-h">
+            <h3 id="base-h">Clean baseline mask</h3>
+            <canvas id="base-canvas" role="img" aria-label="Clean baseline semantic segmentation mask"></canvas>
+          </article>
+          <article class="sf-compare-card" aria-labelledby="deg-h">
+            <h3 id="deg-h">Degraded probe mask</h3>
+            <canvas id="probe-canvas" role="img" aria-label="Degraded probe semantic segmentation mask"></canvas>
+          </article>
+          <article class="sf-compare-card" aria-labelledby="diff-h">
+            <h3 id="diff-h">Pixel agreement map (green = match, red = flip)</h3>
+            <canvas id="diff-canvas" role="img" aria-label="Pixel-level semantic label agreement heatmap"></canvas>
+          </article>
+        </div>
+
+        <div class="sf-metrics" aria-label="Probe retention metrics">
+          <div class="sf-metric"><span>Pixel agreement</span><strong id="m-acc">–</strong></div>
+          <div class="sf-metric"><span>Mean class IoU</span><strong id="m-miou">–</strong></div>
+          <div class="sf-metric"><span>Baseline classes</span><strong id="m-base">–</strong></div>
+          <div class="sf-metric"><span>Probe classes</span><strong id="m-probe">–</strong></div>
+          <div class="sf-metric"><span>Shared classes</span><strong id="m-shared">–</strong></div>
+          <div class="sf-metric"><span>Tiny (&lt;2%) base→probe</span><strong id="m-tiny">–</strong></div>
+          <div class="sf-metric"><span>Probe latency</span><strong id="m-ms">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="table-h">
+        <h2 id="table-h">2 · Empirical robustness ledger</h2>
+        <div class="sf-table-wrap">
+          <table class="sf-table">
+            <caption>Measured pixel agreement &amp; mean class IoU retention across degradation probes</caption>
+            <thead>
+              <tr>
+                <th scope="col">Probe</th>
+                <th scope="col">Kind</th>
+                <th scope="col">Pixel agree</th>
+                <th scope="col">Mean IoU</th>
+                <th scope="col">Shared / Base</th>
+                <th scope="col">Tiny kept</th>
+                <th scope="col">Latency</th>
+              </tr>
+            </thead>
+            <tbody id="suite-tbody">
+              <tr><td colspan="7" class="muted">Run the active probe or full 6-probe suite to record robustness metrics.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="show-code" data-src="../segformer-b2-core.mjs" data-lines="856-951" data-label="segformer-b2-core.mjs — compareAdeLabelMaps()">
+          <summary>Show the code — per-pixel agreement, class IoU &amp; tiny-object metric engine</summary>
+        </details>
+        <details class="show-code" data-src="../segformer-b2-client.js" data-lines="628-698" data-label="segformer-b2-client.js — renderProbeFrame()">
+          <summary>Show the code — deterministic aligned-frame degradation renderer</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        compareAdeLabelMaps,
+        DEFAULT_MAX_EDGE,
+        formatComparisonJson,
+        SAMPLE_PHOTOS,
+        SIZE_MB,
+        WILD_DEGRADATION_PROBES,
+      } from "../segformer-b2-core.mjs";
+      import {
+        downloadText,
+        drawDiffHeatmap,
+        drawSegmentationScene,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        releaseResultResources,
+        renderProbeFrame,
+        renderPresetStrip,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        SegformerB2Engine,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../segformer-b2-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const fileInput = $("file-input");
+      const blurR = $("blur-r");
+      const brightR = $("bright-r");
+      const contrastR = $("contrast-r");
+      const occR = $("occ-r");
+
+      const engine = new SegformerB2Engine();
+      let modelReady = false;
+      let busy = false;
+      let suiteRunning = false;
+      let cancelRequested = false;
+      let isReading = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let activeProbeId = "low-light";
+      let baselineRun = null;
+      let probeRun = null;
+      const suiteResults = new Map();
+
+      const isLocked = () => busy || suiteRunning || isReading;
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      function resetProbeMetrics() {
+        for (const id of ["m-acc", "m-miou", "m-base", "m-probe", "m-shared", "m-tiny", "m-ms"]) {
+          $(id).textContent = "–";
+        }
+      }
+
+      function clearSuiteResults() {
+        releaseResultResources(baselineRun?.result);
+        releaseResultResources(probeRun?.result);
+        for (const entry of suiteResults.values()) releaseResultResources(entry.result);
+        baselineRun = null;
+        probeRun = null;
+        suiteResults.clear();
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: isLocked,
+        onSnapshot: (snapCanvas) => {
+          imgSeq += 1;
+          clearInputError();
+          strip.markActive("");
+          $("drop-title").textContent = `Camera snapshot (${snapCanvas.width}×${snapCanvas.height})`;
+          void setSource(snapCanvas, "camera-snapshot.png");
+        },
+      });
+
+      function currentProbeSpec() {
+        const preset = WILD_DEGRADATION_PROBES.find((p) => p.id === activeProbeId);
+        if (preset) return preset;
+        return {
+          id: "custom",
+          label: "Custom perturbation",
+          kind: "Custom",
+          scale: 1,
+          blurPx: Number(blurR.value) || 0,
+          brightnessPct: Number(brightR.value) || 100,
+          contrastPct: Number(contrastR.value) || 100,
+          occFraction: (Number(occR.value) || 0) / 100,
+          borderCropFrac: 0,
+          jpegDownscale: 1,
+        };
+      }
+
+      function applyProbeSliders(spec) {
+        blurR.value = String(spec.blurPx || 0);
+        brightR.value = String(spec.brightnessPct || 100);
+        contrastR.value = String(spec.contrastPct || 100);
+        occR.value = String(Math.round((spec.occFraction || 0) * 100));
+        $("blur-out").textContent = Number(blurR.value).toFixed(1);
+        $("bright-out").textContent = String(brightR.value);
+        $("contrast-out").textContent = String(contrastR.value);
+        $("occ-out").textContent = String(occR.value);
+      }
+
+      function renderProbeChips() {
+        const chips = WILD_DEGRADATION_PROBES.slice(1).map((p) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sf-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", activeProbeId === p.id ? "true" : "false");
+          btn.disabled = isLocked();
+          btn.addEventListener("click", () => {
+            activeProbeId = p.id;
+            releaseResultResources(probeRun?.result);
+            probeRun = null;
+            applyProbeSliders(p);
+            renderProbeChips();
+            drawPreviewPair();
+            if (modelReady && source && !isLocked()) void runSingleProbe(p);
+          });
+          return btn;
+        });
+        $("probe-chips").replaceChildren(...chips);
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        fileInput.disabled = locked;
+        strip.setDisabled(locked);
+        camCtl.sync();
+        blurR.disabled = locked;
+        brightR.disabled = locked;
+        contrastR.disabled = locked;
+        occR.disabled = locked;
+        $("run-probe-btn").disabled = !modelReady || locked || !source;
+        $("run-suite-btn").disabled = !modelReady || locked || !source;
+        $("cancel-btn").hidden = !suiteRunning;
+        $("exp-json").disabled = suiteResults.size === 0 && !probeRun;
+        renderProbeChips();
+      }
+
+      function renderSuiteTable() {
+        const tbody = $("suite-tbody");
+        if (!suiteResults.size) {
+          const tr = document.createElement("tr");
+          const td = cell("Run the active probe or full 6-probe suite to record robustness metrics.", "muted");
+          td.colSpan = 7;
+          tr.append(td);
+          tbody.replaceChildren(tr);
+          return;
+        }
+        tbody.replaceChildren(...[...suiteResults.values()].map((entry) => {
+          const tr = document.createElement("tr");
+          if (entry.probe.id === activeProbeId) tr.setAttribute("aria-current", "true");
+          tr.append(
+            cell(entry.probe.label),
+            cell(entry.probe.kind),
+            cell(`${(entry.cmp.pixelAccuracy * 100).toFixed(1)}%`, "sf-mono"),
+            cell(`${(entry.cmp.mIoU * 100).toFixed(1)}%`, "sf-mono"),
+            cell(`${entry.cmp.sharedCount} / ${baselineRun?.result?.classCount ?? entry.cmp.sharedCount + entry.cmp.aOnlyCount}`, "sf-mono"),
+            cell(`${entry.cmp.tinyCountB} / ${entry.cmp.tinyCountA}`, "sf-mono"),
+            cell(`${entry.result.ms} ms`, "sf-mono"),
+          );
+          return tr;
+        }));
+      }
+
+      function drawPreviewPair() {
+        $("blur-out").textContent = Number(blurR.value).toFixed(1);
+        $("bright-out").textContent = String(brightR.value);
+        $("contrast-out").textContent = String(contrastR.value);
+        $("occ-out").textContent = String(occR.value);
+
+        if (!source) {
+          resetProbeMetrics();
+          return;
+        }
+
+        const basePrep = baselineRun ? baselineRun.canvas : prepareRgb(source, { maxEdge: DEFAULT_MAX_EDGE }).canvas;
+        drawSegmentationScene($("base-canvas"), basePrep, baselineRun?.result || null, { opacity: 0.6 });
+
+        const spec = currentProbeSpec();
+        const probeValid = Boolean(probeRun && probeRun.probe.id === spec.id);
+        const probeFrame = probeValid
+          ? probeRun.canvas
+          : renderProbeFrame(source, spec, { maxEdge: DEFAULT_MAX_EDGE }).canvas;
+        drawSegmentationScene($("probe-canvas"), probeFrame, probeValid ? probeRun.result : null, { opacity: 0.6 });
+
+        if (baselineRun?.result && probeValid && probeRun?.result) {
+          const cmp = compareAdeLabelMaps(
+            baselineRun.result.adeMap,
+            probeRun.result.adeMap,
+            baselineRun.result.width,
+            baselineRun.result.height,
+          );
+          drawDiffHeatmap($("diff-canvas"), basePrep, cmp);
+          $("m-acc").textContent = `${(cmp.pixelAccuracy * 100).toFixed(1)}%`;
+          $("m-miou").textContent = `${(cmp.mIoU * 100).toFixed(1)}%`;
+          $("m-base").textContent = String(baselineRun.result.classCount);
+          $("m-probe").textContent = String(probeRun.result.classCount);
+          $("m-shared").textContent = String(cmp.sharedCount);
+          $("m-tiny").textContent = `${cmp.tinyCountA} → ${cmp.tinyCountB}`;
+          $("m-ms").textContent = `${probeRun.result.ms} ms`;
+        } else {
+          drawDiffHeatmap($("diff-canvas"), basePrep, null);
+          resetProbeMetrics();
+        }
+      }
+
+      async function ensureBaseline(mySeq) {
+        if (baselineRun) return baselineRun;
+        const prep = prepareRgb(source, { maxEdge: DEFAULT_MAX_EDGE });
+        const result = await engine.segment({ rgb: prep.rgb, width: prep.width, height: prep.height });
+        if (mySeq !== runSeq || !modelReady) {
+          releaseResultResources(result);
+          return null;
+        }
+        baselineRun = { canvas: prep.canvas, result };
+        return baselineRun;
+      }
+
+      async function runSingleProbe(spec, { silent = false } = {}) {
+        if (!modelReady || !source || busy) return null;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          if (!baselineRun) {
+            if (!silent) setStatus(`Computing clean baseline on ${sourceLabel}…`);
+            const base = await ensureBaseline(mySeq);
+            if (!base) return null;
+          }
+          if (!silent) setStatus(`Running probe "${spec.label}" on ${sourceLabel}…`);
+          const prep = renderProbeFrame(source, spec, { maxEdge: DEFAULT_MAX_EDGE });
+          const result = await engine.segment({ rgb: prep.rgb, width: prep.width, height: prep.height });
+          if (mySeq !== runSeq || !modelReady) {
+            releaseResultResources(result);
+            return null;
+          }
+          releaseResultResources(probeRun?.result);
+          probeRun = { probe: spec, canvas: prep.canvas, result };
+          const cmp = compareAdeLabelMaps(
+            baselineRun.result.adeMap,
+            result.adeMap,
+            baselineRun.result.width,
+            baselineRun.result.height,
+          );
+          if (suiteResults.has(spec.id)) releaseResultResources(suiteResults.get(spec.id).result);
+          suiteResults.set(spec.id, { probe: spec, result, cmp });
+          drawPreviewPair();
+          renderSuiteTable();
+          if (!silent) {
+            setStatus(
+              `Probe "${spec.label}": ${(cmp.pixelAccuracy * 100).toFixed(1)}% pixel agreement, ${(cmp.mIoU * 100).toFixed(1)}% mIoU (${result.ms} ms).`,
+              "ok",
+            );
+          }
+          return { probe: spec, result, cmp };
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return null;
+          clearSuiteResults();
+          drawPreviewPair();
+          renderSuiteTable();
+          setStatus(`Probe failed: ${err?.message || err}`, "err");
+          return null;
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runFullSuite() {
+        if (!modelReady || !source || isLocked()) return;
+        clearInputError();
+        suiteRunning = true;
+        cancelRequested = false;
+        const suiteSrc = source;
+        syncControls();
+        try {
+          for (const spec of WILD_DEGRADATION_PROBES.slice(1)) {
+            if (cancelRequested || !modelReady || source !== suiteSrc) break;
+            activeProbeId = spec.id;
+            applyProbeSliders(spec);
+            renderProbeChips();
+            setStatus(`Stress suite: running "${spec.label}"…`);
+            const res = await runSingleProbe(spec, { silent: true });
+            if (!res) break;
+            await yieldToMain();
+          }
+          if (cancelRequested) {
+            setStatus(`Stress suite cancelled (${suiteResults.size} probe(s) recorded).`);
+          } else if (modelReady && source === suiteSrc) {
+            setStatus(`Completed ${suiteResults.size}-probe robustness stress suite on ${sourceLabel}.`, "ok");
+          }
+        } finally {
+          suiteRunning = false;
+          cancelRequested = false;
+          syncControls();
+        }
+      }
+
+      function revokeObjectUrl() {
+        if (!objectUrl) return;
+        try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+        objectUrl = null;
+      }
+
+      async function setSource(newSource, label, url = null) {
+        clearInputError();
+        revokeObjectUrl();
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        runSeq += 1;
+        busy = false;
+        suiteRunning = false;
+        cancelRequested = false;
+        clearSuiteResults();
+        renderSuiteTable();
+        drawPreviewPair();
+        syncControls();
+        if (modelReady) await runSingleProbe(currentProbeSpec());
+        else setStatus(`"${label}" ready — download/load SegFormer-B2 above to run stress probes.`);
+      }
+
+      async function selectSample(sample) {
+        if (isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive(sample.id);
+        $("drop-title").textContent = "Drop, paste, or choose your own photo to stress-test";
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          isReading = false;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) {
+            clearSuiteResults();
+            renderSuiteTable();
+            drawPreviewPair();
+            setStatus(`Could not load sample: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive("");
+        setStatus(`Decoding "${file.name || "image"}"…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+            return;
+          }
+          isReading = false;
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) {
+            clearSuiteResults();
+            renderSuiteTable();
+            drawPreviewPair();
+            setStatus(`Image error: ${err?.message || err}`, "err");
+          }
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+      }
+
+      const strip = renderPresetStrip(
+        $("samples"),
+        SAMPLE_PHOTOS.slice(0, 6),
+        (s) => void selectSample(s),
+        { activeId: SAMPLE_PHOTOS[0].id },
+      );
+
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked,
+        onReject: (msg, { locked = false } = {}) => setStatus(msg, locked ? "" : "err"),
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: isLocked });
+
+      for (const slider of [blurR, brightR, contrastR, occR]) {
+        slider.addEventListener("input", () => {
+          activeProbeId = "custom";
+          releaseResultResources(probeRun?.result);
+          probeRun = null;
+          renderProbeChips();
+          drawPreviewPair();
+          syncControls();
+        });
+      }
+
+      $("run-probe-btn").addEventListener("click", () => void runSingleProbe(currentProbeSpec()));
+      $("run-suite-btn").addEventListener("click", () => void runFullSuite());
+      $("cancel-btn").addEventListener("click", () => {
+        if (!suiteRunning) return;
+        cancelRequested = true;
+        setStatus("Cancelling after active probe completes…");
+      });
+
+      $("exp-json").addEventListener("click", () => {
+        const probes = [...suiteResults.values()].map((e) => ({
+          id: e.probe.id,
+          label: e.probe.label,
+          kind: e.probe.kind,
+          pixelAccuracy: Number(e.cmp.pixelAccuracy.toFixed(4)),
+          mIoU: Number(e.cmp.mIoU.toFixed(4)),
+          sharedClasses: e.cmp.sharedCount,
+          tinyBaseline: e.cmp.tinyCountA,
+          tinyProbe: e.cmp.tinyCountB,
+          ms: e.result.ms,
+        }));
+        downloadText(
+          formatComparisonJson({ image: sourceLabel, probes }),
+          "segformer-b2-robustness-suite.json",
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SegFormer-B2 (ADE20K)",
+        model: {
+          modelId: "Xenova/segformer-b2-finetuned-ade-512-512",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          if (!statusEl.classList.contains("err")) {
+            setStatus("SegFormer-B2 ready (WASM q8, 28.94 MB).");
+            if (source && !isLocked()) void runSingleProbe(currentProbeSpec());
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          cancelRequested = false;
+          clearSuiteResults();
+          renderSuiteTable();
+          drawPreviewPair();
+          syncControls();
+          if (!err?.isDisposed) {
+            setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          cancelRequested = false;
+          engine.dispose("SegFormer-B2 released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          suiteRunning = false;
+          cancelRequested = false;
+          clearSuiteResults();
+          renderSuiteTable();
+          drawPreviewPair();
+          syncControls();
+          setStatus("SegFormer-B2 released from memory. Reload to keep running probes.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        camCtl.destroy();
+        revokeObjectUrl();
+        revokePendingDownloads();
+        clearSuiteResults();
+        engine.dispose("Page closed");
+      });
+
+      applyProbeSliders(currentProbeSpec());
+      renderProbeChips();
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>
