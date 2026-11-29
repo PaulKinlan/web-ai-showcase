@@ -16,6 +16,7 @@ import {
   cinemaWobble,
   clamp,
   clientToNormalized,
+  cloudCacheKey,
   colorizeDepthView,
   computeBoundedSize,
   computeDa3Grid,
@@ -272,6 +273,12 @@ test("RGBD point cloud: identity orbit reproduces pixels; confidence/far pruning
   }
   assert.ok(minZ < 2 - 0.5);
   assert.equal(dimmed, popped.count - 1);
+  // cloudCacheKey distinguishes "cloud" (isolate: false) vs "cutout" (isolate: true) so they never alias.
+  const kCloud = cloudCacheKey({ depthVersion: 1, maskVersion: 2, density: 2, conf: 10, relief: 1, pop: 0.6, mode: "cloud" });
+  const kCutout = cloudCacheKey({ depthVersion: 1, maskVersion: 2, density: 2, conf: 10, relief: 1, pop: 0.6, mode: "cutout" });
+  assert.notEqual(kCloud, kCutout);
+  const nonIsolated = buildPointCloud({ depth: new Float32Array(w * h).fill(2), rgba: solidRgba(w, h, [200, 100, 50]), width: w, height: h, step: 1, farClip: 1, mask, maskWidth: w, maskHeight: h, pop: 1, isolate: false });
+  assert.notDeepEqual([...nonIsolated.colors], [...popped.colors]);
   assert.throws(() => buildPointCloud({ depth: new Float32Array(3), rgba, width: w, height: h }), /Depth field/);
 });
 
@@ -643,6 +650,24 @@ test("createCamGuard aborts late getUserMedia streams, catches play() rejection,
   await assert.rejects(() => guard4.start(null), (e) => e.code === "UNSUPPORTED");
   guard4.destroy();
   assert.equal(w4.has("pagehide"), false);
+
+  // Fallback getUserMedia rejecting after stop() resolves cleanly as { aborted: true, stream: null }.
+  let rejectFallback;
+  let calls = 0;
+  const guard5 = createCamGuard({
+    getUserMedia: () => {
+      calls++;
+      if (calls === 1) return Promise.reject(Object.assign(new Error("overconstrained"), { name: "ConstraintNotSatisfiedError" }));
+      return new Promise((_, rej) => (rejectFallback = rej));
+    },
+    win: fakeWindow(),
+  });
+  const pFallback = guard5.start(video);
+  await tick();
+  guard5.stop();
+  rejectFallback(new Error("late fallback failure"));
+  assert.deepEqual(await pFallback, { aborted: true, stream: null });
+
   assert.match(classifyCameraError({ name: "NotAllowedError" }), /denied/);
   assert.match(classifyCameraError({ code: "UNSUPPORTED" }), /HTTPS/);
 });
@@ -789,6 +814,9 @@ test("photo-3d sources: tokens only, zero innerHTML, literal modelIds, reused au
   assert.match(js, /modelId: "onnx-community\/EdgeTAM-ONNX"/);
   assert.equal((js.match(/group: false/g) || []).length, 2);
   assert.match(js, /pagehide/);
+  assert.match(js, /clearInterval\(frameTimer\)/);
+  assert.match(js, /e\.defaultPrevented \|\| state\.busy\.depth/);
+  assert.match(js, /cloudCacheKey/);
   assert.match(js, /launchQueue/);
   assert.match(js, /prefers-reduced-motion/);
   assert.match(js, /scheduler\?\.yield/);

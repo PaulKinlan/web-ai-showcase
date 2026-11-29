@@ -1247,3 +1247,16 @@ export function exportStem(label) {
     .slice(0, 40);
   return `photo-3d-${s || "photo"}`;
 }
+
+/** Cache key for buildPointCloud: distinguishes "cutout" (isolate: true) from "cloud" (isolate: false). */
+export function cloudCacheKey({
+  depthVersion = 0,
+  maskVersion = 0,
+  density = 2,
+  conf = 10,
+  relief = 1,
+  pop = 0.6,
+  mode = "cloud",
+} = {}) {
+  return [depthVersion, maskVersion, density, conf, relief, pop, mode === "cutout" ? "iso" : ""].join("|");
+}

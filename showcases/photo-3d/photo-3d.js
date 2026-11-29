@@ -18,6 +18,7 @@ import {
   cinemaWobble,
   clamp,
   clientToNormalized,
+  cloudCacheKey,
   colorizeDepthView,
   computeBoundedSize,
   computeDa3Grid,
@@ -298,8 +299,13 @@ export function createCamGuard({
       stream = await getUserMedia(constraints);
     } catch (err) {
       if (myGen !== startGen) return { aborted: true, stream: null };
-      if (err?.name === "OverconstrainedError") {
-        stream = await getUserMedia({ video: true, audio: false });
+      if (err?.name === "OverconstrainedError" || err?.name === "ConstraintNotSatisfiedError") {
+        try {
+          stream = await getUserMedia({ video: true, audio: false });
+        } catch (fallbackErr) {
+          if (myGen !== startGen) return { aborted: true, stream: null };
+          throw fallbackErr;
+        }
       } else {
         throw err;
       }
@@ -701,18 +707,29 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     state.depth = null;
     state.mask = null;
     state.prompts = [];
+    state.maskSeq += 1;
+    state.busy.mask = false;
     state.maskVersion += 1;
     state.embeddedKey = null;
     state.cloudCache = { key: "", cloud: null };
     state.depthViewCache = { key: "", rgba: null };
     canvas.width = rs.width;
     canvas.height = rs.height;
+    canvas.setAttribute("aria-label", stageAriaLabel());
     state.frame = ctx.createImageData(rs.width, rs.height);
     state.zbuf = new Float32Array(rs.width * rs.height);
     state.fgAlpha = new Uint8Array(rs.width * rs.height);
     sourceCaption.textContent = `${meta.label} · ${meta.naturalWidth}×${meta.naturalHeight} → working ${workW}×${workH} · DA3 grid ${grid.width}×${grid.height} · ${meta.attribution}`;
+    if (state.stage.edgetam !== "error") {
+      setCutoutStatus(
+        state.ready.edgetam
+          ? "Tap any object on the stage (or press Auto-pick subject) to cut it out."
+          : "Add the EdgeTAM pack, then tap any object on the stage to float it out in 3D.",
+      );
+    }
     syncPresetButtons();
     renderCandidates();
+    updateDiagnostics();
     syncActionButtons();
     syncHash();
     scheduleRender();
@@ -738,9 +755,11 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       state.mask.gridMask = resampleMaskNearest(state.mask.plane, state.mask.w, state.mask.h, grid.width, grid.height);
     }
     state.depth = null;
+    state.depthVersion += 1;
     state.cloudCache = { key: "", cloud: null };
     state.depthViewCache = { key: "", rgba: null };
     sourceCaption.textContent = `${src.label} · ${src.naturalWidth}×${src.naturalHeight} → working ${src.workW}×${src.workH} · DA3 grid ${grid.width}×${grid.height} · ${src.attribution}`;
+    updateDiagnostics();
     syncActionButtons();
     scheduleRender();
     if (state.ready.da3) void runDepth();
@@ -1034,7 +1053,15 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   }
 
   function cloudKey() {
-    return [state.depthVersion, state.maskVersion, state.view.density, state.view.conf, state.view.relief, state.view.pop, state.view.mode === "cutout" || state.view.mode === "cloud" ? "m" : ""].join("|");
+    return cloudCacheKey({
+      depthVersion: state.depthVersion,
+      maskVersion: state.maskVersion,
+      density: state.view.density,
+      conf: state.view.conf,
+      relief: state.view.relief,
+      pop: state.view.pop,
+      mode: state.view.mode,
+    });
   }
 
   function getCloud() {
@@ -1292,6 +1319,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     const resChanged = next.res !== state.view.res;
     Object.assign(state.view, next);
     syncControls();
+    drawLegend();
     setMode(state.view.mode);
     if (presetChanged) void selectPreset(next.preset);
     else if (resChanged) rebuildDepthGrid();
@@ -1635,6 +1663,8 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       setText("dConf", `p02 ${d.stats.c02.toFixed(3)} · p98 ${d.stats.c98.toFixed(3)}`);
       const cloud = getCloud();
       if (cloud) setText("dCloud", `${cloud.count.toLocaleString()} points kept · ${cloud.prunedConf.toLocaleString()} low-confidence + ${cloud.prunedFar.toLocaleString()} far pruned`);
+    } else {
+      for (const id of ["dTiming", "dGrid", "dIntr", "dFov", "dDepth", "dConf", "dCloud"]) setText(id, "—");
     }
     const m = state.mask;
     if (m) {
@@ -1644,7 +1674,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     }
     setText("dStages", `DA3 ${state.stageInfo.da3?.device?.toUpperCase() || "—"} · EdgeTAM ${state.stageInfo.edgetam ? `${String(state.stageInfo.edgetam.device || "").toUpperCase()} ${state.stageInfo.edgetam.dtypeLabel || ""}` : "—"}`);
   }
-  setInterval(() => {
+  const frameTimer = setInterval(() => {
     if (state.frameMsEma) setText("dFrame", `${state.frameMsEma.toFixed(1)} ms / frame (software renderer, ${canvas.width}×${canvas.height})`);
   }, 1000);
 
@@ -1690,11 +1720,13 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   stageFrame.addEventListener("drop", (e) => {
     e.preventDefault();
     delete stageFrame.dataset.dropHover;
+    if (state.busy.depth) return;
     const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith("image/"));
     if (f) void handleIncomingFile(f, "Dropped photo");
     else setStatus("That drop did not contain an image file.", "err");
   });
   window.addEventListener("paste", (e) => {
+    if (e.defaultPrevented || state.busy.depth) return;
     const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
     if (!item) return;
     const f = item.getAsFile();
@@ -1891,6 +1923,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   // ── Teardown ─────────────────────────────────────────────────────────────────────────────────
   window.addEventListener("pagehide", () => {
     camGuard.stop();
+    clearInterval(frameTimer);
     if (rafId) cancelAnimationFrame(rafId);
     rafId = 0;
     for (const u of blobUrls) URL.revokeObjectURL(u);
