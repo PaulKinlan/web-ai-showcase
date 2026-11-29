@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T18:17:48.884Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T18:26:46.626Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **487** · scanned: **487** · unique HF repos health-checked: **630**
-  (483 cited · 462 weight-serving · 50 config/tokenizer-only)
+- Built routes: **488** · scanned: **488** · unique HF repos health-checked: **632**
+  (484 cited · 463 weight-serving · 50 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 18 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -142,6 +142,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `finbert` (transformers.js, q8): `Xenova/finbert`
 - `fairface-age-image-detection` (raw-ort, q8): `onnx-community/fairface_age_image_detection-ONNX`
 - `whisper-base` (transformers.js, q8): `Xenova/whisper-base`
+- `whisper-small` (transformers.js, q8): `Xenova/whisper-small`
 - `bert-base-multilingual-uncased` (transformers.js, q8): `Xenova/bert-base-multilingual-uncased`
 - `bge-reranker` (transformers.js, q8): `Xenova/bge-reranker-base`
 - `bge-reranker-v2` (transformers.js, q8): `onnx-community/bge-reranker-v2-m3-ONNX`
