@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T10:43:08.811Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T10:44:51.010Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **458** · scanned: **458** · unique HF repos health-checked: **573**
-  (454 cited · 433 weight-serving · 47 config/tokenizer-only)
+- Built routes: **459** · scanned: **459** · unique HF repos health-checked: **575**
+  (455 cited · 434 weight-serving · 47 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 17 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -302,6 +302,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `opus-mt-ru-en` (transformers.js, q8): `Xenova/opus-mt-ru-en`
 - `distilbert-base-multilingual-cased-ner-hrl` (unknown, q8): `Xenova/distilbert-base-multilingual-cased-ner-hrl`
 - `esm2-t30-150m-ur50d` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/esm2_t30_150M_UR50D`
+- `deberta-v3-base-mnli-fever-anli` (transformers.js, q8): `Xenova/DeBERTa-v3-base-mnli-fever-anli`
 - `opus-mt-zh-en` (transformers.js, q8): `Xenova/opus-mt-zh-en`
 - `moonshine-tiny` (transformers.js, q8): `onnx-community/moonshine-tiny-ONNX`
 - `opus-mt-en-es` (transformers.js, q8): `Xenova/opus-mt-en-es`
