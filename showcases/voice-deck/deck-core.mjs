@@ -129,7 +129,11 @@ export function encodeMonoWav(samples, sampleRate) {
   let off = 44;
   for (let i = 0; i < n; i++) {
     const clamped = Math.max(-1, Math.min(1, samples[i]));
-    dv.setInt16(off, clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff), true);
+    dv.setInt16(
+      off,
+      clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff),
+      true,
+    );
     off += 2;
   }
   return buf;
@@ -163,7 +167,11 @@ export function computeWaveformPeaks(samples, buckets = 140) {
  * Slice 16 kHz mono PCM according to Silero VAD speech segments (`{ start, end }` in seconds),
  * merging micro-gaps smaller than `mergeGapSec` and adding gentle padding for clean ASR onset.
  */
-export function sliceVadSegments(pcm16k, segments, { padSec = 0.12, mergeGapSec = 0.25, rate = TARGET_ASR_RATE } = {}) {
+export function sliceVadSegments(
+  pcm16k,
+  segments,
+  { padSec = 0.12, mergeGapSec = 0.25, rate = TARGET_ASR_RATE } = {},
+) {
   if (!pcm16k || !pcm16k.length) return [];
   const durationSec = pcm16k.length / rate;
   const clean = (segments || [])
@@ -213,11 +221,53 @@ export function formatTimecode(sec) {
 export function formatTranscriptMarkdown(title, entries, stats = {}) {
   const lines = [`# ${title || "Voice Memo Transcript"}`, ""];
   if (stats.durationSec != null) {
-    const pct = stats.speechRatio != null ? ` · ${Math.round(stats.speechRatio * 100)}% speech` : "";
-    lines.push(`> Duration: ${formatTimecode(stats.durationSec)}${pct} · 100% local (Silero VAD + Moonshine Base)`, "");
+    const pct = stats.speechRatio != null
+      ? ` · ${Math.round(stats.speechRatio * 100)}% speech`
+      : "";
+    lines.push(
+      `> Duration: ${
+        formatTimecode(stats.durationSec)
+      }${pct} · 100% local (Silero VAD + Moonshine Base)`,
+      "",
+    );
   }
   for (const e of entries || []) {
-    lines.push(`- **[${formatTimecode(e.start)} – ${formatTimecode(e.end)}]** ${String(e.text || "").trim()}`);
+    lines.push(
+      `- **[${formatTimecode(e.start)} – ${formatTimecode(e.end)}]** ${
+        String(e.text || "").trim()
+      }`,
+    );
   }
   return lines.join("\n").trim() + "\n";
+}
+
+export const VAD_MODEL_ID = "onnx-community/silero-vad";
+export const VAD_SIZE_MB = 2.2;
+export const ASR_MODEL_ID = "onnx-community/moonshine-base-ONNX";
+export const ASR_SIZE_MB = 68;
+export const TTS_MODEL_ID = "onnx-community/Kokoro-82M-v1.0-ONNX";
+export const TTS_SIZE_MB = 92;
+export const TOTAL_DECK_SIZE_MB = 162;
+
+export const CASTING_VOICES = Object.freeze([
+  { id: "af_heart", label: "Heart · Warm Studio (US)" },
+  { id: "am_michael", label: "Michael · Deep Narrator (US)" },
+  { id: "bf_emma", label: "Emma · Crisp Editorial (UK)" },
+  { id: "af_bella", label: "Bella · Documentary (US)" },
+  { id: "bm_george", label: "George · Broadcast (UK)" },
+  { id: "af_sky", label: "Sky · Bright Promo (US)" },
+]);
+
+export const TONE_PRESETS = Object.freeze([
+  { id: "studio", label: "Warm Studio", speed: 1.0, pauseSec: 0.75 },
+  { id: "broadcast", label: "Crisp Broadcast", speed: 1.1, pauseSec: 0.55 },
+  { id: "documentary", label: "Calm Documentary", speed: 0.9, pauseSec: 0.95 },
+  { id: "promo", label: "Energetic Promo", speed: 1.2, pauseSec: 0.45 },
+]);
+
+export function parseScreenplayLines(rawText) {
+  return String(rawText || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }

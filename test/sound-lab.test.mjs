@@ -612,6 +612,13 @@ test("sound-lab satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tokens, 
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);
   assert.match(css, /audio,\s*audio\[controls\]/);
+  assert.doesNotMatch(css, /999px/, "styles.css must avoid 999px pill clutter");
+  assert.match(js, /TOTAL_PACK_SIZE_MB/, "app.js must import/use TOTAL_PACK_SIZE_MB");
+  assert.match(
+    js,
+    /triggerPrimaryAction/,
+    "app.js must wire triggerPrimaryAction for fresh-visit CTA",
+  );
 
   const manifest = JSON.parse(read("showcases/sound-lab/manifest.webmanifest"));
   assert.equal(manifest.display, "standalone");

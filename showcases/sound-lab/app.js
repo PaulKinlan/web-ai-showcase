@@ -55,6 +55,7 @@ import {
   STAGE3_SIZE_MB,
   synthesizeSceneAudio,
   TAG_VOCAB_PRESETS,
+  TOTAL_PACK_SIZE_MB,
 } from "./sound-core.mjs";
 
 export const WORKER_URLS = Object.freeze({
@@ -732,6 +733,11 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
   const diagVadEl = $("diagVad");
   const diagResidualEl = $("diagResidual");
   const diagTimingEl = $("diagTiming");
+  const meterFloorVal = $("meterFloorVal");
+  const meterSpeechVal = $("meterSpeechVal");
+  const meterFoleyVal = $("meterFoleyVal");
+  const stageBeacon = $("stageBeacon");
+  const stageBeaconText = $("stageBeaconText");
 
   const timelineCanvas = $("timelineCanvas");
   const timelineCtx = timelineCanvas.getContext("2d");
@@ -1097,19 +1103,54 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     const valid = !state.hasInputError && !state.readingFile && state.mix16k.length > 0;
     const busyNow = anyBusy();
     const hasStems = Boolean(state.speech16k?.length && state.residual16k?.length);
+    const sepReady = state.ready.stage1 || state.ready.stage2;
+    const clapReady = state.ready.stage3;
+    const readyCount = [state.ready.stage1, state.ready.stage2, state.ready.stage3].filter(Boolean)
+      .length;
 
-    separateBtn.disabled = !valid || (!state.ready.stage1 && !state.ready.stage2) || busyNow;
-    analyzeSelectionBtn.disabled = !valid || !state.ready.stage3 || busyNow;
-    compareStemsBtn.disabled = !valid || !state.ready.stage3 || busyNow;
-    sweepBtn.disabled = !valid || !state.ready.stage3 || busyNow;
+    // Never leave primary Soundstage CTAs dead on a fresh visit — click triggers pack download + auto-run.
+    separateBtn.disabled = !valid || busyNow || state.packing;
+    analyzeSelectionBtn.disabled = !valid || busyNow || state.packing;
+    compareStemsBtn.disabled = !valid || busyNow || state.packing;
+    sweepBtn.disabled = !valid || busyNow || state.packing;
     cancelBtn.disabled = !busyNow;
 
+    if (state.packing) {
+      separateBtn.textContent = state.packPercent != null
+        ? `Loading AI… (${state.packPercent}%)`
+        : "Loading Audio Engine…";
+    } else if (sepReady) {
+      separateBtn.textContent = "Separate Stems";
+    } else {
+      separateBtn.textContent = `Enable AI & Separate (~${TOTAL_PACK_SIZE_MB} MB)`;
+    }
+
+    analyzeSelectionBtn.textContent = clapReady ? "Analyze Window" : "Enable AI & Tag Window";
+    sweepBtn.textContent = clapReady ? "Sweep Timeline" : "Enable AI & Sweep";
+    compareStemsBtn.textContent = clapReady ? "Compare Stems" : "Enable AI & Compare";
+
+    if (stageBeacon && stageBeaconText) {
+      if (micGuard.recording) {
+        stageBeacon.dataset.state = "recording";
+        stageBeaconText.textContent = "Recording Mic";
+      } else if (busyNow || state.packing) {
+        stageBeacon.dataset.state = "busy";
+        stageBeaconText.textContent = state.packing ? "Loading AI" : "Analyzing";
+      } else if (readyCount > 0) {
+        stageBeacon.dataset.state = "ready";
+        stageBeaconText.textContent = readyCount === 3 ? "3/3 Ready" : `${readyCount}/3 Ready`;
+      } else {
+        stageBeacon.dataset.state = "idle";
+        stageBeaconText.textContent = "Console Ready";
+      }
+    }
+
     playAuditionBtn.disabled = !valid;
-    playAuditionBtn.textContent = state.playing ? "Pause Audition" : "▶ Play Stem";
+    playAuditionBtn.textContent = state.playing ? "Pause Stem" : "Play Stem";
     stopAuditionBtn.disabled = !valid || (!state.playing && state.playheadSec === 0);
 
     muteToggleBtn.setAttribute("aria-pressed", String(state.auditionMuted));
-    muteToggleBtn.textContent = state.auditionMuted ? "🔇 Muted (Default)" : "🔊 Unmuted";
+    muteToggleBtn.textContent = state.auditionMuted ? "Muted (Default)" : "Unmuted";
 
     stemBtns.mix.setAttribute("aria-pressed", String(state.activeStem === "mix"));
     stemBtns.speech.setAttribute("aria-pressed", String(state.activeStem === "speech"));
@@ -1142,7 +1183,7 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     if (micGuard.recording) {
       micBtn.classList.add("is-recording");
       micBtn.setAttribute("aria-pressed", "true");
-      micBtn.textContent = "■ Stop Mic";
+      micBtn.textContent = "Stop Mic";
     } else if (micGuard.starting) {
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "true");
@@ -1150,7 +1191,7 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     } else {
       micBtn.classList.remove("is-recording");
       micBtn.setAttribute("aria-pressed", "false");
-      micBtn.textContent = "🎙 Record Mic";
+      micBtn.textContent = "Record Mic";
     }
     micBtn.disabled = !micGuard.isSupported() && !micGuard.active;
   }
@@ -1170,10 +1211,18 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
       diagResidualEl.textContent = `${p.residualEnergySharePct.toFixed(0)}% foley · ${
         p.speechToFoleyRatioDb.toFixed(1)
       } dB S/N`;
+      if (meterFloorVal) {
+        meterFloorVal.textContent = `−${Math.max(0, p.noiseFloorDropDb).toFixed(1)} dB`;
+      }
+      if (meterFoleyVal) {
+        meterFoleyVal.textContent = `${p.residualEnergySharePct.toFixed(0)}% foley`;
+      }
     } else {
       diagDenoiseEl.textContent = "–";
       diagDenoiseEl.className = "";
       diagResidualEl.textContent = "–";
+      if (meterFloorVal) meterFloorVal.textContent = "Awaiting split";
+      if (meterFoleyVal) meterFoleyVal.textContent = "—";
     }
 
     if (state.vadSummary) {
@@ -1181,9 +1230,15 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
         Math.round(state.vadSummary.speechRatio * 100)
       }% speech · ${state.vadSummary.speechRegions.length} segs`;
       diagVadEl.className = state.vadSummary.speechRegions.length > 0 ? "good" : "warn";
+      if (meterSpeechVal) {
+        meterSpeechVal.textContent = `${
+          Math.round(state.vadSummary.speechRatio * 100)
+        }% (${state.vadSummary.speechRegions.length} segs)`;
+      }
     } else {
       diagVadEl.textContent = "–";
       diagVadEl.className = "";
+      if (meterSpeechVal) meterSpeechVal.textContent = "—";
     }
 
     const tParts = [];
@@ -2394,7 +2449,7 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2, loaders.stage3],
-      title: "Local Audio Engine (~163 MB · CPU WASM)",
+      title: `Local Audio Engine (~${TOTAL_PACK_SIZE_MB} MB · CPU WASM)`,
       description:
         "GTCRN speech separator (1 MB), Silero voice activity (2 MB), and CLAP sound tagger (160 MB) running locally off the main thread.",
       tuckIndividual: true,
@@ -2403,24 +2458,75 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     packBar.subscribe((packSnap) => {
       const wasPacking = state.packing;
       const isBusy = packSnap.state === "busy";
+      state.packPercent = isBusy && Number.isFinite(packSnap.progress?.percent)
+        ? Math.round(packSnap.progress.percent)
+        : null;
       if (isBusy) {
         const anyTeardown = Boolean(
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !anyBusy()) {
+          if (state.packPercent != null) {
+            setBatchProgress(state.packPercent, 100);
+          } else {
+            batchProgressEl.hidden = false;
+            batchProgressEl.removeAttribute("value");
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Loading local audio engine (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        setBatchProgress(0, 0);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
-        if (wasTeardown) return;
+        if (wasTeardown) {
+          state.pendingAction = null;
+          return;
+        }
+        const pending = state.pendingAction;
+        state.pendingAction = null;
         queueMicrotask(() => {
-          if (!state.packing && !state.hasInputError && !state.readingFile && !anyBusy()) {
+          if (state.packing || state.hasInputError || state.readingFile || anyBusy()) return;
+          if (pending === "separate" && (state.ready.stage1 || state.ready.stage2)) {
+            void runSeparationAndVad();
+          } else if (pending === "analyze" && state.ready.stage3) {
+            void analyzeSelection();
+          } else if (pending === "compare" && state.ready.stage3) {
+            void compareThreeStemsOnSelection();
+          } else if (pending === "sweep" && state.ready.stage3) {
+            void runTimelineSweep();
+          } else {
             scheduleAutoRun();
           }
         });
       }
     });
+  }
+
+  async function ensureSoundEngineAndRun(action) {
+    const readyNow = action === "separate"
+      ? state.ready.stage1 || state.ready.stage2
+      : state.ready.stage3;
+    if (readyNow) {
+      if (action === "separate") await runSeparationAndVad();
+      else if (action === "analyze") await analyzeSelection();
+      else if (action === "compare") await compareThreeStemsOnSelection();
+      else if (action === "sweep") await runTimelineSweep();
+      return;
+    }
+    if (!packBar?.triggerPrimaryAction) return;
+    state.pendingAction = action;
+    setStatus(
+      `Downloading & initialising local audio engine (~${TOTAL_PACK_SIZE_MB} MB) — 100% on-device…`,
+    );
+    syncControls();
+    await packBar.triggerPrimaryAction();
   }
 
   // ── UI Event Bindings ──────────────────────────────────────────────────────
@@ -2502,10 +2608,10 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     drawTimeline();
   });
 
-  separateBtn.addEventListener("click", () => void runSeparationAndVad());
-  analyzeSelectionBtn.addEventListener("click", () => void analyzeSelection());
-  compareStemsBtn.addEventListener("click", () => void compareThreeStemsOnSelection());
-  sweepBtn.addEventListener("click", () => void runTimelineSweep());
+  separateBtn.addEventListener("click", () => void ensureSoundEngineAndRun("separate"));
+  analyzeSelectionBtn.addEventListener("click", () => void ensureSoundEngineAndRun("analyze"));
+  compareStemsBtn.addEventListener("click", () => void ensureSoundEngineAndRun("compare"));
+  sweepBtn.addEventListener("click", () => void ensureSoundEngineAndRun("sweep"));
   cancelBtn.addEventListener("click", cancelActiveRun);
 
   selectFullBtn.addEventListener("click", () => {

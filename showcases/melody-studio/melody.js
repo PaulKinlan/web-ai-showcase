@@ -64,12 +64,19 @@ import {
   summarizeCrepeContour,
   SYNTH_VOICES,
   synthPresetAudio,
+  TOTAL_CORE_SIZE_MB,
   transformNotes,
 } from "./melody-core.mjs";
 
-const BASIC_PITCH_WORKER_URL = new URL("../../models/basic-pitch-transcription/worker.js", import.meta.url);
+const BASIC_PITCH_WORKER_URL = new URL(
+  "../../models/basic-pitch-transcription/worker.js",
+  import.meta.url,
+);
 const CREPE_WORKER_URL = new URL("../../models/pitch-detection/worker.js", import.meta.url);
-const GENRE_WORKER_URL = new URL("../../models/music-genre-classification/worker.js", import.meta.url);
+const GENRE_WORKER_URL = new URL(
+  "../../models/music-genre-classification/worker.js",
+  import.meta.url,
+);
 
 function createDisposedError(message) {
   const err = new Error(message);
@@ -161,7 +168,9 @@ export class BasicPitchStageClient {
     while (!this._running && this._runQueue.length > 0) {
       const next = this._runQueue.shift();
       if (this.worker !== next.worker || !this.ready) {
-        next.reject(createDisposedError("Basic Pitch was released before this transcription started."));
+        next.reject(
+          createDisposedError("Basic Pitch was released before this transcription started."),
+        );
         continue;
       }
       this._running = true;
@@ -353,7 +362,9 @@ export class CrepeStageClient {
         if (next.kind === "stream") {
           next.worker.postMessage({ type: "stream-window", id, pcm }, [pcm.buffer]);
         } else {
-          next.worker.postMessage({ type: "run", id, pcm, opts: next.opts || { hopMs: 16 } }, [pcm.buffer]);
+          next.worker.postMessage({ type: "run", id, pcm, opts: next.opts || { hopMs: 16 } }, [
+            pcm.buffer,
+          ]);
         }
       } catch (err) {
         this._pending.delete(id);
@@ -385,7 +396,9 @@ export class CrepeStageClient {
         f0: msg.f0 instanceof Float32Array ? msg.f0 : new Float32Array(msg.f0 || 0),
         conf: msg.conf instanceof Float32Array ? msg.conf : new Float32Array(msg.conf || 0),
         times: msg.times instanceof Float32Array ? msg.times : new Float32Array(msg.times || 0),
-        activations: msg.activations instanceof Float32Array ? msg.activations : new Float32Array(msg.activations || 0),
+        activations: msg.activations instanceof Float32Array
+          ? msg.activations
+          : new Float32Array(msg.activations || 0),
         nFrames: Number(msg.nFrames) || 0,
         nBins: Number(msg.nBins) || 360,
         frameSec: Number(msg.frameSec) || 0.016,
@@ -402,7 +415,9 @@ export class CrepeStageClient {
       p.resolve({
         f0: Number(msg.f0) || 0,
         conf: Number(msg.conf) || 0,
-        activation: msg.activation instanceof Float32Array ? msg.activation : new Float32Array(msg.activation || 0),
+        activation: msg.activation instanceof Float32Array
+          ? msg.activation
+          : new Float32Array(msg.activation || 0),
         nBins: Number(msg.nBins) || 360,
       });
       this._drainRunQueue();
@@ -511,7 +526,9 @@ export class GenreStageClient {
       this._onMessage(e.data, worker);
     });
     worker.addEventListener("error", (e) => {
-      onFatal(new Error(e?.message || "DistilHuBERT Music Genre worker crashed or failed to start"));
+      onFatal(
+        new Error(e?.message || "DistilHuBERT Music Genre worker crashed or failed to start"),
+      );
     });
     worker.addEventListener("messageerror", () => {
       onFatal(new Error("DistilHuBERT Music Genre worker sent an unreadable message"));
@@ -556,7 +573,9 @@ export class GenreStageClient {
     while (!this._running && this._runQueue.length > 0) {
       const next = this._runQueue.shift();
       if (this.worker !== next.worker || !this.ready) {
-        next.reject(createDisposedError("DistilHuBERT Genre was released before classification started."));
+        next.reject(
+          createDisposedError("DistilHuBERT Genre was released before classification started."),
+        );
         continue;
       }
       this._running = true;
@@ -677,7 +696,8 @@ export class WebMidiBridge {
         supported: false,
         connected: false,
         outputs: [],
-        message: "Web MIDI API is not supported in this browser — Web Audio synth and .mid file export stay active.",
+        message:
+          "Web MIDI API is not supported in this browser — Web Audio synth and .mid file export stay active.",
       };
     }
     const fn = this._requestFn || ((opts) => navigator.requestMIDIAccess(opts));
@@ -694,7 +714,9 @@ export class WebMidiBridge {
       connected: true,
       outputs,
       message: outputs.length > 0
-        ? `Web MIDI ready (${outputs.length} output port${outputs.length === 1 ? "" : "s"} detected).`
+        ? `Web MIDI ready (${outputs.length} output port${
+          outputs.length === 1 ? "" : "s"
+        } detected).`
         : "Web MIDI enabled (0 hardware/virtual outputs detected — connect a synth or DAW virtual bus, or export .mid).",
     };
   }
@@ -750,7 +772,10 @@ export class WebMidiBridge {
   sendPitchBend(cents = 0) {
     const port = this._getPort();
     if (!port) return false;
-    const raw14 = Math.max(0, Math.min(16383, Math.round(8192 + (clampNumber(cents, -200, 200, 0) / 200) * 8191)));
+    const raw14 = Math.max(
+      0,
+      Math.min(16383, Math.round(8192 + (clampNumber(cents, -200, 200, 0) / 200) * 8191)),
+    );
     try {
       port.send([0xe0, raw14 & 0x7f, (raw14 >> 7) & 0x7f]);
       return true;
@@ -777,7 +802,9 @@ export function createMicSessionGuard({ getUserMedia = null } = {}) {
 
   const stopTracks = (stream) => {
     for (const track of stream?.getTracks?.() || []) {
-      try { track.stop(); } catch { /* ignore */ }
+      try {
+        track.stop();
+      } catch { /* ignore */ }
     }
   };
 
@@ -802,7 +829,9 @@ export function createMicSessionGuard({ getUserMedia = null } = {}) {
           ? (c) => navigator.mediaDevices.getUserMedia(c)
           : null);
       if (typeof fn !== "function") {
-        throw new Error("Microphone capture is unavailable in this browser or context (requires HTTPS/localhost).");
+        throw new Error(
+          "Microphone capture is unavailable in this browser or context (requires HTTPS/localhost).",
+        );
       }
       starting = true;
       const myGen = ++gen;
@@ -826,10 +855,13 @@ export function createMicSessionGuard({ getUserMedia = null } = {}) {
 // ── 3. Snapshot-Safe Export & Download Utilities ────────────────────────────────────────────────
 
 export function captureMelodyExportSnapshot(state) {
-  const safeId = String(state.sourceId || "melody").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") || "melody";
-  const rawProg = state.gmProgram === null || state.gmProgram === undefined || state.gmProgram === ""
-    ? NaN
-    : Number(state.gmProgram);
+  const safeId =
+    String(state.sourceId || "melody").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") ||
+    "melody";
+  const rawProg =
+    state.gmProgram === null || state.gmProgram === undefined || state.gmProgram === ""
+      ? NaN
+      : Number(state.gmProgram);
   const gmProgram = Number.isFinite(rawProg) ? clampNumber(Math.round(rawProg), 0, 127, 4) : 4;
   return Object.freeze({
     exportedAt: state.exportedAt || new Date().toISOString(),
@@ -866,9 +898,11 @@ export function captureMelodyExportSnapshot(state) {
     chords: Array.isArray(state.chords) ? state.chords.map((c) => ({ ...c })) : [],
     notes: Array.isArray(state.notes)
       ? state.notes.map((n) => ({
-          ...n,
-          pitchBendPoints: Array.isArray(n.pitchBendPoints) ? n.pitchBendPoints.map((pt) => ({ ...pt })) : [],
-        }))
+        ...n,
+        pitchBendPoints: Array.isArray(n.pitchBendPoints)
+          ? n.pitchBendPoints.map((pt) => ({ ...pt }))
+          : [],
+      }))
       : [],
     tabNotes: Array.isArray(state.tabNotes) ? state.tabNotes.map((t) => ({ ...t })) : [],
   });
@@ -952,14 +986,22 @@ class MelodyTransport {
     for (const id of this.timers) clearTimeout(id);
     this.timers = [];
     for (const n of this.nodes) {
-      try { n.stop?.(); } catch { /* already stopped */ }
-      try { n.disconnect?.(); } catch { /* ignore */ }
+      try {
+        n.stop?.();
+      } catch { /* already stopped */ }
+      try {
+        n.disconnect?.();
+      } catch { /* ignore */ }
     }
     this.nodes = [];
     this.midiBridge?.allNotesOff();
   }
 
-  _scheduleVoice(ctx, master, { midi, startAt, durSec, velocity, voice, pitchBendPoints, usePitchBend }) {
+  _scheduleVoice(
+    ctx,
+    master,
+    { midi, startAt, durSec, velocity, voice, pitchBendPoints, usePitchBend },
+  ) {
     const freq = midiToFreq(midi);
     const vel = clampNumber(velocity / 127, 0.2, 1, 0.78);
     const env = ctx.createGain();
@@ -1041,7 +1083,10 @@ class MelodyTransport {
     const peakGain = (voice.id === "saw-synth" ? 0.34 : 0.56) * vel;
     env.gain.setValueAtTime(0.0001, startAt);
     env.gain.linearRampToValueAtTime(peakGain, startAt + atk);
-    env.gain.exponentialRampToValueAtTime(Math.max(0.0002, peakGain * 0.32), startAt + Math.min(voice.decaySec || 0.9, durSec));
+    env.gain.exponentialRampToValueAtTime(
+      Math.max(0.0002, peakGain * 0.32),
+      startAt + Math.min(voice.decaySec || 0.9, durSec),
+    );
     env.gain.exponentialRampToValueAtTime(0.0001, endAt + 0.14);
 
     osc1.start(startAt);
@@ -1092,7 +1137,10 @@ class MelodyTransport {
         usePitchBend: pts.length > 0,
       });
       this.midiBridge?.sendNoteOn(midi, 100);
-      const offId = setTimeout(() => this.midiBridge?.sendNoteOff(midi), Math.round(durationSec * 1000));
+      const offId = setTimeout(
+        () => this.midiBridge?.sendNoteOff(midi),
+        Math.round(durationSec * 1000),
+      );
       this.timers.push(offId);
     } catch { /* ignore headless audio restrictions */ }
   }
@@ -1121,7 +1169,9 @@ class MelodyTransport {
     const voice = getSynthVoiceById(voiceId);
     const safeRate = clampNumber(rate, 0.5, 1.5, 1.0);
     const winStart = loopEnabled ? clampNumber(loopStartSec, 0, totalSec, 0) : 0;
-    const winEnd = loopEnabled && loopEndSec > winStart + 0.15 ? clampNumber(loopEndSec, winStart + 0.15, totalSec, totalSec) : totalSec;
+    const winEnd = loopEnabled && loopEndSec > winStart + 0.15
+      ? clampNumber(loopEndSec, winStart + 0.15, totalSec, totalSec)
+      : totalSec;
     const winSpanRaw = Math.max(0.25, winEnd - winStart);
     const winSpanScaled = winSpanRaw / safeRate;
 
@@ -1133,8 +1183,12 @@ class MelodyTransport {
       for (const id of this.timers) clearTimeout(id);
       this.timers = [];
       for (const n of this.nodes) {
-        try { n.stop?.(); } catch { /* ignore */ }
-        try { n.disconnect?.(); } catch { /* ignore */ }
+        try {
+          n.stop?.();
+        } catch { /* ignore */ }
+        try {
+          n.disconnect?.();
+        } catch { /* ignore */ }
       }
       this.nodes = [];
 
@@ -1278,12 +1332,16 @@ function colorWithAlpha(cssColor, alpha) {
   const hex6 = s.match(/^#([0-9a-f]{6})$/i);
   if (hex6) {
     const h = hex6[1];
-    return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${a.toFixed(3)})`;
+    return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${
+      parseInt(h.slice(4, 6), 16)
+    }, ${a.toFixed(3)})`;
   }
   const hex3 = s.match(/^#([0-9a-f]{3})$/i);
   if (hex3) {
     const h = hex3[1];
-    return `rgba(${parseInt(h[0] + h[0], 16)}, ${parseInt(h[1] + h[1], 16)}, ${parseInt(h[2] + h[2], 16)}, ${a.toFixed(3)})`;
+    return `rgba(${parseInt(h[0] + h[0], 16)}, ${parseInt(h[1] + h[1], 16)}, ${
+      parseInt(h[2] + h[2], 16)
+    }, ${a.toFixed(3)})`;
   }
   const rgb = s.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i);
   if (rgb) {
@@ -1324,7 +1382,7 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 
 // ── 6. Main Interactive Melody Studio Controller ────────────────────────────────────────────────
 
-export async function initMelodyStudio({ createModelLoader }) {
+export async function initMelodyStudio({ createModelLoader, createModelPack }) {
   const $ = (id) => document.getElementById(id);
 
   const presetStrip = $("presetStrip");
@@ -1337,6 +1395,9 @@ export async function initMelodyStudio({ createModelLoader }) {
   const micBtn = $("micBtn");
   const sourcePlayer = $("sourcePlayer");
   const stageStatus = $("stageStatus");
+  const pipelineProgress = $("pipelineProgress");
+  const composerBeacon = $("composerBeacon");
+  const composerBeaconText = $("composerBeaconText");
   const clipCaption = $("clipCaption");
 
   // Tuner + Pitch Ribbon
@@ -1496,13 +1557,19 @@ export async function initMelodyStudio({ createModelLoader }) {
     stageStatus.className = cls ? `status ${cls}` : "status";
   }
 
-  function updateTunerDisplay(pitchInfo, conf = 0, badgeLabel = "CREPE", { detailText = null } = {}) {
+  function updateTunerDisplay(
+    pitchInfo,
+    conf = 0,
+    badgeLabel = "CREPE",
+    { detailText = null } = {},
+  ) {
     if (!pitchInfo || pitchInfo.midi == null || conf < 0.35) {
       tunerNote.textContent = "—";
       tunerHz.textContent = "— Hz";
       tunerCents.textContent = "0¢";
       tunerCents.dataset.zone = "idle";
-      tunerConf.textContent = detailText ?? (conf > 0 ? `${Math.round(conf * 100)}% confidence` : "unvoiced");
+      tunerConf.textContent = detailText ??
+        (conf > 0 ? `${Math.round(conf * 100)}% confidence` : "unvoiced");
       tunerBadge.textContent = badgeLabel;
       tunerNeedle.style.setProperty("--needle-deg", "0deg");
       return;
@@ -1565,7 +1632,9 @@ export async function initMelodyStudio({ createModelLoader }) {
     const totalSec = getCurrentDurationSec();
     const prof = EXTRACTION_PROFILES[profileId] || EXTRACTION_PROFILES.balanced;
 
-    const extracted = bpResult ? extractPolyphonicNotes(bpResult, { ...prof, maxDurationSec: totalSec }) : [];
+    const extracted = bpResult
+      ? extractPolyphonicNotes(bpResult, { ...prof, maxDurationSec: totalSec })
+      : [];
     const combined = [
       ...extracted.filter((n) => !deletedNoteIds.has(n.id)),
       ...manualAddedNotes.filter((n) => !deletedNoteIds.has(n.id)),
@@ -1593,7 +1662,9 @@ export async function initMelodyStudio({ createModelLoader }) {
     });
     activeNotes.sort((a, b) => a.startSec - b.startSec || a.midi - b.midi);
 
-    activeChords = detectChordProgression(activeNotes, { windowSec: Math.max(0.55, (60 / bpm) * 2) });
+    activeChords = detectChordProgression(activeNotes, {
+      windowSec: Math.max(0.55, (60 / bpm) * 2),
+    });
     const tabRes = notesToGuitarTab(activeNotes);
     activeTabNotes = tabRes.tabNotes;
     crepeSummary = summarizeCrepeContour(crepeResult, { confThreshold: 0.45 });
@@ -1668,7 +1739,8 @@ export async function initMelodyStudio({ createModelLoader }) {
       const p = document.createElement("p");
       p.className = "muted";
       p.style.margin = "0.25rem 0 0";
-      p.textContent = "10 GTZAN genres (blues, classical, country, disco, hip-hop, jazz, metal, pop, reggae, rock).";
+      p.textContent =
+        "10 GTZAN genres (blues, classical, country, disco, hip-hop, jazz, metal, pop, reggae, rock).";
       genreBarsHost.append(p);
       return;
     }
@@ -1676,7 +1748,8 @@ export async function initMelodyStudio({ createModelLoader }) {
     const sorted = [...labels].sort((a, b) => (b.score || 0) - (a.score || 0));
     const top = sorted[0];
     const topPct = Math.round(clampNumber(top.score, 0, 1, 0) * 100);
-    genreHeadline.textContent = `${genreMatch.genreLabel} (${topPct}%) · Suggested patch: ${genreMatch.voice.label}`;
+    genreHeadline.textContent =
+      `${genreMatch.genreLabel} (${topPct}%) · Suggested patch: ${genreMatch.voice.label}`;
 
     for (let i = 0; i < Math.min(6, sorted.length); i++) {
       const item = sorted[i];
@@ -1713,10 +1786,14 @@ export async function initMelodyStudio({ createModelLoader }) {
     } else {
       const tab = activeTabNotes.find((t) => t.id === sel.id);
       const bendStr = sel.meanCents != null ? ` · CREPE ${formatCents(sel.meanCents)}` : "";
-      const snapStr = sel.snappedFromMidi != null ? ` (snapped from ${midiToName(sel.snappedFromMidi)})` : "";
+      const snapStr = sel.snappedFromMidi != null
+        ? ` (snapped from ${midiToName(sel.snappedFromMidi)})`
+        : "";
       const tabStr = tab ? ` · Guitar ${tab.stringName}-str fret ${tab.fret}` : "";
       noteInspectorText.textContent =
-        `Selected ${sel.name}${snapStr} · MIDI ${sel.midi} (${midiToFreq(sel.midi).toFixed(1)} Hz) · ` +
+        `Selected ${sel.name}${snapStr} · MIDI ${sel.midi} (${
+          midiToFreq(sel.midi).toFixed(1)
+        } Hz) · ` +
         `${sel.startSec.toFixed(2)}s (${Math.round(sel.durSec * 1000)} ms)${bendStr}${tabStr}`;
       if (sel.meanCents != null) {
         updateTunerDisplay(
@@ -1738,9 +1815,13 @@ export async function initMelodyStudio({ createModelLoader }) {
     for (const n of visible) {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = n.id === selectedNoteId ? "secondary note-pill active" : "secondary note-pill";
+      btn.className = n.id === selectedNoteId
+        ? "secondary note-pill active"
+        : "secondary note-pill";
       btn.setAttribute("aria-pressed", String(n.id === selectedNoteId));
-      const bendTag = n.meanCents != null && Math.abs(n.meanCents) >= 8 ? ` ${formatCents(n.meanCents)}` : "";
+      const bendTag = n.meanCents != null && Math.abs(n.meanCents) >= 8
+        ? ` ${formatCents(n.meanCents)}`
+        : "";
       btn.textContent = `${n.name}${bendTag}`;
       btn.title = `${n.name} at ${n.startSec.toFixed(2)}s (${Math.round(n.durSec * 1000)} ms)`;
       btn.addEventListener("click", () => {
@@ -1797,9 +1878,13 @@ export async function initMelodyStudio({ createModelLoader }) {
 
     voiceAutoNote.textContent = genreResult?.labels?.length
       ? manualVoiceOverride
-        ? `Manual voice override (${getSynthVoiceById(voiceId).label}); DistilHuBERT suggested ${genreMatch.voice.label}.`
+        ? `Manual voice override (${
+          getSynthVoiceById(voiceId).label
+        }); DistilHuBERT suggested ${genreMatch.voice.label}.`
         : `Auto-matched from DistilHuBERT: ${genreMatch.reason}`
-      : `Active synth patch: ${getSynthVoiceById(voiceId).label} (${getSynthVoiceById(voiceId).description}).`;
+      : `Active synth patch: ${getSynthVoiceById(voiceId).label} (${
+        getSynthVoiceById(voiceId).description
+      }).`;
 
     // SMF Binary Header Inspection
     if (lastMidiPkg && activeNotes.length > 0) {
@@ -1808,11 +1893,11 @@ export async function initMelodyStudio({ createModelLoader }) {
         `SMF Format ${hdr.format} · ${hdr.tracks} track · ${hdr.tpq} TPQ · ${lastMidiPkg.bpm} BPM · ` +
         `${lastMidiPkg.noteCount} notes · ${lastMidiPkg.pitchBendCount} CREPE pitch-bend events · ` +
         `${lastMidiPkg.bytes.length} bytes (valid ${hdr.headerTag}/${hdr.trackTag})`;
-      midiHex.textContent =
-        `Bytes [0..35]: ${lastMidiPkg.hexHeader}\n` +
+      midiHex.textContent = `Bytes [0..35]: ${lastMidiPkg.hexHeader}\n` +
         `Chunks: ${hdr.headerTag} (len=${hdr.headerLen}) · ${hdr.trackTag} (len=${hdr.trackLen}, exactMatch=${hdr.matchesSize})`;
     } else {
-      midiMeta.textContent = "Run Basic Pitch or draw notes on the Piano Roll to generate binary SMF bytes.";
+      midiMeta.textContent =
+        "Run Basic Pitch or draw notes on the Piano Roll to generate binary SMF bytes.";
       midiHex.textContent = "4d 54 68 64 (MThd) header preview will appear once notes are present.";
     }
 
@@ -1832,6 +1917,12 @@ export async function initMelodyStudio({ createModelLoader }) {
     }
   }
 
+  let packBar = null;
+  const stageLoaders = {};
+  let packing = false;
+  let packPercent = null;
+  let pendingRunMode = null;
+
   function syncControls() {
     const busy = anyBusy();
     const micLock = micLocked();
@@ -1840,11 +1931,46 @@ export async function initMelodyStudio({ createModelLoader }) {
     const crepeUp = crepeReady && crepeClient.ready;
     const genreUp = genreReady && genreClient.ready;
     const anyReady = bpUp || crepeUp || genreUp;
+    const allReady = bpUp && crepeUp && genreUp;
+    const readyCount = [bpUp, crepeUp, genreUp].filter(Boolean).length;
 
-    runAllBtn.disabled = !anyReady || busy || !hasSrc || micLock;
-    runBpBtn.disabled = !bpUp || busy || !hasSrc || micLock;
-    runCrepeBtn.disabled = !crepeUp || busy || !hasSrc || micLock;
-    runGenreBtn.disabled = !genreUp || busy || !hasSrc || micLock;
+    // Never leave primary Composer CTAs dead on fresh visit: click triggers real download + auto-run.
+    runAllBtn.disabled = busy || !hasSrc || micLock || packing;
+    runBpBtn.disabled = busy || !hasSrc || micLock || packing;
+    runCrepeBtn.disabled = busy || !hasSrc || micLock || packing;
+    runGenreBtn.disabled = busy || !hasSrc || micLock || packing;
+
+    if (packing) {
+      runAllBtn.textContent = packPercent != null
+        ? `Loading AI… (${packPercent}%)`
+        : "Loading Music Models…";
+    } else if (allReady) {
+      runAllBtn.textContent = "Analyze Take";
+    } else if (anyReady) {
+      runAllBtn.textContent = `Run ${readyCount} Ready Model${readyCount === 1 ? "" : "s"}`;
+    } else {
+      runAllBtn.textContent = `Enable AI & Analyze (~${TOTAL_CORE_SIZE_MB} MB)`;
+    }
+
+    runBpBtn.textContent = bpUp ? "Notes" : `Notes (~${BASIC_PITCH_SIZE_MB} MB)`;
+    runCrepeBtn.textContent = crepeUp ? "Pitch" : `Pitch (~${CREPE_SIZE_MB} MB)`;
+    runGenreBtn.textContent = genreUp ? "Genre" : `Genre (~${GENRE_SIZE_MB} MB)`;
+
+    if (composerBeacon && composerBeaconText) {
+      if (micActive || micGuard.starting) {
+        composerBeacon.dataset.state = "recording";
+        composerBeaconText.textContent = "Live Mic Tuner";
+      } else if (busy || packing) {
+        composerBeacon.dataset.state = "busy";
+        composerBeaconText.textContent = packing ? "Loading AI" : "Transcribing";
+      } else if (anyReady) {
+        composerBeacon.dataset.state = "ready";
+        composerBeaconText.textContent = allReady ? "3/3 Ready" : `${readyCount}/3 Ready`;
+      } else {
+        composerBeacon.dataset.state = "idle";
+        composerBeaconText.textContent = "Composer Ready";
+      }
+    }
 
     // Lock file upload, presets, and double-start mic while inference or mic capture/start is active
     fileInput.disabled = busy || micLock;
@@ -1861,7 +1987,8 @@ export async function initMelodyStudio({ createModelLoader }) {
     deleteNoteBtn.disabled = !hasSel;
     transposeUpBtn.disabled = !hasSel;
     transposeDownBtn.disabled = !hasSel;
-    resetEditsBtn.disabled = manualAddedNotes.length === 0 && deletedNoteIds.size === 0 && pitchOverrides.size === 0;
+    resetEditsBtn.disabled = manualAddedNotes.length === 0 && deletedNoteIds.size === 0 &&
+      pitchOverrides.size === 0;
     snapEstBpmBtn.disabled = !hasNotes;
     copyTabBtn.disabled = activeTabNotes.length === 0;
 
@@ -1919,7 +2046,8 @@ export async function initMelodyStudio({ createModelLoader }) {
     const spanMidi = Math.max(12, maxMidi - minMidi);
 
     const yForMidi = (m) => padT + (1 - (m - minMidi) / spanMidi) * plotH;
-    const xForSec = (s) => padL + (clampNumber(s, 0, totalSec, 0) / Math.max(0.2, totalSec)) * plotW;
+    const xForSec = (s) =>
+      padL + (clampNumber(s, 0, totalSec, 0) / Math.max(0.2, totalSec)) * plotW;
 
     // A-B loop highlight region
     if (loopEnabled && loopEndSec > loopStartSec) {
@@ -1937,7 +2065,9 @@ export async function initMelodyStudio({ createModelLoader }) {
       const pc = ((m % 12) + 12) % 12;
       if (pc !== 0 && pc !== 7) continue;
       const y = yForMidi(m);
-      ctx.strokeStyle = pc === 0 ? colorWithAlpha(tokens.borderStrong, 0.45) : colorWithAlpha(tokens.border, 0.6);
+      ctx.strokeStyle = pc === 0
+        ? colorWithAlpha(tokens.borderStrong, 0.45)
+        : colorWithAlpha(tokens.border, 0.6);
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL, y);
@@ -1990,7 +2120,8 @@ export async function initMelodyStudio({ createModelLoader }) {
         ctx.lineTo(x1, y1);
         ctx.stroke();
       }
-      pitchRibbonNote.textContent = "Live mic streaming through CREPE (~16 kHz) — hum or play a steady tone.";
+      pitchRibbonNote.textContent =
+        "Live mic streaming through CREPE (~16 kHz) — hum or play a steady tone.";
     } else if (crepeResult && crepeResult.nFrames > 0) {
       const { f0, conf, times } = crepeResult;
       const n = Math.min(f0.length, conf.length, times.length);
@@ -2031,7 +2162,9 @@ export async function initMelodyStudio({ createModelLoader }) {
 
       pitchRibbonNote.textContent =
         `CREPE traced ${crepeSummary.voicedFrames}/${crepeSummary.totalFrames} voiced frames ` +
-        `(median ${crepeSummary.medianNote}, ${crepeSummary.inTunePct ?? 0}% within ±15¢) — hover or scrub to inspect exact Hz.`;
+        `(median ${crepeSummary.medianNote}, ${
+          crepeSummary.inTunePct ?? 0
+        }% within ±15¢) — hover or scrub to inspect exact Hz.`;
     } else {
       ctx.fillStyle = tokens.muted;
       ctx.font = `500 ${compact ? 11 : 12}px ${tokens.fontBody}`;
@@ -2044,7 +2177,8 @@ export async function initMelodyStudio({ createModelLoader }) {
         padL + plotW / 2,
         padT + plotH / 2,
       );
-      pitchRibbonNote.textContent = "Green = within ±14¢ · Amber = 15–28¢ · Red = >28¢ bend/deviation.";
+      pitchRibbonNote.textContent =
+        "Green = within ±14¢ · Amber = 15–28¢ · Red = >28¢ bend/deviation.";
     }
 
     // Playhead or hover reticle
@@ -2104,7 +2238,8 @@ export async function initMelodyStudio({ createModelLoader }) {
       rowH,
     };
 
-    const xForSec = (s) => plotX + (clampNumber(s, 0, totalSec, 0) / Math.max(0.2, totalSec)) * plotW;
+    const xForSec = (s) =>
+      plotX + (clampNumber(s, 0, totalSec, 0) / Math.max(0.2, totalSec)) * plotW;
 
     // 1. Piano key rows + realistic two-tier white/black keyboard gutter (zero label overlap)
     const isBlack = (m) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
@@ -2115,9 +2250,7 @@ export async function initMelodyStudio({ createModelLoader }) {
     for (let m = maxMidi; m >= minMidi; m--) {
       const y = plotY + (maxMidi - m) * rowH;
       const blk = isBlack(m);
-      ctx.fillStyle = blk
-        ? colorWithAlpha(tokens.bgSecondary, 0.92)
-        : tokens.bgRaised;
+      ctx.fillStyle = blk ? colorWithAlpha(tokens.bgSecondary, 0.92) : tokens.bgRaised;
       ctx.fillRect(plotX, y, plotW, rowH);
 
       // Left keyboard key: white full-width, black key 58% width on left so C/F labels sit cleanly on right
@@ -2331,7 +2464,11 @@ export async function initMelodyStudio({ createModelLoader }) {
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText(
-      compact ? `Key ${detectedKey.label} · ${bpm} BPM` : `Key ${detectedKey.label} · ${bpm} BPM · ${quantizeGrid === "off" ? "Raw Timing" : `Quantized ${quantizeGrid}`} · ${scaleId === "chromatic" ? "Chromatic" : scaleId}`,
+      compact
+        ? `Key ${detectedKey.label} · ${bpm} BPM`
+        : `Key ${detectedKey.label} · ${bpm} BPM · ${
+          quantizeGrid === "off" ? "Raw Timing" : `Quantized ${quantizeGrid}`
+        } · ${scaleId === "chromatic" ? "Chromatic" : scaleId}`,
       plotX + 4,
       plotY + plotH + 5,
       plotW - 8,
@@ -2361,7 +2498,8 @@ export async function initMelodyStudio({ createModelLoader }) {
     const plotH = Math.max(80, h - padT - padB);
     const totalSec = getCurrentDurationSec();
     const strStep = plotH / 5;
-    const xForSec = (s) => padL + (clampNumber(s, 0, totalSec, 0) / Math.max(0.2, totalSec)) * plotW;
+    const xForSec = (s) =>
+      padL + (clampNumber(s, 0, totalSec, 0) / Math.max(0.2, totalSec)) * plotW;
 
     // A-B loop highlight
     if (loopEnabled && loopEndSec > loopStartSec) {
@@ -2416,9 +2554,7 @@ export async function initMelodyStudio({ createModelLoader }) {
       const isSelected = t.id === selectedNoteId;
       const isPlayingNow = playheadSec >= t.startSec && playheadSec <= t.endSec;
 
-      ctx.fillStyle = isSelected || isPlayingNow
-        ? tokens.accent
-        : tokens.bgSecondary;
+      ctx.fillStyle = isSelected || isPlayingNow ? tokens.accent : tokens.bgSecondary;
       ctx.beginPath();
       ctx.arc(x, y, pillR, 0, Math.PI * 2);
       ctx.fill();
@@ -2509,9 +2645,7 @@ export async function initMelodyStudio({ createModelLoader }) {
     ].filter(Boolean);
     setStatus(`Running ${activeNames.join(" + ")} off the main thread on "${snapSource.label}"…`);
 
-    const bpTask = wantBp
-      ? bpClient.transcribe(snapSource.pcm22k)
-      : Promise.resolve(null);
+    const bpTask = wantBp ? bpClient.transcribe(snapSource.pcm22k) : Promise.resolve(null);
     const crepeTask = wantCrepe
       ? crepeClient.traceClip(snapSource.pcm16k, { hopMs: 16 })
       : Promise.resolve(null);
@@ -2546,7 +2680,9 @@ export async function initMelodyStudio({ createModelLoader }) {
     if (wantBp) {
       if (bpSettled.status === "fulfilled" && bpSettled.value && !bpDisposed) {
         bpResult = bpSettled.value;
-      } else if (bpSettled.status === "rejected" && !isDisposedError(bpSettled.reason) && !bpDisposed) {
+      } else if (
+        bpSettled.status === "rejected" && !isDisposedError(bpSettled.reason) && !bpDisposed
+      ) {
         bpErr = bpSettled.reason;
       }
     }
@@ -2554,7 +2690,10 @@ export async function initMelodyStudio({ createModelLoader }) {
     if (wantCrepe) {
       if (crepeSettled.status === "fulfilled" && crepeSettled.value && !crepeDisposed) {
         crepeResult = crepeSettled.value;
-      } else if (crepeSettled.status === "rejected" && !isDisposedError(crepeSettled.reason) && !crepeDisposed) {
+      } else if (
+        crepeSettled.status === "rejected" && !isDisposedError(crepeSettled.reason) &&
+        !crepeDisposed
+      ) {
         crepeErr = crepeSettled.reason;
       }
     }
@@ -2562,7 +2701,10 @@ export async function initMelodyStudio({ createModelLoader }) {
     if (wantGenre) {
       if (genreSettled.status === "fulfilled" && genreSettled.value && !genreDisposed) {
         genreResult = genreSettled.value;
-      } else if (genreSettled.status === "rejected" && !isDisposedError(genreSettled.reason) && !genreDisposed) {
+      } else if (
+        genreSettled.status === "rejected" && !isDisposedError(genreSettled.reason) &&
+        !genreDisposed
+      ) {
         genreErr = genreSettled.reason;
       }
     }
@@ -2582,9 +2724,15 @@ export async function initMelodyStudio({ createModelLoader }) {
     }
 
     const doneBits = [];
-    if (wantBp && bpResult && !bpDisposed) doneBits.push(`Basic Pitch ${bpResult.ms} ms (${activeNotes.length} notes)`);
-    if (wantCrepe && crepeResult && !crepeDisposed) doneBits.push(`CREPE ${crepeResult.ms} ms (${crepeSummary.voicedFrames} frames)`);
-    if (wantGenre && genreResult && !genreDisposed) doneBits.push(`Genre ${genreResult.ms} ms (${genreMatch.genreLabel})`);
+    if (wantBp && bpResult && !bpDisposed) {
+      doneBits.push(`Basic Pitch ${bpResult.ms} ms (${activeNotes.length} notes)`);
+    }
+    if (wantCrepe && crepeResult && !crepeDisposed) {
+      doneBits.push(`CREPE ${crepeResult.ms} ms (${crepeSummary.voicedFrames} frames)`);
+    }
+    if (wantGenre && genreResult && !genreDisposed) {
+      doneBits.push(`Genre ${genreResult.ms} ms (${genreMatch.genreLabel})`);
+    }
 
     const releasedBits = [];
     if (wantBp && bpDisposed) releasedBits.push("Stage 1 Basic Pitch released mid-run");
@@ -2634,8 +2782,7 @@ export async function initMelodyStudio({ createModelLoader }) {
     sourceAudioUrl = URL.createObjectURL(new Blob([wavBytes], { type: "audio/wav" }));
     sourcePlayer.src = sourceAudioUrl;
 
-    clipCaption.textContent =
-      `${src.label} · ${src.durationSec.toFixed(2)} s · local`;
+    clipCaption.textContent = `${src.label} · ${src.durationSec.toFixed(2)} s · local`;
 
     rebuildMusicalState({ preserveLoop: false });
 
@@ -2727,7 +2874,12 @@ export async function initMelodyStudio({ createModelLoader }) {
         { autoRun: true },
       );
       if (!(bpReady || crepeReady || genreReady)) {
-        setStatus(`Decoded "${file.name}" (${decoded.durationSec.toFixed(1)}s). Load the music models in Engine & Local Models below to analyse.`, "ok");
+        setStatus(
+          `Decoded "${file.name}" (${
+            decoded.durationSec.toFixed(1)
+          }s). Load the music models in Engine & Local Models below to analyse.`,
+          "ok",
+        );
       }
     } catch (err) {
       setStatus(`Could not decode audio file "${file.name}": ${err?.message || err}`, "err");
@@ -2745,14 +2897,20 @@ export async function initMelodyStudio({ createModelLoader }) {
     const wasActive = micActive;
     micActive = false;
 
-    try { micNode?.disconnect(); } catch { /* ignore */ }
+    try {
+      micNode?.disconnect();
+    } catch { /* ignore */ }
     micNode = null;
     const nativeSr = micCtx?.sampleRate || 48000;
-    try { await micCtx?.close(); } catch { /* ignore */ }
+    try {
+      await micCtx?.close();
+    } catch { /* ignore */ }
     micCtx = null;
     if (micStream) {
       for (const track of micStream.getTracks()) {
-        try { track.stop(); } catch { /* ignore */ }
+        try {
+          track.stop();
+        } catch { /* ignore */ }
       }
       micStream = null;
     }
@@ -2767,7 +2925,9 @@ export async function initMelodyStudio({ createModelLoader }) {
 
     const totalSamples = capturedChunks.reduce((sum, c) => sum + c.length, 0);
     if (!transcribe || totalSamples < nativeSr * 0.25) {
-      if (transcribe) setStatus("Recording was too short (<0.25 s) — try humming for 2–6 seconds.", "");
+      if (transcribe) {
+        setStatus("Recording was too short (<0.25 s) — try humming for 2–6 seconds.", "");
+      }
       drawPitchRibbonCanvas();
       return;
     }
@@ -2807,7 +2967,10 @@ export async function initMelodyStudio({ createModelLoader }) {
   async function startLiveMic() {
     if (anyBusy() || micLocked()) return;
     if (!navigator.mediaDevices?.getUserMedia) {
-      setStatus("Microphone capture is unavailable in this browser or context (requires HTTPS/localhost).", "err");
+      setStatus(
+        "Microphone capture is unavailable in this browser or context (requires HTTPS/localhost).",
+        "err",
+      );
       return;
     }
     transport.stop();
@@ -2834,9 +2997,13 @@ export async function initMelodyStudio({ createModelLoader }) {
 
       if (res.gen !== micGuard.gen) {
         for (const track of acquiredStream.getTracks()) {
-          try { track.stop(); } catch { /* ignore */ }
+          try {
+            track.stop();
+          } catch { /* ignore */ }
         }
-        try { await acquiredCtx.close(); } catch { /* ignore */ }
+        try {
+          await acquiredCtx.close();
+        } catch { /* ignore */ }
         micBtn.textContent = "Hum / Play Mic (Live Tuner)";
         syncControls();
         return;
@@ -2886,7 +3053,10 @@ export async function initMelodyStudio({ createModelLoader }) {
       );
 
       micStreamTimer = setInterval(async () => {
-        if (!micActive || !crepeReady || !crepeClient.ready || crepeClient.isBusy() || micRingFilled < 1024) return;
+        if (
+          !micActive || !crepeReady || !crepeClient.ready || crepeClient.isBusy() ||
+          micRingFilled < 1024
+        ) return;
         try {
           const resStream = await crepeClient.streamWindow(micRing.subarray(micRing.length - 1024));
           if (!micActive) return;
@@ -2909,10 +3079,14 @@ export async function initMelodyStudio({ createModelLoader }) {
       micActive = false;
       micChunks = [];
       for (const track of acquiredStream?.getTracks?.() || []) {
-        try { track.stop(); } catch { /* ignore */ }
+        try {
+          track.stop();
+        } catch { /* ignore */ }
       }
       if (acquiredCtx) {
-        try { await acquiredCtx.close(); } catch { /* ignore */ }
+        try {
+          await acquiredCtx.close();
+        } catch { /* ignore */ }
       }
       micStream = null;
       micCtx = null;
@@ -2991,11 +3165,54 @@ export async function initMelodyStudio({ createModelLoader }) {
   }
   voiceSelect.value = voiceId;
 
+  async function ensureModelsAndRun(mode) {
+    const bpUp = bpReady && bpClient.ready;
+    const crepeUp = crepeReady && crepeClient.ready;
+    const genreUp = genreReady && genreClient.ready;
+    const readyNow = mode === "bp-only"
+      ? bpUp
+      : mode === "crepe-only"
+      ? crepeUp
+      : mode === "genre-only"
+      ? genreUp
+      : bpUp || crepeUp || genreUp;
+    if (readyNow) {
+      await runPipeline({ mode });
+      return;
+    }
+    pendingRunMode = mode;
+    if (mode === "bp-only" && stageLoaders.bp?.triggerPrimaryAction) {
+      setStatus(`Downloading & initialising Basic Pitch (~${BASIC_PITCH_SIZE_MB} MB) locally…`);
+      syncControls();
+      await stageLoaders.bp.triggerPrimaryAction();
+      return;
+    }
+    if (mode === "crepe-only" && stageLoaders.crepe?.triggerPrimaryAction) {
+      setStatus(`Downloading & initialising CREPE (~${CREPE_SIZE_MB} MB) locally…`);
+      syncControls();
+      await stageLoaders.crepe.triggerPrimaryAction();
+      return;
+    }
+    if (mode === "genre-only" && stageLoaders.genre?.triggerPrimaryAction) {
+      setStatus(`Downloading & initialising DistilHuBERT Genre (~${GENRE_SIZE_MB} MB) locally…`);
+      syncControls();
+      await stageLoaders.genre.triggerPrimaryAction();
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      setStatus(
+        `Downloading & initialising local music models (~${TOTAL_CORE_SIZE_MB} MB) — 100% on-device…`,
+      );
+      syncControls();
+      await packBar.triggerPrimaryAction();
+    }
+  }
+
   // Stage run & capture actions
-  runAllBtn.addEventListener("click", () => void runPipeline({ mode: "auto" }));
-  runBpBtn.addEventListener("click", () => void runPipeline({ mode: "bp-only" }));
-  runCrepeBtn.addEventListener("click", () => void runPipeline({ mode: "crepe-only" }));
-  runGenreBtn.addEventListener("click", () => void runPipeline({ mode: "genre-only" }));
+  runAllBtn.addEventListener("click", () => void ensureModelsAndRun("auto"));
+  runBpBtn.addEventListener("click", () => void ensureModelsAndRun("bp-only"));
+  runCrepeBtn.addEventListener("click", () => void ensureModelsAndRun("crepe-only"));
+  runGenreBtn.addEventListener("click", () => void ensureModelsAndRun("genre-only"));
 
   uploadBtn.addEventListener("click", () => {
     if (!anyBusy() && !micLocked()) fileInput.click();
@@ -3067,7 +3284,12 @@ export async function initMelodyStudio({ createModelLoader }) {
   });
   loopEndInput.addEventListener("input", () => {
     const totalSec = getCurrentDurationSec();
-    const val = clampNumber(Number(loopEndInput.value), Math.min(totalSec, loopStartSec + 0.2), totalSec, totalSec);
+    const val = clampNumber(
+      Number(loopEndInput.value),
+      Math.min(totalSec, loopStartSec + 0.2),
+      totalSec,
+      totalSec,
+    );
     loopEndSec = +val.toFixed(2);
     loopEndInput.value = loopEndSec.toFixed(2);
     loopEnabled = true;
@@ -3252,14 +3474,24 @@ export async function initMelodyStudio({ createModelLoader }) {
     if (!rollLayout) return;
     const rect = rollCanvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    const sec = clampNumber(((x - rollLayout.plotX) / Math.max(1, rollLayout.plotW)) * rollLayout.totalSec, 0, rollLayout.totalSec, 0);
+    const sec = clampNumber(
+      ((x - rollLayout.plotX) / Math.max(1, rollLayout.plotW)) * rollLayout.totalSec,
+      0,
+      rollLayout.totalSec,
+      0,
+    );
 
     if (draggingHandle) {
       if (draggingHandle === "a") {
         loopStartSec = +clampNumber(sec, 0, Math.max(0, loopEndSec - 0.2), 0).toFixed(2);
         loopStartInput.value = loopStartSec.toFixed(2);
       } else {
-        loopEndSec = +clampNumber(sec, Math.min(rollLayout.totalSec, loopStartSec + 0.2), rollLayout.totalSec, rollLayout.totalSec).toFixed(2);
+        loopEndSec = +clampNumber(
+          sec,
+          Math.min(rollLayout.totalSec, loopStartSec + 0.2),
+          rollLayout.totalSec,
+          rollLayout.totalSec,
+        ).toFixed(2);
         loopEndInput.value = loopEndSec.toFixed(2);
       }
       syncControls();
@@ -3399,9 +3631,11 @@ export async function initMelodyStudio({ createModelLoader }) {
   if (!midiBridge.isSupported()) {
     connectMidiBtn.disabled = true;
     midiPortSelect.disabled = true;
-    midiStatus.textContent = "Web MIDI API unavailable in this browser — Web Audio synth & .mid export work everywhere.";
+    midiStatus.textContent =
+      "Web MIDI API unavailable in this browser — Web Audio synth & .mid export work everywhere.";
   } else {
-    midiStatus.textContent = "Web MIDI API available — click Connect Web MIDI to stream live notes to a DAW or hardware synth.";
+    midiStatus.textContent =
+      "Web MIDI API available — click Connect Web MIDI to stream live notes to a DAW or hardware synth.";
   }
 
   connectMidiBtn.addEventListener("click", async () => {
@@ -3468,7 +3702,10 @@ export async function initMelodyStudio({ createModelLoader }) {
     });
     const filename = `melody-studio-${snap.sourceId}.mid`;
     triggerBlobDownload(new Blob([pkg.bytes], { type: "audio/midi" }), filename);
-    setStatus(`Exported ${filename} (${pkg.bytes.length} B · SMF Type 0 · ${pkg.noteCount} notes · ${pkg.pitchBendCount} pitch bends).`, "ok");
+    setStatus(
+      `Exported ${filename} (${pkg.bytes.length} B · SMF Type 0 · ${pkg.noteCount} notes · ${pkg.pitchBendCount} pitch bends).`,
+      "ok",
+    );
   });
 
   dlWavBtn.addEventListener("click", () => {
@@ -3485,7 +3722,12 @@ export async function initMelodyStudio({ createModelLoader }) {
     const wavBytes = encodeWavPcm16(pcm, BASIC_PITCH_SR);
     const filename = `melody-studio-${snap.sourceId}-${snap.voiceId}.wav`;
     triggerBlobDownload(new Blob([wavBytes], { type: "audio/wav" }), filename);
-    setStatus(`Bounced ${filename} (${(wavBytes.byteLength / 1024).toFixed(1)} KB · ${snap.voiceLabel} @ ${snap.playbackRate.toFixed(2)}×).`, "ok");
+    setStatus(
+      `Bounced ${filename} (${(wavBytes.byteLength / 1024).toFixed(1)} KB · ${snap.voiceLabel} @ ${
+        snap.playbackRate.toFixed(2)
+      }×).`,
+      "ok",
+    );
   });
 
   dlCsvBtn.addEventListener("click", () => {
@@ -3526,8 +3768,10 @@ export async function initMelodyStudio({ createModelLoader }) {
 
   // ── 13. Triple Shared Model Loaders (Exact Cache Storage Keys Matching Standalone Routes) ─────
 
-  createModelLoader({
+  stageLoaders.bp = createModelLoader({
     mount: $("loader-basic-pitch"),
+    group: false,
+    label: "Polyphonic MIDI · Basic Pitch",
     model: {
       modelId: BASIC_PITCH_MODEL_ID,
       runtime: BASIC_PITCH_RUNTIME,
@@ -3545,10 +3789,13 @@ export async function initMelodyStudio({ createModelLoader }) {
     onReady: () => {
       bpReady = true;
       syncControls();
+      if (packing) return;
       if (anyBusy()) {
         pendingReadyRerun = true;
       } else if (currentSource && !bpResult && !micLocked()) {
-        const mode = (crepeReady && !crepeResult) || (genreReady && !genreResult) ? "auto" : "bp-only";
+        const mode = pendingRunMode ||
+          ((crepeReady && !crepeResult) || (genreReady && !genreResult) ? "auto" : "bp-only");
+        pendingRunMode = null;
         void runPipeline({ mode });
       }
     },
@@ -3568,8 +3815,10 @@ export async function initMelodyStudio({ createModelLoader }) {
     },
   });
 
-  createModelLoader({
+  stageLoaders.crepe = createModelLoader({
     mount: $("loader-crepe"),
+    group: false,
+    label: "Pitch Contour · CREPE",
     model: {
       modelId: CREPE_MODEL_ID,
       runtime: CREPE_RUNTIME,
@@ -3587,10 +3836,13 @@ export async function initMelodyStudio({ createModelLoader }) {
     onReady: () => {
       crepeReady = true;
       syncControls();
+      if (packing) return;
       if (anyBusy()) {
         pendingReadyRerun = true;
       } else if (currentSource && !crepeResult && !micLocked()) {
-        const mode = (bpReady && !bpResult) || (genreReady && !genreResult) ? "auto" : "crepe-only";
+        const mode = pendingRunMode ||
+          ((bpReady && !bpResult) || (genreReady && !genreResult) ? "auto" : "crepe-only");
+        pendingRunMode = null;
         void runPipeline({ mode });
       }
     },
@@ -3609,8 +3861,10 @@ export async function initMelodyStudio({ createModelLoader }) {
     },
   });
 
-  createModelLoader({
+  stageLoaders.genre = createModelLoader({
     mount: $("loader-genre"),
+    group: false,
+    label: "Genre Matcher · DistilHuBERT",
     model: {
       modelId: GENRE_MODEL_ID,
       runtime: GENRE_RUNTIME,
@@ -3628,10 +3882,13 @@ export async function initMelodyStudio({ createModelLoader }) {
     onReady: () => {
       genreReady = true;
       syncControls();
+      if (packing) return;
       if (anyBusy()) {
         pendingReadyRerun = true;
       } else if (currentSource && !genreResult && !micLocked()) {
-        const mode = (bpReady && !bpResult) || (crepeReady && !crepeResult) ? "auto" : "genre-only";
+        const mode = pendingRunMode ||
+          ((bpReady && !bpResult) || (crepeReady && !crepeResult) ? "auto" : "genre-only");
+        pendingRunMode = null;
         void runPipeline({ mode });
       }
     },
@@ -3649,6 +3906,66 @@ export async function initMelodyStudio({ createModelLoader }) {
       }
     },
   });
+
+  const packMount = document.querySelector("[data-model-pack]");
+  if (packMount && typeof createModelPack === "function") {
+    packBar = createModelPack({
+      mount: packMount,
+      loaders: [stageLoaders.bp, stageLoaders.crepe, stageLoaders.genre],
+      title: `Local Music Models (~${TOTAL_CORE_SIZE_MB} MB · CPU WASM)`,
+      description:
+        "Downloads and runs Basic Pitch MIDI transcription (0.3 MB), CREPE pitch tracking (2 MB), and DistilHuBERT genre matching (24 MB) locally.",
+      tuckIndividual: true,
+    });
+    let packTeardownSeen = false;
+    packBar.subscribe((packSnap) => {
+      const wasPacking = packing;
+      const isBusy = packSnap.state === "busy";
+      packPercent = isBusy && Number.isFinite(packSnap.progress?.percent)
+        ? Math.round(packSnap.progress.percent)
+        : null;
+      if (isBusy) {
+        const anyTeardown = Boolean(
+          packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
+        );
+        if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !anyBusy()) {
+          if (pipelineProgress) {
+            pipelineProgress.hidden = false;
+            if (packPercent != null) {
+              pipelineProgress.max = 100;
+              pipelineProgress.value = packPercent;
+            } else {
+              pipelineProgress.removeAttribute("value");
+            }
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Loading local music models (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
+      }
+      packing = isBusy;
+      syncControls();
+      if (wasPacking && !packing) {
+        if (pipelineProgress) {
+          pipelineProgress.hidden = true;
+          pipelineProgress.value = 0;
+        }
+        const wasTeardown = packTeardownSeen;
+        packTeardownSeen = false;
+        if (wasTeardown) {
+          pendingRunMode = null;
+          return;
+        }
+        const mode = pendingRunMode || "auto";
+        pendingRunMode = null;
+        if (currentSource && (bpReady || crepeReady || genreReady) && !anyBusy() && !micLocked()) {
+          queueMicrotask(() => void runPipeline({ mode }));
+        }
+      }
+    });
+  }
 
   // Clean teardown on pagehide
   window.addEventListener("pagehide", () => {

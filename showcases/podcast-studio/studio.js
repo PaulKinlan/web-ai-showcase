@@ -52,10 +52,14 @@ import {
   SILERO_VAD_SIZE_MB,
   SPEAKER_TOKEN_SLOTS,
   STUDIO_PRESETS,
+  TOTAL_BUNDLE_SIZE_MB,
   validateSpeakerRename,
 } from "./studio-core.mjs";
 
-const GTCRN_WORKER_URL = new URL("../../models/gtcrn-speech-enhancement/worker.js", import.meta.url);
+const GTCRN_WORKER_URL = new URL(
+  "../../models/gtcrn-speech-enhancement/worker.js",
+  import.meta.url,
+);
 const SILERO_VAD_WORKER_URL = new URL("../../models/silero-vad/worker.js", import.meta.url);
 const PYANNOTE_WORKER_URL = new URL("../../models/speaker-diarization/worker.js", import.meta.url);
 const MOONSHINE_WORKER_URL = new URL("../../models/moonshine-asr/worker.js", import.meta.url);
@@ -286,7 +290,9 @@ export class GtcrnStageClient extends FifoWorkerStageClient {
         return { message: { type: "run", id, noisy: copy }, transfer: [copy.buffer] };
       },
       parseResult: (msg, fallbackDevice) => ({
-        enhanced: msg.enhanced instanceof Float32Array ? msg.enhanced : new Float32Array(msg.enhanced || 0),
+        enhanced: msg.enhanced instanceof Float32Array
+          ? msg.enhanced
+          : new Float32Array(msg.enhanced || 0),
         rate: Number(msg.rate) || SAMPLE_RATE,
         frames: Number(msg.frames) || 0,
         inRms: Number(msg.inRms) || 0,
@@ -393,8 +399,7 @@ export class MoonshineAsrStageClient extends FifoWorkerStageClient {
 
 export class OpfsDraftStore {
   constructor({ getDirectory = null, dirName = "webai-podcast-studio-drafts" } = {}) {
-    this._getDirectory =
-      getDirectory ||
+    this._getDirectory = getDirectory ||
       (() =>
         typeof navigator !== "undefined" && typeof navigator.storage?.getDirectory === "function"
           ? navigator.storage.getDirectory()
@@ -405,7 +410,9 @@ export class OpfsDraftStore {
   }
 
   _safeKey(sourceId) {
-    return `${String(sourceId || "default").replace(/[^a-z0-9_-]+/gi, "-").slice(0, 64) || "default"}.json`;
+    return `${
+      String(sourceId || "default").replace(/[^a-z0-9_-]+/gi, "-").slice(0, 64) || "default"
+    }.json`;
   }
 
   async _openSubdir() {
@@ -478,16 +485,17 @@ function stopStreamTracks(stream) {
 
 export class MicCaptureController {
   constructor({ getUserMedia = null, MediaRecorderCtor = null } = {}) {
-    this._getUserMedia =
-      getUserMedia ||
+    this._getUserMedia = getUserMedia ||
       ((constraints) => {
         if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-          return Promise.reject(new Error("Live microphone recording is unavailable in this browser or context."));
+          return Promise.reject(
+            new Error("Live microphone recording is unavailable in this browser or context."),
+          );
         }
         return navigator.mediaDevices.getUserMedia(constraints);
       });
-    this._MediaRecorderCtor =
-      MediaRecorderCtor || (typeof MediaRecorder !== "undefined" ? MediaRecorder : null);
+    this._MediaRecorderCtor = MediaRecorderCtor ||
+      (typeof MediaRecorder !== "undefined" ? MediaRecorder : null);
     this._startGen = 0;
     this._starting = false;
     this._recording = false;
@@ -606,8 +614,8 @@ export class MicCaptureController {
 // ── Snapshot-Stamped Local File Export Helpers ──────────────────────────────────────────────────
 
 export function captureAudioExportSnapshot({ id, label, ext, trimmed, denoised }) {
-  const safeId =
-    String(id || "studio-clip").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") || "studio-clip";
+  const safeId = String(id || "studio-clip").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") ||
+    "studio-clip";
   const safeExt = String(ext || "wav").replace(/[^a-z0-9]+/gi, "").toLowerCase() || "wav";
   const tags = [];
   if (denoised) tags.push("clean");
@@ -738,7 +746,7 @@ async function decodeArrayBufferToMono16k(arrayBuffer) {
 
 // ── Main Interactive Studio Controller ──────────────────────────────────────────────────────────
 
-export async function initPodcastStudio({ createModelLoader }) {
+export async function initPodcastStudio({ createModelLoader, createModelPack }) {
   const $ = (id) => document.getElementById(id);
 
   // Stage action & preset DOM
@@ -751,6 +759,12 @@ export async function initPodcastStudio({ createModelLoader }) {
   const fileInput = $("fileInput");
   const micBtn = $("micBtn");
   const stageStatus = $("stageStatus");
+  const pipelineProgress = $("pipelineProgress");
+  const deckBeacon = $("deckBeacon");
+  const deckBeaconText = $("deckBeaconText");
+  const loudnessSnrVal = $("loudnessSnrVal");
+  const loudnessFloorVal = $("loudnessFloorVal");
+  const loudnessSavedVal = $("loudnessSavedVal");
 
   // Multitrack canvas & transport DOM
   const stageFrame = $("stageFrame");
@@ -846,7 +860,12 @@ export async function initPodcastStudio({ createModelLoader }) {
   let vadSegments = [];
   let trimPlan = null;
   let turns = [];
-  let speakerNames = { "spk-0": "Host", "spk-1": "Guest", "spk-2": "Speaker C", "spk-3": "Speaker D" };
+  let speakerNames = {
+    "spk-0": "Host",
+    "spk-1": "Guest",
+    "spk-2": "Speaker C",
+    "spk-3": "Speaker D",
+  };
   let turnEdits = {}; // { [turnId]: { text?: string, speakerKey?: string } }
 
   // Live 0 ms studio settings
@@ -946,7 +965,9 @@ export async function initPodcastStudio({ createModelLoader }) {
     if (!basePcm || !basePcm.length || !currentSource) return;
     stopPlayback({ resetToStart: false });
 
-    const useTrimmed = Boolean(silenceTrimEnabled && trimPlan?.enabled && trimPlan.cuts?.length > 0);
+    const useTrimmed = Boolean(
+      silenceTrimEnabled && trimPlan?.enabled && trimPlan.cuts?.length > 0,
+    );
     const playPcm = useTrimmed ? renderTrimmedPcm(basePcm, SAMPLE_RATE, trimPlan) : basePcm;
     if (!playPcm.length) return;
 
@@ -1010,8 +1031,13 @@ export async function initPodcastStudio({ createModelLoader }) {
     timelineCanvas.setAttribute("aria-valuemax", dur.toFixed(2));
     timelineCanvas.setAttribute("aria-valuenow", pos.toFixed(2));
     const activeTurn = findTurnAtTime(pos);
-    const spkLabel = activeTurn ? ` · ${resolveSpeakerName(activeTurn.speakerKey, speakerNames)}` : "";
-    timelineCanvas.setAttribute("aria-valuetext", `${formatDisplayTime(pos)} of ${formatDisplayTime(dur)}${spkLabel}`);
+    const spkLabel = activeTurn
+      ? ` · ${resolveSpeakerName(activeTurn.speakerKey, speakerNames)}`
+      : "";
+    timelineCanvas.setAttribute(
+      "aria-valuetext",
+      `${formatDisplayTime(pos)} of ${formatDisplayTime(dur)}${spkLabel}`,
+    );
   }
 
   function findTurnAtTime(t) {
@@ -1127,10 +1153,9 @@ export async function initPodcastStudio({ createModelLoader }) {
         silenceTrim: snapshot.silenceTrim,
       });
       if (!pageUnloading && currentSource?.id === snapshot.sourceId) {
-        draftStatusBadge.textContent =
-          res.backend === "opfs"
-            ? `OPFS draft saved (${res.bytes} B)`
-            : `Session draft saved (${res.bytes} B · memory fallback)`;
+        draftStatusBadge.textContent = res.backend === "opfs"
+          ? `OPFS draft saved (${res.bytes} B)`
+          : `Session draft saved (${res.bytes} B · memory fallback)`;
       }
     }, 240);
   }
@@ -1160,9 +1185,7 @@ export async function initPodcastStudio({ createModelLoader }) {
     trimPlaybackBtn.setAttribute("aria-checked", String(silenceTrimEnabled));
     trimPlaybackBtn.classList.toggle("active", silenceTrimEnabled);
     trimPlaybackBtn.textContent = silenceTrimEnabled
-      ? hasCuts
-        ? `Trim silence: On (−${trimPlan.savedSec.toFixed(1)}s)`
-        : "Trim silence: On"
+      ? hasCuts ? `Trim silence: On (−${trimPlan.savedSec.toFixed(1)}s)` : "Trim silence: On"
       : "Trim silence: Off";
 
     micBtn.textContent = micController.recording
@@ -1176,6 +1199,12 @@ export async function initPodcastStudio({ createModelLoader }) {
     syncPlayheadReadout();
   }
 
+  let packBar = null;
+  const stageLoaders = {};
+  let packing = false;
+  let packPercent = null;
+  let pendingRunMode = null;
+
   function syncControls() {
     const isBusy = anyBusy();
     const micBusy = isMicActive();
@@ -1185,29 +1214,60 @@ export async function initPodcastStudio({ createModelLoader }) {
     const dUp = ready.diar && diarClient.ready;
     const aUp = ready.asr && asrClient.ready;
     const anyReady = gUp || vUp || dUp || aUp;
+    const allReady = gUp && vUp && dUp && aUp;
 
-    runAllBtn.disabled = !hasAudio || !anyReady || isBusy || micBusy;
-    runDenoiseBtn.disabled = !hasAudio || !gUp || isBusy || micBusy;
-    runSegmentBtn.disabled = !hasAudio || !(vUp || dUp) || isBusy || micBusy;
-    runAsrBtn.disabled = !hasAudio || !aUp || isBusy || micBusy;
+    // Never leave the primary mastering CTA dead on a fresh visit: trigger pack download + auto-run.
+    runAllBtn.disabled = !hasAudio || isBusy || micBusy || packing;
+    runDenoiseBtn.disabled = !hasAudio || isBusy || micBusy || packing;
+    runSegmentBtn.disabled = !hasAudio || isBusy || micBusy || packing;
+    runAsrBtn.disabled = !hasAudio || isBusy || micBusy || packing;
 
     fileInput.disabled = isBusy || micBusy;
     uploadBtn.disabled = isBusy || micBusy;
 
     const readyCount = [gUp, vUp, dUp, aUp].filter(Boolean).length;
-    runAllBtn.textContent =
-      readyCount === 4
-        ? "Clean & Transcribe"
-        : readyCount > 0
-        ? `Run ${readyCount} Ready Model${readyCount === 1 ? "" : "s"}`
-        : "Clean & Transcribe";
+    if (packing) {
+      runAllBtn.textContent = packPercent != null
+        ? `Loading AI… (${packPercent}%)`
+        : "Loading Local Models…";
+    } else if (allReady) {
+      runAllBtn.textContent = "Clean & Transcribe";
+    } else if (anyReady) {
+      runAllBtn.textContent = `Run ${readyCount} Ready Model${readyCount === 1 ? "" : "s"}`;
+    } else {
+      runAllBtn.textContent = `Enable AI & Clean (~${TOTAL_BUNDLE_SIZE_MB} MB)`;
+    }
+
+    runDenoiseBtn.textContent = gUp ? "Denoise" : `Denoise (~${GTCRN_SIZE_MB} MB)`;
+    runSegmentBtn.textContent = (vUp || dUp)
+      ? "Detect Speakers"
+      : `Detect Speakers (~${SILERO_VAD_SIZE_MB + PYANNOTE_SIZE_MB} MB)`;
+    runAsrBtn.textContent = aUp ? "Transcribe" : `Transcribe (~${MOONSHINE_SIZE_MB} MB)`;
+
+    if (deckBeacon && deckBeaconText) {
+      if (micBusy) {
+        deckBeacon.dataset.state = "recording";
+        deckBeaconText.textContent = "Recording Mic";
+      } else if (isBusy || packing) {
+        deckBeacon.dataset.state = "busy";
+        deckBeaconText.textContent = packing ? "Downloading AI" : "Mastering";
+      } else if (anyReady) {
+        deckBeacon.dataset.state = "ready";
+        deckBeaconText.textContent = allReady ? "4/4 Ready" : `${readyCount}/4 Ready`;
+      } else {
+        deckBeacon.dataset.state = "idle";
+        deckBeaconText.textContent = "Local Deck";
+      }
+    }
 
     vadThresholdOut.textContent = vadThreshold.toFixed(2);
     silenceCutOut.textContent = `${minSilenceGapSec.toFixed(2)} s`;
     keepPauseOut.textContent = `${keepPauseSec.toFixed(2)} s`;
 
     if (trimPlan && trimPlan.enabled && trimPlan.savedSec > 0.05) {
-      trimSavingsBadge.textContent = `Cuts ${trimPlan.cuts.length} pause${trimPlan.cuts.length === 1 ? "" : "s"} · −${trimPlan.savedSec.toFixed(2)} s (${trimPlan.savedPct.toFixed(0)}% shorter)`;
+      trimSavingsBadge.textContent = `Cuts ${trimPlan.cuts.length} pause${
+        trimPlan.cuts.length === 1 ? "" : "s"
+      } · −${trimPlan.savedSec.toFixed(2)} s (${trimPlan.savedPct.toFixed(0)}% shorter)`;
     } else if (stage2Result || stage3Result) {
       trimSavingsBadge.textContent = silenceTrimEnabled
         ? "No long silences above threshold"
@@ -1236,30 +1296,41 @@ export async function initPodcastStudio({ createModelLoader }) {
       stage3Result ? "Pyannote" : null,
       stage4Result ? "Moonshine" : null,
     ].filter(Boolean);
-    mStages.textContent = activeNames.length ? `${activeNames.length}/4 (${activeNames.join("+")})` : "Waiting";
+    mStages.textContent = activeNames.length
+      ? `${activeNames.length}/4 (${activeNames.join("+")})`
+      : "Waiting";
 
     if (denoiseMetrics?.hasEnhanced) {
-      const floorStr =
-        denoiseMetrics.noiseFloorDropDb != null
-          ? `${denoiseMetrics.noiseFloorDropDb >= 0 ? "−" : "+"}${Math.abs(denoiseMetrics.noiseFloorDropDb).toFixed(1)} dB floor`
-          : "";
-      const snrStr =
-        denoiseMetrics.snrGainDb != null
-          ? `${denoiseMetrics.snrGainDb >= 0 ? "+" : ""}${denoiseMetrics.snrGainDb.toFixed(1)} dB SNR`
-          : "";
+      const floorStr = denoiseMetrics.noiseFloorDropDb != null
+        ? `${denoiseMetrics.noiseFloorDropDb >= 0 ? "−" : "+"}${
+          Math.abs(denoiseMetrics.noiseFloorDropDb).toFixed(1)
+        } dB floor`
+        : "";
+      const snrStr = denoiseMetrics.snrGainDb != null
+        ? `${denoiseMetrics.snrGainDb >= 0 ? "+" : ""}${denoiseMetrics.snrGainDb.toFixed(1)} dB SNR`
+        : "";
       mDenoise.textContent = [snrStr, floorStr].filter(Boolean).join(" · ") || "Cleaned";
+      if (loudnessSnrVal) loudnessSnrVal.textContent = snrStr || "Cleaned";
+      if (loudnessFloorVal) loudnessFloorVal.textContent = floorStr || "Measured";
     } else {
       mDenoise.textContent = "—";
+      if (loudnessSnrVal) loudnessSnrVal.textContent = "Awaiting denoise";
+      if (loudnessFloorVal) loudnessFloorVal.textContent = "—";
     }
 
     if (stage2Result && trimPlan) {
       const speechPct = Math.round((stage2Result.speechRatio || 0) * 100);
-      mSilence.textContent =
-        trimPlan.savedSec > 0.05
-          ? `${speechPct}% speech · −${trimPlan.savedSec.toFixed(1)} s cut`
-          : `${speechPct}% speech (${vadSegments.length} segs)`;
+      mSilence.textContent = trimPlan.savedSec > 0.05
+        ? `${speechPct}% speech · −${trimPlan.savedSec.toFixed(1)} s cut`
+        : `${speechPct}% speech (${vadSegments.length} segs)`;
+      if (loudnessSavedVal) {
+        loudnessSavedVal.textContent = trimPlan.savedSec > 0.05
+          ? `−${trimPlan.savedSec.toFixed(1)} s (${trimPlan.savedPct.toFixed(0)}%)`
+          : `${speechPct}% speech`;
+      }
     } else {
       mSilence.textContent = "—";
+      if (loudnessSavedVal) loudnessSavedVal.textContent = "—";
     }
 
     if (stage3Result) {
@@ -1274,7 +1345,9 @@ export async function initPodcastStudio({ createModelLoader }) {
 
     if (stage4Result && stage4Result.totalMs > 0) {
       const rtf = stage4Result.rtf != null ? `${stage4Result.rtf.toFixed(2)}× RTF` : "";
-      mAsrSpeed.textContent = `${stage4Result.turnsTranscribed} turns · ${rtf || `${stage4Result.totalMs} ms`}`;
+      mAsrSpeed.textContent = `${stage4Result.turnsTranscribed} turns · ${
+        rtf || `${stage4Result.totalMs} ms`
+      }`;
     } else {
       mAsrSpeed.textContent = "—";
     }
@@ -1348,7 +1421,9 @@ export async function initPodcastStudio({ createModelLoader }) {
       popRow.className = "popover-field";
       const popLbl = document.createElement("label");
       popLbl.htmlFor = `pop-spk-${spkKey}`;
-      popLbl.textContent = `${SPEAKER_TOKEN_SLOTS[Math.max(0, slotIdx)]?.defaultName || spkKey} display name`;
+      popLbl.textContent = `${
+        SPEAKER_TOKEN_SLOTS[Math.max(0, slotIdx)]?.defaultName || spkKey
+      } display name`;
       const popInp = document.createElement("input");
       popInp.type = "text";
       popInp.id = `pop-spk-${spkKey}`;
@@ -1385,8 +1460,8 @@ export async function initPodcastStudio({ createModelLoader }) {
   // CSS Custom Highlight API instant transcript find across live subtitle readout (zero DOM mutation!)
   function applyCustomHighlights() {
     const query = searchQuery.trim().toLowerCase();
-    const supportsHighlights =
-      typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function";
+    const supportsHighlights = typeof CSS !== "undefined" && CSS.highlights &&
+      typeof Highlight === "function";
     if (supportsHighlights) {
       CSS.highlights.delete("podcast-find");
     }
@@ -1469,10 +1544,14 @@ export async function initPodcastStudio({ createModelLoader }) {
       playTurnBtn.className = "secondary turn-jump-btn";
       const mappedStart = trimPlan?.enabled ? trimPlan.mapRawToTrimmedTime(turn.start) : turn.start;
       const mappedEnd = trimPlan?.enabled ? trimPlan.mapRawToTrimmedTime(turn.end) : turn.end;
-      playTurnBtn.textContent = `▶ ${formatDisplayTime(mappedStart)} – ${formatDisplayTime(mappedEnd)}`;
+      playTurnBtn.textContent = `▶ ${formatDisplayTime(mappedStart)} – ${
+        formatDisplayTime(mappedEnd)
+      }`;
       playTurnBtn.setAttribute(
         "aria-label",
-        `Play turn ${turn.index} from ${formatDisplayTime(mappedStart)} to ${formatDisplayTime(mappedEnd)}`,
+        `Play turn ${turn.index} from ${formatDisplayTime(mappedStart)} to ${
+          formatDisplayTime(mappedEnd)
+        }`,
       );
       playTurnBtn.addEventListener("click", () => {
         playheadRawSec = turn.start;
@@ -1493,7 +1572,10 @@ export async function initPodcastStudio({ createModelLoader }) {
       spkSelect.addEventListener("change", () => {
         turn.speakerKey = spkSelect.value;
         turnEdits[turn.id] = { ...(turnEdits[turn.id] || {}), speakerKey: turn.speakerKey };
-        const nextSlot = Math.max(0, SPEAKER_TOKEN_SLOTS.findIndex((s) => s.id === turn.speakerKey));
+        const nextSlot = Math.max(
+          0,
+          SPEAKER_TOKEN_SLOTS.findIndex((s) => s.id === turn.speakerKey),
+        );
         card.className = `turn-card spk-slot-${nextSlot}`;
         renderSpeakerRoster();
         renderSubtitlePreviewRibbon();
@@ -1521,10 +1603,9 @@ export async function initPodcastStudio({ createModelLoader }) {
       textarea.className = "turn-textarea";
       textarea.rows = 2;
       textarea.value = turn.text || "";
-      textarea.placeholder =
-        ready.asr
-          ? "Click Run or Transcribe Turns to run Moonshine Base ASR, or type captions manually…"
-          : "Set up the transcription model below to auto-transcribe, or type captions manually…";
+      textarea.placeholder = ready.asr
+        ? "Click Run or Transcribe Turns to run Moonshine Base ASR, or type captions manually…"
+        : "Set up the transcription model below to auto-transcribe, or type captions manually…";
       textarea.addEventListener("input", () => {
         turn.text = textarea.value;
         turnEdits[turn.id] = { ...(turnEdits[turn.id] || {}), text: turn.text };
@@ -1544,7 +1625,14 @@ export async function initPodcastStudio({ createModelLoader }) {
 
   // ── HiDPI DPR Dual-Layer Waveform, VAD & Diarization Studio Canvas ────────────────────────────
 
-  function drawRoundedPill(ctx, x, y, text, tokens, { fill = null, fg = null, maxWidth = 260, fontSize = 11 } = {}) {
+  function drawRoundedPill(
+    ctx,
+    x,
+    y,
+    text,
+    tokens,
+    { fill = null, fg = null, maxWidth = 260, fontSize = 11 } = {},
+  ) {
     ctx.save();
     ctx.font = `600 ${fontSize}px ${tokens.fontMono}`;
     const padX = 8;
@@ -1568,12 +1656,17 @@ export async function initPodcastStudio({ createModelLoader }) {
 
   function drawTimeline() {
     const rect = timelineCanvas.getBoundingClientRect();
-    const { cssW, compact, padL, padR, gutterW, plotX, plotW } = computeTimelinePlotArea(rect.width || 900);
+    const { cssW, compact, padL, padR, gutterW, plotX, plotW } = computeTimelinePlotArea(
+      rect.width || 900,
+    );
     const fullRowW = cssW - padL - padR;
     const cssH = compact ? 316 : 344;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
 
-    if (timelineCanvas.width !== Math.round(cssW * dpr) || timelineCanvas.height !== Math.round(cssH * dpr)) {
+    if (
+      timelineCanvas.width !== Math.round(cssW * dpr) ||
+      timelineCanvas.height !== Math.round(cssH * dpr)
+    ) {
       timelineCanvas.width = Math.round(cssW * dpr);
       timelineCanvas.height = Math.round(cssH * dpr);
       timelineCanvas.style.blockSize = `${cssH}px`;
@@ -1603,16 +1696,13 @@ export async function initPodcastStudio({ createModelLoader }) {
     const subH = cssH - subY - 8;
 
     // Pre-measure top-right concise stage pill so time-ruler ticks NEVER collide with it (even at 360px!)
-    const stagePillText =
-      stage1Result && stage2Result && stage3Result && stage4Result
-        ? compact
-          ? "4/4 STAGES"
-          : "4/4 NEURAL STAGES ACTIVE"
-        : anyBusy()
-        ? activeRunBanner || "PROCESSING…"
-        : stage1Result
-        ? "GTCRN CLEANED"
-        : "PREVIEW · READY";
+    const stagePillText = stage1Result && stage2Result && stage3Result && stage4Result
+      ? compact ? "4/4 STAGES" : "4/4 NEURAL STAGES ACTIVE"
+      : anyBusy()
+      ? activeRunBanner || "PROCESSING…"
+      : stage1Result
+      ? "GTCRN CLEANED"
+      : "PREVIEW · READY";
     ctx.save();
     ctx.font = `600 ${compact ? 10 : 11}px ${tokens.fontMono}`;
     const pillMaxW = Math.round(cssW * (compact ? 0.44 : 0.4));
@@ -1631,13 +1721,7 @@ export async function initPodcastStudio({ createModelLoader }) {
 
     // 1. Time Ruler ticks & vertical grid lines across unified [plotX .. plotX + plotW]
     const stepSec = compact
-      ? dur <= 8
-        ? 2
-        : dur <= 20
-        ? 4
-        : dur <= 45
-        ? 10
-        : 15
+      ? dur <= 8 ? 2 : dur <= 20 ? 4 : dur <= 45 ? 10 : 15
       : dur <= 8
       ? 1
       : dur <= 20
@@ -1671,8 +1755,12 @@ export async function initPodcastStudio({ createModelLoader }) {
     ctx.restore();
 
     drawRoundedPill(ctx, pillX, rulerY + 2, stagePillText, tokens, {
-      fill: stage1Result && stage2Result && stage3Result && stage4Result ? tokens.accent : tokens.bgSecondary,
-      fg: stage1Result && stage2Result && stage3Result && stage4Result ? tokens.accentInk : tokens.color,
+      fill: stage1Result && stage2Result && stage3Result && stage4Result
+        ? tokens.accent
+        : tokens.bgSecondary,
+      fg: stage1Result && stage2Result && stage3Result && stage4Result
+        ? tokens.accentInk
+        : tokens.color,
       maxWidth: pillW,
       fontSize: compact ? 10 : 11,
     });
@@ -1952,7 +2040,8 @@ export async function initPodcastStudio({ createModelLoader }) {
     ctx.fill();
     ctx.stroke();
 
-    const activeTurn = findTurnAtTime(playheadRawSec) || turns.find((t) => t.text?.trim()) || turns[0] || null;
+    const activeTurn = findTurnAtTime(playheadRawSec) || turns.find((t) => t.text?.trim()) ||
+      turns[0] || null;
     ctx.save();
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
@@ -1966,10 +2055,18 @@ export async function initPodcastStudio({ createModelLoader }) {
         maxWidth: compact ? 86 : 124,
         fontSize: compact ? 10 : 11,
       });
-      const caption = activeTurn.text?.trim() || `Turn #${activeTurn.index} (${formatDisplayTime(activeTurn.start)} – ${formatDisplayTime(activeTurn.end)})`;
+      const caption = activeTurn.text?.trim() ||
+        `Turn #${activeTurn.index} (${formatDisplayTime(activeTurn.start)} – ${
+          formatDisplayTime(activeTurn.end)
+        })`;
       ctx.fillStyle = tokens.color;
       ctx.font = `500 ${compact ? 12 : 13}px ${tokens.fontBody}`;
-      ctx.fillText(caption, padL + 16 + badge.width, subMidY, Math.max(40, fullRowW - badge.width - 26));
+      ctx.fillText(
+        caption,
+        padL + 16 + badge.width,
+        subMidY,
+        Math.max(40, fullRowW - badge.width - 26),
+      );
     } else {
       ctx.fillStyle = tokens.muted;
       ctx.font = `500 ${compact ? 11 : 12}px ${tokens.fontMono}`;
@@ -2054,7 +2151,9 @@ export async function initPodcastStudio({ createModelLoader }) {
     if (saved) {
       speakerNames = { ...speakerNames, ...saved.speakerNames };
       turnEdits = { ...saved.turnEdits };
-      if (typeof saved.silenceTrim?.enabled === "boolean") silenceTrimEnabled = saved.silenceTrim.enabled;
+      if (typeof saved.silenceTrim?.enabled === "boolean") {
+        silenceTrimEnabled = saved.silenceTrim.enabled;
+      }
       if (Number.isFinite(saved.silenceTrim?.minGapSec)) {
         minSilenceGapSec = saved.silenceTrim.minGapSec;
         silenceCutInput.value = String(minSilenceGapSec);
@@ -2067,10 +2166,9 @@ export async function initPodcastStudio({ createModelLoader }) {
         vadThreshold = saved.silenceTrim.vadThreshold;
         vadThresholdInput.value = String(vadThreshold);
       }
-      draftStatusBadge.textContent =
-        draftStore.backend === "opfs"
-          ? "Restored saved OPFS draft"
-          : "Restored session draft (memory fallback)";
+      draftStatusBadge.textContent = draftStore.backend === "opfs"
+        ? "Restored saved OPFS draft"
+        : "Restored session draft (memory fallback)";
     } else {
       draftStatusBadge.textContent = "OPFS auto-save ready";
     }
@@ -2083,8 +2181,7 @@ export async function initPodcastStudio({ createModelLoader }) {
     syncControls();
     drawTimeline();
 
-    const anyModelReady =
-      (ready.gtcrn && gtcrnClient.ready) ||
+    const anyModelReady = (ready.gtcrn && gtcrnClient.ready) ||
       (ready.vad && vadClient.ready) ||
       (ready.diar && diarClient.ready) ||
       (ready.asr && asrClient.ready);
@@ -2106,7 +2203,9 @@ export async function initPodcastStudio({ createModelLoader }) {
 
     setStatus(`Mixing client-side studio preset “${preset.label}” from licensed audio sources…`);
     try {
-      const neededSources = [...new Set(preset.timeline.filter((x) => x.type === "clip").map((x) => x.source))];
+      const neededSources = [
+        ...new Set(preset.timeline.filter((x) => x.type === "clip").map((x) => x.source)),
+      ];
       const pcms = {};
       await Promise.all(
         neededSources.map(async (k) => {
@@ -2130,15 +2229,20 @@ export async function initPodcastStudio({ createModelLoader }) {
           durationSec: mix.durationSec,
           isUpload: false,
           defaultSpeakerNames: preset.defaultSpeakerNames,
-          caption:
-            `Active preset: ${preset.label} (${mix.durationSec.toFixed(1)} s @ 16 kHz · mixed client-side at ${mix.targetSnrDb.toFixed(1)} dB SNR from licensed ${creditPhrase} speech · 0 bytes uploaded)`,
+          caption: `Active preset: ${preset.label} (${
+            mix.durationSec.toFixed(1)
+          } s @ 16 kHz · mixed client-side at ${
+            mix.targetSnrDb.toFixed(1)
+          } dB SNR from licensed ${creditPhrase} speech · 0 bytes uploaded)`,
         },
         { autoRun },
       );
 
       if (seq === sampleSeq && !ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
         setStatus(
-          `Sample “${preset.label}” ready (${mix.durationSec.toFixed(1)} s). Set up local models below to denoise, trim silences, separate speakers, and transcribe.`,
+          `Sample “${preset.label}” ready (${
+            mix.durationSec.toFixed(1)
+          } s). Set up local models below to denoise, trim silences, separate speakers, and transcribe.`,
         );
       }
     } catch (err) {
@@ -2159,7 +2263,9 @@ export async function initPodcastStudio({ createModelLoader }) {
         btn.setAttribute("aria-pressed", "false");
       }
       const capNote = decoded.wasCapped
-        ? ` · trimmed to first ${MAX_UPLOAD_DURATION_SEC} s of ${decoded.originalDurationSec.toFixed(1)} s for browser memory safety`
+        ? ` · trimmed to first ${MAX_UPLOAD_DURATION_SEC} s of ${
+          decoded.originalDurationSec.toFixed(1)
+        } s for browser memory safety`
         : "";
       await applyActiveSource(
         {
@@ -2170,12 +2276,18 @@ export async function initPodcastStudio({ createModelLoader }) {
           durationSec: decoded.durationSec,
           isUpload: true,
           defaultSpeakerNames: { "spk-0": "Speaker A", "spk-1": "Speaker B", "spk-2": "Speaker C" },
-          caption: `Local upload: ${file.name} (${decoded.durationSec.toFixed(1)} s @ 16 kHz mono${capNote} · 0 bytes uploaded)`,
+          caption: `Local upload: ${file.name} (${
+            decoded.durationSec.toFixed(1)
+          } s @ 16 kHz mono${capNote} · 0 bytes uploaded)`,
         },
         { autoRun: ready.gtcrn || ready.vad || ready.diar || ready.asr },
       );
       if (seq === sampleSeq && !ready.gtcrn && !ready.vad && !ready.diar && !ready.asr) {
-        setStatus(`Loaded ${file.name} (${decoded.durationSec.toFixed(1)} s). Set up local models below to process.`);
+        setStatus(
+          `Loaded ${file.name} (${
+            decoded.durationSec.toFixed(1)
+          } s). Set up local models below to process.`,
+        );
       }
     } catch (err) {
       if (seq !== sampleSeq || pageUnloading) return;
@@ -2213,7 +2325,9 @@ export async function initPodcastStudio({ createModelLoader }) {
                 durationSec: decoded.durationSec,
                 isUpload: true,
                 defaultSpeakerNames: { "spk-0": "Speaker A", "spk-1": "Speaker B" },
-                caption: `Live microphone capture (${decoded.durationSec.toFixed(1)} s @ 16 kHz mono · strictly local)`,
+                caption: `Live microphone capture (${
+                  decoded.durationSec.toFixed(1)
+                } s @ 16 kHz mono · strictly local)`,
               },
               { autoRun: ready.gtcrn || ready.vad || ready.diar || ready.asr },
             );
@@ -2299,7 +2413,9 @@ export async function initPodcastStudio({ createModelLoader }) {
         updateTelemetryUi();
         syncControls();
         drawTimeline();
-      } else if (gDisposed || (gSettled.status === "rejected" && isDisposedError(gSettled.reason))) {
+      } else if (
+        gDisposed || (gSettled.status === "rejected" && isDisposedError(gSettled.reason))
+      ) {
         releasedStages.push("Stage 1 GTCRN");
       } else if (gSettled.status === "rejected") {
         stageErrors.push(`Stage 1 GTCRN failed: ${gSettled.reason?.message || gSettled.reason}`);
@@ -2309,12 +2425,11 @@ export async function initPodcastStudio({ createModelLoader }) {
     // Phase B: Stage 2 (Silero VAD) + Stage 3 (Pyannote Diarization) in PARALLEL via Promise.allSettled
     const pcmForDownstream = workingPcm();
     if ((wantVad || wantDiar) && pcmForDownstream) {
-      const segLabel =
-        wantVad && wantDiar
-          ? "STAGES 2+3 · VAD + PYANNOTE…"
-          : wantVad
-          ? "STAGE 2 · SILERO VAD…"
-          : "STAGE 3 · PYANNOTE DIARIZATION…";
+      const segLabel = wantVad && wantDiar
+        ? "STAGES 2+3 · VAD + PYANNOTE…"
+        : wantVad
+        ? "STAGE 2 · SILERO VAD…"
+        : "STAGE 3 · PYANNOTE DIARIZATION…";
       activeRunBanner = segLabel;
       setStatus(
         wantVad && wantDiar
@@ -2326,9 +2441,15 @@ export async function initPodcastStudio({ createModelLoader }) {
       drawTimeline();
 
       const vadPromise = wantVad
-        ? vadClient.detect(pcmForDownstream, { threshold: vadThreshold, minSpeechMs: 220, minSilenceMs: 140 })
+        ? vadClient.detect(pcmForDownstream, {
+          threshold: vadThreshold,
+          minSpeechMs: 220,
+          minSilenceMs: 140,
+        })
         : Promise.resolve(null);
-      const diarPromise = wantDiar ? diarClient.diarize(pcmForDownstream, SAMPLE_RATE) : Promise.resolve(null);
+      const diarPromise = wantDiar
+        ? diarClient.diarize(pcmForDownstream, SAMPLE_RATE)
+        : Promise.resolve(null);
 
       const [vSettled, dSettled] = await Promise.allSettled([vadPromise, diarPromise]);
       if (seq !== runSeq || currentSource?.id !== snapshotSource.id) return;
@@ -2345,10 +2466,14 @@ export async function initPodcastStudio({ createModelLoader }) {
         if (vSettled.status === "fulfilled" && vSettled.value && !vDisposed) {
           stage2Result = vSettled.value;
           doneStages.push(`Silero VAD ${stage2Result.ms} ms`);
-        } else if (vDisposed || (vSettled.status === "rejected" && isDisposedError(vSettled.reason))) {
+        } else if (
+          vDisposed || (vSettled.status === "rejected" && isDisposedError(vSettled.reason))
+        ) {
           releasedStages.push("Stage 2 Silero VAD");
         } else if (vSettled.status === "rejected") {
-          stageErrors.push(`Stage 2 Silero VAD failed: ${vSettled.reason?.message || vSettled.reason}`);
+          stageErrors.push(
+            `Stage 2 Silero VAD failed: ${vSettled.reason?.message || vSettled.reason}`,
+          );
         }
       }
 
@@ -2356,10 +2481,14 @@ export async function initPodcastStudio({ createModelLoader }) {
         if (dSettled.status === "fulfilled" && dSettled.value && !dDisposed) {
           stage3Result = dSettled.value;
           doneStages.push(`Pyannote ${stage3Result.ms} ms`);
-        } else if (dDisposed || (dSettled.status === "rejected" && isDisposedError(dSettled.reason))) {
+        } else if (
+          dDisposed || (dSettled.status === "rejected" && isDisposedError(dSettled.reason))
+        ) {
           releasedStages.push("Stage 3 Pyannote");
         } else if (dSettled.status === "rejected") {
-          stageErrors.push(`Stage 3 Pyannote failed: ${dSettled.reason?.message || dSettled.reason}`);
+          stageErrors.push(
+            `Stage 3 Pyannote failed: ${dSettled.reason?.message || dSettled.reason}`,
+          );
         }
       }
 
@@ -2395,12 +2524,19 @@ export async function initPodcastStudio({ createModelLoader }) {
         }
         const turn = turns[i];
         activeRunBanner = `STAGE 4 · ASR TURN ${i + 1}/${turns.length}`;
-        setStatus(`Stage 4 · Moonshine Base transcribing turn ${i + 1}/${turns.length} (${resolveSpeakerName(turn.speakerKey, speakerNames)})…`);
+        setStatus(
+          `Stage 4 · Moonshine Base transcribing turn ${i + 1}/${turns.length} (${
+            resolveSpeakerName(turn.speakerKey, speakerNames)
+          })…`,
+        );
         drawTimeline();
 
         const padSamples = Math.round(0.08 * SAMPLE_RATE);
         const startIdx = Math.max(0, Math.round(turn.start * SAMPLE_RATE) - padSamples);
-        const endIdx = Math.min(pcmForDownstream.length, Math.round(turn.end * SAMPLE_RATE) + padSamples);
+        const endIdx = Math.min(
+          pcmForDownstream.length,
+          Math.round(turn.end * SAMPLE_RATE) + padSamples,
+        );
         const slice = pcmForDownstream.subarray(startIdx, Math.max(startIdx + 160, endIdx));
         const sliceDur = slice.length / SAMPLE_RATE;
 
@@ -2428,7 +2564,9 @@ export async function initPodcastStudio({ createModelLoader }) {
           asrReleasedMidRun = true;
           break;
         } else if (aSettled.status === "rejected") {
-          stageErrors.push(`Stage 4 Moonshine failed: ${aSettled.reason?.message || aSettled.reason}`);
+          stageErrors.push(
+            `Stage 4 Moonshine failed: ${aSettled.reason?.message || aSettled.reason}`,
+          );
           break;
         }
       }
@@ -2480,16 +2618,22 @@ export async function initPodcastStudio({ createModelLoader }) {
       stage3Result ? `Pyannote ${stage3Result.ms} ms` : null,
       stage4Result ? `Moonshine ${stage4Result.totalMs} ms` : null,
     ].filter(Boolean);
-    const snrNote =
-      denoiseMetrics?.snrGainDb != null
-        ? ` · SNR ${denoiseMetrics.snrGainDb >= 0 ? "+" : "−"}${Math.abs(denoiseMetrics.snrGainDb).toFixed(1)} dB`
-        : denoiseMetrics?.noiseFloorDropDb != null
-        ? ` · noise floor ${denoiseMetrics.noiseFloorDropDb >= 0 ? "−" : "+"}${Math.abs(denoiseMetrics.noiseFloorDropDb).toFixed(1)} dB`
-        : "";
-    const cutNote =
-      trimPlan?.enabled && trimPlan.savedSec > 0.05 ? ` · −${trimPlan.savedSec.toFixed(1)} s silence trimmed` : "";
+    const snrNote = denoiseMetrics?.snrGainDb != null
+      ? ` · SNR ${denoiseMetrics.snrGainDb >= 0 ? "+" : "−"}${
+        Math.abs(denoiseMetrics.snrGainDb).toFixed(1)
+      } dB`
+      : denoiseMetrics?.noiseFloorDropDb != null
+      ? ` · noise floor ${denoiseMetrics.noiseFloorDropDb >= 0 ? "−" : "+"}${
+        Math.abs(denoiseMetrics.noiseFloorDropDb).toFixed(1)
+      } dB`
+      : "";
+    const cutNote = trimPlan?.enabled && trimPlan.savedSec > 0.05
+      ? ` · −${trimPlan.savedSec.toFixed(1)} s silence trimmed`
+      : "";
     setStatus(
-      `Studio ready (${(allDoneSummary.length ? allDoneSummary : doneStages).join(" → ")}${snrNote}${cutNote} · 0 bytes uploaded).`,
+      `Studio ready (${
+        (allDoneSummary.length ? allDoneSummary : doneStages).join(" → ")
+      }${snrNote}${cutNote} · 0 bytes uploaded).`,
       "ok",
     );
 
@@ -2533,10 +2677,50 @@ export async function initPodcastStudio({ createModelLoader }) {
     presetStrip.append(btn);
   }
 
-  runAllBtn.addEventListener("click", () => void runPipeline({ mode: "auto" }));
-  runDenoiseBtn.addEventListener("click", () => void runPipeline({ mode: "denoise-only" }));
-  runSegmentBtn.addEventListener("click", () => void runPipeline({ mode: "segment-only" }));
-  runAsrBtn.addEventListener("click", () => void runPipeline({ mode: "transcribe-only" }));
+  async function ensureModelsAndRun(mode) {
+    const gUp = ready.gtcrn && gtcrnClient.ready;
+    const vUp = ready.vad && vadClient.ready;
+    const dUp = ready.diar && diarClient.ready;
+    const aUp = ready.asr && asrClient.ready;
+    const readyNow = mode === "denoise-only"
+      ? gUp
+      : mode === "segment-only"
+      ? vUp || dUp
+      : mode === "transcribe-only"
+      ? aUp
+      : gUp || vUp || dUp || aUp;
+    if (readyNow) {
+      await runPipeline({ mode });
+      return;
+    }
+    pendingRunMode = mode;
+    if (mode === "denoise-only" && stageLoaders.gtcrn?.triggerPrimaryAction) {
+      setStatus(`Downloading & initialising GTCRN Denoiser (~${GTCRN_SIZE_MB} MB) locally…`);
+      syncControls();
+      await stageLoaders.gtcrn.triggerPrimaryAction();
+      return;
+    }
+    if (mode === "transcribe-only" && stageLoaders.asr?.triggerPrimaryAction) {
+      setStatus(
+        `Downloading & initialising Moonshine Base ASR (~${MOONSHINE_SIZE_MB} MB) locally…`,
+      );
+      syncControls();
+      await stageLoaders.asr.triggerPrimaryAction();
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      setStatus(
+        `Downloading & initialising local mastering models (~${TOTAL_BUNDLE_SIZE_MB} MB) — 100% on-device…`,
+      );
+      syncControls();
+      await packBar.triggerPrimaryAction();
+    }
+  }
+
+  runAllBtn.addEventListener("click", () => void ensureModelsAndRun("auto"));
+  runDenoiseBtn.addEventListener("click", () => void ensureModelsAndRun("denoise-only"));
+  runSegmentBtn.addEventListener("click", () => void ensureModelsAndRun("segment-only"));
+  runAsrBtn.addEventListener("click", () => void ensureModelsAndRun("transcribe-only"));
 
   uploadBtn.addEventListener("click", () => {
     if (!anyBusy() && !isMicActive()) fileInput.click();
@@ -2779,7 +2963,10 @@ export async function initPodcastStudio({ createModelLoader }) {
         trimmed: useTrim,
       },
     );
-    setStatus(`Exported ${snap.filename} (${(outPcm.length / SAMPLE_RATE).toFixed(2)} s 16-bit PCM WAV).`, "ok");
+    setStatus(
+      `Exported ${snap.filename} (${(outPcm.length / SAMPLE_RATE).toFixed(2)} s 16-bit PCM WAV).`,
+      "ok",
+    );
   });
 
   dlSrtBtn.addEventListener("click", async () => {
@@ -2836,7 +3023,9 @@ export async function initPodcastStudio({ createModelLoader }) {
   dlCsvBtn.addEventListener("click", async () => {
     if (!currentSource || !turns.length) return;
     const snapObj = buildExportSnapshotObject();
-    const csv = formatTranscriptCsv(snapObj.turns, snapObj.speakerNames, { trimPlan: snapObj.trimPlan });
+    const csv = formatTranscriptCsv(snapObj.turns, snapObj.speakerNames, {
+      trimPlan: snapObj.trimPlan,
+    });
     const snap = await exportBlobWithSnapshot(
       () => new Blob([csv], { type: "text/csv;charset=utf-8" }),
       {
@@ -2879,11 +3068,14 @@ export async function initPodcastStudio({ createModelLoader }) {
   });
 
   // WebMCP progressive browser-agent tool registration (feature-detected, zero-overhead fallback)
-  if (typeof navigator !== "undefined" && typeof navigator.modelContext?.registerTool === "function") {
+  if (
+    typeof navigator !== "undefined" && typeof navigator.modelContext?.registerTool === "function"
+  ) {
     try {
       navigator.modelContext.registerTool({
         name: "podcast_studio_export_srt",
-        description: "Return the current speaker-attributed SubRip (.srt) subtitles with silence-trim timestamps.",
+        description:
+          "Return the current speaker-attributed SubRip (.srt) subtitles with silence-trim timestamps.",
         inputSchema: { type: "object", properties: {} },
         execute: async () => ({
           srt: formatSrt(turns, speakerNames, { trimPlan }),
@@ -2893,7 +3085,8 @@ export async function initPodcastStudio({ createModelLoader }) {
       });
       navigator.modelContext.registerTool({
         name: "podcast_studio_rename_speaker",
-        description: "Globally rename a detected speaker (spk-0, spk-1, spk-2, spk-3) across all transcript turns.",
+        description:
+          "Globally rename a detected speaker (spk-0, spk-1, spk-2, spk-3) across all transcript turns.",
         inputSchema: {
           type: "object",
           properties: {
@@ -2910,7 +3103,9 @@ export async function initPodcastStudio({ createModelLoader }) {
   }
 
   // Responsive canvas redraw + light/dark scheme reactivity
-  const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => drawTimeline()) : null;
+  const resizeObserver = typeof ResizeObserver === "function"
+    ? new ResizeObserver(() => drawTimeline())
+    : null;
   resizeObserver?.observe(timelineCanvas);
   const darkMq = window.matchMedia?.("(prefers-color-scheme: dark)");
   darkMq?.addEventListener?.("change", () => drawTimeline());
@@ -2920,11 +3115,18 @@ export async function initPodcastStudio({ createModelLoader }) {
   function onStageReady(stageKey) {
     ready[stageKey] = true;
     syncControls();
+    if (packing) return;
     if (anyBusy()) {
       pendingReadyRerun = true;
       return;
     }
     if (!currentSource) return;
+    if (pendingRunMode) {
+      const mode = pendingRunMode;
+      pendingRunMode = null;
+      void runPipeline({ mode });
+      return;
+    }
     if (stageKey === "gtcrn" && !stage1Result) {
       void runPipeline({ mode: "auto" });
     } else if ((stageKey === "vad" && !stage2Result) || (stageKey === "diar" && !stage3Result)) {
@@ -2949,8 +3151,10 @@ export async function initPodcastStudio({ createModelLoader }) {
     drawTimeline();
   }
 
-  createModelLoader({
+  stageLoaders.gtcrn = createModelLoader({
     mount: $("loader-gtcrn"),
+    group: false,
+    label: "Stage 1 · GTCRN Denoiser",
     model: {
       modelId: GTCRN_MODEL_ID,
       runtime: "onnxruntime-web",
@@ -2969,8 +3173,10 @@ export async function initPodcastStudio({ createModelLoader }) {
     onDispose: () => onStageDispose("gtcrn", "Stage 1 GTCRN Denoiser"),
   });
 
-  createModelLoader({
+  stageLoaders.vad = createModelLoader({
     mount: $("loader-vad"),
+    group: false,
+    label: "Stage 2 · Silero VAD v5",
     model: {
       modelId: SILERO_VAD_MODEL_ID,
       runtime: "onnxruntime-web",
@@ -2989,8 +3195,10 @@ export async function initPodcastStudio({ createModelLoader }) {
     onDispose: () => onStageDispose("vad", "Stage 2 Silero VAD v5"),
   });
 
-  createModelLoader({
+  stageLoaders.diar = createModelLoader({
     mount: $("loader-diar"),
+    group: false,
+    label: "Stage 3 · Pyannote Diarization",
     model: {
       modelId: PYANNOTE_MODEL_ID,
       runtime: "transformers.js",
@@ -3009,8 +3217,10 @@ export async function initPodcastStudio({ createModelLoader }) {
     onDispose: () => onStageDispose("diar", "Stage 3 Pyannote Diarization"),
   });
 
-  createModelLoader({
+  stageLoaders.asr = createModelLoader({
     mount: $("loader-asr"),
+    group: false,
+    label: "Stage 4 · Moonshine Base ASR",
     model: {
       modelId: MOONSHINE_MODEL_ID,
       runtime: "transformers.js",
@@ -3028,6 +3238,66 @@ export async function initPodcastStudio({ createModelLoader }) {
     onReady: () => onStageReady("asr"),
     onDispose: () => onStageDispose("asr", "Stage 4 Moonshine Base ASR"),
   });
+
+  const packMount = document.querySelector("[data-model-pack]");
+  if (packMount && typeof createModelPack === "function") {
+    packBar = createModelPack({
+      mount: packMount,
+      loaders: [stageLoaders.gtcrn, stageLoaders.vad, stageLoaders.diar, stageLoaders.asr],
+      title: `Broadcast Mastering Models (~${TOTAL_BUNDLE_SIZE_MB} MB · CPU WASM)`,
+      description:
+        "Downloads and runs GTCRN denoiser, Silero VAD v5, Pyannote speaker diarization, and Moonshine Base ASR locally in your browser.",
+      tuckIndividual: true,
+    });
+    let packTeardownSeen = false;
+    packBar.subscribe((packSnap) => {
+      const wasPacking = packing;
+      const isBusy = packSnap.state === "busy";
+      packPercent = isBusy && Number.isFinite(packSnap.progress?.percent)
+        ? Math.round(packSnap.progress.percent)
+        : null;
+      if (isBusy) {
+        const anyTeardown = Boolean(
+          packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
+        );
+        if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown && !anyBusy()) {
+          if (pipelineProgress) {
+            pipelineProgress.hidden = false;
+            if (packPercent != null) {
+              pipelineProgress.max = 100;
+              pipelineProgress.value = packPercent;
+            } else {
+              pipelineProgress.removeAttribute("value");
+            }
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Loading local mastering models (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
+      }
+      packing = isBusy;
+      syncControls();
+      if (wasPacking && !packing) {
+        if (pipelineProgress) {
+          pipelineProgress.hidden = true;
+          pipelineProgress.value = 0;
+        }
+        const wasTeardown = packTeardownSeen;
+        packTeardownSeen = false;
+        if (wasTeardown) {
+          pendingRunMode = null;
+          return;
+        }
+        const mode = pendingRunMode || "auto";
+        pendingRunMode = null;
+        if (currentSource && (ready.gtcrn || ready.vad || ready.diar || ready.asr) && !anyBusy()) {
+          queueMicrotask(() => void runPipeline({ mode }));
+        }
+      }
+    });
+  }
 
   // Clean worker, AudioContext, mic tracks, pending drafts, and ObjectURL release on pagehide
   window.addEventListener("pagehide", () => {

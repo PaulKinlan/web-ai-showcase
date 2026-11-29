@@ -119,7 +119,10 @@ test("curated preset bank combines 4 deterministic synth loops + 2 reused tracke
 
   // Reused WAV presets point ONLY to tracked music-genre-classification samples (never ted.wav)
   for (const w of wavPresets) {
-    assert.ok(w.repoPath.startsWith("models/music-genre-classification/sample-"), `unexpected WAV path: ${w.repoPath}`);
+    assert.ok(
+      w.repoPath.startsWith("models/music-genre-classification/sample-"),
+      `unexpected WAV path: ${w.repoPath}`,
+    );
     assert.doesNotMatch(w.repoPath, /ted\.wav/i);
     assert.ok(existsSync(join(ROOT, w.repoPath)), `tracked WAV must exist on disk: ${w.repoPath}`);
   }
@@ -137,7 +140,10 @@ test("curated preset bank combines 4 deterministic synth loops + 2 reused tracke
       const abs = Math.abs(a.pcm22k[i]);
       if (abs > peak) peak = abs;
     }
-    assert.ok(peak > 0.7 && peak <= 0.95, `normalized peak expected ~0.88 for ${s.id}, got ${peak}`);
+    assert.ok(
+      peak > 0.7 && peak <= 0.95,
+      `normalized peak expected ~0.88 for ${s.id}, got ${peak}`,
+    );
   }
 
   assert.equal(getPresetById("missing-id").id, STUDIO_PRESETS[0].id);
@@ -225,14 +231,24 @@ test("key estimation, non-destructive scale snap & rhythmic quantization, chords
   assert.ok(tempo.bpm >= 60 && tempo.bpm <= 180);
 
   // Snap to C major + 1/8 grid at 120 BPM (step = 0.25 s)
-  const snapped = transformNotes(sampleNotes, { bpm: 120, grid: "1/8", rootPc: 0, scaleId: "major" });
+  const snapped = transformNotes(sampleNotes, {
+    bpm: 120,
+    grid: "1/8",
+    rootPc: 0,
+    scaleId: "major",
+  });
   const cSharp = snapped.find((n) => n.id === "n4");
   assert.equal(cSharp.midi, 60, "C#4 must snap to nearest in-scale note C4");
   assert.equal(cSharp.snappedFromMidi, 61);
   assert.equal(cSharp.startSec, 0.5, "0.52s must quantize cleanly to 0.500s on 1/8 @ 120 BPM");
 
   // Switching back to chromatic + off restores exact raw pitch & timing
-  const restored = transformNotes(snapped, { bpm: 120, grid: "off", rootPc: 0, scaleId: "chromatic" });
+  const restored = transformNotes(snapped, {
+    bpm: 120,
+    grid: "off",
+    rootPc: 0,
+    scaleId: "chromatic",
+  });
   assert.equal(restored.find((n) => n.id === "n4").midi, 61);
   assert.equal(restored.find((n) => n.id === "n4").startSec, 0.52);
 
@@ -249,7 +265,11 @@ test("key estimation, non-destructive scale snap & rhythmic quantization, chords
   const { tabNotes, transposedCount } = notesToGuitarTab(withExtreme);
   assert.equal(transposedCount, 1);
   const chordStrings = tabNotes.filter((t) => t.startSec === 0).map((t) => t.stringIdx);
-  assert.equal(new Set(chordStrings).size, chordStrings.length, "simultaneous chord notes must not share one guitar string");
+  assert.equal(
+    new Set(chordStrings).size,
+    chordStrings.length,
+    "simultaneous chord notes must not share one guitar string",
+  );
   for (const t of tabNotes) {
     assert.ok(t.fret >= 0 && t.fret <= 20, `fret out of playable range: ${t.fret}`);
   }
@@ -260,7 +280,10 @@ test("key estimation, non-destructive scale snap & rhythmic quantization, chords
   // Genre -> Synth Voice Matcher
   assert.equal(matchSynthVoiceForGenre([{ label: "jazz", score: 0.84 }]).voice.id, "rhodes");
   assert.equal(matchSynthVoiceForGenre([{ label: "blues", score: 0.77 }]).voice.id, "nylon-guitar");
-  assert.equal(matchSynthVoiceForGenre([{ label: "classical", score: 0.91 }]).voice.id, "electric-piano");
+  assert.equal(
+    matchSynthVoiceForGenre([{ label: "classical", score: 0.91 }]).voice.id,
+    "electric-piano",
+  );
   assert.equal(matchSynthVoiceForGenre([{ label: "hiphop", score: 0.72 }]).voice.id, "saw-synth");
 
   // Piano Roll layout & hit testing
@@ -310,7 +333,12 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
   ];
 
   // Valid SMF Type 0 binary .mid with MThd + MTrk + End-of-Track + CREPE pitch bends
-  const midWithBends = encodeStandardMidiFile(notes, { bpm: 120, trackName: "Test Studio", gmProgram: 4, includePitchBends: true });
+  const midWithBends = encodeStandardMidiFile(notes, {
+    bpm: 120,
+    trackName: "Test Studio",
+    gmProgram: 4,
+    includePitchBends: true,
+  });
   const hdr = parseStandardMidiHeader(midWithBends.bytes);
   assert.equal(hdr.headerTag, "MThd");
   assert.equal(hdr.headerLen, 6);
@@ -328,12 +356,30 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
   assert.equal(midNoBends.pitchBendCount, 0);
 
   // Offline PCM synth WAV bounce honors tempo slow-down (0.5x is longer than 1.0x), clips straddling loop notes, and writes valid RIFF/WAVE header
-  const pcm1x = renderNotesToPcm(notes, { voiceId: "rhodes", rate: 1.0, sampleRate: BASIC_PITCH_SR });
-  const pcmHalf = renderNotesToPcm(notes, { voiceId: "rhodes", rate: 0.5, sampleRate: BASIC_PITCH_SR });
-  assert.ok(pcmHalf.length > pcm1x.length * 1.5, "0.5x practice slow-down must stretch rendered WAV length");
+  const pcm1x = renderNotesToPcm(notes, {
+    voiceId: "rhodes",
+    rate: 1.0,
+    sampleRate: BASIC_PITCH_SR,
+  });
+  const pcmHalf = renderNotesToPcm(notes, {
+    voiceId: "rhodes",
+    rate: 0.5,
+    sampleRate: BASIC_PITCH_SR,
+  });
+  assert.ok(
+    pcmHalf.length > pcm1x.length * 1.5,
+    "0.5x practice slow-down must stretch rendered WAV length",
+  );
 
   // Straddling loop note clipping: a 4s note clipped to loop [0.5s, 1.0s] yields ~0.85s buffer (0.5s + 0.35s tail), not 4.35s
-  const straddling = [{ id: "long-1", midi: 60, startSec: 0.0, durSec: 4.0, endSec: 4.0, velocity: 100 }];
+  const straddling = [{
+    id: "long-1",
+    midi: 60,
+    startSec: 0.0,
+    durSec: 4.0,
+    endSec: 4.0,
+    velocity: 100,
+  }];
   const pcmClipped = renderNotesToPcm(straddling, {
     voiceId: "electric-piano",
     rate: 1.0,
@@ -348,7 +394,10 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
   for (let i = Math.round(0.75 * BASIC_PITCH_SR); i < pcmClipped.length; i++) {
     tailPeak = Math.max(tailPeak, Math.abs(pcmClipped[i]));
   }
-  assert.ok(tailPeak < 0.05, `clipped loop note should end by 0.5s (+tail), got tailPeak=${tailPeak}`);
+  assert.ok(
+    tailPeak < 0.05,
+    `clipped loop note should end by 0.5s (+tail), got tailPeak=${tailPeak}`,
+  );
 
   const wavBytes = encodeWavPcm16(pcm1x, BASIC_PITCH_SR);
   assert.equal(Buffer.from(wavBytes.subarray(0, 4)).toString("ascii"), "RIFF");
@@ -356,9 +405,23 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
   assert.equal(Buffer.from(wavBytes.subarray(36, 40)).toString("ascii"), "data");
 
   // Formula-injection safety on EVERY dangerous CSV prefix (/^[\t\r\n ]*[=+\-@]|^[\t\r\n]/)
-  for (const dangerous of ["=CMD()", "+SUM(1,2)", "-2+3", "@IMPORT", "  =HYPERLINK()", "\t=1", "\r\n+1", "\nplain"]) {
+  for (
+    const dangerous of [
+      "=CMD()",
+      "+SUM(1,2)",
+      "-2+3",
+      "@IMPORT",
+      "  =HYPERLINK()",
+      "\t=1",
+      "\r\n+1",
+      "\nplain",
+    ]
+  ) {
     const safe = sanitizeCsvCell(dangerous);
-    assert.ok(safe.startsWith('"\''), `expected single-quote formula guard for ${JSON.stringify(dangerous)}, got ${safe}`);
+    assert.ok(
+      safe.startsWith("\"'"),
+      `expected single-quote formula guard for ${JSON.stringify(dangerous)}, got ${safe}`,
+    );
   }
   assert.equal(sanitizeCsvCell("Jazz Piano"), "Jazz Piano");
 
@@ -369,9 +432,16 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
     gmProgram: 0,
     notes,
   });
-  assert.equal(pianoSnap.gmProgram, 0, "gmProgram 0 (Acoustic Grand Piano) must not fall back to 4");
+  assert.equal(
+    pianoSnap.gmProgram,
+    0,
+    "gmProgram 0 (Acoustic Grand Piano) must not fall back to 4",
+  );
   assert.equal(captureMelodyExportSnapshot({ sourceId: "default-prog", notes }).gmProgram, 4);
-  assert.equal(captureMelodyExportSnapshot({ sourceId: "null-prog", gmProgram: null, notes }).gmProgram, 4);
+  assert.equal(
+    captureMelodyExportSnapshot({ sourceId: "null-prog", gmProgram: null, notes }).gmProgram,
+    4,
+  );
 
   const snap = captureMelodyExportSnapshot({
     sourceId: "blues-guitar",
@@ -387,13 +457,22 @@ test("binary Standard MIDI (.mid) encoder, RIFF WAV bounce, formula-safe CSV & s
     stagesAvailable: { basicPitch: true, crepe: true, genre: true },
     timingsMs: { basicPitch: 120, crepe: 240, genre: 480 },
     key: { label: "E minor" },
-    genreMatch: { genreId: "blues", genreLabel: "Blues", score: 0.81, voice: { id: "nylon-guitar" } },
+    genreMatch: {
+      genreId: "blues",
+      genreLabel: "Blues",
+      score: 0.81,
+      voice: { id: "nylon-guitar" },
+    },
     notes,
     tabNotes: notesToGuitarTab(notes).tabNotes,
   });
 
   const csv = formatNoteSheetCsv(snap);
-  assert.match(csv, /"'=EVIL_CLIP,v1"/, "malicious sourceLabel must be formula-sanitized and RFC4180 quoted");
+  assert.match(
+    csv,
+    /"'=EVIL_CLIP,v1"/,
+    "malicious sourceLabel must be formula-sanitized and RFC4180 quoted",
+  );
   const json = JSON.parse(formatNoteSheetJson(snap));
   assert.equal(json.schema, "webai.melody-studio.v1");
   assert.equal(json.models.stage1Transcription.modelId, BASIC_PITCH_MODEL_ID);
@@ -419,11 +498,15 @@ test("all 3 FIFO stage clients enforce coalesced load, loading-only progress, fa
   assert.equal(bpWorkers.length, 1);
   assert.equal(bpWorkers[0].posted.filter((m) => m.type === "load").length, 1);
 
-  bpWorkers[0].emit("message", { data: { type: "progress", p: { status: "progress", progress: 42 } } });
+  bpWorkers[0].emit("message", {
+    data: { type: "progress", p: { status: "progress", progress: 42 } },
+  });
   assert.equal(bpProgress.length, 1, "load progress must forward during loading");
 
   // Unattributed load error terminates & nulls worker so Retry spawns fresh
-  bpWorkers[0].emit("message", { data: { type: "error", message: "Offline Basic Pitch fetch failed" } });
+  bpWorkers[0].emit("message", {
+    data: { type: "error", message: "Offline Basic Pitch fetch failed" },
+  });
   await assert.rejects(bl1, /Offline Basic Pitch/);
   await assert.rejects(bl2, /Offline Basic Pitch/);
   assert.equal(bpWorkers[0].terminated, true);
@@ -438,8 +521,14 @@ test("all 3 FIFO stage clients enforce coalesced load, loading-only progress, fa
   assert.equal((await bl3).modelId, BASIC_PITCH_MODEL_ID);
 
   // Inference progress must NOT leak back to createModelLoader's download tracker
-  bpWorkers[1].emit("message", { data: { type: "progress", p: { status: "progress", progress: 50 } } });
-  assert.equal(bpProgress.length, 1, "post-ready inference progress must not overwrite download status");
+  bpWorkers[1].emit("message", {
+    data: { type: "progress", p: { status: "progress", progress: 50 } },
+  });
+  assert.equal(
+    bpProgress.length,
+    1,
+    "post-ready inference progress must not overwrite download status",
+  );
 
   // Strict FIFO serialization
   const bt1 = bp.transcribe(new Float32Array(256));
@@ -478,18 +567,36 @@ test("all 3 FIFO stage clients enforce coalesced load, loading-only progress, fa
   const cr1 = crepe.traceClip(new Float32Array(1024));
   const cs1 = crepe.streamWindow(new Float32Array(1024));
   assert.equal(crepe.isBusy(), true);
-  assert.equal(cWorkers[1].posted.filter((m) => m.type === "run" || m.type === "stream-window").length, 1);
+  assert.equal(
+    cWorkers[1].posted.filter((m) => m.type === "run" || m.type === "stream-window").length,
+    1,
+  );
 
   const runId = cWorkers[1].posted.find((m) => m.type === "run").id;
   cWorkers[1].emit("message", {
-    data: { type: "result", id: runId, f0: new Float32Array([440]), conf: new Float32Array([0.95]), times: new Float32Array([0]), nFrames: 1, ms: 42 },
+    data: {
+      type: "result",
+      id: runId,
+      f0: new Float32Array([440]),
+      conf: new Float32Array([0.95]),
+      times: new Float32Array([0]),
+      nFrames: 1,
+      ms: 42,
+    },
   });
   assert.equal((await cr1).ms, 42);
 
   const streamMsg = cWorkers[1].posted.find((m) => m.type === "stream-window");
   assert.ok(streamMsg, "queued stream-window must drain after traceClip resolves");
   cWorkers[1].emit("message", {
-    data: { type: "stream", id: streamMsg.id, f0: 440, conf: 0.9, activation: new Float32Array(360), nBins: 360 },
+    data: {
+      type: "stream",
+      id: streamMsg.id,
+      f0: 440,
+      conf: 0.9,
+      activation: new Float32Array(360),
+      nBins: 360,
+    },
   });
   assert.equal((await cs1).f0, 440);
   await crepe.dispose();
@@ -514,7 +621,10 @@ test("all 3 FIFO stage clients enforce coalesced load, loading-only progress, fa
   const gSeq0 = genre.disposeSeq;
   await genre.dispose();
   assert.equal(genre.disposeSeq, gSeq0 + 1);
-  assert.ok(gWorkers[0].posted.some((m) => m.type === "dispose"), "GenreStageClient sends dispose before terminating");
+  assert.ok(
+    gWorkers[0].posted.some((m) => m.type === "dispose"),
+    "GenreStageClient sends dispose before terminating",
+  );
   assert.equal(gWorkers[0].terminated, true);
   await assert.rejects(gr1, (err) => isDisposedError(err));
   await assert.rejects(gr2, (err) => isDisposedError(err));
@@ -530,7 +640,13 @@ test("WebMidiBridge degrades honestly when unavailable and sends valid MIDI fram
   assert.match(res.message, /not supported/i);
 
   const sentFrames = [];
-  const fakePort = { id: "port-1", name: "Virtual Synth", manufacturer: "WebAI", state: "connected", send: (f) => sentFrames.push(f) };
+  const fakePort = {
+    id: "port-1",
+    name: "Virtual Synth",
+    manufacturer: "WebAI",
+    state: "connected",
+    send: (f) => sentFrames.push(f),
+  };
   const fakeAccess = { outputs: new Map([["port-1", fakePort]]), onstatechange: null };
   const bridge = new WebMidiBridge({ requestMIDIAccess: async () => fakeAccess });
   assert.equal(bridge.isSupported(), true);
@@ -553,8 +669,16 @@ test("createMicSessionGuard prevents double-start races and stops hot-mic tracks
   let tracksStopped = 0;
   const fakeStream = {
     getTracks: () => [
-      { stop() { tracksStopped++; } },
-      { stop() { tracksStopped++; } },
+      {
+        stop() {
+          tracksStopped++;
+        },
+      },
+      {
+        stop() {
+          tracksStopped++;
+        },
+      },
     ],
   };
 
@@ -586,7 +710,11 @@ test("createMicSessionGuard prevents double-start races and stops hot-mic tracks
   assert.equal(firstRes.ok, false);
   assert.equal(firstRes.reason, "aborted");
   assert.equal(firstRes.stream, null);
-  assert.equal(tracksStopped, 2, "every MediaStreamTrack must be stopped immediately to prevent hot-mic leak");
+  assert.equal(
+    tracksStopped,
+    2,
+    "every MediaStreamTrack must be stopped immediately to prevent hot-mic leak",
+  );
 
   // 3. Subsequent acquire after rejection resets starting cleanly
   const errGuard = createMicSessionGuard({
@@ -610,24 +738,50 @@ test("createMicSessionGuard prevents double-start races and stops hot-mic tracks
 test("showcases/melody-studio/ enforces design tokens, exact data-lines, reused workers, pin hygiene, a11y & 1080x720 WebP thumbnail", () => {
   const dir = join(ROOT, "showcases/melody-studio");
   const files = readdirSync(dir);
-  assert.ok(!files.includes("worker.js"), "must reuse existing model workers rather than duplicating worker.js");
+  assert.ok(
+    !files.includes("worker.js"),
+    "must reuse existing model workers rather than duplicating worker.js",
+  );
   for (const f of files) {
-    assert.doesNotMatch(f, /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i, `must not bundle audio files: ${f}`);
+    assert.doesNotMatch(
+      f,
+      /\.(wav|mp3|ogg|m4a|flac|webm|aac|opus)$/i,
+      `must not bundle audio files: ${f}`,
+    );
   }
 
   const html = readFileSync(join(dir, "index.html"), "utf8");
+  const cssFile = readFileSync(join(dir, "styles.css"), "utf8");
   const js = readFileSync(join(dir, "melody.js"), "utf8");
   const core = readFileSync(join(dir, "melody-core.mjs"), "utf8");
 
   assert.match(html, /rel="canonical" href="https:\/\/webai\.show\/showcases\/melody-studio\/"/);
   assert.match(html, /<main[\s>]/, "index.html must include <main> landmark");
   assert.match(html, /class="skip-link/, "index.html must include a skip link");
-  assert.match(html, /min-block-size:\s*44px/, "index.html must enforce >=44px tap targets");
-  assert.match(html, /prefers-reduced-motion:\s*reduce/, "index.html must respect prefers-reduced-motion");
+  assert.match(html, /href="styles\.css"/, "index.html must link styles.css");
+  assert.match(cssFile, /min-block-size:\s*44px/, "styles.css must enforce >=44px tap targets");
+  assert.match(
+    cssFile,
+    /prefers-reduced-motion:\s*reduce/,
+    "styles.css must respect prefers-reduced-motion",
+  );
   assert.match(html, /lib\/show-code\.js/, "index.html must wire lib/show-code.js");
   assert.match(html, /26\.3 MB/);
+  assert.match(js, /TOTAL_CORE_SIZE_MB/, "melody.js must import/use TOTAL_CORE_SIZE_MB");
+  assert.match(
+    js,
+    /triggerPrimaryAction/,
+    "melody.js must wire triggerPrimaryAction for fresh-visit CTA",
+  );
 
-  // Zero raw hex anywhere in <style>
+  // Zero raw hex or 999px pill clutter in styles.css or any inline <style>
+  const strippedCss = cssFile.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(
+    strippedCss,
+    /#[0-9a-fA-F]{3,8}\b/,
+    "styles.css must use design-system tokens only (zero raw hex)",
+  );
+  assert.doesNotMatch(strippedCss, /999px/, "styles.css must avoid 999px pill clutter");
   for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
     const css = m[1].replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(
@@ -658,7 +812,11 @@ test("showcases/melody-studio/ enforces design tokens, exact data-lines, reused 
 
   // Pin hygiene: zero @huggingface/transformers@ or onnxruntime-web@ markers
   for (const [name, text] of [["index.html", html], ["melody.js", js], ["melody-core.mjs", core]]) {
-    assert.doesNotMatch(text, /@huggingface\/transformers@/, `${name} must not contain transformers pin markers`);
+    assert.doesNotMatch(
+      text,
+      /@huggingface\/transformers@/,
+      `${name} must not contain transformers pin markers`,
+    );
     assert.doesNotMatch(text, /onnxruntime-web@/, `${name} must not contain ORT pin markers`);
   }
 
@@ -668,9 +826,15 @@ test("showcases/melody-studio/ enforces design tokens, exact data-lines, reused 
     "./melody.js": js.split("\n"),
   };
   const showCodeMatches = [
-    ...html.matchAll(/<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs),
+    ...html.matchAll(
+      /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs,
+    ),
   ];
-  assert.equal(showCodeMatches.length, 4, "index.html must include exactly 4 Show the code disclosures");
+  assert.equal(
+    showCodeMatches.length,
+    4,
+    "index.html must include exactly 4 Show the code disclosures",
+  );
   for (const [, src, startStr, endStr] of showCodeMatches) {
     const lines = fileLineMap[src];
     assert.ok(lines, `unexpected show-code data-src: ${src}`);

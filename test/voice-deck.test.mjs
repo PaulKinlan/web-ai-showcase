@@ -9,15 +9,20 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  CASTING_VOICES,
   computeSpoolRadii,
   computeWaveformPeaks,
   concatPcmWithPause,
   encodeMonoWav,
   formatTimecode,
   formatTranscriptMarkdown,
+  parseScreenplayLines,
   resampleLinear,
   sliceVadSegments,
   TAPE_PRESETS,
+  TONE_PRESETS,
+  TOTAL_DECK_SIZE_MB,
+  TTS_SIZE_MB,
 } from "../showcases/voice-deck/deck-core.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -106,15 +111,52 @@ test("sliceVadSegments merges tiny gaps, pads onsets, and formats timecode + mar
 
 test("showcases/voice-deck/ enforces design-system tokens, shared loaders, show-code, and canonical URL", () => {
   const html = readFileSync(join(ROOT, "showcases/voice-deck/index.html"), "utf8");
+  const cssFile = readFileSync(join(ROOT, "showcases/voice-deck/styles.css"), "utf8");
   const js = readFileSync(join(ROOT, "showcases/voice-deck/deck.js"), "utf8");
+  const core = readFileSync(join(ROOT, "showcases/voice-deck/deck-core.mjs"), "utf8");
 
   assert.match(html, /rel="canonical" href="https:\/\/webai\.show\/showcases\/voice-deck\/"/);
+  assert.match(html, /href="styles\.css"/);
   const styleBlock = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] || "";
   assert.doesNotMatch(styleBlock, /#[0-9a-fA-F]{3,8}\b/, "voice-deck CSS must use tokens only");
+  const strippedCss = cssFile.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(strippedCss, /#[0-9a-fA-F]{3,8}\b/, "styles.css must use tokens only");
+  assert.doesNotMatch(strippedCss, /999px/, "styles.css must avoid 999px pill clutter");
+  assert.match(strippedCss, /min-block-size:\s*44px/);
   assert.match(html, /class="show-code"/);
   assert.match(js, /lib\/show-code\.js/);
   assert.match(js, /createModelLoader/);
+  assert.match(js, /createModelPack/);
+  assert.match(js, /triggerPrimaryAction/);
+  assert.match(js, /TOTAL_DECK_SIZE_MB/);
+  assert.match(js, /TTS_SIZE_MB/);
+  assert.equal(TOTAL_DECK_SIZE_MB, 162);
+  assert.equal(TTS_SIZE_MB, 92);
+  assert.ok(CASTING_VOICES.length >= 6);
+  assert.ok(TONE_PRESETS.length >= 4);
+  assert.deepEqual(parseScreenplayLines("Line one\n\n  Line two  \n"), ["Line one", "Line two"]);
+  assert.doesNotMatch(js, /\.innerHTML\s*=/, "deck.js must never assign innerHTML");
+  assert.doesNotMatch(js, /#[0-9a-fA-F]{3,8}\b/, "deck.js must not contain raw hex literals");
   assert.match(js, /VadEngine/);
   assert.match(js, /MoonshineEngine/);
   assert.match(js, /KokoroEngine/);
+
+  const fileLineMap = {
+    "./deck-core.mjs": core.split("\n"),
+    "./deck.js": js.split("\n"),
+  };
+  const showCodeMatches = [
+    ...html.matchAll(
+      /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs,
+    ),
+  ];
+  assert.equal(showCodeMatches.length, 3);
+  for (const [, src, startStr, endStr] of showCodeMatches) {
+    const lines = fileLineMap[src];
+    assert.ok(lines, `unexpected show-code data-src: ${src}`);
+    const startIdx = Number(startStr) - 1;
+    const endIdx = Number(endStr) - 1;
+    assert.match(lines[startIdx], /^export (async )?(function|class) /);
+    assert.equal(lines[endIdx].trim(), "}");
+  }
 });
