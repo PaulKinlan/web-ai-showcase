@@ -42,6 +42,8 @@ import {
   parseMarkdownPassages,
   parseUploadedPassages,
   pickOpenBookAnswer,
+  placeLabelBoxes,
+  boxesOverlap,
   POOLING,
   projectPca2D,
   QA_REPO,
@@ -285,6 +287,67 @@ test("grounded metadata and presets are consistent", () => {
   for (const p of OPEN_BOOK_PRESETS) assert.ok(p.questions.length === 3 && p.passages.length >= 6);
   const doc = buildTruncationDoc(3);
   assert.ok(doc.endsWith("ORANGE-7, entered on the red keypad beside the control door."));
+});
+
+test("placeLabelBoxes keeps canvas labels collision-free, clamped and off the reserved caption at 360px", () => {
+  const W = 334;
+  const H = 260;
+  const caption = { x: W - 120, y: H - 20, w: 116, h: 18 };
+  // Dense cluster at the bottom-right corner (worst case: anchors overlap each other and the caption).
+  const items = [
+    { x: W - 20, y: H - 24, w: 110, h: 16 },
+    { x: W - 26, y: H - 30, w: 120, h: 16 },
+    { x: W - 14, y: H - 18, w: 96, h: 16 },
+    { x: 6, y: 6, w: 130, h: 16 },
+  ];
+  const boxes = placeLabelBoxes(items, W, H, { reserved: [caption] });
+  assert.equal(boxes.length, items.length);
+  for (const b of boxes) {
+    assert.ok(b.x >= 4 && b.y >= 4 && b.x + b.w <= W - 4 && b.y + b.h <= H - 4, "clamped inside the canvas");
+    assert.equal(boxesOverlap(b, caption), false, "never covers the PCA caption");
+  }
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) assert.equal(boxesOverlap(boxes[i], boxes[j]), false, `labels ${i} and ${j} overlap`);
+  assert.equal(boxesOverlap({ x: 0, y: 0, w: 10, h: 10 }, { x: 13, y: 0, w: 5, h: 5 }), false);
+  assert.equal(boxesOverlap({ x: 0, y: 0, w: 10, h: 10 }, { x: 11, y: 0, w: 5, h: 5 }), true, "2px gap counts as overlap");
+});
+
+test("ragged CSV rows (uneven column counts) parse without dropping data", () => {
+  const rows = parseCsv("a,b,c\n1,2\n3,4,5,6\n");
+  assert.deepEqual(rows, [["a", "b", "c"], ["1", "2"], ["3", "4", "5", "6"]]);
+  const headerless = parseUploadedPassages("short,a much longer passage of text here\nx\nq,another fairly long passage,extra\n", "ragged.csv");
+  assert.deepEqual(headerless.passages.map((p) => p.text), ["a much longer passage of text here", "another fairly long passage"]);
+  assert.match(headerless.warnings.join(" "), /column 2/);
+  assert.match(headerless.warnings.join(" "), /1 empty/);
+  const withHeader = parseUploadedPassages('title,text\nOnly title\nT,"Body, with comma",extra\n', "h.csv");
+  assert.deepEqual(withHeader.passages, [{ title: "T", text: "Body, with comma" }]);
+});
+
+test("review-locked concurrency invariants on practical, wild, overview, multi-model and basics", () => {
+  const practical = read("practical/index.html");
+  assert.match(practical, /await yieldToMain\(\);\s*\n\s*if \(mySeq !== runSeq \|\| myVersion !== kbVersion\) return;/, "post-yield staleness guard");
+  assert.ok(practical.includes("if (mySeq === runSeq && myVersion === kbVersion && index && $(\"queryInput\").value.trim()) search();"));
+  assert.ok(/async function search\(\)[\s\S]*?const mySeq = \+\+runSeq;/.test(practical), "search() owns its own sequence");
+  assert.ok(practical.includes("const myUpload = ++uploadSeq;") && practical.includes("if (myUpload !== uploadSeq) return;"), "upload sequence guard");
+  assert.ok(/const busy = indexing \|\| searching \|\| readingFile;/.test(practical), "readingFile reflected in controls");
+  assert.ok(practical.includes("A completed upload supersedes an in-flight index/search"), "upload never silently dropped");
+  assert.ok(/onDispose: \(\) => \{[\s\S]*?uploadSeq\+\+;[\s\S]*?lastQuery = null;/.test(practical), "Release invalidates uploads + re-rank source");
+  assert.ok(practical.includes('for (const id of ["topK", "lambda", "threshold"]) $(id).disabled = !canRerank;'));
+
+  const wild = read("wild/index.html");
+  assert.ok(/onDispose: \(\) => \{[\s\S]*?clearTimeout\(liveTimer\);[\s\S]*?space = null;\s*\n\s*query = null;\s*\n\s*trail = \[\];/.test(wild), "Release drops cached space");
+  assert.equal((wild.match(/const mySeq = \+\+runSeq;/g) || []).length, 3, "buildSpace/askQuery/runStress each own a sequence");
+  assert.ok(wild.includes("drainPending();") && wild.includes("if (!pending) $(\"queryInput\").value = base;"));
+  assert.ok(/pagehide[\s\S]*?clearTimeout\(liveTimer\)/.test(wild));
+  assert.ok(/onDispose: \(\) => \{\s*\n\s*runSeq\+\+;\s*\n\s*clearTimeout\(liveTimer\);/.test(read("index.html")), "overview clears live timer on Release");
+
+  const mm = read("multi-model/index.html");
+  assert.ok(mm.includes("Inputs changed — the in-flight run was cancelled. Run the pipeline again."));
+  assert.ok(mm.includes("Re-run Stage 2 on the shortlist."));
+  assert.ok(/if \(busy\) \{\s*\n\s*\/\/ A Stage-1-only run is in flight[\s\S]*?followUpRun = true;/.test(mm), "readyStatus never claims a run while busy");
+
+  const basics = read("basics/index.html");
+  assert.ok(basics.includes("if (modelReady) await runB();"));
+  assert.ok(basics.includes("const partial = !inside && needleStart <= lastKept;"), "partial truncation distinguished");
 });
 
 function createFakeWorker() {

@@ -281,6 +281,62 @@ export function nextIndexByDirection(points, current, direction) {
   return best;
 }
 
+export function boxesOverlap(a, b, gap = 2) {
+  return !(a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y);
+}
+
+/**
+ * Collision-free canvas label placement. Each item is an anchor {x, y} plus label size {w, h};
+ * `reserved` boxes (e.g. the axis caption) are never covered. Tries 6 offsets around the anchor,
+ * clamps every candidate inside the canvas, takes the first that overlaps nothing already placed,
+ * and otherwise the least-overlapping one.
+ */
+export function placeLabelBoxes(items, width, height, { reserved = [], pad = 4 } = {}) {
+  const placed = [...reserved];
+  const out = [];
+  for (const it of items) {
+    const cands = [
+      [10, -it.h - 2],
+      [10, 4],
+      [-10 - it.w, -it.h - 2],
+      [-10 - it.w, 4],
+      [-it.w / 2, -it.h - 12],
+      [-it.w / 2, 12],
+    ].map(([dx, dy]) => ({
+      x: Math.max(pad, Math.min(width - it.w - pad, it.x + dx)),
+      y: Math.max(pad, Math.min(height - it.h - pad, it.y + dy)),
+      w: it.w,
+      h: it.h,
+    }));
+    let best = cands[0];
+    let bestHits = Infinity;
+    for (const c of cands) {
+      let hits = 0;
+      for (const p of placed) if (boxesOverlap(c, p)) hits++;
+      if (hits < bestHits) {
+        best = c;
+        bestHits = hits;
+        if (!hits) break;
+      }
+    }
+    // Dense corner: slide vertically in label-height steps until a free slot is found.
+    for (let step = 1; bestHits > 0 && step <= 24; step++) {
+      for (const dir of [-1, 1]) {
+        const y = Math.max(pad, Math.min(height - it.h - pad, best.y + dir * step * (it.h + 3)));
+        const c = { ...best, y };
+        if (!placed.some((p) => boxesOverlap(c, p))) {
+          best = c;
+          bestHits = 0;
+          break;
+        }
+      }
+    }
+    placed.push(best);
+    out.push(best);
+  }
+  return out;
+}
+
 // ── 2-D PCA (Gram-matrix power iteration, deterministic) ────────────────────
 
 function powerIteration(G, n, deflate = []) {
@@ -494,7 +550,8 @@ export function parseUploadedPassages(text, filename = "upload.txt", { maxPassag
     let body = rows.slice(1);
     if (!tk) {
       // No recognised header: use the column with the longest average text.
-      const width = Math.max(...rows.map((r) => r.length));
+      let width = 0;
+      for (const r of rows) if (r.length > width) width = r.length;
       let bestCol = 0;
       let bestLen = -1;
       for (let c = 0; c < width; c++) {

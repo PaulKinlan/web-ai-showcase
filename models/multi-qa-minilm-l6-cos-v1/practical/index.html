@@ -112,7 +112,7 @@
         <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="234-257" data-label="qa-embed-core.mjs — mmrRerank()">
           <summary>Show the code — Maximal Marginal Relevance diversity reranking</summary>
         </details>
-        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="454-543" data-label="qa-embed-core.mjs — parseUploadedPassages()">
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="510-600" data-label="qa-embed-core.mjs — parseUploadedPassages()">
           <summary>Show the code — parsing uploaded .txt / .md / .json / .csv into passages</summary>
         </details>
       </section>
@@ -148,6 +148,8 @@
       let searching = false;
       let kbVersion = 0;
       let runSeq = 0;
+      let uploadSeq = 0;
+      let readingFile = false;
       let kb = null; // { id, source, passages, queries }
       let index = null; // { version, vectors, ms, nanCount }
       let lastQuery = null; // { text, vec, ms, version }
@@ -161,9 +163,12 @@
       }
 
       function syncControls() {
-        const busy = indexing || searching;
+        const busy = indexing || searching || readingFile;
         $("searchBtn").disabled = !modelReady || busy || !index;
         $("fileInput").disabled = busy;
+        // Sliders re-rank the cached query vector; with no live query they would desync the list.
+        const canRerank = Boolean(lastQuery && index && lastQuery.version === kbVersion);
+        for (const id of ["topK", "lambda", "threshold"]) $(id).disabled = !canRerank;
         for (const b of document.querySelectorAll("#kbChips button, #queryChips button")) b.disabled = busy;
         $("exportCsv").disabled = !snapshot;
         $("exportJson").disabled = !snapshot;
@@ -195,7 +200,15 @@
       }
 
       function setKb(next) {
-        if (indexing || searching) return;
+        if (indexing || searching) {
+          // A completed upload supersedes an in-flight index/search instead of being dropped.
+          runSeq++;
+          indexing = false;
+          searching = false;
+          $("idxProgress").hidden = true;
+        }
+        uploadSeq++; // any KB switch supersedes a pending file read
+        readingFile = false;
         kb = next;
         kbVersion++;
         index = null;
@@ -233,6 +246,7 @@
             bar.value = Math.round((vectors.length / texts.length) * 100);
             setStatus("kbStatus", `Indexing ${vectors.length}/${texts.length} passages…`);
             await yieldToMain();
+            if (mySeq !== runSeq || myVersion !== kbVersion) return;
           }
           index = { version: myVersion, vectors, ms, nanCount };
           const diag = normDiagnostics(vectors);
@@ -250,7 +264,7 @@
             syncControls();
           }
         }
-        if (index && $("queryInput").value.trim()) search();
+        if (mySeq === runSeq && myVersion === kbVersion && index && $("queryInput").value.trim()) search();
       }
 
       async function search() {
@@ -258,7 +272,7 @@
         const text = $("queryInput").value.trim();
         if (!text) return setStatus("searchStatus", "Type a question first.", "err");
         const myVersion = kbVersion;
-        const mySeq = runSeq;
+        const mySeq = ++runSeq;
         searching = true;
         syncControls();
         setStatus("searchStatus", "Embedding question…");
@@ -316,15 +330,29 @@
       }
 
       async function handleFile(file) {
-        if (indexing || searching) return;
+        if (indexing || searching || readingFile) {
+          setStatus("kbStatus", "Busy indexing or searching — drop the file again once it finishes.", "err");
+          return;
+        }
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        setStatus("kbStatus", `Reading “${file.name}”…`);
         try {
           const text = await readTextFile(file);
+          if (myUpload !== uploadSeq) return; // superseded by a preset click, newer file or Release
           const parsed = parseUploadedPassages(text, file.name);
           if (!parsed.passages.length) throw new Error(`No passages found in “${file.name}”.`);
+          readingFile = false;
           setKb({ id: `file:${file.name}`, source: file.name, passages: parsed.passages, queries: [], warnings: parsed.warnings });
         } catch (err) {
+          if (myUpload !== uploadSeq) return;
           setStatus("kbStatus", `Could not read file: ${err?.message || err}`, "err");
         } finally {
+          if (myUpload === uploadSeq || readingFile) {
+            readingFile = false;
+            syncControls();
+          }
           $("fileInput").value = "";
         }
       }
@@ -383,6 +411,9 @@
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
           runSeq++;
+          uploadSeq++;
+          readingFile = false;
+          lastQuery = null;
           modelReady = false;
           indexing = false;
           searching = false;

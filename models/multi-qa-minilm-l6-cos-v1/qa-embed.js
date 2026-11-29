@@ -10,7 +10,7 @@
 //   so pages can suppress those on Release from memory instead of flashing a red error.
 // - DOM built with createElement + textContent only; colours read from CSS custom properties.
 
-import { DEFAULT_ABSTENTION_THRESHOLD, EMBEDDING_DIM, MAX_TOKENS, POOLING, QA_SIZE_MB, segmentBySpan, WASM_DTYPE, WASM_SIZE_MB } from "./qa-embed-core.mjs";
+import { DEFAULT_ABSTENTION_THRESHOLD, EMBEDDING_DIM, MAX_TOKENS, placeLabelBoxes, POOLING, QA_SIZE_MB, segmentBySpan, WASM_DTYPE, WASM_SIZE_MB } from "./qa-embed-core.mjs";
 
 const EMBED_WORKER_URL = new URL("./worker.js", import.meta.url);
 // Stage 2 reader reuses the published TinyRoBERTa-SQuAD2 worker (zero weight / code duplication).
@@ -448,7 +448,8 @@ export function drawConstellation(canvas, { points = [], groups = [], labels = [
   ctx.fillStyle = theme.muted;
   ctx.font = `10.5px ${theme.mono}`;
   ctx.textAlign = "right";
-  ctx.fillText(`PC1+PC2 ${(Math.max(0, Math.min(1, explained)) * 100).toFixed(0)}% var`, cssW - 8, cssH - 8);
+  const caption = `PC1+PC2 ${(Math.max(0, Math.min(1, explained)) * 100).toFixed(0)}% var`;
+  ctx.fillText(caption, cssW - 8, cssH - 8);
 
   const palette = [theme.accent, theme.good, theme.warn, theme.bad];
   const px = points.map((p) => ({ x: sx(p.x), y: sy(p.y) }));
@@ -500,26 +501,28 @@ export function drawConstellation(canvas, { points = [], groups = [], labels = [
     }
   });
 
-  // Label only the selected passage + the ray targets to stay legible at 360px.
-  const labelled = new Set([selected, ...rays.slice(0, 3).map((r) => r.index)]);
+  // Label only the selected passage + the ray targets, collision-free and clamped (legible at 360px).
+  const labelled = [...new Set([selected, ...rays.slice(0, 3).map((r) => r.index)])].filter((i) => i >= 0 && px[i] && labels[i]);
   ctx.font = `10.5px ${theme.mono}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   const maxChars = cssW < 420 ? 16 : 26;
-  for (const i of labelled) {
-    if (i < 0 || !px[i] || !labels[i]) continue;
-    const text = labels[i].length > maxChars ? `${labels[i].slice(0, maxChars - 1)}…` : labels[i];
-    const w = ctx.measureText(text).width + 8;
-    let lx = px[i].x + 10;
-    if (lx + w > cssW - 4) lx = px[i].x - 10 - w;
-    const ly = Math.max(10, Math.min(cssH - 10, px[i].y - 12));
+  const texts = labelled.map((i) => (labels[i].length > maxChars ? `${labels[i].slice(0, maxChars - 1)}…` : labels[i]));
+  const captionW = ctx.measureText(caption).width + 8;
+  const boxes = placeLabelBoxes(
+    labelled.map((i, k) => ({ x: px[i].x, y: px[i].y, w: ctx.measureText(texts[k]).width + 8, h: 16 })),
+    cssW,
+    cssH,
+    { reserved: [{ x: cssW - captionW - 4, y: cssH - 20, w: captionW + 4, h: 18 }] },
+  );
+  boxes.forEach((b, k) => {
     ctx.fillStyle = theme.raised;
-    ctx.globalAlpha = 0.9;
-    ctx.fillRect(lx, ly - 8, w, 16);
+    ctx.globalAlpha = 0.92;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
     ctx.globalAlpha = 1;
     ctx.fillStyle = theme.color;
-    ctx.fillText(text, lx + 4, ly);
-  }
+    ctx.fillText(texts[k], b.x + 4, b.y + b.h / 2);
+  });
 
   if (query) {
     const qx = sx(query.x);

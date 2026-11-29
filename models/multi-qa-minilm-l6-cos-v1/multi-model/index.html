@@ -145,7 +145,7 @@
           with moderate confidence (≈51% in our Chrome runs) — a near-miss passage fools span extraction. Raising the threshold
           trades such errors for more abstentions; nothing on this page is post-edited.
         </div>
-        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="603-620" data-label="qa-embed-core.mjs — pickOpenBookAnswer()">
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="660-677" data-label="qa-embed-core.mjs — pickOpenBookAnswer()">
           <summary>Show the code — combining per-passage readings into one answer or an honest abstention</summary>
         </details>
         <details class="show-code" data-src="../qa-embed.js" data-lines="184-194" data-label="qa-embed.js — ReaderStageClient">
@@ -213,8 +213,13 @@
       }
 
       /** Any change to question / corpus / K / threshold makes both stages' outputs stale. */
+      let followUpRun = false;
+
       function invalidatePipelineOutputs() {
-        if (busy) runSeq++;
+        if (busy) {
+          runSeq++;
+          setStatus("Inputs changed — the in-flight run was cancelled. Run the pipeline again.");
+        }
         busy = false;
         shortlist = null;
         $("s1List").replaceChildren(el("p", { class: "muted", text: "Run Stage 1 to shortlist passages." }));
@@ -364,6 +369,10 @@
           if (mySeq === runSeq) {
             busy = false;
             syncControls();
+            if (followUpRun && s1Ready && s2Ready) {
+              followUpRun = false;
+              runPipeline();
+            }
           }
         }
       }
@@ -406,10 +415,13 @@
       });
       $("threshold").addEventListener("input", () => {
         $("thresholdOut").value = Number($("threshold").value).toFixed(2);
+        const wasBusy = busy;
         if (busy) runSeq++;
         busy = false;
         clearStage2Outputs();
         syncControls();
+        if (shortlist) setStatus(`Threshold changed${wasBusy ? " — the in-flight run was cancelled" : ""}. Re-run Stage 2 on the shortlist.`);
+        else if (wasBusy) setStatus("Threshold changed — the in-flight run was cancelled. Run the pipeline again.");
       });
       $("exportJson").addEventListener("click", () => {
         if (!shortlist) return;
@@ -437,8 +449,14 @@
       function readyStatus() {
         syncControls();
         if (s1Ready && s2Ready) {
-          setStatus("Both stages ready — running the pipeline…");
-          runPipeline();
+          if (busy) {
+            // A Stage-1-only run is in flight: queue the full pipeline for when it finishes.
+            followUpRun = true;
+            setStatus("Both stages ready — the full pipeline will run as soon as the current step finishes.");
+          } else {
+            setStatus("Both stages ready — running the pipeline…");
+            runPipeline();
+          }
         } else if (s1Ready) setStatus("Stage 1 ready — prepare Stage 2 (TinyRoBERTa-SQuAD2) to extract answers, or run Stage 1 alone.");
         else if (s2Ready) setStatus("Stage 2 ready — prepare Stage 1 (Multi-QA MiniLM) to retrieve passages.");
       }
@@ -468,6 +486,7 @@
         onDispose: () => {
           if (busy) runSeq++;
           busy = false;
+          followUpRun = false;
           s1Ready = false;
           corpusCache = null;
           setStageError("s1Err", "");
@@ -501,6 +520,7 @@
         onDispose: () => {
           if (busy) runSeq++;
           busy = false;
+          followUpRun = false;
           s2Ready = false;
           setStageError("s2Err", "");
           syncControls();

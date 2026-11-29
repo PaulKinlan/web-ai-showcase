@@ -156,7 +156,7 @@
         <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="260-282" data-label="qa-embed-core.mjs — nextIndexByDirection()">
           <summary>Show the code — directional arrow-key navigation across the 2-D map</summary>
         </details>
-        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="321-347" data-label="qa-embed-core.mjs — fitPca2D()">
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="377-403" data-label="qa-embed-core.mjs — fitPca2D()">
           <summary>Show the code — deterministic 384-d → 2-D PCA projection</summary>
         </details>
       </section>
@@ -259,7 +259,8 @@
       );
 
       async function buildSpace() {
-        const mySeq = runSeq;
+        if (busy) return;
+        const mySeq = ++runSeq;
         busy = true;
         syncControls();
         setStatus("Embedding 16 passages…");
@@ -281,6 +282,14 @@
         if (space && mySeq === runSeq) await askQuery();
       }
 
+      /** Run a coalesced live query once the worker is idle (typing during a run / stress test). */
+      function drainPending() {
+        if (pending && modelReady && !busy) {
+          pending = false;
+          askQuery();
+        }
+      }
+
       async function askQuery() {
         if (!modelReady || !space) return;
         if (busy) {
@@ -289,7 +298,7 @@
         }
         const text = $("queryInput").value.trim();
         if (!text) return setStatus("Type a question to place it on the map.", "err");
-        const mySeq = runSeq;
+        const mySeq = ++runSeq;
         busy = true;
         syncControls();
         try {
@@ -312,10 +321,7 @@
           if (mySeq === runSeq) {
             busy = false;
             syncControls();
-            if (pending) {
-              pending = false;
-              askQuery();
-            }
+            drainPending();
           }
         }
       }
@@ -340,7 +346,8 @@
         const rows = suite.rewrites.map((r, i) => ({ kind: r.kind, text: $(`rw${i}`).value.trim() })).filter((r) => r.text);
         if (!base || !rows.length) return setStatus("Fill in the base question and at least one rewrite.", "err");
         const target = suite.target;
-        const mySeq = runSeq;
+        const mySeq = ++runSeq;
+        pending = false; // the stress run sets its own base query; later typing re-queues
         busy = true;
         syncControls();
         setStatus(`Embedding base + ${rows.length} rewrites…`);
@@ -356,7 +363,7 @@
           const sum = summarizeStress(out);
           const baseRanked = rankDense(vb, space.vectors);
           query = { text: base, vec: vb, point: projectPca2D(vb, space.pca), ranked: baseRanked, ms: res.ms };
-          $("queryInput").value = base;
+          if (!pending) $("queryInput").value = base;
           trail = out.map((o) => o.point);
           selected = target;
           redraw();
@@ -384,6 +391,7 @@
           if (mySeq === runSeq) {
             busy = false;
             syncControls();
+            drainPending();
           }
         }
       }
@@ -459,16 +467,24 @@
         dispose: (inst, reason) => inst.dispose(reason),
         onDispose: () => {
           runSeq++;
+          clearTimeout(liveTimer);
           modelReady = false;
           busy = false;
           pending = false;
+          // Drop cached vectors so a reload re-embeds the passages with the fresh session.
+          space = null;
+          query = null;
+          trail = [];
+          redraw();
+          $("pickText").textContent = "Model released — reload it to re-embed the passages.";
           syncControls();
-          setStatus("Model released from memory — the map keeps the last projection; reload to ask new questions.");
+          setStatus("Model released from memory. Load it again to rebuild the map.");
         },
       });
 
       window.addEventListener("pagehide", () => {
         runSeq++;
+        clearTimeout(liveTimer);
         engine.dispose("Page unloading");
       });
     </script>
