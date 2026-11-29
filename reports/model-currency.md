@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T03:48:52.921Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-29T03:50:31.394Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **402** · scanned: **402** · unique HF repos health-checked: **476**
-  (399 cited · 384 weight-serving · 45 config/tokenizer-only)
+- Built routes: **403** · scanned: **403** · unique HF repos health-checked: **478**
+  (400 cited · 385 weight-serving · 45 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 15 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -231,6 +231,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `document-type-classification` (transformers.js, q8): `Xenova/dit-base-finetuned-rvlcdip`
 - `vit-gpt2-captioning` (transformers.js, q8): `Xenova/vit-gpt2-image-captioning`
 - `opus-mt-de-en` (unknown, q8): `Xenova/opus-mt-de-en`
+- `opus-mt-en-ru` (transformers.js, q8): `Xenova/opus-mt-en-ru`
 - `manga-ocr` (raw-ort, uint8+q8): `onnx-community/manga-ocr-base-ONNX`
 - `whisper-tiny-en` (transformers.js, q8): `Xenova/whisper-tiny.en`
 - `trocr-ocr` (transformers.js, q8): `Xenova/trocr-small-printed`
