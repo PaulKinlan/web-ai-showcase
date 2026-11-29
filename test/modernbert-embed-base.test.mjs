@@ -595,7 +595,22 @@ test("all 5 routes: landmarks, loaders, literal IDs, tap-target CSS, uploads, an
     }
   }
 
+  // Release must drop page-level embedding caches so Reload genuinely re-runs worker inference.
+  const overview = fs.readFileSync(path.join(MODEL_DIR, "index.html"), "utf8");
+  const practical = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  const wild = fs.readFileSync(path.join(MODEL_DIR, "wild/index.html"), "utf8");
+  assert.match(overview, /dispose: async \(\) => \{[\s\S]{0,160}cache\.clear\(\);/, "overview dispose clears its cache");
+  assert.match(practical, /dispose: async \(\) => \{[\s\S]{0,160}embedCache\.clear\(\);/, "practical dispose clears its cache");
+  assert.match(wild, /dispose: async \(\) => \{[\s\S]{0,200}embedCache\.clear\(\);/, "wild dispose clears its cache");
+  // Async uploads re-check busy after the await so they never race a run.
+  for (const [name, html] of [["overview", overview], ["practical", practical]]) {
+    assert.match(html, /await file\.text\(\);\s*if \(busy\) return;/, `${name} re-checks busy after file.text()`);
+  }
+  assert.match(overview, /main\.embedded \+ \(other\?\.embedded \?\? 0\)/, "latency counts both prefix runs");
+  assert.match(overview, /if \(!modelReady\) \{\s*lastRun = null;/, "overview drops stale snapshot on preset switch before ready");
+
   const basics = fs.readFileSync(path.join(MODEL_DIR, "basics/index.html"), "utf8");
+  assert.match(basics, /if \(!modelReady\) \{\s*lastState = null;/, "basics drops stale snapshot on preset switch before ready");
   assert.match(basics, /defaultRelevantIndices\(n\)/, "basics handles the 2-passage case via defaultRelevantIndices");
 
   const mm = fs.readFileSync(path.join(MODEL_DIR, "multi-model/index.html"), "utf8");
@@ -606,6 +621,9 @@ test("all 5 routes: landmarks, loaders, literal IDs, tap-target CSS, uploads, an
   assert.match(mm, /truncateMrl\(qVec, 256\)/, "256-d MRL recall is computed");
   assert.match(mm, /topKOverlap\(ranked256, ranked768, k\)/);
   assert.match(mm, /if \(stage1Busy \|\| stage2Busy\) return;/, "preset switch guarded while busy");
+  assert.match(mm, /\.mm-metric b\.is-bad \{\s*color: var\(--bad\);/, "is-bad metric class is styled");
+  assert.match(mm, /stage2Ready \? " Stage 2 stays loaded\." : ""/);
+  assert.match(mm, /stage1Ready \? " Stage 1 stays loaded\." : ""/);
 });
 
 test("conformance.json and _questions.json are schema-valid", () => {
