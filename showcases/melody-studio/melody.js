@@ -1640,7 +1640,7 @@ export async function initMelodyStudio({ createModelLoader }) {
       span.className = "muted";
       span.textContent = bpResult
         ? "No multi-note harmonic slices detected (try Sensitive Hum profile)."
-        : "Initialise Basic Pitch (Stage 1) to detect polyphonic chords & MIDI notes.";
+        : "Load the music models below to detect chords & MIDI notes.";
       chordStrip.append(span);
       return;
     }
@@ -1663,8 +1663,8 @@ export async function initMelodyStudio({ createModelLoader }) {
     const labels = genreResult?.labels || [];
     if (labels.length === 0) {
       genreHeadline.textContent = genreReady
-        ? "Run Stage 3 (DistilHuBERT) to classify musical feel & auto-match the synth patch."
-        : "Stage 3 DistilHuBERT (~24 MB) auto-matches the Web Audio synth voice once initialised.";
+        ? "Click Genre to classify musical feel & auto-match the synth patch."
+        : "Load the Genre model below to auto-match the synth patch.";
       const p = document.createElement("p");
       p.className = "muted";
       p.style.margin = "0.25rem 0 0";
@@ -1709,7 +1709,7 @@ export async function initMelodyStudio({ createModelLoader }) {
     if (!sel) {
       noteInspectorText.textContent = activeNotes.length
         ? `${activeNotes.length} notes ready — click any Piano Roll bar or TAB fret to inspect, transpose, or delete; switch to Draw mode to add notes.`
-        : "Initialise Stage 1 Basic Pitch or switch to Draw mode to sketch notes directly on the Piano Roll.";
+        : "Load Basic Pitch below or switch to Draw Note to sketch notes directly on the Piano Roll.";
     } else {
       const tab = activeTabNotes.find((t) => t.id === sel.id);
       const bendStr = sel.meanCents != null ? ` · CREPE ${formatCents(sel.meanCents)}` : "";
@@ -2040,7 +2040,7 @@ export async function initMelodyStudio({ createModelLoader }) {
       ctx.fillText(
         crepeReady
           ? "Click Run All / Trace CREPE to paint the cent-accurate f0 contour."
-          : "Initialise Stage 2 CREPE (~2 MB) to display continuous cent-accurate pitch tracking.",
+          : "Load CREPE below to display continuous pitch tracking.",
         padL + plotW / 2,
         padT + plotH / 2,
       );
@@ -2307,7 +2307,7 @@ export async function initMelodyStudio({ createModelLoader }) {
       ctx.fillText(
         bpReady
           ? "Click Run All / Basic Pitch to transcribe polyphonic MIDI notes."
-          : "Initialise Stage 1 Basic Pitch (~0.3 MB) — or switch to Draw mode to add notes.",
+          : "Load Basic Pitch below — or switch to Draw Note to add notes.",
         plotX + plotW / 2,
         plotY + plotH / 2,
       );
@@ -2576,7 +2576,7 @@ export async function initMelodyStudio({ createModelLoader }) {
         crepeErr ? `CREPE: ${crepeErr.message || crepeErr}` : null,
         genreErr ? `DistilHuBERT Genre: ${genreErr.message || genreErr}` : null,
       ].filter(Boolean);
-      setStatus(`${errs.join(" · ")}. Reload the affected stage above to retry.`, "err");
+      setStatus(`${errs.join(" · ")}. Reload the affected model below to retry.`, "err");
       drainPendingReadyRerun();
       return;
     }
@@ -2635,7 +2635,7 @@ export async function initMelodyStudio({ createModelLoader }) {
     sourcePlayer.src = sourceAudioUrl;
 
     clipCaption.textContent =
-      `Active take: ${src.label} (${src.durationSec.toFixed(2)} s · 22.05 kHz Basic Pitch + 16 kHz CREPE/DistilHuBERT · 0 bytes uploaded).`;
+      `${src.label} · ${src.durationSec.toFixed(2)} s · local`;
 
     rebuildMusicalState({ preserveLoop: false });
 
@@ -2727,7 +2727,7 @@ export async function initMelodyStudio({ createModelLoader }) {
         { autoRun: true },
       );
       if (!(bpReady || crepeReady || genreReady)) {
-        setStatus(`Decoded "${file.name}" (${decoded.durationSec.toFixed(1)}s). Initialise any stage above to analyse.`, "ok");
+        setStatus(`Decoded "${file.name}" (${decoded.durationSec.toFixed(1)}s). Load the music models in Engine & Local Models below to analyse.`, "ok");
       }
     } catch (err) {
       setStatus(`Could not decode audio file "${file.name}": ${err?.message || err}`, "err");
@@ -3561,8 +3561,8 @@ export async function initMelodyStudio({ createModelLoader }) {
       if (!wasBusy && !isCrepeBusy() && !isGenreBusy()) {
         setStatus(
           crepeResult || genreResult
-            ? "Stage 1 Basic Pitch released from memory. CREPE pitch contour & DistilHuBERT genre outputs remain active."
-            : "Stage 1 Basic Pitch released from memory. Cached files stay on disk — reload above anytime.",
+            ? "Basic Pitch released from memory. Pitch contour & genre outputs remain active."
+            : "Basic Pitch released from memory. Cached files stay on disk — reload below anytime.",
         );
       }
     },
@@ -3602,8 +3602,8 @@ export async function initMelodyStudio({ createModelLoader }) {
       if (!wasBusy && !isBpBusy() && !isGenreBusy()) {
         setStatus(
           bpResult || genreResult
-            ? "Stage 2 CREPE released from memory. Basic Pitch MIDI notes, Guitar TAB & Synth stay active."
-            : "Stage 2 CREPE released from memory. Cached files stay on disk — reload above anytime.",
+            ? "CREPE released from memory. MIDI notes, Guitar TAB & Synth stay active."
+            : "CREPE released from memory. Cached files stay on disk — reload below anytime.",
         );
       }
     },
@@ -3643,8 +3643,8 @@ export async function initMelodyStudio({ createModelLoader }) {
       if (!wasBusy && !isBpBusy() && !isCrepeBusy()) {
         setStatus(
           bpResult || crepeResult
-            ? "Stage 3 DistilHuBERT released from memory. Basic Pitch notes, CREPE pitch ribbon & manual synth voices stay active."
-            : "Stage 3 DistilHuBERT released from memory. Cached files stay on disk — reload above anytime.",
+            ? "Genre classifier released from memory. MIDI notes, pitch ribbon & manual synth voices stay active."
+            : "Genre classifier released from memory. Cached files stay on disk — reload below anytime.",
         );
       }
     },

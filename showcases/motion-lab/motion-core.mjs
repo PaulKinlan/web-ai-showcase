@@ -168,7 +168,7 @@ export const SAMPLE_PLATES = Object.freeze([
   Object.freeze({
     id: "calibration-rig",
     label: "Kinematics Rig",
-    badge: "Synthetic · 0-Person",
+    badge: "Vector guide",
     kind: "procedural",
     src: null,
     repoPath: null,

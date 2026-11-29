@@ -1318,7 +1318,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
       const v = state.analytics.perStem.vocals;
       diagVocalsEl.textContent = v ? `${v.sharePct.toFixed(1)}% energy · ${v.rmsDb}` : "–";
     } else {
-      diagReconEl.textContent = "Awaiting Demucs";
+      diagReconEl.textContent = "Not split yet";
       diagReconEl.className = "";
       diagVocalsEl.textContent = "–";
     }
@@ -1327,7 +1327,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
       diagMidiEl.textContent = `${state.midiNotes.length} notes · ${state.keyEstimate.label}`;
       diagMidiEl.className = state.midiNotes.length > 0 ? "good" : "warn";
     } else {
-      diagMidiEl.textContent = "Awaiting Basic Pitch";
+      diagMidiEl.textContent = "Not transcribed yet";
       diagMidiEl.className = "";
     }
 
@@ -1531,7 +1531,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
             class: "sd-empty-msg",
             textContent: state.midiRoll
               ? "No notes met the threshold. Lower Note Threshold or Onset Gate above."
-              : "Run Stage 2 Basic Pitch on any stem (e.g. Vocals or Other) to inspect MIDI note events.",
+              : "Click Transcribe Stem on Vocals, Other, or Full Mix to extract MIDI notes.",
           }),
         ),
       );
@@ -1874,7 +1874,7 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
       setStatus(
         `Loaded "${title}" (${
           state.durationSec.toFixed(2)
-        }s). Download or initialise the models above to split into 4 stems + MIDI.`,
+        }s). Load the audio models in Engine & Local Models below to split into 4 stems and transcribe MIDI.`,
       );
     }
   }
@@ -2299,10 +2299,10 @@ export function initStemDeck({ createModelLoader, createModelPack, initStudioBar
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2],
-      title: "Stem Deck 2-Model Pack (~303.3 MB CPU WASM · Zero WebGPU Required)",
+      title: "Local Stem Engine (~303.3 MB · CPU WASM)",
       description:
-        "Downloads & initialises Hybrid Transformer Demucs (303 MB fp32) and Spotify Basic Pitch (0.3 MB fp32) off the main thread.",
-      tuckIndividual: false,
+        "Demucs v4 4-stem splitter (303 MB) and Spotify Basic Pitch MIDI transcriber (0.3 MB) running privately off the main thread.",
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {

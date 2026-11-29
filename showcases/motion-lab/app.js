@@ -1305,7 +1305,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
       postureVerdictCard.dataset.tier = "idle";
       postureVerdictTitle.textContent = state.ready.pose
         ? "No full torso/shoulders detected yet"
-        : "Load Pose Landmarker (Stage 3) for posture coaching";
+        : "Load Pose Landmarker below for posture coaching";
       postureVerdictCue.textContent = p?.cue ||
         "Select Yoga Alignment or Runner Stride, or enable Live Webcam.";
       postureNeckOut.textContent = "–";
@@ -1340,7 +1340,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
           class: "muted",
           textContent: state.ready.face
             ? "Run on Smile Portrait or webcam to inspect top 8 ARKit blendshapes."
-            : "Load Face Landmarker (Stage 2) to inspect 52 ARKit blendshapes.",
+            : "Load Face Landmarker below to inspect live expression blendshapes.",
         }),
       );
     } else {
@@ -1374,7 +1374,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     } else {
       gestureReadoutEl.textContent = state.ready.gesture
         ? "Gesture: None"
-        : "Gesture: Stage 4 idle";
+        : "Gesture idle";
     }
   }
 
@@ -1388,7 +1388,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
             colspan: "5",
             class: "muted",
             textContent:
-              "Click Log Posture Snapshot (or Pinch Target B) to record local telemetry.",
+              "Click Log Posture Snapshot (or pinch Log Posture) to record a session entry.",
           }),
         ),
       );
@@ -1590,7 +1590,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     refs.score.textContent = p?.detected ? `${p.score}/100` : "–";
     refs.neck.textContent = p?.detected ? `Neck: ${p.neckInclinationDeg}°` : "Neck: –";
     refs.tilt.textContent = p?.shoulderTiltDeg != null ? `Tilt: ${p.shoulderTiltDeg}°` : "Tilt: –";
-    refs.cue.textContent = p?.cue || "Awaiting Pose Landmarker frame…";
+    refs.cue.textContent = p?.cue || "Ready for pose tracking…";
     refs.card.dataset.tier = p?.tier || "idle";
   }
 
@@ -1938,7 +1938,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     }
     if (!src) return null;
     if (!anyStageReady()) {
-      setStatus("Load at least one MediaPipe model above to analyze this frame.");
+      setStatus("Load the tracking models in Engine & Local Models below to analyze this frame.");
       return null;
     }
     setStatus("Running ready MediaPipe detectors off-thread…");
@@ -2114,7 +2114,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
         await runActiveFrame();
       } else {
         setStatus(
-          `${plate.label} ready (${im.naturalWidth}×${im.naturalHeight}). Load any MediaPipe model above to detect landmarks.`,
+          `${plate.label} ready (${im.naturalWidth}×${im.naturalHeight}). Load the tracking models below to detect landmarks.`,
         );
       }
       return { ok: true, plateId: plate.id };
@@ -2344,9 +2344,9 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.hand, loaders.face, loaders.pose, loaders.gesture],
-      title: "Motion Lab 4-Model MediaPipe Stack (~30 MB · Off-Main-Thread Classic Workers)",
+      title: "Local Motion Engine (~30 MB · MediaPipe Tasks)",
       description:
-        "Loads Hand Landmarker (21 pts), Face Landmarker (478 pts + 52 ARKit blendshapes), Pose Landmarker (33 pts), and Gesture Recognizer strictly off the main thread.",
+        "Hand (21 pts), Face (478 pts + 52 blendshapes), Pose (33 pts), and Gesture detectors running privately off the main thread.",
       tuckIndividual: true,
     });
     let packTeardownSeen = false;

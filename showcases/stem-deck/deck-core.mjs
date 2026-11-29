@@ -143,7 +143,7 @@ export const DECK_SAMPLES = Object.freeze([
   Object.freeze({
     id: "synth-groove",
     label: "Synth + Bass Groove",
-    badge: "7.8s · Procedural 4-Stem Mix",
+    badge: "7.8s · 4-Part Groove",
     kind: "synthetic",
     offsetSec: 0,
   }),

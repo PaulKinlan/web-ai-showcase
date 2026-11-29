@@ -1279,12 +1279,12 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
   function renderSelectionClassification() {
     const res = state.selectionResult;
     if (!res) {
-      selectionSummaryPill.textContent = "Awaiting Stage 3 CLAP";
+      selectionSummaryPill.textContent = "Ready for event tagging";
       clapBarsEl.replaceChildren(
         el("p", {
           class: "sl-empty-msg",
           textContent:
-            "Brush any region on the spectrogram or click Analyze Selection to score zero-shot sound tags.",
+            "Brush any region on the spectrogram or click Analyze Window to score sound tags.",
         }),
       );
     } else {
@@ -1326,7 +1326,7 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
         el("p", {
           class: "sl-empty-msg",
           textContent:
-            "Run Compare 3 Stems (Mix vs Speech vs Residual) to prove GTCRN isolates voice from foley.",
+            "Compare Mix, Speech, and Residual stems to inspect how voice and foley separate.",
         }),
       );
       return;
@@ -1344,7 +1344,7 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
           "div",
           { class: "sl-stem-summary-card" },
           el("h4", { textContent: title }),
-          el("strong", { textContent: "Awaiting Stage 1" }),
+          el("strong", { textContent: "Not separated yet" }),
           el("span", { textContent: "–" }),
         );
       }
@@ -1771,13 +1771,13 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     renderAll();
 
     if ((state.ready.stage1 || state.ready.stage2 || state.ready.stage3) && !state.packing) {
-      setStatus(`${title} loaded (${durationSec.toFixed(1)}s). Running ready audio stages…`);
+      setStatus(`${title} loaded (${durationSec.toFixed(1)}s). Running ready audio models…`);
       scheduleAutoRun();
     } else {
       setStatus(
         `${title} ready (${
           durationSec.toFixed(1)
-        }s). Initialise the 3 audio workers above to separate stems and tag events.`,
+        }s). Load the audio models in Engine & Local Models below to separate stems and tag sound events.`,
       );
     }
   }
@@ -2394,10 +2394,10 @@ export function initSoundLab({ createModelLoader, createModelPack, initStudioBar
     packBar = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2, loaders.stage3],
-      title: "Sound Lab 3-Model CPU WASM Pack (~163 MB · Zero WebGPU Required)",
+      title: "Local Audio Engine (~163 MB · CPU WASM)",
       description:
-        "Downloads & initialises GTCRN Speech Separator (~1 MB), Silero VAD v5 (~2 MB), and LAION CLAP Zero-Shot Audio (~160 MB) off the main thread.",
-      tuckIndividual: false,
+        "GTCRN speech separator (1 MB), Silero voice activity (2 MB), and CLAP sound tagger (160 MB) running locally off the main thread.",
+      tuckIndividual: true,
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {
