@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="canonical"
+      href="https://webai.show/models/distilbert-base-uncased-finetuned-sst-2-english/basics/"
+    />
+    <meta
+      property="og:url"
+      content="https://webai.show/models/distilbert-base-uncased-finetuned-sst-2-english/basics/"
+    />
+    <title>
+      Basics: Binary Forced-Choice Calibration &amp; Temperature Scaling · Web AI Showcase
+    </title>
+    <meta
+      name="description"
+      content="Inside Xenova/distilbert-base-uncased-finetuned-sst-2-english (67.58 MB WASM q8): measure binary forced-choice polarity on factual/neutral sentences vs polarized reviews, raw logit margins, and softmax temperature calibration."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../sst2.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">distilbert-base-uncased-finetuned-sst-2-english</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        Basics · Binary Forced-Choice Calibration &amp; Temperature Scaling · 67.58 MB WASM q8 · Apache-2.0
+      </p>
+      <h1>
+        Binary Forced-Choice Calibration: <em>Factual Neutrals vs Logit Margin &amp; Temperature</em>
+      </h1>
+      <p class="lede">
+        Because <code>distilbert/distilbert-base-uncased-finetuned-sst-2-english</code> (<strong>Apache-2.0</strong>)
+        has only two output classes (<code>NEGATIVE</code> and <code>POSITIVE</code>), factual statements have nowhere
+        to abstain. Measure how <strong>raw logit margin</strong> (<code>|z_pos − z_neg|</code>) and
+        <strong>temperature scaling</strong> (<code>T</code>) reveal hidden uncertainty.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="DistilBERT SST-2 English use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Binary Calibration</a>
+      <a href="../practical/">Practical · Review Triage</a>
+      <a href="../wild/">Wild · Sarcasm &amp; Traps</a>
+      <a href="../multi-model/">Multi-model · NLI Neutrality Check</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="cal-batch-h">
+        <h2 id="cal-batch-h" style="margin-top:0">1. Binary Forced Choice on Factual vs Polarized Sentences</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="sst-chips" id="scenarioChips" role="group" aria-label="Calibration comparison scenarios"></div>
+        <p class="muted" id="scenarioDesc" style="margin:0 0 0.6rem;font-size:0.84rem"></p>
+
+        <div class="sst-toolbar">
+          <button id="runCalBatchBtn" type="button" disabled>Score All 6 Sentences Live</button>
+          <button id="exportCalBtn" type="button" class="secondary" disabled>Export Calibration JSON</button>
+        </div>
+
+        <p class="status" id="batchStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="sst-metrics" aria-label="Binary calibration metrics">
+          <div class="sst-metric"><span>Factual mean conf</span><b id="bFactualConf">–</b></div>
+          <div class="sst-metric"><span>Polarized mean conf</span><b id="bPolarConf">–</b></div>
+          <div class="sst-metric"><span>Mean logit margin</span><b id="bMargin">–</b></div>
+          <div class="sst-metric"><span>Mean binary entropy</span><b id="bEntropy">–</b></div>
+          <div class="sst-metric"><span>Low-margin suspects</span><b id="bSuspects">–</b></div>
+          <div class="sst-metric"><span>6-pass latency / NaN</span><b id="bLatency">–</b></div>
+        </div>
+
+        <div class="sst-card" style="margin-top:0.75rem">
+          <h3>Forced Binary Split Chart (POSITIVE vs NEGATIVE Probability)</h3>
+          <div id="calChart" class="sst-cal-chart" aria-live="polite">
+            <span class="muted">Initialize the model above to plot live binary calibration splits.</span>
+          </div>
+        </div>
+
+        <div class="sst-table-wrap" style="margin-top:0.85rem">
+          <table class="sst-table">
+            <caption class="sst-sr-only">Binary forced-choice probabilities, raw logits, margin, and entropy across factual and polarized sentences</caption>
+            <thead>
+              <tr>
+                <th scope="col">Group</th>
+                <th scope="col">Expected</th>
+                <th scope="col">SST-2 Forced Call</th>
+                <th scope="col">Raw Logits [Neg, Pos]</th>
+                <th scope="col">Margin / Entropy</th>
+                <th scope="col">Sentence</th>
+              </tr>
+            </thead>
+            <tbody id="calTbody">
+              <tr><td colspan="6" class="muted">Run the 6-sentence calibration suite above.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="temp-h">
+        <h2 id="temp-h" style="margin-top:0">2. Raw Softmax vs Temperature Scaling &amp; Uncased Folding Check</h2>
+        <p class="muted" style="margin-top:0">
+          Inspect unnormalized raw logits <code>[z_neg, z_pos]</code>, adjust softmax temperature
+          (<code>T = 0.50 … 2.50</code>) client-side without re-running inference, and verify that
+          <code>do_lower_case: true</code> makes uppercase shouting identical in logits to lowercase text.
+        </p>
+
+        <div class="sst-chips" id="tempPresets" role="group" aria-label="Temperature calibration presets"></div>
+
+        <div class="sst-field">
+          <label for="tempInput">Text to inspect raw logits, softmax temperature, and uncased invariance</label>
+          <textarea id="tempInput" class="sst-textarea" rows="2" spellcheck="false"></textarea>
+        </div>
+
+        <div class="sst-toolbar">
+          <button id="runTempBtn" type="button" disabled>Inspect Raw Logits</button>
+          <button id="compareCaseBtn" type="button" class="secondary" disabled>Compare UPPERCASE</button>
+          <div class="sst-field" style="flex:1 1 13rem">
+            <label for="tempSlider">Softmax Temperature: <strong id="tempVal">T = 1.00</strong></label>
+            <input id="tempSlider" type="range" min="0.5" max="2.5" step="0.05" value="1.0" />
+          </div>
+        </div>
+
+        <p class="status" id="tempStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="sst-metrics" aria-label="Logit calibration metrics">
+          <div class="sst-metric"><span>Logit Margin |z₁−z₀|</span><b id="cMargin">–</b></div>
+          <div class="sst-metric"><span>Raw Logits [Neg, Pos]</span><b id="cLogits">–</b></div>
+          <div class="sst-metric"><span>Raw Entropy</span><b id="cRawEnt">–</b></div>
+          <div class="sst-metric"><span>Scaled Entropy (T)</span><b id="cScaledEnt">–</b></div>
+          <div class="sst-metric"><span>WordPiece Tokens</span><b id="cTokens">–</b></div>
+          <div class="sst-metric"><span>UPPERCASE Drift</span><b id="cCaseDrift">–</b></div>
+        </div>
+
+        <div class="sst-grid-2">
+          <div class="sst-card">
+            <h3>Raw Model Softmax (T = 1.00)</h3>
+            <div id="rawBars" class="sst-bars" aria-live="polite">
+              <span class="muted">Run raw logit inspection above.</span>
+            </div>
+          </div>
+          <div class="sst-card">
+            <h3>Temperature-Scaled Calibration (<span id="scaledHeading">T = 1.00</span>)</h3>
+            <div id="scaledBars" class="sst-bars" aria-live="polite">
+              <span class="muted">Adjust temperature slider after inspection to calibrate confidence.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect Logit Margin &amp; Temperature Calibration Math</h2>
+
+        <details class="show-code" data-src="../sst2-core.mjs" data-lines="425-454">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>sst2-core.mjs</code> — <code>computeLogitStats()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+
+        <details class="show-code" data-src="../sst2-core.mjs" data-lines="409-420">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>sst2-core.mjs</code> — <code>softmaxLogits()</code></span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model weights <strong>Apache-2.0</strong> (
+      <a
+        href="https://huggingface.co/distilbert/distilbert-base-uncased-finetuned-sst-2-english"
+        target="_blank"
+        rel="noopener"
+      >distilbert/distilbert-base-uncased-finetuned-sst-2-english</a>).
+      <a href="../practical/">Next: Practical Batch Review Triage →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        BASICS_CALIBRATION_SCENARIOS,
+        BASICS_TEMPERATURE_PRESETS,
+        formatExportJson,
+        formatSignedPts,
+        LABEL_META,
+        LABEL_ORDER,
+        softmaxLogits,
+        summarizeCalibrationBatch,
+        UPSTREAM_MODEL_ID,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../sst2-core.mjs";
+      import {
+        DistilBertSst2Engine,
+        el,
+        renderProbabilityBars,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "../sst2-client.js";
+
+      const engine = new DistilBertSst2Engine();
+
+      const scenarioChips = document.getElementById("scenarioChips");
+      const scenarioDesc = document.getElementById("scenarioDesc");
+      const runCalBatchBtn = document.getElementById("runCalBatchBtn");
+      const exportCalBtn = document.getElementById("exportCalBtn");
+      const batchStatus = document.getElementById("batchStatus");
+      const calChart = document.getElementById("calChart");
+      const calTbody = document.getElementById("calTbody");
+
+      const bFactualConf = document.getElementById("bFactualConf");
+      const bPolarConf = document.getElementById("bPolarConf");
+      const bMargin = document.getElementById("bMargin");
+      const bEntropy = document.getElementById("bEntropy");
+      const bSuspects = document.getElementById("bSuspects");
+      const bLatency = document.getElementById("bLatency");
+
+      const tempPresets = document.getElementById("tempPresets");
+      const tempInput = document.getElementById("tempInput");
+      const runTempBtn = document.getElementById("runTempBtn");
+      const compareCaseBtn = document.getElementById("compareCaseBtn");
+      const tempSlider = document.getElementById("tempSlider");
+      const tempVal = document.getElementById("tempVal");
+      const scaledHeading = document.getElementById("scaledHeading");
+      const tempStatus = document.getElementById("tempStatus");
+
+      const cMargin = document.getElementById("cMargin");
+      const cLogits = document.getElementById("cLogits");
+      const cRawEnt = document.getElementById("cRawEnt");
+      const cScaledEnt = document.getElementById("cScaledEnt");
+      const cTokens = document.getElementById("cTokens");
+      const cCaseDrift = document.getElementById("cCaseDrift");
+      const rawBars = document.getElementById("rawBars");
+      const scaledBars = document.getElementById("scaledBars");
+
+      let modelReady = false;
+      let batchBusy = false;
+      let tempBusy = false;
+      let batchSeq = 0;
+      let tempSeq = 0;
+      let activeScenarioId = BASICS_CALIBRATION_SCENARIOS[0].id;
+      let activeTempPresetId = BASICS_TEMPERATURE_PRESETS[0].id;
+      let batchSnapshot = null;
+      let tempSnapshot = null;
+
+      function setBatchStatus(text, isErr = false) {
+        batchStatus.textContent = text;
+        batchStatus.hidden = !text;
+        batchStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function setTempStatus(text, isErr = false) {
+        tempStatus.textContent = text;
+        tempStatus.hidden = !text;
+        tempStatus.classList.toggle("err", Boolean(isErr));
+      }
+
+      function clearInputError() {
+        if (tempStatus.classList.contains("err")) setTempStatus("");
+        syncControls();
+      }
+
+      function syncControls() {
+        runCalBatchBtn.disabled = !modelReady || batchBusy;
+        exportCalBtn.disabled = !batchSnapshot;
+        const hasTempText = tempInput.value.trim().length > 0;
+        runTempBtn.disabled = !modelReady || tempBusy || !hasTempText;
+        compareCaseBtn.disabled = !modelReady || tempBusy || !hasTempText;
+      }
+
+      function renderScenarioChips() {
+        scenarioChips.replaceChildren();
+        const active = BASICS_CALIBRATION_SCENARIOS.find((s) => s.id === activeScenarioId) ||
+          BASICS_CALIBRATION_SCENARIOS[0];
+        scenarioDesc.textContent = active.description;
+
+        for (const s of BASICS_CALIBRATION_SCENARIOS) {
+          const btn = el("button", {
+            type: "button",
+            className: "sst-chip",
+            dataset: { scenario: s.id },
+            "aria-pressed": String(s.id === activeScenarioId),
+            textContent: s.label,
+          });
+          btn.addEventListener("click", () => {
+            if (batchBusy) return;
+            activeScenarioId = s.id;
+            scenarioDesc.textContent = s.description;
+            for (const b of scenarioChips.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.scenario === activeScenarioId));
+            }
+            if (modelReady) runBatchCalibration();
+          });
+          scenarioChips.append(btn);
+        }
+      }
+
+      function renderTempPresetChips() {
+        tempPresets.replaceChildren();
+        for (const p of BASICS_TEMPERATURE_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "sst-chip",
+            dataset: { tempPreset: p.id },
+            "aria-pressed": String(p.id === activeTempPresetId),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            if (tempBusy) return;
+            activeTempPresetId = p.id;
+            tempInput.value = p.text;
+            cCaseDrift.textContent = "–";
+            cCaseDrift.className = "";
+            for (const b of tempPresets.querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.tempPreset === activeTempPresetId));
+            }
+            syncControls();
+            if (modelReady) runTemperatureInspection();
+          });
+          tempPresets.append(btn);
+        }
+      }
+
+      function renderBatchResults(scenario, results, totalMs) {
+        const stats = summarizeCalibrationBatch(results);
+
+        bFactualConf.textContent = stats.factualCount > 0
+          ? `${(stats.factualMeanConfidence * 100).toFixed(1)}%`
+          : "–";
+        bPolarConf.textContent = `${(stats.polarizedMeanConfidence * 100).toFixed(1)}%`;
+        bMargin.textContent = `${stats.meanMargin.toFixed(2)} logits`;
+        bEntropy.textContent = `${stats.meanEntropyBits.toFixed(3)} bits`;
+        bSuspects.textContent = `${stats.ambiguousCount} / ${stats.count}`;
+        bSuspects.className = stats.ambiguousCount > 0 ? "warn" : "good";
+        bLatency.textContent = `${totalMs} ms / ${stats.totalNanCount} NaN`;
+        bLatency.className = stats.totalNanCount === 0 ? "good" : "bad";
+
+        calChart.replaceChildren();
+        calTbody.replaceChildren();
+
+        for (const r of results) {
+          const pPos = (r.byLabel.POSITIVE * 100).toFixed(1);
+          const pNeg = (r.byLabel.NEGATIVE * 100).toFixed(1);
+          const meta = LABEL_META[r.topLabel] || LABEL_META.POSITIVE;
+          const logitsStr = r.rawLogits
+            ? `[${r.rawLogits.NEGATIVE.toFixed(2)}, ${r.rawLogits.POSITIVE.toFixed(2)}]`
+            : "–";
+
+          calChart.append(
+            el("div", { className: "sst-cal-row" }, [
+              el("span", { className: "sst-cal-tag", textContent: `${r.group} (${r.expectedTone})` }),
+              el("div", {
+                className: "sst-stacked-track",
+                title: `${r.group}: POSITIVE ${pPos}% / NEGATIVE ${pNeg}%`,
+              }, [
+                el("div", { className: "sst-seg-pos", style: { inlineSize: `${pPos}%` } }),
+                el("div", { className: "sst-seg-neg", style: { inlineSize: `${pNeg}%` } }),
+              ]),
+              el("span", {
+                className: `sst-badge ${r.lowMarginAmbiguous ? "warn" : meta.badgeClass}`,
+                textContent: `${meta.short} ${r.topScore >= 0.99 ? "99+" : (r.topScore * 100).toFixed(0)}%`,
+              }),
+            ]),
+          );
+
+          calTbody.append(
+            el("tr", {}, [
+              el("td", { className: "sst-mono", textContent: r.group }),
+              el("td", { className: "sst-mono", textContent: r.expectedTone }),
+              el("td", {}, [
+                el("span", {
+                  className: `sst-badge ${meta.badgeClass}`,
+                  textContent: `${r.topLabel} (${(r.topScore * 100).toFixed(1)}%)`,
+                }),
+              ]),
+              el("td", { className: "sst-mono", textContent: logitsStr }),
+              el("td", {
+                className: `sst-mono ${r.lowMarginAmbiguous ? "sst-warn" : ""}`,
+                textContent: `${r.logitMargin.toFixed(2)} / ${r.entropyBits.toFixed(3)}b`,
+              }),
+              el("td", { textContent: r.text }),
+            ]),
+          );
+        }
+
+        batchSnapshot = {
+          upstreamModel: UPSTREAM_MODEL_ID,
+          scenario: scenario.id,
+          ms: totalMs,
+          summary: stats,
+          items: results,
+        };
+        syncControls();
+      }
+
+      async function runBatchCalibration() {
+        if (!modelReady || batchBusy) return;
+        const scenario = BASICS_CALIBRATION_SCENARIOS.find((s) => s.id === activeScenarioId) ||
+          BASICS_CALIBRATION_SCENARIOS[0];
+        const seq = ++batchSeq;
+        batchBusy = true;
+        setBatchStatus(`Scoring ${scenario.items.length} sentences off-main-thread…`);
+        syncControls();
+
+        try {
+          const out = await engine.classifyBatch(scenario.items, {
+            includeLogits: true,
+            includeTokens: true,
+          });
+          if (seq !== batchSeq) return;
+          renderBatchResults(scenario, out.results, out.ms);
+          setBatchStatus(
+            `Scored ${out.results.length} sentences in ${out.ms} ms — ${batchSnapshot.summary.ambiguousCount} low-margin suspect(s), ${out.totalNanCount} NaN.`,
+            out.totalNanCount > 0,
+          );
+        } catch (err) {
+          if (seq !== batchSeq || err?.isDisposed) return;
+          setBatchStatus(`Calibration run failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === batchSeq) {
+            batchBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function computeEntropyBits(byLabel) {
+        const sum = LABEL_ORDER.reduce((s, k) => s + Number(byLabel[k] ?? 0), 0);
+        if (sum <= 0) return 0;
+        let h = 0;
+        for (const k of LABEL_ORDER) {
+          const p = byLabel[k] / sum;
+          if (p > 1e-12) h -= p * Math.log2(p);
+        }
+        return h;
+      }
+
+      function renderScaledTemperature() {
+        const temp = Number(tempSlider.value) || 1;
+        tempVal.textContent = `T = ${temp.toFixed(2)}`;
+        scaledHeading.textContent = `T = ${temp.toFixed(2)}`;
+        if (!tempSnapshot?.logitsArray) return;
+        // logitsArray is [z_neg, z_pos] per id2label {0: NEGATIVE, 1: POSITIVE}
+        const probs = softmaxLogits(tempSnapshot.logitsArray, temp);
+        const scaledByLabel = {
+          NEGATIVE: probs[0] ?? 0,
+          POSITIVE: probs[1] ?? 0,
+        };
+        renderProbabilityBars(scaledBars, scaledByLabel);
+        const ent = computeEntropyBits(scaledByLabel);
+        cScaledEnt.textContent = `${ent.toFixed(3)} bits`;
+      }
+
+      async function runTemperatureInspection({ compareUpper = false } = {}) {
+        if (!modelReady || tempBusy) return;
+        const text = tempInput.value;
+        if (!text.trim()) return;
+
+        const seq = ++tempSeq;
+        tempBusy = true;
+        setTempStatus(
+          compareUpper
+            ? "Comparing original vs UPPERCASE to verify uncased WordPiece invariance…"
+            : "Extracting raw DistilBERT SST-2 logits [z_neg, z_pos] and WordPiece tokens…",
+        );
+        syncControls();
+
+        try {
+          const res = await engine.classify(text, { includeTokens: true, includeLogits: true });
+          if (seq !== tempSeq) return;
+          tempSnapshot = res;
+
+          cMargin.textContent = `${res.logitMargin.toFixed(3)} logits`;
+          cLogits.textContent = res.logitsArray
+            ? `[${res.logitsArray.map((v) => v.toFixed(2)).join(", ")}]`
+            : "–";
+          cRawEnt.textContent = `${res.entropyBits.toFixed(3)} bits`;
+          cTokens.textContent = `${res.tokenCount} tok (${res.subwordCount} ##)`;
+          renderProbabilityBars(rawBars, res.byLabel);
+          renderScaledTemperature();
+
+          if (compareUpper) {
+            const upperRes = await engine.classify(text.toUpperCase(), {
+              includeTokens: true,
+              includeLogits: true,
+            });
+            if (seq !== tempSeq) return;
+            const drift = upperRes.netPolarity - res.netPolarity;
+            cCaseDrift.textContent = `${formatSignedPts(drift)} (${upperRes.tokenCount - res.tokenCount} tok)`;
+            cCaseDrift.className = Math.abs(drift) < 0.001 ? "good" : "warn";
+            setTempStatus(
+              `Uncased verification: Original (${formatSignedPts(res.netPolarity)}, ${res.tokenCount} tok) vs UPPERCASE (${formatSignedPts(upperRes.netPolarity)}, ${upperRes.tokenCount} tok).`,
+            );
+          } else {
+            setTempStatus(
+              `Logit margin ${res.logitMargin.toFixed(3)} (${res.topLabel} ${(res.topScore * 100).toFixed(1)}%, ${res.nanCount} NaN) in ${res.ms} ms.`,
+              res.nanCount > 0,
+            );
+          }
+        } catch (err) {
+          if (seq !== tempSeq || err?.isDisposed) return;
+          setTempStatus(`Calibration probe failed: ${err?.message ?? err}`, true);
+        } finally {
+          if (seq === tempSeq) {
+            tempBusy = false;
+            syncControls();
+          }
+        }
+      }
+
+      renderScenarioChips();
+      renderTempPresetChips();
+      tempInput.value = BASICS_TEMPERATURE_PRESETS[0].text;
+      syncControls();
+
+      runCalBatchBtn.addEventListener("click", () => runBatchCalibration());
+      runTempBtn.addEventListener("click", () => runTemperatureInspection({ compareUpper: false }));
+      compareCaseBtn.addEventListener("click", () => runTemperatureInspection({ compareUpper: true }));
+      tempSlider.addEventListener("input", () => renderScaledTemperature());
+
+      tempInput.addEventListener("input", () => {
+        tempSeq += 1;
+        tempBusy = false;
+        activeTempPresetId = "";
+        cCaseDrift.textContent = "–";
+        cCaseDrift.className = "";
+        for (const b of tempPresets.querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        clearInputError();
+      });
+
+      exportCalBtn.addEventListener("click", () => {
+        if (!batchSnapshot) return;
+        triggerBlobDownload(
+          "distilbert-sst2-calibration.json",
+          formatExportJson(batchSnapshot),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: document.getElementById("model-loader"),
+        model: {
+          modelId: "Xenova/distilbert-base-uncased-finetuned-sst-2-english",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: async () => {
+          modelReady = true;
+          syncControls();
+          await runBatchCalibration();
+          if (modelReady) await runTemperatureInspection({ compareUpper: false });
+        },
+        dispose: async () => {
+          batchSeq += 1;
+          tempSeq += 1;
+          modelReady = false;
+          batchBusy = false;
+          tempBusy = false;
+          engine.dispose("DistilBERT SST-2 released from memory");
+        },
+        onDispose: () => {
+          batchSeq += 1;
+          tempSeq += 1;
+          modelReady = false;
+          batchBusy = false;
+          tempBusy = false;
+          setBatchStatus("");
+          setTempStatus("");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        batchSeq += 1;
+        tempSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
