@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/rtdetr-r50vd-coco-o365/basics/" />
+    <meta property="og:url" content="https://webai.show/models/rtdetr-r50vd-coco-o365/basics/" />
+    <title>Inside RT-DETR R50vd (O365): Pretraining, Top-K Queries &amp; Scale/Aspect Breakdown · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Explore PekingU/rtdetr_r50vd_coco_o365 (45.46 MB q8 WASM) from the inside: Objects365 pretraining vs COCO fine-tuning benchmarks, live top-K query selectivity ablation (K=10..300), NMS-free overlap audit, and COCO area/aspect breakdowns."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../rtdetr-r50-o365.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">RT-DETR R50vd (O365)</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <div class="rd-badges">
+        <span class="rd-badge">use case · basics</span>
+        <span class="rd-badge rd-badge-accent">onnx-community/rtdetr_r50vd_coco_o365 · q8 WASM</span>
+        <span class="rd-badge">300 queries · Top-K ablation</span>
+        <span class="rd-badge rd-badge-good">Apache-2.0</span>
+      </div>
+      <h1>Inside RT-DETR R50vd: Objects365 Pretraining &amp; Query Selectivity</h1>
+      <p class="lede">
+        Examine why Objects365 pretraining lifts ResNet-50-vd small-object recall (+3.1 AP<sub>S</sub>) at
+        the identical 45.46 MB weight budget, sweep score thresholds, ablate top-K decoder queries (K = 10 to 300)
+        without NMS, and break detections down by COCO scale and aspect geometry.
+      </p>
+      <nav class="ladder-nav" aria-label="RT-DETR R50vd (O365) use-case ladder">
+        <a href="../">Overview &amp; Live Lab</a>
+        <a href="./" aria-current="page">Basics: Inside R50vd &amp; O365</a>
+        <a href="../practical/">Practical: Batch Scene Audit</a>
+        <a href="../wild/">Wild: Robustness Stress Lab</a>
+        <a href="../multi-model/">Multi-model: O365 vs COCO-only</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="o365-h">
+        <h2 id="o365-h">1 · Objects365 pretraining vs COCO-only baselines (model card)</h2>
+        <p class="muted">
+          Published COCO val2017 evaluation metrics from <code>PekingU/rtdetr_r50vd_coco_o365</code>:
+          pretraining on 365 broad object categories lifts small-object AP<sub>S</sub> (+3.1 over COCO-only R50)
+          and overall AP (+2.2) using the identical 42M-parameter, 136-GFLOP inference graph.
+        </p>
+        <div class="rd-table-wrap">
+          <table class="rd-table">
+            <caption>RT-DETR model family benchmarks on COCO val2017 (from upstream README)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Checkpoint</th>
+                <th scope="col">Params</th>
+                <th scope="col">GFLOPs</th>
+                <th scope="col">AP</th>
+                <th scope="col">AP<sub>50</sub></th>
+                <th scope="col">AP<sub>S</sub></th>
+                <th scope="col">AP<sub>M</sub></th>
+                <th scope="col">AP<sub>L</sub></th>
+              </tr>
+            </thead>
+            <tbody id="bench-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h">2 · Run one scene and inspect query selectivity</h2>
+        <div id="model-loader"></div>
+
+        <div class="rd-samples sample-strip" id="samples" role="group" aria-label="Curated zero-person scenes"></div>
+
+        <label class="rd-drop" id="drop-zone" for="file-input">
+          <strong id="drop-title">Drop, paste, or choose your own photo</strong>
+          <span class="muted">Ctrl/⌘ + V paste and live camera snapshot work too. Processed 100% locally.</span>
+          <input id="file-input" type="file" accept="image/*" aria-label="Choose a photo for RT-DETR R50vd (O365) calibration" />
+        </label>
+
+        <div class="rd-row">
+          <button id="cam-open-btn" type="button" class="secondary">Take photo</button>
+        </div>
+
+        <div class="rd-cam-panel" id="cam-panel" hidden>
+          <p class="muted">Camera frames stay strictly on your device.</p>
+          <div class="rd-row">
+            <button id="cam-snap-btn" type="button" class="primary" disabled>Capture snapshot</button>
+            <button id="cam-close-btn" type="button" class="secondary">Close camera</button>
+          </div>
+          <p id="cam-status" class="status" role="status" aria-live="polite">Camera idle.</p>
+          <video id="cam-video" playsinline muted aria-label="Live camera preview for snapshot capture"></video>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Loading a curated scene…</p>
+
+        <div class="rd-row">
+          <div class="rd-field">
+            <label for="thresh">Score threshold: <output id="thresh-out" for="thresh">0.40</output></label>
+            <input id="thresh" type="range" min="0.15" max="0.90" step="0.01" value="0.40" />
+          </div>
+          <div class="rd-field">
+            <label for="topk">Top-K query cap: <output id="topk-out" for="topk">300</output></label>
+            <input id="topk" type="range" min="5" max="300" step="5" value="300" />
+          </div>
+          <div class="rd-field">
+            <label for="iou">Duplicate IoU cut-off: <output id="iou-out" for="iou">0.50</output></label>
+            <input id="iou" type="range" min="0.30" max="0.90" step="0.05" value="0.50" />
+          </div>
+        </div>
+
+        <div class="rd-stage">
+          <div class="rd-frame">
+            <canvas id="stage" role="img" aria-label="Scene with RT-DETR R50vd (O365) boxes; same-class duplicates outlined in red"></canvas>
+            <div class="rd-layer" id="box-layer" role="group" aria-label="Detected objects — press to inspect"></div>
+          </div>
+        </div>
+        <p id="sel-status" class="muted" role="status" aria-live="polite">Red outlines indicate same-class overlapping pairs above the IoU cut-off.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h">3 · Score threshold sweep &amp; NMS-free top-K query ablation</h2>
+        <p class="muted">
+          Because RT-DETR orders its 300 uncertainty-minimal queries by varifocal confidence, capping to
+          top-10 or top-25 queries preserves almost all high-confidence objects while trimming weak tail clutter.
+          Press any row to apply that threshold or K cap live.
+        </p>
+        <div class="rd-compare-grid">
+          <div class="rd-table-wrap">
+            <table class="rd-table">
+              <caption>Threshold sweep (0.15 → 0.85)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Threshold</th>
+                  <th scope="col">Boxes</th>
+                  <th scope="col">Classes</th>
+                  <th scope="col">Mean score</th>
+                </tr>
+              </thead>
+              <tbody id="sweep-tbody"><tr><td colspan="4" class="muted">Run the model to sweep.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="rd-table-wrap">
+            <table class="rd-table">
+              <caption>Top-K query ablation (at active threshold)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Top-K</th>
+                  <th scope="col">Surviving</th>
+                  <th scope="col">Classes</th>
+                  <th scope="col">Dupes</th>
+                  <th scope="col">Mean score</th>
+                </tr>
+              </thead>
+              <tbody id="topk-tbody"><tr><td colspan="5" class="muted">Run the model to ablate top-K.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <details class="show-code" data-src="../rtdetr-r50-o365-core.mjs" data-lines="814-833" data-label="rtdetr-r50-o365-core.mjs — topKQueryAblation()">
+          <summary>Show the code — top-K query selectivity ablation over 300 queries</summary>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="dup-h">
+        <h2 id="dup-h">4 · Duplicate-overlap audit (one-to-one matching vs NMS)</h2>
+        <div class="rd-metrics" aria-label="Overlap audit metrics">
+          <div class="rd-metric"><span>Boxes audited</span><strong id="a-total">–</strong></div>
+          <div class="rd-metric"><span>Same-class pairs</span><strong id="a-same">–</strong></div>
+          <div class="rd-metric"><span>Cross-class pairs</span><strong id="a-cross">–</strong></div>
+          <div class="rd-metric"><span>Greedy NMS would drop</span><strong id="a-nms">–</strong></div>
+          <div class="rd-metric"><span>Max same-class IoU</span><strong id="a-max">–</strong></div>
+        </div>
+        <p id="dup-verdict" class="rd-note">Run the model to audit duplicate pairs.</p>
+        <div class="rd-table-wrap">
+          <table class="rd-table">
+            <caption>Overlapping pairs above IoU cut-off</caption>
+            <thead>
+              <tr><th scope="col">Pair</th><th scope="col">Kind</th><th scope="col">IoU</th><th scope="col">Scores</th><th scope="col">Inspect</th></tr>
+            </thead>
+            <tbody id="pair-tbody"><tr><td colspan="5" class="muted">No overlapping pairs yet.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="geom-h">
+        <h2 id="geom-h">5 · Scale &amp; box aspect ratio breakdown</h2>
+        <p class="muted">
+          COCO splits objects by pixel area (<code>small &lt; 32²</code>, <code>medium &lt; 96²</code>,
+          <code>large ≥ 96²</code>). Box aspect ratio separates tall/slender targets (bottles, people, forks)
+          from square or wide boxes (cars, beds, tables).
+        </p>
+        <div class="rd-compare-grid">
+          <div class="rd-table-wrap">
+            <table class="rd-table">
+              <caption>COCO scale buckets (original-image pixels)</caption>
+              <thead>
+                <tr><th scope="col">Scale</th><th scope="col">Count</th><th scope="col">Mean score</th><th scope="col">Classes</th></tr>
+              </thead>
+              <tbody id="size-tbody"><tr><td colspan="4" class="muted">Run the model to inspect scales.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="rd-table-wrap">
+            <table class="rd-table">
+              <caption>Box aspect ratio buckets</caption>
+              <thead>
+                <tr><th scope="col">Aspect</th><th scope="col">Count</th><th scope="col">Mean score</th><th scope="col">Classes</th></tr>
+              </thead>
+              <tbody id="aspect-tbody"><tr><td colspan="4" class="muted">Run the model to inspect aspect ratios.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <details class="show-code" data-src="../rtdetr-r50-o365-core.mjs" data-lines="846-865" data-label="rtdetr-r50-o365-core.mjs — boxAspectBreakdown()">
+          <summary>Show the code — box aspect-ratio &amp; scale breakdown</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        areaBreakdown,
+        auditDuplicateOverlaps,
+        boxAspectBreakdown,
+        computeBoundedDimensions,
+        DEFAULT_THRESHOLD,
+        DETECTION_FLOOR,
+        filterDetections,
+        PAPER_BENCHMARKS,
+        SAMPLE_PHOTOS,
+        scaleDetections,
+        SIZE_MB,
+        thresholdSweep,
+        topKQueryAblation,
+      } from "../rtdetr-r50-o365-core.mjs";
+      import {
+        drawScene,
+        loadImageElement,
+        loadImageFile,
+        prepareRgb,
+        renderBoxButtons,
+        renderPresetStrip,
+        resolveMediaUrl,
+        RtDetrR50O365Engine,
+        sourceSize,
+        wireCameraCapture,
+        wireDropZone,
+        wirePasteImage,
+      } from "../rtdetr-r50-o365-client.js";
+
+      const $ = (id) => document.getElementById(id);
+      const statusEl = $("status");
+      const canvas = $("stage");
+      const layer = $("box-layer");
+      const fileInput = $("file-input");
+      const thresh = $("thresh");
+      const topk = $("topk");
+      const iou = $("iou");
+
+      const engine = new RtDetrR50O365Engine();
+      let modelReady = false;
+      let busy = false;
+      let isReading = false;
+      let runSeq = 0;
+      let imgSeq = 0;
+      let source = null;
+      let sourceLabel = "";
+      let objectUrl = null;
+      let last = null;
+      let selectedId = null;
+      let focusPair = null;
+
+      const isLocked = () => busy || isReading;
+      const pct = (v) => `${(v * 100).toFixed(1)}%`;
+
+      function setStatus(text, kind = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", kind === "err");
+        statusEl.classList.toggle("ok", kind === "ok");
+      }
+
+      function clearInputError() {
+        if (statusEl.classList.contains("err")) setStatus("");
+      }
+
+      const cell = (text, cls) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        if (cls) td.className = cls;
+        return td;
+      };
+      const emptyRow = (tbody, cols, text) => {
+        const tr = document.createElement("tr");
+        const td = cell(text, "muted");
+        td.colSpan = cols;
+        tr.append(td);
+        tbody.replaceChildren(tr);
+      };
+
+      // Populate grounded paper benchmarks table.
+      $("bench-tbody").replaceChildren(...PAPER_BENCHMARKS.map((b) => {
+        const tr = document.createElement("tr");
+        if (b.id === "r50-o365") tr.setAttribute("aria-current", "true");
+        tr.append(
+          cell(b.label),
+          cell(`${b.paramsM}M`, "rd-mono"),
+          cell(String(b.gflops), "rd-mono"),
+          cell(b.ap.toFixed(1), "rd-mono"),
+          cell(b.ap50.toFixed(1), "rd-mono"),
+          cell(b.apS.toFixed(1), "rd-mono"),
+          cell(b.apM.toFixed(1), "rd-mono"),
+          cell(b.apL.toFixed(1), "rd-mono"),
+        );
+        return tr;
+      }));
+
+      const camCtl = wireCameraCapture({
+        openBtn: $("cam-open-btn"),
+        panel: $("cam-panel"),
+        videoEl: $("cam-video"),
+        snapBtn: $("cam-snap-btn"),
+        closeBtn: $("cam-close-btn"),
+        statusEl: $("cam-status"),
+        isBusy: isLocked,
+        onSnapshot: (snapCanvas) => {
+          imgSeq += 1;
+          clearInputError();
+          strip.markActive("");
+          $("drop-title").textContent = `Camera snapshot (${snapCanvas.width}×${snapCanvas.height})`;
+          void setSource(snapCanvas, "camera-snapshot.png");
+        },
+      });
+
+      function syncControls() {
+        const locked = isLocked();
+        fileInput.disabled = locked;
+        strip.setDisabled(locked);
+        camCtl.sync();
+      }
+
+      function renderSweep() {
+        if (!last) return emptyRow($("sweep-tbody"), 4, modelReady ? "Detecting…" : "Load the model to sweep.");
+        const rows = thresholdSweep(last.detections.slice(0, Number(topk.value)), { from: 0.15, to: 0.85, step: 0.1 });
+        const current = Number(thresh.value);
+        $("sweep-tbody").replaceChildren(...rows.map((r) => {
+          const tr = document.createElement("tr");
+          if (Math.abs(r.threshold - current) < 0.005) tr.setAttribute("aria-current", "true");
+          const tdBtn = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary";
+          btn.textContent = r.threshold.toFixed(2);
+          btn.setAttribute("aria-label", `Apply threshold ${r.threshold.toFixed(2)} (${r.count} boxes)`);
+          btn.addEventListener("click", () => {
+            thresh.value = String(r.threshold);
+            render();
+          });
+          tdBtn.append(btn);
+          tr.append(tdBtn, cell(String(r.count), "rd-mono"), cell(String(r.classes), "rd-mono"), cell(r.count ? pct(r.meanScore) : "–", "rd-mono"));
+          return tr;
+        }));
+      }
+
+      function renderTopK() {
+        if (!last) return emptyRow($("topk-tbody"), 5, modelReady ? "Detecting…" : "Load the model to ablate top-K.");
+        const rows = topKQueryAblation(last.detections, { threshold: Number(thresh.value) });
+        const currentK = Number(topk.value);
+        $("topk-tbody").replaceChildren(...rows.map((r) => {
+          const tr = document.createElement("tr");
+          if (r.k === currentK) tr.setAttribute("aria-current", "true");
+          const tdBtn = document.createElement("td");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "secondary";
+          btn.textContent = `Top-${r.k}`;
+          btn.setAttribute("aria-label", `Cap to top ${r.k} queries (${r.survivingCount} surviving)`);
+          btn.addEventListener("click", () => {
+            topk.value = String(r.k);
+            render();
+          });
+          tdBtn.append(btn);
+          tr.append(
+            tdBtn,
+            cell(String(r.survivingCount), "rd-mono"),
+            cell(String(r.classes), "rd-mono"),
+            cell(String(r.sameClassDupes), "rd-mono"),
+            cell(r.survivingCount ? pct(r.meanScore) : "–", "rd-mono"),
+          );
+          return tr;
+        }));
+      }
+
+      function renderAudit(shown) {
+        const audit = auditDuplicateOverlaps(shown, { iouThresh: Number(iou.value) });
+        $("a-total").textContent = String(audit.total);
+        $("a-same").textContent = String(audit.sameClassPairs);
+        $("a-cross").textContent = String(audit.crossClassPairs);
+        $("a-nms").textContent = `${audit.nmsWouldRemove} box(es)`;
+        $("a-max").textContent = audit.maxSameClassIou ? audit.maxSameClassIou.toFixed(3) : "0";
+        const verdict = $("dup-verdict");
+        if (!audit.total) {
+          verdict.textContent = "No boxes above the display threshold — lower it to audit more queries.";
+        } else if (audit.sameClassPairs === 0) {
+          verdict.textContent = `Zero same-class duplicates among ${audit.total} boxes at IoU > ${audit.iouThresh.toFixed(2)}: greedy NMS would remove nothing.`;
+        } else {
+          verdict.textContent = `${audit.sameClassPairs} same-class pair(s) exceed IoU ${audit.iouThresh.toFixed(2)}; greedy NMS would drop ${audit.nmsWouldRemove} box(es).`;
+        }
+        if (!audit.pairs.length) {
+          emptyRow($("pair-tbody"), 5, "No overlapping pairs above the cut-off.");
+        } else {
+          $("pair-tbody").replaceChildren(...audit.pairs.slice(0, 24).map((p, i) => {
+            const tr = document.createElement("tr");
+            const tdBtn = document.createElement("td");
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "secondary";
+            btn.textContent = "Inspect";
+            btn.setAttribute("aria-label", `Inspect pair ${i + 1}: ${p.a.label} and ${p.b.label}`);
+            btn.addEventListener("click", () => {
+              focusPair = new Set([p.a.id, p.b.id]);
+              selectedId = p.a.id;
+              render();
+              $("sel-status").textContent = `Inspecting ${p.a.label} ${pct(p.a.score)} vs ${p.b.label} ${pct(p.b.score)} — IoU ${p.iou.toFixed(3)}.`;
+            });
+            tdBtn.append(btn);
+            const kind = cell(p.sameClass ? "same-class duplicate" : "cross-class overlap", p.sameClass ? "rd-bad" : "rd-good");
+            tr.append(cell(`${p.a.label} ↔ ${p.b.label}`), kind, cell(p.iou.toFixed(3), "rd-mono"), cell(`${pct(p.a.score)} / ${pct(p.b.score)}`, "rd-mono"), tdBtn);
+            return tr;
+          }));
+        }
+        return audit;
+      }
+
+      function renderGeometry(shown) {
+        if (!last) {
+          emptyRow($("size-tbody"), 4, modelReady ? "Detecting…" : "Run the model to inspect scales.");
+          emptyRow($("aspect-tbody"), 4, modelReady ? "Detecting…" : "Run the model to inspect aspect ratios.");
+          return;
+        }
+        const ids = new Set(shown.map((d) => d.id));
+        const scaled = scaleDetections(last.detections.filter((d) => ids.has(d.id)), last.toSource);
+        const br = areaBreakdown(scaled, last.sourceWidth, last.sourceHeight);
+        $("size-tbody").replaceChildren(...["small", "medium", "large"].map((k) => {
+          const tr = document.createElement("tr");
+          const s = br[k];
+          tr.append(cell(k), cell(String(s.count), "rd-mono"), cell(s.count ? pct(s.meanScore) : "–", "rd-mono"), cell(s.labels.join(", ") || "–"));
+          return tr;
+        }));
+        const asp = boxAspectBreakdown(scaled);
+        $("aspect-tbody").replaceChildren(...["portrait", "square", "landscape", "wide"].map((k) => {
+          const tr = document.createElement("tr");
+          const s = asp[k];
+          tr.append(cell(k), cell(String(s.count), "rd-mono"), cell(s.count ? pct(s.meanScore) : "–", "rd-mono"), cell(s.labels.join(", ") || "–"));
+          return tr;
+        }));
+      }
+
+      function frameDims() {
+        if (last) return { width: last.width, height: last.height };
+        const s = sourceSize(source);
+        return computeBoundedDimensions(s.width, s.height, 1280);
+      }
+
+      function render() {
+        $("thresh-out").textContent = Number(thresh.value).toFixed(2);
+        $("topk-out").textContent = String(topk.value);
+        $("iou-out").textContent = Number(iou.value).toFixed(2);
+        if (!source) return;
+        const shown = last
+          ? filterDetections(last.detections, { threshold: Number(thresh.value), topK: Number(topk.value) })
+          : [];
+        if (focusPair && ![...focusPair].every((id) => shown.some((d) => d.id === id))) focusPair = null;
+        if (selectedId && !shown.some((d) => d.id === selectedId)) selectedId = null;
+        const audit = last ? renderAudit(shown) : null;
+        if (!last) {
+          for (const id of ["a-total", "a-same", "a-cross", "a-nms", "a-max"]) $(id).textContent = "–";
+          $("dup-verdict").textContent = modelReady ? "Detecting…" : "Load the model to audit overlaps.";
+          emptyRow($("pair-tbody"), 5, "No overlapping pairs yet.");
+        }
+        const flagged = new Set();
+        for (const p of audit?.pairs || []) {
+          if (p.sameClass) { flagged.add(p.a.id); flagged.add(p.b.id); }
+        }
+        const dims = frameDims();
+        drawScene(canvas, source, shown, {
+          width: dims.width,
+          height: dims.height,
+          selectedId,
+          highlightIds: focusPair || flagged,
+        });
+        renderBoxButtons(layer, shown, {
+          width: dims.width,
+          height: dims.height,
+          selectedId,
+          onSelect: (d) => {
+            focusPair = null;
+            selectedId = selectedId === d.id ? null : d.id;
+            render();
+            $("sel-status").textContent = selectedId ? `Query #${d.index + 1}: ${d.label} ${pct(d.score)} (${Math.round(d.width)}×${Math.round(d.height)} px)` : "Selection cleared.";
+          },
+        });
+        renderSweep();
+        renderTopK();
+        renderGeometry(shown);
+      }
+
+      async function runDetection() {
+        if (!modelReady || !source || busy) return;
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running RT-DETR R50vd (O365) calibration pass on ${sourceLabel}…`);
+        try {
+          const prep = prepareRgb(source, { maxEdge: 1280 });
+          const res = await engine.detect({ rgb: prep.rgb, width: prep.width, height: prep.height, threshold: DETECTION_FLOOR });
+          if (mySeq !== runSeq) return;
+          last = { ...res, sourceWidth: prep.sourceWidth, sourceHeight: prep.sourceHeight, toSource: prep.toSource };
+          selectedId = null;
+          focusPair = null;
+          render();
+          setStatus(`Calibrated ${res.rawCount} candidate queries ≥ 0.15 in ${res.ms} ms on ${sourceLabel}.`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Detection failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function setSource(newSource, label, url = null) {
+        clearInputError();
+        if (objectUrl) {
+          try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+        }
+        objectUrl = url;
+        source = newSource;
+        sourceLabel = label;
+        last = null;
+        selectedId = null;
+        focusPair = null;
+        $("sel-status").textContent = "Red outlines indicate same-class overlapping pairs above the IoU cut-off.";
+        runSeq += 1;
+        busy = false;
+        render();
+        if (modelReady) await runDetection();
+        else setStatus(`"${label}" ready — load RT-DETR R50vd (O365) above to run calibration.`);
+      }
+
+      async function selectSample(sample) {
+        if (isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive(sample.id);
+        setStatus(`Loading "${sample.label}"…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(sample.path));
+          if (my !== imgSeq) return;
+          isReading = false;
+          await setSource(img, sample.label);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Sample error: ${err?.message || err}`, "err");
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || isLocked()) return;
+        camCtl.close();
+        clearInputError();
+        const my = ++imgSeq;
+        isReading = true;
+        syncControls();
+        strip.markActive("");
+        setStatus(`Decoding "${file.name || "image"}"…`);
+        try {
+          const { img, objectUrl: url, name } = await loadImageFile(file);
+          if (my !== imgSeq) {
+            try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+            return;
+          }
+          isReading = false;
+          $("drop-title").textContent = `Selected: ${name} (${img.naturalWidth}×${img.naturalHeight})`;
+          await setSource(img, name, url);
+        } catch (err) {
+          if (my === imgSeq) setStatus(`Image error: ${err?.message || err}`, "err");
+        } finally {
+          if (my === imgSeq) {
+            isReading = false;
+            fileInput.value = "";
+            syncControls();
+          }
+        }
+      }
+
+      const strip = renderPresetStrip($("samples"), SAMPLE_PHOTOS.slice(0, 6), (s) => void selectSample(s), { activeId: SAMPLE_PHOTOS[0].id });
+      wireDropZone($("drop-zone"), fileInput, (files) => void handleFiles(files), {
+        isLocked,
+        onReject: (msg, { locked = false } = {}) => setStatus(msg, locked ? "" : "err"),
+      });
+      wirePasteImage((files) => void handleFiles(files), { isBusy: isLocked });
+
+      thresh.addEventListener("input", render);
+      topk.addEventListener("input", render);
+      iou.addEventListener("input", render);
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "RT-DETR R50vd (O365)",
+        model: {
+          modelId: "onnx-community/rtdetr_r50vd_coco_o365",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          setStatus("RT-DETR R50vd (O365) ready (WASM q8, 45.46 MB).");
+          if (source) void runDetection();
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}. Use Retry above.`, "err");
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("RT-DETR R50vd (O365) released");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          if (!last) render();
+          syncControls();
+          setStatus("RT-DETR R50vd (O365) released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        camCtl.destroy();
+        if (objectUrl) {
+          try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+        }
+        engine.dispose("Page closed");
+      });
+
+      thresh.value = String(DEFAULT_THRESHOLD);
+      void selectSample(SAMPLE_PHOTOS[0]);
+    </script>
+  </body>
+</html>
