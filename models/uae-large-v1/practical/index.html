@@ -1,0 +1,714 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/uae-large-v1/practical/" />
+    <meta property="og:url" content="https://webai.show/models/uae-large-v1/practical/" />
+    <title>Practical: Asymmetric Corpus Search &amp; CSV/JSON Indexer — UAE-Large-V1 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Upload .txt, .md, .csv (RFC 4180 ragged-safe), or .json corpora, run cancellable sequential 1024-d [CLS] indexing with Xenova/UAE-Large-V1 (337.70 MB q8 WASM), query asymmetrically using Prompts.C, and export formula-safe CSV/JSON/Markdown."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../uae.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🗂️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">uae-large-v1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Asymmetric Corpus Indexing &amp; Prompts.C Retrieval</p>
+      <h1>Asymmetric Local <em>Corpus Search</em> Workbench</h1>
+      <p class="lede">
+        Embed your knowledge base once (passages without instruction prefix) into a <strong>1024-d <code>[CLS]</code></strong>
+        vector index, then issue live retrieval queries prefixed with
+        <code>"Represent this sentence for searching relevant passages: "</code>—all off-main-thread in
+        <strong>337.70 MB</strong> <code>q8</code> WASM.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="UAE-Large-V1 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: [CLS] vs Mean &amp; Geometry</a>
+      <a href="./" aria-current="page">Practical: Asymmetric Corpus Search</a>
+      <a href="../wild/">Wild: Negation &amp; Jargon Probes</a>
+      <a href="../multi-model/">Multi-model: UAE Recall → L12 Rerank</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="corpus-h">
+        <h2 id="corpus-h" style="margin-top:0">1. Load Model &amp; Index Knowledge Base</h2>
+        <div id="loaderMount"></div>
+
+        <div class="uae-chips" id="presetChips" role="group" aria-label="Corpus presets"></div>
+
+        <div class="uae-dropzone" id="dropzone">
+          <span class="muted" style="font-size:0.84rem">
+            Drop, paste, or upload <code>.txt</code>, <code>.md</code>, <code>.csv</code> (with optional <code>topic</code>/<code>id</code> column), or <code>.json</code>.
+          </span>
+          <label class="uae-upload-label" id="uploadLabel" for="fileInput">
+            Upload .txt / .md / .csv / .json
+            <input type="file" id="fileInput" accept=".txt,.md,.csv,.json,text/plain" multiple />
+          </label>
+        </div>
+
+        <div class="uae-field">
+          <label for="corpusInput">Passages to Index (optional <code>topic TAB passage</code>, one per line, embedded without prefix)</label>
+          <textarea id="corpusInput" rows="7"></textarea>
+        </div>
+
+        <div class="uae-toolbar">
+          <button id="indexBtn" type="button" disabled>Index Corpus (1024-d [CLS])</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel Batch</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Export JSON</button>
+          <button id="exportMdBtn" type="button" class="secondary" disabled>Export Markdown</button>
+        </div>
+
+        <div class="uae-progress-row">
+          <progress id="batchProgress" value="0" max="1" aria-label="Corpus indexing progress"></progress>
+          <span class="uae-mono muted" id="batchProgLabel">idle</span>
+        </div>
+
+        <p class="status" id="statusMsg" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="search-h">
+        <h2 id="search-h" style="margin-top:0">2. Asymmetric Query Probe &amp; Index Telemetry</h2>
+
+        <div class="uae-metrics" id="metricsRow" hidden>
+          <div class="uae-metric"><span>Passages Indexed</span><b id="mDocs">–</b></div>
+          <div class="uae-metric"><span>Index Time</span><b id="mIndexMs">–</b></div>
+          <div class="uae-metric"><span>Query Time</span><b id="mQueryMs">–</b></div>
+          <div class="uae-metric"><span>Top-1 Cosine</span><b id="mTopCos">–</b></div>
+          <div class="uae-metric"><span>Top-1 − Median Δ</span><b id="mSpread">–</b></div>
+          <div class="uae-metric"><span>NaN Check</span><b id="mNan">–</b></div>
+        </div>
+
+        <div class="uae-card">
+          <div class="uae-field" style="margin-top:0">
+            <label for="searchInput">Asymmetric Search Query (live against cached 1024-d index)</label>
+            <input id="searchInput" type="search" placeholder="e.g. database connection pool exhausted during traffic spike" />
+          </div>
+          <div class="uae-toolbar" style="margin-bottom:0.2rem">
+            <label class="uae-toggle" for="prefixToggle">
+              <input type="checkbox" id="prefixToggle" checked />
+              <span>Use Prompts.C retrieval prefix</span>
+            </label>
+            <button id="searchBtn" type="button" disabled>Search Index</button>
+          </div>
+          <p class="muted uae-mono" id="storageFootprint" style="margin:0.45rem 0 0">
+            Index a corpus to calculate 1024-d Float32 / Float16 / Int8 / Binary vector storage footprint.
+          </p>
+        </div>
+
+        <div class="uae-split">
+          <div class="uae-card">
+            <h3>Top Ranked Passages</h3>
+            <p class="muted uae-mono" id="searchMeta">Index the corpus above, then run an asymmetric query.</p>
+            <ol class="uae-rank-list" id="searchResults"></ol>
+          </div>
+          <div class="uae-card">
+            <h3>Pairwise Passage Cosine Matrix (Up to 12 Docs)</h3>
+            <canvas
+              id="matrixCanvas"
+              class="uae-canvas"
+              role="img"
+              aria-label="Pairwise cosine similarity heatmap across indexed corpus passages"
+            ></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">Show the Code</h2>
+        <details class="show-code" data-src="../uae-core.mjs" data-lines="596-692">
+          <summary>Show the code: RFC 4180 CSV / JSON / TXT passage upload parser (uae-core.mjs)</summary>
+        </details>
+        <details class="show-code" data-src="../uae-core.mjs" data-lines="708-713">
+          <summary>Show the code: OWASP formula-safe CSV export formatter (uae-core.mjs)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../wild/">Next: Wild (Negation &amp; Jargon Probes) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        cosineMatrix,
+        estimateVectorStorage,
+        formatExportCsv,
+        formatExportJson,
+        formatExportMarkdown,
+        formatRetrievalQuery,
+        MAX_POSITION_EMBEDDINGS,
+        parseUploadedPassages,
+        POOLING,
+        PRACTICAL_PRESETS,
+        rankByReference,
+        RETRIEVAL_QUERY_PREFIX,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../uae-core.mjs";
+      import {
+        clearChildren,
+        isDisposedError,
+        readTextFile,
+        renderSimilarityMatrixCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        UaeLargeEngine,
+        wireDocumentDropAndPaste,
+        yieldToMain,
+      } from "../uae-client.js";
+
+      hydrateShowCode();
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new UaeLargeEngine();
+
+      let activePreset = PRACTICAL_PRESETS[0];
+      let modelReady = false;
+      let indexing = false;
+      let searching = false;
+      let readingFile = false;
+      let cancelRequested = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let indexedState = null;
+      let searchState = null;
+
+      function setStatus(text, { isError = false, isOk = false } = {}) {
+        const el = $("statusMsg");
+        el.hidden = !text;
+        el.textContent = text;
+        el.classList.toggle("err", Boolean(isError));
+        el.classList.toggle("ok", Boolean(isOk));
+      }
+
+      function isLocked() {
+        return indexing || searching || readingFile;
+      }
+
+      function syncControls() {
+        const locked = isLocked();
+        $("indexBtn").disabled = !modelReady || locked;
+        $("cancelBtn").disabled = !indexing;
+        $("corpusInput").disabled = locked;
+        $("fileInput").disabled = locked;
+        $("uploadLabel").classList.toggle("is-disabled", locked);
+        $("searchInput").disabled = !modelReady || locked || !indexedState;
+        $("prefixToggle").disabled = !modelReady || locked || !indexedState;
+        $("searchBtn").disabled = !modelReady || locked || !indexedState;
+        $("exportCsvBtn").disabled = locked || !searchState;
+        $("exportJsonBtn").disabled = locked || !searchState;
+        $("exportMdBtn").disabled = locked || !searchState;
+        for (const b of $("presetChips").querySelectorAll("button")) b.disabled = locked;
+      }
+
+      function clearInputError(msg = "") {
+        hasInputError = false;
+        if ($("statusMsg").classList.contains("err")) {
+          setStatus(msg || (modelReady ? "Ready." : ""));
+        }
+        syncControls();
+      }
+
+      function clearIndexVisuals() {
+        indexedState = null;
+        searchState = null;
+        $("metricsRow").hidden = true;
+        $("batchProgress").value = 0;
+        $("batchProgress").max = 1;
+        $("batchProgLabel").textContent = "idle";
+        $("storageFootprint").textContent =
+          "Index a corpus to calculate 1024-d Float32 / Float16 / Int8 / Binary vector storage footprint.";
+        $("searchMeta").textContent = "Index the corpus above, then run an asymmetric query.";
+        clearChildren($("searchResults"));
+        const c = $("matrixCanvas");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+        syncControls();
+      }
+
+      function parseCorpusFromTextarea() {
+        const lines = $("corpusInput").value
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        return lines.map((line, idx) => {
+          const tab = line.indexOf("\t");
+          if (tab > 0) {
+            return {
+              id: `DOC-${idx + 1}`,
+              topic: line.slice(0, tab).trim(),
+              text: line.slice(tab + 1).trim(),
+            };
+          }
+          const orig = activePreset.passages.find((p) => p.text === line);
+          return {
+            id: orig?.id || `DOC-${idx + 1}`,
+            topic: orig?.topic || "General",
+            text: line,
+          };
+        });
+      }
+
+      function renderPresetChips() {
+        const frag = document.createDocumentFragment();
+        for (const p of PRACTICAL_PRESETS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "uae-chip";
+          btn.textContent = p.label;
+          btn.setAttribute("aria-pressed", String(p.id === activePreset.id));
+          btn.addEventListener("click", () => {
+            if (isLocked()) return;
+            applyPreset(p, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        $("presetChips").replaceChildren(frag);
+      }
+
+      function applyPreset(preset, { autoRun = false } = {}) {
+        activePreset = preset;
+        clearInputError();
+        $("corpusInput").value = preset.passages
+          .map((p) => `${p.topic}\t${p.text}`)
+          .join("\n");
+        $("searchInput").value = preset.defaultQuery;
+        renderPresetChips();
+        clearIndexVisuals();
+        if (autoRun && modelReady) void indexCorpus();
+      }
+
+      function renderSearchResults(res) {
+        searchState = res;
+        $("metricsRow").hidden = false;
+        $("mDocs").textContent = String(indexedState.items.length);
+        $("mIndexMs").textContent = `${indexedState.ms} ms`;
+        $("mQueryMs").textContent = `${res.ms} ms`;
+        const topScore = res.ranked[0]?.score ?? 0;
+        const medIdx = Math.floor(res.ranked.length / 2);
+        const medScore = res.ranked[medIdx]?.score ?? 0;
+        const spread = topScore - medScore;
+        $("mTopCos").textContent = topScore.toFixed(4);
+        $("mSpread").textContent = `+${spread.toFixed(3)}`;
+        $("mSpread").className = spread >= 0.08 ? "is-good" : "";
+        const totalNan = (indexedState.nanCount ?? 0) + (res.nanCount ?? 0);
+        $("mNan").textContent = `${totalNan} NaN`;
+        $("mNan").className = totalNan === 0 ? "is-good" : "is-bad";
+
+        $("searchMeta").textContent =
+          `Query (${res.usePrefix ? "Prompts.C" : "no prefix"}) embedded in ${res.ms} ms · ${res.queryTokens} tokens`;
+
+        const frag = document.createDocumentFragment();
+        for (const r of res.ranked) {
+          const li = document.createElement("li");
+          li.className = r.rank <= 2 ? "uae-rank-item is-rel" : "uae-rank-item";
+          const head = document.createElement("div");
+          head.className = "uae-rank-head";
+          const title = document.createElement("strong");
+          title.textContent = `#${r.rank} · ${r.item.id} [${r.item.topic}]`;
+          const score = document.createElement("span");
+          score.className = "uae-mono";
+          score.textContent = `cos ${r.score.toFixed(4)} · ${r.angleDeg.toFixed(1)}° · L2 ${r.l2Dist.toFixed(3)}`;
+          head.append(title, score);
+
+          const track = document.createElement("div");
+          track.className = "uae-bar-track";
+          const fill = document.createElement("div");
+          fill.className = "uae-bar-fill";
+          fill.style.inlineSize = `${Math.max(4, Math.min(100, Math.max(0, r.score) * 100)).toFixed(1)}%`;
+          track.append(fill);
+
+          const txt = document.createElement("p");
+          txt.style.margin = "0.35rem 0 0";
+          txt.style.fontSize = "0.84rem";
+          txt.textContent = r.item.text;
+          li.append(head, track, txt);
+          frag.append(li);
+        }
+        $("searchResults").replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runSearch({ quiet = false } = {}) {
+        if (!modelReady || !indexedState || indexing || searching || readingFile) return;
+        const rawQuery = $("searchInput").value.trim();
+        if (!rawQuery) {
+          hasInputError = true;
+          setStatus("Enter a search query.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const myRun = ++runSeq;
+        searching = true;
+        syncControls();
+        const usePrefix = $("prefixToggle").checked;
+        const effectiveQuery = formatRetrievalQuery(rawQuery, usePrefix);
+        if (!quiet) {
+          setStatus(`Searching ${indexedState.items.length} indexed passages…`);
+        }
+
+        try {
+          const out = await engine.embed([effectiveQuery], {
+            pooling: POOLING,
+            seqLimit: MAX_POSITION_EMBEDDINGS,
+          });
+          if (myRun !== runSeq || !modelReady || !indexedState) return;
+          const ranked = rankByReference(out.embeddings[0], indexedState.vectors, indexedState.items);
+          renderSearchResults({
+            rawQuery,
+            effectiveQuery,
+            usePrefix,
+            ranked,
+            ms: out.ms,
+            queryTokens: out.tokenCounts[0] ?? 0,
+            nanCount: out.nanCount ?? 0,
+          });
+          setStatus(
+            `Indexed ${indexedState.items.length} passages in ${indexedState.ms} ms · #1 ${ranked[0]?.item.id} (cos ${ranked[0]?.score.toFixed(4)}).`,
+            { isOk: true },
+          );
+        } catch (err) {
+          if (myRun !== runSeq || isDisposedError(err)) return;
+          setStatus(`Search failed: ${err?.message || err}`, { isError: true });
+        } finally {
+          if (myRun === runSeq) {
+            searching = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function indexCorpus() {
+        if (!modelReady || isLocked()) return;
+        const items = parseCorpusFromTextarea();
+        if (items.length === 0) {
+          hasInputError = true;
+          setStatus("Provide at least one non-empty passage to index.", { isError: true });
+          return;
+        }
+        hasInputError = false;
+        const myRun = ++runSeq;
+        indexing = true;
+        cancelRequested = false;
+        indexedState = null;
+        searchState = null;
+        $("batchProgress").max = items.length;
+        $("batchProgress").value = 0;
+        $("batchProgLabel").textContent = `0 / ${items.length}`;
+        syncControls();
+        setStatus(`Indexing ${items.length} passages sequentially (1024-d [CLS] FIFO)…`);
+
+        const vectors = [];
+        let totalMs = 0;
+        let nanCount = 0;
+        try {
+          for (let i = 0; i < items.length; i++) {
+            if (cancelRequested || myRun !== runSeq || !modelReady) {
+              $("batchProgress").value = 0;
+              $("batchProgLabel").textContent = "cancelled";
+              setStatus(`Indexing cancelled at ${i} / ${items.length} passages.`);
+              return;
+            }
+            const out = await engine.embed([items[i].text], {
+              pooling: POOLING,
+              seqLimit: MAX_POSITION_EMBEDDINGS,
+            });
+            if (cancelRequested || myRun !== runSeq || !modelReady) {
+              $("batchProgress").value = 0;
+              $("batchProgLabel").textContent = "cancelled";
+              setStatus(`Indexing cancelled at ${i} / ${items.length} passages.`);
+              return;
+            }
+            vectors.push(out.embeddings[0]);
+            totalMs += out.ms;
+            nanCount += out.nanCount ?? 0;
+            $("batchProgress").value = i + 1;
+            $("batchProgLabel").textContent = `${i + 1} / ${items.length}`;
+            await yieldToMain();
+          }
+
+          const matrix = cosineMatrix(vectors);
+          const footprint = estimateVectorStorage(items.length, 1024);
+          indexedState = { items, vectors, matrix, ms: totalMs, nanCount, footprint };
+          $("storageFootprint").textContent =
+            `1024-d Index (${items.length} docs): Float32 ${footprint.fp32Label} · Float16 ${footprint.fp16Label} · Int8 ${footprint.int8Label} · Binary ${footprint.binaryLabel}`;
+          renderSimilarityMatrixCanvas(
+            $("matrixCanvas"),
+            matrix,
+            items.map((it) => it.id),
+            { threshold: 0.52, title: "Pairwise Passage Cosine Matrix" },
+          );
+        } catch (err) {
+          if (myRun !== runSeq || isDisposedError(err)) return;
+          $("batchProgress").value = 0;
+          $("batchProgLabel").textContent = "error";
+          setStatus(`Indexing failed: ${err?.message || err}`, { isError: true });
+          return;
+        } finally {
+          if (myRun === runSeq) {
+            indexing = false;
+            syncControls();
+          }
+        }
+
+        if (indexedState && !isLocked() && $("searchInput").value.trim()) {
+          void runSearch({ quiet: true });
+        }
+      }
+
+      async function handleFiles(files) {
+        if (isLocked()) return;
+        const myUpload = ++uploadSeq;
+        readingFile = true;
+        syncControls();
+        let shouldIndex = false;
+        try {
+          const allItems = [];
+          for (const file of files || []) {
+            const text = await readTextFile(file);
+            if (myUpload !== uploadSeq) return;
+            allItems.push(...parseUploadedPassages(file.name, text));
+          }
+          if (!allItems.length) throw new Error("No passages found in uploaded file(s).");
+          clearInputError();
+          $("corpusInput").value = allItems
+            .slice(0, 32)
+            .map((it) => `${it.topic || "Uploaded"}\t${it.text}`)
+            .join("\n");
+          clearIndexVisuals();
+          setStatus(`Loaded ${allItems.length} passage(s).`, { isOk: true });
+          shouldIndex = modelReady;
+        } catch (err) {
+          if (myUpload === uploadSeq) {
+            hasInputError = true;
+            setStatus(err?.message || "Failed to read uploaded file.", { isError: true });
+          }
+          return;
+        } finally {
+          if (myUpload === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+        if (shouldIndex && !isLocked()) {
+          void indexCorpus();
+        }
+      }
+
+      wireDocumentDropAndPaste({
+        input: $("fileInput"),
+        dropZone: $("dropzone"),
+        onFiles: handleFiles,
+        onTextPaste: async (txt) => {
+          if (isLocked()) return;
+          const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (!lines.length) return;
+          clearInputError();
+          $("corpusInput").value = lines.slice(0, 32).join("\n");
+          clearIndexVisuals();
+          setStatus(`Pasted ${lines.length} passage line(s).`, { isOk: true });
+          if (modelReady) void indexCorpus();
+        },
+        isLocked,
+        onError: (msg) => {
+          hasInputError = true;
+          setStatus(msg, { isError: true });
+        },
+      });
+
+      const onEdit = () => clearInputError();
+      $("corpusInput").addEventListener("input", onEdit);
+      $("searchInput").addEventListener("input", onEdit);
+      $("prefixToggle").addEventListener("change", () => {
+        clearInputError();
+        if (indexedState && !isLocked()) void runSearch();
+      });
+      $("searchInput").addEventListener("keydown", (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter" && modelReady && indexedState && !isLocked()) {
+          e.preventDefault();
+          void runSearch();
+        }
+      });
+
+      $("indexBtn").addEventListener("click", () => void indexCorpus());
+      $("cancelBtn").addEventListener("click", () => {
+        if (!indexing) return;
+        cancelRequested = true;
+        $("batchProgress").value = 0;
+        $("batchProgLabel").textContent = "cancelled";
+        setStatus("Cancelling batch after active passage…");
+      });
+      $("searchBtn").addEventListener("click", () => void runSearch());
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!searchState) return;
+        const rows = searchState.ranked.map((r) => ({
+          rank: r.rank,
+          id: r.item.id,
+          topic: r.item.topic,
+          cosine: r.score.toFixed(6),
+          euclidean_l2: r.l2Dist.toFixed(6),
+          angle_deg: r.angleDeg.toFixed(3),
+          passage: r.item.text,
+        }));
+        triggerBlobDownload(
+          "uae-large-v1-corpus-search.csv",
+          formatExportCsv(rows, [
+            "rank",
+            "id",
+            "topic",
+            "cosine",
+            "euclidean_l2",
+            "angle_deg",
+            "passage",
+          ]),
+          "text/csv;charset=utf-8",
+        );
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!searchState) return;
+        triggerBlobDownload(
+          "uae-large-v1-corpus-search.json",
+          formatExportJson({
+            route: "practical",
+            query: searchState.rawQuery,
+            appliedPrefix: searchState.usePrefix ? RETRIEVAL_QUERY_PREFIX : "",
+            indexDocs: indexedState.items.length,
+            indexMs: indexedState.ms,
+            queryMs: searchState.ms,
+            nanCount: (indexedState.nanCount ?? 0) + (searchState.nanCount ?? 0),
+            ranked: searchState.ranked.map((r) => ({
+              rank: r.rank,
+              id: r.item.id,
+              topic: r.item.topic,
+              cosine: r.score,
+              euclideanL2: r.l2Dist,
+              angleDeg: r.angleDeg,
+              text: r.item.text,
+            })),
+          }),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      $("exportMdBtn").addEventListener("click", () => {
+        if (!searchState) return;
+        const rows = searchState.ranked.map((r) => ({
+          rank: r.rank,
+          id: r.item.id,
+          topic: r.item.topic,
+          cosine: r.score.toFixed(4),
+          angle: `${r.angleDeg.toFixed(1)}°`,
+          passage: r.item.text,
+        }));
+        triggerBlobDownload(
+          "uae-large-v1-corpus-search.md",
+          formatExportMarkdown(
+            "UAE-Large-V1 Asymmetric Corpus Search",
+            [
+              `Query: ${searchState.rawQuery}`,
+              `Docs indexed: ${indexedState.items.length} (${indexedState.ms} ms)`,
+            ],
+            ["rank", "id", "topic", "cosine", "angle", "passage"],
+            rows,
+          ),
+          "text/markdown;charset=utf-8",
+        );
+      });
+
+      window.addEventListener("resize", () => {
+        if (!indexedState) return;
+        renderSimilarityMatrixCanvas(
+          $("matrixCanvas"),
+          indexedState.matrix,
+          indexedState.items.map((it) => it.id),
+          { threshold: 0.52, title: "Pairwise Passage Cosine Matrix" },
+        );
+      });
+
+      applyPreset(PRACTICAL_PRESETS[0], { autoRun: false });
+
+      createModelLoader({
+        mount: $("loaderMount"),
+        label: "UAE-Large-V1 (1024-d [CLS] · 337.70 MB q8)",
+        model: {
+          modelId: "Xenova/UAE-Large-V1",
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!hasInputError && !indexedState && !isLocked()) {
+            void indexCorpus();
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          runSeq += 1;
+          syncControls();
+          if (!isDisposedError(err)) {
+            setStatus(`Failed to load UAE-Large-V1: ${err?.message || err}. Use Retry.`, {
+              isError: true,
+            });
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          engine.dispose("UAE-Large-V1 released from memory");
+        },
+        onDispose: (reason) => {
+          runSeq += 1;
+          hasInputError = false;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          cancelRequested = false;
+          clearIndexVisuals();
+          setStatus(reason ? `Released (${reason}).` : "UAE-Large-V1 released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
