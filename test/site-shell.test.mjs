@@ -470,6 +470,7 @@ test("public/styles.css ships sticky frosted .ladder-nav, compact ready loader, 
   assert.match(css, /\.studio-bar\s*\{/);
   assert.match(css, /\.loaders-strip\s*\{/);
   assert.match(css, /\.studio-popover\[popover\]/);
+  assert.match(css, /html\[data-host-mode="standalone"\]\s+\.studio-pills/);
 });
 
 // ── 2. Static Safety & Zero .innerHTML Hygiene ──────────────────────────────────────────────────
@@ -1122,14 +1123,18 @@ test("initStudioBar wires Standalone App popover fallback and adapts for data-ho
     closeBtn.setAttribute("command", "hide-popover");
     pop.append(closeBtn);
 
-    doc.body.append(trigger, standaloneLink, unsafeLink, pop);
+    const pills = doc.createElement("div");
+    pills.className = "studio-pills";
 
-    // 1. Standard webai.show mode: popover toggles cleanly & standalone back-link stays hidden
+    doc.body.append(pills, trigger, standaloneLink, unsafeLink, pop);
+
+    // 1. Standard webai.show mode: popover toggles cleanly, studio-pills stay visible, standalone back-link stays hidden
     const normal = initStudioBar({
       doc,
       invokerOptions: { hasNativeInvokers: false, hasNativePopover: false },
     });
     assert.equal(normal.isStandalone, false);
+    assert.equal(pills.hidden, false);
     assert.equal(trigger.hidden, false);
     assert.equal(standaloneLink.hidden, true);
     assert.equal(pop.hidden, true);
@@ -1145,13 +1150,14 @@ test("initStudioBar wires Standalone App popover fallback and adapts for data-ho
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
     normal.destroy();
 
-    // 2. Standalone subdomain mode (data-host-mode="standalone"): hides trigger, reveals ONLY safe link
+    // 2. Standalone subdomain mode (data-host-mode="standalone"): hides trigger + studio-pills, reveals ONLY safe link
     doc.documentElement.dataset.hostMode = "standalone";
     const standalone = initStudioBar({
       doc,
       invokerOptions: { hasNativeInvokers: false, hasNativePopover: false },
     });
     assert.equal(standalone.isStandalone, true);
+    assert.equal(pills.hidden, true, "standalone PWA header must hide .studio-pills telemetry metadata");
     assert.equal(trigger.hidden, true);
     assert.equal(pop.hidden, true);
     assert.equal(standaloneLink.hidden, false, "safe canonical standalone back-link must be shown");

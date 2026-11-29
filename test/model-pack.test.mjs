@@ -776,6 +776,7 @@ test("2-model grid auto-pack: checking -> Download all -> weighted progress -> 1
     await waitFor(() => Boolean(emit1 && emit2));
     assert.equal(bar.dataset.packState, "busy");
     assert.equal(bar.querySelector(".model-pack-progress-wrap").hidden, false);
+    assert.equal(bar.querySelector(".model-pack-stages").hidden, true, "stage list stays tucked during busy download unless expanded");
 
     emit1({ status: "initiate", file: "onnx/model_quantized.onnx", total: 1000 });
     emit1({ status: "progress", file: "onnx/model_quantized.onnx", loaded: 500, total: 1000 });
