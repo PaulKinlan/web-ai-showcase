@@ -282,13 +282,22 @@
         );
       }
 
+      function isSnapshotAligned() {
+        return Boolean(
+          batchSnapshot &&
+            batchSnapshot.sourceRaw === feedInput.value &&
+            batchSnapshot.selectedColumn === selectedColumn &&
+            batchSnapshot.preprocess === Boolean(prepCheck.checked),
+        );
+      }
+
       function syncControls() {
         const locked = busy || readingFile;
         runBatchBtn.disabled = !modelReady || locked || hasInputError || feedRecords.length === 0;
         cancelBtn.disabled = !busy;
-        const hasSnap = Boolean(batchSnapshot);
-        exportCsvBtn.disabled = !hasSnap || busy;
-        exportJsonBtn.disabled = !hasSnap || busy;
+        const aligned = isSnapshotAligned();
+        exportCsvBtn.disabled = !aligned || busy;
+        exportJsonBtn.disabled = !aligned || busy;
       }
 
       function parseCurrentInput({ preserveCol = false, format = "auto" } = {}) {
@@ -430,11 +439,11 @@
 
         try {
           for (let i = 0; i < snapshotRecords.length; i++) {
-            if (cancelRequested || mySeq !== runSeq) break;
+            if (cancelRequested || mySeq !== runSeq) return;
             setStatus(`Scoring post ${i + 1}/${snapshotRecords.length} sequentially off the main thread…`);
             const rec = snapshotRecords[i];
             const res = await engine.classify(rec.text, { preprocess: usePrep });
-            if (cancelRequested || mySeq !== runSeq) break;
+            if (cancelRequested || mySeq !== runSeq) return;
             scoredRows.push({
               id: rec.id,
               author: rec.author,
@@ -443,32 +452,7 @@
             });
           }
 
-          if (mySeq !== runSeq) {
-            if (cancelRequested && scoredRows.length === 0) {
-              resetPlaceholderView();
-              setStatus("Batch scoring cancelled.", false);
-            }
-            return;
-          }
-
-          if (cancelRequested) {
-            if (scoredRows.length === 0) {
-              resetPlaceholderView();
-              setStatus("Batch scoring cancelled.", false);
-            } else {
-              batchSnapshot = {
-                sourceRaw: feedInput.value,
-                selectedColumn,
-                preprocess: usePrep,
-                scoredRows,
-                totalMs: Math.round(performance.now() - t0),
-              };
-              await renderSnapshot();
-              if (mySeq !== runSeq) return;
-              setStatus(`Cancelled after scoring ${scoredRows.length} of ${snapshotRecords.length} posts.`, false);
-            }
-            return;
-          }
+          if (cancelRequested || mySeq !== runSeq) return;
 
           const totalMs = Math.round(performance.now() - t0);
           batchSnapshot = {
@@ -486,12 +470,7 @@
             `Scored ${scoredRows.length} posts in ${totalMs} ms · Net Sentiment ${sign}${summary.netSentimentScore.toFixed(1)} (${summary.nanTotal} NaN).`,
           );
         } catch (err) {
-          if (err?.isDisposed || mySeq !== runSeq) return;
-          if (cancelRequested) {
-            if (scoredRows.length === 0) resetPlaceholderView();
-            setStatus("Batch scoring cancelled.", false);
-            return;
-          }
+          if (err?.isDisposed || cancelRequested || mySeq !== runSeq) return;
           setStatus(`Batch scoring failed: ${err?.message ?? err}`, true);
         } finally {
           if (mySeq === runSeq) {
@@ -517,15 +496,18 @@
           textContent: p.label,
         });
         btn.addEventListener("click", () => {
-          if (busy || readingFile) return;
+          if (readingFile) return;
           uploadSeq += 1;
           runSeq += 1;
           renderSeq += 1;
+          busy = false;
+          cancelRequested = false;
           markPreset(p.id);
           feedInput.value = p.content;
           dropHint.textContent = "Drop a .csv, .json, or .txt feed here, paste from clipboard, or choose a file.";
           if (parseCurrentInput({ preserveCol: false, format: p.format })) {
             resetPlaceholderView();
+            setStatus("");
             syncControls();
             if (modelReady) void runBatch();
           }
@@ -549,24 +531,42 @@
 
       feedInput.addEventListener("input", () => {
         uploadSeq += 1;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        cancelRequested = false;
         readingFile = false;
         markPreset("");
-        parseCurrentInput({ preserveCol: false });
+        if (parseCurrentInput({ preserveCol: false })) {
+          resetPlaceholderView();
+          setStatus("");
+        }
         syncControls();
       });
 
       colSelect.addEventListener("change", () => {
-        if (busy || readingFile) return;
+        if (readingFile) return;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        cancelRequested = false;
         selectedColumn = Number(colSelect.value);
         if (parseCurrentInput({ preserveCol: true, format: "csv" })) {
           resetPlaceholderView();
+          setStatus("");
           syncControls();
           if (modelReady) void runBatch();
         }
       });
 
       prepCheck.addEventListener("change", () => {
-        if (busy || readingFile) return;
+        if (readingFile) return;
+        runSeq += 1;
+        renderSeq += 1;
+        busy = false;
+        cancelRequested = false;
+        resetPlaceholderView();
+        syncControls();
         if (modelReady && !hasInputError && feedRecords.length) void runBatch();
       });
 
@@ -576,10 +576,9 @@
         if (!busy) return;
         cancelRequested = true;
         runSeq += 1;
+        renderSeq += 1;
         busy = false;
-        if (!batchSnapshot) {
-          resetPlaceholderView();
-        }
+        resetPlaceholderView();
         setStatus("Batch scoring cancelled.", false);
         syncControls();
       });
@@ -588,6 +587,7 @@
         if (!file || busy || readingFile) return;
         const myUpload = ++uploadSeq;
         const mySeq = runSeq;
+        cancelRequested = false;
         readingFile = true;
         syncControls();
         let nextText = "";
@@ -643,11 +643,15 @@
         onPastedText: (text, how) => {
           if (busy || readingFile) return;
           uploadSeq += 1;
+          runSeq += 1;
+          renderSeq += 1;
+          cancelRequested = false;
           markPreset("");
           feedInput.value = text.slice(0, 60_000);
           if (parseCurrentInput({ preserveCol: false })) {
             dropHint.textContent = `Loaded (${how}): ${feedRecords.length} pasted posts`;
             resetPlaceholderView();
+            setStatus("");
             syncControls();
             if (modelReady) void runBatch();
           }
@@ -655,7 +659,7 @@
       });
 
       exportCsvBtn.addEventListener("click", () => {
-        if (!batchSnapshot) return;
+        if (!isSnapshotAligned() || busy) return;
         const rows = getFilteredRows().map((r) => ({
           id: r.id,
           author: r.author,
@@ -674,7 +678,7 @@
       });
 
       exportJsonBtn.addEventListener("click", () => {
-        if (!batchSnapshot) return;
+        if (!isSnapshotAligned() || busy) return;
         const rows = getFilteredRows();
         const summary = summarizeFeed(rows);
         triggerBlobDownload(

@@ -659,6 +659,29 @@ export async function readTextFile(file, maxBytes = 2 * 1024 * 1024) {
   return await file.text();
 }
 
+function isEditableTarget(target) {
+  if (!target || typeof target !== "object") return false;
+  if (target.isContentEditable) return true;
+  const tag = String(target.tagName || "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") {
+    const type = String(target.type || "text").toLowerCase();
+    return ![
+      "checkbox",
+      "radio",
+      "button",
+      "submit",
+      "reset",
+      "file",
+      "range",
+      "color",
+      "image",
+      "hidden",
+    ].includes(type);
+  }
+  return false;
+}
+
 /**
  * Wire accessible drag-and-drop (WITHOUT e.stopPropagation(), with capture-phase window
  * drop/dragend cleanup) and window paste (respecting e.defaultPrevented).
@@ -667,7 +690,6 @@ export function wireDropAndPaste({
   dropZone,
   onFile,
   onPastedText,
-  textInputEl = null,
 }) {
   const clearHighlight = () => {
     dropZone?.classList.remove("is-dragover");
@@ -712,12 +734,8 @@ export function wireDropAndPaste({
       onFile?.(files[0], "paste");
       return;
     }
-    const active = document.activeElement;
-    if (
-      textInputEl &&
-      (active === textInputEl || active?.tagName === "TEXTAREA" || active?.tagName === "INPUT")
-    ) {
-      // Allow native paste inside editable controls without double-handling.
+    if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) {
+      // Allow native paste inside editable text controls without double-handling.
       return;
     }
     const text = e.clipboardData?.getData?.("text/plain");
