@@ -619,6 +619,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
     sampleLocalFile: "codec-radio.js",
   },
+  "ml.webai.show": {
+    mount: "/showcases/instant-ml",
+    name: "Instant ML Studio — Browser Time-Series & Tabular AutoML",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/csv", "text/tab-separated-values", "application/json", "text/plain"],
+    sampleLocalFile: "instant-ml.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {

@@ -36,6 +36,18 @@ const DOCUMENT_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const TABULAR_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "text/csv": Object.freeze([".csv"]),
+      "text/tab-separated-values": Object.freeze([".tsv"]),
+      "application/json": Object.freeze([".json"]),
+      "text/plain": Object.freeze([".txt"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -179,6 +191,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "📻",
     permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
     fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
+  "ml.webai.show": Object.freeze({
+    host: "ml.webai.show",
+    slug: "instant-ml",
+    mount: "/showcases/instant-ml",
+    name: "Instant ML Studio — Browser Time-Series & Tabular AutoML",
+    shortName: "Instant ML",
+    description:
+      "Paint What-If shocks onto 7-channel telemetry for instant PatchTST + Timestral-5M forecasting and zero-training Kumo Tabular risk & LOCO attribution locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "📈",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: TABULAR_FILE_HANDLERS,
   }),
 });
 
