@@ -167,7 +167,7 @@ test("parseI18nJson and formatI18nBundle handle flat and nested i18n JSON object
   assert.equal(entries.length, 8);
   assert.equal(entries[0].key, "nav.home");
 
-  const nested = parseI18nJson(JSON.stringify({ auth: { signIn: "Sign in", signOut: "Sign out" } }));
+  const nested = parseI18nJson("\uFEFF" + JSON.stringify({ auth: { signIn: "Sign in", signOut: "Sign out" } }));
   assert.deepEqual(nested, [
     { key: "auth.signIn", text: "Sign in" },
     { key: "auth.signOut", text: "Sign out" },
@@ -209,6 +209,9 @@ test("parseCsvRows, normalizeCsvRow, and csvCell handle ragged rows and formula 
     ["UI-2", "nav", 'Hello, "World"'],
   ]);
   assert.equal(csvCell("=SUM(A1:A5)"), "'=SUM(A1:A5)");
+  assert.equal(csvCell("  =SUM(A1:A5)"), "'  =SUM(A1:A5)");
+  assert.equal(csvCell("\n=CMD()"), "\"'\n=CMD()\"");
+  assert.equal(csvCell("\t+123"), "'\t+123");
   assert.equal(csvCell("+123"), "'+123");
   assert.equal(csvCell("-100"), "'-100");
   assert.equal(csvCell("@cmd"), "'@cmd");

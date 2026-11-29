@@ -596,7 +596,8 @@ export function classifyFidelityScore(cos) {
  * Flatten a flat or nested JSON i18n object into [{ key, text }] string entries.
  */
 export function parseI18nJson(raw) {
-  const parsed = JSON.parse(String(raw ?? ""));
+  const clean = String(raw ?? "").replace(/^\uFEFF/, "");
+  const parsed = JSON.parse(clean);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("i18n JSON must be a plain key/value object.");
   }
@@ -756,7 +757,7 @@ export function normalizeCsvRow(row, colCount) {
  */
 export function csvCell(value) {
   let s = String(value ?? "");
-  if (/^[\t\r ]*[=+\-@\t\r]/.test(s)) {
+  if (/^[\t\r\n ]*[=+\-@\t\r]/.test(s)) {
     s = `'${s}`;
   }
   if (/[",\r\n]/.test(s)) {
