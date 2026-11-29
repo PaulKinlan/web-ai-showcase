@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Local Knowledge-Base &amp; Helpdesk QA Search Engine — Multi-QA MiniLM · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Private helpdesk search with sentence-transformers/multi-qa-MiniLM-L6-cos-v1 in your browser (WASM q8, 22.97 MB): index an IT, HR or product knowledge base or your own .txt/.md/.json/.csv file, search with MMR diversity and a confidence threshold, and export formula-safe CSV/JSON."
+    />
+    <link rel="canonical" href="https://webai.show/models/multi-qa-minilm-l6-cos-v1/practical/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="../qa-embed.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>❓</text></svg>" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multi-qa-minilm-l6-cos-v1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Multi-QA MiniLM use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Q/A asymmetry</a>
+      <a href="./" aria-current="page">Practical · Helpdesk search</a>
+      <a href="../wild/">Wild · QA constellation</a>
+      <a href="../multi-model/">Multi-model · Open-book QA</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">practical · feature-extraction · Xenova/multi-qa-MiniLM-L6-cos-v1 · WASM q8 · 22.97 MB</p>
+        <h1>Local knowledge-base &amp; helpdesk QA search</h1>
+        <p class="lede">
+          Index a help centre in your browser and answer "how do I…?" questions by meaning, not keywords. Nothing is
+          uploaded: passages are embedded on your device, ranked by dot product, diversified with MMR, and filtered by a
+          confidence threshold so the search can honestly say "no good answer here".
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="kb-h">
+        <h2 id="kb-h">1 · Knowledge base</h2>
+        <div id="model-loader"></div>
+        <div class="qe-chips" id="kbChips" role="group" aria-label="Knowledge-base presets"></div>
+        <label class="qe-upload" id="dropzone">
+          <strong>Drop a .txt, .md, .json or .csv file — or click to choose</strong>
+          <span class="muted">Markdown splits on headings/blank lines · JSON: array of strings or {title, text} · CSV: a text/passage column</span>
+          <input id="fileInput" type="file" accept=".txt,.md,.markdown,.json,.csv,text/plain,text/markdown,application/json,text/csv" />
+        </label>
+        <p class="status" id="kbStatus" role="status" aria-live="polite"></p>
+        <progress id="idxProgress" max="100" value="0" hidden aria-label="Indexing progress"></progress>
+        <details>
+          <summary id="kbSummary">Passages in the library</summary>
+          <ol class="qe-list" id="kbList"></ol>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="search-h">
+        <h2 id="search-h">2 · Ask the knowledge base</h2>
+        <div class="qe-chips" id="queryChips" role="group" aria-label="Suggested questions"></div>
+        <div class="qe-field">
+          <label for="queryInput">Question</label>
+          <input id="queryInput" type="search" autocomplete="off" />
+        </div>
+        <div class="qe-toolbar">
+          <div class="qe-field">
+            <label for="topK">Results</label>
+            <select id="topK">
+              <option value="3">3</option>
+              <option value="5" selected>5</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+          <label class="qe-range">MMR λ (1 = relevance only)
+            <input id="lambda" type="range" min="0" max="1" step="0.05" value="0.7" />
+            <output id="lambdaOut" for="lambda">0.70</output>
+          </label>
+          <label class="qe-range">Confidence threshold
+            <input id="threshold" type="range" min="0" max="0.8" step="0.01" value="0.30" />
+            <output id="thresholdOut" for="threshold">0.30</output>
+          </label>
+          <button id="searchBtn" type="button" disabled>Search</button>
+        </div>
+        <p class="status" id="searchStatus" role="status" aria-live="polite"></p>
+        <div class="qe-metrics">
+          <div class="qe-metric"><span>Library</span><b id="mLib">–</b></div>
+          <div class="qe-metric"><span>Index time</span><b id="mIdx">–</b></div>
+          <div class="qe-metric"><span>Query latency</span><b id="mQ">–</b></div>
+          <div class="qe-metric"><span>Above threshold</span><b id="mAbove">–</b></div>
+          <div class="qe-metric"><span>Best score</span><b id="mBest">–</b></div>
+          <div class="qe-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+        <div id="results"></div>
+        <div class="qe-toolbar">
+          <button id="exportCsv" type="button" class="secondary" disabled>Export CSV</button>
+          <button id="exportJson" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+        <p class="muted qe-mono">Exports contain exactly the rows rendered above (same order, scores and threshold); spreadsheet formulas are neutralised.</p>
+      </section>
+
+      <section aria-labelledby="how-h">
+        <h2 id="how-h">How the search works</h2>
+        <ol>
+          <li>Every passage becomes a 384-d unit vector (batched 16 at a time in the worker, yielding to the page between batches).</li>
+          <li>The question is embedded the same way; relevance = dot product (= cosine).</li>
+          <li>MMR re-ranks the top 20 so near-duplicate passages don't crowd the list: <code>λ·rel − (1−λ)·max sim to picked</code>.</li>
+          <li>Results under the threshold are dimmed; if none clear it, the page says so rather than inventing a confident answer.</li>
+        </ol>
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="234-257" data-label="qa-embed-core.mjs — mmrRerank()">
+          <summary>Show the code — Maximal Marginal Relevance diversity reranking</summary>
+        </details>
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="454-543" data-label="qa-embed-core.mjs — parseUploadedPassages()">
+          <summary>Show the code — parsing uploaded .txt / .md / .json / .csv into passages</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Multi-QA MiniLM →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        buildSearchExportRows,
+        clip,
+        formatCsv,
+        formatExportJson,
+        KB_PRESETS,
+        mmrRerank,
+        normDiagnostics,
+        parseUploadedPassages,
+        rankDense,
+        SEARCH_EXPORT_COLUMNS,
+      } from "../qa-embed-core.mjs";
+      import { el, QaEmbedEngine, readTextFile, renderScoreList, revokePendingDownloads, triggerBlobDownload, wireDropzone, yieldToMain } from "../qa-embed.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new QaEmbedEngine();
+      let modelReady = false;
+      let indexing = false;
+      let searching = false;
+      let kbVersion = 0;
+      let runSeq = 0;
+      let kb = null; // { id, source, passages, queries }
+      let index = null; // { version, vectors, ms, nanCount }
+      let lastQuery = null; // { text, vec, ms, version }
+      let snapshot = null; // rendered results (export source of truth)
+
+      function setStatus(id, text, kind = "") {
+        const s = $(id);
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        const busy = indexing || searching;
+        $("searchBtn").disabled = !modelReady || busy || !index;
+        $("fileInput").disabled = busy;
+        for (const b of document.querySelectorAll("#kbChips button, #queryChips button")) b.disabled = busy;
+        $("exportCsv").disabled = !snapshot;
+        $("exportJson").disabled = !snapshot;
+      }
+
+      function renderKbChips() {
+        $("kbChips").replaceChildren(
+          ...KB_PRESETS.map((p) =>
+            el("button", { type: "button", class: "qe-chip", "aria-pressed": String(kb?.id === p.id), text: p.label, onclick: () => setKb({ id: p.id, source: p.label, passages: p.passages, queries: p.queries }) }),
+          ),
+        );
+        $("queryChips").replaceChildren(
+          ...(kb?.queries || []).map((q) =>
+            el("button", { type: "button", class: "qe-chip", text: q, onclick: () => {
+              $("queryInput").value = q;
+              search();
+            } }),
+          ),
+        );
+        syncControls();
+      }
+
+      function invalidateResults() {
+        snapshot = null;
+        lastQuery = null;
+        $("results").replaceChildren();
+        for (const id of ["mQ", "mAbove", "mBest"]) $(id).textContent = "–";
+        syncControls();
+      }
+
+      function setKb(next) {
+        if (indexing || searching) return;
+        kb = next;
+        kbVersion++;
+        index = null;
+        invalidateResults();
+        renderKbChips();
+        $("kbSummary").textContent = `Passages in the library (${kb.passages.length} from ${kb.source})`;
+        $("kbList").replaceChildren(...kb.passages.map((p) => el("li", {}, [p.title ? el("strong", { text: `${p.title}: ` }) : null, clip(p.text, 140)])));
+        $("mLib").textContent = `${kb.passages.length} passages`;
+        $("mIdx").textContent = "–";
+        if (kb.queries?.length) $("queryInput").value = kb.queries[0];
+        if (modelReady) buildIndex();
+        else setStatus("kbStatus", `${kb.passages.length} passages ready to index once the model is loaded.`);
+      }
+
+      async function buildIndex() {
+        if (!modelReady || !kb || indexing) return;
+        const myVersion = kbVersion;
+        const mySeq = ++runSeq;
+        const texts = kb.passages.map((p) => (p.title ? `${p.title}. ${p.text}` : p.text));
+        indexing = true;
+        syncControls();
+        const bar = $("idxProgress");
+        bar.hidden = false;
+        bar.value = 0;
+        const vectors = [];
+        let ms = 0;
+        let nanCount = 0;
+        try {
+          for (let i = 0; i < texts.length; i += 16) {
+            const res = await engine.embed(texts.slice(i, i + 16));
+            if (mySeq !== runSeq || myVersion !== kbVersion) return;
+            vectors.push(...res.embeddings);
+            ms += res.ms;
+            nanCount += res.nanCount;
+            bar.value = Math.round((vectors.length / texts.length) * 100);
+            setStatus("kbStatus", `Indexing ${vectors.length}/${texts.length} passages…`);
+            await yieldToMain();
+          }
+          index = { version: myVersion, vectors, ms, nanCount };
+          const diag = normDiagnostics(vectors);
+          $("mIdx").textContent = `${ms.toFixed(0)} ms`;
+          $("mNan").textContent = String(nanCount);
+          const notes = kb.warnings?.length ? ` Note: ${kb.warnings.join(" ")}` : "";
+          setStatus("kbStatus", `Indexed ${vectors.length} passages from ${kb.source} in ${ms.toFixed(0)} ms · norms ${diag.min.toFixed(4)}–${diag.max.toFixed(4)}.${notes}`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus("kbStatus", `Indexing failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            indexing = false;
+            bar.hidden = true;
+            syncControls();
+          }
+        }
+        if (index && $("queryInput").value.trim()) search();
+      }
+
+      async function search() {
+        if (!modelReady || !index || indexing || searching) return;
+        const text = $("queryInput").value.trim();
+        if (!text) return setStatus("searchStatus", "Type a question first.", "err");
+        const myVersion = kbVersion;
+        const mySeq = runSeq;
+        searching = true;
+        syncControls();
+        setStatus("searchStatus", "Embedding question…");
+        try {
+          const res = await engine.embed([text]);
+          if (mySeq !== runSeq || myVersion !== kbVersion) return;
+          lastQuery = { text, vec: res.embeddings[0], ms: res.ms, nan: res.nanCount, version: myVersion };
+          renderResults();
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus("searchStatus", `Search failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            searching = false;
+            syncControls();
+          }
+        }
+      }
+
+      /** Re-rank from the cached query vector (sliders never re-run the model). */
+      function renderResults() {
+        if (!lastQuery || !index || lastQuery.version !== kbVersion) return;
+        const k = Number($("topK").value);
+        const lambda = Number($("lambda").value);
+        const threshold = Number($("threshold").value);
+        const relevance = rankDense(lastQuery.vec, index.vectors);
+        const relRank = new Map(relevance.map((r, i) => [r.index, i + 1]));
+        const picked = mmrRerank(lastQuery.vec, index.vectors, { lambda, k, candidates: relevance.slice(0, 20).map((r) => r.index) });
+        const results = picked.map((p) => ({
+          index: p.index,
+          title: kb.passages[p.index].title,
+          text: kb.passages[p.index].text,
+          score: p.relevance,
+          mmr: p.mmr,
+          relevanceRank: relRank.get(p.index),
+        }));
+        snapshot = { query: lastQuery.text, source: kb.source, k, lambda, threshold, results, queryMs: lastQuery.ms };
+        const above = results.filter((r) => r.score >= threshold).length;
+        renderScoreList(
+          $("results"),
+          results.map((r) => ({ ...r, note: `relevance rank #${r.relevanceRank} · MMR ${r.mmr.toFixed(3)}${r.score < threshold ? " · below threshold" : ""}` })),
+          { threshold, caption: "Search results" },
+        );
+        $("mQ").textContent = `${lastQuery.ms} ms`;
+        $("mAbove").textContent = `${above} / ${results.length}`;
+        $("mBest").textContent = relevance[0].score.toFixed(4);
+        $("mNan").textContent = String(index.nanCount + lastQuery.nan);
+        if (above === 0) {
+          setStatus("searchStatus", `No confident answer in “${kb.source}”: best score ${relevance[0].score.toFixed(4)} is below the ${threshold.toFixed(2)} threshold — try rephrasing or lowering the threshold.`);
+        } else {
+          const reordered = results.filter((r, i) => r.relevanceRank !== i + 1).length;
+          setStatus("searchStatus", `Best answer: “${clip(results[0].title || results[0].text, 60)}” (${results[0].score.toFixed(4)}) · ${above} above threshold · MMR reordered ${reordered}.`, "ok");
+        }
+        syncControls();
+      }
+
+      async function handleFile(file) {
+        if (indexing || searching) return;
+        try {
+          const text = await readTextFile(file);
+          const parsed = parseUploadedPassages(text, file.name);
+          if (!parsed.passages.length) throw new Error(`No passages found in “${file.name}”.`);
+          setKb({ id: `file:${file.name}`, source: file.name, passages: parsed.passages, queries: [], warnings: parsed.warnings });
+        } catch (err) {
+          setStatus("kbStatus", `Could not read file: ${err?.message || err}`, "err");
+        } finally {
+          $("fileInput").value = "";
+        }
+      }
+
+      $("fileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) handleFile(f);
+      });
+      wireDropzone($("dropzone"), handleFile);
+      $("searchBtn").addEventListener("click", search);
+      $("queryInput").addEventListener("keydown", (e) => e.key === "Enter" && search());
+      $("lambda").addEventListener("input", () => {
+        $("lambdaOut").value = Number($("lambda").value).toFixed(2);
+        renderResults();
+      });
+      $("threshold").addEventListener("input", () => {
+        $("thresholdOut").value = Number($("threshold").value).toFixed(2);
+        renderResults();
+      });
+      $("topK").addEventListener("change", renderResults);
+
+      $("exportCsv").addEventListener("click", () => {
+        if (!snapshot) return;
+        triggerBlobDownload(formatCsv(buildSearchExportRows(snapshot), SEARCH_EXPORT_COLUMNS), "multi-qa-search.csv", "text/csv;charset=utf-8");
+        setStatus("searchStatus", `Exported ${snapshot.results.length} rendered rows to multi-qa-search.csv.`, "ok");
+      });
+      $("exportJson").addEventListener("click", () => {
+        if (!snapshot) return;
+        triggerBlobDownload(formatExportJson({ query: snapshot.query, source: snapshot.source, topK: snapshot.k, mmrLambda: snapshot.lambda, threshold: snapshot.threshold, results: buildSearchExportRows(snapshot) }), "multi-qa-search.json", "application/json");
+        setStatus("searchStatus", `Exported ${snapshot.results.length} rendered rows to multi-qa-search.json.`, "ok");
+      });
+
+      setKb({ id: KB_PRESETS[0].id, source: KB_PRESETS[0].label, passages: KB_PRESETS[0].passages, queries: KB_PRESETS[0].queries });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Multi-QA MiniLM-L6-cos-v1",
+        model: {
+          modelId: "Xenova/multi-qa-MiniLM-L6-cos-v1",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 22.97,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          buildIndex();
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus("kbStatus", `Model failed to load: ${err?.message || err}`, "err");
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq++;
+          modelReady = false;
+          indexing = false;
+          searching = false;
+          index = null;
+          $("idxProgress").hidden = true;
+          syncControls();
+          setStatus("kbStatus", "Model released from memory — reload it to re-index and search.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

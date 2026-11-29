@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>2-D Question-Answer Constellation &amp; Retrieval Failure Lab — Multi-QA MiniLM · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Fly a live query through a keyboard-navigable 2-D PCA map of passages embedded by sentence-transformers/multi-qa-MiniLM-L6-cos-v1 in your browser (WASM q8, 22.97 MB), with compass rays to the top answers, then stress-test retrieval with synonyms, typos, informal and adversarial rewrites."
+    />
+    <link rel="canonical" href="https://webai.show/models/multi-qa-minilm-l6-cos-v1/wild/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="../qa-embed.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>❓</text></svg>" />
+    <style>
+      .qw-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 0.9rem;
+        font-family: var(--font-mono);
+        font-size: 0.78rem;
+        color: var(--muted);
+        margin: 0.5rem 0;
+      }
+      .qw-sw {
+        display: inline-block;
+        inline-size: 0.8rem;
+        block-size: 0.8rem;
+        border-radius: 3px;
+        margin-inline-end: 0.3rem;
+        vertical-align: -0.1rem;
+      }
+      .qw-sw.g0 { background: var(--accent); }
+      .qw-sw.g1 { background: var(--good); }
+      .qw-sw.g2 { background: var(--warn); }
+      .qw-sw.g3 { background: var(--bad); }
+      .qw-sw.q { background: var(--accent); border-radius: 50%; outline: 2px solid var(--accent-ink); }
+      .qw-pick {
+        margin: 0.6rem 0 0;
+        padding: 0.6rem 0.8rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        font-size: 0.9rem;
+      }
+      .qw-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+        gap: 0.4rem;
+        list-style: none;
+        padding: 0;
+        margin: 0.5rem 0 0;
+      }
+      .qw-list button {
+        inline-size: 100%;
+        justify-content: flex-start;
+        text-align: start;
+        font-size: 0.8rem;
+        padding: 0.45rem 0.6rem;
+      }
+      .qw-list button[aria-pressed="true"] {
+        outline: 2px solid var(--color);
+        outline-offset: 1px;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multi-qa-minilm-l6-cos-v1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Multi-QA MiniLM use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Q/A asymmetry</a>
+      <a href="../practical/">Practical · Helpdesk search</a>
+      <a href="./" aria-current="page">Wild · QA constellation</a>
+      <a href="../multi-model/">Multi-model · Open-book QA</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">wild · feature-extraction · Xenova/multi-qa-MiniLM-L6-cos-v1 · WASM q8 · 22.97 MB</p>
+        <h1>The question–answer constellation &amp; retrieval failure lab</h1>
+        <p class="lede">
+          Sixteen passages from four topics are projected from 384 dimensions onto their top two principal components.
+          Type a question and watch it land among them, with compass rays to the passages it would retrieve — then try to
+          break it with paraphrases, typos and adversarial rewrites.
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="map-h">
+        <h2 id="map-h">1 · Live query compass</h2>
+        <div id="model-loader"></div>
+        <div class="qe-field">
+          <label for="queryInput">Question (updates live as you type)</label>
+          <input id="queryInput" type="search" autocomplete="off" value="How far does light travel in a year?" />
+        </div>
+        <div class="qw-legend" aria-hidden="true" id="legend"></div>
+        <canvas
+          id="map"
+          class="qe-canvas"
+          tabindex="0"
+          role="application"
+          aria-roledescription="scatter plot"
+          aria-label="2-D map of 16 passages and the query. Arrow keys move between nearby passages; Home and End jump to the first and last passage."
+          aria-describedby="pickText"
+        ></canvas>
+        <p class="qw-pick" id="pickText" aria-live="polite">Load the model to embed the passages.</p>
+        <p class="status" id="mapStatus" role="status" aria-live="polite"></p>
+        <div class="qe-metrics">
+          <div class="qe-metric"><span>Top answer</span><b id="mTop">–</b></div>
+          <div class="qe-metric"><span>Query latency</span><b id="mMs">–</b></div>
+          <div class="qe-metric"><span>PCA variance kept</span><b id="mVar">–</b></div>
+          <div class="qe-metric"><span>Passage index time</span><b id="mIdx">–</b></div>
+        </div>
+        <details>
+          <summary>All passages (keyboard / screen-reader list)</summary>
+          <ul class="qw-list" id="passageList"></ul>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="stress-h">
+        <h2 id="stress-h">2 · Paraphrase stress tester</h2>
+        <p class="muted">
+          Each suite targets one passage. Honest rewrites (synonyms, word order, typos, slang, keywords) should keep it at
+          rank #1; adversarial rewrites change or hijack the meaning and <em>should</em> drift — that's the model working,
+          not failing. Every row is a fresh embedding.
+        </p>
+        <div class="qe-chips" id="suiteChips" role="group" aria-label="Stress-test suites"></div>
+        <div class="qe-field">
+          <label for="baseInput">Base question</label>
+          <input id="baseInput" type="text" />
+        </div>
+        <div class="qe-grid" id="rewriteFields"></div>
+        <div class="qe-toolbar">
+          <button id="stressBtn" type="button" disabled>Run stress test</button>
+        </div>
+        <div class="qe-metrics">
+          <div class="qe-metric"><span>Stability (honest rewrites)</span><b id="sStab">–</b></div>
+          <div class="qe-metric"><span>Mean cos to base</span><b id="sCos">–</b></div>
+          <div class="qe-metric"><span>Adversarial drifted</span><b id="sAdv">–</b></div>
+          <div class="qe-metric"><span>Batch latency</span><b id="sMs">–</b></div>
+        </div>
+        <div class="qe-table-wrap">
+          <table>
+            <caption class="qe-sr-only">Per-rewrite retrieval result against the target passage</caption>
+            <thead><tr><th scope="col">Rewrite</th><th scope="col">Text</th><th scope="col">Top-1 retrieved</th><th scope="col">Target rank</th><th scope="col">cos to base</th></tr></thead>
+            <tbody id="stressBody"><tr><td colspan="5" class="muted">Run a suite to see how stable retrieval is.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="muted">After a run, grey dots on the map show where each rewrite landed relative to the base question (★).</p>
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="260-282" data-label="qa-embed-core.mjs — nextIndexByDirection()">
+          <summary>Show the code — directional arrow-key navigation across the 2-D map</summary>
+        </details>
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="321-347" data-label="qa-embed-core.mjs — fitPca2D()">
+          <summary>Show the code — deterministic 384-d → 2-D PCA projection</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Multi-QA MiniLM →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        clip,
+        CONSTELLATION_GROUPS,
+        CONSTELLATION_PASSAGES,
+        dot,
+        fitPca2D,
+        nextIndexByDirection,
+        PARAPHRASE_SUITES,
+        projectPca2D,
+        rankDense,
+        summarizeStress,
+      } from "../qa-embed-core.mjs";
+      import { drawConstellation, el, QaEmbedEngine } from "../qa-embed.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new QaEmbedEngine();
+      const texts = CONSTELLATION_PASSAGES.map((p) => p.text);
+      const groups = CONSTELLATION_PASSAGES.map((p) => p.group);
+      let modelReady = false;
+      let busy = false;
+      let pending = false;
+      let runSeq = 0;
+      let space = null; // { vectors, pca, ms }
+      let query = null; // { text, vec, point, ranked, ms }
+      let trail = [];
+      let selected = 0;
+      let pixels = [];
+      let suite = PARAPHRASE_SUITES[0];
+      let liveTimer = 0;
+
+      $("legend").replaceChildren(
+        ...CONSTELLATION_GROUPS.map((g, i) => el("span", {}, [el("span", { class: `qw-sw g${i}` }), g])),
+        el("span", {}, [el("span", { class: "qw-sw q" }), "Query ★"]),
+      );
+
+      function setStatus(text, kind = "") {
+        const s = $("mapStatus");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        $("stressBtn").disabled = !modelReady || busy || !space;
+        for (const b of $("suiteChips").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function redraw() {
+        if (!space) {
+          pixels = drawConstellation($("map"), {});
+          return;
+        }
+        pixels = drawConstellation($("map"), {
+          points: space.pca.points,
+          groups,
+          labels: texts,
+          query: query?.point,
+          rays: query ? query.ranked.slice(0, 3).map((r, rank) => ({ ...r, rank })) : [],
+          trail,
+          selected,
+          explained: space.pca.explained,
+        });
+      }
+
+      function describeSelection() {
+        if (!space) return;
+        const r = query?.ranked.findIndex((x) => x.index === selected);
+        const score = query ? dot(query.vec, space.vectors[selected]) : null;
+        $("pickText").textContent =
+          `P${selected + 1} · ${CONSTELLATION_GROUPS[groups[selected]]} — “${texts[selected]}”` +
+          (query ? ` · cos to query ${score.toFixed(4)} · rank #${r + 1} of ${texts.length}` : "");
+        for (const b of $("passageList").querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.i) === selected));
+      }
+
+      function select(i) {
+        if (i < 0 || !space) return;
+        selected = i;
+        redraw();
+        describeSelection();
+      }
+
+      $("passageList").replaceChildren(
+        ...texts.map((t, i) =>
+          el("li", {}, [el("button", { type: "button", class: "secondary", "data-i": String(i), "aria-pressed": "false", text: `P${i + 1} · ${clip(t, 54)}`, onclick: () => select(i) })]),
+        ),
+      );
+
+      async function buildSpace() {
+        const mySeq = runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Embedding 16 passages…");
+        try {
+          const res = await engine.embed(texts);
+          if (mySeq !== runSeq) return;
+          space = { vectors: res.embeddings, pca: fitPca2D(res.embeddings), ms: res.ms };
+          $("mVar").textContent = `${(space.pca.explained * 100).toFixed(0)}% (PC1 ${(space.pca.explainedRatios[0] * 100).toFixed(0)}%)`;
+          $("mIdx").textContent = `${res.ms} ms`;
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Embedding passages failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+        if (space && mySeq === runSeq) await askQuery();
+      }
+
+      async function askQuery() {
+        if (!modelReady || !space) return;
+        if (busy) {
+          pending = true;
+          return;
+        }
+        const text = $("queryInput").value.trim();
+        if (!text) return setStatus("Type a question to place it on the map.", "err");
+        const mySeq = runSeq;
+        busy = true;
+        syncControls();
+        try {
+          const res = await engine.embed([text]);
+          if (mySeq !== runSeq) return;
+          const vec = res.embeddings[0];
+          const ranked = rankDense(vec, space.vectors);
+          query = { text, vec, point: projectPca2D(vec, space.pca), ranked, ms: res.ms };
+          trail = [];
+          selected = ranked[0].index;
+          redraw();
+          describeSelection();
+          $("mTop").textContent = `P${ranked[0].index + 1} · ${ranked[0].score.toFixed(4)}`;
+          $("mMs").textContent = `${res.ms} ms`;
+          setStatus(`Nearest passage: “${clip(texts[ranked[0].index], 64)}” (${ranked[0].score.toFixed(4)}); rays show the top 3.`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Query failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+            if (pending) {
+              pending = false;
+              askQuery();
+            }
+          }
+        }
+      }
+
+      function applySuite(s) {
+        suite = s;
+        $("baseInput").value = s.base;
+        $("rewriteFields").replaceChildren(
+          ...s.rewrites.map((r, i) => el("div", { class: "qe-field" }, [el("label", { for: `rw${i}`, text: r.kind }), el("input", { id: `rw${i}`, type: "text", value: r.text })])),
+        );
+        $("suiteChips").replaceChildren(
+          ...PARAPHRASE_SUITES.map((p) =>
+            el("button", { type: "button", class: "qe-chip", "aria-pressed": String(p.id === suite.id), text: `${p.label} → P${p.target + 1}`, onclick: () => !busy && applySuite(p) }),
+          ),
+        );
+        syncControls();
+      }
+
+      async function runStress() {
+        if (!modelReady || !space || busy) return;
+        const base = $("baseInput").value.trim();
+        const rows = suite.rewrites.map((r, i) => ({ kind: r.kind, text: $(`rw${i}`).value.trim() })).filter((r) => r.text);
+        if (!base || !rows.length) return setStatus("Fill in the base question and at least one rewrite.", "err");
+        const target = suite.target;
+        const mySeq = runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Embedding base + ${rows.length} rewrites…`);
+        try {
+          const res = await engine.embed([base, ...rows.map((r) => r.text)]);
+          if (mySeq !== runSeq) return;
+          const [vb, ...vr] = res.embeddings;
+          const out = rows.map((r, i) => {
+            const ranked = rankDense(vr[i], space.vectors);
+            const targetRank = ranked.findIndex((x) => x.index === target) + 1;
+            return { ...r, top: ranked[0], targetRank, hit: targetRank === 1, cosToBase: dot(vb, vr[i]), point: projectPca2D(vr[i], space.pca) };
+          });
+          const sum = summarizeStress(out);
+          const baseRanked = rankDense(vb, space.vectors);
+          query = { text: base, vec: vb, point: projectPca2D(vb, space.pca), ranked: baseRanked, ms: res.ms };
+          $("queryInput").value = base;
+          trail = out.map((o) => o.point);
+          selected = target;
+          redraw();
+          describeSelection();
+          $("stressBody").replaceChildren(
+            ...out.map((o) =>
+              el("tr", {}, [
+                el("th", { scope: "row", text: o.kind }),
+                el("td", { text: o.text }),
+                el("td", {}, [el("span", { class: `qe-pill ${o.hit ? "is-good" : /^Adversarial/.test(o.kind) ? "is-warn" : "is-bad"}`, text: `P${o.top.index + 1}` }), ` ${clip(texts[o.top.index], 46)} (${o.top.score.toFixed(3)})`]),
+                el("td", { class: "qe-mono", text: `#${o.targetRank}` }),
+                el("td", { class: "qe-mono", text: o.cosToBase.toFixed(4) }),
+              ]),
+            ),
+          );
+          $("sStab").textContent = `${sum.hits}/${sum.total} (${(sum.stability * 100).toFixed(0)}%)`;
+          $("sCos").textContent = sum.meanCosToBase.toFixed(4);
+          $("sAdv").textContent = `${sum.adversarialDrifted}/${sum.adversarialTotal}`;
+          $("sMs").textContent = `${res.ms} ms · ${res.texts.length} texts`;
+          setStatus(`Stress test: ${sum.hits}/${sum.total} honest rewrites kept P${target + 1} at #1; ${sum.adversarialDrifted}/${sum.adversarialTotal} adversarial rewrites drifted away.`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Stress test failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      const KEYS = { ArrowRight: "right", ArrowLeft: "left", ArrowUp: "up", ArrowDown: "down" };
+      $("map").addEventListener("keydown", (e) => {
+        if (!space) return;
+        if (KEYS[e.key]) {
+          e.preventDefault();
+          select(nextIndexByDirection(space.pca.points, selected, KEYS[e.key]));
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          select(0);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          select(texts.length - 1);
+        }
+      });
+      $("map").addEventListener("pointerdown", (e) => {
+        if (!pixels.length) return;
+        const r = $("map").getBoundingClientRect();
+        const x = e.clientX - r.left;
+        const y = e.clientY - r.top;
+        let best = -1;
+        let bestD = 28;
+        pixels.forEach((p, i) => {
+          const d = Math.hypot(p.x - x, p.y - y);
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        });
+        if (best >= 0) select(best);
+      });
+      $("queryInput").addEventListener("input", () => {
+        clearTimeout(liveTimer);
+        liveTimer = setTimeout(askQuery, 260);
+      });
+      $("stressBtn").addEventListener("click", runStress);
+
+      let resizeTimer = 0;
+      window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(redraw, 90);
+      });
+      window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", redraw);
+
+      applySuite(PARAPHRASE_SUITES[0]);
+      redraw();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Multi-QA MiniLM-L6-cos-v1",
+        model: {
+          modelId: "Xenova/multi-qa-MiniLM-L6-cos-v1",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 22.97,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (space) askQuery();
+          else buildSpace();
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}`, "err");
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq++;
+          modelReady = false;
+          busy = false;
+          pending = false;
+          syncControls();
+          setStatus("Model released from memory — the map keeps the last projection; reload to ask new questions.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>2-Stage Open-Book QA (Multi-QA MiniLM → TinyRoBERTa-SQuAD2) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Two-stage in-browser open-book question answering: Stage 1 Xenova/multi-qa-MiniLM-L6-cos-v1 (22.97 MB q8 WASM) retrieves the top passages in milliseconds; Stage 2 onnx-community/tinyroberta-squad2-ONNX (82.14 MB q8 WASM) extracts the exact answer span or abstains when the corpus cannot answer."
+    />
+    <link rel="canonical" href="https://webai.show/models/multi-qa-minilm-l6-cos-v1/multi-model/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="../qa-embed.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔗</text></svg>" />
+    <style>
+      .qm-answer {
+        padding: 0.9rem 1rem;
+        border: 1px solid var(--border);
+        border-inline-start: 5px solid var(--border-strong);
+        border-radius: var(--radius-sm);
+        background: var(--bg-raised);
+        margin: 0.75rem 0;
+      }
+      .qm-answer.is-answer {
+        border-inline-start-color: var(--good);
+      }
+      .qm-answer.is-abstain {
+        border-inline-start-color: var(--warn);
+      }
+      .qm-answer-text {
+        font-family: var(--font-display);
+        font-size: 1.35rem;
+        margin: 0.2rem 0;
+      }
+      .qm-reading {
+        margin: 0.35rem 0 0;
+        font-size: 0.9rem;
+        line-height: 1.55;
+      }
+    </style>
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multi-qa-minilm-l6-cos-v1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Multi-model</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Multi-QA MiniLM use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Q/A asymmetry</a>
+      <a href="../practical/">Practical · Helpdesk search</a>
+      <a href="../wild/">Wild · QA constellation</a>
+      <a href="./" aria-current="page">Multi-model · Open-book QA</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">multi-model · Xenova/multi-qa-MiniLM-L6-cos-v1 (22.97 MB) → onnx-community/tinyroberta-squad2-ONNX (82.14 MB) · WASM q8</p>
+        <h1>2-stage open-book QA: retrieve, then read</h1>
+        <p class="lede">
+          A reader model can only answer from the text it is given, and reading every passage is slow. So chain two local
+          workers: <strong>Stage 1 · Multi-QA MiniLM</strong> embeds the corpus and picks the top-K passages for the
+          question in milliseconds; <strong>Stage 2 · TinyRoBERTa-SQuAD2</strong> reads only those and extracts the exact
+          answer span — or abstains, because SQuAD 2.0 taught it to recognise unanswerable questions.
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="models-h">
+        <h2 id="models-h">1 · Workflow models</h2>
+        <div data-model-pack></div>
+        <div class="qe-grid">
+          <div class="qe-card">
+            <h3>Stage 1 · Multi-QA MiniLM-L6-cos-v1</h3>
+            <p class="muted qe-mono">feature-extraction · 384-d mean-pooled unit vectors · 22.97 MB q8 · Apache-2.0 · <code>./worker.js</code></p>
+            <div id="s1-loader"></div>
+          </div>
+          <div class="qe-card">
+            <h3>Stage 2 · TinyRoBERTa-SQuAD2</h3>
+            <p class="muted qe-mono">question-answering · span extraction + null-answer abstention · 82.14 MB q8 · CC-BY-4.0 · reuses <code>../tinyroberta-squad2/worker.js</code></p>
+            <div id="s2-loader"></div>
+          </div>
+        </div>
+        <p class="status" id="s1Err" role="status" aria-live="polite" hidden></p>
+        <p class="status" id="s2Err" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="pipe-h">
+        <h2 id="pipe-h">2 · Corpus, question &amp; pipeline</h2>
+        <div class="qe-chips" id="corpusChips" role="group" aria-label="Corpus presets"></div>
+        <div class="qe-chips" id="questionChips" role="group" aria-label="Sample questions (the last one is unanswerable)"></div>
+        <div class="qe-field">
+          <label for="questionInput">Question</label>
+          <input id="questionInput" type="search" autocomplete="off" />
+        </div>
+        <div class="qe-field">
+          <label for="corpusInput">Corpus (one passage per line)</label>
+          <textarea id="corpusInput" spellcheck="false"></textarea>
+        </div>
+        <div class="qe-toolbar">
+          <label class="qe-range">Passages to read (K)
+            <input id="topK" type="range" min="1" max="5" step="1" value="3" />
+            <output id="topKOut" for="topK">3</output>
+          </label>
+          <label class="qe-range">Reader abstention threshold
+            <input id="threshold" type="range" min="0.05" max="0.9" step="0.05" value="0.25" />
+            <output id="thresholdOut" for="threshold">0.25</output>
+          </label>
+        </div>
+        <div class="qe-toolbar">
+          <button id="runAll" type="button" disabled>Run full pipeline (Stage 1 → Stage 2)</button>
+          <button id="runS1" type="button" class="secondary" disabled>Stage 1 only</button>
+          <button id="runS2" type="button" class="secondary" disabled>Stage 2 on shortlist</button>
+          <button id="exportJson" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+        <p class="status" id="status" role="status" aria-live="polite">Prepare both models above to run the pipeline.</p>
+        <div class="qe-metrics" aria-label="Pipeline diagnostics">
+          <div class="qe-metric"><span>Stage 1 query</span><b id="mS1">–</b></div>
+          <div class="qe-metric"><span>Corpus index</span><b id="mIdx">–</b></div>
+          <div class="qe-metric"><span>Stage 2 reading</span><b id="mS2">–</b></div>
+          <div class="qe-metric"><span>Passages read</span><b id="mRead">–</b></div>
+          <div class="qe-metric"><span>Reader confidence</span><b id="mConf">–</b></div>
+          <div class="qe-metric"><span>NaN count</span><b id="mNan">–</b></div>
+        </div>
+        <div class="qm-answer" id="answerCard" aria-live="polite">
+          <span class="qe-pill" id="answerPill">no answer yet</span>
+          <p class="qm-answer-text" id="answerText">Run the pipeline to get an answer.</p>
+          <p class="muted qe-mono" id="answerWhy"></p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="s1-h">
+        <h2 id="s1-h">3 · Stage 1 shortlist (dense retrieval)</h2>
+        <div id="s1List"><p class="muted">Run Stage 1 to shortlist passages.</p></div>
+      </section>
+
+      <section class="panel" aria-labelledby="s2-h">
+        <h2 id="s2-h">4 · Stage 2 readings (extractive QA per passage)</h2>
+        <div id="s2List"><p class="muted">Run Stage 2 to read the shortlist.</p></div>
+        <div class="qe-callout">
+          <strong>Known failure mode to try:</strong> ask the Solar-system corpus “Who was the first person to walk on Mars?”.
+          Retrieval correctly surfaces the Apollo 11 passage, and an extractive reader can still lift “Neil Armstrong” from it
+          with moderate confidence (≈51% in our Chrome runs) — a near-miss passage fools span extraction. Raising the threshold
+          trades such errors for more abstentions; nothing on this page is post-edited.
+        </div>
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="603-620" data-label="qa-embed-core.mjs — pickOpenBookAnswer()">
+          <summary>Show the code — combining per-passage readings into one answer or an honest abstention</summary>
+        </details>
+        <details class="show-code" data-src="../qa-embed.js" data-lines="184-194" data-label="qa-embed.js — ReaderStageClient">
+          <summary>Show the code — the Stage 2 reader client reusing the TinyRoBERTa worker</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Multi-QA MiniLM →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import { clip, formatExportJson, OPEN_BOOK_PRESETS, pickOpenBookAnswer, QA_REPO, rankDense, splitPassages } from "../qa-embed-core.mjs";
+      import { el, QaEmbedEngine, ReaderStageClient, renderHighlighted, renderScoreList, revokePendingDownloads, triggerBlobDownload } from "../qa-embed.js";
+
+      const $ = (id) => document.getElementById(id);
+      const retriever = new QaEmbedEngine();
+      const reader = new ReaderStageClient();
+      let s1Ready = false;
+      let s2Ready = false;
+      let busy = false;
+      let runSeq = 0;
+      let corpusPreset = OPEN_BOOK_PRESETS[0];
+      let corpusCache = null; // { key, texts, vectors, ms, nan }
+      let shortlist = null; // { question, texts, ranked, k, ms, nan }
+      let readings = null; // { threshold, rows, answer, ms, nan }
+
+      function setStatus(text, kind = "") {
+        const s = $("status");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+      function setStageError(id, text) {
+        const s = $(id);
+        s.hidden = !text;
+        s.textContent = text;
+        s.classList.toggle("err", Boolean(text));
+      }
+
+      function syncControls() {
+        $("runAll").disabled = busy || !s1Ready || !s2Ready;
+        $("runS1").disabled = busy || !s1Ready;
+        $("runS2").disabled = busy || !s2Ready || !shortlist;
+        $("exportJson").disabled = busy || !shortlist;
+        for (const b of document.querySelectorAll("#corpusChips button, #questionChips button")) b.disabled = busy;
+      }
+
+      /** Stage 2 outputs are only valid for the exact shortlist they read. */
+      function clearStage2Outputs() {
+        readings = null;
+        $("s2List").replaceChildren(el("p", { class: "muted", text: "Run Stage 2 to read the shortlist." }));
+        $("mS2").textContent = "–";
+        $("mConf").textContent = "–";
+        $("answerCard").className = "qm-answer";
+        $("answerPill").className = "qe-pill";
+        $("answerPill").textContent = "no answer yet";
+        $("answerText").textContent = "Run the pipeline to get an answer.";
+        $("answerWhy").textContent = "";
+      }
+
+      /** Any change to question / corpus / K / threshold makes both stages' outputs stale. */
+      function invalidatePipelineOutputs() {
+        if (busy) runSeq++;
+        busy = false;
+        shortlist = null;
+        $("s1List").replaceChildren(el("p", { class: "muted", text: "Run Stage 1 to shortlist passages." }));
+        $("mS1").textContent = "–";
+        $("mRead").textContent = "–";
+        clearStage2Outputs();
+        syncControls();
+      }
+
+      function renderChips() {
+        $("corpusChips").replaceChildren(
+          ...OPEN_BOOK_PRESETS.map((p) => el("button", { type: "button", class: "qe-chip", "aria-pressed": String(p.id === corpusPreset.id), text: p.label, onclick: () => applyCorpus(p) })),
+        );
+        $("questionChips").replaceChildren(
+          ...corpusPreset.questions.map((q, i) =>
+            el("button", { type: "button", class: "qe-chip", text: i === corpusPreset.questions.length - 1 ? `${q} (unanswerable)` : q, onclick: () => {
+              $("questionInput").value = q;
+              invalidatePipelineOutputs();
+              if (s1Ready && s2Ready) runPipeline();
+              else if (s1Ready) runStage1();
+            } }),
+          ),
+        );
+        syncControls();
+      }
+
+      function applyCorpus(p) {
+        corpusPreset = p;
+        $("corpusInput").value = p.passages.join("\n");
+        $("questionInput").value = p.questions[0];
+        renderChips();
+        invalidatePipelineOutputs();
+      }
+
+      async function stage1(mySeq) {
+        const question = $("questionInput").value.trim();
+        const texts = splitPassages($("corpusInput").value);
+        const k = Math.min(Number($("topK").value), texts.length);
+        if (!question) throw new Error("Type a question first.");
+        if (texts.length < 2) throw new Error("Add at least two corpus passages (one per line).");
+        const key = texts.join("\u241E");
+        if (corpusCache?.key !== key) {
+          setStatus(`Stage 1: indexing ${texts.length} passages…`);
+          const res = await retriever.embed(texts);
+          if (mySeq !== runSeq) return null;
+          corpusCache = { key, texts, vectors: res.embeddings, ms: res.ms, nan: res.nanCount };
+        }
+        setStatus("Stage 1: embedding the question…");
+        const q = await retriever.embed([question]);
+        if (mySeq !== runSeq) return null;
+        const ranked = rankDense(q.embeddings[0], corpusCache.vectors);
+        shortlist = { question, texts, ranked, k, ms: q.ms, nan: q.nanCount + corpusCache.nan };
+        clearStage2Outputs();
+        renderScoreList(
+          $("s1List"),
+          ranked.map((r, i) => ({ ...r, text: texts[r.index], note: i < k ? `shortlisted → Stage 2 reads P${r.index + 1}` : "not read by Stage 2" })),
+          { threshold: ranked[k - 1]?.score ?? 0, caption: "Stage 1 dense ranking of every corpus passage" },
+        );
+        $("mS1").textContent = `${q.ms} ms`;
+        $("mIdx").textContent = `${corpusCache.ms} ms · ${texts.length} passages`;
+        $("mRead").textContent = `${k} of ${texts.length} (${(texts.length / k).toFixed(1)}× fewer)`;
+        $("mNan").textContent = String(shortlist.nan);
+        return shortlist;
+      }
+
+      async function stage2(mySeq) {
+        const sl = shortlist;
+        if (!sl) throw new Error("Run Stage 1 first.");
+        const threshold = Number($("threshold").value);
+        const rows = [];
+        let ms = 0;
+        let nan = 0;
+        for (const r of sl.ranked.slice(0, sl.k)) {
+          setStatus(`Stage 2: reading P${r.index + 1} (${rows.length + 1}/${sl.k})…`);
+          const out = await reader.answer({ question: sl.question, context: sl.texts[r.index], topk: 3, threshold });
+          if (mySeq !== runSeq || sl !== shortlist) return null;
+          const top = out.answers?.[0];
+          rows.push({
+            passageIndex: r.index,
+            retrievalScore: r.score,
+            answer: top?.answer ?? "",
+            score: Number(out.topScore) || 0,
+            start: top?.start ?? -1,
+            end: top?.end ?? -1,
+            abstained: Boolean(out.abstained),
+            nullProb: Number(out.nullProb) || 0,
+            reason: out.reason,
+            ms: out.ms,
+          });
+          ms += Number(out.ms) || 0;
+          nan += Number(out.nanCount) || 0;
+        }
+        const answer = pickOpenBookAnswer(rows);
+        readings = { threshold, rows, answer, ms: Math.round(ms * 10) / 10, nan };
+        renderReadings(sl);
+        return readings;
+      }
+
+      function renderReadings(sl) {
+        const { rows, answer, ms, nan } = readings;
+        $("s2List").replaceChildren(
+          ...rows.map((r) => {
+            const passage = el("p", { class: "qm-reading" });
+            renderHighlighted(passage, sl.texts[r.passageIndex], r.abstained ? -1 : r.start, r.abstained ? -1 : r.end);
+            return el("div", { class: `qe-card${!r.abstained && answer.passageIndex === r.passageIndex ? " is-win" : ""}`, style: "margin-block:0.5rem" }, [
+              el("h3", { text: `P${r.passageIndex + 1} · retrieval cos ${r.retrievalScore.toFixed(4)}` }),
+              el("p", { class: "qe-mono" }, [
+                el("span", { class: `qe-pill ${r.abstained ? "is-warn" : "is-good"}`, text: r.abstained ? "abstained" : "answered" }),
+                ` span “${r.answer || "—"}” · score ${(r.score * 100).toFixed(1)}% · null P(<s>) ${(r.nullProb * 100).toFixed(1)}% · ${r.ms} ms`,
+              ]),
+              passage,
+            ]);
+          }),
+        );
+        $("mS2").textContent = `${ms} ms · ${rows.length} passages`;
+        $("mNan").textContent = String(sl.nan + nan);
+        const card = $("answerCard");
+        if (answer.answerable) {
+          card.className = "qm-answer is-answer";
+          $("answerPill").className = "qe-pill is-good";
+          $("answerPill").textContent = `answered from P${answer.passageIndex + 1}`;
+          $("answerText").textContent = answer.answer;
+          $("answerWhy").textContent = `Reader span score ${(answer.score * 100).toFixed(1)}% ≥ threshold ${(readings.threshold * 100).toFixed(0)}% · retrieved at cos ${answer.retrievalScore.toFixed(4)}.`;
+          $("mConf").textContent = `${(answer.score * 100).toFixed(1)}%`;
+        } else {
+          card.className = "qm-answer is-abstain";
+          $("answerPill").className = "qe-pill is-warn";
+          $("answerPill").textContent = "abstained";
+          $("answerText").textContent = "Not answerable from this corpus.";
+          $("answerWhy").textContent = `All ${rows.length} shortlisted passages fell below the ${(readings.threshold * 100).toFixed(0)}% span threshold (max null P(<s>) ${(answer.maxNullProb * 100).toFixed(1)}%). No answer is invented.`;
+          $("mConf").textContent = `max ${(Math.max(...rows.map((r) => r.score)) * 100).toFixed(1)}%`;
+        }
+      }
+
+      async function exclusive(label, fn) {
+        if (busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        try {
+          const msg = await fn(mySeq);
+          if (mySeq === runSeq && msg) setStatus(msg, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`${label} failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function runStage1() {
+        return exclusive("Stage 1", async (seq) => {
+          const sl = await stage1(seq);
+          if (!sl) return null;
+          return `Stage 1 shortlisted ${sl.k} of ${sl.texts.length} passages in ${sl.ms} ms — top: “${clip(sl.texts[sl.ranked[0].index], 60)}”.`;
+        });
+      }
+      function runStage2() {
+        return exclusive("Stage 2", async (seq) => {
+          const r = await stage2(seq);
+          if (!r) return null;
+          return r.answer.answerable ? `Stage 2 answer: “${r.answer.answer}” (${r.ms} ms).` : `Stage 2 abstained on all ${r.rows.length} passages (${r.ms} ms).`;
+        });
+      }
+      function runPipeline() {
+        return exclusive("Pipeline", async (seq) => {
+          const sl = await stage1(seq);
+          if (!sl) return null;
+          const r = await stage2(seq);
+          if (!r) return null;
+          return r.answer.answerable
+            ? `Answer: “${r.answer.answer}” — Stage 1 ${sl.ms} ms + Stage 2 ${r.ms} ms, read ${sl.k}/${sl.texts.length} passages.`
+            : `Abstained: none of the top ${sl.k} passages answers this (Stage 1 ${sl.ms} ms + Stage 2 ${r.ms} ms).`;
+        });
+      }
+
+      $("runAll").addEventListener("click", runPipeline);
+      $("runS1").addEventListener("click", runStage1);
+      $("runS2").addEventListener("click", runStage2);
+      $("questionInput").addEventListener("input", invalidatePipelineOutputs);
+      $("questionInput").addEventListener("keydown", (e) => e.key === "Enter" && !$("runAll").disabled && runPipeline());
+      $("corpusInput").addEventListener("input", invalidatePipelineOutputs);
+      $("topK").addEventListener("input", () => {
+        $("topKOut").value = $("topK").value;
+        invalidatePipelineOutputs();
+      });
+      $("threshold").addEventListener("input", () => {
+        $("thresholdOut").value = Number($("threshold").value).toFixed(2);
+        if (busy) runSeq++;
+        busy = false;
+        clearStage2Outputs();
+        syncControls();
+      });
+      $("exportJson").addEventListener("click", () => {
+        if (!shortlist) return;
+        const sl = shortlist;
+        triggerBlobDownload(
+          formatExportJson({
+            pipeline: "multi-qa-MiniLM-L6-cos-v1 → tinyroberta-squad2",
+            readerModel: QA_REPO,
+            question: sl.question,
+            corpusSize: sl.texts.length,
+            k: sl.k,
+            stage1: sl.ranked.map((r, i) => ({ rank: i + 1, passage: r.index + 1, cos: Number(r.score.toFixed(4)), shortlisted: i < sl.k, text: sl.texts[r.index] })),
+            stage2: readings
+              ? { threshold: readings.threshold, answer: readings.answer, readings: readings.rows.map((r) => ({ passage: r.passageIndex + 1, answer: r.answer, score: Number(r.score.toFixed(4)), nullProb: Number(r.nullProb.toFixed(4)), abstained: r.abstained })) }
+              : null,
+          }),
+          "open-book-qa.json",
+          "application/json",
+        );
+        setStatus("Exported the rendered pipeline result to open-book-qa.json.", "ok");
+      });
+
+      applyCorpus(OPEN_BOOK_PRESETS[0]);
+
+      function readyStatus() {
+        syncControls();
+        if (s1Ready && s2Ready) {
+          setStatus("Both stages ready — running the pipeline…");
+          runPipeline();
+        } else if (s1Ready) setStatus("Stage 1 ready — prepare Stage 2 (TinyRoBERTa-SQuAD2) to extract answers, or run Stage 1 alone.");
+        else if (s2Ready) setStatus("Stage 2 ready — prepare Stage 1 (Multi-QA MiniLM) to retrieve passages.");
+      }
+
+      createModelLoader({
+        mount: $("s1-loader"),
+        label: "Stage 1 · Multi-QA MiniLM-L6-cos-v1",
+        model: {
+          modelId: "Xenova/multi-qa-MiniLM-L6-cos-v1",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 22.97,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => retriever.load(onProgress),
+        onReady: () => {
+          s1Ready = true;
+          setStageError("s1Err", "");
+          readyStatus();
+        },
+        onError: (err) => {
+          s1Ready = false;
+          if (!err?.isDisposed) setStageError("s1Err", `Stage 1 failed to load: ${err?.message || err}`);
+          syncControls();
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          if (busy) runSeq++;
+          busy = false;
+          s1Ready = false;
+          corpusCache = null;
+          setStageError("s1Err", "");
+          syncControls();
+          setStatus("Stage 1 (Multi-QA MiniLM) released from memory. Stage 2 stays loaded independently.");
+        },
+      });
+
+      createModelLoader({
+        mount: $("s2-loader"),
+        label: "Stage 2 · TinyRoBERTa-SQuAD2",
+        model: {
+          modelId: "onnx-community/tinyroberta-squad2-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 82.14,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => reader.load(onProgress),
+        onReady: () => {
+          s2Ready = true;
+          setStageError("s2Err", "");
+          readyStatus();
+        },
+        onError: (err) => {
+          s2Ready = false;
+          if (!err?.isDisposed) setStageError("s2Err", `Stage 2 failed to load: ${err?.message || err}`);
+          syncControls();
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          if (busy) runSeq++;
+          busy = false;
+          s2Ready = false;
+          setStageError("s2Err", "");
+          syncControls();
+          setStatus("Stage 2 (TinyRoBERTa-SQuAD2) released from memory. Stage 1 stays loaded independently.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        revokePendingDownloads();
+        retriever.dispose("Page unloading");
+        reader.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>

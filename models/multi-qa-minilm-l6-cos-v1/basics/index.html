@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inside Multi-QA MiniLM — Question-vs-Answer Asymmetry &amp; Token Budget Explorer · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Basics for sentence-transformers/multi-qa-MiniLM-L6-cos-v1 running locally (WASM q8, 22.97 MB): compare question vs statement vs keyword phrasings, watch BM25 fall into keyword-overlap traps the QA embedder avoids, inspect the 512-token truncation budget, and verify cosine equals dot product for unit vectors."
+    />
+    <link rel="canonical" href="https://webai.show/models/multi-qa-minilm-l6-cos-v1/basics/" />
+    <link rel="stylesheet" href="/web-ai-showcase/public/styles.css" />
+    <link rel="stylesheet" href="../qa-embed.css" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>❓</text></svg>" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="/web-ai-showcase/">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">multi-qa-minilm-l6-cos-v1</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Multi-QA MiniLM use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Q/A asymmetry</a>
+      <a href="../practical/">Practical · Helpdesk search</a>
+      <a href="../wild/">Wild · QA constellation</a>
+      <a href="../multi-model/">Multi-model · Open-book QA</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <header>
+        <p class="eyebrow">basics · feature-extraction · Xenova/multi-qa-MiniLM-L6-cos-v1 · WASM q8 · 22.97 MB</p>
+        <h1>Inside Multi-QA MiniLM: question-vs-answer asymmetry &amp; the token budget</h1>
+        <p class="lede">
+          Four small experiments, each running the real model in a Web Worker: how phrasing changes the score, why
+          keyword search gets fooled where a QA-trained embedder doesn't, what the 512-token limit actually cuts, and why
+          cosine and dot product give identical rankings for this model.
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="load-h">
+        <h2 id="load-h">Model</h2>
+        <div id="model-loader"></div>
+        <p class="status" id="globalStatus" role="status" aria-live="polite"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="a-h">
+        <h2 id="a-h">A · Same need, four phrasings</h2>
+        <p class="muted">
+          Multi-QA MiniLM was trained on (question, answer) pairs. Score one answer passage against a question, a flat
+          statement, bare keywords, and an answer-like sentence — and against an off-topic distractor from the same domain.
+        </p>
+        <div class="qe-chips" id="aChips" role="group" aria-label="Asymmetry presets"></div>
+        <div class="qe-grid">
+          <div class="qe-field">
+            <label for="aAnswer">Answer passage</label>
+            <textarea id="aAnswer" rows="4"></textarea>
+          </div>
+          <div class="qe-field">
+            <label for="aDistractor">Distractor passage (same topic, doesn't answer)</label>
+            <textarea id="aDistractor" rows="4"></textarea>
+          </div>
+        </div>
+        <div class="qe-grid" id="aPhrasings"></div>
+        <div class="qe-toolbar">
+          <button id="aRun" type="button" disabled>Score phrasings</button>
+        </div>
+        <div class="qe-table-wrap">
+          <table>
+            <caption class="qe-sr-only">Cosine of each phrasing against the answer and the distractor</caption>
+            <thead>
+              <tr><th scope="col">Phrasing</th><th scope="col">Text</th><th scope="col">cos → answer</th><th scope="col">cos → distractor</th><th scope="col">Margin</th><th scope="col">Tokens</th></tr>
+            </thead>
+            <tbody id="aBody"><tr><td colspan="6" class="muted">Load the model to score the phrasings.</td></tr></tbody>
+          </table>
+        </div>
+        <p class="muted" id="aNote"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="b-h">
+        <h2 id="b-h">B · Keyword-overlap traps</h2>
+        <p class="muted">
+          Each trap pairs a <strong>decoy</strong> that repeats the query's words with an <strong>answer</strong> that uses
+          different vocabulary. BM25 counts shared terms; the dense model compares meaning.
+        </p>
+        <div class="qe-chips" id="bChips" role="group" aria-label="Keyword trap presets"></div>
+        <div class="qe-field">
+          <label for="bQuery">Query</label>
+          <input id="bQuery" type="text" />
+        </div>
+        <div class="qe-grid">
+          <div class="qe-field">
+            <label for="bDecoy">Passage 1 — keyword decoy</label>
+            <textarea id="bDecoy" rows="3"></textarea>
+          </div>
+          <div class="qe-field">
+            <label for="bAnswer">Passage 2 — real answer</label>
+            <textarea id="bAnswer" rows="3"></textarea>
+          </div>
+        </div>
+        <div class="qe-toolbar">
+          <button id="bRun" type="button" disabled>Run this trap</button>
+          <button id="bRunAll" type="button" class="secondary" disabled>Run all 4 traps</button>
+        </div>
+        <div class="qe-grid">
+          <div class="qe-card" id="bBm25Card"><h3>BM25 picks…</h3><p class="muted" id="bBm25">–</p></div>
+          <div class="qe-card" id="bDenseCard"><h3>Multi-QA MiniLM picks…</h3><p class="muted" id="bDense">–</p></div>
+        </div>
+        <div class="qe-table-wrap">
+          <table>
+            <caption class="qe-sr-only">All keyword traps: which passage each ranker picked</caption>
+            <thead><tr><th scope="col">Trap</th><th scope="col">Keyword overlap (decoy / answer)</th><th scope="col">BM25</th><th scope="col">Dense cos (decoy / answer)</th><th scope="col">Dense</th></tr></thead>
+            <tbody id="bAllBody"><tr><td colspan="5" class="muted">Run all 4 traps to fill the scoreboard.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="c-h">
+        <h2 id="c-h">C · 512-token truncation inspector</h2>
+        <p class="muted">
+          The encoder sees at most 512 WordPiece tokens (and was trained on ≤ 250). A key sentence is buried after
+          repeated filler; move it deeper and shrink the budget to see when it falls off the end and the score collapses.
+        </p>
+        <div class="qe-field">
+          <label for="cQuery">Query</label>
+          <input id="cQuery" type="text" />
+        </div>
+        <div class="qe-toolbar">
+          <label class="qe-range">Filler blocks before the key sentence
+            <input id="cDepth" type="range" min="0" max="30" step="1" value="12" />
+            <output id="cDepthOut" for="cDepth">12</output>
+          </label>
+          <div class="qe-field">
+            <label for="cBudget">Token budget</label>
+            <select id="cBudget">
+              <option value="64">64</option>
+              <option value="128">128</option>
+              <option value="250">250 (training length)</option>
+              <option value="384">384</option>
+              <option value="512" selected>512 (hard max)</option>
+            </select>
+          </div>
+          <button id="cRun" type="button" disabled>Inspect truncation</button>
+        </div>
+        <div class="qe-budget" aria-hidden="true"><span class="qe-budget-kept" id="cKept"></span><span class="qe-budget-needle" id="cNeedle" hidden></span></div>
+        <p class="muted qe-mono" id="cBudgetCaption">Indigo = tokens kept by the budget · amber line = where the key sentence starts.</p>
+        <div class="qe-metrics">
+          <div class="qe-metric"><span>Document tokens</span><b id="cTotal">–</b></div>
+          <div class="qe-metric"><span>Kept by budget</span><b id="cUsed">–</b></div>
+          <div class="qe-metric"><span>Key sentence starts at</span><b id="cNeedlePos">–</b></div>
+          <div class="qe-metric"><span>cos(query, doc @ budget)</span><b id="cCosBudget">–</b></div>
+          <div class="qe-metric"><span>cos(query, doc @ 512)</span><b id="cCosFull">–</b></div>
+          <div class="qe-metric"><span>cos(query, key sentence)</span><b id="cCosNeedle">–</b></div>
+        </div>
+        <p id="cVerdict" class="muted"></p>
+        <details>
+          <summary>Show the WordPiece tokens (struck = dropped by the budget)</summary>
+          <div class="qe-toks" id="cTokens"></div>
+        </details>
+      </section>
+
+      <section class="panel" aria-labelledby="d-h">
+        <h2 id="d-h">D · Cosine ≡ dot product for unit vectors</h2>
+        <p class="muted">
+          The model card says to score with dot product <em>or</em> cosine. Embed two texts with and without the final L2
+          normalisation step: cosine is unchanged, and once vectors have length 1 the plain dot product equals it.
+        </p>
+        <div class="qe-grid">
+          <div class="qe-field"><label for="dA">Text A</label><input id="dA" type="text" value="How do I reset my password?" /></div>
+          <div class="qe-field"><label for="dB">Text B</label><input id="dB" type="text" value="Open Settings → Security and choose Forgot password to get a reset link." /></div>
+        </div>
+        <div class="qe-toolbar"><button id="dRun" type="button" disabled>Compare normalised vs raw</button></div>
+        <div class="qe-table-wrap">
+          <table>
+            <caption class="qe-sr-only">Norms, dot product and cosine with and without L2 normalisation</caption>
+            <thead><tr><th scope="col">Vectors</th><th scope="col">‖A‖</th><th scope="col">‖B‖</th><th scope="col">A · B</th><th scope="col">cos(A, B)</th><th scope="col">|cos − dot|</th></tr></thead>
+            <tbody id="dBody"><tr><td colspan="6" class="muted">Run the comparison.</td></tr></tbody>
+          </table>
+        </div>
+        <p id="dNote" class="muted"></p>
+        <details class="show-code" data-src="../qa-embed-core.mjs" data-lines="86-99" data-label="qa-embed-core.mjs — verifyCosineDotEquivalence()">
+          <summary>Show the code — verifying cosine ≡ dot product on the returned vectors</summary>
+        </details>
+        <details class="show-code" data-src="../worker.js" data-lines="105-131" data-label="worker.js — prepareTexts() token budget">
+          <summary>Show the code — exact WordPiece counting and budget truncation in worker.js</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a>. Runs locally via
+      <a href="https://github.com/huggingface/transformers.js" target="_blank" rel="noopener">🤗 Transformers.js</a>.
+      <a href="../">Back to Multi-QA MiniLM →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
+      import "/web-ai-showcase/lib/show-code.js";
+      import {
+        ASYMMETRY_PRESETS,
+        buildTruncationDoc,
+        cosineSimilarity,
+        dot,
+        KEYWORD_TRAPS,
+        keywordOverlap,
+        rankBm25,
+        TRUNCATION_PRESET,
+        verifyCosineDotEquivalence,
+      } from "../qa-embed-core.mjs";
+      import { el, QaEmbedEngine, renderTokenChips } from "../qa-embed.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new QaEmbedEngine();
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let aPreset = ASYMMETRY_PRESETS[0];
+      let bPreset = KEYWORD_TRAPS[0];
+
+      function setStatus(text, kind = "") {
+        const s = $("globalStatus");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function syncControls() {
+        for (const id of ["aRun", "bRun", "bRunAll", "cRun", "dRun"]) $(id).disabled = !modelReady || busy;
+        for (const b of document.querySelectorAll("#aChips button, #bChips button")) b.disabled = busy;
+      }
+
+      /** Run one experiment exclusively; stale results (after Release or a newer run) are dropped. */
+      async function exclusive(label, fn) {
+        if (!modelReady || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`${label}…`);
+        try {
+          const msg = await fn(() => mySeq === runSeq);
+          if (mySeq === runSeq) setStatus(msg || `${label} — done.`, "ok");
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`${label} failed: ${err?.message || err}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function chips(container, presets, active, onPick) {
+        container.replaceChildren(
+          ...presets.map((p) =>
+            el("button", { type: "button", class: "qe-chip", "aria-pressed": String(p.id === active.id), text: p.label, onclick: () => !busy && onPick(p) }),
+          ),
+        );
+        syncControls();
+      }
+
+      // ── A · phrasings ──
+      function applyA(p) {
+        aPreset = p;
+        $("aAnswer").value = p.answer;
+        $("aDistractor").value = p.distractor;
+        $("aPhrasings").replaceChildren(
+          ...p.phrasings.map((ph, i) =>
+            el("div", { class: "qe-field" }, [el("label", { for: `aPh${i}`, text: `${ph.kind} phrasing` }), el("input", { id: `aPh${i}`, type: "text", value: ph.text })]),
+          ),
+        );
+        chips($("aChips"), ASYMMETRY_PRESETS, aPreset, (np) => {
+          applyA(np);
+          runA();
+        });
+      }
+
+      function runA() {
+        const answer = $("aAnswer").value.trim();
+        const distractor = $("aDistractor").value.trim();
+        const kinds = aPreset.phrasings.map((ph) => ph.kind);
+        const phrasings = kinds.map((_, i) => $(`aPh${i}`).value.trim());
+        if (!answer || !distractor || phrasings.some((t) => !t)) return setStatus("Fill in the answer, distractor and all four phrasings.", "err");
+        return exclusive("Scoring four phrasings", async (fresh) => {
+          const res = await engine.embed([answer, distractor, ...phrasings]);
+          if (!fresh()) return;
+          const [va, vd, ...vq] = res.embeddings;
+          const rows = vq.map((v, i) => ({ kind: kinds[i], text: phrasings[i], ca: dot(v, va), cd: dot(v, vd), tok: res.tokenCounts[i + 2] }));
+          $("aBody").replaceChildren(
+            ...rows.map((r) =>
+              el("tr", {}, [
+                el("th", { scope: "row", text: r.kind }),
+                el("td", { text: r.text }),
+                el("td", { class: "qe-mono", text: r.ca.toFixed(4) }),
+                el("td", { class: "qe-mono", text: r.cd.toFixed(4) }),
+                el("td", { class: `qe-mono ${r.ca > r.cd ? "qe-good" : "qe-bad"}`, text: `${r.ca - r.cd >= 0 ? "+" : ""}${(r.ca - r.cd).toFixed(4)}` }),
+                el("td", { class: "qe-mono", text: String(r.tok) }),
+              ]),
+            ),
+          );
+          const best = rows.reduce((m, r) => (r.ca > m.ca ? r : m), rows[0]);
+          const q = rows.find((r) => r.kind === "Question");
+          const k = rows.find((r) => r.kind === "Keywords");
+          $("aNote").textContent =
+            `Highest answer score: ${best.kind} (${best.ca.toFixed(4)}). Question vs keywords: ${q.ca.toFixed(4)} vs ${k.ca.toFixed(4)}. ` +
+            `${rows.filter((r) => r.ca > r.cd).length}/4 phrasings prefer the real answer over the distractor · ${res.ms} ms for ${res.texts.length} texts.`;
+        });
+      }
+
+      // ── B · keyword traps ──
+      function applyB(p) {
+        bPreset = p;
+        $("bQuery").value = p.query;
+        $("bDecoy").value = p.decoy;
+        $("bAnswer").value = p.answer;
+        chips($("bChips"), KEYWORD_TRAPS, bPreset, (np) => {
+          applyB(np);
+          runB();
+        });
+      }
+
+      async function scoreTrap(query, decoy, answer) {
+        const bm = rankBm25([decoy, answer], query);
+        const bmScores = [0, 0];
+        for (const r of bm) bmScores[r.index] = r.score;
+        const res = await engine.embed([query, decoy, answer]);
+        const [vq, v1, v2] = res.embeddings;
+        return { bmScores, dense: [dot(vq, v1), dot(vq, v2)], overlap: [keywordOverlap(query, decoy), keywordOverlap(query, answer)], ms: res.ms };
+      }
+
+      function verdictCard(card, out, scores, label, fmt) {
+        const pick = scores[1] > scores[0] ? 1 : 0;
+        card.classList.toggle("is-win", pick === 1);
+        card.classList.toggle("is-lose", pick === 0);
+        out.textContent = `${pick === 1 ? "✓ the real answer" : "✗ the keyword decoy"} — ${label} decoy ${fmt(scores[0])} vs answer ${fmt(scores[1])}`;
+      }
+
+      function runB() {
+        const query = $("bQuery").value.trim();
+        const decoy = $("bDecoy").value.trim();
+        const answer = $("bAnswer").value.trim();
+        if (!query || !decoy || !answer) return setStatus("Fill in the query and both passages.", "err");
+        return exclusive("Running keyword trap", async (fresh) => {
+          const r = await scoreTrap(query, decoy, answer);
+          if (!fresh()) return;
+          verdictCard($("bBm25Card"), $("bBm25"), r.bmScores, "BM25", (v) => v.toFixed(2));
+          verdictCard($("bDenseCard"), $("bDense"), r.dense, "cos", (v) => v.toFixed(4));
+          $("bDense").textContent += ` · keyword overlap decoy ${(r.overlap[0] * 100).toFixed(0)}% vs answer ${(r.overlap[1] * 100).toFixed(0)}% · ${r.ms} ms`;
+        });
+      }
+
+      function runAllB() {
+        return exclusive("Running all keyword traps", async (fresh) => {
+          const rows = [];
+          for (const t of KEYWORD_TRAPS) {
+            const r = await scoreTrap(t.query, t.decoy, t.answer);
+            if (!fresh()) return;
+            rows.push({ t, r });
+          }
+          const pill = (ok) => el("span", { class: `qe-pill ${ok ? "is-good" : "is-bad"}`, text: ok ? "answer ✓" : "decoy ✗" });
+          $("bAllBody").replaceChildren(
+            ...rows.map(({ t, r }) =>
+              el("tr", {}, [
+                el("th", { scope: "row", text: t.label }),
+                el("td", { class: "qe-mono", text: `${(r.overlap[0] * 100).toFixed(0)}% / ${(r.overlap[1] * 100).toFixed(0)}%` }),
+                el("td", {}, [pill(r.bmScores[1] > r.bmScores[0]), ` ${r.bmScores[0].toFixed(2)} / ${r.bmScores[1].toFixed(2)}`]),
+                el("td", { class: "qe-mono", text: `${r.dense[0].toFixed(4)} / ${r.dense[1].toFixed(4)}` }),
+                el("td", {}, [pill(r.dense[1] > r.dense[0])]),
+              ]),
+            ),
+          );
+          const bmWins = rows.filter(({ r }) => r.bmScores[1] > r.bmScores[0]).length;
+          const dnWins = rows.filter(({ r }) => r.dense[1] > r.dense[0]).length;
+          return `Scoreboard: BM25 found the answer in ${bmWins}/4 traps, Multi-QA MiniLM in ${dnWins}/4.`;
+        });
+      }
+
+      // ── C · truncation ──
+      function runC() {
+        const query = $("cQuery").value.trim();
+        const depth = Number($("cDepth").value);
+        const budget = Number($("cBudget").value);
+        if (!query) return setStatus("Type a query for the truncation inspector.", "err");
+        const doc = buildTruncationDoc(depth);
+        return exclusive("Inspecting truncation", async (fresh) => {
+          const atBudget = await engine.embed([query, doc], { maxTokens: budget, inspectTokens: true });
+          if (!fresh()) return;
+          const full = await engine.embed([doc, TRUNCATION_PRESET.needle]);
+          if (!fresh()) return;
+          const total = atBudget.tokenCounts[1];
+          const needleTok = full.tokenCounts[1] - 2; // content tokens of the key sentence
+          const needleStart = total - 1 - needleTok; // position after [CLS] + filler
+          const used = atBudget.usedTokenCounts[1];
+          const vq = atBudget.embeddings[0];
+          const cosB = dot(vq, atBudget.embeddings[1]);
+          const cosF = cosineSimilarity(vq, full.embeddings[0]);
+          const cosN = cosineSimilarity(vq, full.embeddings[1]);
+          const view = Math.max(total, budget);
+          $("cKept").style.inlineSize = `${((Math.min(used, total) / view) * 100).toFixed(1)}%`;
+          $("cNeedle").hidden = false;
+          $("cNeedle").style.insetInlineStart = `${((needleStart / view) * 100).toFixed(1)}%`;
+          $("cTotal").textContent = `${total} tok`;
+          $("cUsed").textContent = `${used} / ${budget}`;
+          $("cNeedlePos").textContent = `token #${needleStart}`;
+          $("cCosBudget").textContent = cosB.toFixed(4);
+          $("cCosFull").textContent = cosF.toFixed(4);
+          $("cCosNeedle").textContent = cosN.toFixed(4);
+          const inside = needleStart + needleTok <= used - 1;
+          const v = $("cVerdict");
+          v.className = inside ? "qe-good" : "qe-bad";
+          v.textContent = inside
+            ? `The whole key sentence fits inside the ${budget}-token budget. Filler still dilutes the mean-pooled vector: ${cosB.toFixed(4)} vs ${cosN.toFixed(4)} for the sentence alone.`
+            : `The key sentence starts at token #${needleStart}, beyond what the ${budget}-token budget keeps — the model never sees it, so the score falls to ${cosB.toFixed(4)} (key sentence alone: ${cosN.toFixed(4)}).`;
+          renderTokenChips($("cTokens"), atBudget.tokens[1], { budget: used, limit: 600 });
+        });
+      }
+
+      // ── D · cosine vs dot ──
+      function runD() {
+        const a = $("dA").value.trim();
+        const b = $("dB").value.trim();
+        if (!a || !b) return setStatus("Fill in both texts.", "err");
+        return exclusive("Comparing normalised vs raw vectors", async (fresh) => {
+          const norm = await engine.embed([a, b]);
+          if (!fresh()) return;
+          const raw = await engine.embed([a, b], { normalize: false });
+          if (!fresh()) return;
+          const vn = verifyCosineDotEquivalence(norm.embeddings[0], norm.embeddings[1]);
+          const vr = verifyCosineDotEquivalence(raw.embeddings[0], raw.embeddings[1]);
+          const row = (label, v) =>
+            el("tr", {}, [
+              el("th", { scope: "row", text: label }),
+              el("td", { class: "qe-mono", text: v.normA.toFixed(4) }),
+              el("td", { class: "qe-mono", text: v.normB.toFixed(4) }),
+              el("td", { class: "qe-mono", text: v.dot.toFixed(4) }),
+              el("td", { class: "qe-mono", text: v.cos.toFixed(4) }),
+              el("td", { class: `qe-mono ${v.absDiff < 1e-4 ? "qe-good" : "qe-warn"}`, text: v.absDiff.toExponential(2) }),
+            ]);
+          $("dBody").replaceChildren(row("normalize: true (shipped)", vn), row("normalize: false (raw mean-pool)", vr));
+          $("dNote").textContent =
+            `Cosine is identical either way (${vn.cos.toFixed(6)} vs ${vr.cos.toFixed(6)}). Only the unit-length vectors make dot product equal cosine — ` +
+            `raw norms are ${vr.normA.toFixed(2)} and ${vr.normB.toFixed(2)}, so the raw dot product ${vr.dot.toFixed(3)} is not a similarity score.`;
+        });
+      }
+
+      $("aRun").addEventListener("click", runA);
+      $("bRun").addEventListener("click", runB);
+      $("bRunAll").addEventListener("click", runAllB);
+      $("cRun").addEventListener("click", runC);
+      $("dRun").addEventListener("click", runD);
+      $("cDepth").addEventListener("input", () => ($("cDepthOut").value = $("cDepth").value));
+
+      applyA(ASYMMETRY_PRESETS[0]);
+      applyB(KEYWORD_TRAPS[0]);
+      $("cQuery").value = TRUNCATION_PRESET.query;
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Multi-QA MiniLM-L6-cos-v1",
+        model: {
+          modelId: "Xenova/multi-qa-MiniLM-L6-cos-v1",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 22.97,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: async () => {
+          modelReady = true;
+          syncControls();
+          await runA();
+          await runB();
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          if (!err?.isDisposed) setStatus(`Model failed to load: ${err?.message || err}`, "err");
+        },
+        dispose: (inst, reason) => inst.dispose(reason),
+        onDispose: () => {
+          runSeq++;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Model released from memory.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq++;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
