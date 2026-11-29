@@ -675,6 +675,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/*", "video/*"],
     sampleLocalFile: "app.js",
   },
+  "contract.webai.show": {
+    mount: "/showcases/contract-desk",
+    name: "Contract Desk — Clause Risk Auditor, Entity Map & Due-Diligence Workbench · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "text/csv", "application/json"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {

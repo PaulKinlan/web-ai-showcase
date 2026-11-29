@@ -95,6 +95,18 @@ const MOTION_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const CONTRACT_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "text/plain": Object.freeze([".txt"]),
+      "text/markdown": Object.freeze([".md", ".markdown"]),
+      "text/csv": Object.freeze([".csv"]),
+      "application/json": Object.freeze([".json"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -350,6 +362,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🖐️",
     permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
     fileHandlers: MOTION_FILE_HANDLERS,
+  }),
+  "contract.webai.show": Object.freeze({
+    host: "contract.webai.show",
+    slug: "contract-desk",
+    mount: "/showcases/contract-desk",
+    name: "Contract Desk — Clause Risk Auditor, Entity Map & Due-Diligence Workbench · Web AI Showcase",
+    shortName: "Contract Desk",
+    description:
+      "Audit contract clauses locally in CPU WebAssembly by chaining DistilBERT-NER (65.8 MB), DeBERTa-v3 Zero-Shot NLI (87.3 MB), and DistilBERT SQuAD Extractive Q&A (67.0 MB) — 220 MB total, zero WebGPU required, zero bytes uploaded.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "⚖️",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: CONTRACT_FILE_HANDLERS,
   }),
 });
 
