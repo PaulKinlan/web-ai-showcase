@@ -592,6 +592,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
   }),
+  "portrait.webai.show": Object.freeze({
+    host: "portrait.webai.show",
+    slug: "portrait-studio",
+    mount: "/showcases/portrait-studio",
+    name: "Portrait Studio — Hair-Strand Matting & ICAO Passport / Badge Lab · Web AI Showcase",
+    shortName: "Portrait Studio",
+    description:
+      "Zero-egress CPU WebAssembly hair-strand matting and ICAO passport / ID badge lab (~32.30 MB base / ~39.57 MB with optional eDifFIQA biometric audit): YuNet 5-landmark eye leveling (0.23 MB), U-2-Netp portrait saliency trimap (4.57 MB), and ViTMatte-Small fine hair alpha matting (27.50 MB q8) with live 4x6-inch 300 DPI cut-guide print-sheet export.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🪪",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([

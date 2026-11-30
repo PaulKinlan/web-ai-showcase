@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-30T14:04:36.040Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-30T23:42:02.582Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **494** · scanned: **494** · unique HF repos health-checked: **640**
-  (490 cited · 468 weight-serving · 57 config/tokenizer-only)
+- Built routes: **500** · scanned: **500** · unique HF repos health-checked: **651**
+  (496 cited · 474 weight-serving · 57 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -234,6 +234,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `yolos-detection` (transformers.js, q8): `Xenova/detr-resnet-50`, `Xenova/yolos-tiny`
 - `marianmt-translation` (transformers.js, q8): `Xenova/opus-mt-en-de`
 - `nli-deberta-v3-small` (transformers.js, q8): `Xenova/nli-deberta-v3-small`
+- `pythia-70m-deduped` (unknown, q8): `Xenova/pythia-70m-deduped`
 - `mbert-language-detection` (transformers.js, q8): `onnx-community/language_detection-ONNX`
 - `language-identification` (transformers.js, q8): `onnx-community/xlm-roberta-base-language-detection-ONNX`
 - `multilingual-sentiment` (transformers.js, q8): `onnx-community/twitter-xlm-roberta-base-sentiment-ONNX`
@@ -275,6 +276,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `nougat-ocr` (transformers.js, q8): `Xenova/nougat-small`
 - `donut-docvqa` (transformers.js, q8): `Xenova/donut-base-finetuned-docvqa`
 - `clap-zero-shot-audio` (transformers.js, q8): `Xenova/clap-htsat-unfused`
+- `paraphrase-albert-small-v2` (transformers.js, int8): `Xenova/paraphrase-albert-small-v2`
 - `segformer-semantic` (transformers.js, q8): `Xenova/segformer-b0-finetuned-ade-512-512`
 - `mdeberta-zero-shot` (transformers.js, q8): `MoritzLaurer/mDeBERTa-v3-base-mnli-xnli`
 - `wav2vec2-xlsr-53-espeak-cv-ft` (transformers.js, q4): `air-air/xlsr-53-espeak-student-ONNX`
@@ -331,6 +333,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `dino-vits16` (unknown, q8): `Xenova/dino-vits16`
 - `camembert-ner` (transformers.js, q8): `Xenova/camembert-ner`
 - `rtdetr-v2-r18vd` (transformers.js, q8): `onnx-community/rtdetr_v2_r18vd-ONNX`
+- `rad-dino` (transformers.js, q8): `onnx-community/rad-dino-ONNX`
 - `opus-mt-ar-en` (transformers.js, q8): `Xenova/opus-mt-ar-en`
 - `deberta-v3-large-zeroshot-v2-0` (transformers.js, int8): `onnx-community/deberta-v3-large-zeroshot-v2.0-ONNX`
 - `chinese-roberta-wwm-fill-mask` (transformers.js, q8): `Xenova/bert-base-chinese`, `onnx-community/chinese-roberta-wwm-ext-ONNX`
@@ -373,11 +376,14 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `opus-mt-fr-es` (transformers.js, q8): `Xenova/opus-mt-fr-es`
 - `opus-mt-it-es` (transformers.js, q8): `Xenova/opus-mt-it-es`
 - `mobilevit-small` (transformers.js, fp32): `Xenova/mobilevit-small`
+- `wav2vec2-base-superb-er` (transformers.js, q4): `onnx-community/wav2vec2-base-superb-er-ONNX`
 - `opus-mt-ja-en` (transformers.js, q8): `Xenova/opus-mt-ja-en`
 - `distilbert-base-uncased-distilled-squad` (unknown, q8): `Xenova/distilbert-base-uncased-distilled-squad`
 - `bert-base-ner-uncased` (unknown, q8): `Xenova/bert-base-NER-uncased`
+- `neurobert-ner` (unknown, q8): `onnx-community/NeuroBERT-NER-ONNX`
 - `mobilenetv4-conv-small-e2400-r224-in1k` (transformers.js, fp32): `onnx-community/mobilenetv4_conv_small.e2400_r224_in1k`
 - `depth-anything-v2-large` (transformers.js, fp16): `onnx-community/depth-anything-v2-large`
+- `meiki-txt-recognition-v0` (raw-ort, fp32): `rtr46/meiki.txt.recognition.v0`
 - `pp-doclayoutv3` (raw-ort, fp32): `alex-dinh/PP-DocLayoutV3-ONNX`
 - `rtdetr-v2-r50vd` (unknown, q8): `onnx-community/rtdetr_r50vd`, `onnx-community/rtdetr_v2_r50vd-ONNX`
 - `swin-base-patch4-window7-224` (transformers.js, q8): `Xenova/swin-base-patch4-window7-224`

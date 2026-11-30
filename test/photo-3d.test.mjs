@@ -1123,7 +1123,7 @@ test("photo-3d sources: tokens only, zero innerHTML, literal modelIds, reused au
   assert.match(etWorker, /type: "embedded"/);
 });
 
-test("standalone PWA manifest declares image file_handlers; 3:2 900×600 WebP thumbnail exists", () => {
+test("standalone PWA manifest declares image file_handlers; 3:2 1080×720 WebP thumbnail exists", () => {
   const m = JSON.parse(read("showcases/photo-3d/manifest.webmanifest"));
   assert.equal(m.display, "standalone");
   assert.equal(m.start_url, "./");
@@ -1134,5 +1134,5 @@ test("standalone PWA manifest declares image file_handlers; 3:2 900×600 WebP th
   }
   const thumb = join(ROOT, "showcases/thumbs/photo-3d.webp");
   assert.ok(existsSync(thumb), "showcases/thumbs/photo-3d.webp missing");
-  assert.deepEqual(webpSize(readFileSync(thumb)), [900, 600]);
+  assert.deepEqual(webpSize(readFileSync(thumb)), [1080, 720]);
 });

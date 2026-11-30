@@ -278,9 +278,9 @@ test("cdt: VERSION_TOKEN carries a literal TAB byte and no engine-divergent cons
     "the break class must NOT exclude $ (1.21.0$evil and 1.21.0${x} must stay whole)");
 });
 
-test("cdt: clean tree fingerprints reconcile exactly (gate green, 19 reviewed entries)", () => {
+test("cdt: clean tree fingerprints reconcile exactly (gate green, 16 reviewed entries)", () => {
   const fps = JSON.parse(readFileSync(join(COPY_ROOT, "inventory/runtime-pin-prose-fingerprints.json"), "utf8"));
-  assert.equal(fps.fingerprints.length, 19, "the reviewed set is exactly the 19 known prose lines");
+  assert.equal(fps.fingerprints.length, 16, "the reviewed set is exactly the 16 known prose lines");
   const result = runGate();
   assert.equal(result.status, 0, `clean tree must pass with fingerprints: ${result.stderr}`);
 });

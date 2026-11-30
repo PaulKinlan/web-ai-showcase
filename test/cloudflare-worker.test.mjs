@@ -776,6 +776,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/*"],
     sampleLocalFile: "app.js",
   },
+  "portrait.webai.show": {
+    mount: "/showcases/portrait-studio",
+    name: "Portrait Studio — Hair-Strand Matting & ICAO Passport / Badge Lab · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -970,7 +977,7 @@ test("every allowlisted subdomain serves its real showcase HTML at / and /index.
         `${host} preserves existing <link rel="canonical">`,
       );
       // Inline SVG data URI icons (with ">" inside quotes) and local icon.svg must remain intact.
-      if (host === "sql.webai.show" || host === "room.webai.show") {
+      if (host === "sql.webai.show" || host === "room.webai.show" || host === "portrait.webai.show") {
         assert.match(
           html,
           /<link\b[^>]*rel="icon"[^>]*href="\/icon\.svg"/,

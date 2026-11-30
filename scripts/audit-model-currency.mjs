@@ -21,7 +21,7 @@
 // completeness claim. Network-dependent; an offline run reports `error` rather than guessing.
 
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -1384,7 +1384,7 @@ const md = [
 }
 
 const isMain = typeof process !== "undefined" && process.argv?.[1]
-  ? resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+  ? realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))
   : Boolean(import.meta.main);
 if (isMain) {
   main().catch((err) => {

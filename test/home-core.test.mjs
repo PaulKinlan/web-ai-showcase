@@ -332,7 +332,7 @@ test("homepage index.html and home.js uphold site-shell, token-only CSS, and zer
   assert.doesNotMatch(style, /var\(--(?:ok|err)\b/, "index.html CSS must use --good/--bad, never --ok/--err");
   assert.match(html, /class="site-shell-bar"[^>]*data-site-shell/);
   assert.match(html, /<h1>Every model, running in your browser\.<\/h1>/);
-  assert.match(html, /content="Search 494\+/);
+  assert.match(html, /content="Search 500\+/);
   assert.match(html, /id="density-toggle"/);
   assert.match(html, /data-density="compact"/);
   assert.match(style, /\.catalogue-section\s*\{[^}]*scroll-margin-top:\s*4\.5rem;/);
