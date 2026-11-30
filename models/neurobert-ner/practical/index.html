@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/neurobert-ner/practical/" />
+    <meta property="og:url" content="https://webai.show/models/neurobert-ner/practical/" />
+    <title>Practical: Offline Log &amp; Invoice Batch Entity Extractor · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Extract vendors, money, dates, people, and locations from invoices, audit logs, and CSV ledgers 100% offline with onnx-community/NeuroBERT-NER-ONNX (10.4 MB q8 WASM), Pause/Resume/Cancel controls, and OWASP formula-safe CSV + JSONL export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../neurobert.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📋</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="nb-skip-link">Skip to content</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">NeuroBERT-NER</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="NeuroBERT-NER use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: BIO &amp; Threshold Lab</a>
+      <a href="./" aria-current="page">Practical: Batch Extractor</a>
+      <a href="../wild/">Wild: Tokenization Stress</a>
+      <a href="../multi-model/">Multi-model: NER → Reranker</a>
+    </nav>
+
+    <header class="nb-header">
+      <p class="eyebrow">Practical · Zero-Egress Invoice &amp; Log Entity Queue · Pause/Resume/Cancel · OWASP CSV + JSONL</p>
+      <h1>Offline Log &amp; Invoice Batch Entity Extractor</h1>
+      <p class="lede">
+        Ingest AP invoices, compliance clauses, or incident logs (line-delimited <code>.txt</code>/<code>.log</code>,
+        RFC 4180 <code>.csv</code> with auto-column detection, or <code>.jsonl</code>) and extract all 18 OntoNotes
+        classes off the main thread in strict FIFO order — exporting <strong>OWASP formula-safe CSV</strong> and
+        <strong>JSONL</strong> entity ledgers with zero network upload.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="nb-loader-slot" id="model-loader"></div>
+
+      <section class="nb-card" aria-labelledby="batch-h">
+        <h2 id="batch-h">1. Batch Corpus Ingestion &amp; Queue Controls</h2>
+
+        <div class="nb-presets" id="corpusBar" role="group" aria-label="Starter business corpora"></div>
+
+        <div class="nb-editor-wrap" id="dropZone" style="margin-top:0.65rem">
+          <div class="nb-field">
+            <label for="bulkInput">Batch records (up to 100 rows · drop one or more .txt, .log, .csv, .jsonl files)</label>
+            <textarea id="bulkInput" class="nb-textarea nb-mono-input" rows="7" spellcheck="false"></textarea>
+          </div>
+          <div class="nb-field-head" style="margin-top:0.4rem">
+            <span id="parsePreview" class="nb-mono muted">Ready to parse records.</span>
+          </div>
+        </div>
+
+        <div class="nb-toolbar" style="margin-top:0.65rem">
+          <label class="nb-upload-label" id="uploadLabel" for="bulkFile">
+            <span>Open .txt / .log / .csv / .jsonl…</span>
+            <input
+              id="bulkFile"
+              type="file"
+              multiple
+              accept=".txt,.log,.md,.csv,.jsonl,.json,text/plain,text/csv,application/json"
+            />
+          </label>
+
+          <div class="nb-field" style="flex:0 1 13rem">
+            <label for="formatSelect">Input format</label>
+            <select id="formatSelect" class="nb-select">
+              <option value="lines" selected>Line-by-line (.txt / .log)</option>
+              <option value="csv">RFC 4180 CSV (Auto-Column)</option>
+              <option value="jsonl">JSON / JSONL</option>
+            </select>
+          </div>
+
+          <div class="nb-field" id="csvColWrap" style="flex:0 1 13rem" hidden>
+            <label for="csvColSelect">CSV text column</label>
+            <select id="csvColSelect" class="nb-select"></select>
+          </div>
+
+          <div class="nb-field" style="flex:0 1 11rem">
+            <div class="nb-field-head">
+              <label for="batchThresh">Confidence min</label>
+              <output id="batchThreshOut" for="batchThresh">0.35</output>
+            </div>
+            <input id="batchThresh" type="range" min="0" max="0.95" step="0.05" value="0.35" />
+          </div>
+        </div>
+
+        <div class="nb-toolbar" style="margin-top:0.65rem">
+          <button type="button" id="startBtn" disabled>Start Batch</button>
+          <button type="button" id="pauseBtn" class="secondary" disabled>Pause</button>
+          <button type="button" id="resumeBtn" class="secondary" disabled>Resume</button>
+          <button type="button" id="cancelBtn" class="secondary" disabled>Cancel</button>
+          <button type="button" id="exportCsvBtn" class="secondary" disabled>Export OWASP CSV</button>
+          <button type="button" id="exportJsonlBtn" class="secondary" disabled>Export JSONL</button>
+        </div>
+
+        <div class="nb-progress-wrap" aria-label="Batch progress">
+          <div class="nb-field-head">
+            <span id="progLabel" class="nb-mono muted">0 / 0 processed</span>
+            <span id="progPct" class="nb-mono muted">0%</span>
+          </div>
+          <div class="nb-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progBar">
+            <span class="nb-progress-fill" id="progFill"></span>
+          </div>
+        </div>
+
+        <p id="batchStatus" class="status" role="status" aria-live="polite">
+          Initialise NeuroBERT-NER above to run the offline invoice &amp; log extraction queue.
+        </p>
+
+        <div class="nb-metrics" style="margin-top:0.7rem" aria-label="Batch extraction metrics">
+          <div class="nb-metric"><span>Records done</span><strong id="pDone">–</strong></div>
+          <div class="nb-metric"><span>Total spans</span><strong id="pSpans">–</strong></div>
+          <div class="nb-metric"><span>Unique classes</span><strong id="pClasses">–</strong></div>
+          <div class="nb-metric"><span>Mean latency</span><strong id="pMeanMs">–</strong></div>
+          <div class="nb-metric"><span>Throughput</span><strong id="pRate">–</strong></div>
+          <div class="nb-metric"><span>NaN check</span><strong id="pNan">–</strong></div>
+        </div>
+      </section>
+
+      <section class="nb-grid-2" style="margin-top:0.9rem" aria-label="Extracted ledger and class summary">
+        <div class="nb-card" style="grid-column:1 / -1">
+          <h2>2. Extracted Entity Ledger</h2>
+          <div class="nb-table-wrap">
+            <table class="nb-table">
+              <caption class="nb-sr-only">Per-record extracted OntoNotes entities with latencies</caption>
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Extracted OntoNotes Entities</th>
+                  <th scope="col">Count</th>
+                  <th scope="col">Latency</th>
+                  <th scope="col">Source Excerpt</th>
+                </tr>
+              </thead>
+              <tbody id="ledgerTbody">
+                <tr><td colspan="5" class="muted">Start the batch queue above to populate the entity ledger.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel nb-below-fold" aria-labelledby="rollup-h" style="margin-top:1rem">
+        <h2 id="rollup-h" style="margin-top:0;border:0;padding:0">3. Aggregated Class Rollup &amp; OWASP Export Code</h2>
+        <div id="batchDistHost" aria-live="polite">
+          <p class="muted" style="margin:0">Class distribution across processed records will appear here.</p>
+        </div>
+
+        <details class="show-code" data-src="../neurobert-core.mjs" data-lines="897-951" style="margin-top:1rem">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>neurobert-core.mjs</code> — <code>formatEntitiesCsv()</code> (OWASP formula-safe CSV ledger)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild Tokenization Stress Suite →</a>
+    </footer>
+
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        computeClassDistribution,
+        formatEntitiesCsv,
+        formatEntitiesJsonl,
+        mergeBioSubwords,
+        parseBatchInput,
+        PRACTICAL_CORPORA,
+      } from "../neurobert-core.mjs";
+      import {
+        el,
+        isDisposedError,
+        NeuroBertEngine,
+        readTextFile,
+        renderClassBars,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireTextFileDrop,
+        yieldToMain,
+      } from "../neurobert.js";
+
+      const $ = (id) => document.getElementById(id);
+
+      const engine = new NeuroBertEngine();
+      let modelReady = false;
+      let activeCorpusId = PRACTICAL_CORPORA[0].id;
+      let parsedRecords = [];
+      let completedRecords = [];
+
+      // Explicit batch queue state machine: idle | running | paused | cancelled | done
+      let queueState = "idle";
+      let batchToken = 0;
+      let resumeResolver = null;
+
+      function setStatus(msg, isErr = false) {
+        const s = $("batchStatus");
+        s.textContent = msg;
+        s.classList.toggle("err", Boolean(isErr));
+      }
+
+      function updateProgress(done, total) {
+        const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+        $("progLabel").textContent = `${done} / ${total} processed`;
+        $("progPct").textContent = `${pct}%`;
+        $("progBar").setAttribute("aria-valuenow", String(pct));
+        $("progFill").style.inlineSize = `${pct}%`;
+      }
+
+      function syncControls() {
+        const isRunning = queueState === "running";
+        const isPaused = queueState === "paused";
+        const isActive = isRunning || isPaused;
+
+        $("startBtn").disabled = !modelReady || isActive || parsedRecords.length === 0;
+        $("pauseBtn").disabled = !isRunning;
+        $("resumeBtn").disabled = !isPaused;
+        $("cancelBtn").disabled = !isActive;
+
+        const hasOut = completedRecords.length > 0;
+        $("exportCsvBtn").disabled = !hasOut;
+        $("exportJsonlBtn").disabled = !hasOut;
+        $("bulkFile").disabled = isActive;
+        $("uploadLabel").setAttribute("aria-disabled", String(isActive));
+      }
+
+      function reparseInput() {
+        const format = $("formatSelect").value;
+        const selectedCol = $("csvColWrap").hidden ? null : Number($("csvColSelect").value);
+        try {
+          const parsed = parseBatchInput($("bulkInput").value, format, { csvColIndex: selectedCol });
+          parsedRecords = parsed.records;
+          if (format === "csv" && parsed.columns.length > 0) {
+            $("csvColWrap").hidden = false;
+            $("csvColSelect").replaceChildren(
+              ...parsed.columns.map((c, idx) =>
+                el("option", { value: String(idx), selected: idx === parsed.selectedCol }, `${idx + 1}. ${c}`)
+              ),
+            );
+          } else {
+            $("csvColWrap").hidden = true;
+          }
+          $("parsePreview").textContent = `Parsed ${parsedRecords.length} record(s) (${format.toUpperCase()}).`;
+        } catch (err) {
+          parsedRecords = [];
+          $("parsePreview").textContent = `Parse error: ${err?.message || err}`;
+        }
+        syncControls();
+      }
+
+      function renderCorpora() {
+        $("corpusBar").replaceChildren(
+          ...PRACTICAL_CORPORA.map((c) =>
+            el(
+              "button",
+              {
+                type: "button",
+                className: "nb-preset",
+                "aria-pressed": c.id === activeCorpusId ? "true" : "false",
+                onClick: () => {
+                  if (queueState === "running" || queueState === "paused") return;
+                  activeCorpusId = c.id;
+                  $("formatSelect").value = c.format;
+                  $("csvColWrap").hidden = true;
+                  $("bulkInput").value = c.text;
+                  renderCorpora();
+                  reparseInput();
+                },
+              },
+              c.label,
+            )
+          ),
+        );
+      }
+
+      function renderLedger() {
+        const tbody = $("ledgerTbody");
+        if (!completedRecords.length) {
+          tbody.replaceChildren(
+            el("tr", null, el("td", { colspan: "5", className: "muted" }, "Start the batch queue above to populate the entity ledger.")),
+          );
+          renderClassBars($("batchDistHost"), []);
+          return;
+        }
+
+        const allSpans = [];
+        let totalMs = 0;
+        let nanTotal = 0;
+        const frag = document.createDocumentFragment();
+
+        for (const rec of completedRecords) {
+          totalMs += rec.inferMs || 0;
+          nanTotal += rec.nanCount || 0;
+          allSpans.push(...rec.spans);
+
+          const entityWrap = el(
+            "div",
+            { style: { display: "flex", flexWrap: "wrap", gap: "0.3rem" } },
+            ...(rec.spans.length
+              ? rec.spans.map((s) =>
+                  el(
+                    "span",
+                    { className: `nb-type-code nb-grp-${s.group}`, title: `${s.type} ${(s.score * 100).toFixed(1)}%` },
+                    `${s.type}: ${s.text}`,
+                  )
+                )
+              : [el("span", { className: "muted" }, "No entities above threshold")]),
+          );
+
+          const excerpt = rec.text.length > 92 ? `${rec.text.slice(0, 91)}…` : rec.text;
+          frag.append(
+            el(
+              "tr",
+              null,
+              el("td", { className: "nb-mono" }, rec.id),
+              el("td", null, entityWrap),
+              el("td", { className: "nb-mono" }, String(rec.spans.length)),
+              el("td", { className: "nb-mono" }, `${rec.inferMs} ms`),
+              el("td", { style: { fontSize: "0.8rem" } }, excerpt),
+            ),
+          );
+        }
+
+        tbody.replaceChildren(frag);
+        const dist = computeClassDistribution(allSpans);
+        renderClassBars($("batchDistHost"), dist);
+
+        const meanMs = completedRecords.length ? Math.round(totalMs / completedRecords.length) : 0;
+        const rate = totalMs > 0 ? ((completedRecords.length * 1000) / totalMs).toFixed(1) : "–";
+        $("pDone").textContent = `${completedRecords.length} / ${parsedRecords.length}`;
+        $("pSpans").textContent = String(allSpans.length);
+        $("pClasses").textContent = String(dist.length);
+        $("pMeanMs").textContent = `${meanMs} ms`;
+        $("pRate").textContent = rate === "–" ? "–" : `${rate} docs/s`;
+        $("pNan").textContent = String(nanTotal);
+      }
+
+      async function waitIfPaused(myToken) {
+        while (queueState === "paused" && myToken === batchToken) {
+          await new Promise((resolve) => {
+            resumeResolver = resolve;
+          });
+        }
+      }
+
+      async function runBatch() {
+        if (!modelReady || !parsedRecords.length) return;
+        const myToken = ++batchToken;
+        const threshold = Number($("batchThresh").value);
+        completedRecords = [];
+        queueState = "running";
+        updateProgress(0, parsedRecords.length);
+        renderLedger();
+        syncControls();
+        setStatus(`Running offline batch extraction across ${parsedRecords.length} record(s)…`);
+
+        try {
+          for (let i = 0; i < parsedRecords.length; i++) {
+            if (myToken !== batchToken || queueState === "cancelled") break;
+            if (queueState === "paused") {
+              await waitIfPaused(myToken);
+              if (myToken !== batchToken || queueState === "cancelled") break;
+            }
+
+            const rec = parsedRecords[i];
+            const res = await engine.extract(rec.text, { includeAllTokens: false, threshold: 0 });
+            if (myToken !== batchToken || queueState === "cancelled") break;
+
+            const merged = mergeBioSubwords(rec.text, res.rawTokens, {
+              threshold,
+              mode: "bio-merged",
+              aggregation: "mean",
+            });
+
+            completedRecords.push({
+              id: rec.id,
+              text: rec.text,
+              inferMs: res.inferMs,
+              nanCount: merged.stats.nanCount,
+              spans: merged.spans,
+            });
+            updateProgress(completedRecords.length, parsedRecords.length);
+            renderLedger();
+            await yieldToMain();
+          }
+
+          if (myToken !== batchToken) return;
+          if (queueState === "cancelled") {
+            setStatus(
+              `Batch cancelled after ${completedRecords.length} / ${parsedRecords.length} record(s). Completed rows remain exportable.`,
+            );
+          } else {
+            queueState = "done";
+            const totalSpans = completedRecords.reduce((a, r) => a + r.spans.length, 0);
+            setStatus(
+              `Batch complete: ${completedRecords.length} / ${parsedRecords.length} record(s), ${totalSpans} OntoNotes entity span(s) extracted locally.`,
+            );
+          }
+        } catch (err) {
+          if (isDisposedError(err)) return;
+          queueState = "idle";
+          setStatus(`Batch error: ${err?.message || err}`, true);
+        } finally {
+          if (myToken === batchToken && queueState === "running") {
+            queueState = "idle";
+          }
+          syncControls();
+        }
+      }
+
+      $("startBtn").addEventListener("click", runBatch);
+      $("pauseBtn").addEventListener("click", () => {
+        if (queueState !== "running") return;
+        queueState = "paused";
+        setStatus(`Paused at ${completedRecords.length} / ${parsedRecords.length} record(s). Click Resume or Cancel.`);
+        syncControls();
+      });
+      $("resumeBtn").addEventListener("click", () => {
+        if (queueState !== "paused") return;
+        queueState = "running";
+        setStatus(`Resumed batch extraction (${completedRecords.length} / ${parsedRecords.length})…`);
+        syncControls();
+        const r = resumeResolver;
+        resumeResolver = null;
+        r?.();
+      });
+      $("cancelBtn").addEventListener("click", () => {
+        if (queueState !== "running" && queueState !== "paused") return;
+        queueState = "cancelled";
+        const r = resumeResolver;
+        resumeResolver = null;
+        r?.();
+        setStatus(`Cancelled at ${completedRecords.length} / ${parsedRecords.length} record(s).`);
+        syncControls();
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!completedRecords.length) return;
+        const csv = formatEntitiesCsv(completedRecords);
+        const bytes = triggerBlobDownload(csv, "neurobert-ner-batch-ledger.csv", "text/csv;charset=utf-8");
+        setStatus(`Exported OWASP formula-safe CSV (${completedRecords.length} records, ${bytes} bytes).`);
+      });
+
+      $("exportJsonlBtn").addEventListener("click", () => {
+        if (!completedRecords.length) return;
+        const jsonl = formatEntitiesJsonl(completedRecords);
+        const bytes = triggerBlobDownload(jsonl, "neurobert-ner-batch-ledger.jsonl", "application/x-ndjson;charset=utf-8");
+        setStatus(`Exported JSONL entity ledger (${completedRecords.length} lines, ${bytes} bytes).`);
+      });
+
+      $("formatSelect").addEventListener("change", () => {
+        $("csvColWrap").hidden = true;
+        reparseInput();
+      });
+      $("csvColSelect").addEventListener("change", reparseInput);
+      $("bulkInput").addEventListener("input", reparseInput);
+      $("batchThresh").addEventListener("input", () => {
+        $("batchThreshOut").textContent = Number($("batchThresh").value).toFixed(2);
+      });
+
+      wireTextFileDrop({
+        dropZone: $("dropZone"),
+        fileInput: $("bulkFile"),
+        onFiles: async (files) => {
+          if (queueState === "running" || queueState === "paused") return;
+          try {
+            const chunks = [];
+            for (const f of files) {
+              chunks.push(await readTextFile(f));
+            }
+            const first = files[0].name.toLowerCase();
+            if (first.endsWith(".csv")) $("formatSelect").value = "csv";
+            else if (first.endsWith(".json") || first.endsWith(".jsonl")) $("formatSelect").value = "jsonl";
+            else $("formatSelect").value = "lines";
+            $("csvColWrap").hidden = true;
+            $("bulkInput").value = chunks.join("\n").trim();
+            activeCorpusId = "";
+            renderCorpora();
+            reparseInput();
+            setStatus(`Loaded ${files.length} local file(s) (${parsedRecords.length} records ready).`);
+          } catch (err) {
+            setStatus(err?.message || String(err), true);
+          }
+        },
+      });
+
+      $("bulkInput").value = PRACTICAL_CORPORA[0].text;
+      $("formatSelect").value = PRACTICAL_CORPORA[0].format;
+      renderCorpora();
+      reparseInput();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/NeuroBERT-NER-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 10.4,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runBatch();
+        },
+        dispose: async () => {
+          batchToken += 1;
+          queueState = "idle";
+          const r = resumeResolver;
+          resumeResolver = null;
+          r?.();
+          modelReady = false;
+          engine.dispose("Practical batch queue released NeuroBERT-NER");
+        },
+        onDispose: () => {
+          modelReady = false;
+          queueState = "idle";
+          setStatus("Model released from memory (cached locally).");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        batchToken += 1;
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/neurobert-ner/basics/" />
+    <meta property="og:url" content="https://webai.show/models/neurobert-ner/basics/" />
+    <title>Basics: NeuroBERT-NER Threshold &amp; BIO-Merge Lab · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare raw WordPiece subword BIO detections against merged entity spans, scrub confidence thresholds and score aggregators at 0 ms, and inspect the 18-class OntoNotes distribution using onnx-community/NeuroBERT-NER-ONNX (10.4 MB q8 WASM)."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../neurobert.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="nb-skip-link">Skip to content</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">NeuroBERT-NER</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="NeuroBERT-NER use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: BIO &amp; Threshold Lab</a>
+      <a href="../practical/">Practical: Batch Extractor</a>
+      <a href="../wild/">Wild: Tokenization Stress</a>
+      <a href="../multi-model/">Multi-model: NER → Reranker</a>
+    </nav>
+
+    <header class="nb-header">
+      <p class="eyebrow">Basics · Raw WordPiece Subwords vs BIO-Merged Spans · 18-Class OntoNotes Lab · 10.4 MB WASM q8</p>
+      <h1>Threshold &amp; BIO-Merge Lab</h1>
+      <p class="lede">
+        See how Transformers.js 3.7.5 emits subword-level BIO predictions (such as <code>ac</code> + <code>##me</code>
+        or <code>202</code> + <code>##6</code>) and experiment at <strong>0 ms</strong> with confidence cutoffs,
+        score aggregation (mean / min / first / max), orphan <code>I-*</code> handling, and all 18 OntoNotes entity classes.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="nb-loader-slot" id="model-loader"></div>
+
+      <section class="nb-card" aria-labelledby="lab-h">
+        <h2 id="lab-h">1. Passage &amp; Live 0 ms Post-Processing Controls</h2>
+
+        <div class="nb-presets" id="presetBar" role="group" aria-label="BIO lab presets"></div>
+        <div class="nb-note" id="presetNote" role="note"></div>
+
+        <div class="nb-field">
+          <label for="labInput">Input English text</label>
+          <textarea id="labInput" class="nb-textarea" rows="3" spellcheck="false"></textarea>
+        </div>
+
+        <div class="nb-grid-2" style="margin-top:0.65rem">
+          <div class="nb-field">
+            <div class="nb-field-head">
+              <label for="threshSlider">Confidence threshold (0 ms re-filter)</label>
+              <output id="threshOut" for="threshSlider">0.35</output>
+            </div>
+            <input id="threshSlider" type="range" min="0" max="0.95" step="0.05" value="0.35" />
+          </div>
+
+          <div class="nb-field">
+            <label for="aggSelect">Multi-token span score aggregation</label>
+            <select id="aggSelect" class="nb-select">
+              <option value="mean" selected>Mean across constituent subwords</option>
+              <option value="first">First subword (B- anchor token)</option>
+              <option value="min">Minimum (strictest bottleneck token)</option>
+              <option value="max">Maximum (strongest token)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="nb-toolbar" style="margin-top:0.65rem">
+          <div class="nb-seg" role="group" aria-label="BIO merge strategy">
+            <button type="button" data-mode="bio-merged" aria-pressed="true">BIO + ## Merged</button>
+            <button type="button" data-mode="subword-glued" aria-pressed="false">## Glued Only</button>
+            <button type="button" data-mode="raw-subwords" aria-pressed="false">Raw Subwords</button>
+          </div>
+          <label class="nb-check-label" for="orphanCheck">
+            <input id="orphanCheck" type="checkbox" checked />
+            <span>Promote orphan <code>I-*</code> tags</span>
+          </label>
+          <label class="nb-check-label" for="includeOCheck">
+            <input id="includeOCheck" type="checkbox" checked />
+            <span>Include <code>O</code> tokens in raw table</span>
+          </label>
+          <button type="button" id="runLabBtn" disabled>Run Token Classifier</button>
+        </div>
+
+        <p id="labStatus" class="status" role="status" aria-live="polite">
+          Initialise NeuroBERT-NER above to compare raw WordPiece subwords against BIO-merged spans.
+        </p>
+
+        <div class="nb-metrics" style="margin-top:0.7rem" aria-label="Comparison metrics">
+          <div class="nb-metric"><span>Inference ms</span><strong id="bInfer">–</strong></div>
+          <div class="nb-metric"><span>All WordPiece toks</span><strong id="bAllToks">–</strong></div>
+          <div class="nb-metric"><span>Non-O subwords</span><strong id="bNonO">–</strong></div>
+          <div class="nb-metric"><span>Merged spans</span><strong id="bSpans">–</strong></div>
+          <div class="nb-metric"><span>Subword splits (##)</span><strong id="bSplits">–</strong></div>
+          <div class="nb-metric"><span>Orphan I-* count</span><strong id="bOrphan">–</strong></div>
+        </div>
+      </section>
+
+      <section class="nb-grid-2" style="margin-top:0.9rem" aria-label="Raw subwords versus merged spans comparison">
+        <div class="nb-card">
+          <h2>Raw WordPiece BIO Stream</h2>
+          <p class="muted" style="margin:0 0 0.55rem;font-size:0.82rem">
+            Exact subword output from <code>pipeline("token-classification", ...)</code>. Rows tinted amber are
+            <code>##</code> continuations glued during span assembly.
+          </p>
+          <div class="nb-table-wrap">
+            <table class="nb-table">
+              <caption class="nb-sr-only">Raw WordPiece subword tokens with BIO tags and scores</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Idx</th>
+                  <th scope="col">Token</th>
+                  <th scope="col">BIO</th>
+                  <th scope="col">Score</th>
+                  <th scope="col">##</th>
+                  <th scope="col">Offsets</th>
+                </tr>
+              </thead>
+              <tbody id="rawTbody">
+                <tr><td colspan="6" class="muted">Awaiting live inference…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="nb-card">
+          <h2>Merged Entity Spans (<span id="modeBadge">bio-merged</span>)</h2>
+          <div id="mergedPreview" class="nb-doc-surface" style="margin-bottom:0.65rem" aria-live="polite">
+            <span class="muted">Merged spans will appear here.</span>
+          </div>
+          <div class="nb-table-wrap">
+            <table class="nb-table">
+              <caption class="nb-sr-only">Merged OntoNotes entity spans and subword counts</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Entity</th>
+                  <th scope="col">Class</th>
+                  <th scope="col">Score</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">Flags</th>
+                </tr>
+              </thead>
+              <tbody id="mergedTbody">
+                <tr><td colspan="5" class="muted">Awaiting live inference…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel nb-below-fold" aria-labelledby="matrix-h" style="margin-top:1rem">
+        <h2 id="matrix-h" style="margin-top:0;border:0;padding:0">2. Full 18-Class OntoNotes Coverage Matrix</h2>
+        <p class="muted" style="margin-top:0">
+          Every OntoNotes entity class supported by NeuroBERT-NER (36 B-/I- tags + O). Active classes detected in the
+          current text are highlighted with live hit counts and mean scores.
+        </p>
+        <div id="classMatrix" class="nb-class-matrix" aria-live="polite"></div>
+
+        <details class="show-code" data-src="../neurobert-core.mjs" data-lines="208-307" style="margin-top:1rem">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>neurobert-core.mjs</code> — <code>alignTokensToText()</code> (uncased WordPiece offset alignment)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical Batch Extractor →</a>
+    </footer>
+
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        alignTokensToText,
+        BASICS_PRESETS,
+        computeClassDistribution,
+        mergeBioSubwords,
+      } from "../neurobert-core.mjs";
+      import {
+        el,
+        isDisposedError,
+        NeuroBertEngine,
+        renderAnnotatedDocument,
+        renderBioTokenRows,
+      } from "../neurobert.js";
+
+      const $ = (id) => document.getElementById(id);
+
+      const engine = new NeuroBertEngine();
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+
+      let activePresetId = BASICS_PRESETS[0].id;
+      let mergeMode = "bio-merged";
+      let lastRes = null;
+
+      function setStatus(msg, isErr = false) {
+        const s = $("labStatus");
+        s.textContent = msg;
+        s.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        $("runLabBtn").disabled = !modelReady || busy;
+      }
+
+      function renderPresets() {
+        $("presetBar").replaceChildren(
+          ...BASICS_PRESETS.map((p) =>
+            el(
+              "button",
+              {
+                type: "button",
+                className: "nb-preset",
+                "aria-pressed": p.id === activePresetId ? "true" : "false",
+                onClick: () => {
+                  activePresetId = p.id;
+                  $("labInput").value = p.text;
+                  $("presetNote").textContent = p.note;
+                  renderPresets();
+                  if (modelReady && !busy) runLab();
+                },
+              },
+              p.label,
+            )
+          ),
+        );
+      }
+
+      function renderMatrix(spans) {
+        const dist = computeClassDistribution(spans, { includeZero: true });
+        $("classMatrix").replaceChildren(
+          ...dist.map((d) =>
+            el(
+              "div",
+              { className: `nb-class-cell${d.count > 0 ? " is-hit" : ""}` },
+              el(
+                "div",
+                { className: "nb-class-cell-head" },
+                el("span", { className: `nb-type-code nb-grp-${d.group}` }, d.type),
+                el("strong", { className: "nb-mono" }, String(d.count)),
+              ),
+              el(
+                "small",
+                null,
+                d.count > 0
+                  ? `${d.sharePct.toFixed(1)}% share · avg ${(d.meanScore * 100).toFixed(1)}%`
+                  : `${d.label} · 0 hits`,
+              ),
+            )
+          ),
+        );
+      }
+
+      function recomputeLabView() {
+        if (!lastRes) return;
+        const threshold = Number($("threshSlider").value);
+        const aggregation = $("aggSelect").value;
+        const promoteOrphanI = $("orphanCheck").checked;
+        const showO = $("includeOCheck").checked;
+
+        $("threshOut").textContent = threshold.toFixed(2);
+        $("modeBadge").textContent = mergeMode;
+
+        const merged = mergeBioSubwords(lastRes.text, lastRes.rawTokens, {
+          threshold,
+          aggregation,
+          mode: mergeMode,
+          promoteOrphanI,
+        });
+
+        const rawAligned = alignTokensToText(
+          lastRes.text,
+          showO ? lastRes.allTokens : lastRes.rawTokens,
+        );
+        renderBioTokenRows($("rawTbody"), rawAligned, { emptyText: "No tokens returned." });
+
+        renderAnnotatedDocument($("mergedPreview"), lastRes.text, merged.spans, {
+          emptyMessage: "No spans above threshold.",
+        });
+
+        const tbody = $("mergedTbody");
+        if (!merged.spans.length) {
+          tbody.replaceChildren(
+            el("tr", null, el("td", { colspan: "5", className: "muted" }, "No entity spans meet the active threshold/filter.")),
+          );
+        } else {
+          tbody.replaceChildren(
+            ...merged.spans.map((s) => {
+              const flags = [];
+              if (s.hasSubwordSplit) flags.push(`${s.subwordCount} ##`);
+              if (s.orphanI) flags.push("orphan-I");
+              return el(
+                "tr",
+                null,
+                el("td", null, el("strong", null, s.text)),
+                el("td", null, el("span", { className: `nb-type-code nb-grp-${s.group}` }, s.type)),
+                el("td", { className: "nb-mono" }, `${(s.score * 100).toFixed(1)}%`),
+                el("td", { className: "nb-mono" }, String(s.tokenCount)),
+                el("td", { className: "nb-mono" }, flags.length ? flags.join(", ") : "clean"),
+              );
+            }),
+          );
+        }
+
+        renderMatrix(merged.spans);
+
+        $("bInfer").textContent = `${lastRes.inferMs} ms`;
+        $("bAllToks").textContent = String(lastRes.allTokens.length);
+        $("bNonO").textContent = String(lastRes.rawTokens.length);
+        $("bSpans").textContent = String(merged.spans.length);
+        $("bSplits").textContent = String(merged.stats.rawSubwordPieces);
+        $("bOrphan").textContent = String(merged.stats.orphanICount);
+      }
+
+      async function runLab() {
+        if (!modelReady || busy) return;
+        const text = $("labInput").value.trim();
+        if (!text) {
+          setStatus("Enter English text to inspect BIO subwords.", true);
+          return;
+        }
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus("Running full-token NeuroBERT-NER WASM pass…");
+        try {
+          const res = await engine.extract(text, { includeAllTokens: true, threshold: 0 });
+          if (mySeq !== runSeq) return;
+          lastRes = res;
+          recomputeLabView();
+          setStatus(
+            `Scored ${res.allTokens.length} WordPiece tokens (${res.rawTokens.length} non-O) in ${res.inferMs} ms WASM — scrub threshold or merge mode at 0 ms.`,
+          );
+        } catch (err) {
+          if (isDisposedError(err)) return;
+          setStatus(`Lab inference failed: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      for (const btn of document.querySelectorAll("[data-mode]")) {
+        btn.addEventListener("click", () => {
+          mergeMode = btn.dataset.mode;
+          for (const other of document.querySelectorAll("[data-mode]")) {
+            other.setAttribute("aria-pressed", other === btn ? "true" : "false");
+          }
+          recomputeLabView();
+        });
+      }
+
+      $("threshSlider").addEventListener("input", recomputeLabView);
+      $("aggSelect").addEventListener("change", recomputeLabView);
+      $("orphanCheck").addEventListener("change", recomputeLabView);
+      $("includeOCheck").addEventListener("change", recomputeLabView);
+      $("runLabBtn").addEventListener("click", runLab);
+
+      $("labInput").value = BASICS_PRESETS[0].text;
+      $("presetNote").textContent = BASICS_PRESETS[0].note;
+      renderPresets();
+      renderMatrix([]);
+      syncControls();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/NeuroBERT-NER-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: 10.4,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          runLab();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Basics lab released NeuroBERT-NER");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          setStatus("Model released from memory (cached locally).");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
