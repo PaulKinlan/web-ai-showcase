@@ -89,7 +89,7 @@ The blocked families in `AGENTS.md` (e.g. `pegasus`, `gliner`, `got-ocr2`, `layo
 
 1. **Separation of Concerns**: Never combine the Transformers.js shared pin upgrade with raw-ORT (`onnxruntime-web`) upgrades. Raw-ORT consolidation (`web-ai-showcase-62m`) remains on its own track.
 2. **Durable-Demo Contract**: No route may be broken by an upgrade. If a route fails under 4.3.0, it must be held at 3.7.5 via the local override hatch with documented evidence.
-3. **Gate Enforcement**: Every local pin or shared pin change must pass `scripts/audit-model-currency.mjs --check` and `deno task gate`.
+3. **Gate Enforcement**: Every local pin or shared pin change must pass `scripts/audit-model-currency.mjs --check` and `npm run gate`.
 
 ---
 
@@ -159,3 +159,36 @@ With Hugging Face CDN throughput recovered (`~2.3–3.6 MB/s`), all 4 medium-siz
 - **Retain under `"4.2.0"` (only the 2 multi-GB routes remain pending high-bandwidth live verification):**
   - `apertus-1-5b` (`1,867.0 MB` WASM `q4`)
   - `qwen2.5-vl` (`3,755.0 MB` WebGPU `q4f16` + `fp16`)
+
+---
+
+## 7. Phase 3 & Phase 5 Execution Log (2026-11-30)
+
+Full evidence recorded in `reports/transformers-v4-phase3-phase5-probe.md` and `reports/transformers-v4-phase3-phase5-probe.json` (read-only live headless Google Chrome probes using Keychain-safe flags and Apple Silicon `apple / metal-3` WebGPU with `shader-f16: true`, 120s hard timeout per live probe).
+
+### 7.1 Shared Pin Decision — `HOLD_3_7_5`
+
+- **Shared `lib/webai.js` (`TRANSFORMERS_URL`) remains pinned at `3.7.5` (`HOLD_3_7_5`).**
+- **Blocking regression (`smolvlm-vision-language` / `HuggingFaceTB/SmolVLM-256M-Instruct`):** On identical `AutoProcessor` inputs (`input_ids [1, 81]`, `pixel_values [1, 1, 3, 512, 512]`, `pixel_attention_mask [1, 1, 512, 512]`) and the identical `apple / metal-3` WebGPU adapter:
+  - `3.7.5` (`q4f16`, 180s cap): **PASS** (`439 ms` infer, `359 ms` TTFT, `14` tokens, `" There are many trees, grass, and bushes in the forest."`).
+  - `4.3.0`: **REGRESSION** across multiple runs — `q4f16` on `sample-river.jpg` produced deterministic repeating output (`" The background music you can be found in the background music..."`, twice), stalled in prefill on `sample-cats.jpg`, and stalled after token 1 on `q4`.
+- **Blast radius:** `439` model directories (including `294 / 409` built declared `transformers.js` routes) and `6` showcases import from `lib/webai.js`, including **9 shared-pin WebGPU `image-text-to-text` routes** exposed to the v4 native C++ WebGPU EP rewrite.
+
+### 7.2 Passing & Timed-Out Phase 3 Probes on `4.3.0`
+
+| Route / Model | Backend / Dtype | Result | Observed Evidence |
+|---|---|---|---|
+| `smollm2-135m` (`HuggingFaceTB/SmolLM2-135M-Instruct`) | WASM `q8` & WebGPU `q8` | **PASS** | WASM: `746 ms` infer (`302 ms` TTFT), `24` tok, `logitsDims [1, 40, 49152]`; WebGPU warm: `2,158 ms` infer (`773 ms` TTFT), coherent API explanation, `0` errors. |
+| `gpt2-text-generation` (`Xenova/gpt2`) | WASM `int8` | **PASS** | `737 ms` infer (`5 -> 12` tokens, coherent completion), `0` errors. |
+| `chinese-spell-check` (`shibing624/macbert4csc-base-chinese`) | WASM `fp32` | **PARITY + 120s TIMEOUT** | Manual `BertTokenizer` + `BertForMaskedLM` parity identical (`[1, 17]` IDs); `474 MB` download reached `63.57%` (`301.56 MB`) at `120,001 ms`. |
+| `qwen3-0-6b-wasm` (`onnx-community/Qwen3-0.6B-ONNX`) | WASM `q8` | **120s TIMEOUT** | Config/tokenizer loaded; `onnx/model_quantized.onnx` reached `91.39%` (`564.52 MB / 617.69 MB`) at `120,003 ms`. |
+| `apertus-1-5b` & `qwen2.5-vl` (`4.2.0` holds) | WASM `q4` / WebGPU `q4f16` | **CLASS/INPUT PARITY** | Both register cleanly and match `AutoTokenizer` / `Qwen2_5_VLProcessor` outputs identically between `4.2.0` and `4.3.0`; multi-GB weights unverified inside 120s cap. |
+
+### 7.3 Phase 5 Blocked-Family Re-Verification (`4.3.0`)
+
+- Comparing CDN bundles (`3.7.5` -> `4.3.0`): `830 -> 963` exports; `166 -> 213` `AutoModel` `model_type` keys; `pipeline()` `SUPPORTED_TASKS` unchanged at `25`.
+- **0 / 16 legacy blocked families in `AGENTS.md` gained runnable support in `4.3.0`**: `pegasus`, `gliner`, `got-ocr2`, `git`, `vilt`, `kosmos-2`, `mask2former`, `internvl`, `canine`, `pix2struct`, `videomae`, `parler-tts`, `layoutlmv3`, `aimv2`, `tapas`, and `new`/`gte` all remain unsupported in Transformers.js.
+
+### 7.4 Authorized `@huggingface/transformers@4.3.2` Local-Override Track
+
+- While the shared `lib/webai.js` pin stays at `3.7.5` (`HOLD_3_7_5`), **`@huggingface/transformers@4.3.2`** (latest npm release) is authorized via isolated per-worker local pins / `allowedLocalOverrides` in `scripts/runtime-pin-allowlist.json` for new v4 architectures absent from `3.7.5` (including `qwen3_5`, `sam3_tracker`, `chatterbox`, `glm_ocr`, `openai_privacy_filter`, `gemma4`, `lfm3`, `lfm3_vl`, `cohere_asr`, `voxtral_realtime`, `lighton_ocr`, `mistral3`, and `nanochat`), subject to live Chrome verification per route.
