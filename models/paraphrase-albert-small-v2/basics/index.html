@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/paraphrase-albert-small-v2/basics/" />
+    <meta property="og:url" content="https://webai.show/models/paraphrase-albert-small-v2/basics/" />
+    <title>Basics: Pooling &amp; SentencePiece Lab — paraphrase-albert-small-v2 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare Mean vs CLS vs Unnormalized 768-d pooling and inspect real SentencePiece Unigram subword pieces on sentence-transformers/paraphrase-albert-small-v2 locally in your browser."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../albert.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🔬</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="ap-skip-link">Skip to content</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">paraphrase-albert-small-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <header class="ap-header">
+      <p class="ap-meta-line">
+        <span>basics · pooling ablation &amp; tokenizer lab</span>
+        <span class="ap-meta-sep" aria-hidden="true">·</span>
+        <span>1_Pooling: mean_tokens = true</span>
+        <span class="ap-meta-sep" aria-hidden="true">·</span>
+        <span>SentencePiece 30,000 Unigram</span>
+      </p>
+      <h1>Pooling Lab (Mean vs CLS vs Unnormalized) &amp; SentencePiece</h1>
+      <p class="lede">
+        Every run executes <strong>three real on-device passes</strong> over the same sentences —
+        official <code>pooling: "mean", normalize: true</code>, untrained <code>pooling: "cls"</code>,
+        and raw unnormalized <code>normalize: false</code> — so you can measure why
+        <code>1_Pooling/config.json</code> mandates mean pooling and inspect ALBERT's exact
+        <code>▁</code> SentencePiece subword splits.
+      </p>
+      <nav class="ladder-nav" aria-label="paraphrase-albert-small-v2 use-case ladder">
+        <a href="../">Overview</a>
+        <a href="./" aria-current="page">Basics: Pooling &amp; SentencePiece</a>
+        <a href="../practical/">Practical: Duplicate Tickets</a>
+        <a href="../wild/">Wild: Robustness Arena</a>
+        <a href="../multi-model/">Multi-model: Retrieve → Rerank</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="ap-workspace" aria-labelledby="lab-h">
+        <div class="ap-top-bar">
+          <h2 id="lab-h">Three-Mode Pooling &amp; Sequence-Limit Lab</h2>
+          <div class="ap-toolbar">
+            <button id="run-btn" type="button" disabled>Run 3-Pass Ablation</button>
+            <button id="export-json-btn" type="button" class="secondary" disabled>Export JSON</button>
+          </div>
+        </div>
+
+        <div id="model-loader"></div>
+
+        <div class="ap-presets" id="preset-strip" role="group" aria-label="Pooling & tokenizer experiments"></div>
+
+        <div class="ap-controls-grid">
+          <div class="ap-field">
+            <label for="seq-limit-select">
+              <span>Tokenizer truncation ceiling</span>
+              <output id="seq-limit-out" for="seq-limit-select">100 tokens (SBERT default)</output>
+            </label>
+            <select id="seq-limit-select">
+              <option value="100" selected>100 tokens — sentence_bert_config.json (official)</option>
+              <option value="512">512 tokens — ALBERT max_position_embeddings</option>
+            </select>
+          </div>
+          <div class="ap-field">
+            <label for="inspect-select">
+              <span>Inspect SentencePiece breakdown for</span>
+              <output id="inspect-tok-out" for="inspect-select">–</output>
+            </label>
+            <select id="inspect-select"></select>
+          </div>
+        </div>
+
+        <div class="ap-field">
+          <label for="sentences-input">
+            <span>Sentences (line 1 = Anchor · lines 2..N = Candidates; prefix <code>+</code> for same-topic or <code>-</code> for off-topic)</span>
+            <output id="lines-out" for="sentences-input">6 lines</output>
+          </label>
+          <textarea id="sentences-input" rows="6"></textarea>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Download or auto-initialise paraphrase-albert-small-v2 to run the live 3-pass pooling comparison.
+        </p>
+
+        <div class="ap-metrics" aria-label="Pooling ablation metrics">
+          <div class="ap-metric"><span>Mean Margin (+ vs −)</span><strong id="m-mean-margin">–</strong></div>
+          <div class="ap-metric"><span>CLS Margin (+ vs −)</span><strong id="m-cls-margin">–</strong></div>
+          <div class="ap-metric"><span>Kendall τ (Mean vs CLS)</span><strong id="m-tau-cls">–</strong></div>
+          <div class="ap-metric"><span>Kendall τ (Mean vs Raw Dot)</span><strong id="m-tau-dot">–</strong></div>
+          <div class="ap-metric"><span>Unnorm L2 Norm Range</span><strong id="m-norm-range">–</strong></div>
+          <div class="ap-metric"><span>3-Pass Total Time</span><strong id="m-ms">–</strong></div>
+        </div>
+
+        <div class="ap-stage-grid">
+          <article class="ap-pane" aria-labelledby="chart-h">
+            <div class="ap-pane-head">
+              <h3 id="chart-h">Mean (Official) vs CLS Cosine Similarity</h3>
+              <span id="chart-meta" class="ap-pane-meta">768-d normalized vectors</span>
+            </div>
+            <div id="pooling-svg-wrap" class="ap-svg-frame"></div>
+          </article>
+
+          <article class="ap-pane" aria-labelledby="sp-h">
+            <div class="ap-pane-head">
+              <h3 id="sp-h">SentencePiece Subword Breakdown</h3>
+              <span id="sp-meta" class="ap-pane-meta">▁ word-start · yellow = continuation · strikethrough = truncated</span>
+            </div>
+            <div id="sp-ribbon-wrap"></div>
+            <p class="muted" id="sp-summary" style="margin:0;font-size:0.83rem">
+              ALBERT uses a 30,000-piece SentencePiece Unigram model (<code>[CLS]=2</code>, <code>[SEP]=3</code>, <code>&lt;unk&gt;=1</code>, <code>&lt;pad&gt;=0</code>). Rare technical terms split into multiple continuations and inflate sequence length toward the 100-token SBERT cutoff.
+            </p>
+          </article>
+        </div>
+
+        <div class="ap-table-wrap">
+          <table class="ap-table">
+            <caption>Exact 3-pass pooling telemetry: Mean (L2-norm) vs CLS (L2-norm) vs Unnormalized Mean Dot Product</caption>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Topic</th>
+                <th scope="col">Mean Cos (#Rank)</th>
+                <th scope="col">CLS Cos (#Rank)</th>
+                <th scope="col">Raw Dot (#Rank)</th>
+                <th scope="col">Raw L2 Norm</th>
+                <th scope="col">Tokens</th>
+                <th scope="col">Sentence</th>
+              </tr>
+            </thead>
+            <tbody id="ablation-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="why-pool-h">
+        <h2 id="why-pool-h" style="margin-top:0">Why 1_Pooling/config.json forbids CLS pooling</h2>
+        <p>
+          During Sentence-Transformers contrastive training, the loss is computed exclusively on the
+          attention-masked <strong>mean</strong> of all final-layer token embeddings
+          (<code>pooling_mode_mean_tokens: true</code>) and L2-normalized before cosine scoring.
+          The <code>[CLS]</code> token (ID <code>2</code>) receives no direct pooling supervision for
+          sentence similarity, and skipping L2 normalization allows longer or higher-norm sentences
+          to dominate raw dot products regardless of semantic fit.
+        </p>
+
+        <details class="show-code" data-src="../worker.js" data-lines="184-243" data-label="worker.js — SentencePiece Unigram token inspection">
+          <summary>Show the code — SentencePiece Unigram token &amp; limit inspection</summary>
+        </details>
+        <details class="show-code" data-src="../albert-core.mjs" data-lines="431-497" data-label="albert-core.mjs — comparePoolingModes()">
+          <summary>Show the code — Mean vs CLS vs Unnormalized rank &amp; margin comparison</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical — Duplicate Ticket Cluster Detector →</a>
+    </footer>
+
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        analyzeSentencePiecePieces,
+        BASICS_PRESETS,
+        comparePoolingModes,
+        DTYPE,
+        formatJsonExport,
+        MAX_POSITION_EMBEDDINGS,
+        SENTENCE_TRANSFORMER_MAX_SEQ,
+        SIZE_MB,
+      } from "../albert-core.mjs";
+      import {
+        AlbertParaphraseEngine,
+        clearChildren,
+        createEl,
+        downloadTextFile,
+        isDisposedError,
+        renderPoolingComparisonSvg,
+        renderSentencePieceRibbon,
+        revokePendingDownloads,
+      } from "../albert.js";
+
+      const $ = (id) => document.getElementById(id);
+      const runBtn = $("run-btn");
+      const exportJsonBtn = $("export-json-btn");
+      const seqLimitSelect = $("seq-limit-select");
+      const inspectSelect = $("inspect-select");
+      const sentencesInput = $("sentences-input");
+      const statusEl = $("status");
+
+      const engine = new AlbertParaphraseEngine();
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let activePreset = BASICS_PRESETS[0];
+      let lastAblation = null;
+
+      function setStatus(text, tone = "") {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("ok", tone === "ok");
+        statusEl.classList.toggle("err", tone === "err");
+      }
+
+      function clearInputError() {
+        if (!hasInputError) return;
+        hasInputError = false;
+        if (modelReady) setStatus("Sentences edited — click Run 3-Pass Ablation to re-measure.");
+      }
+
+      function syncButtons() {
+        runBtn.disabled = !modelReady || busy;
+        exportJsonBtn.disabled = !lastAblation || busy;
+      }
+
+      function formatPresetToTextarea(preset) {
+        return preset.sentences
+          .map((s, i) => (i === 0 ? s.text : `${s.sameTopic ? "+" : "-"} ${s.text}`))
+          .join("\n");
+      }
+
+      function parseInputSentences() {
+        const lines = sentencesInput.value
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(0, 12);
+        return lines.map((line, i) => {
+          if (i === 0) {
+            return { id: "REF", sameTopic: true, label: "Anchor", text: line.replace(/^[+-]\s*/, "") };
+          }
+          const isNeg = line.startsWith("-");
+          const isPos = line.startsWith("+");
+          const clean = isNeg || isPos ? line.slice(1).trim() : line;
+          const sameTopic = isNeg ? false : isPos ? true : i <= 2;
+          return {
+            id: sameTopic ? `P${i}` : `D${i}`,
+            sameTopic,
+            label: sameTopic ? "Same topic" : "Off topic",
+            text: clean,
+          };
+        });
+      }
+
+      function syncInspectDropdown(items, tokenCounts = []) {
+        const prevVal = Number(inspectSelect.value || 0);
+        clearChildren(inspectSelect);
+        items.forEach((it, idx) => {
+          const tokStr = tokenCounts[idx] != null ? ` (${tokenCounts[idx]} tok)` : "";
+          inspectSelect.append(
+            createEl("option", {
+              value: String(idx),
+              textContent: `${it.id}${tokStr} — ${it.text.slice(0, 48)}${it.text.length > 48 ? "…" : ""}`,
+            }),
+          );
+        });
+        inspectSelect.value = String(Math.min(prevVal, Math.max(0, items.length - 1)));
+      }
+
+      function renderTokenInspection() {
+        if (!lastAblation) return;
+        const idx = Number(inspectSelect.value || 0);
+        const item = lastAblation.items[idx];
+        const pieces = lastAblation.meanRes.samplePieces[idx] || [];
+        const totalToks = lastAblation.meanRes.tokenCounts[idx] ?? pieces.length;
+        const limit = lastAblation.seqLimit;
+        const analysis = analyzeSentencePiecePieces(pieces, item.text, limit);
+        $("inspect-tok-out").textContent = `${totalToks} / ${limit} tokens`;
+        $("sp-meta").textContent =
+          `${item.id} · ${totalToks} total tokens · ${analysis.wordStarts} ▁ starts · ${analysis.subwords} subwords · fertility ${analysis.fertility.toFixed(2)}×`;
+        renderSentencePieceRibbon($("sp-ribbon-wrap"), analysis);
+        $("sp-summary").textContent = totalToks > limit
+          ? `${item.id} has ${totalToks} SentencePiece tokens — ${totalToks - limit} tokens past the ${limit}-token cutoff are dropped during inference. Switch to 512 tokens above to see score recovery.`
+          : `${item.id} fits inside the ${limit}-token window (${totalToks} tokens across ${analysis.wordCount} whitespace words; [CLS]=${lastAblation.meanRes.clsIds[idx]}, [SEP]=${lastAblation.meanRes.sepIds[idx]}, <unk>=${lastAblation.meanRes.unkCounts[idx]}).`;
+      }
+
+      function applyPreset(preset) {
+        activePreset = preset;
+        sentencesInput.value = formatPresetToTextarea(preset);
+        $("lines-out").textContent = `${preset.sentences.length} lines`;
+        clearInputError();
+        for (const btn of $("preset-strip").querySelectorAll("button")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.presetId === preset.id));
+        }
+        syncInspectDropdown(preset.sentences);
+        if (modelReady && !busy) runAblation();
+      }
+
+      async function runAblation() {
+        if (!modelReady || busy) return;
+        const items = parseInputSentences();
+        if (items.length < 3) {
+          hasInputError = true;
+          setStatus("Enter an anchor sentence plus at least two candidate lines.", "err");
+          return;
+        }
+        hasInputError = false;
+        busy = true;
+        syncButtons();
+        const seqLimit = Number(seqLimitSelect.value) === MAX_POSITION_EMBEDDINGS
+          ? MAX_POSITION_EMBEDDINGS
+          : SENTENCE_TRANSFORMER_MAX_SEQ;
+        $("seq-limit-out").textContent = `${seqLimit} tokens`;
+        setStatus(`Running 3 live passes (Mean+L2, CLS+L2, Unnormalized Mean) at ${seqLimit}-token cap…`);
+
+        try {
+          const texts = items.map((it) => it.text);
+          const meanRes = await engine.embed(texts, { pooling: "mean", normalize: true, seqLimit });
+          const clsRes = await engine.embed(texts, { pooling: "cls", normalize: true, seqLimit });
+          const unnormRes = await engine.embed(texts, { pooling: "mean", normalize: false, seqLimit });
+
+          const cmp = comparePoolingModes({
+            meanNormVecs: meanRes.embeddings,
+            clsNormVecs: clsRes.embeddings,
+            meanUnnormVecs: unnormRes.embeddings,
+            items,
+          });
+          const totalMs = meanRes.ms + clsRes.ms + unnormRes.ms;
+
+          lastAblation = { items, seqLimit, meanRes, clsRes, unnormRes, cmp, totalMs };
+
+          $("m-mean-margin").textContent = `${cmp.meanMargin >= 0 ? "+" : ""}${cmp.meanMargin.toFixed(4)}`;
+          $("m-cls-margin").textContent = `${cmp.clsMargin >= 0 ? "+" : ""}${cmp.clsMargin.toFixed(4)}`;
+          $("m-tau-cls").textContent = cmp.tauMeanVsCls.toFixed(3);
+          $("m-tau-dot").textContent = cmp.tauMeanVsRawDot.toFixed(3);
+          $("m-norm-range").textContent = `${cmp.minRawNorm.toFixed(2)}–${cmp.maxRawNorm.toFixed(2)}`;
+          $("m-ms").textContent = `${totalMs} ms`;
+          $("chart-meta").textContent =
+            `Margin advantage (Mean − CLS): ${cmp.marginAdvantage >= 0 ? "+" : ""}${cmp.marginAdvantage.toFixed(4)}`;
+
+          renderPoolingComparisonSvg($("pooling-svg-wrap"), cmp.rows);
+          syncInspectDropdown(items, meanRes.tokenCounts);
+          renderTokenInspection();
+
+          const tbody = $("ablation-tbody");
+          clearChildren(tbody);
+          for (const row of cmp.rows) {
+            const tokCount = meanRes.tokenCounts[row.idx] ?? 0;
+            const trunc = tokCount > seqLimit ? ` (>${seqLimit})` : "";
+            tbody.append(
+              createEl(
+                "tr",
+                {},
+                createEl("th", { scope: "row", className: "is-num", textContent: row.id }),
+                createEl(
+                  "td",
+                  {},
+                  createEl("span", {
+                    className: `ap-badge ${row.sameTopic ? "is-good" : "is-muted"}`,
+                    textContent: row.sameTopic ? "Match" : "Diff",
+                  }),
+                ),
+                createEl("td", {
+                  className: "is-num",
+                  textContent: `${row.meanCos.toFixed(4)} (#${row.meanRank})`,
+                }),
+                createEl("td", {
+                  className: "is-num",
+                  textContent: `${row.clsCos.toFixed(4)} (#${row.clsRank})`,
+                }),
+                createEl("td", {
+                  className: "is-num",
+                  textContent: `${row.rawDot.toFixed(2)} (#${row.dotRank})`,
+                }),
+                createEl("td", { className: "is-num", textContent: row.rawNorm.toFixed(3) }),
+                createEl("td", { className: "is-num", textContent: `${tokCount}${trunc}` }),
+                createEl("td", { textContent: row.text }),
+              ),
+            );
+          }
+
+          setStatus(
+            `3-pass ablation finished in ${totalMs} ms (Mean ${meanRes.ms} ms · CLS ${clsRes.ms} ms · Unnorm ${unnormRes.ms} ms). Mean separation margin ${cmp.meanMargin.toFixed(4)} vs CLS ${cmp.clsMargin.toFixed(4)}.`,
+            "ok",
+          );
+        } catch (err) {
+          if (isDisposedError(err)) return;
+          setStatus(`Pooling ablation failed: ${err?.message || err}`, "err");
+        } finally {
+          busy = false;
+          syncButtons();
+        }
+      }
+
+      for (const preset of BASICS_PRESETS) {
+        const btn = createEl("button", {
+          type: "button",
+          className: "ap-preset",
+          dataset: { presetId: preset.id },
+          "aria-pressed": String(preset.id === activePreset.id),
+          textContent: preset.label,
+        });
+        btn.addEventListener("click", () => applyPreset(preset));
+        $("preset-strip").append(btn);
+      }
+      sentencesInput.value = formatPresetToTextarea(activePreset);
+      syncInspectDropdown(activePreset.sentences);
+      renderPoolingComparisonSvg($("pooling-svg-wrap"), []);
+
+      sentencesInput.addEventListener("input", () => {
+        const n = sentencesInput.value.split(/\r?\n/).filter((l) => l.trim()).length;
+        $("lines-out").textContent = `${n} line${n === 1 ? "" : "s"}`;
+        clearInputError();
+      });
+      seqLimitSelect.addEventListener("change", () => {
+        if (modelReady && !busy) runAblation();
+      });
+      inspectSelect.addEventListener("change", renderTokenInspection);
+      runBtn.addEventListener("click", runAblation);
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!lastAblation) return;
+        const json = formatJsonExport({
+          route: "basics",
+          seqLimit: lastAblation.seqLimit,
+          totalMs: lastAblation.totalMs,
+          meanMargin: lastAblation.cmp.meanMargin,
+          clsMargin: lastAblation.cmp.clsMargin,
+          tauMeanVsCls: lastAblation.cmp.tauMeanVsCls,
+          tauMeanVsRawDot: lastAblation.cmp.tauMeanVsRawDot,
+          rows: lastAblation.cmp.rows,
+        });
+        downloadTextFile(json, "paraphrase-albert-small-v2-pooling-lab.json", "application/json;charset=utf-8");
+        setStatus("Exported pooling ablation JSON report.", "ok");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "paraphrase-albert-small-v2",
+        model: {
+          modelId: "Xenova/paraphrase-albert-small-v2",
+          runtime: "transformers.js",
+          dtype: DTYPE,
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          runAblation();
+        },
+        dispose: async () => {
+          engine.dispose("Model released by user");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          syncButtons();
+          setStatus("Model released from memory. Cached files stay on your device.");
+        },
+        onError: (err) => {
+          modelReady = false;
+          busy = false;
+          syncButtons();
+          setStatus(`Model load failed: ${err?.message || err}`, "err");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
