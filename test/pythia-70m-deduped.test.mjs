@@ -382,3 +382,81 @@ test("Every show-code data-lines range aligns to exact function/class boundaries
   }
   assert.equal(checked, 10, "Expected 10 show-code panels across all 5 routes");
 });
+
+test("Zero NON_LITERAL_STAGE_PATTERNS hits across all HTML/JS/MJS files in models/pythia-70m-deduped/", () => {
+  const blankNonScript = (html) => {
+    const out = html.replace(/[^\n]/g, " ").split("");
+    const re = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(html))) {
+      const start = m.index + m[0].indexOf(">") + 1;
+      for (let i = 0; i < m[1].length; i++) out[start + i] = m[1][i];
+    }
+    return out.join("");
+  };
+  const blankStringsAndComments = (src) => {
+    const out = src.split("");
+    const n = src.length;
+    let i = 0;
+    while (i < n) {
+      const ch = src[i];
+      if (ch === "/" && src[i + 1] === "/") {
+        while (i < n && src[i] !== "\n") {
+          out[i] = " ";
+          i++;
+        }
+      } else if (ch === "/" && src[i + 1] === "*") {
+        while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
+          if (src[i] !== "\n") out[i] = " ";
+          i++;
+        }
+        for (let k = 0; k < 2 && i < n; k++, i++) if (src[i] !== "\n") out[i] = " ";
+      } else if (ch === '"' || ch === "'" || ch === "`") {
+        const quote = ch;
+        i++;
+        while (i < n && src[i] !== quote) {
+          if (quote !== "`" && src[i] === "\n") break;
+          if (src[i] !== "\n") out[i] = " ";
+          i++;
+          if (src[i - 1] === "\\" && i < n) {
+            if (src[i] !== "\n") out[i] = " ";
+            i++;
+          }
+        }
+        i++;
+      } else {
+        i++;
+      }
+    }
+    return out.join("");
+  };
+  const NON_LITERAL_STAGE_PATTERNS = [
+    /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+    /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+    /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+  ];
+  const walk = (dir) => {
+    const out = [];
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walk(full));
+      else if (/\.(html|m?js)$/i.test(ent.name)) out.push(full);
+    }
+    return out;
+  };
+  const hits = [];
+  for (const full of walk(MODEL_DIR)) {
+    const src = readFileSync(full, "utf8");
+    const scan = blankStringsAndComments(full.endsWith(".html") ? blankNonScript(src) : src);
+    for (const re of NON_LITERAL_STAGE_PATTERNS) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(scan))) {
+        hits.push({ file: full, snippet: src.slice(m.index, m.index + 80).replace(/\s+/g, " ") });
+        if (re.lastIndex === m.index) re.lastIndex++;
+      }
+    }
+  }
+  assert.deepEqual(hits, [], `Unexpected non-literal stage loads: ${JSON.stringify(hits)}`);
+});

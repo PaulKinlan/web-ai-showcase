@@ -14,7 +14,7 @@ import {
   formatVisibleToken,
   MODEL_DEVICE,
   MODEL_DTYPE,
-  MODEL_ID,
+  // Literal "Xenova/pythia-70m-deduped" used at call sites for static stage extraction.
   utf8ByteLength,
 } from "./pythia-core.mjs";
 
@@ -286,7 +286,7 @@ async function generateContinuation(id, prompt, opts = {}, reqDispose = disposeE
     post({
       type: "done",
       id,
-      modelId: MODEL_ID,
+      modelId: "Xenova/pythia-70m-deduped",
       prompt: textPrompt,
       generated: rawGenerated,
       fullText: textPrompt + rawGenerated,

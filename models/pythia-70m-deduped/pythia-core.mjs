@@ -683,7 +683,7 @@ export function formatBatchCsv(items = []) {
 export function formatPythiaJson(payload = {}) {
   return JSON.stringify(
     {
-      model: MODEL_ID,
+      model: "Xenova/pythia-70m-deduped",
       upstream: UPSTREAM_ID,
       architecture: ARCHITECTURE.className,
       task: MODEL_TASK,
