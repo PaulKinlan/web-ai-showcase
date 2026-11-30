@@ -493,6 +493,29 @@ describe("meiki-txt-recognition-v0 static route, design-system, pin, and conform
       packPos > 0 && stagePos > packPos,
       "multi-model/ must place data-model-pack BEFORE stage cards",
     );
+
+    // Mirror scripts/check-portfolio-acceptance.mjs NON_LITERAL_STAGE_PATTERNS across all source files
+    const nonLiteralPatterns = [
+      /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+      /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+      /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+      /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+    ];
+    for (const rel of [...ROUTE_FILES, "worker.js", "meiki-core.mjs", "meiki.js"]) {
+      const src = readFileSync(join(MODEL_DIR, rel), "utf8");
+      const scan = rel.endsWith(".html")
+        ? [...src.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join("\n")
+        : src;
+      for (const re of nonLiteralPatterns) {
+        re.lastIndex = 0;
+        const m = re.exec(scan);
+        assert.equal(
+          m,
+          null,
+          `${rel} must have zero NON_LITERAL_STAGE_PATTERNS hits (found: ${m?.[0]})`,
+        );
+      }
+    }
   });
 
   it("validates conformance.json and _questions.json schemas cleanly", () => {
