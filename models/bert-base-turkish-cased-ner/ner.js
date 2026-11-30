@@ -187,28 +187,46 @@ export function renderTokenStrip(container, tokens) {
   }));
 }
 
+function makeEl(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
 /** Entity summary: one card per detected span (type chip, exact text, confidence) + per-type counts. */
 export function renderEntities(container, entities) {
   if (!entities.length) {
-    container.innerHTML = '<p class="muted">No named entities detected in this text.</p>';
+    container.replaceChildren(
+      makeEl("p", "muted", "No named entities detected in this text."),
+    );
     return;
   }
   const counts = {};
   for (const e of entities) counts[e.type] = (counts[e.type] ?? 0) + 1;
-  const summary = Object.keys(TYPES)
-    .filter((t) => counts[t])
-    .map((t) =>
-      `<span class="sw-row"><span class="sw pg-${t}"></span>${TYPES[t].label} × ${counts[t]}</span>`
-    ).join("");
-  const cards = entities.map((e) =>
-    `<span class="ent-card pg-${e.type}" title="${TYPES[e.type]?.label ?? e.type} · ${
-      (e.score * 100).toFixed(1)
-    }% confidence"><span class="ent-text">${escapeHTML(e.text)}</span><span class="ent-type">${
-      TYPES[e.type]?.label ?? e.type
-    }</span><span class="ent-score">${(e.score * 100).toFixed(0)}%</span></span>`
-  ).join("");
-  container.innerHTML =
-    `<div class="ent-summary">${summary}</div><div class="ent-list">${cards}</div>`;
+  const summaryEl = makeEl("div", "ent-summary");
+  for (const t of Object.keys(TYPES)) {
+    if (!counts[t]) continue;
+    const row = makeEl("span", "sw-row");
+    row.append(
+      makeEl("span", `sw pg-${t}`),
+      document.createTextNode(`${TYPES[t].label} × ${counts[t]}`),
+    );
+    summaryEl.append(row);
+  }
+  const listEl = makeEl("div", "ent-list");
+  for (const e of entities) {
+    const label = TYPES[e.type]?.label ?? e.type;
+    const card = makeEl("span", `ent-card pg-${e.type}`);
+    card.title = `${label} · ${(e.score * 100).toFixed(1)}% confidence`;
+    card.append(
+      makeEl("span", "ent-text", e.text),
+      makeEl("span", "ent-type", label),
+      makeEl("span", "ent-score", `${(e.score * 100).toFixed(0)}%`),
+    );
+    listEl.append(card);
+  }
+  container.replaceChildren(summaryEl, listEl);
 }
 
 /** Per-type distribution bars over the detected entity mentions. */
@@ -216,33 +234,45 @@ export function renderDistribution(container, entities) {
   const counts = {};
   for (const e of entities) counts[e.type] = (counts[e.type] ?? 0) + 1;
   const total = entities.length || 1;
-  const bars = Object.keys(TYPES)
+  const rows = Object.keys(TYPES)
     .filter((t) => counts[t])
     .sort((a, b) => counts[b] - counts[a])
     .map((t) => {
       const pct = (counts[t] / total) * 100;
-      return `<div class="dist-row">
-        <span class="dist-label"><span class="dist-sw pg-${t}"></span>${TYPES[t].label}</span>
-        <span class="dist-bar"><span class="dist-fill pg-${t}" style="inline-size:${
-        pct.toFixed(0)
-      }%"></span></span>
-        <span class="dist-n">${counts[t]}</span>
-      </div>`;
-    }).join("");
-  container.innerHTML = bars || '<p class="muted">No entities yet.</p>';
+      const row = makeEl("div", "dist-row");
+      const label = makeEl("span", "dist-label");
+      label.append(makeEl("span", `dist-sw pg-${t}`), TYPES[t].label);
+      const bar = makeEl("span", "dist-bar");
+      const fill = makeEl("span", `dist-fill pg-${t}`);
+      fill.style.inlineSize = `${pct.toFixed(0)}%`;
+      bar.append(fill);
+      row.append(label, bar, makeEl("span", "dist-n", String(counts[t])));
+      return row;
+    });
+  container.replaceChildren(
+    ...(rows.length ? rows : [makeEl("p", "muted", "No entities yet.")]),
+  );
 }
 
 /** Legend of the entity types actually present (or all of them). */
 export function renderLegend(container, types = Object.keys(TYPES)) {
   container.replaceChildren(...types.map((t) => {
     const s = document.createElement("span");
-    s.innerHTML = `<span class="sw pg-${t}"></span>${TYPES[t].label}`;
+    s.append(makeEl("span", `sw pg-${t}`), TYPES[t].label);
     return s;
   }));
 }
 
 export const NER_CSS = `
-button { min-block-size: 2.75rem; }
+[hidden] { display: none !important; }
+button, .button, select, input[type="range"], input[type="number"] { min-block-size: 2.75rem; min-inline-size: 2.75rem; }
+.check-toggle {
+  display: inline-flex; align-items: center; gap: .45rem;
+  min-block-size: 44px; min-inline-size: 44px; font-size: .84rem; cursor: pointer;
+}
+.check-toggle input[type="checkbox"] {
+  inline-size: 24px; block-size: 24px; margin: 0; accent-color: var(--accent);
+}
 summary { min-block-size: 2.75rem; display: flex; align-items: center; cursor: pointer; }
 .ner-input { font: inherit; inline-size: 100%; padding: .6rem .7rem; border-radius: 8px; min-block-size: 4.5rem;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); resize: vertical; }
@@ -307,15 +337,9 @@ summary { min-block-size: 2.75rem; display: flex; align-items: center; cursor: p
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); padding: .7rem .8rem;
   max-block-size: 16rem; overflow: auto; }
 
-/* Entity-type palette — one class each, tuned for WCAG-AA legibility in light + dark. */
-.pg-PER  { --pg: #4b3aff; --pg-ink: #fff; }
-.pg-ORG  { --pg: #1a7a34; --pg-ink: #fff; }
-.pg-LOC  { --pg: #0e7490; --pg-ink: #fff; }
-.pg-O    { --pg: #78716c; --pg-ink: #fff; }
-@media (prefers-color-scheme: dark) {
-  .pg-PER  { --pg: #8ab4f8; --pg-ink: #0c1524; }
-  .pg-ORG  { --pg: #57c97a; --pg-ink: #06210f; }
-  .pg-LOC  { --pg: #4dd0c4; --pg-ink: #08201d; }
-  .pg-O    { --pg: #c2bbb0; --pg-ink: #14120d; }
-}
+/* Entity-type palette — one class each, derived from shared semantic tokens for WCAG-AA legibility in light + dark. */
+.pg-PER  { --pg: var(--accent); --pg-ink: var(--accent-ink); }
+.pg-ORG  { --pg: var(--good); --pg-ink: var(--accent-ink); }
+.pg-LOC  { --pg: color-mix(in srgb, var(--accent) 45%, var(--good)); --pg-ink: var(--accent-ink); }
+.pg-O    { --pg: var(--muted); --pg-ink: var(--accent-ink); }
 `;

@@ -28,7 +28,7 @@ async function ensureLoaded() {
   if (pipe) return;
   const loaded = await loadPipeline({
     task: "token-classification",
-    model: MODEL_ID,
+    model: "Xenova/bert-base-multilingual-cased-ner-hrl",
     backend: "wasm",
     dtype: "q8",
     onProgress: (p) => post({ type: "progress", p }),

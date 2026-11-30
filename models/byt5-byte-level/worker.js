@@ -27,12 +27,17 @@ async function ensureLoaded() {
   const { T5ForConditionalGeneration, Tensor: T, env } = mod;
   Tensor = T;
   env.allowLocalModels = false;
-  console.log(`[byt5 worker] loading ${MODEL_ID} on wasm (q8) — byte-level, no tokenizer`);
-  model = await T5ForConditionalGeneration.from_pretrained(MODEL_ID, {
-    device: "wasm",
-    dtype: "q8",
-    progress_callback: (p) => post({ type: "progress", p }),
-  });
+  console.log(
+    "[byt5 worker] loading onnx-community/byt5-small-ONNX on wasm (q8) — byte-level, no tokenizer",
+  );
+  model = await T5ForConditionalGeneration.from_pretrained(
+    "onnx-community/byt5-small-ONNX",
+    {
+      device: "wasm",
+      dtype: "q8",
+      progress_callback: (p) => post({ type: "progress", p }),
+    },
+  );
   device = "wasm";
   console.log("[byt5 worker] ready on wasm");
   post({ type: "ready", device });

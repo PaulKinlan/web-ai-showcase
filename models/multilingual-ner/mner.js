@@ -283,51 +283,62 @@ export function groupEntities(spans) {
   return groups;
 }
 
-/** The four-way legend markup, shared across pages. */
+/** The four-way legend markup, shared across pages (kept exported for compatibility). */
 export const LEGEND_HTML = `
   <span><span class="sw ent-per"></span>PER — person</span>
   <span><span class="sw ent-org"></span>ORG — organization</span>
   <span><span class="sw ent-loc"></span>LOC — location</span>
   <span><span class="sw ent-date"></span>DATE — date</span>`;
 
+/** Populate the four-way entity legend using DOM nodes without innerHTML. */
+export function renderLegend(container) {
+  const items = [
+    ["per", "PER — person"],
+    ["org", "ORG — organization"],
+    ["loc", "LOC — location"],
+    ["date", "DATE — date"],
+  ];
+  container.replaceChildren(...items.map(([cls, text]) => {
+    const outer = document.createElement("span");
+    const sw = document.createElement("span");
+    sw.className = `sw ent-${cls}`;
+    outer.append(sw, text);
+    return outer;
+  }));
+}
+
 export const MNER_CSS = `
+[hidden] { display: none !important; }
+button, .button, select, input[type="range"], input[type="number"] { min-block-size: 44px; min-inline-size: 44px; }
+.check-toggle { display: inline-flex; align-items: center; gap: .45rem; min-block-size: 44px; min-inline-size: 44px; cursor: pointer; }
+.check-toggle input[type="checkbox"] { inline-size: 24px; block-size: 24px; margin: 0; accent-color: var(--accent); }
 .inside-table { border-collapse: collapse; inline-size: 100%; font-size: .9rem; }
 .inside-table th, .inside-table td { border: 1px solid var(--border); padding: .4rem .55rem; text-align: start; vertical-align: top; }
 .inside-table th { color: var(--muted); font-weight: 600; white-space: nowrap; inline-size: 30%; }
 .ner-input { font: inherit; inline-size: 100%; padding: .6rem .7rem; border-radius: 8px; min-block-size: 4.5rem;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); resize: vertical; }
 .ner-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ner-chip { font: inherit; font-size: .82rem; min-block-size: 2.2rem; padding: .35rem .7rem; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; display: inline-flex; align-items: center; gap: .3rem; }
+.ner-chip { font: inherit; font-size: .82rem; min-block-size: 44px; min-inline-size: 44px; padding: .4rem .75rem; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; }
 .ner-chip:hover, .ner-chip:focus-visible { border-color: var(--accent); outline: none; }
 .ner-chip .flag { font-family: var(--font-mono); font-size: .68rem; color: var(--muted); }
 .ner-out { line-height: 2.4; font-size: 1.05rem; margin-top: .5rem; }
 .ent { border-radius: 5px; padding: .08rem .2rem .08rem .3rem; border: 1px solid transparent; }
 .ent-tag { font-family: var(--font-mono); font-size: .6rem; font-weight: 700; vertical-align: .12em;
   margin-inline-start: .28rem; padding: .02rem .22rem; border-radius: 4px; letter-spacing: .04em; }
-.ent-per  { background: color-mix(in srgb, #4b3aff 18%, transparent); border-color: color-mix(in srgb, #4b3aff 45%, transparent); }
-.ent-per  .ent-tag { background: #4b3aff; color: #fff; }
-.ent-org  { background: color-mix(in srgb, #1a8a3a 18%, transparent); border-color: color-mix(in srgb, #1a8a3a 45%, transparent); }
-.ent-org  .ent-tag { background: #1a8a3a; color: #fff; }
-.ent-loc  { background: color-mix(in srgb, #c0392b 18%, transparent); border-color: color-mix(in srgb, #c0392b 45%, transparent); }
-.ent-loc  .ent-tag { background: #c0392b; color: #fff; }
-.ent-date { background: color-mix(in srgb, #7b2fbf 18%, transparent); border-color: color-mix(in srgb, #7b2fbf 45%, transparent); }
-.ent-date .ent-tag { background: #7b2fbf; color: #fff; }
-@media (prefers-color-scheme: dark) {
-  .ent-per  { background: color-mix(in srgb, #8ab4f8 26%, transparent); border-color: color-mix(in srgb, #8ab4f8 55%, transparent); }
-  .ent-per  .ent-tag { background: #8ab4f8; color: #0c1524; }
-  .ent-org  { background: color-mix(in srgb, #57c97a 26%, transparent); border-color: color-mix(in srgb, #57c97a 55%, transparent); }
-  .ent-org  .ent-tag { background: #57c97a; color: #0c1524; }
-  .ent-loc  { background: color-mix(in srgb, #e06c75 26%, transparent); border-color: color-mix(in srgb, #e06c75 55%, transparent); }
-  .ent-loc  .ent-tag { background: #e06c75; color: #12080a; }
-  .ent-date { background: color-mix(in srgb, #c79bf0 26%, transparent); border-color: color-mix(in srgb, #c79bf0 55%, transparent); }
-  .ent-date .ent-tag { background: #c79bf0; color: #140a1e; }
-}
+.ent-per  { --ent-c: var(--accent); background: color-mix(in srgb, var(--ent-c) 18%, transparent); border-color: color-mix(in srgb, var(--ent-c) 45%, transparent); }
+.ent-per  .ent-tag { background: var(--accent); color: var(--accent-ink); }
+.ent-org  { --ent-c: var(--good); background: color-mix(in srgb, var(--ent-c) 18%, transparent); border-color: color-mix(in srgb, var(--ent-c) 45%, transparent); }
+.ent-org  .ent-tag { background: var(--good); color: var(--accent-ink); }
+.ent-loc  { --ent-c: var(--bad); background: color-mix(in srgb, var(--ent-c) 18%, transparent); border-color: color-mix(in srgb, var(--ent-c) 45%, transparent); }
+.ent-loc  .ent-tag { background: var(--bad); color: var(--accent-ink); }
+.ent-date { --ent-c: color-mix(in srgb, var(--accent) 58%, var(--bad)); background: color-mix(in srgb, var(--ent-c) 18%, transparent); border-color: color-mix(in srgb, var(--ent-c) 45%, transparent); }
+.ent-date .ent-tag { background: color-mix(in srgb, var(--accent) 58%, var(--bad)); color: var(--accent-ink); }
 .ent-legend { display: flex; flex-wrap: wrap; gap: .6rem; font-size: .76rem; font-family: var(--font-mono);
   color: var(--muted); margin-top: .7rem; }
 .ent-legend .sw { display: inline-block; inline-size: .8rem; block-size: .8rem; border-radius: 3px; vertical-align: -1px; margin-inline-end: .3rem; }
-.ent-legend .sw.ent-per { background: #4b3aff; } .ent-legend .sw.ent-org { background: #1a8a3a; }
-.ent-legend .sw.ent-loc { background: #c0392b; } .ent-legend .sw.ent-date { background: #7b2fbf; }
+.ent-legend .sw.ent-per { background: var(--accent); } .ent-legend .sw.ent-org { background: var(--good); }
+.ent-legend .sw.ent-loc { background: var(--bad); } .ent-legend .sw.ent-date { background: color-mix(in srgb, var(--accent) 58%, var(--bad)); }
 .tok-strip { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .5rem; }
 .tok-chip { display: inline-flex; align-items: center; gap: .3rem; padding: .12rem .4rem; border-radius: 6px; border: 1px solid transparent; }
 .tok-word { font-family: var(--font-mono); font-size: .8rem; }
@@ -335,7 +346,7 @@ export const MNER_CSS = `
 .tok-score { font-family: var(--font-mono); font-size: .66rem; color: var(--muted); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.entity-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .7rem; margin-top: .6rem; }
+.entity-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .7rem; margin-top: .6rem; }
 .entity-card { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); padding: .6rem .8rem; }
 .entity-card h4 { margin: 0 0 .4rem; font-family: var(--font-mono); font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; display: flex; align-items: center; gap: .35rem; }
 .entity-card h4 .sw { display: inline-block; inline-size: .8rem; block-size: .8rem; border-radius: 3px; }

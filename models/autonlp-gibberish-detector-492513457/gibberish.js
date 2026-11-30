@@ -96,17 +96,26 @@ export function escapeHTML(value) {
 }
 
 export function renderScores(container, result) {
-  container.innerHTML = result.scores.map((row) =>
-    `<div class="score-row">
-    <span>${escapeHTML(row.label)}</span><progress max="1" value="${row.score}" aria-label="${
-      escapeHTML(row.label)
-    } ${pct(row.score)}"></progress>
-    <strong>${pct(row.score)}</strong><code>${row.logit.toFixed(3)}</code>
-  </div>`
-  ).join("");
+  container.replaceChildren(...result.scores.map((row) => {
+    const wrap = document.createElement("div");
+    wrap.className = "score-row";
+    const label = document.createElement("span");
+    label.textContent = row.label;
+    const progress = document.createElement("progress");
+    progress.max = 1;
+    progress.value = row.score;
+    progress.setAttribute("aria-label", `${row.label} ${pct(row.score)}`);
+    const pctEl = document.createElement("strong");
+    pctEl.textContent = pct(row.score);
+    const logitEl = document.createElement("code");
+    logitEl.textContent = row.logit.toFixed(3);
+    wrap.append(label, progress, pctEl, logitEl);
+    return wrap;
+  }));
 }
 
 export const DEMO_CSS = `
+[hidden]{display:none!important}
 .demo-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(16rem,.8fr);gap:1rem;align-items:start}
 .controls{display:grid;gap:.75rem}.controls label{display:grid;gap:.3rem;font-weight:650}.controls textarea{inline-size:100%;box-sizing:border-box;resize:vertical;min-block-size:7rem}
 .control-row,.chips,.metrics{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center}.control-row>*{min-inline-size:0}.controls button,.controls select,.controls input[type="range"],.model-loader button{min-block-size:44px}.controls label:has(input[type="checkbox"]) span:last-child{display:flex;align-items:center;gap:.5rem;min-block-size:44px}.controls input[type="checkbox"]{inline-size:24px;block-size:24px;margin:0}

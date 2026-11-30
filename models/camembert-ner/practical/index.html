@@ -61,10 +61,10 @@
       <p class="muted">Pick which entity types to mask; every detected span of those types is replaced by
         a typed placeholder like <code>[PERSONNE]</code>. Uses the same scan as above — run it first.</p>
       <div style="display:flex;gap:.9rem;flex-wrap:wrap;align-items:center;margin:.5rem 0" id="typeBoxes">
-        <label style="font-size:.84rem;display:flex;gap:.35rem;align-items:center"><input type="checkbox" value="PER" checked /> Person</label>
-        <label style="font-size:.84rem;display:flex;gap:.35rem;align-items:center"><input type="checkbox" value="ORG" checked /> Organisation</label>
-        <label style="font-size:.84rem;display:flex;gap:.35rem;align-items:center"><input type="checkbox" value="LOC" /> Location</label>
-        <label style="font-size:.84rem;display:flex;gap:.35rem;align-items:center"><input type="checkbox" value="MISC" /> Misc</label>
+        <label class="check-toggle"><input type="checkbox" value="PER" checked /> Person</label>
+        <label class="check-toggle"><input type="checkbox" value="ORG" checked /> Organisation</label>
+        <label class="check-toggle"><input type="checkbox" value="LOC" /> Location</label>
+        <label class="check-toggle"><input type="checkbox" value="MISC" /> Misc</label>
         <button id="redact" type="button" disabled>Redact selected</button>
       </div>
       <div id="redactOut" class="redact-out" hidden></div>
@@ -122,17 +122,29 @@
             byKey.get(k).mentions++;
           }
           const unique = [...byKey.values()].sort((a, b) => a.type.localeCompare(b.type) || b.mentions - a.mentions);
-          $("index").replaceChildren(...unique.map((u) => {
-            const card = document.createElement("span");
-            card.className = "ent-card pg-" + u.type;
-            card.innerHTML = `<span class="ent-text"></span><span class="ent-type"></span><span class="ent-score"></span>`;
-            card.querySelector(".ent-text").textContent = u.text;
-            card.querySelector(".ent-type").textContent = TYPES[u.type]?.label ?? u.type;
-            card.querySelector(".ent-score").textContent = `× ${u.mentions}`;
-            card.title = `${(u.score * 100).toFixed(1)}% confidence · ${u.mentions} mention(s)`;
-            return card;
-          }));
-          if (!unique.length) $("index").innerHTML = '<span class="muted">No named entities found.</span>';
+          $("index").replaceChildren(...(unique.length
+            ? unique.map((u) => {
+                const card = document.createElement("span");
+                card.className = "ent-card pg-" + u.type;
+                const txtEl = document.createElement("span");
+                txtEl.className = "ent-text";
+                txtEl.textContent = u.text;
+                const typeEl = document.createElement("span");
+                typeEl.className = "ent-type";
+                typeEl.textContent = TYPES[u.type]?.label ?? u.type;
+                const scoreEl = document.createElement("span");
+                scoreEl.className = "ent-score";
+                scoreEl.textContent = `× ${u.mentions}`;
+                card.append(txtEl, typeEl, scoreEl);
+                card.title = `${(u.score * 100).toFixed(1)}% confidence · ${u.mentions} mention(s)`;
+                return card;
+              })
+            : [(() => {
+                const empty = document.createElement("span");
+                empty.className = "muted";
+                empty.textContent = "No named entities found.";
+                return empty;
+              })()]));
 
           renderDistribution($("dist"), r.entities);
 
@@ -176,16 +188,36 @@
         let out = text;
         for (const e of hits) out = out.slice(0, e.start) + MASK[e.type] + out.slice(e.end);
         const masked = hits.length;
-        $("redactOut").innerHTML = escapeHTML(out)
-          .replace(/\[PERSONNE\]|\[ORGANISATION\]|\[LIEU\]|\[ENTITÉ\]/g, (m) => {
-            const t = Object.keys(MASK).find((k) => MASK[k] === m);
-            return `<span class="redact-mark pg-${t}">${m}</span>`;
-          })
-          .replace(/\n/g, "<br>");
+        const hitsAsc = [...hits].sort((a, b) => a.start - b.start);
+        const frag = document.createDocumentFragment();
+        const appendLines = (chunk) => {
+          const lines = chunk.split("\n");
+          lines.forEach((line, idx) => {
+            if (idx > 0) frag.append(document.createElement("br"));
+            if (line) frag.append(document.createTextNode(line));
+          });
+        };
+        if (masked) {
+          let cursor = 0;
+          for (const e of hitsAsc) {
+            if (e.start > cursor) appendLines(text.slice(cursor, e.start));
+            const mark = document.createElement("span");
+            mark.className = `redact-mark pg-${e.type}`;
+            mark.textContent = MASK[e.type];
+            frag.append(mark);
+            cursor = e.end;
+          }
+          if (cursor < text.length) appendLines(text.slice(cursor));
+        } else {
+          const empty = document.createElement("span");
+          empty.className = "muted";
+          empty.textContent = "Nothing of the selected types to redact.";
+          frag.append(empty);
+        }
+        $("redactOut").replaceChildren(frag);
         $("redactOut").hidden = false;
         $("copyRedact").hidden = false;
         $("copyRedact").dataset.text = out;
-        if (!masked) $("redactOut").innerHTML = '<span class="muted">Nothing of the selected types to redact.</span>';
       });
 
       $("copyRedact").addEventListener("click", async () => {

@@ -351,31 +351,50 @@ export function renderProjection(container, points, labels, { groups = null } = 
     "var(--good)",
     "var(--bad)",
     "var(--warn)",
-    "#0e7490",
-    "#9333ea",
-    "#be185d",
-    "#0369a1",
+    "color-mix(in srgb, var(--accent) 45%, var(--good))",
+    "color-mix(in srgb, var(--accent) 55%, var(--bad))",
+    "color-mix(in srgb, var(--bad) 50%, var(--warn))",
+    "color-mix(in srgb, var(--good) 50%, var(--warn))",
   ];
-  const dots = points.map((p, i) => {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "proj-svg");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "2D PCA projection of the document embeddings");
+  const svgEl = (tag, attrs, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  svg.append(
+    svgEl("line", { x1: pad, y1: H - pad, x2: W - pad, y2: H - pad, class: "proj-axis" }),
+    svgEl("line", { x1: pad, y1: pad, x2: pad, y2: H - pad, class: "proj-axis" }),
+    svgEl(
+      "text",
+      { x: W - pad, y: H - pad + 20, "text-anchor": "end", class: "proj-axis-label" },
+      "PC1 →",
+    ),
+    svgEl("text", { x: pad - 6, y: pad - 10, class: "proj-axis-label" }, "PC2 ↑"),
+  );
+  points.forEach((p, i) => {
     const cx = sx(p.x), cy = sy(p.y);
     const fill = groups ? palette[groups[i] % palette.length] : "var(--accent)";
     const label = (labels[i] || "").replace(/[<>&]/g, "");
     const clipped = label.length > 22 ? label.slice(0, 21) + "…" : label;
-    return `<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="${fill}"></circle>
-      <text x="${(cx + 9).toFixed(1)}" y="${(cy + 4).toFixed(1)}" class="proj-label">D${
-      i + 1
-    } ${clipped}</text></g>`;
-  }).join("");
-  container.innerHTML =
-    `<svg viewBox="0 0 ${W} ${H}" class="proj-svg" role="img" aria-label="2D PCA projection of the document embeddings">
-      <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" class="proj-axis"></line>
-      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" class="proj-axis"></line>
-      <text x="${W - pad}" y="${
-      H - pad + 20
-    }" text-anchor="end" class="proj-axis-label">PC1 →</text>
-      <text x="${pad - 6}" y="${pad - 10}" class="proj-axis-label">PC2 ↑</text>
-      ${dots}
-    </svg>`;
+    const g = svgEl("g", {});
+    g.append(
+      svgEl("circle", { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 6, fill }),
+      svgEl(
+        "text",
+        { x: (cx + 9).toFixed(1), y: (cy + 4).toFixed(1), class: "proj-label" },
+        `D${i + 1} ${clipped}`,
+      ),
+    );
+    svg.append(g);
+  });
+  container.replaceChildren(svg);
 }
 
 /** Render a ranked search result list into `container`. `hits` = [{text, score, group?, sub?}]. */
@@ -415,11 +434,13 @@ export function renderRanked(container, hits, { showBar = true } = {}) {
 
 /** Shared inline styles for the embedding widgets. Injected once per page. */
 export const GTEMB_CSS = `
+[hidden] { display: none !important; }
+button, .button, select, input[type="range"], input[type="number"] { min-block-size: 44px; min-inline-size: 44px; }
 .inside-table { border-collapse: collapse; inline-size: 100%; font-size: .9rem; }
 .inside-table th, .inside-table td { border: 1px solid var(--border); padding: .4rem .55rem; text-align: start; vertical-align: top; }
 .inside-table th { color: var(--muted); font-weight: 600; white-space: nowrap; inline-size: 30%; }
 .sim-matrix { border-collapse: collapse; font-family: var(--font-mono); font-size: .8rem; margin-top: .5rem; }
-.sim-matrix th, .sim-matrix td { border: 1px solid var(--border); padding: .3rem .45rem; text-align: center; min-inline-size: 3rem; }
+.sim-matrix th, .sim-matrix td { border: 1px solid var(--border); padding: .3rem .45rem; text-align: center; min-inline-size: 3rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sim-matrix thead th, .sim-matrix tbody th { color: var(--muted); background: var(--bg-raised); font-weight: 600; }
 .sim-matrix td.diag { outline: 2px solid var(--border-strong); outline-offset: -2px; }
 .matrix-scroll { overflow-x: auto; }
@@ -438,7 +459,7 @@ export const GTEMB_CSS = `
 .result-fill { block-size: 100%; background: var(--accent); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; align-items: start; }
 .cluster-group { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); padding: .55rem .8rem; margin-top: .6rem; }
 .cluster-group h4 { margin: 0 0 .35rem; font-size: .9rem; display: flex; align-items: center; gap: .4rem; }
 .cluster-group h4 .dot { inline-size: .8rem; block-size: .8rem; border-radius: 50%; display: inline-block; }

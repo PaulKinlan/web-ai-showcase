@@ -34,12 +34,22 @@ async function ensureLoaded() {
   if (pipe) return;
   const loaded = await loadPipeline({
     task: "text-classification",
-    model: MODEL_ID,
+    model: "Xenova/robertuito-sentiment-analysis",
     backend: "wasm",
     dtype: "q8",
     onProgress: (p) => post({ type: "progress", p }),
   });
   pipe = loaded.pipe;
+  // RoBERTuito's tokenizer.json leaves model.unk_token null while tokenizer.unk_token_id is 3 (<unk>);
+  // wire the fallback so unmapped emojis (😍, 🎉, 😡) don't yield undefined -> BigInt crash on 3.7.5.
+  if (
+    pipe?.tokenizer?.model &&
+    pipe.tokenizer.model.unk_token == null &&
+    pipe.tokenizer.unk_token != null
+  ) {
+    pipe.tokenizer.model.unk_token = pipe.tokenizer.unk_token;
+    pipe.tokenizer.model.unk_token_id = pipe.tokenizer.unk_token_id;
+  }
   device = loaded.device;
   post({ type: "ready", device });
 }

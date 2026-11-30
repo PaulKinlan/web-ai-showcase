@@ -113,9 +113,17 @@ export function renderVerdict(container, dist, label) {
   const meta = CLASS_META[label];
   const conf = dist[label];
   container.className = "senti-verdict is-" + label;
-  container.innerHTML = `<span class="senti-emoji" aria-hidden="true">${meta.emoji}</span>` +
-    `<span class="senti-vlabel">${meta.label}</span>` +
-    `<span class="senti-vconf">${(conf * 100).toFixed(1)}%</span>`;
+  const em = document.createElement("span");
+  em.className = "senti-emoji";
+  em.setAttribute("aria-hidden", "true");
+  em.textContent = meta.emoji;
+  const lbl = document.createElement("span");
+  lbl.className = "senti-vlabel";
+  lbl.textContent = meta.label;
+  const vc = document.createElement("span");
+  vc.className = "senti-vconf";
+  vc.textContent = `${(conf * 100).toFixed(1)}%`;
+  container.replaceChildren(em, lbl, vc);
 }
 
 /** Render the full 3-class probability distribution as labelled bars (the "see inside" surface). */
@@ -125,12 +133,26 @@ export function renderProbs(container, dist, label) {
     const pct = dist[c] * 100;
     const row = document.createElement("div");
     row.className = "prob-row" + (c === label ? " is-top" : "");
-    row.innerHTML =
-      `<span class="prob-name"><span aria-hidden="true">${meta.emoji}</span> ${meta.label} ` +
-      `<span class="prob-en">${meta.en}</span></span>` +
-      `<span class="prob-track"><span class="prob-fill" style="inline-size:${pct.toFixed(1)}%;` +
-      `background:var(${meta.varName})"></span></span>` +
-      `<span class="prob-val">${pct.toFixed(1)}%</span>`;
+    const name = document.createElement("span");
+    name.className = "prob-name";
+    const em = document.createElement("span");
+    em.setAttribute("aria-hidden", "true");
+    em.textContent = meta.emoji;
+    const en = document.createElement("span");
+    en.className = "prob-en";
+    en.textContent = meta.en;
+    name.append(em, ` ${meta.label} `, en);
+    const track = document.createElement("span");
+    track.className = "prob-track";
+    const fill = document.createElement("span");
+    fill.className = "prob-fill";
+    fill.style.inlineSize = `${pct.toFixed(1)}%`;
+    fill.style.background = `var(${meta.varName})`;
+    track.append(fill);
+    const val = document.createElement("span");
+    val.className = "prob-val";
+    val.textContent = `${pct.toFixed(1)}%`;
+    row.append(name, track, val);
     return row;
   }));
 }
@@ -162,6 +184,11 @@ export function renderAttribution(container, words, attributions, target) {
 }
 
 export const SENTI_CSS = `
+[hidden] { display: none !important; }
+button, .button, select, input[type="range"], input[type="number"] { min-block-size: 44px; min-inline-size: 44px; }
+.check-toggle { display: inline-flex; align-items: center; gap: .45rem; font-size: .82rem; min-block-size: 44px; cursor: pointer; }
+.check-toggle input[type="checkbox"] { inline-size: 24px; block-size: 24px; margin: 0; accent-color: var(--accent); }
+section p:has(> a:only-child) > a { display: inline-flex; align-items: center; min-block-size: 44px; }
 .senti-verdict { display: inline-flex; align-items: center; gap: .5rem; border: 1px solid var(--border);
   border-radius: 999px; padding: .35rem .9rem; background: var(--bg-raised); font-family: var(--font-display);
   font-size: 1.15rem; }
@@ -184,9 +211,9 @@ export const SENTI_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .3rem .7rem; border-radius: 999px;
+.chip { font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
-  min-block-size: 2.4rem; text-align: start; max-inline-size: 100%; }
+  min-block-size: 44px; min-inline-size: 44px; display: inline-flex; align-items: center; text-align: start; max-inline-size: 100%; }
 .chip:hover { border-color: var(--accent); }
 .chip .chip-lang { font-family: var(--font-mono); color: var(--muted); font-size: .72rem; margin-inline-end: .3rem; }
 .senti-input { inline-size: 100%; font: inherit; padding: .5rem .6rem; border: 1px solid var(--border);

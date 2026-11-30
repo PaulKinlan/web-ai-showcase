@@ -210,8 +210,10 @@ export function renderByteChips(container, text, { limit = 120 } = {}) {
 }
 
 export const BYT5_CSS = `
+[hidden] { display:none !important; }
+button, .button, select, input[type="range"], input[type="number"] { min-block-size:44px; min-inline-size:44px; }
 .bl-io { display:flex; flex-wrap:wrap; gap:1rem; align-items:flex-start; }
-.bl-col { flex:1 1 300px; min-inline-size:0; }
+.bl-col { flex:1 1 min(100%, 300px); min-inline-size:0; }
 .bl-out { border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-raised);
   padding:.8rem 1rem; min-block-size:56px; white-space:pre-wrap; word-break:break-word; line-height:1.6; }
 .bl-out:empty::before { content:"The model's output appears here."; color:var(--muted); }
@@ -230,19 +232,22 @@ export const BYT5_CSS = `
 .bl-stat .v { font-family:var(--font-display); font-size:1.4rem; }
 .bl-controls { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:end; margin:.6rem 0; }
 .bl-controls label { display:flex; flex-direction:column; gap:.3rem; font-size:.8rem; }
-.bl-controls input[type=range] { inline-size:min(100%, 12rem); }
+.bl-controls label.check-toggle { flex-direction:row; align-items:center; gap:.45rem; min-block-size:44px; min-inline-size:44px; cursor:pointer; }
+.check-toggle input[type=checkbox] { inline-size:24px; block-size:24px; margin:0; accent-color:var(--accent); }
+.bl-controls input[type=range] { inline-size:min(100%, 12rem); min-block-size:44px; }
 .bl-controls .val { font-family:var(--font-mono); color:var(--muted); font-size:.78rem; }
 .readout { display:flex; flex-wrap:wrap; gap:1rem; font-family:var(--font-mono); font-size:.78rem; color:var(--muted); margin-top:.6rem; }
 .readout b { color:var(--color); font-weight:600; }
-.preset-grid { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); margin:.6rem 0; }
+.preset-grid { display:grid; gap:.6rem; grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr)); margin:.6rem 0; }
 .preset { text-align:start; border:1px solid var(--border); border-radius:8px; background:var(--bg-raised);
-  padding:.55rem .7rem; cursor:pointer; font:inherit; min-inline-size:0; }
+  padding:.55rem .7rem; cursor:pointer; font:inherit; min-inline-size:44px; min-block-size:44px; }
 .preset:hover { border-color:var(--accent); }
 .preset:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .preset .t { font-weight:600; font-size:.9rem; display:block; }
 .preset .d { color:var(--muted); font-size:.76rem; font-family:var(--font-mono); }
-.chip-btn { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; border:1px solid var(--border);
-  background:var(--bg-raised); color:var(--color); cursor:pointer; }
+.chip-btn { font:inherit; font-size:.78rem; padding:.45rem .75rem; min-block-size:44px; min-inline-size:44px;
+  display:inline-flex; align-items:center; justify-content:center;
+  border-radius:999px; border:1px solid var(--border); background:var(--bg-raised); color:var(--color); cursor:pointer; }
 .chip-btn:hover { border-color:var(--accent); }
 .chip-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .bl-note { font-size:.82rem; color:var(--muted); }

@@ -141,14 +141,23 @@ function renderDecision(result) {
   const node = $("verdict");
   node.hidden = false;
   node.className = `verdict ${decision.accepted ? "ok" : "warn"}`;
-  node.innerHTML = `<strong>${
-    decision.accepted ? "Accepted by this policy" : "Review / ask for clearer text"
-  }</strong><br>
-    Top model label: <code>${escapeHTML(result.top.label)}</code> (${
-    pct(result.top.score)
-  }). Policy used clean ≥ ${pct(decision.threshold)}${
-    decision.allowMild ? " or clean + mild above threshold" : ""
-  }.`;
+  const heading = document.createElement("strong");
+  heading.textContent = decision.accepted
+    ? "Accepted by this policy"
+    : "Review / ask for clearer text";
+  const topLabel = document.createElement("code");
+  topLabel.textContent = result.top.label;
+  node.replaceChildren(
+    heading,
+    document.createElement("br"),
+    document.createTextNode("Top model label: "),
+    topLabel,
+    document.createTextNode(
+      ` (${pct(result.top.score)}). Policy used clean ≥ ${pct(decision.threshold)}${
+        decision.allowMild ? " or clean + mild above threshold" : ""
+      }.`,
+    ),
+  );
   return decision;
 }
 
@@ -159,9 +168,12 @@ async function classifyOne(text, routeMode = mode) {
   const decision = renderDecision(result);
   if ($("scores")) renderScores($("scores"), result);
   if ($("tokens")) {
-    $("tokens").innerHTML = result.tokens.map((token, index) =>
-      `<code title="token id ${result.tokenIds[index]}">${escapeHTML(token || "∅")}</code>`
-    ).join("");
+    $("tokens").replaceChildren(...result.tokens.map((token, index) => {
+      const code = document.createElement("code");
+      code.title = `token id ${result.tokenIds[index]}`;
+      code.textContent = token || "∅";
+      return code;
+    }));
   }
   if ($("internals")) {
     $("internals").textContent = `logits tensor [${
@@ -214,13 +226,29 @@ if (mode === "practical") {
         result,
         decision: policy(result, threshold(), allowMild()),
       }));
-      $("queue-body").innerHTML = decisions.map(({ result, decision }, index) =>
-        `<tr><td>${index + 1}</td><td>${escapeHTML(result.text)}</td><td><code>${
-          escapeHTML(result.top.label)
-        }</code><br>${pct(result.top.score)}</td><td><strong>${
-          decision.accepted ? "accept" : "review"
-        }</strong></td><td>${result.ms} ms</td></tr>`
-      ).join("");
+      $("queue-body").replaceChildren(...decisions.map(({ result, decision }, index) => {
+        const tr = document.createElement("tr");
+        const tdIdx = document.createElement("td");
+        tdIdx.textContent = String(index + 1);
+        const tdText = document.createElement("td");
+        tdText.textContent = result.text;
+        const tdTop = document.createElement("td");
+        const topCode = document.createElement("code");
+        topCode.textContent = result.top.label;
+        tdTop.append(
+          topCode,
+          document.createElement("br"),
+          document.createTextNode(pct(result.top.score)),
+        );
+        const tdDec = document.createElement("td");
+        const decStrong = document.createElement("strong");
+        decStrong.textContent = decision.accepted ? "accept" : "review";
+        tdDec.append(decStrong);
+        const tdMs = document.createElement("td");
+        tdMs.textContent = `${result.ms} ms`;
+        tr.append(tdIdx, tdText, tdTop, tdDec, tdMs);
+        return tr;
+      }));
       $("queue-wrap").hidden = false;
       evidence.runs.push({
         routeMode: mode,

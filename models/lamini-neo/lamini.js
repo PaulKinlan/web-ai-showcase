@@ -76,12 +76,19 @@ export function escapeHTML(s) {
   ));
 }
 
-/** A token string for display: make leading spaces and newlines visible. */
+/** A token string for display with visible space/newline markers (safe for .textContent). */
+export function formatToken(t) {
+  return String(t).replace(/\n/g, "⏎").replace(/^ /, "␣");
+}
+
+/** A token string for display: make leading spaces and newlines visible (legacy HTML helper). */
 export function showToken(t) {
-  return escapeHTML(t).replace(/\n/g, "⏎").replace(/^ /, "␣");
+  return escapeHTML(formatToken(t));
 }
 
 export const LAMINI_CSS = `
+[hidden] { display: none !important; }
+button, .button, select, input[type="range"], input[type="number"] { min-block-size: 44px; min-inline-size: 44px; }
 textarea.prompt, input.prompt { inline-size: 100%; font: inherit; padding: .6rem .7rem; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); }
 textarea.prompt { min-block-size: 3.4rem; resize: vertical; }
@@ -91,13 +98,15 @@ textarea.prompt { min-block-size: 3.4rem; resize: vertical; }
 .gen-out .new-span { color: var(--color); }
 .controls { display: flex; flex-wrap: wrap; gap: 1rem 1.4rem; align-items: center; margin: .6rem 0; }
 .controls label { display: flex; align-items: center; gap: .5rem; font-family: var(--font-mono);
-  font-size: .78rem; color: var(--muted); }
+  font-size: .78rem; color: var(--muted); flex-wrap: wrap; min-inline-size: 0; max-inline-size: 100%; }
+.controls :is(input, select) { min-inline-size: 0; max-inline-size: 100%; font-size: 1rem; }
 .controls output { color: var(--color); font-weight: 600; min-inline-size: 2.2rem; }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
-.seg button { border: none; border-radius: 0; background: var(--bg-raised); color: var(--color); padding: .3rem .8rem; font-size: .8rem; }
+.seg button { border: none; border-radius: 0; background: var(--bg-raised); color: var(--color); padding: .45rem .85rem; min-block-size: 44px; min-inline-size: 44px; font-size: .8rem; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .sample-row { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.chip { font: inherit; font-size: .78rem; padding: .45rem .8rem; min-block-size: 44px; min-inline-size: 44px;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .6rem; }

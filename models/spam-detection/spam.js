@@ -181,6 +181,8 @@ export function makeTriageRow(item) {
 }
 
 export const SPAM_CSS = `
+[hidden] { display: none !important; }
+button, .button, select, input[type="range"], input[type="number"] { min-block-size: 44px; min-inline-size: 44px; }
 .verdict-row { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; margin-top: .6rem; }
 .verdict-label { font-family: var(--font-display); font-size: 1.8rem; }
 .verdict-label.spam { color: var(--bad); }
@@ -212,10 +214,11 @@ export const SPAM_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .35rem .7rem; border-radius: 999px;
+.chip { font: inherit; font-size: .78rem; padding: .45rem .8rem; min-block-size: 44px; min-inline-size: 44px;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
 .chip:hover { border-color: var(--accent); }
-.triage-board { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+.triage-board { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   margin-top: .8rem; }
 .triage-col { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-secondary);
   padding: .6rem; min-inline-size: 0; }
@@ -235,13 +238,14 @@ export const SPAM_CSS = `
   border: 1px solid var(--border); }
 .badge.spam { color: var(--bad); border-color: var(--bad); }
 .badge.ham { color: var(--good); border-color: var(--good); }
-.controls-grid { display: grid; gap: .9rem 1.2rem; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+.controls-grid { display: grid; gap: .9rem 1.2rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   align-items: end; margin: .6rem 0; }
 .controls-grid label { display: flex; flex-direction: column; gap: .3rem; font-size: .82rem; }
-.controls-grid input[type=range] { inline-size: 100%; }
+.controls-grid input[type=range] { inline-size: 100%; min-block-size: 44px; }
 .controls-grid .val { font-family: var(--font-mono); color: var(--muted); font-size: .78rem; }
 .obf-toggles { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .6rem 0; }
-.obf-toggles label { display: flex; align-items: center; gap: .4rem; font-size: .84rem; }
+.obf-toggles label { display: inline-flex; align-items: center; gap: .45rem; font-size: .84rem; min-block-size: 44px; cursor: pointer; }
+.obf-toggles input[type="checkbox"] { inline-size: 24px; block-size: 24px; margin: 0; accent-color: var(--accent); }
 .obf-out { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised);
   padding: .7rem .9rem; min-block-size: 3rem; white-space: pre-wrap; overflow-wrap: anywhere;
   font-family: var(--font-mono); font-size: .9rem; margin-top: .3rem; }
