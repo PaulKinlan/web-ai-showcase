@@ -11,6 +11,7 @@
 // driveLoaderElement and the helpers below without a browser.
 
 import {
+  applyFocusPlaneDof,
   boxBlurRgba,
   buildCutoutRgba,
   buildPointCloud,
@@ -286,9 +287,17 @@ export function createCamGuard({
   const onPageHide = () => stop();
   win?.addEventListener?.("pagehide", onPageHide);
 
-  async function start(videoEl, constraints = { video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }) {
+  async function start(
+    videoEl,
+    constraints = {
+      video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 960 } },
+      audio: false,
+    },
+  ) {
     if (typeof getUserMedia !== "function") {
-      const err = new Error("Camera access (navigator.mediaDevices.getUserMedia) is unavailable here — it needs HTTPS or localhost.");
+      const err = new Error(
+        "Camera access (navigator.mediaDevices.getUserMedia) is unavailable here — it needs HTTPS or localhost.",
+      );
       err.code = "UNSUPPORTED";
       throw err;
     }
@@ -356,7 +365,9 @@ export function createCamGuard({
 }
 
 export function classifyCameraError(err) {
-  if (err?.code === "UNSUPPORTED") return "Camera unavailable here (needs HTTPS or localhost). Upload, paste or pick a sample instead.";
+  if (err?.code === "UNSUPPORTED") {
+    return "Camera unavailable here (needs HTTPS or localhost). Upload, paste or pick a sample instead.";
+  }
   switch (err?.name) {
     case "NotAllowedError":
     case "SecurityError":
@@ -410,7 +421,10 @@ export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObs
         if (cur !== "checking") sawActive = true;
         return undefined;
       }
-      if (cur === "error" || cur === "released" || cur === "check-timeout" || cur === "download-required" || cur === "partial" || cur === "update") {
+      if (
+        cur === "error" || cur === "released" || cur === "check-timeout" ||
+        cur === "download-required" || cur === "partial" || cur === "update"
+      ) {
         if (sawActive || clicked) return finish(cur);
         if (!clickPrimary()) return finish(cur);
         if ((root.dataset?.state || "") !== cur) handle();
@@ -459,7 +473,11 @@ function rgbaToCanvas(rgba, w, h) {
 
 function canvasToBlob(canvas, type = "image/png", quality) {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas encoding failed."))), type, quality);
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("Canvas encoding failed."))),
+      type,
+      quality,
+    );
   });
 }
 
@@ -467,7 +485,9 @@ function canvasToBlob(canvas, type = "image/png", quality) {
 export async function decodeImageFile(file, maxSide = WORK_MAX_SIDE) {
   if (!file) throw new Error("No image file was provided.");
   if (file.type && !file.type.startsWith("image/")) {
-    throw new Error(`Unsupported file type (${file.type}). Choose a PNG, JPEG, WebP or AVIF image.`);
+    throw new Error(
+      `Unsupported file type (${file.type}). Choose a PNG, JPEG, WebP or AVIF image.`,
+    );
   }
   let source = null;
   let url = null;
@@ -518,10 +538,36 @@ function cssColorToRgb(value, fallback = [242, 239, 232]) {
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : fallback;
 }
 
+function waitForSettledCheck(controller, timeoutMs = 3000) {
+  if (!controller?.getSnapshot || !controller?.subscribe) return Promise.resolve();
+  if (controller.getSnapshot()?.state !== "checking") return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsub();
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    const unsub = controller.subscribe((snap) => {
+      if (snap?.state !== "checking") finish();
+    });
+  });
+}
+
 // ── Main studio controller ──────────────────────────────────────────────────────────────────────
 
 export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   const $ = (id) => document.getElementById(id);
+
+  if (
+    typeof location !== "undefined" &&
+    new URLSearchParams(location.search).get("standalone") === "1"
+  ) {
+    document.documentElement.dataset.hostMode = "standalone";
+  }
 
   const shell = initStudioBar ? initStudioBar() : { isStandalone: false };
   if (shell?.isStandalone) {
@@ -535,6 +581,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   const stageHint = $("stageHint");
   const stageHud = $("stageHud");
   const studioStatus = $("studioStatus");
+  const studioProgress = $("studioProgress");
   const packStatus = $("packStatus");
   const startBtn = $("startStudioBtn");
   const cutoutPackBtn = $("cutoutPackBtn");
@@ -547,12 +594,16 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   const cutoutStatus = $("cutoutStatus");
   const candidateBar = $("candidateBar");
 
-  const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = typeof matchMedia === "function" &&
+    matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const initialHash = parseHashState(location.hash);
   const hashHadWobble = /(?:^|[#&])wobble=/.test(location.hash);
   const state = {
-    view: { ...initialHash, wobble: hashHadWobble ? initialHash.wobble : initialHash.wobble && !reducedMotion },
+    view: {
+      ...initialHash,
+      wobble: hashHadWobble ? initialHash.wobble : initialHash.wobble && !reducedMotion,
+    },
     source: null,
     sourceVersion: 0,
     depth: null,
@@ -572,6 +623,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     wantCutoutAfterLoad: false,
     cloudCache: { key: "", cloud: null },
     depthViewCache: { key: "", rgba: null },
+    dofCache: { key: "", rgba: null },
     frame: null,
     zbuf: null,
     fgAlpha: null,
@@ -582,7 +634,11 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   };
   const blobUrls = new Set();
 
-  const da3 = new StageWorkerClient({ label: "Depth Anything V3 Small", workerUrl: WORKER_URLS.da3, resultTypes: ["result"] });
+  const da3 = new StageWorkerClient({
+    label: "Depth Anything V3 Small",
+    workerUrl: WORKER_URLS.da3,
+    resultTypes: ["result"],
+  });
   const edgetam = new StageWorkerClient({
     label: "Meta EdgeTAM",
     workerUrl: WORKER_URLS.edgetam,
@@ -596,6 +652,20 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     studioStatus.classList.toggle("err", tone === "err");
     state.lastStatusTone = tone;
   }
+  function setInlineProgress(ratio, indeterminate = false) {
+    if (!studioProgress) return;
+    if (ratio == null) {
+      studioProgress.hidden = true;
+      studioProgress.value = 0;
+      return;
+    }
+    studioProgress.hidden = false;
+    if (indeterminate) {
+      studioProgress.removeAttribute("value");
+    } else {
+      studioProgress.value = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
   function setExportStatus(text, tone = "neutral") {
     exportStatus.textContent = text;
     exportStatus.classList.toggle("ok", tone === "ok");
@@ -607,7 +677,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     cutoutStatus.classList.toggle("err", tone === "err");
   }
 
-  const STAGE_LABEL = { da3: "Stage 1 · Depth Anything V3", edgetam: "Stage 2 · EdgeTAM cutout" };
+  const STAGE_LABEL = { da3: "Depth Anything V3", edgetam: "EdgeTAM cutout" };
   function describeStage(id) {
     const s = state.stage[id];
     const info = state.stageInfo[id];
@@ -621,7 +691,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       case "checking":
         return `${STAGE_LABEL[id]}: checking local cache…`;
       case "error":
-        return `${STAGE_LABEL[id]}: failed — use Retry in its card below`;
+        return `${STAGE_LABEL[id]}: failed — use Retry in Engine & Local Models`;
       case "released":
         return `${STAGE_LABEL[id]}: released (files stay cached)`;
       case "unsupported":
@@ -635,22 +705,22 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     const s2 = state.stage.edgetam;
     const active1 = s1 === "downloading" || s1 === "initialising";
     const active2 = s2 === "downloading" || s2 === "initialising";
-    startBtn.disabled = s1 === "ready" || active1;
+    startBtn.disabled = active1 || state.busy.depth;
     startBtn.textContent = s1 === "ready"
-      ? "3D Studio ready ✓"
+      ? (state.busy.depth ? "Estimating 3D depth…" : "Re-estimate 3D depth")
       : active1
-        ? "Preparing 3D Studio…"
-        : s1 === "error"
-          ? "Retry 3D Studio (~105 MB)"
-          : "Start 3D Studio (~105 MB)";
-    cutoutPackBtn.disabled = s2 === "ready" || active2;
+      ? `Downloading (~${Math.round(DA3_SIZE_MB)} MB)…`
+      : s1 === "error"
+      ? `Retry 3D Studio (~${Math.round(DA3_SIZE_MB)} MB)`
+      : `Start 3D Studio (~${Math.round(DA3_SIZE_MB)} MB)`;
+    cutoutPackBtn.disabled = active2 || state.busy.mask;
     cutoutPackBtn.textContent = s2 === "ready"
-      ? "EdgeTAM Cutout ready ✓"
+      ? (state.busy.mask ? "Cutting out subject…" : "Auto-pick Subject Cutout")
       : active2
-        ? "Preparing EdgeTAM…"
-        : s2 === "error"
-          ? "Retry EdgeTAM Cutout Pack"
-          : `Add EdgeTAM Cutout Pack (+~${Math.round(EDGETAM_WASM_MB)} MB)`;
+      ? `Downloading EdgeTAM (+~${Math.round(EDGETAM_WASM_MB)} MB)…`
+      : s2 === "error"
+      ? "Retry EdgeTAM Cutout Pack"
+      : `Add EdgeTAM Cutout Pack (+~${Math.round(EDGETAM_WASM_MB)} MB)`;
     packStatus.textContent = `${describeStage("da3")} · ${describeStage("edgetam")}`;
     const anyErr = s1 === "error" || s2 === "error";
     packStatus.classList.toggle("err", anyErr);
@@ -665,7 +735,10 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       state.stage[id] = root.dataset.state || "checking";
       syncPackUi();
     };
-    new MutationObserver(update).observe(root, { attributes: true, attributeFilter: ["data-state"] });
+    new MutationObserver(update).observe(root, {
+      attributes: true,
+      attributeFilter: ["data-state"],
+    });
     update();
   }
 
@@ -713,13 +786,15 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     state.embeddedKey = null;
     state.cloudCache = { key: "", cloud: null };
     state.depthViewCache = { key: "", rgba: null };
+    state.dofCache = { key: "", rgba: null };
     canvas.width = rs.width;
     canvas.height = rs.height;
     canvas.setAttribute("aria-label", stageAriaLabel());
     state.frame = ctx.createImageData(rs.width, rs.height);
     state.zbuf = new Float32Array(rs.width * rs.height);
     state.fgAlpha = new Uint8Array(rs.width * rs.height);
-    sourceCaption.textContent = `${meta.label} · ${meta.naturalWidth}×${meta.naturalHeight} → working ${workW}×${workH} · DA3 grid ${grid.width}×${grid.height} · ${meta.attribution}`;
+    sourceCaption.textContent =
+      `${meta.label} · ${meta.naturalWidth}×${meta.naturalHeight} → working ${workW}×${workH} · DA3 grid ${grid.width}×${grid.height} · ${meta.attribution}`;
     if (state.stage.edgetam !== "error") {
       setCutoutStatus(
         state.ready.edgetam
@@ -736,7 +811,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     if (state.ready.da3) {
       void runDepth();
     } else {
-      setStatus(`${meta.label} loaded locally. Press “Start 3D Studio (~105 MB)” to estimate depth on-device.`);
+      setStatus(
+        `${meta.label} loaded locally. Press “Start 3D Studio (~105 MB)” to estimate depth on-device.`,
+      );
     }
   }
 
@@ -752,13 +829,21 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     src.gridH = grid.height;
     src.gridRgba = readRgba(gc);
     if (state.mask?.plane && state.mask.sourceVersion === src.version) {
-      state.mask.gridMask = resampleMaskNearest(state.mask.plane, state.mask.w, state.mask.h, grid.width, grid.height);
+      state.mask.gridMask = resampleMaskNearest(
+        state.mask.plane,
+        state.mask.w,
+        state.mask.h,
+        grid.width,
+        grid.height,
+      );
     }
     state.depth = null;
     state.depthVersion += 1;
     state.cloudCache = { key: "", cloud: null };
     state.depthViewCache = { key: "", rgba: null };
-    sourceCaption.textContent = `${src.label} · ${src.naturalWidth}×${src.naturalHeight} → working ${src.workW}×${src.workH} · DA3 grid ${grid.width}×${grid.height} · ${src.attribution}`;
+    state.dofCache = { key: "", rgba: null };
+    sourceCaption.textContent =
+      `${src.label} · ${src.naturalWidth}×${src.naturalHeight} → working ${src.workW}×${src.workH} · DA3 grid ${grid.width}×${grid.height} · ${src.attribution}`;
     updateDiagnostics();
     syncActionButtons();
     scheduleRender();
@@ -818,7 +903,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     const disposeAt = da3.disposeSeq;
     state.busy.depth = true;
     syncActionButtons();
-    setStatus(`Estimating depth, confidence and camera intrinsics for ${src.label} with Depth Anything V3 Small (${src.gridW}×${src.gridH}) in a Web Worker…`);
+    setStatus(
+      `Estimating depth, confidence and camera intrinsics for ${src.label} with Depth Anything V3 Small (${src.gridW}×${src.gridH}) in a Web Worker…`,
+    );
     try {
       const view = new Uint8ClampedArray(src.gridRgba);
       const res = await da3.request(
@@ -834,12 +921,44 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       const [p02, p50, p98] = computePercentiles(v.depth, [0.02, 0.5, 0.98]);
       const nearGrid = depthToNearness(v.depth, { lo: p02, hi: p98 });
       const confNormGrid = normalizeField(v.confidence);
-      const nearRender = resampleFieldBilinear(nearGrid, src.gridW, src.gridH, src.renderW, src.renderH);
-      const confRender = resampleFieldBilinear(confNormGrid, src.gridW, src.gridH, src.renderW, src.renderH);
+      const nearRender = resampleFieldBilinear(
+        nearGrid,
+        src.gridW,
+        src.gridH,
+        src.renderW,
+        src.renderH,
+      );
+      const confRender = resampleFieldBilinear(
+        confNormGrid,
+        src.gridW,
+        src.gridH,
+        src.renderW,
+        src.renderH,
+      );
       await yieldToMain();
       if (mySeq !== state.depthSeq || src !== state.source) return;
-      const depthRender = resampleFieldBilinear(v.depth, src.gridW, src.gridH, src.renderW, src.renderH);
-      const backdrop = dimRgba(boxBlurRgba(src.renderRgba, src.renderW, src.renderH, Math.max(3, Math.round(src.renderW / 110))), 0.72);
+      const depthRender = resampleFieldBilinear(
+        v.depth,
+        src.gridW,
+        src.gridH,
+        src.renderW,
+        src.renderH,
+      );
+      const softRender = boxBlurRgba(
+        src.renderRgba,
+        src.renderW,
+        src.renderH,
+        Math.max(4, Math.round(src.renderW / 80)),
+      );
+      const backdrop = dimRgba(
+        boxBlurRgba(
+          src.renderRgba,
+          src.renderW,
+          src.renderH,
+          Math.max(3, Math.round(src.renderW / 110)),
+        ),
+        0.72,
+      );
       const [c02, c98] = computePercentiles(v.confidence, [0.02, 0.98]);
       state.depth = {
         sourceVersion: src.version,
@@ -853,6 +972,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
         nearRender,
         confRender,
         depthRender,
+        softRender,
         backdrop,
         stats: { p02, p50, p98, c02, c98, nan: res.nanCount || 0 },
         timing: { prep: res.prepMs, infer: res.inferMs, post: res.postMs, total: res.ms },
@@ -862,10 +982,13 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       state.depthVersion += 1;
       state.cloudCache = { key: "", cloud: null };
       state.depthViewCache = { key: "", rgba: null };
+      state.dofCache = { key: "", rgba: null };
       updateDiagnostics();
       scheduleRender();
       setStatus(
-        `Depth ready in ${Math.round(res.ms)} ms (${Math.round(res.inferMs)} ms inference, ${String(res.device || "wasm").toUpperCase()}). Drag to orbit, scroll or pinch to zoom, tap the subject to cut it out.`,
+        `Depth ready in ${Math.round(res.ms)} ms (${Math.round(res.inferMs)} ms inference, ${
+          String(res.device || "wasm").toUpperCase()
+        }). Drag to orbit, scroll or pinch to zoom, tap the subject to cut it out.`,
         "ok",
       );
       if (state.wantCutoutAfterLoad && state.ready.edgetam) {
@@ -875,7 +998,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     } catch (err) {
       if (mySeq !== state.depthSeq) return;
       if (isDisposedError(err) || disposeAt !== da3.disposeSeq) {
-        setStatus("Depth Anything V3 was released mid-run. Load it again to continue — the photo stays here.");
+        setStatus(
+          "Depth Anything V3 was released mid-run. Load it again to continue — the photo stays here.",
+        );
         return;
       }
       setStatus(`Depth estimation failed: ${String(err?.message || err)}`, "err");
@@ -893,7 +1018,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     if (!src) return;
     if (!state.ready.edgetam) {
       state.wantCutoutAfterLoad = true;
-      setCutoutStatus("Add the EdgeTAM Cutout Pack (top of the page) to isolate the subject you tapped.");
+      setCutoutStatus(
+        "Add the EdgeTAM Cutout Pack (top of the page) to isolate the subject you tapped.",
+      );
       cutoutPackBtn.focus({ preventScroll: true });
       return;
     }
@@ -902,14 +1029,25 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     const disposeAt = edgetam.disposeSeq;
     state.busy.mask = true;
     syncActionButtons();
-    setCutoutStatus(`Segmenting with Meta EdgeTAM (${state.prompts.length} point${state.prompts.length > 1 ? "s" : ""})…`);
+    setCutoutStatus(
+      `Segmenting with Meta EdgeTAM (${state.prompts.length} point${
+        state.prompts.length > 1 ? "s" : ""
+      })…`,
+    );
     try {
       const key = `p3d-${src.version}`;
       let embedMs = 0;
       if (state.embeddedKey !== key) {
         const rgb = rgbaToRgb(src.workRgba, src.workW, src.workH);
-        const emb = await edgetam.request("embed", { imageKey: key, rgb, width: src.workW, height: src.workH }, [rgb.buffer]);
-        if (mySeq !== state.maskSeq || src !== state.source || disposeAt !== edgetam.disposeSeq) return;
+        const emb = await edgetam.request("embed", {
+          imageKey: key,
+          rgb,
+          width: src.workW,
+          height: src.workH,
+        }, [rgb.buffer]);
+        if (mySeq !== state.maskSeq || src !== state.source || disposeAt !== edgetam.disposeSeq) {
+          return;
+        }
         state.embeddedKey = emb.imageKey || key;
         embedMs = emb.ms || 0;
       }
@@ -918,7 +1056,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
         box: null,
         includeOverlays: false,
       });
-      if (mySeq !== state.maskSeq || src !== state.source || disposeAt !== edgetam.disposeSeq) return;
+      if (mySeq !== state.maskSeq || src !== state.source || disposeAt !== edgetam.disposeSeq) {
+        return;
+      }
       const planes = res.masks || [];
       if (!planes.length) throw new Error("EdgeTAM returned no mask candidates.");
       state.mask = {
@@ -972,7 +1112,11 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       setCutoutStatus("EdgeTAM found nothing at that point — tap directly on the subject.", "err");
     } else {
       setCutoutStatus(
-        `Cutout ready: ${(m.bounds.coverage * 100).toFixed(1)}% of the frame · IoU ${Number.isFinite(score) ? score.toFixed(3) : "—"} · decode ${Math.round(m.decodeMs)} ms${m.embedMs ? ` (+${Math.round(m.embedMs)} ms embed)` : ""} on ${String(m.device || "wasm").toUpperCase()}.`,
+        `Cutout ready: ${(m.bounds.coverage * 100).toFixed(1)}% of the frame · IoU ${
+          Number.isFinite(score) ? score.toFixed(3) : "—"
+        } · decode ${Math.round(m.decodeMs)} ms${
+          m.embedMs ? ` (+${Math.round(m.embedMs)} ms embed)` : ""
+        } on ${String(m.device || "wasm").toUpperCase()}.`,
         "ok",
       );
     }
@@ -988,7 +1132,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       b.type = "button";
       b.className = "secondary chip-btn";
       const s = Number(m.scores[i]);
-      b.textContent = `${CANDIDATE_LABELS[i] || `Mask ${i + 1}`} · ${Number.isFinite(s) ? s.toFixed(2) : "—"}`;
+      b.textContent = `${CANDIDATE_LABELS[i] || `Mask ${i + 1}`} · ${
+        Number.isFinite(s) ? s.toFixed(2) : "—"
+      }`;
       b.setAttribute("aria-pressed", i === m.selected ? "true" : "false");
       b.addEventListener("click", () => {
         if (!state.mask || state.busy.export) return;
@@ -1001,7 +1147,11 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
 
   function addPrompt(nx, ny) {
     if (!state.source) return;
-    state.prompts.push({ x: clamp(nx, 0, 1, 0.5), y: clamp(ny, 0, 1, 0.5), label: state.pickLabel });
+    state.prompts.push({
+      x: clamp(nx, 0, 1, 0.5),
+      y: clamp(ny, 0, 1, 0.5),
+      label: state.pickLabel,
+    });
     void runSegmentation();
   }
 
@@ -1019,7 +1169,10 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   const t0 = performance.now();
 
   function wobbleActive() {
-    return Boolean(state.view.wobble && state.depth && state.view.mode !== "depth" && !state.dragging && document.visibilityState !== "hidden");
+    return Boolean(
+      state.view.wobble && state.depth && state.view.mode !== "depth" && !state.dragging &&
+        document.visibilityState !== "hidden",
+    );
   }
 
   function scheduleRender() {
@@ -1102,21 +1255,53 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     if (!d) {
       out.data.set(src.renderRgba);
       ctx.putImageData(out, 0, 0);
-      stageHint.hidden = false;
-      stageHint.textContent = state.busy.depth
-        ? "Estimating depth on-device…"
-        : state.ready.da3
-          ? "Preparing depth…"
-          : "Flat photo — press Start 3D Studio to lift it into 3D.";
-      stageHud.textContent = "2D preview";
+      stageHint.hidden = !state.busy.depth;
+      if (state.busy.depth) {
+        stageHint.textContent = "Estimating depth, confidence & camera intrinsics on-device…";
+      }
+      stageHud.textContent = state.busy.depth ? "Estimating depth…" : "2D plate · awaiting depth";
       return;
     }
     const { yaw, pitch } = currentOrbit(now);
     const zoom = state.view.zoom;
-    const m = state.mask && state.mask.sourceVersion === src.version && state.mask.renderMask && !state.mask.bounds?.empty ? state.mask : null;
+    const m = state.mask && state.mask.sourceVersion === src.version && state.mask.renderMask &&
+        !state.mask.bounds?.empty
+      ? state.mask
+      : null;
     if (mode === "parallax" || (mode === "cutout" && !m)) {
+      let parallaxSrc = src.renderRgba;
+      if (state.view.dof > 0.005 && d.softRender) {
+        const dofKey = `${state.depthVersion}|${state.view.focus.toFixed(2)}|${
+          state.view.dof.toFixed(2)
+        }`;
+        if (state.dofCache.key !== dofKey || !state.dofCache.rgba) {
+          state.dofCache = {
+            key: dofKey,
+            rgba: applyFocusPlaneDof({
+              sharp: src.renderRgba,
+              blurred: d.softRender,
+              nearness: d.nearRender,
+              width: W,
+              height: H,
+              focus: state.view.focus,
+              strength: state.view.dof,
+            }),
+          };
+        }
+        parallaxSrc = state.dofCache.rgba;
+      }
       const { shiftX, shiftY } = parallaxShiftFromOrbit(yaw, pitch, W, H, state.view.relief);
-      parallaxWarp({ src: src.renderRgba, nearness: d.nearRender, width: W, height: H, out: out.data, shiftX, shiftY, focus: state.view.focus, zoom });
+      parallaxWarp({
+        src: parallaxSrc,
+        nearness: d.nearRender,
+        width: W,
+        height: H,
+        out: out.data,
+        shiftX,
+        shiftY,
+        focus: state.view.focus,
+        zoom,
+      });
     } else if (mode === "cutout") {
       const { shiftX, shiftY } = parallaxShiftFromOrbit(yaw, pitch, W, H, state.view.relief);
       renderCutoutScene({
@@ -1136,13 +1321,29 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       });
     } else if (mode === "cloud") {
       const bg = cssColorToRgb(getComputedStyle(canvas).backgroundColor);
-      renderPointCloud({ cloud: getCloud(), out, yaw, pitch, zoom, pointSize: state.view.size, background: bg, zbuf: state.zbuf });
+      renderPointCloud({
+        cloud: getCloud(),
+        out,
+        yaw,
+        pitch,
+        zoom,
+        pointSize: state.view.size,
+        background: bg,
+        zbuf: state.zbuf,
+      });
     } else if (mode === "depth") {
       const key = `${state.depthVersion}|${state.view.palette}|${state.view.overlay}`;
       if (state.depthViewCache.key !== key) {
         state.depthViewCache = {
           key,
-          rgba: colorizeDepthView({ nearness: d.nearRender, confidence: d.confRender, width: W, height: H, palette: state.view.palette, overlay: state.view.overlay / 100 }),
+          rgba: colorizeDepthView({
+            nearness: d.nearRender,
+            confidence: d.confRender,
+            width: W,
+            height: H,
+            palette: state.view.palette,
+            overlay: state.view.overlay / 100,
+          }),
         };
       }
       out.data.set(state.depthViewCache.rgba);
@@ -1152,9 +1353,14 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     if (mode === "cutout" && !m) {
       stageHint.textContent = state.ready.edgetam
         ? "Tap the subject (or press Enter) to cut it out with EdgeTAM."
-        : "Add the EdgeTAM Cutout Pack, then tap the subject.";
+        : "Add the EdgeTAM Cutout Pack above, then tap the subject.";
     }
-    stageHud.textContent = `${VIEW_MODES.find((x) => x.id === mode)?.label || mode} · yaw ${Math.round(yaw)}° · pitch ${Math.round(pitch)}° · ${zoom.toFixed(2)}×`;
+    const dofTag = mode === "parallax" && state.view.dof > 0.005
+      ? ` · DoF ${Math.round(state.view.dof * 100)}%`
+      : "";
+    stageHud.textContent = `${VIEW_MODES.find((x) => x.id === mode)?.label || mode} · yaw ${
+      Math.round(yaw)
+    }° · pitch ${Math.round(pitch)}° · ${zoom.toFixed(2)}×${dofTag}`;
   }
 
   // ── Mode + controls ──────────────────────────────────────────────────────────────────────────
@@ -1173,13 +1379,17 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
 
   function setMode(mode) {
     state.view.mode = mode;
-    for (const [id, b] of modeButtons) b.setAttribute("aria-pressed", id === mode ? "true" : "false");
+    for (const [id, b] of modeButtons) {
+      b.setAttribute("aria-pressed", id === mode ? "true" : "false");
+    }
     for (const panel of document.querySelectorAll("[data-mode-panel]")) {
       const modes = panel.dataset.modePanel.split(" ");
       panel.hidden = !modes.includes(mode);
     }
     canvas.setAttribute("aria-label", stageAriaLabel());
-    if (mode === "cutout" && !state.mask && state.depth && state.ready.edgetam && !state.busy.mask) {
+    if (
+      mode === "cutout" && !state.mask && state.depth && state.ready.edgetam && !state.busy.mask
+    ) {
       setCutoutStatus("Tap the subject on the stage (or press Enter) to cut it out.");
     }
     syncHash();
@@ -1195,6 +1405,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   const rangeBindings = [
     ["reliefRange", "relief", (v) => `${v.toFixed(2)}×`, 0.01],
     ["focusRange", "focus", (v) => `${Math.round(v * 100)}%`, 0.01],
+    ["dofRange", "dof", (v) => (v <= 0.005 ? "Sharp" : `${Math.round(v * 100)}%`), 0.01],
     ["zoomRange", "zoom", (v) => `${v.toFixed(2)}×`, 0.01],
     ["densityRange", "density", (v) => `1 / ${v}`, 1],
     ["confRange", "conf", (v) => `${v}%`, 1],
@@ -1226,7 +1437,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     const wb = $("wobbleBtn");
     wb.setAttribute("aria-pressed", state.view.wobble ? "true" : "false");
     wb.textContent = state.view.wobble ? "Cinema wobble: on" : "Cinema wobble: off";
-    for (const [id, b] of modeButtons) b.setAttribute("aria-pressed", id === state.view.mode ? "true" : "false");
+    for (const [id, b] of modeButtons) {
+      b.setAttribute("aria-pressed", id === state.view.mode ? "true" : "false");
+    }
   }
 
   function drawLegend() {
@@ -1305,7 +1518,10 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   function syncHash() {
     clearTimeout(hashTimer);
     hashTimer = setTimeout(() => {
-      const next = formatHashState({ ...state.view, preset: state.source && !state.source.isCustom ? state.source.id : null });
+      const next = formatHashState({
+        ...state.view,
+        preset: state.source && !state.source.isCustom ? state.source.id : null,
+      });
       if (next !== location.hash) {
         lastHash = next;
         history.replaceState(null, "", next);
@@ -1315,7 +1531,8 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   window.addEventListener("hashchange", () => {
     if (location.hash === lastHash) return;
     const next = parseHashState(location.hash);
-    const presetChanged = next.preset && next.preset !== state.view.preset && /(?:^|[#&])preset=/.test(location.hash);
+    const presetChanged = next.preset && next.preset !== state.view.preset &&
+      /(?:^|[#&])preset=/.test(location.hash);
     const resChanged = next.res !== state.view.res;
     Object.assign(state.view, next);
     syncControls();
@@ -1325,7 +1542,11 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     else if (resChanged) rebuildDepthGrid();
   });
   $("copyLinkBtn").addEventListener("click", async () => {
-    const href = location.origin + location.pathname + formatHashState({ ...state.view, preset: state.source && !state.source.isCustom ? state.source.id : null });
+    const href = location.origin + location.pathname +
+      formatHashState({
+        ...state.view,
+        preset: state.source && !state.source.isCustom ? state.source.id : null,
+      });
     try {
       await navigator.clipboard.writeText(href);
       setExportStatus("Bookmark link with the current camera rig copied to the clipboard.", "ok");
@@ -1349,7 +1570,13 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       press = null;
       return;
     }
-    press = { x: e.clientX, y: e.clientY, yaw: state.view.yaw, pitch: state.view.pitch, moved: false };
+    press = {
+      x: e.clientX,
+      y: e.clientY,
+      yaw: state.view.yaw,
+      pitch: state.view.pitch,
+      moved: false,
+    };
   });
   canvas.addEventListener("pointermove", (e) => {
     if (!pointers.has(e.pointerId)) return;
@@ -1414,16 +1641,30 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     const src = state.source;
     if (!src || !state.depth) return;
     if (state.view.mode === "cloud") {
-      setCutoutStatus("Switch to Parallax, Depth or Cutout mode to tap-select a subject (Point Cloud taps only orbit).");
+      setCutoutStatus(
+        "Switch to Parallax, Depth or Cutout mode to tap-select a subject (Point Cloud taps only orbit).",
+      );
       return;
     }
-    const n = clientToNormalized(clientX, clientY, canvas.getBoundingClientRect(), src.renderW, src.renderH);
+    const n = clientToNormalized(
+      clientX,
+      clientY,
+      canvas.getBoundingClientRect(),
+      src.renderW,
+      src.renderH,
+    );
     if (!n.inside) return;
     let sx = n.x;
     let sy = n.y;
     if (state.view.mode !== "depth") {
       const { yaw, pitch } = currentOrbit();
-      const { shiftX, shiftY } = parallaxShiftFromOrbit(yaw, pitch, src.renderW, src.renderH, state.view.relief);
+      const { shiftX, shiftY } = parallaxShiftFromOrbit(
+        yaw,
+        pitch,
+        src.renderW,
+        src.renderH,
+        state.view.relief,
+      );
       const q = warpSourceCoord(n.x * src.renderW, n.y * src.renderH, {
         nearness: state.depth.nearRender,
         width: src.renderW,
@@ -1496,20 +1737,28 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   });
 
   // ── Exports (busy-gated + snapshot-stamped) ──────────────────────────────────────────────────
-  const exportButtons = ["plyBtn", "depth16Btn", "depth8Btn", "snapshotBtn", "cutoutDownloadBtn", "cutoutCopyBtn"].map((id) => $(id));
-
   function syncActionButtons() {
-    const hasDepth = Boolean(state.depth && state.source && state.depth.sourceVersion === state.source.version);
+    const hasDepth = Boolean(
+      state.depth && state.source && state.depth.sourceVersion === state.source.version,
+    );
     const busy = state.busy.depth || state.busy.mask || state.busy.export;
-    const hasMask = Boolean(state.mask?.plane && !state.mask.bounds?.empty && state.mask.sourceVersion === state.source?.version);
-    $("plyBtn").disabled = !hasDepth || busy;
+    const hasMask = Boolean(
+      state.mask?.plane && !state.mask.bounds?.empty &&
+        state.mask.sourceVersion === state.source?.version,
+    );
+    const plyBtn = $("plyBtn");
+    plyBtn.disabled = !hasDepth || busy;
+    plyBtn.classList.toggle("secondary", !hasDepth);
     $("depth16Btn").disabled = !hasDepth || busy;
     $("depth8Btn").disabled = !hasDepth || busy;
     $("snapshotBtn").disabled = !hasDepth || busy;
     $("cutoutDownloadBtn").disabled = !hasMask || busy;
     $("cutoutCopyBtn").disabled = !hasMask || busy;
     $("autoPickBtn").disabled = !hasDepth || state.busy.mask;
-    $("clearPointsBtn").disabled = !state.prompts.length && !state.mask;
+    const clearBtn = $("clearPointsBtn");
+    const hasPointsOrMask = Boolean(state.prompts.length || state.mask);
+    clearBtn.disabled = !hasPointsOrMask;
+    clearBtn.hidden = !hasPointsOrMask;
     const lockInputs = state.busy.depth;
     fileInput.disabled = lockInputs;
     fileLabel.setAttribute("aria-disabled", lockInputs ? "true" : "false");
@@ -1518,7 +1767,11 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   }
 
   function snapshotState() {
-    return { sourceVersion: state.sourceVersion, depthVersion: state.depthVersion, maskVersion: state.maskVersion };
+    return {
+      sourceVersion: state.sourceVersion,
+      depthVersion: state.depthVersion,
+      maskVersion: state.maskVersion,
+    };
   }
 
   function downloadBlob(blob, filename) {
@@ -1545,7 +1798,9 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     try {
       const result = await fn(snap);
       if (!isSnapshotCurrent(snap, snapshotState())) {
-        setExportStatus(`${label} cancelled — the photo, depth or cutout changed while exporting. Try again.`);
+        setExportStatus(
+          `${label} cancelled — the photo, depth or cutout changed while exporting. Try again.`,
+        );
         return;
       }
       if (result?.blob) downloadBlob(result.blob, result.filename);
@@ -1561,25 +1816,31 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   $("plyBtn").addEventListener("click", () =>
     runExport("PLY point cloud", async () => {
       const cloud = getCloud();
-      if (!cloud?.count) throw new Error("The point cloud is empty — lower the confidence threshold.");
+      if (!cloud?.count) {
+        throw new Error("The point cloud is empty — lower the confidence threshold.");
+      }
       await yieldToMain();
       const format = $("plyFormat").value === "ascii" ? "ascii" : "binary";
-      const comment = `source: ${state.source.label}; grid ${cloud.width}x${cloud.height}; step ${cloud.step}`;
+      const comment =
+        `source: ${state.source.label}; grid ${cloud.width}x${cloud.height}; step ${cloud.step}`;
       const bytes = format === "ascii"
         ? new TextEncoder().encode(serializePlyAscii(cloud, { comment }))
         : serializePlyBinary(cloud, { comment });
       const header = parsePlyHeader(bytes);
-      if (header.vertexCount !== cloud.count) throw new Error("PLY self-check failed (vertex count mismatch).");
+      if (header.vertexCount !== cloud.count) {
+        throw new Error("PLY self-check failed (vertex count mismatch).");
+      }
       if (format === "binary" && bytes.length !== header.headerBytes + cloud.count * 15) {
         throw new Error("PLY self-check failed (binary payload length mismatch).");
       }
       return {
         blob: new Blob([bytes], { type: "application/octet-stream" }),
         filename: `${exportStem(state.source.label)}.ply`,
-        message: `Saved ${cloud.count.toLocaleString()}-vertex ${format === "ascii" ? "ASCII" : "binary little-endian"} PLY (${formatBytes(bytes.length)}) — opens in Blender, MeshLab or Three.js PLYLoader.`,
+        message: `Saved ${cloud.count.toLocaleString()}-vertex ${
+          format === "ascii" ? "ASCII" : "binary little-endian"
+        } PLY (${formatBytes(bytes.length)}) — opens in Blender, MeshLab or Three.js PLYLoader.`,
       };
-    }),
-  );
+    }));
 
   async function exportDepthPng(bitDepth) {
     const d = state.depth;
@@ -1594,17 +1855,28 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       deflate: deflateZlib,
       text: {
         Software: "webai.show Photo 3D Studio",
-        Description: `Normalised inverse depth (near = white) from Depth Anything V3 Small ${d.w}x${d.h}, bilinear upsampled; depth p02 ${d.stats.p02.toFixed(4)} p98 ${d.stats.p98.toFixed(4)}`,
+        Description:
+          `Normalised inverse depth (near = white) from Depth Anything V3 Small ${d.w}x${d.h}, bilinear upsampled; depth p02 ${
+            d.stats.p02.toFixed(4)
+          } p98 ${d.stats.p98.toFixed(4)}`,
       },
     });
     return {
       blob: new Blob([png], { type: "image/png" }),
       filename: `${exportStem(src.label)}-depth-${bitDepth}bit.png`,
-      message: `Saved ${bitDepth}-bit grayscale depth PNG ${src.workW}×${src.workH} (${formatBytes(png.length)}, near = white).`,
+      message: `Saved ${bitDepth}-bit grayscale depth PNG ${src.workW}×${src.workH} (${
+        formatBytes(png.length)
+      }, near = white).`,
     };
   }
-  $("depth16Btn").addEventListener("click", () => runExport("16-bit depth PNG", () => exportDepthPng(16)));
-  $("depth8Btn").addEventListener("click", () => runExport("8-bit depth PNG", () => exportDepthPng(8)));
+  $("depth16Btn").addEventListener(
+    "click",
+    () => runExport("16-bit depth PNG", () => exportDepthPng(16)),
+  );
+  $("depth8Btn").addEventListener(
+    "click",
+    () => runExport("8-bit depth PNG", () => exportDepthPng(8)),
+  );
 
   $("snapshotBtn").addEventListener("click", () =>
     runExport("3D snapshot PNG", async () => {
@@ -1613,17 +1885,23 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       return {
         blob,
         filename: `${exportStem(state.source.label)}-${state.view.mode}.png`,
-        message: `Saved the rendered ${VIEW_MODES.find((m) => m.id === state.view.mode)?.label} frame (${canvas.width}×${canvas.height}, ${formatBytes(blob.size)}).`,
+        message: `Saved the rendered ${
+          VIEW_MODES.find((m) => m.id === state.view.mode)?.label
+        } frame (${canvas.width}×${canvas.height}, ${formatBytes(blob.size)}).`,
       };
-    }),
-  );
+    }));
 
   function cutoutBlob() {
     const src = state.source;
     const m = state.mask;
-    const plane = m.w === src.workW && m.h === src.workH ? m.plane : resampleMaskNearest(m.plane, m.w, m.h, src.workW, src.workH);
+    const plane = m.w === src.workW && m.h === src.workH
+      ? m.plane
+      : resampleMaskNearest(m.plane, m.w, m.h, src.workW, src.workH);
     const cut = buildCutoutRgba(src.workRgba, plane, src.workW, src.workH, { crop: true, pad: 8 });
-    return { promise: canvasToBlob(rgbaToCanvas(cut.rgba, cut.width, cut.height), "image/png"), cut };
+    return {
+      promise: canvasToBlob(rgbaToCanvas(cut.rgba, cut.width, cut.height), "image/png"),
+      cut,
+    };
   }
   $("cutoutDownloadBtn").addEventListener("click", () =>
     runExport("Cutout PNG", async () => {
@@ -1632,20 +1910,24 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       return {
         blob,
         filename: `${exportStem(state.source.label)}-cutout.png`,
-        message: `Saved transparent cutout PNG ${cut.width}×${cut.height} (${formatBytes(blob.size)}).`,
+        message: `Saved transparent cutout PNG ${cut.width}×${cut.height} (${
+          formatBytes(blob.size)
+        }).`,
       };
-    }),
-  );
+    }));
   $("cutoutCopyBtn").addEventListener("click", () =>
     runExport("Cutout copy", async () => {
       if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) {
-        throw new Error("Image clipboard writes are unsupported here — use Download Cutout PNG instead.");
+        throw new Error(
+          "Image clipboard writes are unsupported here — use Download Cutout PNG instead.",
+        );
       }
       const { promise, cut } = cutoutBlob();
       await navigator.clipboard.write([new ClipboardItem({ "image/png": promise })]);
-      return { message: `Copied transparent cutout PNG ${cut.width}×${cut.height} to the clipboard.` };
-    }),
-  );
+      return {
+        message: `Copied transparent cutout PNG ${cut.width}×${cut.height} to the clipboard.`,
+      };
+    }));
 
   // ── Diagnostics ──────────────────────────────────────────────────────────────────────────────
   function setText(id, text) {
@@ -1655,27 +1937,77 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   function updateDiagnostics() {
     const d = state.depth;
     if (d) {
-      setText("dTiming", `${Math.round(d.timing.total)} ms (prep ${Math.round(d.timing.prep)} · infer ${Math.round(d.timing.infer)} · post ${Math.round(d.timing.post)})`);
+      setText(
+        "dTiming",
+        `${Math.round(d.timing.total)} ms (prep ${Math.round(d.timing.prep)} · infer ${
+          Math.round(d.timing.infer)
+        } · post ${Math.round(d.timing.post)})`,
+      );
       setText("dGrid", `${d.w}×${d.h} · [${(d.outputShapes?.predicted_depth || []).join(", ")}]`);
-      setText("dIntr", `fx ${d.intr.fx.toFixed(1)} · fy ${d.intr.fy.toFixed(1)} · cx ${d.intr.cx.toFixed(1)} · cy ${d.intr.cy.toFixed(1)}${d.intr.fromModel ? "" : " (fallback)"}`);
-      setText("dFov", `${d.intr.hfovDeg.toFixed(1)}° H × ${d.intr.vfovDeg.toFixed(1)}° V · ≈${Math.round(d.intr.focal35mm)} mm (35 mm eq.)`);
-      setText("dDepth", `p02 ${d.stats.p02.toFixed(3)} · median ${d.stats.p50.toFixed(3)} · p98 ${d.stats.p98.toFixed(3)}`);
+      setText(
+        "dIntr",
+        `fx ${d.intr.fx.toFixed(1)} · fy ${d.intr.fy.toFixed(1)} · cx ${
+          d.intr.cx.toFixed(1)
+        } · cy ${d.intr.cy.toFixed(1)}${d.intr.fromModel ? "" : " (fallback)"}`,
+      );
+      setText(
+        "dFov",
+        `${d.intr.hfovDeg.toFixed(1)}° H × ${d.intr.vfovDeg.toFixed(1)}° V · ≈${
+          Math.round(d.intr.focal35mm)
+        } mm (35 mm eq.)`,
+      );
+      setText(
+        "dDepth",
+        `p02 ${d.stats.p02.toFixed(3)} · median ${d.stats.p50.toFixed(3)} · p98 ${
+          d.stats.p98.toFixed(3)
+        }`,
+      );
       setText("dConf", `p02 ${d.stats.c02.toFixed(3)} · p98 ${d.stats.c98.toFixed(3)}`);
       const cloud = getCloud();
-      if (cloud) setText("dCloud", `${cloud.count.toLocaleString()} points kept · ${cloud.prunedConf.toLocaleString()} low-confidence + ${cloud.prunedFar.toLocaleString()} far pruned`);
+      if (cloud) {
+        setText(
+          "dCloud",
+          `${cloud.count.toLocaleString()} points kept · ${cloud.prunedConf.toLocaleString()} low-confidence + ${cloud.prunedFar.toLocaleString()} far pruned`,
+        );
+      }
     } else {
-      for (const id of ["dTiming", "dGrid", "dIntr", "dFov", "dDepth", "dConf", "dCloud"]) setText(id, "—");
+      for (const id of ["dTiming", "dGrid", "dIntr", "dFov", "dDepth", "dConf", "dCloud"]) {
+        setText(id, "—");
+      }
     }
     const m = state.mask;
     if (m) {
-      setText("dMask", m.bounds?.empty ? "empty" : `${(m.bounds.coverage * 100).toFixed(1)}% coverage · ${m.bounds.width}×${m.bounds.height} px box · ${m.dtypeLabel || ""}`);
+      setText(
+        "dMask",
+        m.bounds?.empty
+          ? "empty"
+          : `${
+            (m.bounds.coverage * 100).toFixed(1)
+          }% coverage · ${m.bounds.width}×${m.bounds.height} px box · ${m.dtypeLabel || ""}`,
+      );
     } else {
       setText("dMask", "—");
     }
-    setText("dStages", `DA3 ${state.stageInfo.da3?.device?.toUpperCase() || "—"} · EdgeTAM ${state.stageInfo.edgetam ? `${String(state.stageInfo.edgetam.device || "").toUpperCase()} ${state.stageInfo.edgetam.dtypeLabel || ""}` : "—"}`);
+    setText(
+      "dStages",
+      `DA3 ${state.stageInfo.da3?.device?.toUpperCase() || "—"} · EdgeTAM ${
+        state.stageInfo.edgetam
+          ? `${String(state.stageInfo.edgetam.device || "").toUpperCase()} ${
+            state.stageInfo.edgetam.dtypeLabel || ""
+          }`
+          : "—"
+      }`,
+    );
   }
   const frameTimer = setInterval(() => {
-    if (state.frameMsEma) setText("dFrame", `${state.frameMsEma.toFixed(1)} ms / frame (software renderer, ${canvas.width}×${canvas.height})`);
+    if (state.frameMsEma) {
+      setText(
+        "dFrame",
+        `${
+          state.frameMsEma.toFixed(1)
+        } ms / frame (software renderer, ${canvas.width}×${canvas.height})`,
+      );
+    }
   }, 1000);
 
   // ── Inputs: presets, upload, drop, paste, launchQueue, camera ───────────────────────────────
@@ -1700,7 +2032,12 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   }
   function syncPresetButtons() {
     for (const b of presetStrip.querySelectorAll("button[data-preset]")) {
-      b.setAttribute("aria-pressed", state.source && !state.source.isCustom && state.source.id === b.dataset.preset ? "true" : "false");
+      b.setAttribute(
+        "aria-pressed",
+        state.source && !state.source.isCustom && state.source.id === b.dataset.preset
+          ? "true"
+          : "false",
+      );
     }
   }
 
@@ -1761,7 +2098,10 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     cameraAlert.hidden = true;
     $("cameraStatus").textContent = "Requesting camera…";
     try {
-      const res = await camGuard.start(cameraVideo, { video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false });
+      const res = await camGuard.start(cameraVideo, {
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false,
+      });
       if (res.aborted) return;
       camUi(true);
       $("cameraStatus").textContent = "Camera live — frames stay in this tab.";
@@ -1794,7 +2134,8 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     const vh = cameraVideo.videoHeight;
     if (!vw || !vh) {
       cameraAlert.hidden = false;
-      cameraAlert.textContent = "The camera has not produced a frame yet — wait a moment and try again.";
+      cameraAlert.textContent =
+        "The camera has not produced a frame yet — wait a moment and try again.";
       return;
     }
     const drawn = drawBounded(cameraVideo, vw, vh, WORK_MAX_SIDE);
@@ -1818,23 +2159,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
   });
 
   // ── Pack buttons + shared createModelLoader slots ───────────────────────────────────────────
-  async function startStudio() {
-    const root = $("loader-da3")?.querySelector(".model-loader");
-    const outcome = await driveLoaderElement(root);
-    if (outcome === "error") setStatus("Depth Anything V3 could not load — see the Stage 1 card below for details and Retry.", "err");
-  }
-  async function startCutoutPack() {
-    const root = $("loader-edgetam")?.querySelector(".model-loader");
-    const outcome = await driveLoaderElement(root);
-    if (outcome === "error") setCutoutStatus("EdgeTAM could not load — see the Stage 2 card below for details and Retry.", "err");
-  }
-  startBtn.addEventListener("click", () => void startStudio());
-  cutoutPackBtn.addEventListener("click", () => {
-    state.wantCutoutAfterLoad = true;
-    void startCutoutPack();
-  });
-
-  createModelLoader({
+  const da3Loader = createModelLoader({
     mount: $("loader-da3"),
     group: false,
     model: {
@@ -1848,12 +2173,14 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     onReady: (info) => {
       state.ready.da3 = true;
       state.stageInfo.da3 = info;
+      setInlineProgress(null);
       updateDiagnostics();
       syncPackUi();
       if (state.source && !state.depth && !state.busy.depth) void runDepth();
     },
     onError: (err) => {
       state.ready.da3 = false;
+      setInlineProgress(null);
       setStatus(`Depth Anything V3 failed to load: ${String(err?.message || err)}`, "err");
     },
     dispose: (_inst, reason) => {
@@ -1865,15 +2192,18 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       state.stageInfo.da3 = null;
       state.depthSeq += 1;
       state.busy.depth = false;
+      setInlineProgress(null);
       syncPackUi();
       updateDiagnostics();
       if (/released|cleared/i.test(state.disposeReason.da3) && state.lastStatusTone !== "err") {
-        setStatus("Depth Anything V3 released from memory — the current 3D scene stays explorable; weights stay cached on disk.");
+        setStatus(
+          "Depth Anything V3 released from memory — the current 3D scene stays explorable; weights stay cached on disk.",
+        );
       }
     },
   });
 
-  createModelLoader({
+  const edgetamLoader = createModelLoader({
     mount: $("loader-edgetam"),
     group: false,
     model: {
@@ -1887,9 +2217,14 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       state.ready.edgetam = true;
       state.stageInfo.edgetam = info;
       state.embeddedKey = null;
+      setInlineProgress(null);
       updateDiagnostics();
       syncPackUi();
-      setCutoutStatus(`EdgeTAM ready on ${String(info.device || "wasm").toUpperCase()} (${info.dtypeLabel || ""}). Tap the subject to cut it out.`);
+      setCutoutStatus(
+        `EdgeTAM ready on ${String(info.device || "wasm").toUpperCase()} (${
+          info.dtypeLabel || ""
+        }). Tap the subject to cut it out.`,
+      );
       if (state.wantCutoutAfterLoad && state.depth && !state.busy.mask) {
         state.wantCutoutAfterLoad = false;
         void autoPickSubject();
@@ -1897,6 +2232,7 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
     },
     onError: (err) => {
       state.ready.edgetam = false;
+      setInlineProgress(null);
       setCutoutStatus(`EdgeTAM failed to load: ${String(err?.message || err)}`, "err");
     },
     dispose: (_inst, reason) => {
@@ -1909,13 +2245,111 @@ export function initPhoto3dStudio({ createModelLoader, initStudioBar = null }) {
       state.embeddedKey = null;
       state.maskSeq += 1;
       state.busy.mask = false;
+      setInlineProgress(null);
       syncPackUi();
       updateDiagnostics();
       if (/released|cleared/i.test(state.disposeReason.edgetam)) {
-        setCutoutStatus("EdgeTAM released from memory — the current cutout stays; load it again to cut out new subjects.");
+        setCutoutStatus(
+          "EdgeTAM released from memory — the current cutout stays; load it again to cut out new subjects.",
+        );
       }
     },
   });
+
+  function syncLoaderProgress(id, snap) {
+    if (!snap) return;
+    state.stage[id] = snap.state || state.stage[id];
+    const isActive = snap.state === "downloading" || snap.state === "initialising";
+    if (isActive) {
+      const ratio = snap.progress?.ratio;
+      const hasRatio = Number.isFinite(ratio);
+      setInlineProgress(hasRatio ? ratio : 0, !hasRatio || Boolean(snap.progress?.indeterminate));
+      const pct = hasRatio ? ` (${Math.min(99, Math.round(ratio * 100))}%)` : "";
+      if (id === "da3") {
+        setStatus(`Downloading & initialising Depth Anything V3 Small (~${DA3_SIZE_MB} MB)${pct}…`);
+      } else {
+        setStatus(
+          `Downloading & initialising Meta EdgeTAM (+~${Math.round(EDGETAM_WASM_MB)} MB)${pct}…`,
+        );
+        setCutoutStatus(`Downloading Meta EdgeTAM${pct}…`);
+      }
+    } else {
+      const da3Busy = state.stage.da3 === "downloading" || state.stage.da3 === "initialising";
+      const etBusy = state.stage.edgetam === "downloading" ||
+        state.stage.edgetam === "initialising";
+      if (!da3Busy && !etBusy) setInlineProgress(null);
+    }
+    syncPackUi();
+  }
+
+  da3Loader?.subscribe?.((snap) => syncLoaderProgress("da3", snap));
+  edgetamLoader?.subscribe?.((snap) => syncLoaderProgress("edgetam", snap));
+
+  async function startStudio() {
+    if (state.ready.da3) {
+      if (state.source && !state.busy.depth) void runDepth();
+      return;
+    }
+    if (da3Loader?.triggerPrimaryAction) {
+      await waitForSettledCheck(da3Loader);
+      if (state.ready.da3) {
+        if (state.source && !state.busy.depth) void runDepth();
+        return;
+      }
+      setStatus(
+        `Starting Depth Anything V3 Small (~${DA3_SIZE_MB} MB, cached locally for offline reuse)…`,
+      );
+      setInlineProgress(0, true);
+      await da3Loader.triggerPrimaryAction();
+      return;
+    }
+    const root = $("loader-da3")?.querySelector(".model-loader");
+    const outcome = await driveLoaderElement(root);
+    if (outcome === "error") {
+      setStatus(
+        "Depth Anything V3 could not load — expand Engine & Local Models below to retry.",
+        "err",
+      );
+    }
+  }
+
+  async function startCutoutPack() {
+    if (state.ready.edgetam) {
+      if (state.depth && !state.busy.mask) {
+        void autoPickSubject();
+      } else if (!state.ready.da3) {
+        state.wantCutoutAfterLoad = true;
+        void startStudio();
+      }
+      return;
+    }
+    state.wantCutoutAfterLoad = true;
+    if (edgetamLoader?.triggerPrimaryAction) {
+      await waitForSettledCheck(edgetamLoader);
+      if (state.ready.edgetam) {
+        if (state.depth && !state.busy.mask) void autoPickSubject();
+        return;
+      }
+      setStatus(
+        `Starting Meta EdgeTAM Cutout Pack (+~${Math.round(EDGETAM_WASM_MB)} MB, cached locally)…`,
+      );
+      setCutoutStatus(`Downloading Meta EdgeTAM (+~${Math.round(EDGETAM_WASM_MB)} MB)…`);
+      setInlineProgress(0, true);
+      await edgetamLoader.triggerPrimaryAction();
+      return;
+    }
+    const root = $("loader-edgetam")?.querySelector(".model-loader");
+    const outcome = await driveLoaderElement(root);
+    if (outcome === "error") {
+      setCutoutStatus(
+        "EdgeTAM could not load — expand Engine & Local Models below to retry.",
+        "err",
+      );
+    }
+  }
+
+  startBtn.addEventListener("click", () => void startStudio());
+  cutoutPackBtn.addEventListener("click", () => void startCutoutPack());
 
   observeLoader("da3", $("loader-da3"));
   observeLoader("edgetam", $("loader-edgetam"));

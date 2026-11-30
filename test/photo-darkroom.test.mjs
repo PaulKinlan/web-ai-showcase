@@ -124,12 +124,22 @@ test("curated darkroom presets reference rights-verified media/assets/ in manife
   for (const preset of DARKROOM_PRESETS) {
     assert.ok(!seen.has(preset.id), `duplicate preset id: ${preset.id}`);
     seen.add(preset.id);
-    assert.ok(preset.path.startsWith("media/assets/"), `preset must live under media/assets/: ${preset.path}`);
+    assert.ok(
+      preset.path.startsWith("media/assets/"),
+      `preset must live under media/assets/: ${preset.path}`,
+    );
     assert.ok(existsSync(join(ROOT, preset.path)), `preset file must exist: ${preset.path}`);
     assert.ok(manifestById.has(preset.id), `preset missing from media/manifest.json: ${preset.id}`);
-    assert.ok(ledgerPaths.has(preset.path), `preset missing from image-provenance/ledger.json: ${preset.path}`);
+    assert.ok(
+      ledgerPaths.has(preset.path),
+      `preset missing from image-provenance/ledger.json: ${preset.path}`,
+    );
     const mEntry = manifestById.get(preset.id);
-    assert.equal(preset.attribution, mEntry.attribution, `attribution must match manifest for ${preset.id}`);
+    assert.equal(
+      preset.attribution,
+      mEntry.attribution,
+      `attribution must match manifest for ${preset.id}`,
+    );
     assert.equal(getPresetById(preset.id).id, preset.id);
   }
   assert.equal(getPresetById("nonexistent").id, DARKROOM_PRESETS[0].id);
@@ -157,9 +167,18 @@ test("0x0 dimension guard, aspect-ratio working dimensions, white-flattening, an
 
   // Pure alpha white-flattening
   const rgba = new Uint8ClampedArray([
-    10, 20, 30, 0, // transparent -> pure white
-    0, 0, 0, 128, // 50% black -> mid grey
-    40, 90, 210, 255, // opaque -> preserved
+    10,
+    20,
+    30,
+    0, // transparent -> pure white
+    0,
+    0,
+    0,
+    128, // 50% black -> mid grey
+    40,
+    90,
+    210,
+    255, // opaque -> preserved
   ]);
   const flat = flattenRgbaToOpaqueWhite(rgba, 3, 1);
   assert.deepEqual([...flat.subarray(0, 4)], [255, 255, 255, 255]);
@@ -206,13 +225,25 @@ test("0x0 dimension guard, aspect-ratio working dimensions, white-flattening, an
   );
 
   // Exact 1:1 coordinate projection (clamped cleanly)
-  const pt = projectClientToImage(250, 175, { left: 50, top: 75, width: 400, height: 200 }, 800, 400);
+  const pt = projectClientToImage(
+    250,
+    175,
+    { left: 50, top: 75, width: 400, height: 200 },
+    800,
+    400,
+  );
   assert.equal(pt.nx, 0.5);
   assert.equal(pt.ny, 0.5);
   assert.equal(pt.x, 400);
   assert.equal(pt.y, 200);
 
-  const clamped = projectClientToImage(999, -20, { left: 50, top: 75, width: 400, height: 200 }, 800, 400);
+  const clamped = projectClientToImage(
+    999,
+    -20,
+    { left: 50, top: 75, width: 400, height: 200 },
+    800,
+    400,
+  );
   assert.equal(clamped.nx, 1);
   assert.equal(clamped.ny, 0);
 });
@@ -243,8 +274,15 @@ test("RGB + Rec.709 luminance histogram, Laplacian sharpness delta, and optical 
   const sharpScore = computeLaplacianSharpness(sharpBuf, w, h);
   const flatScore = computeLaplacianSharpness(flatBuf, w, h);
   assert.equal(flatScore, 0, "flat image must have 0 Laplacian variance");
-  assert.ok(sharpScore > 10000, `checkerboard must have high Laplacian variance, got ${sharpScore}`);
-  assert.equal(computeLaplacianSharpness(new Uint8ClampedArray(16), 2, 2), 0, "<3x3 returns 0 safely");
+  assert.ok(
+    sharpScore > 10000,
+    `checkerboard must have high Laplacian variance, got ${sharpScore}`,
+  );
+  assert.equal(
+    computeLaplacianSharpness(new Uint8ClampedArray(16), 2, 2),
+    0,
+    "<3x3 returns 0 safely",
+  );
 
   const hist = computeRgbLuminanceHistogram(sharpBuf, w, h, 32);
   assert.equal(hist.bins, 32);
@@ -258,12 +296,18 @@ test("RGB + Rec.709 luminance histogram, Laplacian sharpness delta, and optical 
   const dark = simulateLowLightRgba(sharpBuf, w, h, 0.7);
   const origLuma = computeLumaAndContrast(sharpBuf, w, h);
   const darkLuma = computeLumaAndContrast(dark, w, h);
-  assert.ok(darkLuma.meanLuma < origLuma.meanLuma * 0.45, "low-light simulator must darken substantially");
+  assert.ok(
+    darkLuma.meanLuma < origLuma.meanLuma * 0.45,
+    "low-light simulator must darken substantially",
+  );
 
   // Haze simulator flattens RMS contrast and raises dark shadows toward airlight
   const hazy = simulateHazeRgba(sharpBuf, w, h, 0.7);
   const hazyLuma = computeLumaAndContrast(hazy, w, h);
-  assert.ok(hazyLuma.rmsContrast < origLuma.rmsContrast * 0.5, "haze simulator must flatten RMS contrast");
+  assert.ok(
+    hazyLuma.rmsContrast < origLuma.rmsContrast * 0.5,
+    "haze simulator must flatten RMS contrast",
+  );
 
   // Page-curl simulator warps geometry cleanly
   const curled = simulatePageCurlRgba(sharpBuf, w, h, 0.6);
@@ -271,9 +315,16 @@ test("RGB + Rec.709 luminance histogram, Laplacian sharpness delta, and optical 
   assert.notDeepEqual(curled, sharpBuf);
 
   // Composed degraded preview + optical delta
-  const degraded = buildDegradedSourceRgba(sharpBuf, w, h, { lowLight: true, haze: true, curl: false });
+  const degraded = buildDegradedSourceRgba(sharpBuf, w, h, {
+    lowLight: true,
+    haze: true,
+    curl: false,
+  });
   const delta = computeOpticalDelta(degraded, w, h, sharpBuf, w, h, 32);
-  assert.ok(delta.sharpnessDeltaPct > 50, `clean vs degraded must show positive sharpness gain, got ${delta.sharpnessDeltaPct}`);
+  assert.ok(
+    delta.sharpnessDeltaPct > 50,
+    `clean vs degraded must show positive sharpness gain, got ${delta.sharpnessDeltaPct}`,
+  );
   assert.ok(delta.after.histogram.bins === 32);
 });
 
@@ -311,7 +362,11 @@ test("wet/dry pixel blend, bilinear resampler, non-destructive recipe planner, a
   const readyStages = { iat: true, dehaze: true, uvdoc: false, esrgan: false };
 
   const planHit = planRecipeExecution({ recipe, readyStages, stageCache, inputKey: "img#1" });
-  assert.deepEqual(planHit.stagesToRun, [], "scrubbing terminal Stage 2 blend requires 0 worker re-runs");
+  assert.deepEqual(
+    planHit.stagesToRun,
+    [],
+    "scrubbing terminal Stage 2 blend requires 0 worker re-runs",
+  );
   assert.deepEqual(planHit.stagesReused, ["iat", "dehaze"]);
   assert.equal(planHit.canCompositeNow, true);
 
@@ -323,7 +378,11 @@ test("wet/dry pixel blend, bilinear resampler, non-destructive recipe planner, a
     stageCache,
     inputKey: "img#1",
   });
-  assert.deepEqual(planDownOnly.stagesReused, ["iat"], "Stage 1 stays cached when its own blend changes");
+  assert.deepEqual(
+    planDownOnly.stagesReused,
+    ["iat"],
+    "Stage 1 stays cached when its own blend changes",
+  );
   assert.deepEqual(planDownOnly.stagesToRun, ["dehaze"], "only downstream Stage 2 needs re-run");
 
   // 0 ms local re-composite over cached outputs
@@ -339,7 +398,14 @@ test("wet/dry pixel blend, bilinear resampler, non-destructive recipe planner, a
   assert.equal(comp.staleStages.length, 0);
 
   // Loupe viewport stays bounded inside image even at extreme corners
-  const loupe = computeLoupeViewport({ nx: 0.99, ny: 0.95, imgWidth: 640, imgHeight: 400, loupeDiameter: 156, zoom: 4 });
+  const loupe = computeLoupeViewport({
+    nx: 0.99,
+    ny: 0.95,
+    imgWidth: 640,
+    imgHeight: 400,
+    loupeDiameter: 156,
+    zoom: 4,
+  });
   assert.ok(loupe.sx >= 0 && loupe.sx + loupe.sw <= 640);
   assert.ok(loupe.sy >= 0 && loupe.sy + loupe.sh <= 400);
   assert.equal(loupe.placeHudTop, true, "near bottom edge loupe HUD flips above lens");
@@ -367,7 +433,9 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
   assert.equal(workers[0].posted.filter((x) => x.msg.type === "load").length, 1);
 
   // Progress forwarded while loading
-  workers[0].emit("message", { data: { type: "progress", p: { status: "progress", progress: 42 } } });
+  workers[0].emit("message", {
+    data: { type: "progress", p: { status: "progress", progress: 42 } },
+  });
   assert.equal(progressEvents.length, 1);
 
   // 2. Load-phase unattributed error terminates & nulls worker so Retry spawns a clean worker
@@ -384,7 +452,15 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
   workers[0].emit("messageerror", {});
   let staleWorkerBmpClosed = false;
   workers[0].emit("message", {
-    data: { type: "result", id: 1, enhancedBmp: { close: () => { staleWorkerBmpClosed = true; } } },
+    data: {
+      type: "result",
+      id: 1,
+      enhancedBmp: {
+        close: () => {
+          staleWorkerBmpClosed = true;
+        },
+      },
+    },
   });
   assert.equal(staleWorkerBmpClosed, true, "stale worker message must close leaked ImageBitmaps");
   assert.equal(client.worker, workers[1]);
@@ -396,7 +472,9 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
 
   // Loading-only progress guard: stray progress after ready is ignored!
   const beforeStray = progressEvents.length;
-  workers[1].emit("message", { data: { type: "progress", p: { status: "progress", progress: 99 } } });
+  workers[1].emit("message", {
+    data: { type: "progress", p: { status: "progress", progress: 99 } },
+  });
   assert.equal(progressEvents.length, beforeStray, "progress must only forward while loading");
 
   // Subsequent load() when ready posts 0 extra load messages
@@ -407,9 +485,27 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
   let bmp1Closed = 0;
   let bmp2Closed = 0;
   let bmp3Closed = 0;
-  const bmp1 = { width: 64, height: 64, close: () => { bmp1Closed++; } };
-  const bmp2 = { width: 64, height: 64, close: () => { bmp2Closed++; } };
-  const bmp3 = { width: 64, height: 64, close: () => { bmp3Closed++; } };
+  const bmp1 = {
+    width: 64,
+    height: 64,
+    close: () => {
+      bmp1Closed++;
+    },
+  };
+  const bmp2 = {
+    width: 64,
+    height: 64,
+    close: () => {
+      bmp2Closed++;
+    },
+  };
+  const bmp3 = {
+    width: 64,
+    height: 64,
+    close: () => {
+      bmp3Closed++;
+    },
+  };
 
   const r1 = client.run(bmp1, { maxSide: 512 });
   const r2 = client.run(bmp2, { maxSide: 512 });
@@ -419,7 +515,9 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
   assert.deepEqual(runs1[0].transfer, [bmp1]);
 
   // Per-id error rejects ONLY op #1 and drains op #2 cleanly without killing the worker
-  workers[1].emit("message", { data: { type: "error", id: runs1[0].msg.id, message: "Bad tensor shape" } });
+  workers[1].emit("message", {
+    data: { type: "error", id: runs1[0].msg.id, message: "Bad tensor shape" },
+  });
   await assert.rejects(r1, /Bad tensor shape/);
   assert.equal(client.ready, true, "per-id error must not kill a healthy worker");
   const runs2 = workers[1].posted.filter((x) => x.msg.type === "run");
@@ -433,8 +531,16 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
     data: {
       type: "result",
       id: 999999,
-      enhancedBmp: { close: () => { orphanEnhancedClosed = true; } },
-      gainBmp: { close: () => { orphanGainClosed = true; } },
+      enhancedBmp: {
+        close: () => {
+          orphanEnhancedClosed = true;
+        },
+      },
+      gainBmp: {
+        close: () => {
+          orphanGainClosed = true;
+        },
+      },
     },
   });
   assert.equal(orphanEnhancedClosed, true);
@@ -456,7 +562,11 @@ test("FifoStageClient enforces coalesced load, loading-only progress, strict FIF
   // Running when unloaded closes bitmap immediately and rejects
   let unloadedBmpClosed = 0;
   await assert.rejects(
-    client.run({ close: () => { unloadedBmpClosed++; } }),
+    client.run({
+      close: () => {
+        unloadedBmpClosed++;
+      },
+    }),
     /not initialised/i,
   );
   assert.equal(unloadedBmpClosed, 1);
@@ -474,14 +584,25 @@ test("CameraCaptureController enforces user-initiated start, _startGen late-stre
   let stoppedCount = 0;
   const fakeStream = {
     getTracks: () => [
-      { stop: () => { stoppedCount++; } },
-      { stop: () => { stoppedCount++; } },
+      {
+        stop: () => {
+          stoppedCount++;
+        },
+      },
+      {
+        stop: () => {
+          stoppedCount++;
+        },
+      },
     ],
   };
 
   // Late getUserMedia resolution after abort() MUST stop every track immediately
   const cam = new CameraCaptureController({
-    getUserMedia: () => new Promise((res) => { resolveGUM = res; }),
+    getUserMedia: () =>
+      new Promise((res) => {
+        resolveGUM = res;
+      }),
   });
   const startP = cam.start({ facingMode: "environment" });
   cam.abort();
@@ -494,7 +615,13 @@ test("CameraCaptureController enforces user-initiated start, _startGen late-stre
 
   // Normal start -> stop cleans up all tracks
   let stoppedLive = 0;
-  const liveStream = { getTracks: () => [{ stop: () => { stoppedLive++; } }] };
+  const liveStream = {
+    getTracks: () => [{
+      stop: () => {
+        stoppedLive++;
+      },
+    }],
+  };
   const cam2 = new CameraCaptureController({
     getUserMedia: async () => liveStream,
   });
@@ -512,7 +639,9 @@ test("CameraCaptureController enforces user-initiated start, _startGen late-stre
     getUserMedia: () => {
       gumCalls += 1;
       if (gumCalls === 1) {
-        return new Promise((_, rej) => { rejectFirst = rej; });
+        return new Promise((_, rej) => {
+          rejectFirst = rej;
+        });
       }
       return Promise.resolve({ getTracks: () => [] });
     },
@@ -523,12 +652,23 @@ test("CameraCaptureController enforces user-initiated start, _startGen late-stre
   overErr.name = "OverconstrainedError";
   rejectFirst(overErr);
   const overRes = await startOver;
-  assert.equal(overRes, null, "aborted start() must not invoke fallback getUserMedia after OverconstrainedError");
-  assert.equal(gumCalls, 1, "fallback getUserMedia must not be called when aborted mid-first-request");
+  assert.equal(
+    overRes,
+    null,
+    "aborted start() must not invoke fallback getUserMedia after OverconstrainedError",
+  );
+  assert.equal(
+    gumCalls,
+    1,
+    "fallback getUserMedia must not be called when aborted mid-first-request",
+  );
 
   // Error classification covers denied, unavailable, busy, unsupported
   assert.equal(CameraCaptureController.classifyError({ name: "NotAllowedError" }).state, "denied");
-  assert.equal(CameraCaptureController.classifyError({ name: "NotFoundError" }).state, "unavailable");
+  assert.equal(
+    CameraCaptureController.classifyError({ name: "NotFoundError" }).state,
+    "unavailable",
+  );
   assert.equal(CameraCaptureController.classifyError({ name: "NotReadableError" }).state, "busy");
   assert.equal(CameraCaptureController.classifyError({ code: "UNSUPPORTED" }).state, "unsupported");
 });
@@ -548,10 +688,24 @@ test("driveLoaderElement handles error -> Retry -> ready, checking -> error, che
         const primary = handlers[cur]?.primary;
         const fallback = handlers[cur]?.any;
         if (sel.includes(":not(.secondary)")) {
-          return primary ? { click: () => { clicks.push(`${cur}:primary`); primary(root); } } : null;
+          return primary
+            ? {
+              click: () => {
+                clicks.push(`${cur}:primary`);
+                primary(root);
+              },
+            }
+            : null;
         }
         const fn = primary || fallback;
-        return fn ? { click: () => { clicks.push(`${cur}:any`); fn(root); } } : null;
+        return fn
+          ? {
+            click: () => {
+              clicks.push(`${cur}:any`);
+              fn(root);
+            },
+          }
+          : null;
       },
       clicks,
       get observerCount() {
@@ -721,7 +875,10 @@ test("snapshot-stamped multi-format export, byte-size formatter, and JSON recipe
     {},
     mutable,
     {
-      encode: () => new Promise((res) => { resolveEnc = res; }),
+      encode: () =>
+        new Promise((res) => {
+          resolveEnc = res;
+        }),
       deliver: (blob, filename) => delivered.push({ blob, filename }),
     },
   );
@@ -781,7 +938,10 @@ test("snapshot-stamped multi-format export, byte-size formatter, and JSON recipe
 test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero innerHTML, literal modelIds, exact data-lines, >=44px file input, reused workers, and 1080x720 WebP thumbnail", () => {
   const dir = join(ROOT, "showcases/photo-darkroom");
   const files = readdirSync(dir);
-  assert.ok(!files.includes("worker.js"), "must reuse existing model workers rather than duplicating worker.js");
+  assert.ok(
+    !files.includes("worker.js"),
+    "must reuse existing model workers rather than duplicating worker.js",
+  );
 
   const html = readFileSync(join(dir, "index.html"), "utf8");
   const js = readFileSync(join(dir, "darkroom.js"), "utf8");
@@ -790,8 +950,16 @@ test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero i
   assert.match(html, /rel="canonical" href="https:\/\/webai\.show\/showcases\/photo-darkroom\/"/);
   assert.match(html, /<body class="app-shell">/, "must adopt Wave 10 full-bleed body.app-shell");
   assert.match(html, /class="studio-bar"/, "must adopt .studio-bar header");
-  assert.doesNotMatch(html, /class="studio-pills"/, "must not clutter .studio-bar with pill badges");
-  assert.match(html, /id="studio-app-popover"[\s\S]*https:\/\/darkroom\.webai\.show/, "must keep standalone popover");
+  assert.doesNotMatch(
+    html,
+    /class="studio-pills"/,
+    "must not clutter .studio-bar with pill badges",
+  );
+  assert.match(
+    html,
+    /id="studio-app-popover"[\s\S]*https:\/\/darkroom\.webai\.show/,
+    "must keep standalone popover",
+  );
   assert.ok(
     html.indexOf('class="studio-workspace"') < html.indexOf('id="models-section"'),
     "studio-workspace must sit above Engine & Local Models section",
@@ -801,22 +969,42 @@ test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero i
   assert.match(html, /min-block-size:\s*44px/, "must enforce >=44px tap target height");
   assert.match(html, /min-inline-size:\s*44px/, "must enforce >=44px tap target width");
   assert.match(html, /lib\/show-code\.js/, "must wire lib/show-code.js");
-  assert.match(html, /closedby="any"/, "camera modal must use modern <dialog closedby=\"any\">");
+  assert.match(html, /closedby="any"/, 'camera modal must use modern <dialog closedby="any">');
 
   // Accessible file input inside >=44x44px label (never hidden, never 1px .sr-only)
   assert.doesNotMatch(html, /type="file"[^>]*\bhidden\b/, "file input must not be hidden");
-  assert.doesNotMatch(html, /type="file"[^>]*class="[^"]*sr-only/, "file input must not use 1px .sr-only");
+  assert.doesNotMatch(
+    html,
+    /type="file"[^>]*class="[^"]*sr-only/,
+    "file input must not use 1px .sr-only",
+  );
 
   // public/image-credit.js included exactly once
   const creditMatches = html.match(/public\/image-credit\.js/g) || [];
-  assert.equal(creditMatches.length, 1, "index.html must include public/image-credit.js exactly once");
+  assert.equal(
+    creditMatches.length,
+    1,
+    "index.html must include public/image-credit.js exactly once",
+  );
 
-  // Zero raw hex in <style>, darkroom.js, and darkroom-core.mjs
+  // Zero raw hex, zero 999px pill soup, zero dashed outlines in <style>, darkroom.js, and darkroom-core.mjs
   for (const m of html.matchAll(/<style>([\s\S]*?)<\/style>/g)) {
     const css = m[1].replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, "index.html <style> must contain zero raw hex");
     assert.doesNotMatch(css, /object-fit:\s*contain/, "canvas must not use object-fit: contain");
+    assert.doesNotMatch(css, /border-radius:\s*999px/, "must not use 999px pill soup");
+    assert.doesNotMatch(css, /\bdashed\b/, "must not use dashed upload/drop outlines");
   }
+  assert.doesNotMatch(
+    html,
+    /<button[^>]*id="runPipelineBtn"[^>]*\bdisabled\b/,
+    "primary restore CTA must start enabled on fresh visit",
+  );
+  assert.match(
+    js,
+    /triggerPrimaryAction\(\)/,
+    "fresh-visit CTA must invoke loader.triggerPrimaryAction()",
+  );
   assert.doesNotMatch(js, /#[0-9a-fA-F]{3,8}\b/, "darkroom.js must contain zero raw hex");
   assert.doesNotMatch(core, /#[0-9a-fA-F]{3,8}\b/, "darkroom-core.mjs must contain zero raw hex");
 
@@ -839,7 +1027,8 @@ test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero i
   assert.match(js, /modelId:\s*"Vive-k-kumar\/micro-dehaze-net"/);
   assert.match(js, /modelId:\s*"PaddlePaddle\/UVDoc_onnx"/);
   assert.match(js, /modelId:\s*"SceneWorks\/real-esrgan-onnx"/);
-  const nonLiteralModelIdRe = /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/;
+  const nonLiteralModelIdRe =
+    /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/;
   assert.doesNotMatch(
     js.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, ""),
     nonLiteralModelIdRe,
@@ -854,10 +1043,26 @@ test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero i
   assert.match(js, /pagehide/);
   assert.match(js, /fileInput\.disabled\s*=/);
   assert.match(js, /onDispose:/);
-  assert.match(js, /!state\.packing/, "onStageReady must suppress auto-run while downloadPack is active");
-  assert.match(js, /prefixRecipe/, "runRestorationPipeline must composite only stages <= current stage");
-  assert.match(js, /upstreamDisposed/, "runRestorationPipeline must guard against earlier-stage mid-run release");
-  assert.match(html, /dialog\.camera-dialog\s*\{[^}]*overflow-y:\s*auto/s, "camera dialog must scroll cleanly on short mobile viewports");
+  assert.match(
+    js,
+    /!state\.packing/,
+    "onStageReady must suppress auto-run while downloadPack is active",
+  );
+  assert.match(
+    js,
+    /prefixRecipe/,
+    "runRestorationPipeline must composite only stages <= current stage",
+  );
+  assert.match(
+    js,
+    /upstreamDisposed/,
+    "runRestorationPipeline must guard against earlier-stage mid-run release",
+  );
+  assert.match(
+    html,
+    /dialog\.camera-dialog\s*\{[^}]*overflow-y:\s*auto/s,
+    "camera dialog must scroll cleanly on short mobile viewports",
+  );
 
   // All 4 createModelLoader calls must set group: false so custom two-tier pack starters stay unique
   const groupFalseMatches = js.match(/group:\s*false/g) || [];
@@ -869,9 +1074,14 @@ test("showcases/photo-darkroom/ satisfies full-bleed app-shell, zero hex, zero i
     "./darkroom.js": js.split("\n"),
   };
   const showCodeMatches = [
-    ...html.matchAll(/<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs),
+    ...html.matchAll(
+      /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs,
+    ),
   ];
-  assert.ok(showCodeMatches.length >= 4, "index.html must include >=4 Show the code disclosures with data-lines");
+  assert.ok(
+    showCodeMatches.length >= 4,
+    "index.html must include >=4 Show the code disclosures with data-lines",
+  );
   for (const [, src, startStr, endStr] of showCodeMatches) {
     const lines = fileLineMap[src];
     assert.ok(lines, `unexpected show-code data-src: ${src}`);

@@ -93,7 +93,9 @@ async function disposeLoaded() {
   await releaseLoadedModels();
 }
 
-async function ensureLoaded({ emitReady = true, loadId = null, reqDisposeEpoch = disposeEpoch } = {}) {
+async function ensureLoaded(
+  { emitReady = true, loadId = null, reqDisposeEpoch = disposeEpoch } = {},
+) {
   if (reqDisposeEpoch !== disposeEpoch) {
     throw makeCancelError("MobileCLIP-S0 load cancelled by dispose");
   }
@@ -107,7 +109,12 @@ async function ensureLoaded({ emitReady = true, loadId = null, reqDisposeEpoch =
   }
 
   if (visionModel && textModel && processor && tokenizer) {
-    const info = { device: "wasm", visionDtype: VISION_DTYPE, textDtype: TEXT_DTYPE, sizeMB: SIZE_MB };
+    const info = {
+      device: "wasm",
+      visionDtype: VISION_DTYPE,
+      textDtype: TEXT_DTYPE,
+      sizeMB: SIZE_MB,
+    };
     if (emitReady) post({ type: "ready", ...info, loadId });
     return info;
   }
@@ -141,13 +148,18 @@ async function ensureLoaded({ emitReady = true, loadId = null, reqDisposeEpoch =
     });
     if (isStale()) throw makeCancelError("MobileCLIP-S0 load cancelled by dispose");
 
-    const loadedVision = await CLIPVisionModelWithProjection.from_pretrained("Xenova/mobileclip_s0", {
-      dtype: VISION_DTYPE,
-      device: "wasm",
-      progress_callback: postProgress,
-    });
+    const loadedVision = await CLIPVisionModelWithProjection.from_pretrained(
+      "Xenova/mobileclip_s0",
+      {
+        dtype: VISION_DTYPE,
+        device: "wasm",
+        progress_callback: postProgress,
+      },
+    );
     if (isStale()) {
-      try { await loadedVision?.dispose?.(); } catch { /* ignore */ }
+      try {
+        await loadedVision?.dispose?.();
+      } catch { /* ignore */ }
       throw makeCancelError("MobileCLIP-S0 load cancelled by dispose");
     }
 
@@ -157,8 +169,12 @@ async function ensureLoaded({ emitReady = true, loadId = null, reqDisposeEpoch =
       progress_callback: postProgress,
     });
     if (isStale()) {
-      try { await loadedVision?.dispose?.(); } catch { /* ignore */ }
-      try { await loadedText?.dispose?.(); } catch { /* ignore */ }
+      try {
+        await loadedVision?.dispose?.();
+      } catch { /* ignore */ }
+      try {
+        await loadedText?.dispose?.();
+      } catch { /* ignore */ }
       throw makeCancelError("MobileCLIP-S0 load cancelled by dispose");
     }
 
@@ -183,7 +199,10 @@ async function ensureLoaded({ emitReady = true, loadId = null, reqDisposeEpoch =
   }
 }
 
-async function embedImage({ id, rgb = null, width = 0, height = 0, image = null }, reqDisposeEpoch) {
+async function embedImage(
+  { id, rgb = null, width = 0, height = 0, image = null },
+  reqDisposeEpoch,
+) {
   if (reqDisposeEpoch !== disposeEpoch) {
     throw makeCancelError("MobileCLIP-S0 image embed cancelled by dispose");
   }
@@ -293,7 +312,9 @@ self.addEventListener("message", async (e) => {
   try {
     if (type === "load") {
       const reqDisposeEpoch = disposeEpoch;
-      await enqueueOp(() => ensureLoaded({ emitReady: true, loadId: data.loadId ?? null, reqDisposeEpoch }));
+      await enqueueOp(() =>
+        ensureLoaded({ emitReady: true, loadId: data.loadId ?? null, reqDisposeEpoch })
+      );
     } else if (type === "embed-image") {
       const reqDisposeEpoch = disposeEpoch;
       await enqueueOp(() => embedImage(data, reqDisposeEpoch));

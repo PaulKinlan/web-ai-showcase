@@ -33,6 +33,7 @@ import {
   resolveRepoUrl,
   sanitizeFileToken,
   STARTER_PHOTOS,
+  TOTAL_PACK_MB,
   validateImageDimensions,
   WORK_MAX_EDGE,
 } from "./photo-vault-core.mjs";
@@ -269,10 +270,15 @@ export function createCamGuard({
 
   async function start(
     videoEl,
-    constraints = { video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false },
+    constraints = {
+      video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 960 } },
+      audio: false,
+    },
   ) {
     if (typeof getUserMedia !== "function") {
-      const err = new Error("Camera access (navigator.mediaDevices.getUserMedia) is unavailable — needs HTTPS or localhost.");
+      const err = new Error(
+        "Camera access (navigator.mediaDevices.getUserMedia) is unavailable — needs HTTPS or localhost.",
+      );
       err.code = "UNSUPPORTED";
       throw err;
     }
@@ -373,8 +379,7 @@ export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObs
       resolve(v);
     };
     const clickPrimary = () => {
-      const btn =
-        root.querySelector(".loader-actions button:not(.secondary):not([disabled])") ||
+      const btn = root.querySelector(".loader-actions button:not(.secondary):not([disabled])") ||
         root.querySelector(".loader-actions button:not([disabled])");
       if (!btn) return false;
       clicked = true;
@@ -409,6 +414,33 @@ export function driveLoaderElement(root, { ObserverImpl = globalThis.MutationObs
       obs.observe(root, { attributes: true, attributeFilter: ["data-state"] });
     }
     handle();
+  });
+}
+
+function waitForSettledCheck(controller, { timeoutMs = 4000 } = {}) {
+  if (!controller || typeof controller.getSnapshot !== "function") return Promise.resolve(null);
+  const initial = controller.getSnapshot();
+  if (!initial || initial.state !== "checking") return Promise.resolve(initial);
+  if (typeof controller.subscribe !== "function") return Promise.resolve(initial);
+  return new Promise((resolve) => {
+    let settled = false;
+    let unsub = () => {};
+    let timer = null;
+    const finish = (snap) => {
+      if (settled) return;
+      settled = true;
+      if (timer != null) clearTimeout(timer);
+      try {
+        unsub();
+      } catch { /* ignore */ }
+      resolve(snap);
+    };
+    timer = setTimeout(() => finish(controller.getSnapshot()), timeoutMs);
+    unsub = controller.subscribe((snap) => {
+      if (snap && snap.state !== "checking") finish(snap);
+    });
+    const recheck = controller.getSnapshot();
+    if (recheck && recheck.state !== "checking") finish(recheck);
   });
 }
 
@@ -501,8 +533,7 @@ function attachLightDismissFallback(dialogEl) {
   dialogEl.addEventListener("click", (event) => {
     if (event.target !== dialogEl) return;
     const rect = dialogEl.getBoundingClientRect();
-    const inside =
-      rect.top <= event.clientY &&
+    const inside = rect.top <= event.clientY &&
       event.clientY <= rect.top + rect.height &&
       rect.left <= event.clientX &&
       event.clientX <= rect.left + rect.width;
@@ -514,6 +545,12 @@ function attachLightDismissFallback(dialogEl) {
 
 export function initPhotoVault({ createModelLoader, createModelPack, initStudioBar = null } = {}) {
   const $ = (id) => document.getElementById(id);
+  if (
+    typeof location !== "undefined" &&
+    new URLSearchParams(location.search).get("standalone") === "1"
+  ) {
+    document.documentElement.dataset.hostMode = "standalone";
+  }
 
   const studioBarCtrl = initStudioBar?.() || null;
 
@@ -572,6 +609,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     activeQueryEmbedding: null,
     lastQueryEncodeMs: null,
     similarAnchorId: null,
+    pendingSimilarAnchorId: null,
     tagFilter: null,
     dupThreshold: DEFAULT_DUP_THRESHOLD,
     selectedPhotoId: STARTER_PHOTOS[0].id,
@@ -586,6 +624,11 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     nextUserSeq: 1,
   };
 
+  let clipLoader = null;
+  let dinoLoader = null;
+  let dfineLoader = null;
+  let packController = null;
+
   // DOM refs
   const commandDeck = $("commandDeck");
   const workspaceFrame = $("workspaceFrame");
@@ -598,8 +641,10 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   const addPhotosInput = $("addPhotosInput");
   const addFolderInput = $("addFolderInput");
   const cameraOpenBtn = $("cameraOpenBtn");
+  const enablePackBtn = $("enablePackBtn");
   const reindexBtn = $("reindexBtn");
   const vaultStatusEl = $("vaultStatus");
+  const vaultProgressEl = $("vaultProgress");
   const modeButtons = [...document.querySelectorAll("[data-vault-mode]")];
   const activeBannerEl = $("activeBanner");
   const activeBannerText = $("activeBannerText");
@@ -610,6 +655,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   const constellationCanvas = $("constellationCanvas");
   const constellationCard = $("constellationCard");
   const constellationMetaEl = $("constellationMeta");
+  const constellationBadgeEl = $("constellationBadge");
   const dupThreshRange = $("dupThreshRange");
   const dupThreshOut = $("dupThreshOut");
   const dupSummaryEl = $("dupSummary");
@@ -625,6 +671,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
   const inspectorDialog = $("inspectorDialog");
   const inspectorTitle = $("inspectorTitle");
+  const inspectorDimsEl = $("inspectorDims");
   const inspectorCanvas = $("inspectorCanvas");
   const inspectorToggleBoxesBtn = $("inspectorToggleBoxesBtn");
   const inspectorFindSimilarBtn = $("inspectorFindSimilarBtn");
@@ -650,6 +697,131 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     vaultStatusEl.classList.remove("ok", "err");
     if (tone === "ok") vaultStatusEl.classList.add("ok");
     else if (tone === "err") vaultStatusEl.classList.add("err");
+  }
+
+  function setInlineProgress(ratio = null, { indeterminate = false } = {}) {
+    if (!vaultProgressEl) return;
+    if (ratio == null && !indeterminate) {
+      vaultProgressEl.hidden = true;
+      vaultProgressEl.removeAttribute("value");
+      return;
+    }
+    vaultProgressEl.hidden = false;
+    if (indeterminate || ratio == null || !Number.isFinite(ratio)) {
+      vaultProgressEl.removeAttribute("value");
+    } else {
+      const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+      vaultProgressEl.value = pct;
+      vaultProgressEl.setAttribute("value", String(pct));
+    }
+  }
+
+  function syncVaultActionButtons() {
+    const clipSnap = clipLoader?.getSnapshot?.() || null;
+    const packSnap = packController?.getSnapshot?.() || null;
+    const clipBusy = Boolean(
+      clipSnap &&
+        (clipSnap.isBusy || clipSnap.state === "downloading" || clipSnap.state === "initialising"),
+    );
+    const packBusy = Boolean(packSnap && packSnap.state === "busy");
+    const anyReady = state.ready.clip || state.ready.dino || state.ready.dfine;
+    const allReady = state.ready.clip && state.ready.dino && state.ready.dfine;
+
+    if (searchBtn) {
+      if (state.ready.clip) {
+        searchBtn.textContent = "Search";
+        searchBtn.disabled = false;
+      } else if (clipBusy) {
+        const pct = clipSnap?.progress?.ratio != null && Number.isFinite(clipSnap.progress.ratio)
+          ? Math.min(99, Math.round(clipSnap.progress.ratio * 100))
+          : null;
+        searchBtn.textContent = clipSnap?.state === "initialising"
+          ? "Loading MobileCLIP…"
+          : pct != null
+          ? `Downloading ${pct}%…`
+          : "Downloading MobileCLIP…";
+        searchBtn.disabled = true;
+      } else if (clipSnap?.state === "released") {
+        searchBtn.textContent = "Load & Search (0 B)";
+        searchBtn.disabled = false;
+      } else if (clipSnap?.isError) {
+        searchBtn.textContent = `Retry Search Model (~${CLIP_SIZE_MB} MB)`;
+        searchBtn.disabled = false;
+      } else {
+        searchBtn.textContent = `Download & Search (~${CLIP_SIZE_MB} MB)`;
+        searchBtn.disabled = false;
+      }
+    }
+
+    if (enablePackBtn) {
+      if (allReady) {
+        enablePackBtn.hidden = true;
+        enablePackBtn.disabled = false;
+      } else {
+        enablePackBtn.hidden = false;
+        if (packBusy) {
+          const pct = packSnap?.progress?.percent;
+          enablePackBtn.textContent = pct != null
+            ? `Loading Pack ${pct}%…`
+            : "Loading Vision Pack…";
+          enablePackBtn.disabled = true;
+        } else if (packSnap?.primaryAction?.kind === "load") {
+          enablePackBtn.textContent = "Load All 3 Models (0 B)";
+          enablePackBtn.disabled = false;
+        } else if (packSnap?.primaryAction?.kind === "retry") {
+          enablePackBtn.textContent = "Retry Vision Pack";
+          enablePackBtn.disabled = false;
+        } else {
+          const remMB = packSnap?.remainingDownloadMB > 0
+            ? packSnap.remainingDownloadMB
+            : TOTAL_PACK_MB;
+          const labelMB = Number.isFinite(remMB) ? remMB.toFixed(1) : TOTAL_PACK_MB.toFixed(1);
+          enablePackBtn.textContent = `Index All 3 (~${labelMB} MB)`;
+          enablePackBtn.disabled = false;
+        }
+      }
+    }
+
+    if (reindexBtn) {
+      reindexBtn.hidden = !anyReady;
+      reindexBtn.disabled = !anyReady;
+    }
+
+    const anyIndexing = state.indexing.clip || state.indexing.dino || state.indexing.dfine;
+    if (packBusy && packSnap) {
+      const pct = packSnap.progress?.percent;
+      if (pct != null && Number.isFinite(pct)) {
+        setInlineProgress(pct / 100);
+      } else {
+        setInlineProgress(null, { indeterminate: true });
+      }
+      if (!anyIndexing && packSnap.statusText) {
+        setStatus(packSnap.statusText, "", { preserveError: true });
+      }
+    } else if (clipBusy && clipSnap) {
+      const ratio = clipSnap.progress?.ratio;
+      if (ratio != null && Number.isFinite(ratio)) {
+        setInlineProgress(ratio);
+        if (!anyIndexing) {
+          setStatus(
+            `Downloading MobileCLIP-S0 (~${CLIP_SIZE_MB} MB) · ${
+              Math.min(99, Math.round(ratio * 100))
+            }%…`,
+            "",
+            {
+              preserveError: true,
+            },
+          );
+        }
+      } else {
+        setInlineProgress(null, { indeterminate: true });
+        if (!anyIndexing) {
+          setStatus("Initialising MobileCLIP-S0 in Web Worker…", "", { preserveError: true });
+        }
+      }
+    } else if (!anyIndexing) {
+      setInlineProgress(null);
+    }
   }
 
   function setExportStatus(text, tone = "") {
@@ -700,12 +872,18 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     }
     const filtered = state.tagFilter
       ? state.photos.filter((p) =>
-          p.detections.some((d) => d.label.toLowerCase() === state.tagFilter.toLowerCase()),
-        )
+        p.detections.some((d) => d.label.toLowerCase() === state.tagFilter.toLowerCase())
+      )
       : state.photos;
     return {
       kind: "browse",
-      items: filtered.map((photo, idx) => ({ photo, rank: idx + 1, cosine: null, matchPct: null, similarity: null })),
+      items: filtered.map((photo, idx) => ({
+        photo,
+        rank: idx + 1,
+        cosine: null,
+        matchPct: null,
+        similarity: null,
+      })),
     };
   }
 
@@ -714,22 +892,27 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     const dinoCount = state.photos.filter((p) => Boolean(p.dinoEmbedding)).length;
     const dfineCount = state.photos.filter((p) => Boolean(p.dfineIndexed)).length;
     const total = state.photos.length;
-    dIndexed.textContent = `CLIP ${clipCount}/${total} · DINOv3 ${dinoCount}/${total} · Obj365 ${dfineCount}/${total}`;
-    dQueryMs.textContent = state.lastQueryEncodeMs != null ? `${state.lastQueryEncodeMs} ms text encode` : "—";
+    dIndexed.textContent =
+      `CLIP ${clipCount}/${total} · DINOv3 ${dinoCount}/${total} · Obj365 ${dfineCount}/${total}`;
+    dQueryMs.textContent = state.lastQueryEncodeMs != null
+      ? `${state.lastQueryEncodeMs} ms text encode`
+      : "—";
     dPcaVar.textContent = state.constellationField
-      ? `${state.constellationPcaPct}% variance (2D PCA · ${state.constellationField === "dinoEmbedding" ? "DINOv3 384-d" : "CLIP 512-d"})`
+      ? `${state.constellationPcaPct}% variance (2D PCA · ${
+        state.constellationField === "dinoEmbedding" ? "DINOv3 384-d" : "CLIP 512-d"
+      })`
       : "Waiting for ≥2 indexed embeddings";
     const bParts = [
       state.ready.clip ? "CLIP WASM fp16/q8" : "CLIP idle",
       state.ready.dino
-        ? `DINOv3 ${String(state.stageInfo.dino?.device || "wasm").toUpperCase()} ${state.stageInfo.dino?.dtype || "q8"}`
+        ? `DINOv3 ${String(state.stageInfo.dino?.device || "wasm").toUpperCase()} ${
+          state.stageInfo.dino?.dtype || "q8"
+        }`
         : "DINOv3 idle",
       state.ready.dfine ? "D-FINE WASM q8" : "Obj365 idle",
     ];
     dBackends.textContent = bParts.join(" · ");
-    const anyReady = state.ready.clip || state.ready.dino || state.ready.dfine;
-    reindexBtn.disabled = !anyReady;
-    searchBtn.disabled = !state.ready.clip;
+    syncVaultActionButtons();
   }
 
   function renderQueryPresets() {
@@ -742,7 +925,17 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       btn.setAttribute("aria-pressed", active ? "true" : "false");
       btn.addEventListener("click", () => {
         searchInput.value = q;
-        void runNaturalSearch(q);
+        if (state.ready.clip) {
+          void runNaturalSearch(q);
+        } else {
+          state.query = q;
+          state.similarAnchorId = null;
+          renderQueryPresets();
+          setStatus(
+            `Query "${q}" ready — press "${searchBtn.textContent}" to run MobileCLIP-S0 (~${CLIP_SIZE_MB} MB) on-device.`,
+          );
+          searchBtn.focus();
+        }
       });
       return btn;
     });
@@ -751,6 +944,12 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
   function renderTagPills() {
     const tags = aggregateVaultTags(state.photos);
+    if (tags.length === 0 && !state.tagFilter) {
+      tagPillsEl.hidden = true;
+      tagPillsEl.replaceChildren();
+      return;
+    }
+    tagPillsEl.hidden = false;
     const pills = [];
     const allBtn = document.createElement("button");
     allBtn.type = "button";
@@ -794,16 +993,33 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
     const media = document.createElement("div");
     media.className = "pv-card-media";
+
+    const plateBtn = document.createElement("button");
+    plateBtn.type = "button";
+    plateBtn.className = "pv-card-plate";
+    plateBtn.setAttribute("aria-label", `Inspect ${p.title}`);
+    plateBtn.addEventListener("click", () => {
+      state.selectedPhotoId = p.id;
+      openInspector(p.id);
+    });
+
     const img = document.createElement("img");
     img.src = p.thumbUrl || p.srcUrl;
     img.alt = p.alt || p.title;
+    if (p.width > 0 && p.height > 0) {
+      img.width = p.width;
+      img.height = p.height;
+    }
     img.loading = "lazy";
-    media.appendChild(img);
+    plateBtn.appendChild(img);
+    media.appendChild(plateBtn);
 
-    const rankBadge = document.createElement("span");
-    rankBadge.className = "pv-rank-badge";
-    rankBadge.textContent = `#${item.rank}`;
-    media.appendChild(rankBadge);
+    if (modeKind === "query" || modeKind === "similar") {
+      const rankBadge = document.createElement("span");
+      rankBadge.className = "pv-rank-badge";
+      rankBadge.textContent = `#${item.rank}`;
+      media.appendChild(rankBadge);
+    }
 
     if (modeKind === "query" && item.matchPct != null) {
       const scoreBadge = document.createElement("span");
@@ -815,7 +1031,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       const scoreBadge = document.createElement("span");
       scoreBadge.className = "pv-score-badge";
       scoreBadge.dataset.tone = item.isAnchor || item.similarity >= 0.78 ? "good" : "accent";
-      scoreBadge.textContent = item.isAnchor ? "Anchor" : `${(item.similarity * 100).toFixed(0)}% sim`;
+      scoreBadge.textContent = item.isAnchor
+        ? "Anchor"
+        : `${(item.similarity * 100).toFixed(0)}% sim`;
       media.appendChild(scoreBadge);
     } else if (p.dfineIndexed && p.detections.length > 0) {
       const scoreBadge = document.createElement("span");
@@ -836,49 +1054,59 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     dimsEl.className = "pv-card-dims";
     dimsEl.textContent = `${p.width}×${p.height}`;
     titleRow.append(titleEl, dimsEl);
+    body.appendChild(titleRow);
 
-    const idxRow = document.createElement("div");
-    idxRow.className = "pv-card-index-row";
-    const mkDot = (lbl, ok) => {
-      const span = document.createElement("span");
-      span.className = "pv-stage-dot";
-      span.dataset.ready = ok ? "true" : "false";
-      span.textContent = lbl;
-      return span;
-    };
-    idxRow.append(
-      mkDot("CLIP", Boolean(p.clipEmbedding)),
-      mkDot("DINO", Boolean(p.dinoEmbedding)),
-      mkDot("Obj365", Boolean(p.dfineIndexed)),
-    );
+    const hasStageActivity = state.ready.clip || state.ready.dino || state.ready.dfine ||
+      Boolean(p.clipEmbedding) || Boolean(p.dinoEmbedding) || Boolean(p.dfineIndexed);
     const cid = dupClusterMap.get(p.id);
-    if (cid && cid.startsWith("cluster-")) {
-      const clSpan = document.createElement("span");
-      clSpan.className = "pv-stage-dot";
-      clSpan.dataset.ready = "true";
-      clSpan.textContent = cid;
-      idxRow.append(clSpan);
-    }
-
-    const tagsRow = document.createElement("div");
-    tagsRow.className = "pv-card-tags";
-    const uniqLabels = [...new Set(p.detections.map((d) => d.label))].slice(0, 3);
-    if (uniqLabels.length) {
-      for (const lbl of uniqLabels) {
-        const chip = document.createElement("span");
-        chip.className = "pv-mini-tag";
-        chip.textContent = lbl;
-        tagsRow.appendChild(chip);
+    if (hasStageActivity || (cid && cid.startsWith("cluster-"))) {
+      const idxRow = document.createElement("div");
+      idxRow.className = "pv-card-index-row";
+      const mkDot = (lbl, ok) => {
+        const span = document.createElement("span");
+        span.className = "pv-stage-dot";
+        span.dataset.ready = ok ? "true" : "false";
+        span.textContent = lbl;
+        return span;
+      };
+      idxRow.append(
+        mkDot("CLIP", Boolean(p.clipEmbedding)),
+        mkDot("DINO", Boolean(p.dinoEmbedding)),
+        mkDot("Obj365", Boolean(p.dfineIndexed)),
+      );
+      if (cid && cid.startsWith("cluster-")) {
+        const clSpan = document.createElement("span");
+        clSpan.className = "pv-stage-dot";
+        clSpan.dataset.ready = "true";
+        clSpan.textContent = cid;
+        idxRow.append(clSpan);
       }
-    } else {
-      const hint = document.createElement("span");
-      hint.className = "pv-muted-note";
-      hint.textContent = p.dfineIndexed ? "No Obj365 hits ≥ 25%" : "Awaiting auto-tags";
-      tagsRow.appendChild(hint);
+      body.appendChild(idxRow);
     }
 
+    const uniqLabels = [...new Set(p.detections.map((d) => d.label))].slice(0, 3);
+    if (uniqLabels.length || p.dfineIndexed) {
+      const tagsRow = document.createElement("div");
+      tagsRow.className = "pv-card-tags";
+      if (uniqLabels.length) {
+        for (const lbl of uniqLabels) {
+          const chip = document.createElement("span");
+          chip.className = "pv-mini-tag";
+          chip.textContent = lbl;
+          tagsRow.appendChild(chip);
+        }
+      } else {
+        const hint = document.createElement("span");
+        hint.className = "pv-muted-note";
+        hint.textContent = "No Obj365 hits ≥ 25%";
+        tagsRow.appendChild(hint);
+      }
+      body.appendChild(tagsRow);
+    }
+
+    const canSimilar = Boolean(p.dinoEmbedding || p.clipEmbedding);
     const actions = document.createElement("div");
-    actions.className = "pv-card-actions";
+    actions.className = canSimilar ? "pv-card-actions" : "pv-card-actions pv-card-actions-single";
     const inspectBtn = document.createElement("button");
     inspectBtn.type = "button";
     inspectBtn.className = "secondary";
@@ -887,18 +1115,20 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       state.selectedPhotoId = p.id;
       openInspector(p.id);
     });
+    actions.appendChild(inspectBtn);
 
-    const similarBtn = document.createElement("button");
-    similarBtn.type = "button";
-    similarBtn.className = "secondary";
-    similarBtn.textContent = "Similar";
-    similarBtn.disabled = !p.dinoEmbedding && !p.clipEmbedding;
-    similarBtn.addEventListener("click", () => {
-      findSimilarToPhoto(p.id);
-    });
+    if (canSimilar) {
+      const similarBtn = document.createElement("button");
+      similarBtn.type = "button";
+      similarBtn.className = "secondary";
+      similarBtn.textContent = "Similar";
+      similarBtn.addEventListener("click", () => {
+        findSimilarToPhoto(p.id);
+      });
+      actions.appendChild(similarBtn);
+    }
 
-    actions.append(inspectBtn, similarBtn);
-    body.append(titleRow, idxRow, tagsRow, actions);
+    body.appendChild(actions);
     card.append(media, body);
     return card;
   }
@@ -906,7 +1136,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   function renderGridAndClusters() {
     const dupResult = clusterNearDuplicates(state.photos, state.dupThreshold);
     dupSummaryEl.textContent = dupResult.indexedCount >= 2
-      ? `${dupResult.duplicateGroupCount} near-duplicate cluster(s) · ${dupResult.duplicatePhotoCount} grouped photos at cosine ≥ ${dupResult.threshold.toFixed(2)}`
+      ? `${dupResult.duplicateGroupCount} near-duplicate cluster(s) · ${dupResult.duplicatePhotoCount} grouped photos at cosine ≥ ${
+        dupResult.threshold.toFixed(2)
+      }`
       : "Load Stage 2 (DINOv3) to compute cosine near-duplicate clusters.";
 
     const res = getRankedResults();
@@ -914,7 +1146,11 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     // Active banner
     const bannerParts = [];
     if (res.kind === "similar" && res.anchor) {
-      bannerParts.push(`Visual similarity to "${res.anchor.title}" (${res.field === "dinoEmbedding" ? "DINOv3 384-d CLS" : "MobileCLIP 512-d"})`);
+      bannerParts.push(
+        `Visual similarity to "${res.anchor.title}" (${
+          res.field === "dinoEmbedding" ? "DINOv3 384-d CLS" : "MobileCLIP 512-d"
+        })`,
+      );
     } else if (res.kind === "query" && state.query) {
       bannerParts.push(`Semantic search "${state.query}" · ranked by MobileCLIP-S0 cosine`);
     }
@@ -944,7 +1180,8 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       if (dupResult.indexedCount < 2) {
         const note = document.createElement("p");
         note.className = "pv-muted-note";
-        note.textContent = "Index at least 2 photos with DINOv3 (or MobileCLIP) to inspect near-duplicate clusters.";
+        note.textContent =
+          "Index at least 2 photos with DINOv3 (or MobileCLIP) to inspect near-duplicate clusters.";
         clustersWrapEl.replaceChildren(note);
       } else {
         const cards = dupResult.clusters.map((cluster) => {
@@ -956,7 +1193,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
           const h = document.createElement("h3");
           h.className = "pv-cluster-title";
           h.textContent = cluster.isDuplicateGroup
-            ? `Near-Duplicate Group (${cluster.size} photos · max cosine ${cluster.maxSimilarity.toFixed(3)})`
+            ? `Near-Duplicate Group (${cluster.size} photos · max cosine ${
+              cluster.maxSimilarity.toFixed(3)
+            })`
             : `Unique Shot — ${cluster.members[0].title}`;
           head.appendChild(h);
 
@@ -965,8 +1204,16 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
           for (const m of cluster.members) {
             membersEl.appendChild(
               buildPhotoCard(
-                { photo: m, rank: 1, similarity: cluster.isDuplicateGroup ? cluster.maxSimilarity : null, isAnchor: false },
-                { modeKind: cluster.isDuplicateGroup ? "similar" : "browse", dupClusterMap: dupResult.clusterByPhotoId },
+                {
+                  photo: m,
+                  rank: 1,
+                  similarity: cluster.isDuplicateGroup ? cluster.maxSimilarity : null,
+                  isAnchor: false,
+                },
+                {
+                  modeKind: cluster.isDuplicateGroup ? "similar" : "browse",
+                  dupClusterMap: dupResult.clusterByPhotoId,
+                },
               ),
             );
           }
@@ -978,6 +1225,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     } else {
       clustersWrapEl.hidden = true;
       vaultGridEl.hidden = false;
+      vaultGridEl.dataset.ranked = res.kind === "browse" ? "false" : "true";
       if (res.items.length === 0) {
         const empty = document.createElement("p");
         empty.className = "pv-muted-note";
@@ -985,7 +1233,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
         vaultGridEl.replaceChildren(empty);
       } else {
         const cards = res.items.map((item) =>
-          buildPhotoCard(item, { modeKind: res.kind, dupClusterMap: dupResult.clusterByPhotoId }),
+          buildPhotoCard(item, { modeKind: res.kind, dupClusterMap: dupResult.clusterByPhotoId })
         );
         vaultGridEl.replaceChildren(...cards);
       }
@@ -1008,7 +1256,10 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     const cssH = Math.max(210, Math.round(rect.height || Math.round(cssW * 0.75)));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
 
-    if (constellationCanvas.width !== Math.round(cssW * dpr) || constellationCanvas.height !== Math.round(cssH * dpr)) {
+    if (
+      constellationCanvas.width !== Math.round(cssW * dpr) ||
+      constellationCanvas.height !== Math.round(cssH * dpr)
+    ) {
       constellationCanvas.width = Math.round(cssW * dpr);
       constellationCanvas.height = Math.round(cssH * dpr);
     }
@@ -1103,13 +1354,15 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       ctx.font = "600 11px system-ui, sans-serif";
       const textW = Math.min(cssW - 24, ctx.measureText(label).width + 14);
       const pillX = clamp(activeNode.x - textW / 2, 6, cssW - textW - 6, 6);
-      const rawPillY = activeNode.y + half + 22 > cssH ? activeNode.y - half - 22 : activeNode.y + half + 4;
+      const rawPillY = activeNode.y + half + 22 > cssH
+        ? activeNode.y - half - 22
+        : activeNode.y + half + 4;
       const pillY = clamp(rawPillY, 4, Math.max(4, cssH - 22), 4);
       ctx.fillStyle = pal.raised;
       ctx.strokeStyle = pal.accent;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(pillX, pillY, textW, 18, 9);
+      ctx.roundRect(pillX, pillY, textW, 18, 4);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = pal.color;
@@ -1120,11 +1373,19 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
     ctx.restore();
 
-    const selectedPhoto = state.photos.find((p) => p.id === (state.hoveredNodeId || state.selectedPhotoId)) || null;
+    if (constellationBadgeEl) {
+      constellationBadgeEl.textContent = layout.embeddingField
+        ? `2D PCA · ${layout.varianceExplained[2]}%`
+        : `${state.photos.length} frames`;
+    }
+    const selectedPhoto =
+      state.photos.find((p) => p.id === (state.hoveredNodeId || state.selectedPhotoId)) || null;
     const selPrefix = selectedPhoto ? `Selected: ${selectedPhoto.title} · ` : "";
     constellationMetaEl.textContent = layout.embeddingField
-      ? `${selPrefix}2D PCA (${layout.embeddingField === "dinoEmbedding" ? "DINOv3 384-d" : "MobileCLIP 512-d"}) · ${layout.varianceExplained[2]}% variance · Click or Arrow keys to inspect`
-      : `${selPrefix}Grid preview · Load DINOv3 or MobileCLIP to project 2D visual constellation`;
+      ? `${selPrefix}2D PCA (${
+        layout.embeddingField === "dinoEmbedding" ? "DINOv3 384-d" : "MobileCLIP 512-d"
+      }) · ${layout.varianceExplained[2]}% variance · Click or Arrow keys to inspect`
+      : `${selPrefix}Archive grid preview · Index DINOv3 or MobileCLIP to project 2D similarity map`;
   }
 
   function hitTestConstellation(clientX, clientY) {
@@ -1201,7 +1462,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       }
     } catch (err) {
       if (myRenderSeq !== state.inspectorRenderSeq || state.inspectorPhotoId !== photo.id) return;
-      inspectorQueryScores.textContent = `Could not render inspector preview: ${String(err?.message || err)}`;
+      inspectorQueryScores.textContent = `Could not render inspector preview: ${
+        String(err?.message || err)
+      }`;
     }
   }
 
@@ -1214,21 +1477,45 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     }
 
     inspectorTitle.textContent = photo.title;
-    inspectorToggleBoxesBtn.setAttribute("aria-pressed", state.inspectorShowBoxes ? "true" : "false");
+    if (inspectorDimsEl) {
+      inspectorDimsEl.textContent = `${photo.width}×${photo.height} px`;
+    }
+    inspectorToggleBoxesBtn.hidden = photo.detections.length === 0;
+    inspectorToggleBoxesBtn.setAttribute(
+      "aria-pressed",
+      state.inspectorShowBoxes ? "true" : "false",
+    );
     inspectorToggleBoxesBtn.textContent = state.inspectorShowBoxes ? "Hide Boxes" : "Show Boxes";
-    inspectorFindSimilarBtn.disabled = !photo.dinoEmbedding && !photo.clipEmbedding;
+    const canFindSimilar = Boolean(photo.dinoEmbedding || photo.clipEmbedding);
+    const dinoSnap = dinoLoader?.getSnapshot?.() || null;
+    const dinoBusy = Boolean(
+      dinoSnap &&
+        (dinoSnap.isBusy || dinoSnap.state === "downloading" || dinoSnap.state === "initialising"),
+    );
+    inspectorFindSimilarBtn.disabled = !canFindSimilar && dinoBusy;
+    inspectorFindSimilarBtn.textContent = canFindSimilar
+      ? "Find Visually Similar"
+      : dinoBusy
+      ? "Loading DINOv3…"
+      : `Load DINOv3 & Find Similar (~${DINOV3_WASM_MB.toFixed(1)} MB)`;
     inspectorRemoveBtn.hidden = !photo.isCustom;
 
     if (state.activeQueryEmbedding && photo.clipEmbedding) {
-      const rankList = rankByTextQuery(state.photos, state.activeQueryEmbedding, { logitScale: CLIP_LOGIT_SCALE }).ranked;
+      const rankList =
+        rankByTextQuery(state.photos, state.activeQueryEmbedding, { logitScale: CLIP_LOGIT_SCALE })
+          .ranked;
       const found = rankList.find((r) => r.photo.id === photo.id);
       inspectorQueryScores.textContent = found
-        ? `Query "${state.query}": rank #${found.rank} · cosine ${found.cosine.toFixed(4)} · softmax ${found.matchPct.toFixed(1)}%`
+        ? `Query "${state.query}": rank #${found.rank} · cosine ${
+          found.cosine.toFixed(4)
+        } · softmax ${found.matchPct.toFixed(1)}%`
         : "Not yet indexed by MobileCLIP-S0.";
     } else if (photo.clipEmbedding) {
-      inspectorQueryScores.textContent = "MobileCLIP-S0 512-d vision vector indexed. Enter a search query above to score this photo.";
+      inspectorQueryScores.textContent =
+        "MobileCLIP-S0 512-d vision vector indexed. Enter a search query above to score this photo.";
     } else {
-      inspectorQueryScores.textContent = "Load Stage 1 (MobileCLIP-S0) to enable natural-language semantic scoring.";
+      inspectorQueryScores.textContent =
+        "Load Stage 1 (MobileCLIP-S0) to enable natural-language semantic scoring.";
     }
 
     const neighbors = getTopNeighbors(state.photos, photo.id, 3);
@@ -1280,7 +1567,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       inspectorDetList.replaceChildren(li);
     }
 
-    inspectorMetaEl.textContent = `${photo.width}×${photo.height} px · ${photo.isCustom ? "Local user photo (0 bytes uploaded)" : photo.attribution}`;
+    inspectorMetaEl.textContent = `${photo.width}×${photo.height} px · ${
+      photo.isCustom ? "Local user photo (0 bytes uploaded)" : photo.attribution
+    }`;
     if (redrawCanvas) void renderInspectorCanvas(photo);
   }
 
@@ -1315,8 +1604,10 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
         if (!remaining.length) break;
         const photo = remaining[0];
         processed += 1;
+        const totalBatch = processed + remaining.length - 1;
+        setInlineProgress((processed - 1) / Math.max(1, totalBatch));
         setStatus(
-          `Indexing ${stageName.toUpperCase()} (${processed}/${processed + remaining.length - 1}): ${photo.title}…`,
+          `Indexing ${stageName.toUpperCase()} (${processed}/${totalBatch}): ${photo.title}…`,
           "",
           { preserveError: true },
         );
@@ -1353,13 +1644,19 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
           );
           if (state.stageEpoch.dfine !== myEpoch) return;
           if (!state.photos.includes(photo)) continue;
-          photo.detections = normalizeDetections(res.detections, res.width || prep.width, res.height || prep.height, {
-            minScore: DFINE_FLOOR,
-          });
+          photo.detections = normalizeDetections(
+            res.detections,
+            res.width || prep.width,
+            res.height || prep.height,
+            {
+              minScore: DFINE_FLOOR,
+            },
+          );
           photo.dfineIndexed = true;
           photo.dfineMs = res.ms;
         }
 
+        setInlineProgress(processed / Math.max(1, totalBatch));
         renderAll();
         if (inspectorDialog.open && state.inspectorPhotoId) {
           const redrawCanvas = stageName === "dfine" && state.inspectorPhotoId === photo.id;
@@ -1369,7 +1666,11 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       }
 
       if (processed > 0 && state.stageEpoch[stageName] === myEpoch) {
-        if (stageName === "clip" && state.query.trim() && !state.similarAnchorId) {
+        if (stageName === "dino" && state.pendingSimilarAnchorId) {
+          const anchorId = state.pendingSimilarAnchorId;
+          state.pendingSimilarAnchorId = null;
+          findSimilarToPhoto(anchorId);
+        } else if (stageName === "clip" && state.query.trim() && !state.similarAnchorId) {
           await runNaturalSearch(state.query);
         } else {
           const indexedTotal = state.photos.filter((p) => !isUnindexed(p)).length;
@@ -1427,7 +1728,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       } else {
         setStatus(`Encoding search query "${q}"…`);
         const res = await clipClient.request("embed-text", { queries: [q] });
-        if (mySearchSeq !== state.searchSeq || state.query.trim().toLowerCase() !== cacheKey) return;
+        if (mySearchSeq !== state.searchSeq || state.query.trim().toLowerCase() !== cacheKey) {
+          return;
+        }
         queryEmbeddingCache.set(cacheKey, res.embeddings);
         state.activeQueryEmbedding = res.embeddings;
         state.lastQueryEncodeMs = res.textMs;
@@ -1438,7 +1741,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       const top = ranked.items[0];
       setStatus(
         top
-          ? `Ranked ${ranked.items.length} photos for "${q}" (top match: ${top.photo.title}${top.matchPct != null ? ` · ${top.matchPct.toFixed(0)}%` : ""}).`
+          ? `Ranked ${ranked.items.length} photos for "${q}" (top match: ${top.photo.title}${
+            top.matchPct != null ? ` · ${top.matchPct.toFixed(0)}%` : ""
+          }).`
           : `No photos matched "${q}".`,
         "ok",
       );
@@ -1452,7 +1757,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     const photo = state.photos.find((p) => p.id === photoId);
     if (!photo) return;
     if (!photo.dinoEmbedding && !photo.clipEmbedding) {
-      setStatus("Load Stage 2 (DINOv3) or Stage 1 (MobileCLIP) first to find visually similar photos.");
+      setStatus(
+        "Load Stage 2 (DINOv3) or Stage 1 (MobileCLIP) first to find visually similar photos.",
+      );
       return;
     }
     state.searchSeq += 1;
@@ -1563,7 +1870,10 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
         dupThreshold: state.dupThreshold,
       });
       const token = sanitizeFileToken(state.query || state.tagFilter || "all");
-      triggerBlobDownload(new Blob([json], { type: "application/json" }), `photo-vault-index-${token}.json`);
+      triggerBlobDownload(
+        new Blob([json], { type: "application/json" }),
+        `photo-vault-index-${token}.json`,
+      );
       setExportStatus(`Exported JSON index (${state.photos.length} photos).`, "ok");
     } catch (err) {
       setExportStatus(`JSON export failed: ${String(err?.message || err)}`, "err");
@@ -1575,7 +1885,10 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       const ranked = getRankedResults();
       const csv = formatVaultCatalogCsv(ranked.items, { dupThreshold: state.dupThreshold });
       const token = sanitizeFileToken(state.query || state.tagFilter || "all");
-      triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), `photo-vault-catalog-${token}.csv`);
+      triggerBlobDownload(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+        `photo-vault-catalog-${token}.csv`,
+      );
       setExportStatus(`Exported formula-safe CSV (${ranked.items.length} rows).`, "ok");
     } catch (err) {
       setExportStatus(`CSV export failed: ${String(err?.message || err)}`, "err");
@@ -1634,17 +1947,28 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
         ctx.font = "600 13px system-ui, sans-serif";
         const scoreStr = item.matchPct != null
           ? ` · ${item.matchPct.toFixed(0)}%`
-          : (item.similarity != null && !item.isAnchor ? ` · ${(item.similarity * 100).toFixed(0)}% sim` : "");
-        ctx.fillText(`#${item.rank} ${p.title}${scoreStr}`, slot.x + 8, slot.y + slot.thumbH + 20, slot.thumbW - 16);
+          : (item.similarity != null && !item.isAnchor
+            ? ` · ${(item.similarity * 100).toFixed(0)}% sim`
+            : "");
+        ctx.fillText(
+          `#${item.rank} ${p.title}${scoreStr}`,
+          slot.x + 8,
+          slot.y + slot.thumbH + 20,
+          slot.thumbW - 16,
+        );
 
         ctx.fillStyle = pal.muted;
         ctx.font = "11px ui-monospace, monospace";
-        const tagsStr = [...new Set(p.detections.map((d) => d.label))].slice(0, 3).join(", ") || `${p.width}×${p.height}`;
+        const tagsStr = [...new Set(p.detections.map((d) => d.label))].slice(0, 3).join(", ") ||
+          `${p.width}×${p.height}`;
         ctx.fillText(tagsStr, slot.x + 8, slot.y + slot.thumbH + 39, slot.thumbW - 16);
       }
 
       const blob = await new Promise((resolve, reject) => {
-        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding returned null"))), "image/png");
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error("PNG encoding returned null"))),
+          "image/png",
+        );
       });
       const token = sanitizeFileToken(state.query || state.tagFilter || "all");
       triggerBlobDownload(blob, `photo-vault-contact-sheet-${token}.png`);
@@ -1657,10 +1981,49 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   // ── UI Event Wiring ──────────────────────────────────────────────────────────────────────────
 
   let searchTimer = null;
+  async function startSearchModelAndRun(rawQuery) {
+    const q = String(rawQuery || "").trim();
+    state.query = q;
+    state.similarAnchorId = null;
+    if (state.ready.clip) {
+      await runNaturalSearch(q);
+      return;
+    }
+    setInlineProgress(null, { indeterminate: true });
+    setStatus(
+      q
+        ? `Downloading MobileCLIP-S0 (~${CLIP_SIZE_MB} MB) to search "${q}" on-device…`
+        : `Downloading MobileCLIP-S0 (~${CLIP_SIZE_MB} MB) to index your local photo vault…`,
+    );
+    await waitForSettledCheck(clipLoader);
+    if (!state.ready.clip && clipLoader?.triggerPrimaryAction) {
+      await clipLoader.triggerPrimaryAction();
+    } else if (state.ready.clip) {
+      await runNaturalSearch(q);
+    }
+  }
+
+  async function startFullVaultPack() {
+    const q = String(searchInput.value || "").trim();
+    if (q) state.query = q;
+    setInlineProgress(null, { indeterminate: true });
+    setStatus(`Starting Local Vision Pack (~${TOTAL_PACK_MB.toFixed(1)} MB) on-device…`);
+    if (packController) {
+      await waitForSettledCheck(packController);
+      await packController.triggerPrimaryAction();
+    } else {
+      for (const ldr of [clipLoader, dinoLoader, dfineLoader]) {
+        if (!ldr) continue;
+        await waitForSettledCheck(ldr);
+        await ldr.triggerPrimaryAction?.();
+      }
+    }
+  }
+
   searchForm.addEventListener("submit", (e) => {
     e.preventDefault();
     clearTimeout(searchTimer);
-    void runNaturalSearch(searchInput.value);
+    void startSearchModelAndRun(searchInput.value);
   });
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
@@ -1675,6 +2038,11 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     searchInput.value = "";
     void runNaturalSearch("");
   });
+  if (enablePackBtn) {
+    enablePackBtn.addEventListener("click", () => {
+      void startFullVaultPack();
+    });
+  }
   clearFilterBtn.addEventListener("click", () => {
     state.searchSeq += 1;
     state.query = "";
@@ -1819,15 +2187,35 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   // Inspector controls
   inspectorToggleBoxesBtn.addEventListener("click", () => {
     state.inspectorShowBoxes = !state.inspectorShowBoxes;
-    inspectorToggleBoxesBtn.setAttribute("aria-pressed", state.inspectorShowBoxes ? "true" : "false");
+    inspectorToggleBoxesBtn.setAttribute(
+      "aria-pressed",
+      state.inspectorShowBoxes ? "true" : "false",
+    );
     inspectorToggleBoxesBtn.textContent = state.inspectorShowBoxes ? "Hide Boxes" : "Show Boxes";
     const p = state.photos.find((x) => x.id === state.inspectorPhotoId);
     if (p) void renderInspectorCanvas(p);
   });
   inspectorFindSimilarBtn.addEventListener("click", () => {
     const id = state.inspectorPhotoId;
+    if (!id) return;
+    const photo = state.photos.find((p) => p.id === id);
+    if (photo && (photo.dinoEmbedding || photo.clipEmbedding)) {
+      inspectorDialog.close();
+      findSimilarToPhoto(id);
+      return;
+    }
+    state.pendingSimilarAnchorId = id;
     inspectorDialog.close();
-    if (id) findSimilarToPhoto(id);
+    setInlineProgress(null, { indeterminate: true });
+    setStatus(
+      `Downloading DINOv3 ViT-S/16 (~${DINOV3_WASM_MB.toFixed(1)} MB) to rank photos similar to "${
+        photo?.title || id
+      }"…`,
+    );
+    void (async () => {
+      await waitForSettledCheck(dinoLoader);
+      await dinoLoader?.triggerPrimaryAction?.();
+    })();
   });
   inspectorRemoveBtn.addEventListener("click", () => {
     const id = state.inspectorPhotoId;
@@ -1914,7 +2302,9 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
     stopCamera();
     cameraDialog.close();
     if (blob) {
-      const file = new File([blob], `camera-capture-${state.nextUserSeq}.jpg`, { type: "image/jpeg" });
+      const file = new File([blob], `camera-capture-${state.nextUserSeq}.jpg`, {
+        type: "image/jpeg",
+      });
       await ingestImageFiles([file], "Camera capture");
     }
   });
@@ -1931,7 +2321,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
 
   // ── Shared createModelLoader Slots + Workflow Model Pack Bar ─────────────────────────────────
 
-  const clipLoader = createModelLoader({
+  clipLoader = createModelLoader({
     mount: $("loader-clip"),
     group: false,
     label: "Stage 1 · MobileCLIP-S0 Search",
@@ -1967,11 +2357,13 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       state.ready.clip = false;
       state.stageInfo.clip = null;
       updateDiagnostics();
-      setStatus("MobileCLIP-S0 released from memory — cached weights and indexed vectors stay ready.");
+      setStatus(
+        "MobileCLIP-S0 released from memory — cached weights and indexed vectors stay ready.",
+      );
     },
   });
 
-  const dinoLoader = createModelLoader({
+  dinoLoader = createModelLoader({
     mount: $("loader-dino"),
     group: false,
     label: "Stage 2 · DINOv3 ViT-S/16 Similarity",
@@ -2006,11 +2398,13 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
       state.ready.dino = false;
       state.stageInfo.dino = null;
       updateDiagnostics();
-      setStatus("DINOv3 ViT-S/16 released from memory — similarity map and clusters stay interactive.");
+      setStatus(
+        "DINOv3 ViT-S/16 released from memory — similarity map and clusters stay interactive.",
+      );
     },
   });
 
-  const dfineLoader = createModelLoader({
+  dfineLoader = createModelLoader({
     mount: $("loader-dfine"),
     group: false,
     label: "Stage 3 · D-FINE Obj365 Auto-Tagger",
@@ -2051,16 +2445,27 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   });
 
   const packMount = document.querySelector("[data-model-pack]");
-  const packController = createModelPack
+  packController = createModelPack
     ? createModelPack({
-        mount: packMount,
-        loaders: [clipLoader, dinoLoader, dfineLoader],
-        tuckIndividual: true,
-        title: "Local Vision Pack (~99.3 MB)",
-        description:
-          "MobileCLIP-S0 (text search), Meta DINOv3 ViT-S/16 (visual similarity & map), and D-FINE Obj365 (365-class object tags) in shared browser cache.",
-      })
+      mount: packMount,
+      loaders: [clipLoader, dinoLoader, dfineLoader],
+      tuckIndividual: true,
+      title: "Local Vision Pack (~99.3 MB)",
+      description:
+        "MobileCLIP-S0 (text search), Meta DINOv3 ViT-S/16 (visual similarity & map), and D-FINE Obj365 (365-class object tags) in shared browser cache.",
+    })
     : null;
+
+  const onLoaderChange = () => {
+    syncVaultActionButtons();
+    if (inspectorDialog.open) refreshOpenInspector();
+  };
+  const unsubLoaders = [
+    clipLoader?.subscribe?.(onLoaderChange),
+    dinoLoader?.subscribe?.(onLoaderChange),
+    dfineLoader?.subscribe?.(onLoaderChange),
+    packController?.subscribe?.(onLoaderChange),
+  ].filter((fn) => typeof fn === "function");
 
   // Responsive canvas & theme redraw listeners
   const resizeObserver = typeof ResizeObserver === "function"
@@ -2075,6 +2480,7 @@ export function initPhotoVault({ createModelLoader, createModelPack, initStudioB
   // Teardown on pagehide + clean bfcache restore
   window.addEventListener("pagehide", () => {
     clearTimeout(searchTimer);
+    for (const unsub of unsubLoaders) unsub();
     camGuard.destroy();
     resizeObserver?.disconnect();
     darkMq?.removeEventListener?.("change", onThemeChange);

@@ -39,7 +39,8 @@ export const STARTER_PHOTOS = Object.freeze([
     width: 1200,
     height: 1600,
     alt: "A black-and-white domestic cat sitting on a sofa",
-    attribution: "Smirkybec — Female cat sitting down on sofa.jpg — via Wikimedia Commons — CC BY-SA 4.0",
+    attribution:
+      "Smirkybec — Female cat sitting down on sofa.jpg — via Wikimedia Commons — CC BY-SA 4.0",
     license: "CC-BY-SA-4.0",
     depictsPeople: false,
   }),
@@ -80,7 +81,8 @@ export const STARTER_PHOTOS = Object.freeze([
     width: 1063,
     height: 1600,
     alt: "Evora narrow historic pedestrian street receding into architectural depth",
-    attribution: "Ken & Nyetta — Evora Street Scene - Apr 2011.jpg — via Wikimedia Commons — CC BY 2.0",
+    attribution:
+      "Ken & Nyetta — Evora Street Scene - Apr 2011.jpg — via Wikimedia Commons — CC BY 2.0",
     license: "CC-BY-2.0",
     depictsPeople: true,
   }),
@@ -93,7 +95,8 @@ export const STARTER_PHOTOS = Object.freeze([
     width: 1600,
     height: 1200,
     alt: "A mountain bike leaning against a wall in the Port of Mainz, Germany",
-    attribution: "Ingolfson — Mountain Bike In The Snow.jpg — via Wikimedia Commons — Public domain",
+    attribution:
+      "Ingolfson — Mountain Bike In The Snow.jpg — via Wikimedia Commons — Public domain",
     license: "Public-Domain",
     depictsPeople: false,
   }),
@@ -106,7 +109,8 @@ export const STARTER_PHOTOS = Object.freeze([
     width: 1280,
     height: 960,
     alt: "A pizza on a round plate with a fork",
-    attribution: "JIP — Convenience food pizza on a round plate.jpg — via Wikimedia Commons — CC BY-SA 4.0",
+    attribution:
+      "JIP — Convenience food pizza on a round plate.jpg — via Wikimedia Commons — CC BY-SA 4.0",
     license: "CC-BY-SA-4.0",
     depictsPeople: false,
   }),
@@ -119,7 +123,8 @@ export const STARTER_PHOTOS = Object.freeze([
     width: 1280,
     height: 720,
     alt: "A bowl of mixed fresh vegetable salad",
-    attribution: "Suyash Dwivedi — Bowl of vegetable salad 001.jpg — via Wikimedia Commons — CC BY-SA 4.0",
+    attribution:
+      "Suyash Dwivedi — Bowl of vegetable salad 001.jpg — via Wikimedia Commons — CC BY-SA 4.0",
     license: "CC-BY-SA-4.0",
     depictsPeople: false,
   }),
@@ -145,7 +150,8 @@ export const STARTER_PHOTOS = Object.freeze([
     width: 1280,
     height: 1280,
     alt: "Smiling woman in an orange shirt holding a glass",
-    attribution: "Basile Morin — Smiling woman holding a cup of beer.jpg — via Wikimedia Commons — CC BY-SA 4.0",
+    attribution:
+      "Basile Morin — Smiling woman holding a cup of beer.jpg — via Wikimedia Commons — CC BY-SA 4.0",
     license: "CC-BY-SA-4.0",
     depictsPeople: true,
   }),
@@ -274,7 +280,12 @@ export function softmaxScores(logits) {
   return exps.map((e) => e / sum);
 }
 
-export function normalizeDetections(rawDetections, imgWidth, imgHeight, { minScore = DFINE_FLOOR, maxPerImage = 24 } = {}) {
+export function normalizeDetections(
+  rawDetections,
+  imgWidth,
+  imgHeight,
+  { minScore = DFINE_FLOOR, maxPerImage = 24 } = {},
+) {
   const w = Math.max(1, Number(imgWidth) || 1);
   const h = Math.max(1, Number(imgHeight) || 1);
   const floor = clamp(minScore, 0.05, 0.99, DFINE_FLOOR);
@@ -325,7 +336,8 @@ export function aggregateVaultTags(photos) {
     }
   }
   return [...map.values()].sort(
-    (a, b) => b.photoCount - a.photoCount || b.topScore - a.topScore || a.label.localeCompare(b.label),
+    (a, b) =>
+      b.photoCount - a.photoCount || b.topScore - a.topScore || a.label.localeCompare(b.label),
   );
 }
 
@@ -334,7 +346,8 @@ export function filterPhotosByTag(photos, tagLabel) {
   const target = String(tagLabel || "").trim().toLowerCase();
   if (!target) return list;
   return list.filter((p) =>
-    Array.isArray(p?.detections) && p.detections.some((d) => String(d?.label || "").trim().toLowerCase() === target),
+    Array.isArray(p?.detections) &&
+    p.detections.some((d) => String(d?.label || "").trim().toLowerCase() === target)
   );
 }
 
@@ -407,7 +420,9 @@ export function rankByVisualSimilarity(
 ) {
   const all = Array.isArray(photos) ? photos : [];
   const anchor = all.find((p) => p.id === anchorId) || null;
-  const field = anchor?.[embeddingField] ? embeddingField : (anchor?.clipEmbedding ? "clipEmbedding" : embeddingField);
+  const field = anchor?.[embeddingField]
+    ? embeddingField
+    : (anchor?.clipEmbedding ? "clipEmbedding" : embeddingField);
   const anchorVec = anchor?.[field] || null;
   const list = filterPhotosByTag(all, tagFilter);
 
@@ -809,7 +824,9 @@ export function clusterNearDuplicates(
   }
 
   clusters.sort(
-    (a, b) => b.size - a.size || b.maxSimilarity - a.maxSimilarity || a.clusterId.localeCompare(b.clusterId),
+    (a, b) =>
+      b.size - a.size || b.maxSimilarity - a.maxSimilarity ||
+      a.clusterId.localeCompare(b.clusterId),
   );
 
   const clusterByPhotoId = new Map();
@@ -841,7 +858,8 @@ export function escapeCsvCell(value) {
 
 export function formatVaultIndexJson(photos, meta = {}) {
   const list = Array.isArray(photos) ? photos : [];
-  const dup = meta.dupResult || clusterNearDuplicates(list, meta.dupThreshold ?? DEFAULT_DUP_THRESHOLD);
+  const dup = meta.dupResult ||
+    clusterNearDuplicates(list, meta.dupThreshold ?? DEFAULT_DUP_THRESHOLD);
   const tags = aggregateVaultTags(list);
   return JSON.stringify(
     {
@@ -895,7 +913,8 @@ export function formatVaultIndexJson(photos, meta = {}) {
 export function formatVaultCatalogCsv(rankedItems, meta = {}) {
   const items = Array.isArray(rankedItems) ? rankedItems : [];
   const photos = items.map((it) => it.photo || it);
-  const dup = meta.dupResult || clusterNearDuplicates(photos, meta.dupThreshold ?? DEFAULT_DUP_THRESHOLD);
+  const dup = meta.dupResult ||
+    clusterNearDuplicates(photos, meta.dupThreshold ?? DEFAULT_DUP_THRESHOLD);
   const header = [
     "id",
     "title",

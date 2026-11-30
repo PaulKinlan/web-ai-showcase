@@ -184,7 +184,10 @@ export class FifoStageClient {
       this._pending.set(id, { resolve: next.resolve, reject: next.reject });
       const transfer = next.bitmap ? [next.bitmap] : [];
       try {
-        next.worker.postMessage({ type: "run", id, bitmap: next.bitmap, opts: next.opts }, transfer);
+        next.worker.postMessage(
+          { type: "run", id, bitmap: next.bitmap, opts: next.opts },
+          transfer,
+        );
       } catch (err) {
         this._pending.delete(id);
         this._running = false;
@@ -321,7 +324,9 @@ export class CameraCaptureController {
     const gen = ++this._startGen;
     const gum = this._resolveGetUserMedia();
     if (!gum) {
-      const err = new Error("Camera capture is unavailable in this browser or context (requires HTTPS/localhost).");
+      const err = new Error(
+        "Camera capture is unavailable in this browser or context (requires HTTPS/localhost).",
+      );
       err.code = "UNSUPPORTED";
       throw err;
     }
@@ -372,7 +377,8 @@ export class CameraCaptureController {
     if (err?.code === "UNSUPPORTED") {
       return {
         state: "unsupported",
-        message: "Camera API unavailable here. Upload a local photo, paste from clipboard, or pick a curated sample instead.",
+        message:
+          "Camera API unavailable here. Upload a local photo, paste from clipboard, or pick a curated sample instead.",
       };
     }
     switch (err?.name) {
@@ -381,20 +387,23 @@ export class CameraCaptureController {
       case "SecurityError":
         return {
           state: "denied",
-          message: "Camera permission was denied. Allow camera access in your browser bar and click Enable Camera to retry.",
+          message:
+            "Camera permission was denied. Allow camera access in your browser bar and click Enable Camera to retry.",
         };
       case "NotFoundError":
       case "DevicesNotFoundError":
         return {
           state: "unavailable",
-          message: "No camera was detected on this device. You can upload a photo or paste one from your clipboard.",
+          message:
+            "No camera was detected on this device. You can upload a photo or paste one from your clipboard.",
         };
       case "NotReadableError":
       case "TrackStartError":
       case "AbortError":
         return {
           state: "busy",
-          message: "Camera is in use by another app or tab. Close the other camera stream and click Retry.",
+          message:
+            "Camera is in use by another app or tab. Close the other camera stream and click Retry.",
         };
       default:
         return {
@@ -753,6 +762,12 @@ function readThemePalette() {
 // ── Main Darkroom Studio Controller ─────────────────────────────────────────────────────────────
 
 export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
+  if (
+    typeof location !== "undefined" &&
+    new URLSearchParams(location.search).get("standalone") === "1"
+  ) {
+    document.documentElement.dataset.hostMode = "standalone";
+  }
   const studioBar = typeof initStudioBar === "function" ? initStudioBar() : null;
   const $ = (id) => document.getElementById(id);
 
@@ -784,6 +799,7 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
   const runPipelineBtn = $("runPipelineBtn");
   const resetRecipeBtn = $("resetRecipeBtn");
   const darkroomStatus = $("darkroomStatus");
+  const darkroomProgress = $("darkroomProgress");
 
   const simLowLightBtn = $("simLowLightBtn");
   const simHazeBtn = $("simHazeBtn");
@@ -905,6 +921,21 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     darkroomStatus.classList.toggle("err", tone === "err");
   }
 
+  function setInlineProgress(ratio, indeterminate = false) {
+    if (!darkroomProgress) return;
+    if (ratio == null) {
+      darkroomProgress.hidden = true;
+      darkroomProgress.value = 0;
+      return;
+    }
+    darkroomProgress.hidden = false;
+    if (indeterminate) {
+      darkroomProgress.removeAttribute("value");
+    } else {
+      darkroomProgress.value = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
   function setExportStatus(text, tone = "neutral") {
     exportStatus.textContent = text;
     exportStatus.classList.toggle("ok", tone === "ok");
@@ -913,16 +944,23 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
 
   function computeInputKey() {
     const s = state.sim;
-    return `${state.sourceId}#${state.sourceVersion}|L${s.lowLight ? 1 : 0}H${s.haze ? 1 : 0}C${s.curl ? 1 : 0}`;
+    return `${state.sourceId}#${state.sourceVersion}|L${s.lowLight ? 1 : 0}H${s.haze ? 1 : 0}C${
+      s.curl ? 1 : 0
+    }`;
   }
 
   function getLoadedCount(ids = STAGE_IDS) {
     return ids.filter((id) => state.readyStages[id]).length;
   }
 
+  const stageLoaders = {};
+  const stageLoaderSnaps = {};
+
   function anyStageBusyOrLoading() {
     if (state.busy) return true;
     for (const id of STAGE_IDS) {
+      const snapState = stageLoaderSnaps[id]?.state;
+      if (snapState === "downloading" || snapState === "initialising") return true;
       const mount = $(`loader-${id}`);
       const ds = mount?.querySelector(".model-loader")?.dataset?.state;
       if (ds === "downloading" || ds === "initialising") return true;
@@ -930,31 +968,67 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     return false;
   }
 
+  function waitForSettledCheck(controller, timeoutMs = 3000) {
+    if (!controller?.getSnapshot || !controller?.subscribe) return Promise.resolve();
+    if (controller.getSnapshot()?.state !== "checking") return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        unsub();
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      const unsub = controller.subscribe((snap) => {
+        if (snap?.state !== "checking") finish();
+      });
+    });
+  }
+
+  function getEnabledMissingStages() {
+    return STAGE_IDS.filter((id) => state.recipe[id]?.enabled && !state.readyStages[id]);
+  }
+
+  function sumStagesMB(ids) {
+    return ids.reduce((acc, id) => acc + (STAGE_BY_ID[id]?.sizeMB || 0), 0);
+  }
+
   // ── UI Sync Helpers ────────────────────────────────────────────────────────
 
   function syncPackAndActionButtons() {
     const fastLoaded = getLoadedCount(["iat", "dehaze"]);
     const allLoaded = getLoadedCount(STAGE_IDS);
-    const hasSource = Boolean(state.degradedRgba);
+    const loadingAny = state.packing || STAGE_IDS.some((id) => {
+      const s = stageLoaderSnaps[id]?.state;
+      return s === "downloading" || s === "initialising";
+    });
 
-    if (fastLoaded === 2) {
-      fastPackBtn.textContent = `Fast Pack Ready (${FAST_PACK_SIZE_MB} MB)`;
-      fastPackBtn.disabled = true;
-    } else {
-      fastPackBtn.textContent = state.packing
-        ? "Loading Fast Pack…"
-        : `Download Fast Pack (${FAST_PACK_SIZE_MB} MB)`;
-      fastPackBtn.disabled = state.busy || state.packing;
+    if (fastPackBtn) {
+      if (fastLoaded === 2) {
+        fastPackBtn.textContent = `Fast Pack Ready (${FAST_PACK_SIZE_MB} MB)`;
+        fastPackBtn.hidden = true;
+      } else {
+        fastPackBtn.hidden = false;
+        fastPackBtn.textContent = loadingAny
+          ? "Downloading Fast Pack…"
+          : `Download Fast Pack (${FAST_PACK_SIZE_MB} MB)`;
+        fastPackBtn.disabled = state.busy || loadingAny;
+      }
     }
 
-    if (allLoaded === 4) {
-      allPackBtn.textContent = `All 4 Models Ready (~${ALL_STAGES_SIZE_MB} MB)`;
-      allPackBtn.disabled = true;
-    } else {
-      allPackBtn.textContent = state.packing
-        ? "Loading Models…"
-        : `All 4 Models (~${ALL_STAGES_SIZE_MB} MB)`;
-      allPackBtn.disabled = state.busy || state.packing;
+    if (allPackBtn) {
+      if (allLoaded === 4) {
+        allPackBtn.hidden = true;
+      } else {
+        const remainingMB = sumStagesMB(STAGE_IDS.filter((id) => !state.readyStages[id]));
+        allPackBtn.hidden = false;
+        allPackBtn.textContent = loadingAny
+          ? "Loading Models…"
+          : `All 4 Models (~${remainingMB || ALL_STAGES_SIZE_MB} MB)`;
+        allPackBtn.disabled = state.busy || loadingAny;
+      }
     }
 
     const plan = planRecipeExecution({
@@ -966,16 +1040,24 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     const enabledReadyCount = STAGE_IDS.filter(
       (id) => state.recipe[id]?.enabled && state.readyStages[id],
     ).length;
+    const missingEnabled = getEnabledMissingStages();
+    const missingMB = sumStagesMB(missingEnabled);
 
-    runPipelineBtn.disabled = state.busy || !hasSource || enabledReadyCount === 0;
+    runPipelineBtn.disabled = state.busy || loadingAny;
     if (state.busy) {
       runPipelineBtn.textContent = "Restoring…";
+    } else if (loadingAny) {
+      runPipelineBtn.textContent = "Downloading…";
+    } else if (missingEnabled.length > 0) {
+      runPipelineBtn.textContent = `Download & Restore (~${missingMB} MB)`;
     } else if (plan.stagesToRun.length > 0) {
-      runPipelineBtn.textContent = `Run ${plan.stagesToRun.length} Active Stage${plan.stagesToRun.length === 1 ? "" : "s"}`;
+      runPipelineBtn.textContent = `Restore (${plan.stagesToRun.length} Active Stage${
+        plan.stagesToRun.length === 1 ? "" : "s"
+      })`;
     } else if (enabledReadyCount > 0) {
       runPipelineBtn.textContent = "Re-Run Active Stages";
     } else {
-      runPipelineBtn.textContent = "Run Restoration";
+      runPipelineBtn.textContent = `Download & Restore (${FAST_PACK_SIZE_MB} MB)`;
     }
 
     fileInput.disabled = state.busy;
@@ -990,8 +1072,8 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     exportRecipeBtn.disabled = !canExport;
     const clipboardSupported = Boolean(
       typeof navigator !== "undefined" &&
-      navigator.clipboard?.write &&
-      typeof ClipboardItem !== "undefined",
+        navigator.clipboard?.write &&
+        typeof ClipboardItem !== "undefined",
     );
     copyImageBtn.disabled = !canExport || !clipboardSupported;
     if (!clipboardSupported) {
@@ -1073,10 +1155,14 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     if (!availability[state.inspectLayer]) {
       state.inspectLayer = "restored";
     }
+    const hasAux = availability["iat-gain"] || availability["dehaze-map"] ||
+      availability["esrgan-delta"];
+    inspectLayerBar.hidden = !hasAux;
     for (const btn of inspectLayerBar.querySelectorAll("button[data-layer]")) {
       const id = btn.dataset.layer;
       const avail = Boolean(availability[id]);
       const active = state.inspectLayer === id;
+      btn.hidden = !avail;
       btn.disabled = !avail;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
@@ -1178,8 +1264,18 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     const boxW = viewportBox.clientWidth || 1;
     const boxH = viewportBox.clientHeight || 1;
     const halfD = diameter * 0.5;
-    const px = clampNumber(geom.nx * boxW, halfD + 4, Math.max(halfD + 4, boxW - halfD - 4), boxW * 0.5);
-    const py = clampNumber(geom.ny * boxH, halfD + 4, Math.max(halfD + 4, boxH - halfD - 4), boxH * 0.5);
+    const px = clampNumber(
+      geom.nx * boxW,
+      halfD + 4,
+      Math.max(halfD + 4, boxW - halfD - 4),
+      boxW * 0.5,
+    );
+    const py = clampNumber(
+      geom.ny * boxH,
+      halfD + 4,
+      Math.max(halfD + 4, boxH - halfD - 4),
+      boxH * 0.5,
+    );
     loupeOverlay.style.left = `${px}px`;
     loupeOverlay.style.top = `${py}px`;
     loupeHud.dataset.place = geom.placeHudTop ? "top" : "bottom";
@@ -1388,13 +1484,17 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     const bSharp = Math.round(delta.before.sharpness);
     const aSharp = Math.round(delta.after.sharpness);
     const sSign = delta.sharpnessDeltaPct >= 0 ? "+" : "";
-    mSharpness.textContent = `${bSharp} → ${aSharp} (${sSign}${Math.round(delta.sharpnessDeltaPct)}%)`;
+    mSharpness.textContent = `${bSharp} → ${aSharp} (${sSign}${
+      Math.round(delta.sharpnessDeltaPct)
+    }%)`;
 
     const bLuma = Math.round(delta.before.meanLuma * 100);
     const aLuma = Math.round(delta.after.meanLuma * 100);
     mLuma.textContent = `${bLuma}% → ${aLuma}%`;
 
-    mContrast.textContent = `${delta.before.rmsContrast.toFixed(2)} → ${delta.after.rmsContrast.toFixed(2)}`;
+    mContrast.textContent = `${delta.before.rmsContrast.toFixed(2)} → ${
+      delta.after.rmsContrast.toFixed(2)
+    }`;
     mResolution.textContent = `${state.restoredWidth}×${state.restoredHeight} px`;
 
     renderWaterfall();
@@ -1433,11 +1533,17 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
         bytes: encoded.bytes,
       };
       if (!encoded.supported) {
-        exportSizeReadout.textContent = `${fmt.label} unsupported here (browser fell back to ${encoded.actualMime.replace("image/", "").toUpperCase()} · ${formatByteSize(encoded.bytes)})`;
+        exportSizeReadout.textContent = `${fmt.label} unsupported here (browser fell back to ${
+          encoded.actualMime.replace("image/", "").toUpperCase()
+        } · ${formatByteSize(encoded.bytes)})`;
       } else if (fmt.lossy) {
-        exportSizeReadout.textContent = `${fmt.label} @ ${state.exportQuality}% · ${formatByteSize(encoded.bytes)} (${state.restoredWidth}×${state.restoredHeight})`;
+        exportSizeReadout.textContent = `${fmt.label} @ ${state.exportQuality}% · ${
+          formatByteSize(encoded.bytes)
+        } (${state.restoredWidth}×${state.restoredHeight})`;
       } else {
-        exportSizeReadout.textContent = `${fmt.label} lossless · ${formatByteSize(encoded.bytes)} (${state.restoredWidth}×${state.restoredHeight})`;
+        exportSizeReadout.textContent = `${fmt.label} lossless · ${
+          formatByteSize(encoded.bytes)
+        } (${state.restoredWidth}×${state.restoredHeight})`;
       }
     } catch (err) {
       if (seq !== state.exportSeq) return;
@@ -1509,7 +1615,9 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
       recompositeFromCache();
       if (plan.stagesReused.length > 0) {
         setStatus(
-          `0 ms instant re-composite from cached stages (${plan.stagesReused.map((id) => STAGE_BY_ID[id].shortLabel).join(" → ")}).`,
+          `0 ms instant re-composite from cached stages (${
+            plan.stagesReused.map((id) => STAGE_BY_ID[id].shortLabel).join(" → ")
+          }).`,
           "ok",
         );
       } else if (plan.stagesMissingModel.length > 0) {
@@ -1552,7 +1660,9 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
               ...state.recipe,
               // Only compose up to this stage for feeding downstream
               ...Object.fromEntries(
-                STAGE_IDS.slice(STAGE_IDS.indexOf(id) + 1).map((later) => [later, { enabled: false, blend: 0 }]),
+                STAGE_IDS.slice(STAGE_IDS.indexOf(id) + 1).map((
+                  later,
+                ) => [later, { enabled: false, blend: 0 }]),
               ),
             },
             stageCache: state.stageCache,
@@ -1569,9 +1679,7 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
 
         setStatus(`Running ${stageMeta.title} (${stageMeta.modelName}) locally in Web Worker…`);
         const inputBmp = await rgbaToImageBitmap(curRgba, curW, curH);
-        const opts = id === "esrgan"
-          ? { maxIn: stageMeta.maxIn }
-          : { maxSide: stageMeta.maxSide };
+        const opts = id === "esrgan" ? { maxIn: stageMeta.maxIn } : { maxSide: stageMeta.maxSide };
 
         let res;
         try {
@@ -1595,7 +1703,10 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
         if (myRunSeq !== state.runSeq || upstreamDisposed) {
           closeResultBitmaps(res);
           if (upstreamDisposed && myRunSeq === state.runSeq) {
-            setStatus("An active stage was released from memory mid-run. Remaining loaded stages stay ready.", "neutral");
+            setStatus(
+              "An active stage was released from memory mid-run. Remaining loaded stages stay ready.",
+              "neutral",
+            );
           }
           return;
         }
@@ -1682,7 +1793,12 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
       const parts = [];
       if (executedLabels.length) parts.push(`Ran ${executedLabels.join(" → ")}`);
       if (reusedLabels.length) parts.push(`reused ${reusedLabels.join(", ")}`);
-      setStatus(`Restoration complete: ${parts.join(" · ")}. Drag the wipe or enable the 4× Loupe to inspect.`, "ok");
+      setStatus(
+        `Restoration complete: ${
+          parts.join(" · ")
+        }. Drag the wipe or enable the 4× Loupe to inspect.`,
+        "ok",
+      );
     } catch (err) {
       if (myRunSeq !== state.runSeq) return;
       if (isDisposedError(err)) {
@@ -1738,13 +1854,16 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
 
       // Keep recipe tuned to the preset while respecting already-loaded stages
       state.recipe = createDefaultRecipe(preset);
-      sourceCaption.textContent = `${preset.label} (${nat.width}×${nat.height} → working ${dims.width}×${dims.height}) · ${preset.attribution}`;
+      sourceCaption.textContent =
+        `${preset.label} (${nat.width}×${nat.height} → working ${dims.width}×${dims.height}) · ${preset.attribution}`;
 
       syncSimButtons();
       rebuildDegradedSource();
 
       if (autoRunIfReady && getLoadedCount(STAGE_IDS) > 0) {
-        const hasRunnable = STAGE_IDS.some((id) => state.recipe[id].enabled && state.readyStages[id]);
+        const hasRunnable = STAGE_IDS.some((id) =>
+          state.recipe[id].enabled && state.readyStages[id]
+        );
         if (hasRunnable) {
           void runRestorationPipeline();
         }
@@ -1773,7 +1892,8 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     // Turn off synthetic preview degradations automatically for real user photos!
     state.sim = { lowLight: false, haze: false, curl: false };
 
-    sourceCaption.textContent = `${state.sourceLabel} (${loaded.naturalWidth}×${loaded.naturalHeight} → working ${loaded.width}×${loaded.height}) · Local only`;
+    sourceCaption.textContent =
+      `${state.sourceLabel} (${loaded.naturalWidth}×${loaded.naturalHeight} → working ${loaded.width}×${loaded.height}) · Local only`;
     syncSimButtons();
     rebuildDegradedSource();
 
@@ -1781,14 +1901,20 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     if (hasRunnable) {
       void runRestorationPipeline();
     } else {
-      setStatus("Photo loaded locally. Click Download Fast Pack (5 MB) or load a stage below to restore it.", "ok");
+      setStatus(
+        "Photo loaded locally. Click Download Fast Pack (5 MB) or load a stage below to restore it.",
+        "ok",
+      );
     }
   }
 
   async function handleIncomingFile(file, sourceTag = "Uploaded photo") {
     if (!file || state.busy) return;
     if (file.type && !file.type.startsWith("image/")) {
-      setStatus(`Unsupported file type (${file.type}). Please drop or select a PNG, JPEG, or WebP image.`, "err");
+      setStatus(
+        `Unsupported file type (${file.type}). Please drop or select a PNG, JPEG, or WebP image.`,
+        "err",
+      );
       return;
     }
     const seq = ++state.sourceLoadSeq;
@@ -1804,8 +1930,43 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
 
   // ── 1-Click Starter Packs (Drives Mounted createModelLoader Instances) ─────
 
-  function triggerLoaderDownload(stageId) {
-    if (state.readyStages[stageId]) return Promise.resolve("ready");
+  function updateDownloadProgressBanner() {
+    const activeIds = STAGE_IDS.filter((id) => {
+      const s = stageLoaderSnaps[id]?.state;
+      return s === "downloading" || s === "initialising";
+    });
+    if (!activeIds.length) {
+      setInlineProgress(null);
+      return;
+    }
+    let weightedDone = 0;
+    let totalW = 0;
+    let anyDeterminate = false;
+    for (const id of activeIds) {
+      const w = STAGE_BY_ID[id]?.sizeMB || 1;
+      totalW += w;
+      const r = stageLoaderSnaps[id]?.progress?.ratio;
+      if (Number.isFinite(r)) {
+        anyDeterminate = true;
+        weightedDone += w * Math.max(0, Math.min(1, r));
+      }
+    }
+    const ratio = anyDeterminate && totalW > 0 ? weightedDone / totalW : null;
+    setInlineProgress(ratio ?? 0, ratio == null);
+    const names = activeIds.map((id) => STAGE_BY_ID[id]?.shortLabel || id).join(" + ");
+    const pct = ratio != null ? ` (${Math.min(99, Math.round(ratio * 100))}%)` : "";
+    setStatus(`Downloading & initialising ${names} locally${pct}…`);
+  }
+
+  async function triggerLoaderDownload(stageId) {
+    if (state.readyStages[stageId]) return "ready";
+    const ldr = stageLoaders[stageId];
+    if (ldr?.triggerPrimaryAction) {
+      await waitForSettledCheck(ldr);
+      if (state.readyStages[stageId]) return "ready";
+      const res = await ldr.triggerPrimaryAction();
+      return state.readyStages[stageId] || res ? "ready" : "error";
+    }
     const mount = $(`loader-${stageId}`);
     const root = mount?.querySelector(".model-loader");
     return driveLoaderElement(root);
@@ -1815,24 +1976,33 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     if (state.packing) return;
     state.packing = true;
     syncPackAndActionButtons();
-    setStatus(`Preparing ${label} locally via shared model loaders…`);
+    setInlineProgress(0, true);
+    setStatus(`Starting ${label} download (cached locally for offline reuse)…`);
     try {
       const results = await Promise.allSettled(stageIds.map((id) => triggerLoaderDownload(id)));
       const readyNow = stageIds.filter((id) => state.readyStages[id]);
-      const failedCount = results.filter((r) => r.status === "rejected" || r.value === "error").length;
+      const failedCount = results.filter((r) =>
+        r.status === "rejected" || r.value === "error"
+      ).length;
 
       if (readyNow.length > 0 && state.degradedRgba && !state.busy) {
         if (stageIds.includes("iat")) state.recipe.iat.enabled = true;
         if (stageIds.includes("dehaze")) state.recipe.dehaze.enabled = true;
+        setInlineProgress(null);
         syncPackAndActionButtons();
         await runRestorationPipeline();
       } else if (failedCount > 0) {
+        setInlineProgress(null);
         const modelsDisclosure = $("modelsDisclosure");
         if (modelsDisclosure) modelsDisclosure.open = true;
-        setStatus(`One or more models in ${label} could not load. Expand Engine & Local Models below to retry.`, "err");
+        setStatus(
+          `One or more models in ${label} could not load. Expand Engine & Local Models below to retry.`,
+          "err",
+        );
       }
     } finally {
       state.packing = false;
+      updateDownloadProgressBanner();
       syncPackAndActionButtons();
     }
   }
@@ -1951,14 +2121,19 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
       if (state.recipe[stage.id].enabled && !state.readyStages[stage.id]) {
         recompositeFromCache();
         setStatus(
-          `${stage.modelName} (${stage.sizeMB} MB) enabled — click Download in Stage ${stage.order} below to run it locally.`,
+          `${stage.modelName} (${stage.sizeMB} MB) enabled — click Download & Restore above to run it locally.`,
           "neutral",
         );
       } else if (plan.stagesToRun.length > 0) {
         void runRestorationPipeline();
       } else {
         recompositeFromCache();
-        setStatus(`0 ms live recipe update (${stage.shortLabel} ${state.recipe[stage.id].enabled ? "ON" : "OFF"}).`, "ok");
+        setStatus(
+          `0 ms live recipe update (${stage.shortLabel} ${
+            state.recipe[stage.id].enabled ? "ON" : "OFF"
+          }).`,
+          "ok",
+        );
       }
     });
 
@@ -2009,7 +2184,10 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     state.readyStages[id] = true;
     syncPackAndActionButtons();
     const stageMeta = STAGE_BY_ID[id];
-    setStatus(`${stageMeta.title} (${stageMeta.modelName}) ready on ${info.device.toUpperCase()}.`, "ok");
+    setStatus(
+      `${stageMeta.title} (${stageMeta.modelName}) ready on ${info.device.toUpperCase()}.`,
+      "ok",
+    );
 
     // Auto-run once on returning cached visit (or when an enabled stage finishes loading),
     // suppressed while downloadPack() is orchestrating a multi-stage pack so Stage 1 doesn't
@@ -2040,10 +2218,13 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     recompositeFromCache();
     syncPackAndActionButtons();
     // Neutral calm message — NEVER flash .status.err on user-initiated Release!
-    setStatus(`${STAGE_BY_ID[id].modelName} released from memory. Weights stay cached on disk.`, "neutral");
+    setStatus(
+      `${STAGE_BY_ID[id].modelName} released from memory. Weights stay cached on disk.`,
+      "neutral",
+    );
   }
 
-  createModelLoader({
+  stageLoaders.iat = createModelLoader({
     mount: $("loader-iat"),
     group: false,
     model: {
@@ -2059,7 +2240,7 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     onDispose: () => onStageDispose("iat"),
   });
 
-  createModelLoader({
+  stageLoaders.dehaze = createModelLoader({
     mount: $("loader-dehaze"),
     group: false,
     model: {
@@ -2075,7 +2256,7 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     onDispose: () => onStageDispose("dehaze"),
   });
 
-  createModelLoader({
+  stageLoaders.uvdoc = createModelLoader({
     mount: $("loader-uvdoc"),
     group: false,
     model: {
@@ -2091,7 +2272,7 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     onDispose: () => onStageDispose("uvdoc"),
   });
 
-  createModelLoader({
+  stageLoaders.esrgan = createModelLoader({
     mount: $("loader-esrgan"),
     group: false,
     model: {
@@ -2107,6 +2288,14 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     onDispose: () => onStageDispose("esrgan"),
   });
 
+  for (const id of STAGE_IDS) {
+    stageLoaders[id]?.subscribe?.((snap) => {
+      stageLoaderSnaps[id] = snap;
+      updateDownloadProgressBanner();
+      syncPackAndActionButtons();
+    });
+  }
+
   // ── Pointer & Keyboard Darkroom Viewport Interactions ──────────────────────
 
   let dragMode = null; // "wipe" | "loupe" | null
@@ -2114,7 +2303,13 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
   function updateFromPointer(e, mode) {
     const rect = darkroomCanvas.getBoundingClientRect();
     if (!rect.width || !rect.height || !darkroomCanvas.width || !darkroomCanvas.height) return;
-    const pt = projectClientToImage(e.clientX, e.clientY, rect, darkroomCanvas.width, darkroomCanvas.height);
+    const pt = projectClientToImage(
+      e.clientX,
+      e.clientY,
+      rect,
+      darkroomCanvas.width,
+      darkroomCanvas.height,
+    );
     if (mode === "wipe") {
       state.wipePct = Math.round(pt.nx * 100);
     } else if (mode === "loupe") {
@@ -2127,7 +2322,13 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
   darkroomCanvas.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const rect = darkroomCanvas.getBoundingClientRect();
-    const pt = projectClientToImage(e.clientX, e.clientY, rect, darkroomCanvas.width || 1, darkroomCanvas.height || 1);
+    const pt = projectClientToImage(
+      e.clientX,
+      e.clientY,
+      rect,
+      darkroomCanvas.width || 1,
+      darkroomCanvas.height || 1,
+    );
     const nearWipe = Math.abs(pt.nx * 100 - state.wipePct) <= 6;
     dragMode = state.loupeEnabled && !nearWipe ? "loupe" : "wipe";
     darkroomCanvas.setPointerCapture?.(e.pointerId);
@@ -2158,13 +2359,15 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     const loupeStep = e.shiftKey ? 0.08 : 0.03;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      if (e.altKey && state.loupeEnabled) state.loupeNx = clampNumber(state.loupeNx - loupeStep, 0, 1, 0.5);
-      else state.wipePct = clampNumber(state.wipePct - step, 0, 100, 50);
+      if (e.altKey && state.loupeEnabled) {
+        state.loupeNx = clampNumber(state.loupeNx - loupeStep, 0, 1, 0.5);
+      } else state.wipePct = clampNumber(state.wipePct - step, 0, 100, 50);
       scheduleRender();
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      if (e.altKey && state.loupeEnabled) state.loupeNx = clampNumber(state.loupeNx + loupeStep, 0, 1, 0.5);
-      else state.wipePct = clampNumber(state.wipePct + step, 0, 100, 50);
+      if (e.altKey && state.loupeEnabled) {
+        state.loupeNx = clampNumber(state.loupeNx + loupeStep, 0, 1, 0.5);
+      } else state.wipePct = clampNumber(state.wipePct + step, 0, 100, 50);
       scheduleRender();
     } else if (e.key === "ArrowUp" && state.loupeEnabled) {
       e.preventDefault();
@@ -2198,13 +2401,40 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
 
   // ── Action Bar, Preview Degradation Toggles, Upload, Drop, Paste ───────────
 
-  fastPackBtn.addEventListener("click", () => {
-    void downloadPack(["iat", "dehaze"], "Fast Pack (IAT + MicroDehaze · 5 MB)");
-  });
-  allPackBtn.addEventListener("click", () => {
-    void downloadPack(STAGE_IDS, "All 4 Restoration Stages (~102 MB)");
-  });
+  if (fastPackBtn) {
+    fastPackBtn.addEventListener("click", () => {
+      void downloadPack(
+        ["iat", "dehaze"],
+        `Fast Pack (IAT + MicroDehaze · ${FAST_PACK_SIZE_MB} MB)`,
+      );
+    });
+  }
+  if (allPackBtn) {
+    allPackBtn.addEventListener("click", () => {
+      void downloadPack(STAGE_IDS, `All 4 Restoration Stages (~${ALL_STAGES_SIZE_MB} MB)`);
+    });
+  }
   runPipelineBtn.addEventListener("click", () => {
+    const missingEnabled = getEnabledMissingStages();
+    if (missingEnabled.length > 0) {
+      const names = missingEnabled.map((id) => STAGE_BY_ID[id]?.shortLabel || id).join(" + ");
+      const mb = sumStagesMB(missingEnabled);
+      void downloadPack(missingEnabled, `${names} (~${mb} MB)`);
+      return;
+    }
+    const enabledReady = STAGE_IDS.filter((id) =>
+      state.recipe[id]?.enabled && state.readyStages[id]
+    );
+    if (enabledReady.length === 0) {
+      state.recipe.iat.enabled = true;
+      state.recipe.dehaze.enabled = true;
+      syncPackAndActionButtons();
+      void downloadPack(
+        ["iat", "dehaze"],
+        `Fast Pack (IAT + MicroDehaze · ${FAST_PACK_SIZE_MB} MB)`,
+      );
+      return;
+    }
     const plan = planRecipeExecution({
       recipe: state.recipe,
       readyStages: state.readyStages,
@@ -2334,14 +2564,19 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
       }
       cameraVideo.srcObject = stream;
       await cameraVideo.play().catch(() => {});
-      if (reqSeq !== cameraPreviewSeq || !camera.active || camera.stream !== stream || !cameraDialog.open) {
+      if (
+        reqSeq !== cameraPreviewSeq || !camera.active || camera.stream !== stream ||
+        !cameraDialog.open
+      ) {
         stopStreamTracks(stream);
         if (camera.stream === stream) camera.stop();
         if (cameraVideo.srcObject === stream) cameraVideo.srcObject = null;
         syncCameraButtons();
         return;
       }
-      cameraStatus.textContent = `Camera live (${camera.facingMode === "environment" ? "rear" : "front"}). Frame your photo and click Capture Photo.`;
+      cameraStatus.textContent = `Camera live (${
+        camera.facingMode === "environment" ? "rear" : "front"
+      }). Frame your photo and click Capture Photo.`;
       syncCameraButtons();
     } catch (err) {
       if (stream) {
@@ -2450,7 +2685,10 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
         height: state.restoredHeight,
         recipe: state.recipe,
       });
-      setExportStatus(`Saved ${res.filename} (${formatByteSize(res.bytes)} · ${res.width}×${res.height}).`, "ok");
+      setExportStatus(
+        `Saved ${res.filename} (${formatByteSize(res.bytes)} · ${res.width}×${res.height}).`,
+        "ok",
+      );
     } catch (err) {
       setExportStatus(`Export failed: ${String(err?.message || err)}`, "err");
     }
@@ -2466,7 +2704,12 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
     try {
       const encoded = await encodeCanvasBlob(state.restoredCanvas, { mime: "image/png" });
       await navigator.clipboard.write([new ClipboardItem({ "image/png": encoded.blob })]);
-      setExportStatus(`Copied ${state.restoredWidth}×${state.restoredHeight} PNG (${formatByteSize(encoded.bytes)}) to clipboard.`, "ok");
+      setExportStatus(
+        `Copied ${state.restoredWidth}×${state.restoredHeight} PNG (${
+          formatByteSize(encoded.bytes)
+        }) to clipboard.`,
+        "ok",
+      );
     } catch (err) {
       setExportStatus(`Clipboard copy failed: ${String(err?.message || err)}`, "err");
     }
@@ -2489,7 +2732,10 @@ export function initPhotoDarkroom({ createModelLoader, initStudioBar = null }) {
       exportInfo: state.exportEstimate,
     });
     const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-    deliverBlobDownload(blob, `photo-darkroom-${captureExportSnapshot({ sourceId: state.sourceId }).sourceId}-recipe.json`);
+    deliverBlobDownload(
+      blob,
+      `photo-darkroom-${captureExportSnapshot({ sourceId: state.sourceId }).sourceId}-recipe.json`,
+    );
     setExportStatus("Exported non-destructive darkroom recipe JSON.", "ok");
   });
 

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync, inflateSync } from "node:zlib";
 
 import {
+  applyFocusPlaneDof,
   boxBlurRgba,
   buildCutoutRgba,
   buildPointCloud,
@@ -237,15 +238,37 @@ test("RGBD point cloud: identity orbit reproduces pixels; confidence/far pruning
   depth[0] = 50; // far outlier
   const rgba = gradientRgba(w, h);
   const K = [15, 0, 10, 0, 15, 5, 0, 0, 1];
-  const cloud = buildPointCloud({ depth, confidence: conf, rgba, width: w, height: h, intrinsics: K, step: 1, confCut: 0.5, farClip: 0.98 });
+  const cloud = buildPointCloud({
+    depth,
+    confidence: conf,
+    rgba,
+    width: w,
+    height: h,
+    intrinsics: K,
+    step: 1,
+    confCut: 0.5,
+    farClip: 0.98,
+  });
   assert.equal(cloud.fromModel, true);
   assert.ok(cloud.prunedConf >= 90 && cloud.prunedConf <= 101, `prunedConf ${cloud.prunedConf}`);
   assert.equal(cloud.count + cloud.prunedConf + cloud.prunedFar, w * h);
   // Identity orbit reprojects each kept point back onto its pixel centre.
   for (let k = 0; k < cloud.count; k += 7) {
-    const p = projectOrbitPoint(cloud.positions[k * 3], cloud.positions[k * 3 + 1], cloud.positions[k * 3 + 2], {
-      zMed: cloud.zMed, yaw: 0, pitch: 0, zoom: 1, fx: cloud.fx, fy: cloud.fy, cx: cloud.cx, cy: cloud.cy,
-    });
+    const p = projectOrbitPoint(
+      cloud.positions[k * 3],
+      cloud.positions[k * 3 + 1],
+      cloud.positions[k * 3 + 2],
+      {
+        zMed: cloud.zMed,
+        yaw: 0,
+        pitch: 0,
+        zoom: 1,
+        fx: cloud.fx,
+        fy: cloud.fy,
+        cx: cloud.cx,
+        cy: cloud.cy,
+      },
+    );
     const u = p.u - 0.5;
     const v = p.v - 0.5;
     assert.ok(Math.abs(u - Math.round(u)) < 1e-4 && Math.abs(v - Math.round(v)) < 1e-4);
@@ -253,17 +276,45 @@ test("RGBD point cloud: identity orbit reproduces pixels; confidence/far pruning
     assert.deepEqual([cloud.colors[k * 3], cloud.colors[k * 3 + 1]], [rgba[o], rgba[o + 1]]);
   }
   // Stride reduces density.
-  const sparse = buildPointCloud({ depth, rgba, width: w, height: h, intrinsics: K, step: 2, farClip: 1 });
+  const sparse = buildPointCloud({
+    depth,
+    rgba,
+    width: w,
+    height: h,
+    intrinsics: K,
+    step: 2,
+    farClip: 1,
+  });
   assert.equal(sparse.count, 50);
   // Relief scales depth around the median; mask pop pulls foreground forward and isolate dims background.
   const ramp = Float32Array.from({ length: w * h }, (_, i) => 1 + (i % w) / w);
-  const flat = buildPointCloud({ depth: ramp, rgba, width: w, height: h, step: 1, relief: 0, farClip: 1 });
+  const flat = buildPointCloud({
+    depth: ramp,
+    rgba,
+    width: w,
+    height: h,
+    step: 1,
+    relief: 0,
+    farClip: 1,
+  });
   const zs = new Set();
   for (let k = 0; k < flat.count; k++) zs.add(flat.positions[k * 3 + 2].toFixed(5));
   assert.equal(zs.size, 1);
   const mask = new Uint8Array(w * h);
   mask[5 * w + 10] = 1;
-  const popped = buildPointCloud({ depth: new Float32Array(w * h).fill(2), rgba: solidRgba(w, h, [200, 100, 50]), width: w, height: h, step: 1, farClip: 1, mask, maskWidth: w, maskHeight: h, pop: 1, isolate: true });
+  const popped = buildPointCloud({
+    depth: new Float32Array(w * h).fill(2),
+    rgba: solidRgba(w, h, [200, 100, 50]),
+    width: w,
+    height: h,
+    step: 1,
+    farClip: 1,
+    mask,
+    maskWidth: w,
+    maskHeight: h,
+    pop: 1,
+    isolate: true,
+  });
   assert.equal(popped.maskedCount, 1);
   let minZ = Infinity;
   let dimmed = 0;
@@ -274,12 +325,43 @@ test("RGBD point cloud: identity orbit reproduces pixels; confidence/far pruning
   assert.ok(minZ < 2 - 0.5);
   assert.equal(dimmed, popped.count - 1);
   // cloudCacheKey distinguishes "cloud" (isolate: false) vs "cutout" (isolate: true) so they never alias.
-  const kCloud = cloudCacheKey({ depthVersion: 1, maskVersion: 2, density: 2, conf: 10, relief: 1, pop: 0.6, mode: "cloud" });
-  const kCutout = cloudCacheKey({ depthVersion: 1, maskVersion: 2, density: 2, conf: 10, relief: 1, pop: 0.6, mode: "cutout" });
+  const kCloud = cloudCacheKey({
+    depthVersion: 1,
+    maskVersion: 2,
+    density: 2,
+    conf: 10,
+    relief: 1,
+    pop: 0.6,
+    mode: "cloud",
+  });
+  const kCutout = cloudCacheKey({
+    depthVersion: 1,
+    maskVersion: 2,
+    density: 2,
+    conf: 10,
+    relief: 1,
+    pop: 0.6,
+    mode: "cutout",
+  });
   assert.notEqual(kCloud, kCutout);
-  const nonIsolated = buildPointCloud({ depth: new Float32Array(w * h).fill(2), rgba: solidRgba(w, h, [200, 100, 50]), width: w, height: h, step: 1, farClip: 1, mask, maskWidth: w, maskHeight: h, pop: 1, isolate: false });
+  const nonIsolated = buildPointCloud({
+    depth: new Float32Array(w * h).fill(2),
+    rgba: solidRgba(w, h, [200, 100, 50]),
+    width: w,
+    height: h,
+    step: 1,
+    farClip: 1,
+    mask,
+    maskWidth: w,
+    maskHeight: h,
+    pop: 1,
+    isolate: false,
+  });
   assert.notDeepEqual([...nonIsolated.colors], [...popped.colors]);
-  assert.throws(() => buildPointCloud({ depth: new Float32Array(3), rgba, width: w, height: h }), /Depth field/);
+  assert.throws(
+    () => buildPointCloud({ depth: new Float32Array(3), rgba, width: w, height: h }),
+    /Depth field/,
+  );
 });
 
 test("software z-buffer splatter: background fill, nearest point wins, orbit moves projection", () => {
@@ -300,14 +382,33 @@ test("software z-buffer splatter: background fill, nearest point wins, orbit mov
   const r = renderPointCloud({ cloud, out, pointSize: 1, background: [1, 2, 3] });
   assert.ok(r.drawn >= 1);
   const c = (5 * 10 + 5) * 4;
-  assert.deepEqual([...out.data.slice(c, c + 3)], [0, 255, 0], "nearer green point wins the z-test");
+  assert.deepEqual(
+    [...out.data.slice(c, c + 3)],
+    [0, 255, 0],
+    "nearer green point wins the z-test",
+  );
   assert.deepEqual([...out.data.slice(0, 4)], [1, 2, 3, 255]);
   const out2 = { data: new Uint8ClampedArray(10 * 10 * 4), width: 10, height: 10 };
   renderPointCloud({ cloud, out: out2, yaw: 30, pointSize: 1 });
   assert.notDeepEqual([...out2.data], [...out.data]);
-  const empty = renderPointCloud({ cloud: null, out: { data: new Uint8ClampedArray(16), width: 2, height: 2 } });
+  const empty = renderPointCloud({
+    cloud: null,
+    out: { data: new Uint8ClampedArray(16), width: 2, height: 2 },
+  });
   assert.equal(empty.drawn, 0);
-  assert.equal(projectOrbitPoint(0, 0, -100, { zMed: 1, yaw: 0, pitch: 0, zoom: 1, fx: 1, fy: 1, cx: 0, cy: 0 }), null);
+  assert.equal(
+    projectOrbitPoint(0, 0, -100, {
+      zMed: 1,
+      yaw: 0,
+      pitch: 0,
+      zoom: 1,
+      fx: 1,
+      fy: 1,
+      cx: 0,
+      cy: 0,
+    }),
+    null,
+  );
 });
 
 // ── Parallax & cutout compositing ─────────────────────────────────────────────────────────────
@@ -317,17 +418,49 @@ test("parallax warp: identity at zero shift, near pixels displaced, picking agre
   const h = 16;
   const src = gradientRgba(w, h);
   const near = new Float32Array(w * h).fill(0.4);
-  const same = parallaxWarp({ src, nearness: near, width: w, height: h, shiftX: 12, shiftY: 0, focus: 0.4 });
+  const same = parallaxWarp({
+    src,
+    nearness: near,
+    width: w,
+    height: h,
+    shiftX: 12,
+    shiftY: 0,
+    focus: 0.4,
+  });
   assert.deepEqual([...same], [...src], "uniform depth at the focus plane never moves");
   const id = parallaxWarp({ src, nearness: near, width: w, height: h });
   assert.deepEqual([...id], [...src]);
   near.fill(1);
-  const shifted = parallaxWarp({ src, nearness: near, width: w, height: h, shiftX: 6, shiftY: 0, focus: 0 });
+  const shifted = parallaxWarp({
+    src,
+    nearness: near,
+    width: w,
+    height: h,
+    shiftX: 6,
+    shiftY: 0,
+    focus: 0,
+  });
   // q = p - 6 → output x=10 samples source x≈4.
   assert.equal(shifted[(5 * w + 10) * 4], 4);
-  const q = warpSourceCoord(10, 5, { nearness: near, width: w, height: h, shiftX: 6, shiftY: 0, focus: 0 });
+  const q = warpSourceCoord(10, 5, {
+    nearness: near,
+    width: w,
+    height: h,
+    shiftX: 6,
+    shiftY: 0,
+    focus: 0,
+  });
   assert.ok(Math.abs(q.x - 4.5) < 1e-9 && Math.abs(q.y - 5.5) < 1e-9);
-  const tr = parallaxWarp({ src, nearness: near, width: w, height: h, shiftX: 6, shiftY: 0, focus: 0, edge: "transparent" });
+  const tr = parallaxWarp({
+    src,
+    nearness: near,
+    width: w,
+    height: h,
+    shiftX: 6,
+    shiftY: 0,
+    focus: 0,
+    edge: "transparent",
+  });
   assert.equal(tr[(5 * w + 2) * 4 + 3], 0, "out-of-frame samples are transparent in layer mode");
   const s = parallaxShiftFromOrbit(30, -20, 640, 480, 1);
   assert.ok(s.shiftX > 0 && s.shiftY < 0);
@@ -346,7 +479,15 @@ test("cutout pop-out composites the masked subject over a dimmed backdrop with a
   const near = new Float32Array(w * h).fill(0.5);
   const mask = new Uint8Array(w * h);
   for (let y = 10; y < 20; y++) for (let x = 15; x < 25; x++) mask[y * w + x] = 1;
-  const { out, fgCount } = renderCutoutScene({ src, backdrop, nearness: near, mask, width: w, height: h, pop: 0.6 });
+  const { out, fgCount } = renderCutoutScene({
+    src,
+    backdrop,
+    nearness: near,
+    mask,
+    width: w,
+    height: h,
+    pop: 0.6,
+  });
   assert.ok(fgCount > 60, `fgCount ${fgCount}`);
   const centre = (15 * w + 20) * 4;
   assert.equal(out[centre], 250);
@@ -371,11 +512,21 @@ test("Turbo/Viridis LUTs, depth+confidence colourisation, blur, dim, mask bounds
   const conf = Float32Array.from([1, 0]);
   const pure = colorizeDepthView({ nearness: near, width: 2, height: 1 });
   assert.deepEqual([...pure.slice(4, 7)], [...turbo.slice(765, 768)]);
-  const blended = colorizeDepthView({ nearness: near, confidence: conf, width: 2, height: 1, overlay: 1 });
+  const blended = colorizeDepthView({
+    nearness: near,
+    confidence: conf,
+    width: 2,
+    height: 1,
+    overlay: 1,
+  });
   assert.deepEqual([...blended.slice(4, 7)], [...viridis.slice(0, 3)]);
 
   const flat = solidRgba(9, 7, [90, 120, 30]);
-  assert.deepEqual([...boxBlurRgba(flat, 9, 7, 3)], [...flat], "box blur preserves a constant image");
+  assert.deepEqual(
+    [...boxBlurRgba(flat, 9, 7, 3)],
+    [...flat],
+    "box blur preserves a constant image",
+  );
   const dimmed = dimRgba(solidRgba(1, 1, [100, 50, 10]), 0.5);
   assert.deepEqual([...dimmed], [50, 25, 5, 255]);
 
@@ -389,8 +540,18 @@ test("Turbo/Viridis LUTs, depth+confidence colourisation, blur, dim, mask bounds
   assert.equal(cut.width, 2);
   assert.equal(cut.height, 2);
   assert.deepEqual([...cut.rgba.filter((_, i) => i % 4 === 3)], [255, 0, 0, 255]);
-  assert.throws(() => buildCutoutRgba(gradientRgba(2, 2), new Uint8Array(4), 2, 2), /mask is empty/);
-  assert.deepEqual([...rgbaToRgb(Uint8ClampedArray.from([1, 2, 3, 4, 5, 6, 7, 8]), 2, 1)], [1, 2, 3, 5, 6, 7]);
+  assert.throws(
+    () => buildCutoutRgba(gradientRgba(2, 2), new Uint8Array(4), 2, 2),
+    /mask is empty/,
+  );
+  assert.deepEqual([...rgbaToRgb(Uint8ClampedArray.from([1, 2, 3, 4, 5, 6, 7, 8]), 2, 1)], [
+    1,
+    2,
+    3,
+    5,
+    6,
+    7,
+  ]);
 });
 
 // ── PLY ───────────────────────────────────────────────────────────────────────────────────────
@@ -406,7 +567,14 @@ test("ASCII and binary little-endian PLY are standard x y z red green blue with 
   const ha = parsePlyHeader(ascii);
   assert.equal(ha.format, "ascii");
   assert.equal(ha.vertexCount, 2);
-  assert.deepEqual(ha.properties, ["float x", "float y", "float z", "uchar red", "uchar green", "uchar blue"]);
+  assert.deepEqual(ha.properties, [
+    "float x",
+    "float y",
+    "float z",
+    "uchar red",
+    "uchar green",
+    "uchar blue",
+  ]);
   assert.ok(ascii.includes("comment unit test"));
   const rows = ascii.slice(ascii.indexOf("end_header\n") + 11).trim().split("\n");
   assert.deepEqual(rows[0].split(" ").map(Number), [1, -2, -3, 10, 20, 30]);
@@ -417,10 +585,18 @@ test("ASCII and binary little-endian PLY are standard x y z red green blue with 
   assert.equal(hb.format, "binary_little_endian");
   assert.equal(bin.length, hb.headerBytes + 2 * 15);
   const dv = new DataView(bin.buffer, hb.headerBytes);
-  assert.deepEqual([dv.getFloat32(0, true), dv.getFloat32(4, true), dv.getFloat32(8, true)], [1, -2, -3]);
+  assert.deepEqual([dv.getFloat32(0, true), dv.getFloat32(4, true), dv.getFloat32(8, true)], [
+    1,
+    -2,
+    -3,
+  ]);
   assert.deepEqual([dv.getUint8(12), dv.getUint8(13), dv.getUint8(14)], [10, 20, 30]);
   assert.equal(dv.getFloat32(15 + 8, true), -4);
-  const empty = serializePlyBinary({ positions: new Float32Array(0), colors: new Uint8Array(0), count: 0 });
+  const empty = serializePlyBinary({
+    positions: new Float32Array(0),
+    colors: new Uint8Array(0),
+    count: 0,
+  });
   assert.equal(parsePlyHeader(empty).vertexCount, 0);
   assert.throws(() => parsePlyHeader("nope"), /end_header/);
 });
@@ -447,23 +623,44 @@ test("16-bit and 8-bit grayscale PNG encoder produces valid chunks, CRCs and exa
   const near = Float32Array.from([0, 0.25, 0.5, 1, 1, 0]);
   const q16 = quantizeNearness(near, 16);
   assert.deepEqual([...q16], [0, 16384, 32768, 65535, 65535, 0]);
-  const png = await encodePngGray({ values: q16, width: 3, height: 2, bitDepth: 16, deflate: (b) => deflateSync(b), text: { Software: "test" } });
+  const png = await encodePngGray({
+    values: q16,
+    width: 3,
+    height: 2,
+    bitDepth: 16,
+    deflate: (b) => deflateSync(b),
+    text: { Software: "test" },
+  });
   assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const chunks = readPngChunks(png);
   assert.deepEqual(chunks.map((c) => c.type), ["IHDR", "tEXt", "IDAT", "IEND"]);
   assert.ok(chunks.every((c) => c.crcOk));
   const ihdr = new DataView(chunks[0].data.buffer, chunks[0].data.byteOffset, 13);
-  assert.deepEqual([ihdr.getUint32(0), ihdr.getUint32(4), chunks[0].data[8], chunks[0].data[9]], [3, 2, 16, 0]);
+  assert.deepEqual([ihdr.getUint32(0), ihdr.getUint32(4), chunks[0].data[8], chunks[0].data[9]], [
+    3,
+    2,
+    16,
+    0,
+  ]);
   const raw = inflateSync(chunks[2].data);
   assert.equal(raw.length, 2 * (1 + 3 * 2));
   assert.equal(raw[0], 0);
   assert.equal((raw[1 + 2] << 8) | raw[1 + 3], 16384);
   assert.equal((raw[8 + 1] << 8) | raw[8 + 2], 65535);
-  const png8 = await encodePngGray({ values: quantizeNearness(near, 8), width: 3, height: 2, bitDepth: 8, deflate: async (b) => deflateSync(b) });
+  const png8 = await encodePngGray({
+    values: quantizeNearness(near, 8),
+    width: 3,
+    height: 2,
+    bitDepth: 8,
+    deflate: async (b) => deflateSync(b),
+  });
   const c8 = readPngChunks(png8);
   assert.equal(c8[0].data[8], 8);
   assert.deepEqual([...inflateSync(c8[1].data)], [0, 0, 64, 128, 0, 255, 255, 0]);
-  await assert.rejects(() => encodePngGray({ values: q16, width: 3, height: 2, bitDepth: 12, deflate: deflateSync }), /8 or 16/);
+  await assert.rejects(
+    () => encodePngGray({ values: q16, width: 3, height: 2, bitDepth: 12, deflate: deflateSync }),
+    /8 or 16/,
+  );
   await assert.rejects(() => encodePngGray({ values: q16, width: 3, height: 2 }), /deflate/);
 });
 
@@ -471,11 +668,25 @@ test("16-bit and 8-bit grayscale PNG encoder produces valid chunks, CRCs and exa
 
 test("bookmarkable #hash camera rig round-trips, clamps and ignores junk", () => {
   assert.deepEqual(parseHashState(""), { ...DEFAULT_VIEW_STATE });
-  const s = { ...DEFAULT_VIEW_STATE, mode: "cloud", preset: "dog-outdoor", yaw: 22, pitch: -9, zoom: 1.4, density: 3, conf: 25, wobble: false, palette: "viridis", res: DA3_DETAIL_RES };
+  const s = {
+    ...DEFAULT_VIEW_STATE,
+    mode: "cloud",
+    preset: "dog-outdoor",
+    yaw: 22,
+    pitch: -9,
+    zoom: 1.4,
+    density: 3,
+    conf: 25,
+    wobble: false,
+    palette: "viridis",
+    res: DA3_DETAIL_RES,
+  };
   const hash = formatHashState(s);
   assert.match(hash, /^#mode=cloud&preset=dog-outdoor/);
   assert.deepEqual(parseHashState(hash), s);
-  const junk = parseHashState("#mode=evil&preset=../../etc&yaw=9999&pitch=abc&zoom=-4&palette=hot&res=123&conf=50");
+  const junk = parseHashState(
+    "#mode=evil&preset=../../etc&yaw=9999&pitch=abc&zoom=-4&palette=hot&res=123&conf=50",
+  );
   assert.equal(junk.mode, DEFAULT_VIEW_STATE.mode);
   assert.equal(junk.preset, DEFAULT_VIEW_STATE.preset);
   assert.equal(junk.yaw, 75);
@@ -593,7 +804,12 @@ test("StageWorkerClient: unattributed load error tears down; dispose rejects as 
 // ── Camera guard ──────────────────────────────────────────────────────────────────────────────
 
 function fakeStream() {
-  const tracks = [{ stopped: false, stop() { this.stopped = true; } }];
+  const tracks = [{
+    stopped: false,
+    stop() {
+      this.stopped = true;
+    },
+  }];
   return { tracks, getTracks: () => tracks };
 }
 
@@ -639,7 +855,13 @@ test("createCamGuard aborts late getUserMedia streams, catches play() rejection,
 
   const s3 = fakeStream();
   const guard3 = createCamGuard({ getUserMedia: async () => s3, win: fakeWindow() });
-  const badVideo = { srcObject: null, play: async () => { throw new Error("NotAllowedError: play()"); }, pause() {} };
+  const badVideo = {
+    srcObject: null,
+    play: async () => {
+      throw new Error("NotAllowedError: play()");
+    },
+    pause() {},
+  };
   await assert.rejects(() => guard3.start(badVideo), /play/);
   assert.equal(s3.tracks[0].stopped, true);
   assert.equal(badVideo.srcObject, null);
@@ -657,7 +879,11 @@ test("createCamGuard aborts late getUserMedia streams, catches play() rejection,
   const guard5 = createCamGuard({
     getUserMedia: () => {
       calls++;
-      if (calls === 1) return Promise.reject(Object.assign(new Error("overconstrained"), { name: "ConstraintNotSatisfiedError" }));
+      if (calls === 1) {
+        return Promise.reject(
+          Object.assign(new Error("overconstrained"), { name: "ConstraintNotSatisfiedError" }),
+        );
+      }
       return new Promise((_, rej) => (rejectFallback = rej));
     },
     win: fakeWindow(),
@@ -733,7 +959,9 @@ test("driveLoaderElement: download → ready, error → single Retry, mid-wait R
 
 function functionRange(src, name) {
   const lines = src.split("\n");
-  const start = lines.findIndex((l) => new RegExp(`^export (async )?(function|class) ${name}\\b`).test(l));
+  const start = lines.findIndex((l) =>
+    new RegExp(`^export (async )?(function|class) ${name}\\b`).test(l)
+  );
   assert.ok(start >= 0, `${name} not found`);
   let end = start;
   while (end < lines.length && lines[end] !== "}") end++;
@@ -759,7 +987,10 @@ test("photo-3d page: app shell, studio bar + popover, landmarks, live regions, m
   assert.match(html, /<header class="studio-bar"/);
   assert.match(html, /<main id="main-content"/);
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest" \/>/);
-  assert.match(html, /<link rel="canonical" href="https:\/\/webai\.show\/showcases\/photo-3d\/" \/>/);
+  assert.match(
+    html,
+    /<link rel="canonical" href="https:\/\/webai\.show\/showcases\/photo-3d\/" \/>/,
+  );
   assert.match(html, /initStudioBar/);
   assert.match(html, /data-studio-standalone-trigger/);
   assert.match(html, /data-studio-standalone-link/);
@@ -777,7 +1008,9 @@ test("photo-3d page: app shell, studio bar + popover, landmarks, live regions, m
   assert.match(html, /public\/image-credit\.js/);
   assert.match(html, /modern-web-guidance consulted/);
 
-  const blocks = [...html.matchAll(/<details\s+class="show-code"([\s\S]*?)>\s*<summary>([\s\S]*?)<\/summary>/g)];
+  const blocks = [
+    ...html.matchAll(/<details\s+class="show-code"([\s\S]*?)>\s*<summary>([\s\S]*?)<\/summary>/g),
+  ];
   assert.ok(blocks.length >= 6);
   const summaries = new Set();
   for (const [, attrs, summary] of blocks) {
@@ -792,24 +1025,76 @@ test("photo-3d page: app shell, studio bar + popover, landmarks, live regions, m
   }
 });
 
+test("applyFocusPlaneDof preserves focal-plane pixels sharp and softens out-of-focus planes", () => {
+  const sharp = Uint8ClampedArray.from([200, 100, 50, 255, 200, 100, 50, 255]);
+  const blurred = Uint8ClampedArray.from([100, 50, 0, 255, 100, 50, 0, 255]);
+  const near = Float32Array.from([0.4, 1.0]);
+  const off = applyFocusPlaneDof({
+    sharp,
+    blurred,
+    nearness: near,
+    width: 2,
+    height: 1,
+    focus: 0.4,
+    strength: 0,
+  });
+  assert.deepEqual([...off], [...sharp]);
+  const shallow = applyFocusPlaneDof({
+    sharp,
+    blurred,
+    nearness: near,
+    width: 2,
+    height: 1,
+    focus: 0.4,
+    strength: 1,
+  });
+  assert.deepEqual([...shallow.slice(0, 4)], [200, 100, 50, 255], "in-focus pixel remains sharp");
+  assert.deepEqual(
+    [...shallow.slice(4, 8)],
+    [100, 50, 0, 255],
+    "far-from-focus pixel blends fully to blurred",
+  );
+});
+
 test("photo-3d sources: tokens only, zero innerHTML, literal modelIds, reused audited workers, 44px targets, currency trap", () => {
-  const files = ["index.html", "photo-3d.css", "photo-3d.js", "photo-3d-core.mjs", "manifest.webmanifest"].map((f) => [f, readFileSync(join(DIR, f), "utf8")]);
+  const files = [
+    "index.html",
+    "photo-3d.css",
+    "photo-3d.js",
+    "photo-3d-core.mjs",
+    "manifest.webmanifest",
+  ].map((f) => [f, readFileSync(join(DIR, f), "utf8")]);
   for (const [name, src] of files) {
     assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b/, `${name} must not contain raw hex colours`);
-    assert.doesNotMatch(src, /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/, `${name} must not use innerHTML`);
+    assert.doesNotMatch(
+      src,
+      /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/,
+      `${name} must not use innerHTML`,
+    );
     assert.doesNotMatch(src, /--ok\b|--err\b/, `${name} must use --good/--bad tokens`);
     assert.doesNotMatch(src, /@huggingface\/transformers@3\.7\.5[^\s\w]/, `${name} currency trap`);
     assert.doesNotMatch(src, /onnxruntime-web@1\.21\.0[^\s\w]/, `${name} currency trap`);
   }
   const css = files.find(([n]) => n === "photo-3d.css")[1];
-  assert.match(css, /\.file-btn input\[type="file"\][\s\S]*?min-inline-size: 44px;[\s\S]*?min-block-size: 44px;/);
+  assert.match(
+    css,
+    /\.file-btn input\[type="file"\][\s\S]*?min-inline-size: 44px;[\s\S]*?min-block-size: 44px;/,
+  );
   assert.match(css, /:has\(input:focus-visible\)/);
   assert.match(css, /:focus-within/);
   assert.match(css, /@container studio/);
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /var\(--good\)|var\(--bad\)/);
+  const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(cssNoComments, /border-radius:\s*999px/, "no 999px pill soup");
+  assert.doesNotMatch(cssNoComments, /\bdashed\b/, "no dashed upload/drop outlines");
 
   const js = files.find(([n]) => n === "photo-3d.js")[1];
+  assert.match(
+    js,
+    /triggerPrimaryAction\(\)/,
+    "fresh-visit CTA must invoke loader.triggerPrimaryAction()",
+  );
   assert.match(js, /modelId: "onnx-community\/depth-anything-v3-small"/);
   assert.match(js, /modelId: "onnx-community\/EdgeTAM-ONNX"/);
   assert.equal((js.match(/group: false/g) || []).length, 2);
@@ -844,7 +1129,9 @@ test("standalone PWA manifest declares image file_handlers; 3:2 900×600 WebP th
   assert.equal(m.start_url, "./");
   assert.ok(m.icons.length >= 1);
   const accept = m.file_handlers[0].accept;
-  for (const t of ["image/png", "image/jpeg", "image/webp"]) assert.ok(Array.isArray(accept[t]) && accept[t].length);
+  for (const t of ["image/png", "image/jpeg", "image/webp"]) {
+    assert.ok(Array.isArray(accept[t]) && accept[t].length);
+  }
   const thumb = join(ROOT, "showcases/thumbs/photo-3d.webp");
   assert.ok(existsSync(thumb), "showcases/thumbs/photo-3d.webp missing");
   assert.deepEqual(webpSize(readFileSync(thumb)), [900, 600]);

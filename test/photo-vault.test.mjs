@@ -160,7 +160,9 @@ function parseWebpDimensions(buf) {
 
 function functionRange(src, name) {
   const lines = src.split("\n");
-  const start = lines.findIndex((l) => new RegExp(`^export (async )?(function|class) ${name}\\b`).test(l));
+  const start = lines.findIndex((l) =>
+    new RegExp(`^export (async )?(function|class) ${name}\\b`).test(l)
+  );
   assert.ok(start >= 0, `${name} not found`);
   let end = start;
   while (end < lines.length && lines[end] !== "}") end++;
@@ -186,11 +188,21 @@ test("starter photos strictly reuse rights-cleared media/assets/ tracked in imag
       const entry = entryByPath.get(assetPath);
       assert.ok(entry, `unledgered asset: ${assetPath}`);
       assert.equal(entry.rightsCleared, true, `not rightsCleared: ${assetPath}`);
-      assert.equal(Boolean(entry.depictsPeople), p.depictsPeople, `depictsPeople mismatch for ${assetPath}`);
+      assert.equal(
+        Boolean(entry.depictsPeople),
+        p.depictsPeople,
+        `depictsPeople mismatch for ${assetPath}`,
+      );
     }
     assert.ok(p.attribution.includes("Wikimedia Commons"));
   }
-  assert.deepEqual([...QUERY_PRESETS], ["sleeping cats", "cozy living room", "city street", "portrait", "food"]);
+  assert.deepEqual([...QUERY_PRESETS], [
+    "sleeping cats",
+    "cozy living room",
+    "city street",
+    "portrait",
+    "food",
+  ]);
   assert.equal(CLIP_MODEL_ID, "Xenova/mobileclip_s0");
   assert.equal(DINOV3_MODEL_ID, "onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX");
   assert.equal(DFINE_MODEL_ID, "onnx-community/dfine_s_obj365-ONNX");
@@ -218,14 +230,22 @@ test("l2Normalize, cosineSimilarity, softmaxScores, rankByTextQuery, rankByVisua
       title: "Cat",
       clipEmbedding: l2Normalize([0.95, 0.05, 0]),
       dinoEmbedding: l2Normalize([0.9, 0.1, 0]),
-      detections: [{ label: "Cat", score: 0.9, box: { xmin: 0.1, ymin: 0.1, xmax: 0.5, ymax: 0.5 } }],
+      detections: [{
+        label: "Cat",
+        score: 0.9,
+        box: { xmin: 0.1, ymin: 0.1, xmax: 0.5, ymax: 0.5 },
+      }],
     },
     {
       id: "bike",
       title: "Bike",
       clipEmbedding: l2Normalize([0, 0.98, 0.02]),
       dinoEmbedding: l2Normalize([0, 0.99, 0.01]),
-      detections: [{ label: "Bicycle", score: 0.88, box: { xmin: 0.2, ymin: 0.2, xmax: 0.8, ymax: 0.8 } }],
+      detections: [{
+        label: "Bicycle",
+        score: 0.88,
+        box: { xmin: 0.2, ymin: 0.2, xmax: 0.8, ymax: 0.8 },
+      }],
     },
     {
       id: "unindexed",
@@ -246,7 +266,10 @@ test("l2Normalize, cosineSimilarity, softmaxScores, rankByTextQuery, rankByVisua
   const filtered = rankByTextQuery(photos, l2Normalize([1, 0, 0]), { tagFilter: "bicycle" });
   assert.equal(filtered.ranked.length, 1);
   assert.equal(filtered.ranked[0].photo.id, "bike");
-  assert.ok(filtered.ranked[0].matchPct < 1, `tagFilter must preserve full-vault softmax (<1%), got ${filtered.ranked[0].matchPct}`);
+  assert.ok(
+    filtered.ranked[0].matchPct < 1,
+    `tagFilter must preserve full-vault softmax (<1%), got ${filtered.ranked[0].matchPct}`,
+  );
 
   const simRes = rankByVisualSimilarity(photos, "cat");
   assert.equal(simRes.ranked[0].photo.id, "cat");
@@ -279,7 +302,12 @@ test("computePca2D, layoutConstellationNodes, and clusterNearDuplicates work det
   const d02 = Math.hypot(pca.coords[0][0] - pca.coords[2][0], pca.coords[0][1] - pca.coords[2][1]);
   assert.ok(d01 < d02, `expected d01 (${d01}) < d02 (${d02})`);
 
-  const photos = vecs.map((v, i) => ({ id: `p${i}`, title: `P${i}`, dinoEmbedding: v, detections: [] }));
+  const photos = vecs.map((v, i) => ({
+    id: `p${i}`,
+    title: `P${i}`,
+    dinoEmbedding: v,
+    detections: [],
+  }));
   const layout = layoutConstellationNodes(photos, 320, 240);
   assert.equal(layout.nodes.length, 4);
   assert.equal(layout.embeddingField, "dinoEmbedding");
@@ -327,8 +355,24 @@ test("detection normalization, tag aggregation, formula-safe CSV/JSON exports, a
   assert.ok(Math.abs(dets[0].box.xmax - 0.5) < 1e-6);
 
   const photos = [
-    { id: "a", title: "=CMD()", width: 100, height: 100, detections: dets, dinoEmbedding: l2Normalize([1, 0]), isCustom: true },
-    { id: "b", title: "+SUM(A1)", width: 100, height: 100, detections: [{ label: "Cat", score: 0.8, box: { xmin: 0, ymin: 0, xmax: 1, ymax: 1 } }], dinoEmbedding: l2Normalize([0, 1]), isCustom: false },
+    {
+      id: "a",
+      title: "=CMD()",
+      width: 100,
+      height: 100,
+      detections: dets,
+      dinoEmbedding: l2Normalize([1, 0]),
+      isCustom: true,
+    },
+    {
+      id: "b",
+      title: "+SUM(A1)",
+      width: 100,
+      height: 100,
+      detections: [{ label: "Cat", score: 0.8, box: { xmin: 0, ymin: 0, xmax: 1, ymax: 1 } }],
+      dinoEmbedding: l2Normalize([0, 1]),
+      isCustom: false,
+    },
   ];
   const tags = aggregateVaultTags(photos);
   assert.deepEqual(tags, [{ label: "Cat", photoCount: 2, totalHits: 2, topScore: 0.92 }]);
@@ -337,14 +381,16 @@ test("detection normalization, tag aggregation, formula-safe CSV/JSON exports, a
 
   assert.equal(escapeCsvCell("=1+1"), "'=1+1");
   assert.equal(escapeCsvCell(" =1+1"), "' =1+1");
-  assert.equal(escapeCsvCell("\n=CMD()"), "\"'\n=CMD()\"");
+  assert.equal(escapeCsvCell("\n=CMD()"), '"\'\n=CMD()"');
   assert.equal(escapeCsvCell("\t@SUM(A1)"), "'\t@SUM(A1)");
   assert.equal(escapeCsvCell("+evil"), "'+evil");
   assert.equal(escapeCsvCell("-evil"), "'-evil");
   assert.equal(escapeCsvCell("@evil"), "'@evil");
   assert.equal(escapeCsvCell('a,"b"'), '"a,""b"""');
 
-  const csv = formatVaultCatalogCsv(photos.map((photo, i) => ({ photo, rank: i + 1, matchPct: 50, cosine: 0.3, similarity: 0.8 })));
+  const csv = formatVaultCatalogCsv(
+    photos.map((photo, i) => ({ photo, rank: i + 1, matchPct: 50, cosine: 0.3, similarity: 0.8 })),
+  );
   assert.match(csv, /^id,title,/);
   assert.match(csv, /'=CMD\(\)/);
   assert.match(csv, /'\+SUM\(A1\)/);
@@ -359,7 +405,11 @@ test("detection normalization, tag aggregation, formula-safe CSV/JSON exports, a
   assert.ok(sheet.width > 400 && sheet.height > 400);
 
   assert.equal(sanitizeFileToken("Sleeping Cats!!"), "sleeping-cats");
-  assert.deepEqual(computeBoundedDimensions(1200, 600, 600), { width: 600, height: 300, scale: 0.5 });
+  assert.deepEqual(computeBoundedDimensions(1200, 600, 600), {
+    width: 600,
+    height: 300,
+    scale: 0.5,
+  });
   assert.throws(() => validateImageDimensions(0, 10));
   const rgb = flattenRgbaToWhiteRgb(new Uint8ClampedArray([0, 0, 0, 0]), 1, 1);
   assert.deepEqual([...rgb], [255, 255, 255]);
@@ -405,7 +455,13 @@ test("StageWorkerClient serialises FIFO, coalesces load, handles fatal errors & 
 test("createCamGuard aborts late getUserMedia, stops tracks on play() failure & pagehide", async () => {
   let resolveStream;
   let stopped = 0;
-  const fakeStream = { getTracks: () => [{ stop: () => { stopped += 1; } }] };
+  const fakeStream = {
+    getTracks: () => [{
+      stop: () => {
+        stopped += 1;
+      },
+    }],
+  };
   const listeners = new Map();
   const win = {
     addEventListener: (t, fn) => listeners.set(t, fn),
@@ -413,7 +469,10 @@ test("createCamGuard aborts late getUserMedia, stops tracks on play() failure & 
   };
 
   const guard = createCamGuard({
-    getUserMedia: () => new Promise((r) => { resolveStream = r; }),
+    getUserMedia: () =>
+      new Promise((r) => {
+        resolveStream = r;
+      }),
     win,
   });
   const video = { srcObject: null, play: () => Promise.resolve(), pause: () => {} };
@@ -447,7 +506,12 @@ test("driveLoaderElement handles download, single Retry, and Release without han
       dataset: { state: initial },
       observers: [],
       clicks: 0,
-      querySelector: () => ({ click: () => { root.clicks++; onClick?.(root); } }),
+      querySelector: () => ({
+        click: () => {
+          root.clicks++;
+          onClick?.(root);
+        },
+      }),
       setState(s) {
         root.dataset.state = s;
         for (const cb of root.observers) cb();
@@ -456,8 +520,12 @@ test("driveLoaderElement handles download, single Retry, and Release without han
     return root;
   };
   class FakeObs {
-    constructor(cb) { this.cb = cb; }
-    observe(r) { r.observers.push(this.cb); }
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(r) {
+      r.observers.push(this.cb);
+    }
     disconnect() {}
   }
   const r = fakeRoot("download-required", (x) => x.setState("downloading"));
@@ -476,14 +544,26 @@ test("photo-vault satisfies static contracts, literal modelIds, show-code bounds
     "photo-vault-core.mjs",
     "mobileclip-worker.js",
     "manifest.webmanifest",
-  ].map((name) => ({ name, src: readFileSync(join(DIR, name), "utf8"), html: name.endsWith(".html") }));
+  ].map((name) => ({
+    name,
+    src: readFileSync(join(DIR, name), "utf8"),
+    html: name.endsWith(".html"),
+  }));
 
   const extractedStages = new Set();
   for (const f of files) {
     assert.doesNotMatch(f.src, /#[0-9a-fA-F]{3,8}\b/, `${f.name} must contain zero raw hex colors`);
-    assert.doesNotMatch(f.src, /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/, `${f.name} must use zero innerHTML`);
+    assert.doesNotMatch(
+      f.src,
+      /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/,
+      `${f.name} must use zero innerHTML`,
+    );
     assert.doesNotMatch(f.src, /--(?:ok|err)\b/, `${f.name} must use --good/--bad tokens`);
-    assert.doesNotMatch(f.src, /@huggingface\/transformers@|onnxruntime-web@/, `${f.name} must have zero runtime version pins`);
+    assert.doesNotMatch(
+      f.src,
+      /@huggingface\/transformers@|onnxruntime-web@/,
+      `${f.name} must have zero runtime version pins`,
+    );
 
     if (/\.(js|mjs|html)$/.test(f.name)) {
       const scan = blankStringsAndComments(f.html ? blankNonScript(f.src) : f.src);
@@ -499,11 +579,14 @@ test("photo-vault satisfies static contracts, literal modelIds, show-code bounds
       }
     }
   }
-  assert.deepEqual([...extractedStages].sort(), [
-    DFINE_MODEL_ID,
-    DINOV3_MODEL_ID,
-    CLIP_MODEL_ID,
-  ].sort());
+  assert.deepEqual(
+    [...extractedStages].sort(),
+    [
+      DFINE_MODEL_ID,
+      DINOV3_MODEL_ID,
+      CLIP_MODEL_ID,
+    ].sort(),
+  );
 
   const html = files.find((f) => f.name === "index.html").src;
   assert.match(html, /<body class="app-shell">/);
@@ -519,13 +602,23 @@ test("photo-vault satisfies static contracts, literal modelIds, show-code bounds
   assert.match(html, /DINOv3 License/);
   assert.match(html, /Apache-2\.0/);
   assert.doesNotMatch(html, /type="file"[^>]*\bhidden\b/);
+  assert.doesNotMatch(
+    html,
+    /id="searchBtn"[^>]*\bdisabled\b/,
+    "fresh-visit #searchBtn must start enabled",
+  );
+  assert.match(html, /id="enablePackBtn"/, "fresh-visit full-pack CTA must be present");
+  assert.match(html, /id="vaultProgress"/, "inline streaming progress element must be present");
 
   const css = files.find((f) => f.name === "photo-vault.css").src;
+  const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /:focus-within/);
   assert.match(css, /:has\(input:focus-visible\)/);
   assert.match(css, /@container studio/);
+  assert.doesNotMatch(cssNoComments, /999px|9999px/, "zero 999px pill soup");
+  assert.doesNotMatch(cssNoComments, /\bdashed\b/, "zero dashed borders or drop outlines");
 
   const js = files.find((f) => f.name === "photo-vault.js").src;
   assert.equal((js.match(/group:\s*false/g) || []).length, 3);
@@ -533,6 +626,7 @@ test("photo-vault satisfies static contracts, literal modelIds, show-code bounds
   assert.match(js, /dtype:\s*"fp16\/q8"/);
   assert.match(js, /dtype:\s*DINOV3_DTYPE/);
   assert.match(js, /dtype:\s*DFINE_DTYPE/);
+  assert.match(js, /triggerPrimaryAction\(/, "fresh-visit CTAs must invoke triggerPrimaryAction()");
   assert.match(js, /e\.defaultPrevented/);
   assert.match(js, /state\.searchSeq/);
   assert.match(js, /state\.indexRunSeq/);
@@ -544,7 +638,9 @@ test("photo-vault satisfies static contracts, literal modelIds, show-code bounds
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.dfine)));
 
   // Show the code exact line bounds
-  const showBlocks = [...html.matchAll(/<details\s+class="show-code"([\s\S]*?)>\s*<summary>([\s\S]*?)<\/summary>/g)];
+  const showBlocks = [
+    ...html.matchAll(/<details\s+class="show-code"([\s\S]*?)>\s*<summary>([\s\S]*?)<\/summary>/g),
+  ];
   assert.ok(showBlocks.length >= 6);
   for (const [, attrs, summary] of showBlocks) {
     assert.match(summary, /^Show the code — /);
@@ -566,5 +662,8 @@ test("photo-vault satisfies static contracts, literal modelIds, show-code bounds
   assert.ok(existsSync(thumbPath), "showcases/thumbs/photo-vault.webp must exist");
   const thumbBuf = readFileSync(thumbPath);
   assert.deepEqual(parseWebpDimensions(thumbBuf), [1080, 720]);
-  assert.ok(thumbBuf.byteLength > 8_000 && thumbBuf.byteLength < 450_000, `unexpected thumb size ${thumbBuf.byteLength}`);
+  assert.ok(
+    thumbBuf.byteLength > 8_000 && thumbBuf.byteLength < 450_000,
+    `unexpected thumb size ${thumbBuf.byteLength}`,
+  );
 });

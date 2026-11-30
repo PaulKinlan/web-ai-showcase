@@ -30,7 +30,11 @@ export const WORK_MAX_SIDE = 1024;
 export const RENDER_MAX_SIDE = 640;
 
 export const VIEW_MODES = Object.freeze([
-  Object.freeze({ id: "parallax", label: "3D Parallax", hint: "Depth-displaced perspective shift" }),
+  Object.freeze({
+    id: "parallax",
+    label: "3D Parallax",
+    hint: "Depth-displaced perspective shift",
+  }),
   Object.freeze({ id: "cloud", label: "Point Cloud", hint: "Orbit an RGBD point cloud" }),
   Object.freeze({ id: "depth", label: "Depth Map", hint: "Turbo / Viridis depth + confidence" }),
   Object.freeze({ id: "cutout", label: "Cutout Pop-Out", hint: "EdgeTAM subject floats in 3D" }),
@@ -51,7 +55,8 @@ export const PRESETS = Object.freeze([
     width: 1200,
     height: 1600,
     alt: "A black-and-white domestic cat sitting on a sofa",
-    attribution: "Smirkybec — Female cat sitting down on sofa.jpg — via Wikimedia Commons — CC BY-SA 4.0",
+    attribution:
+      "Smirkybec — Female cat sitting down on sofa.jpg — via Wikimedia Commons — CC BY-SA 4.0",
     subject: Object.freeze({ x: 0.5, y: 0.5 }),
   }),
   Object.freeze({
@@ -74,7 +79,8 @@ export const PRESETS = Object.freeze([
     width: 1063,
     height: 1600,
     alt: "Evora narrow historic pedestrian street receding into architectural depth",
-    attribution: "Ken & Nyetta — Evora Street Scene - Apr 2011.jpg — via Wikimedia Commons — CC BY 2.0",
+    attribution:
+      "Ken & Nyetta — Evora Street Scene - Apr 2011.jpg — via Wikimedia Commons — CC BY 2.0",
     subject: Object.freeze({ x: 0.5, y: 0.62 }),
   }),
   Object.freeze({
@@ -97,7 +103,8 @@ export const PRESETS = Object.freeze([
     width: 1600,
     height: 1200,
     alt: "A mountain bike leaning against a wall in the Port of Mainz, Germany",
-    attribution: "Ingolfson — Mountain Bike In The Snow.jpg — via Wikimedia Commons — Public domain",
+    attribution:
+      "Ingolfson — Mountain Bike In The Snow.jpg — via Wikimedia Commons — Public domain",
     subject: Object.freeze({ x: 0.5, y: 0.55 }),
   }),
   Object.freeze({
@@ -140,7 +147,9 @@ export function validateImageDimensions(width, height) {
   const w = Number(width);
   const h = Number(height);
   if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || h < 1) {
-    throw new Error(`Invalid image dimensions (${width}×${height}); expected a positive non-zero size.`);
+    throw new Error(
+      `Invalid image dimensions (${width}×${height}); expected a positive non-zero size.`,
+    );
   }
   return { width: Math.round(w), height: Math.round(h) };
 }
@@ -285,9 +294,15 @@ export function depthToNearness(depth, { lo = null, hi = null } = {}) {
 // ── Colormaps ───────────────────────────────────────────────────────────────────────────────────
 
 function turboAt(t) {
-  const r = 0.13572138 + t * (4.6153926 + t * (-42.66032258 + t * (132.13108234 + t * (-152.94239396 + t * 59.28637943))));
-  const g = 0.09140261 + t * (2.19418839 + t * (4.84296658 + t * (-14.18503333 + t * (4.27729857 + t * 2.82956604))));
-  const b = 0.1066733 + t * (12.64194608 + t * (-60.58204836 + t * (110.36276771 + t * (-89.90310912 + t * 27.34824973))));
+  const r = 0.13572138 +
+    t *
+      (4.6153926 + t * (-42.66032258 + t * (132.13108234 + t * (-152.94239396 + t * 59.28637943))));
+  const g = 0.09140261 +
+    t * (2.19418839 + t * (4.84296658 + t * (-14.18503333 + t * (4.27729857 + t * 2.82956604))));
+  const b = 0.1066733 +
+    t *
+      (12.64194608 +
+        t * (-60.58204836 + t * (110.36276771 + t * (-89.90310912 + t * 27.34824973))));
   return [r, g, b];
 }
 
@@ -331,7 +346,9 @@ export function getColormapLut(name = "turbo") {
  * Colourise a nearness field (0..1, 1 = near) into RGBA, optionally blending a confidence heat layer
  * (normalised confidence 0..1 in the complementary palette) with weight `overlay` (0..1).
  */
-export function colorizeDepthView({ nearness, confidence = null, width, height, palette = "turbo", overlay = 0, out = null }) {
+export function colorizeDepthView(
+  { nearness, confidence = null, width, height, palette = "turbo", overlay = 0, out = null },
+) {
   const n = width * height;
   const dst = out || new Uint8ClampedArray(n * 4);
   const lut = getColormapLut(palette);
@@ -427,8 +444,12 @@ export function buildPointCloud({
   isolate = false,
 }) {
   const { width: w, height: h } = validateImageDimensions(width, height);
-  if (!depth || depth.length < w * h) throw new Error("Depth field is smaller than width × height.");
-  if (!rgba || rgba.length < w * h * 4) throw new Error("RGBA buffer is smaller than width × height × 4.");
+  if (!depth || depth.length < w * h) {
+    throw new Error("Depth field is smaller than width × height.");
+  }
+  if (!rgba || rgba.length < w * h * 4) {
+    throw new Error("RGBA buffer is smaller than width × height × 4.");
+  }
   const s = Math.max(1, Math.round(Number(step) || 1));
   const K = readIntrinsics(intrinsics, w, h);
   const [zMedRaw, zFarRaw] = computePercentiles(depth, [0.5, clamp(farClip, 0.5, 1, 0.98)]);
@@ -640,7 +661,22 @@ export function parallaxShiftFromOrbit(yaw, pitch, width, height, relief = 1) {
  * Fixed-point inverse warp: find the source coordinate q such that q + shift·(n(q) − focus) lands on the
  * output pixel p (after zooming around the centre). Used both by the renderer and for click picking.
  */
-export function warpSourceCoord(x, y, { nearness, width, height, shiftX, shiftY, focus = 0.4, zoom = 1, iterations = 3, gain = 1, bias = 0 }) {
+export function warpSourceCoord(
+  x,
+  y,
+  {
+    nearness,
+    width,
+    height,
+    shiftX,
+    shiftY,
+    focus = 0.4,
+    zoom = 1,
+    iterations = 3,
+    gain = 1,
+    bias = 0,
+  },
+) {
   const cxm = width / 2;
   const cym = height / 2;
   const z = Math.max(0.05, zoom);
@@ -892,7 +928,9 @@ export function computeMaskBounds(mask, width, height) {
       if (y > y1) y1 = y;
     }
   }
-  if (!area) return { empty: true, area: 0, coverage: 0, x0: 0, y0: 0, x1: 0, y1: 0, width: 0, height: 0 };
+  if (!area) {
+    return { empty: true, area: 0, coverage: 0, x0: 0, y0: 0, x1: 0, y1: 0, width: 0, height: 0 };
+  }
   return {
     empty: false,
     area,
@@ -912,7 +950,9 @@ export function computeMaskBounds(mask, width, height) {
  */
 export function buildCutoutRgba(rgba, mask, width, height, { crop = true, pad = 8 } = {}) {
   const b = computeMaskBounds(mask, width, height);
-  if (b.empty) throw new Error("The EdgeTAM mask is empty — click directly on the subject to select it.");
+  if (b.empty) {
+    throw new Error("The EdgeTAM mask is empty — click directly on the subject to select it.");
+  }
   const x0 = crop ? Math.max(0, b.x0 - pad) : 0;
   const y0 = crop ? Math.max(0, b.y0 - pad) : 0;
   const x1 = crop ? Math.min(width - 1, b.x1 + pad) : width - 1;
@@ -999,7 +1039,9 @@ export function serializePlyAscii(cloud, { comment = "" } = {}) {
 /** Standard binary little-endian PLY (3 × float32 + 3 × uint8 = 15 bytes per vertex). */
 export function serializePlyBinary(cloud, { comment = "" } = {}) {
   const count = cloud?.count || 0;
-  const header = new TextEncoder().encode(plyHeader("binary_little_endian", count, plyComments(cloud, comment)));
+  const header = new TextEncoder().encode(
+    plyHeader("binary_little_endian", count, plyComments(cloud, comment)),
+  );
   const bytes = new Uint8Array(header.length + count * 15);
   bytes.set(header, 0);
   const view = new DataView(bytes.buffer);
@@ -1045,7 +1087,9 @@ export function parsePlyHeader(bytes) {
   const format = (lines.find((l) => l.startsWith("format ")) || "").split(" ")[1] || "";
   const vertexLine = lines.find((l) => l.startsWith("element vertex ")) || "";
   const vertexCount = Number(vertexLine.split(" ")[2]);
-  const properties = lines.filter((l) => l.startsWith("property ")).map((l) => l.split(" ").slice(1).join(" "));
+  const properties = lines.filter((l) => l.startsWith("property ")).map((l) =>
+    l.split(" ").slice(1).join(" ")
+  );
   return { format, vertexCount, properties, headerBytes: end };
 }
 
@@ -1091,7 +1135,9 @@ export function quantizeNearness(nearness, bitDepth = 16) {
 export async function encodePngGray({ values, width, height, bitDepth = 16, deflate, text = {} }) {
   const { width: w, height: h } = validateImageDimensions(width, height);
   if (bitDepth !== 8 && bitDepth !== 16) throw new Error("PNG bit depth must be 8 or 16.");
-  if (!values || values.length < w * h) throw new Error("PNG sample buffer is smaller than width × height.");
+  if (!values || values.length < w * h) {
+    throw new Error("PNG sample buffer is smaller than width × height.");
+  }
   if (typeof deflate !== "function") throw new Error("A zlib deflate function is required.");
   const bpp = bitDepth / 8;
   const stride = w * bpp + 1;
@@ -1119,14 +1165,20 @@ export async function encodePngGray({ values, width, height, bitDepth = 16, defl
   ihdr[11] = 0;
   ihdr[12] = 0;
   const idat = await deflate(raw);
-  const chunks = [Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk("IHDR", ihdr)];
+  const chunks = [
+    Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk("IHDR", ihdr),
+  ];
   for (const [k, v] of Object.entries(text)) {
     const kv = `${String(k).slice(0, 79)}\u0000${String(v)}`;
     const bytes = new Uint8Array(kv.length);
     for (let i = 0; i < kv.length; i++) bytes[i] = kv.charCodeAt(i) & 0xff;
     chunks.push(pngChunk("tEXt", bytes));
   }
-  chunks.push(pngChunk("IDAT", idat instanceof Uint8Array ? idat : new Uint8Array(idat)), pngChunk("IEND", new Uint8Array(0)));
+  chunks.push(
+    pngChunk("IDAT", idat instanceof Uint8Array ? idat : new Uint8Array(idat)),
+    pngChunk("IEND", new Uint8Array(0)),
+  );
   const total = chunks.reduce((a, c) => a + c.length, 0);
   const png = new Uint8Array(total);
   let off = 0;
@@ -1147,6 +1199,7 @@ export const DEFAULT_VIEW_STATE = Object.freeze({
   zoom: 1,
   relief: 1,
   focus: 0.4,
+  dof: 0,
   density: 2,
   conf: 10,
   size: 2,
@@ -1163,6 +1216,7 @@ const HASH_NUMERIC = Object.freeze({
   zoom: [0.5, 3, 100],
   relief: [0, 3, 100],
   focus: [0, 1, 100],
+  dof: [0, 1, 100],
   density: [1, 6, 1],
   conf: [0, 90, 1],
   size: [0.5, 4, 10],
@@ -1205,7 +1259,9 @@ export function formatHashState(state) {
     if (v !== DEFAULT_VIEW_STATE[key]) params.set(key, String(v));
   }
   if (!s.wobble) params.set("wobble", "0");
-  if (s.palette !== DEFAULT_VIEW_STATE.palette && PALETTES.includes(s.palette)) params.set("palette", s.palette);
+  if (s.palette !== DEFAULT_VIEW_STATE.palette && PALETTES.includes(s.palette)) {
+    params.set("palette", s.palette);
+  }
   if (s.res === DA3_DETAIL_RES) params.set("res", String(DA3_DETAIL_RES));
   return `#${params.toString()}`;
 }
@@ -1258,5 +1314,51 @@ export function cloudCacheKey({
   pop = 0.6,
   mode = "cloud",
 } = {}) {
-  return [depthVersion, maskVersion, density, conf, relief, pop, mode === "cutout" ? "iso" : ""].join("|");
+  return [depthVersion, maskVersion, density, conf, relief, pop, mode === "cutout" ? "iso" : ""]
+    .join("|");
+}
+
+/**
+ * Deterministic focal-plane depth-of-field blend: keeps pixels near `focus` sharp and smoothly blends
+ * foreground/background planes toward a pre-blurred optical buffer as `|nearness - focus|` grows.
+ */
+export function applyFocusPlaneDof({
+  sharp,
+  blurred,
+  nearness,
+  width,
+  height,
+  focus = 0.4,
+  strength = 0,
+  deadzone = 0.08,
+  out,
+}) {
+  const n = width * height;
+  const dst = out || new Uint8ClampedArray(n * 4);
+  const s = clamp(strength, 0, 1, 0);
+  if (s <= 0.001 || !blurred || !nearness) {
+    dst.set(sharp);
+    return dst;
+  }
+  const f = clamp(focus, 0, 1, 0.4);
+  const dz = clamp(deadzone, 0, 0.4, 0.08);
+  const invSpan = 1 / Math.max(0.05, 0.42 - dz);
+  for (let i = 0; i < n; i++) {
+    const dist = Math.abs(nearness[i] - f) - dz;
+    const coc = dist <= 0 ? 0 : Math.min(1, dist * invSpan) * s;
+    const o = i * 4;
+    if (coc <= 0) {
+      dst[o] = sharp[o];
+      dst[o + 1] = sharp[o + 1];
+      dst[o + 2] = sharp[o + 2];
+      dst[o + 3] = sharp[o + 3];
+    } else {
+      const keep = 1 - coc;
+      dst[o] = Math.round(sharp[o] * keep + blurred[o] * coc);
+      dst[o + 1] = Math.round(sharp[o + 1] * keep + blurred[o + 1] * coc);
+      dst[o + 2] = Math.round(sharp[o + 2] * keep + blurred[o + 2] * coc);
+      dst[o + 3] = sharp[o + 3];
+    }
+  }
+  return dst;
 }

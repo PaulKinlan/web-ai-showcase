@@ -30,7 +30,8 @@ export const RESTORATION_STAGES = Object.freeze([
     license: "Apache-2.0",
     pack: "fast",
     modelRoute: "../../models/iat-low-light-enhancement/",
-    summary: "Illumination Adaptive Transformer lifts underexposed night and indoor shadows while preserving contrast.",
+    summary:
+      "Illumination Adaptive Transformer lifts underexposed night and indoor shadows while preserving contrast.",
     defaultEnabled: true,
     defaultBlend: 100,
     maxSide: 512,
@@ -66,7 +67,8 @@ export const RESTORATION_STAGES = Object.freeze([
     license: "Apache-2.0",
     pack: "pro",
     modelRoute: "../../models/uvdoc-document-dewarping/",
-    summary: "Geometric page-rectification network flattens curved book pages, receipts, whiteboards, and posters.",
+    summary:
+      "Geometric page-rectification network flattens curved book pages, receipts, whiteboards, and posters.",
     defaultEnabled: false,
     defaultBlend: 100,
     maxSide: 512,
@@ -84,7 +86,8 @@ export const RESTORATION_STAGES = Object.freeze([
     license: "BSD-3-Clause",
     pack: "pro",
     modelRoute: "../../models/real-esrgan-super-resolution/",
-    summary: "RRDBNet blind super-resolution synthesizes crisp 4× edges and fine texture on bounded-RAM tiles.",
+    summary:
+      "RRDBNet blind super-resolution synthesizes crisp 4× edges and fine texture on bounded-RAM tiles.",
     defaultEnabled: false,
     defaultBlend: 100,
     maxIn: 192,
@@ -138,8 +141,10 @@ export const DARKROOM_PRESETS = Object.freeze([
     creator: "King of Hearts",
     license: "CC-BY-SA-3.0",
     licenseName: "CC BY-SA 3.0",
-    sourceUrl: "https://commons.wikimedia.org/wiki/File%3ALong_Island_City_New_York_May_2015_panorama_3.jpg",
-    attribution: "King of Hearts — Long Island City New York May 2015 panorama 3.jpg — via Wikimedia Commons — CC BY-SA 3.0",
+    sourceUrl:
+      "https://commons.wikimedia.org/wiki/File%3ALong_Island_City_New_York_May_2015_panorama_3.jpg",
+    attribution:
+      "King of Hearts — Long Island City New York May 2015 panorama 3.jpg — via Wikimedia Commons — CC BY-SA 3.0",
     defaultSim: Object.freeze({ lowLight: false, haze: false, curl: false }),
     recommendedStages: Object.freeze(["iat", "dehaze"]),
   }),
@@ -155,7 +160,8 @@ export const DARKROOM_PRESETS = Object.freeze([
     license: "CC-BY-SA-4.0",
     licenseName: "CC-BY-SA-4.0",
     sourceUrl: "https://en.wikipedia.org/wiki/Depth_map",
-    attribution: "Screenshot of https://en.wikipedia.org/wiki/Depth_map — owner: Wikipedia contributors — CC-BY-SA-4.0",
+    attribution:
+      "Screenshot of https://en.wikipedia.org/wiki/Depth_map — owner: Wikipedia contributors — CC-BY-SA-4.0",
     defaultSim: Object.freeze({ lowLight: false, haze: false, curl: true }),
     recommendedStages: Object.freeze(["uvdoc"]),
   }),
@@ -696,7 +702,15 @@ export function computeLumaAndContrast(rgba, width, height) {
 }
 
 /** Full side-by-side optical delta (Before vs After): histograms, luminance, contrast, Laplacian sharpness. */
-export function computeOpticalDelta(beforeRgba, beforeW, beforeH, afterRgba, afterW, afterH, bins = 64) {
+export function computeOpticalDelta(
+  beforeRgba,
+  beforeW,
+  beforeH,
+  afterRgba,
+  afterW,
+  afterH,
+  bins = 64,
+) {
   const bHist = computeRgbLuminanceHistogram(beforeRgba, beforeW, beforeH, bins);
   const aHist = computeRgbLuminanceHistogram(afterRgba, afterW, afterH, bins);
   const bLuma = computeLumaAndContrast(beforeRgba, beforeW, beforeH);
@@ -874,24 +888,24 @@ export function formatDarkroomRecipeJson({
     },
     opticalDiagnostics: opticalDelta
       ? {
-          beforeMeanLuma: Number(opticalDelta.before.meanLuma.toFixed(4)),
-          afterMeanLuma: Number(opticalDelta.after.meanLuma.toFixed(4)),
-          lumaDeltaPct: Number(opticalDelta.lumaDeltaPct.toFixed(2)),
-          beforeRmsContrast: Number(opticalDelta.before.rmsContrast.toFixed(4)),
-          afterRmsContrast: Number(opticalDelta.after.rmsContrast.toFixed(4)),
-          beforeLaplacianSharpness: Number(opticalDelta.before.sharpness.toFixed(2)),
-          afterLaplacianSharpness: Number(opticalDelta.after.sharpness.toFixed(2)),
-          sharpnessDeltaPct: Number(opticalDelta.sharpnessDeltaPct.toFixed(2)),
-        }
+        beforeMeanLuma: Number(opticalDelta.before.meanLuma.toFixed(4)),
+        afterMeanLuma: Number(opticalDelta.after.meanLuma.toFixed(4)),
+        lumaDeltaPct: Number(opticalDelta.lumaDeltaPct.toFixed(2)),
+        beforeRmsContrast: Number(opticalDelta.before.rmsContrast.toFixed(4)),
+        afterRmsContrast: Number(opticalDelta.after.rmsContrast.toFixed(4)),
+        beforeLaplacianSharpness: Number(opticalDelta.before.sharpness.toFixed(2)),
+        afterLaplacianSharpness: Number(opticalDelta.after.sharpness.toFixed(2)),
+        sharpnessDeltaPct: Number(opticalDelta.sharpnessDeltaPct.toFixed(2)),
+      }
       : null,
     export: exportInfo
       ? {
-          format: exportInfo.formatId,
-          mime: exportInfo.mime,
-          quality: exportInfo.lossy ? exportInfo.quality : null,
-          bytes: Number.isFinite(exportInfo.bytes) ? exportInfo.bytes : null,
-          formattedSize: Number.isFinite(exportInfo.bytes) ? formatByteSize(exportInfo.bytes) : null,
-        }
+        format: exportInfo.formatId,
+        mime: exportInfo.mime,
+        quality: exportInfo.lossy ? exportInfo.quality : null,
+        bytes: Number.isFinite(exportInfo.bytes) ? exportInfo.bytes : null,
+        formattedSize: Number.isFinite(exportInfo.bytes) ? formatByteSize(exportInfo.bytes) : null,
+      }
       : null,
   };
 
