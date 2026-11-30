@@ -8,7 +8,7 @@
 //   - "objects" → Xenova/yolos-tiny (object-detection, q8 WASM, ~30 MB)
 //   - "table"   → Xenova/table-transformer-structure-recognition-v1.1-all (object-detection, q8 WASM, ~30.3 MB)
 
-import { loadPipeline, TRANSFORMERS_URL } from "/web-ai-showcase/lib/webai.js";
+import { loadPipeline, TRANSFORMERS_URL } from "../../lib/webai.js";
 
 const LENS_SPECS = {
   depth: {
@@ -62,7 +62,7 @@ const COLORMAPS = {
   ],
 };
 
-function sampleColorMap(name, t) {
+export function sampleColorMap(name, t) {
   const stops = COLORMAPS[name] || COLORMAPS.turbo;
   const clamped = Math.max(0, Math.min(1, t)) * (stops.length - 1);
   const idx = Math.floor(clamped);
@@ -76,9 +76,9 @@ function sampleColorMap(name, t) {
   ];
 }
 
-function colorizeDepthToBitmap(gray, width, height, mapName) {
-  if (typeof OffscreenCanvas === "undefined") return null;
-  const off = new OffscreenCanvas(width, height);
+export function colorizeDepthToBitmap(gray, width, height, mapName) {
+  if (typeof globalThis.OffscreenCanvas === "undefined") return null;
+  const off = new globalThis.OffscreenCanvas(width, height);
   const ctx = off.getContext("2d");
   const img = ctx.createImageData(width, height);
   const px = img.data;

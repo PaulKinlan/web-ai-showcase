@@ -20,7 +20,8 @@ export const LENSES = {
     dtype: "q8",
     sizeMB: 28,
     defaultScene: "cityscape",
-    summary: "Monocular depth estimation (0.00 far → 1.00 near) with perceptual heatmap & depth-plane focus.",
+    summary:
+      "Monocular depth estimation (0.00 far → 1.00 near) with perceptual heatmap & depth-plane focus.",
   },
   objects: {
     id: "objects",
@@ -44,7 +45,8 @@ export const LENSES = {
     dtype: "q8",
     sizeMB: 30.3,
     defaultScene: "financials",
-    summary: "PubTables-1M + FinTabNet.c structure parser decomposing rows, columns, headers, and cells.",
+    summary:
+      "PubTables-1M + FinTabNet.c structure parser decomposing rows, columns, headers, and cells.",
   },
 };
 
@@ -262,7 +264,9 @@ export function formatLensPackProgressText(
     if (st === "unsupported") return `${short}: unsupported`;
     return `${short}: not downloaded`;
   });
-  return `Preparing vision lenses (${summary.readyCount} of ${summary.total} ready) — ${parts.join(" · ")}`;
+  return `Preparing vision lenses (${summary.readyCount} of ${summary.total} ready) — ${
+    parts.join(" · ")
+  }`;
 }
 
 export async function runBoundedQueue(items, worker, concurrency = 2) {
@@ -293,30 +297,49 @@ export async function runBoundedQueue(items, worker, concurrency = 2) {
 }
 
 const STRUCT_COLORS = {
-  "table": { stroke: "#334155", fill: "rgba(51, 65, 85, 0.08)", short: "Table" },
-  "table column": { stroke: "#0f766e", fill: "rgba(15, 118, 110, 0.14)", short: "Column" },
-  "table row": { stroke: "#1d4ed8", fill: "rgba(29, 78, 216, 0.13)", short: "Row" },
-  "table column header": { stroke: "#be185d", fill: "rgba(190, 24, 93, 0.22)", short: "Col Header" },
-  "table projected row header": { stroke: "#7e22ce", fill: "rgba(126, 34, 206, 0.20)", short: "Section Header" },
-  "table spanning cell": { stroke: "#b45309", fill: "rgba(180, 83, 9, 0.24)", short: "Spanning Cell" },
+  "table": { stroke: "rgb(51 65 85)", fill: "rgba(51, 65, 85, 0.08)", short: "Table" },
+  "table column": { stroke: "rgb(15 118 110)", fill: "rgba(15, 118, 110, 0.14)", short: "Column" },
+  "table row": { stroke: "rgb(29 78 216)", fill: "rgba(29, 78, 216, 0.13)", short: "Row" },
+  "table column header": {
+    stroke: "rgb(190 24 93)",
+    fill: "rgba(190, 24, 93, 0.22)",
+    short: "Col Header",
+  },
+  "table projected row header": {
+    stroke: "rgb(126 34 206)",
+    fill: "rgba(126, 34, 206, 0.20)",
+    short: "Section Header",
+  },
+  "table spanning cell": {
+    stroke: "rgb(180 83 9)",
+    fill: "rgba(180, 83, 9, 0.24)",
+    short: "Spanning Cell",
+  },
 };
 
 const OBJECT_PALETTE = [
-  "#2563eb",
-  "#d97706",
-  "#059669",
-  "#dc2626",
-  "#7c3aed",
-  "#0891b2",
-  "#db2777",
-  "#65a30d",
+  [37, 99, 235],
+  [217, 119, 6],
+  [5, 150, 105],
+  [220, 38, 38],
+  [124, 58, 237],
+  [8, 145, 178],
+  [219, 39, 119],
+  [101, 163, 13],
 ];
 
 // Fallback colormap stops if OffscreenCanvas is unavailable.
 const COLORMAP_STOPS = {
   turbo: [
-    [48, 18, 59], [65, 69, 171], [57, 118, 209], [32, 163, 181],
-    [48, 196, 120], [140, 208, 52], [216, 182, 29], [238, 116, 32], [165, 20, 24],
+    [48, 18, 59],
+    [65, 69, 171],
+    [57, 118, 209],
+    [32, 163, 181],
+    [48, 196, 120],
+    [140, 208, 52],
+    [216, 182, 29],
+    [238, 116, 32],
+    [165, 20, 24],
   ],
   viridis: [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]],
   magma: [[0, 0, 4], [81, 18, 124], [183, 55, 121], [252, 137, 97], [252, 253, 191]],
@@ -336,10 +359,37 @@ function sampleColorMap(name, t) {
   ];
 }
 
-function escapeHTML(str) {
-  return String(str).replace(/[&<>"']/g, (c) => (
-    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
-  ));
+function rgbStr(rgb, alpha = 1) {
+  return alpha >= 1
+    ? `rgb(${rgb[0]} ${rgb[1]} ${rgb[2]})`
+    : `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+}
+
+function resolveTokenColor(tokenName, fallbackCss) {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") {
+    return fallbackCss;
+  }
+  const val = getComputedStyle(document.documentElement).getPropertyValue(tokenName).trim();
+  return val || fallbackCss;
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") node.className = String(v);
+    else if (k === "textContent") node.textContent = String(v);
+    else if (k === "style" && typeof v === "object") {
+      for (const [sk, sv] of Object.entries(v)) node.style[sk] = sv;
+    } else {
+      node.setAttribute(k, v === true ? "" : String(v));
+    }
+  }
+  for (const child of children) {
+    if (child == null || child === false) continue;
+    node.append(typeof child === "string" ? document.createTextNode(child) : child);
+  }
+  return node;
 }
 
 // ── Isolated Per-Lens Worker Client ──────────────────────────────────────────
@@ -481,10 +531,10 @@ function drawCityscapeScene(canvas) {
 
   // 1. Atmospheric twilight sky gradient (far plane)
   const sky = ctx.createLinearGradient(0, 0, 0, H * 0.62);
-  sky.addColorStop(0, "#1c2b59");
-  sky.addColorStop(0.42, "#4b5a93");
-  sky.addColorStop(0.78, "#d4846a");
-  sky.addColorStop(1, "#f6c992");
+  sky.addColorStop(0, "rgb(28 43 89)");
+  sky.addColorStop(0.42, "rgb(75 90 147)");
+  sky.addColorStop(0.78, "rgb(212 132 106)");
+  sky.addColorStop(1, "rgb(246 201 146)");
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
 
@@ -497,7 +547,7 @@ function drawCityscapeScene(canvas) {
   ctx.fillRect(0, 0, W, H * 0.65);
 
   // 2. Distant hazy mountain ridge
-  ctx.fillStyle = "#6c7399";
+  ctx.fillStyle = "rgb(108 115 153)";
   ctx.beginPath();
   ctx.moveTo(0, 315);
   ctx.lineTo(130, 250);
@@ -513,11 +563,17 @@ function drawCityscapeScene(canvas) {
 
   // 3. Far city skyline silhouettes (atmospheric perspective)
   const farBuildings = [
-    [290, 235, 36, 125], [332, 200, 44, 160], [384, 252, 32, 108],
-    [422, 188, 38, 172], [468, 226, 46, 134], [522, 195, 42, 165],
-    [572, 240, 34, 120], [612, 212, 50, 148], [670, 248, 38, 112],
+    [290, 235, 36, 125],
+    [332, 200, 44, 160],
+    [384, 252, 32, 108],
+    [422, 188, 38, 172],
+    [468, 226, 46, 134],
+    [522, 195, 42, 165],
+    [572, 240, 34, 120],
+    [612, 212, 50, 148],
+    [670, 248, 38, 112],
   ];
-  ctx.fillStyle = "#565d82";
+  ctx.fillStyle = "rgb(86 93 130)";
   for (const [x, y, w, h] of farBuildings) {
     ctx.fillRect(x, y, w, h);
     ctx.fillStyle = "rgba(255, 230, 178, 0.35)";
@@ -526,34 +582,34 @@ function drawCityscapeScene(canvas) {
         ctx.fillRect(wx, wy, 4, 6);
       }
     }
-    ctx.fillStyle = "#565d82";
+    ctx.fillStyle = "rgb(86 93 130)";
   }
 
   // 4. Midground river + arched viaduct bridge
   const water = ctx.createLinearGradient(0, 345, 0, 435);
-  water.addColorStop(0, "#d89c79");
-  water.addColorStop(0.5, "#6b799c");
-  water.addColorStop(1, "#394462");
+  water.addColorStop(0, "rgb(216 156 121)");
+  water.addColorStop(0.5, "rgb(107 121 156)");
+  water.addColorStop(1, "rgb(57 68 98)");
   ctx.fillStyle = water;
   ctx.fillRect(0, 345, W, 110);
 
   // Arched bridge across midground
-  ctx.fillStyle = "#414764";
+  ctx.fillStyle = "rgb(65 71 100)";
   ctx.fillRect(190, 305, 580, 24);
   for (let bx = 220; bx <= 700; bx += 96) {
     ctx.fillRect(bx, 325, 22, 50);
     ctx.beginPath();
     ctx.arc(bx + 59, 342, 38, Math.PI, 0, false);
     ctx.lineWidth = 10;
-    ctx.strokeStyle = "#414764";
+    ctx.strokeStyle = "rgb(65 71 100)";
     ctx.stroke();
   }
 
   // 5. Perspective cobblestone boulevard (strong depth cues!)
   const road = ctx.createLinearGradient(0, 365, 0, H);
-  road.addColorStop(0, "#756a6c");
-  road.addColorStop(0.45, "#4c464a");
-  road.addColorStop(1, "#2a272a");
+  road.addColorStop(0, "rgb(117 106 108)");
+  road.addColorStop(0.45, "rgb(76 70 74)");
+  road.addColorStop(1, "rgb(42 39 42)");
   ctx.fillStyle = road;
   ctx.beginPath();
   ctx.moveTo(430, 365);
@@ -587,8 +643,8 @@ function drawCityscapeScene(canvas) {
   // 6. Mid-near flanking terraced buildings (left & right perspective facades)
   // Left facade
   const leftWall = ctx.createLinearGradient(0, 120, 320, 420);
-  leftWall.addColorStop(0, "#2c2b3b");
-  leftWall.addColorStop(1, "#4a4355");
+  leftWall.addColorStop(0, "rgb(44 43 59)");
+  leftWall.addColorStop(1, "rgb(74 67 85)");
   ctx.fillStyle = leftWall;
   ctx.beginPath();
   ctx.moveTo(0, 68);
@@ -606,9 +662,9 @@ function drawCityscapeScene(canvas) {
     for (let row = 0; row < 3; row++) {
       const topY = 128 + t * 125 + row * (95 * (1 - t * 0.45));
       const h = 58 * (1 - t * 0.5);
-      ctx.fillStyle = (col + row) % 2 === 0 ? "#f7cf7c" : "#3a354a";
+      ctx.fillStyle = (col + row) % 2 === 0 ? "rgb(247 207 124)" : "rgb(58 53 74)";
       ctx.fillRect(x1, topY, w, h);
-      ctx.strokeStyle = "#221f2e";
+      ctx.strokeStyle = "rgb(34 31 46)";
       ctx.lineWidth = 2;
       ctx.strokeRect(x1, topY, w, h);
     }
@@ -616,8 +672,8 @@ function drawCityscapeScene(canvas) {
 
   // Right facade
   const rightWall = ctx.createLinearGradient(W, 100, 660, 420);
-  rightWall.addColorStop(0, "#242433");
-  rightWall.addColorStop(1, "#453e52");
+  rightWall.addColorStop(0, "rgb(36 36 51)");
+  rightWall.addColorStop(1, "rgb(69 62 82)");
   ctx.fillStyle = rightWall;
   ctx.beginPath();
   ctx.moveTo(W, 56);
@@ -634,9 +690,9 @@ function drawCityscapeScene(canvas) {
     for (let row = 0; row < 3; row++) {
       const topY = 122 + t * 124 + row * (96 * (1 - t * 0.45));
       const h = 58 * (1 - t * 0.5);
-      ctx.fillStyle = (col + row) % 2 === 1 ? "#f6c978" : "#343046";
+      ctx.fillStyle = (col + row) % 2 === 1 ? "rgb(246 201 120)" : "rgb(52 48 70)";
       ctx.fillRect(x1, topY, w, h);
-      ctx.strokeStyle = "#1b1a28";
+      ctx.strokeStyle = "rgb(27 26 40)";
       ctx.lineWidth = 2;
       ctx.strokeRect(x1, topY, w, h);
     }
@@ -644,14 +700,14 @@ function drawCityscapeScene(canvas) {
 
   // 7. Immediate foreground objects (nearest depth plane)
   // Foreground vintage streetlamp on left
-  ctx.fillStyle = "#15161f";
+  ctx.fillStyle = "rgb(21 22 31)";
   ctx.fillRect(148, 128, 14, 472);
   ctx.fillRect(136, 515, 38, 85);
   ctx.beginPath();
   ctx.moveTo(155, 134);
   ctx.quadraticCurveTo(195, 95, 224, 132);
   ctx.lineWidth = 8;
-  ctx.strokeStyle = "#15161f";
+  ctx.strokeStyle = "rgb(21 22 31)";
   ctx.stroke();
 
   // Glowing lantern globe
@@ -663,13 +719,13 @@ function drawCityscapeScene(canvas) {
   ctx.beginPath();
   ctx.arc(224, 152, 68, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "#fff8dc";
+  ctx.fillStyle = "rgb(255 248 220)";
   ctx.beginPath();
   ctx.arc(224, 152, 16, 0, Math.PI * 2);
   ctx.fill();
 
   // Foreground café planter + tall potted cypress on right
-  ctx.fillStyle = "#6c3927";
+  ctx.fillStyle = "rgb(108 57 39)";
   ctx.beginPath();
   ctx.moveTo(758, 468);
   ctx.lineTo(856, 468);
@@ -677,14 +733,14 @@ function drawCityscapeScene(canvas) {
   ctx.lineTo(774, 594);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = "#8a4a33";
+  ctx.fillStyle = "rgb(138 74 51)";
   ctx.fillRect(748, 452, 118, 22);
 
   // Layered dark evergreen foliage
   const foliageGrad = ctx.createLinearGradient(760, 210, 850, 460);
-  foliageGrad.addColorStop(0, "#2c5a3f");
-  foliageGrad.addColorStop(0.6, "#1b3e2b");
-  foliageGrad.addColorStop(1, "#10281b");
+  foliageGrad.addColorStop(0, "rgb(44 90 63)");
+  foliageGrad.addColorStop(0.6, "rgb(27 62 43)");
+  foliageGrad.addColorStop(1, "rgb(16 40 27)");
   ctx.fillStyle = foliageGrad;
   ctx.beginPath();
   ctx.moveTo(808, 196);
@@ -695,7 +751,7 @@ function drawCityscapeScene(canvas) {
   ctx.fill();
 
   // Foreground pedestrian silhouette walking away in midground-near for scale
-  ctx.fillStyle = "#191923";
+  ctx.fillStyle = "rgb(25 25 35)";
   ctx.beginPath();
   ctx.arc(442, 434, 13, 0, Math.PI * 2);
   ctx.fill();
@@ -715,8 +771,8 @@ function drawDeskScene(canvas) {
 
   // Warm sunlit studio wall background
   const wall = ctx.createLinearGradient(0, 0, 0, 390);
-  wall.addColorStop(0, "#e9e3d5");
-  wall.addColorStop(1, "#d8cfbe");
+  wall.addColorStop(0, "rgb(233 227 213)");
+  wall.addColorStop(1, "rgb(216 207 190)");
   ctx.fillStyle = wall;
   ctx.fillRect(0, 0, W, 390);
 
@@ -731,19 +787,19 @@ function drawDeskScene(canvas) {
   ctx.fill();
 
   // Baseboard trim
-  ctx.fillStyle = "#f2ede2";
+  ctx.fillStyle = "rgb(242 237 226)";
   ctx.fillRect(0, 366, W, 24);
-  ctx.fillStyle = "#bfb6a4";
+  ctx.fillStyle = "rgb(191 182 164)";
   ctx.fillRect(0, 364, W, 3);
 
   // Wooden desk surface with warm oak gradient
   const desk = ctx.createLinearGradient(0, 386, 0, H);
-  desk.addColorStop(0, "#b88959");
-  desk.addColorStop(0.18, "#a67749");
-  desk.addColorStop(1, "#7d5531");
+  desk.addColorStop(0, "rgb(184 137 89)");
+  desk.addColorStop(0.18, "rgb(166 119 73)");
+  desk.addColorStop(1, "rgb(125 85 49)");
   ctx.fillStyle = desk;
   ctx.fillRect(0, 386, W, H - 386);
-  ctx.fillStyle = "#cfa06f";
+  ctx.fillStyle = "rgb(207 160 111)";
   ctx.fillRect(0, 384, W, 6);
 
   // Subtle wood grain lines
@@ -766,17 +822,17 @@ function drawDeskScene(canvas) {
   ctx.arc(cx + 6, cy + 9, cr + 6, 0, Math.PI * 2);
   ctx.fill();
   // Dark metal rim
-  ctx.fillStyle = "#26282e";
+  ctx.fillStyle = "rgb(38 40 46)";
   ctx.beginPath();
   ctx.arc(cx, cy, cr + 7, 0, Math.PI * 2);
   ctx.fill();
   // Crisp white clock face
-  ctx.fillStyle = "#fcfbf7";
+  ctx.fillStyle = "rgb(252 251 247)";
   ctx.beginPath();
   ctx.arc(cx, cy, cr, 0, Math.PI * 2);
   ctx.fill();
   // Hour ticks & numbers
-  ctx.fillStyle = "#1f2329";
+  ctx.fillStyle = "rgb(31 35 41)";
   ctx.font = "600 13px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -786,7 +842,7 @@ function drawDeskScene(canvas) {
     const y1 = cy + Math.sin(a) * (cr - 6);
     const x2 = cx + Math.cos(a) * (cr - (h % 3 === 0 ? 15 : 10));
     const y2 = cy + Math.sin(a) * (cr - (h % 3 === 0 ? 15 : 10));
-    ctx.strokeStyle = "#1f2329";
+    ctx.strokeStyle = "rgb(31 35 41)";
     ctx.lineWidth = h % 3 === 0 ? 3 : 1.8;
     ctx.beginPath();
     ctx.moveTo(x1, y1);
@@ -797,7 +853,7 @@ function drawDeskScene(canvas) {
     }
   }
   // Clock hands (10:10 classic pose)
-  ctx.strokeStyle = "#181a1f";
+  ctx.strokeStyle = "rgb(24 26 31)";
   ctx.lineCap = "round";
   ctx.lineWidth = 5;
   ctx.beginPath();
@@ -809,13 +865,13 @@ function drawDeskScene(canvas) {
   ctx.moveTo(cx, cy);
   ctx.lineTo(cx + 42, cy - 28);
   ctx.stroke();
-  ctx.strokeStyle = "#c93b2b";
+  ctx.strokeStyle = "rgb(201 59 43)";
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(cx - 10, cy + 12);
   ctx.lineTo(cx + 34, cy + 36);
   ctx.stroke();
-  ctx.fillStyle = "#c93b2b";
+  ctx.fillStyle = "rgb(201 59 43)";
   ctx.beginPath();
   ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
   ctx.fill();
@@ -846,18 +902,18 @@ function drawDeskScene(canvas) {
     ctx.stroke();
     ctx.restore();
   };
-  drawLeaf(148, 354, -2.25, 108, 28, "#255d38");
-  drawLeaf(154, 352, -1.75, 132, 30, "#2f7447");
-  drawLeaf(158, 354, -1.22, 118, 28, "#26643c");
-  drawLeaf(144, 358, -2.65, 92, 24, "#3b8653");
-  drawLeaf(162, 358, -0.78, 96, 25, "#367f4d");
-  drawLeaf(152, 356, -1.52, 104, 24, "#45995e");
+  drawLeaf(148, 354, -2.25, 108, 28, "rgb(37 93 56)");
+  drawLeaf(154, 352, -1.75, 132, 30, "rgb(47 116 71)");
+  drawLeaf(158, 354, -1.22, 118, 28, "rgb(38 100 60)");
+  drawLeaf(144, 358, -2.65, 92, 24, "rgb(59 134 83)");
+  drawLeaf(162, 358, -0.78, 96, 25, "rgb(54 127 77)");
+  drawLeaf(152, 356, -1.52, 104, 24, "rgb(69 153 94)");
 
   // Terracotta pot
   const potGrad = ctx.createLinearGradient(102, 360, 202, 466);
-  potGrad.addColorStop(0, "#d46c44");
-  potGrad.addColorStop(0.65, "#b35330");
-  potGrad.addColorStop(1, "#8c3d22");
+  potGrad.addColorStop(0, "rgb(212 108 68)");
+  potGrad.addColorStop(0.65, "rgb(179 83 48)");
+  potGrad.addColorStop(1, "rgb(140 61 34)");
   ctx.fillStyle = potGrad;
   ctx.beginPath();
   ctx.moveTo(104, 362);
@@ -866,7 +922,7 @@ function drawDeskScene(canvas) {
   ctx.lineTo(118, 464);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = "#c8623b";
+  ctx.fillStyle = "rgb(200 98 59)";
   ctx.beginPath();
   ctx.roundRect(96, 348, 112, 20, 5);
   ctx.fill();
@@ -879,51 +935,57 @@ function drawDeskScene(canvas) {
   ctx.fill();
 
   // Laptop screen lid (dark aluminum + crisp bezel)
-  ctx.fillStyle = "#22262e";
+  ctx.fillStyle = "rgb(34 38 46)";
   ctx.beginPath();
   ctx.roundRect(284, 212, 350, 224, 12);
   ctx.fill();
-  ctx.strokeStyle = "#8a929e";
+  ctx.strokeStyle = "rgb(138 146 158)";
   ctx.lineWidth = 3;
   ctx.stroke();
 
   // Illuminated laptop display
   const scr = ctx.createLinearGradient(298, 226, 620, 420);
-  scr.addColorStop(0, "#101828");
-  scr.addColorStop(1, "#1e293b");
+  scr.addColorStop(0, "rgb(16 24 40)");
+  scr.addColorStop(1, "rgb(30 41 59)");
   ctx.fillStyle = scr;
   ctx.fillRect(298, 226, 322, 194);
 
   // Subtle realistic editor UI on laptop screen
-  ctx.fillStyle = "#273449";
+  ctx.fillStyle = "rgb(39 52 73)";
   ctx.fillRect(298, 226, 322, 22);
   for (let i = 0; i < 3; i++) {
-    ctx.fillStyle = ["#ef4444", "#f59e0b", "#22c55e"][i];
+    ctx.fillStyle = ["rgb(239 68 68)", "rgb(245 158 11)", "rgb(34 197 94)"][i];
     ctx.beginPath();
     ctx.arc(312 + i * 12, 237, 4, 0, Math.PI * 2);
     ctx.fill();
   }
   const codeLines = [
-    [60, "#818cf8"], [145, "#e2e8f0"], [110, "#38bdf8"], [190, "#94a3b8"],
-    [82, "#34d399"], [168, "#e2e8f0"], [126, "#fbbf24"], [152, "#94a3b8"],
+    [60, "rgb(129 140 248)"],
+    [145, "rgb(226 232 240)"],
+    [110, "rgb(56 189 248)"],
+    [190, "rgb(148 163 184)"],
+    [82, "rgb(52 211 153)"],
+    [168, "rgb(226 232 240)"],
+    [126, "rgb(251 191 36)"],
+    [152, "rgb(148 163 184)"],
   ];
   codeLines.forEach(([len, color], i) => {
     ctx.fillStyle = color;
     ctx.fillRect(318 + (i % 3 === 1 ? 16 : 0), 262 + i * 18, len, 7);
   });
   // Mini chart card on right half of laptop screen
-  ctx.fillStyle = "#182334";
+  ctx.fillStyle = "rgb(24 35 52)";
   ctx.fillRect(500, 260, 104, 140);
   const bars = [44, 68, 52, 88, 76, 98];
   bars.forEach((bh, i) => {
-    ctx.fillStyle = i === 5 ? "#38bdf8" : "#6366f1";
+    ctx.fillStyle = i === 5 ? "rgb(56 189 248)" : "rgb(99 102 241)";
     ctx.fillRect(510 + i * 14, 384 - bh, 9, bh);
   });
 
   // Laptop base / keyboard deck (perspective trapezoid)
   const deckGrad = ctx.createLinearGradient(252, 434, 666, 510);
-  deckGrad.addColorStop(0, "#d7dce3");
-  deckGrad.addColorStop(1, "#aeb6c2");
+  deckGrad.addColorStop(0, "rgb(215 220 227)");
+  deckGrad.addColorStop(1, "rgb(174 182 194)");
   ctx.fillStyle = deckGrad;
   ctx.beginPath();
   ctx.moveTo(286, 436);
@@ -932,11 +994,11 @@ function drawDeskScene(canvas) {
   ctx.lineTo(250, 504);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = "#858e9c";
+  ctx.fillStyle = "rgb(133 142 156)";
   ctx.fillRect(250, 504, 418, 9);
 
   // Dark keyboard key grid
-  ctx.fillStyle = "#2b303a";
+  ctx.fillStyle = "rgb(43 48 58)";
   for (let row = 0; row < 4; row++) {
     const y = 444 + row * 9;
     const inset = (3 - row) * 6;
@@ -949,7 +1011,7 @@ function drawDeskScene(canvas) {
     }
   }
   // Trackpad
-  ctx.strokeStyle = "#7c8594";
+  ctx.strokeStyle = "rgb(124 133 148)";
   ctx.lineWidth = 1.5;
   ctx.strokeRect(418, 482, 82, 18);
 
@@ -960,7 +1022,7 @@ function drawDeskScene(canvas) {
   ctx.fill();
 
   // Handle
-  ctx.strokeStyle = "#f2efe8";
+  ctx.strokeStyle = "rgb(242 239 232)";
   ctx.lineWidth = 10;
   ctx.beginPath();
   ctx.arc(792, 454, 20, -Math.PI * 0.45, Math.PI * 0.45);
@@ -968,20 +1030,20 @@ function drawDeskScene(canvas) {
 
   // Mug body
   const mugGrad = ctx.createLinearGradient(716, 418, 792, 492);
-  mugGrad.addColorStop(0, "#ffffff");
-  mugGrad.addColorStop(0.65, "#ece7dc");
-  mugGrad.addColorStop(1, "#c8c0b1");
+  mugGrad.addColorStop(0, "rgb(255 255 255)");
+  mugGrad.addColorStop(0.65, "rgb(236 231 220)");
+  mugGrad.addColorStop(1, "rgb(200 192 177)");
   ctx.fillStyle = mugGrad;
   ctx.beginPath();
   ctx.roundRect(716, 418, 76, 78, [6, 6, 14, 14]);
   ctx.fill();
 
   // Coffee rim
-  ctx.fillStyle = "#e3ddd2";
+  ctx.fillStyle = "rgb(227 221 210)";
   ctx.beginPath();
   ctx.ellipse(754, 420, 38, 10, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "#3f2414";
+  ctx.fillStyle = "rgb(63 36 20)";
   ctx.beginPath();
   ctx.ellipse(754, 421, 31, 7, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -993,15 +1055,15 @@ function drawDeskScene(canvas) {
   ctx.fill();
 
   const btlGrad = ctx.createLinearGradient(844, 304, 892, 454);
-  btlGrad.addColorStop(0, "#cde8f6");
-  btlGrad.addColorStop(0.5, "#6aa8cf");
-  btlGrad.addColorStop(1, "#396e94");
+  btlGrad.addColorStop(0, "rgb(205 232 246)");
+  btlGrad.addColorStop(0.5, "rgb(106 168 207)");
+  btlGrad.addColorStop(1, "rgb(57 110 148)");
   ctx.fillStyle = btlGrad;
   ctx.beginPath();
   ctx.roundRect(844, 336, 48, 120, 12);
   ctx.fill();
   ctx.fillRect(856, 306, 24, 34);
-  ctx.fillStyle = "#1f2937";
+  ctx.fillStyle = "rgb(31 41 55)";
   ctx.beginPath();
   ctx.roundRect(854, 294, 28, 16, 3);
   ctx.fill();
@@ -1013,16 +1075,16 @@ function drawDeskScene(canvas) {
   ctx.fillStyle = "rgba(38, 22, 10, 0.28)";
   ctx.fillRect(42, 536, 178, 16);
   // Bottom book (navy)
-  ctx.fillStyle = "#243b6b";
+  ctx.fillStyle = "rgb(36 59 107)";
   ctx.fillRect(48, 506, 166, 32);
-  ctx.fillStyle = "#f4efe2";
+  ctx.fillStyle = "rgb(244 239 226)";
   ctx.fillRect(54, 511, 152, 22);
   // Top book (forest green)
-  ctx.fillStyle = "#2b5941";
+  ctx.fillStyle = "rgb(43 89 65)";
   ctx.fillRect(62, 478, 146, 28);
-  ctx.fillStyle = "#f6f2e7";
+  ctx.fillStyle = "rgb(246 242 231)";
   ctx.fillRect(68, 483, 132, 18);
-  ctx.fillStyle = "#d9b44a";
+  ctx.fillStyle = "rgb(217 180 74)";
   ctx.fillRect(72, 488, 22, 8);
 }
 
@@ -1034,19 +1096,23 @@ function drawFinancialTableScene(canvas) {
   const ctx = canvas.getContext("2d");
 
   // Crisp paper background
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = "rgb(255 255 255)";
   ctx.fillRect(0, 0, W, H);
 
   // Title block
-  ctx.fillStyle = "#111827";
+  ctx.fillStyle = "rgb(17 24 39)";
   ctx.font = "700 22px Georgia, serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   ctx.fillText("Quarterly Segment Performance — FY 2026", 44, 54);
 
-  ctx.fillStyle = "#4b5563";
+  ctx.fillStyle = "rgb(75 85 99)";
   ctx.font = "400 13px system-ui, -apple-system, sans-serif";
-  ctx.fillText("Consolidated unaudited revenue and margin breakdown ($ in millions, except percentages)", 44, 76);
+  ctx.fillText(
+    "Consolidated unaudited revenue and margin breakdown ($ in millions, except percentages)",
+    44,
+    76,
+  );
 
   // Table geometry
   const x0 = 44;
@@ -1060,9 +1126,9 @@ function drawFinancialTableScene(canvas) {
   const rowH = 41;
 
   // Header background band
-  ctx.fillStyle = "#f1f5f9";
+  ctx.fillStyle = "rgb(241 245 249)";
   ctx.fillRect(x0, y, x1 - x0, headerH);
-  ctx.strokeStyle = "#1e293b";
+  ctx.strokeStyle = "rgb(30 41 59)";
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(x0, y);
@@ -1071,7 +1137,7 @@ function drawFinancialTableScene(canvas) {
   ctx.lineTo(x1, y + headerH);
   ctx.stroke();
 
-  ctx.fillStyle = "#0f172a";
+  ctx.fillStyle = "rgb(15 23 42)";
   ctx.font = "700 14px system-ui, -apple-system, sans-serif";
   headers.forEach((text, i) => {
     ctx.textAlign = colAlign[i];
@@ -1091,18 +1157,21 @@ function drawFinancialTableScene(canvas) {
     { cells: ["Observability & Telemetry", "22.8", "25.1", "28.4", "32.6", "108.9"] },
     { cells: ["Custom Quantization Lab", "14.5", "16.2", "18.9", "21.4", "71.0"] },
     { cells: ["Operating Margin (%)", "28.4%", "29.8%", "31.2%", "33.1%", "30.8%"] },
-    { total: true, cells: ["Total Consolidated Revenue", "238.5", "264.0", "291.6", "330.6", "1,124.7"] },
+    {
+      total: true,
+      cells: ["Total Consolidated Revenue", "238.5", "264.0", "291.6", "330.6", "1,124.7"],
+    },
   ];
 
   rows.forEach((row, idx) => {
     if (row.section) {
-      ctx.fillStyle = "#f8fafc";
+      ctx.fillStyle = "rgb(248 250 252)";
       ctx.fillRect(x0, y, x1 - x0, rowH);
-      ctx.fillStyle = "#1e3a8a";
+      ctx.fillStyle = "rgb(30 58 138)";
       ctx.font = "700 13.5px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "left";
       ctx.fillText(row.section, x0 + 12, y + 26);
-      ctx.strokeStyle = "#cbd5e1";
+      ctx.strokeStyle = "rgb(203 213 225)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x0, y + rowH);
@@ -1113,9 +1182,9 @@ function drawFinancialTableScene(canvas) {
     }
 
     if (row.total) {
-      ctx.fillStyle = "#eef2ff";
+      ctx.fillStyle = "rgb(238 242 255)";
       ctx.fillRect(x0, y, x1 - x0, rowH + 4);
-      ctx.strokeStyle = "#1e293b";
+      ctx.strokeStyle = "rgb(30 41 59)";
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x0, y);
@@ -1124,11 +1193,11 @@ function drawFinancialTableScene(canvas) {
       ctx.lineTo(x1, y + rowH + 4);
       ctx.stroke();
     } else if (idx % 2 === 1) {
-      ctx.fillStyle = "#fcfcfd";
+      ctx.fillStyle = "rgb(252 252 253)";
       ctx.fillRect(x0, y, x1 - x0, rowH);
     }
 
-    ctx.fillStyle = row.total ? "#0f172a" : "#1f2937";
+    ctx.fillStyle = row.total ? "rgb(15 23 42)" : "rgb(31 41 55)";
     ctx.font = row.total
       ? "700 14px system-ui, -apple-system, sans-serif"
       : "400 14px system-ui, -apple-system, sans-serif";
@@ -1140,7 +1209,7 @@ function drawFinancialTableScene(canvas) {
     });
 
     if (!row.total) {
-      ctx.strokeStyle = "#e2e8f0";
+      ctx.strokeStyle = "rgb(226 232 240)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x0, y + rowH);
@@ -1151,10 +1220,14 @@ function drawFinancialTableScene(canvas) {
   });
 
   // Footnote
-  ctx.fillStyle = "#64748b";
+  ctx.fillStyle = "rgb(100 116 139)";
   ctx.font = "400 12px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("Note: Figures procedurally generated for local on-device Table Transformer Structure v1.1-all testing.", x0, y + 26);
+  ctx.fillText(
+    "Note: Figures procedurally generated for local on-device Table Transformer Structure v1.1-all testing.",
+    x0,
+    y + 26,
+  );
 }
 
 const SCENES = {
@@ -1165,7 +1238,7 @@ const SCENES = {
 
 // ── Table Grid Geometry Helper ───────────────────────────────────────────────
 
-function computeTableGrid(parts, threshold) {
+export function computeTableGrid(parts, threshold) {
   const visible = parts.filter((p) => p.score >= threshold);
   const rows = visible
     .filter((p) => p.label === "table row")
@@ -1181,10 +1254,12 @@ function computeTableGrid(parts, threshold) {
   for (let r = 0; r < rows.length; r++) {
     const rb = rows[r].box;
     const isHeaderRow = headers.some(
-      (h) => Math.min(rb.ymax, h.box.ymax) - Math.max(rb.ymin, h.box.ymin) > (rb.ymax - rb.ymin) * 0.4,
+      (h) =>
+        Math.min(rb.ymax, h.box.ymax) - Math.max(rb.ymin, h.box.ymin) > (rb.ymax - rb.ymin) * 0.4,
     );
     const isProjected = projHeaders.some(
-      (h) => Math.min(rb.ymax, h.box.ymax) - Math.max(rb.ymin, h.box.ymin) > (rb.ymax - rb.ymin) * 0.4,
+      (h) =>
+        Math.min(rb.ymax, h.box.ymax) - Math.max(rb.ymin, h.box.ymin) > (rb.ymax - rb.ymin) * 0.4,
     );
     for (let c = 0; c < cols.length; c++) {
       const cb = cols[c].box;
@@ -1202,7 +1277,7 @@ function computeTableGrid(parts, threshold) {
 
 // ── Geometry Intersection Helpers ────────────────────────────────────────────
 
-function boxIntersectsLens(box, lx, ly, lr, shape) {
+export function boxIntersectsLens(box, lx, ly, lr, shape) {
   if (shape === "rounded") {
     const x0 = lx - lr;
     const y0 = ly - lr * 0.72;
@@ -1229,6 +1304,8 @@ export function initAILensApp() {
     },
     downloadAllBtn: document.getElementById("downloadAllLensesBtn"),
     lensPackStatus: document.getElementById("lensPackStatus"),
+    lensEngineDetails: document.getElementById("lensEngineDetails"),
+    lensProgress: document.getElementById("lensProgress"),
     loaderMounts: {
       depth: document.getElementById("loader-depth"),
       objects: document.getElementById("loader-objects"),
@@ -1266,12 +1343,6 @@ export function initAILensApp() {
     rCoords: document.getElementById("rCoords"),
     inspectorTitle: document.getElementById("inspectorTitle"),
     inspectorBody: document.getElementById("inspectorBody"),
-    // Code panel
-    showCodeDetails: document.getElementById("showCodeDetails"),
-    codeTabs: [...document.querySelectorAll("[data-code-file]")],
-    codePre: document.getElementById("codePre"),
-    copyCodeBtn: document.getElementById("copyCodeBtn"),
-    copyStatus: document.getElementById("copyStatus"),
   };
 
   const state = {
@@ -1407,7 +1478,8 @@ export function initAILensApp() {
       if (snap?.state) return snap.state;
     }
     const mount = els.loaderMounts[lensId];
-    return mount?.querySelector(".model-loader")?.dataset.state || state.lensStates[lensId]?.state || "checking";
+    return mount?.querySelector(".model-loader")?.dataset.state ||
+      state.lensStates[lensId]?.state || "checking";
   }
 
   function updateLensState(lensId, nextState, errorText) {
@@ -1448,6 +1520,74 @@ export function initAILensApp() {
     });
   }
 
+  const LENS_ACTION_VERBS = {
+    depth: "Analyze Depth",
+    objects: "Scan Objects",
+    table: "Parse Table",
+  };
+
+  function setInlineProgress(ratio) {
+    if (!els.lensProgress) return;
+    if (ratio == null) {
+      els.lensProgress.hidden = true;
+      els.lensProgress.value = 0;
+      return;
+    }
+    els.lensProgress.hidden = false;
+    if (ratio === "indeterminate") {
+      els.lensProgress.removeAttribute("value");
+    } else {
+      els.lensProgress.max = 100;
+      els.lensProgress.value = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
+  function syncPrimaryLensButton() {
+    if (!els.rerunBtn) return;
+    const lensId = state.activeLens;
+    const spec = LENSES[lensId];
+    const client = state.clients[lensId];
+    const st = state.lensStates[lensId]?.state || "checking";
+    const snap = state.loaders[lensId]?.getSnapshot?.() || null;
+
+    if (state.runningLens === lensId) {
+      els.rerunBtn.disabled = true;
+      els.rerunBtn.textContent = `Analyzing ${spec.shortLabel}…`;
+      return;
+    }
+    if (st === "downloading" || st === "initialising") {
+      const r = snap?.progress?.ratio;
+      const pct = r != null && Number.isFinite(r) ? ` (${Math.min(99, Math.round(r * 100))}%)` : "";
+      els.rerunBtn.disabled = true;
+      els.rerunBtn.textContent = `Loading ${spec.shortLabel}${pct}…`;
+      return;
+    }
+    if (client.ready || st === "ready") {
+      els.rerunBtn.disabled = false;
+      els.rerunBtn.textContent = "Re-analyze";
+      return;
+    }
+    if (st === "released") {
+      els.rerunBtn.disabled = false;
+      els.rerunBtn.textContent = `Load ${spec.shortLabel} (0 B)`;
+      return;
+    }
+    if (st === "error") {
+      els.rerunBtn.disabled = false;
+      els.rerunBtn.textContent = `Retry ${spec.shortLabel}`;
+      return;
+    }
+    if (st === "unsupported") {
+      els.rerunBtn.disabled = true;
+      els.rerunBtn.textContent = `${spec.shortLabel} unsupported`;
+      return;
+    }
+    els.rerunBtn.disabled = false;
+    els.rerunBtn.textContent = `${LENS_ACTION_VERBS[lensId] || "Analyze"} (~${
+      Math.round(spec.sizeMB)
+    } MB)`;
+  }
+
   function syncLensPackUI() {
     const summary = summarizeLensPack(state.lensStates, LENSES);
 
@@ -1485,13 +1625,18 @@ export function initAILensApp() {
       els.downloadAllBtn.dataset.packPhase = state.batchActive ? "busy" : summary.phase;
     }
 
+    if (summary.failedLenses.length > 0 && els.lensEngineDetails) {
+      els.lensEngineDetails.open = true;
+    }
+
     if (els.lensPackStatus) {
       els.lensPackStatus.classList.remove("err", "ok");
       if (summary.failedLenses.length > 0) {
         const details = summary.failedLenses
           .map((f) => `${f.label}${f.error ? ` (${f.error})` : ""}`)
           .join("; ");
-        els.lensPackStatus.textContent = `Lens load failed: ${details}. Click Retry or open that lens tab for details.`;
+        els.lensPackStatus.textContent =
+          `Lens load failed: ${details}. Click Retry or open that lens tab for details.`;
         els.lensPackStatus.classList.add("err");
         els.lensPackStatus.hidden = false;
       } else if (state.batchActive || summary.phase === "busy") {
@@ -1501,7 +1646,8 @@ export function initAILensApp() {
         });
         els.lensPackStatus.hidden = false;
       } else if (summary.phase === "ready") {
-        els.lensPackStatus.textContent = "All 3 vision lenses are ready — switch tabs above to inspect instantaneously.";
+        els.lensPackStatus.textContent =
+          "All 3 vision lenses are ready — switch tabs above to inspect instantaneously.";
         els.lensPackStatus.classList.add("ok");
         els.lensPackStatus.hidden = false;
       } else {
@@ -1509,6 +1655,8 @@ export function initAILensApp() {
         els.lensPackStatus.hidden = true;
       }
     }
+
+    syncPrimaryLensButton();
   }
 
   function findPrimaryLoaderButton(mount, loaderState) {
@@ -1592,6 +1740,35 @@ export function initAILensApp() {
     }
   }
 
+  async function activateAndRunActiveLens() {
+    const lensId = state.activeLens;
+    const spec = LENSES[lensId];
+    const client = state.clients[lensId];
+    if (client.ready) {
+      await maybeRunActiveLens(true);
+      return;
+    }
+    setStatus(
+      `Downloading & initialising ${spec.modelName} (~${spec.sizeMB} MB, cached locally)…`,
+    );
+    setInlineProgress("indeterminate");
+    syncPrimaryLensButton();
+    try {
+      await triggerSingleLensLoader(lensId);
+      if (state.clients[lensId].ready && state.activeLens === lensId && !state.runningLens) {
+        await maybeRunActiveLens();
+      }
+    } catch (err) {
+      setStatus(
+        `${spec.label} load failed: ${String(err?.message || err)}`,
+        "err",
+      );
+    } finally {
+      setInlineProgress(null);
+      syncPrimaryLensButton();
+    }
+  }
+
   function ensureLoaderMounted(lensId) {
     if (state.loaders[lensId]) return;
     const spec = LENSES[lensId];
@@ -1615,7 +1792,8 @@ export function initAILensApp() {
       onReady: async () => {
         updateLensState(lensId, "ready", "");
         if (state.activeLens === lensId) {
-          els.rerunBtn.disabled = false;
+          setInlineProgress(null);
+          syncPrimaryLensButton();
           await maybeRunActiveLens();
         }
       },
@@ -1623,6 +1801,7 @@ export function initAILensApp() {
         const message = String(err?.message || err || "Initialisation failed");
         updateLensState(lensId, "error", message);
         if (state.activeLens === lensId) {
+          setInlineProgress(null);
           setStatus(`Failed to initialise ${spec.modelName}: ${message}`, "err");
         }
       },
@@ -1636,10 +1815,11 @@ export function initAILensApp() {
         }
         updateLensState(lensId, "released", "");
         if (state.activeLens === lensId) {
-          els.rerunBtn.disabled = true;
+          setInlineProgress(null);
           clearOverlay();
           setStatus(`${spec.modelName} released from memory. Reload from cache anytime.`);
           updateTelemetryAndInspector();
+          syncPrimaryLensButton();
         }
       },
     });
@@ -1648,6 +1828,23 @@ export function initAILensApp() {
     if (typeof loader?.subscribe === "function") {
       loader.subscribe((snap) => {
         if (snap?.state) updateLensState(lensId, snap.state, snap.error || undefined);
+        if (state.activeLens === lensId) {
+          if (snap?.isBusy && snap.operation !== "releasing" && snap.operation !== "clearing") {
+            const r = snap.progress?.ratio;
+            setInlineProgress(r != null && Number.isFinite(r) ? r : "indeterminate");
+            const pctStr = r != null && Number.isFinite(r)
+              ? ` (${Math.min(99, Math.round(r * 100))}%)`
+              : "";
+            setStatus(
+              `${
+                snap.operation === "initialising" ? "Initialising" : "Downloading"
+              } ${spec.modelName}${pctStr} locally…`,
+            );
+          } else if (!state.runningLens) {
+            setInlineProgress(null);
+          }
+          syncPrimaryLensButton();
+        }
       });
     }
     if (typeof MutationObserver !== "undefined" && mount) {
@@ -1657,7 +1854,12 @@ export function initAILensApp() {
           updateLensState(lensId, domState);
         }
       });
-      obs.observe(mount, { subtree: true, attributes: true, attributeFilter: ["data-state"], childList: true });
+      obs.observe(mount, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-state"],
+        childList: true,
+      });
       state.loaderObservers[lensId] = obs;
     }
     const initialDomState = mount?.querySelector(".model-loader")?.dataset.state;
@@ -1671,20 +1873,27 @@ export function initAILensApp() {
     const spec = LENSES[lensId];
     const client = state.clients[lensId];
 
-    els.rerunBtn.disabled = !client.ready;
+    syncPrimaryLensButton();
 
     const cacheKey = `${currentSceneKey()}::${lensId}`;
     if (!force && state.results.has(cacheKey)) {
       paintCurrentOverlay();
       updateTelemetryAndInspector();
       const cached = state.results.get(cacheKey);
-      setStatus(`${spec.label} ready (${cached.ms} ms on ${cached.device.toUpperCase()} · ${cached.dtype}). Drag or use arrow keys to inspect.`, "ok");
+      setStatus(
+        `${spec.label} ready (${cached.ms} ms on ${cached.device.toUpperCase()} · ${cached.dtype}). Drag or use arrow keys to inspect.`,
+        "ok",
+      );
       return;
     }
 
     if (!client.ready) {
       clearOverlay();
-      setStatus(`Download or initialise ${spec.modelName} (~${spec.sizeMB} MB) in Engine & Local Models below to activate ${spec.label}.`);
+      setStatus(
+        `Click ${LENS_ACTION_VERBS[lensId] || "Analyze"} (~${
+          Math.round(spec.sizeMB)
+        } MB) above to download ${spec.modelName} locally and illuminate ${spec.label}.`,
+      );
       updateTelemetryAndInspector();
       return;
     }
@@ -1692,7 +1901,7 @@ export function initAILensApp() {
     const seqLens = lensId;
     const seqScene = currentSceneKey();
     state.runningLens = seqLens;
-    els.rerunBtn.disabled = true;
+    syncPrimaryLensButton();
     setStatus(`Running ${spec.modelName} locally in Web Worker…`);
 
     try {
@@ -1740,7 +1949,7 @@ export function initAILensApp() {
       }
     } finally {
       state.runningLens = null;
-      els.rerunBtn.disabled = !state.clients[state.activeLens].ready;
+      syncPrimaryLensButton();
     }
   }
 
@@ -1769,8 +1978,14 @@ export function initAILensApp() {
       }
       // Subtle depth-plane iso-contour highlight matching the center pixel depth
       if (state.focusPlane && res.depth) {
-        const dx = Math.max(0, Math.min(res.width - 1, Math.round(state.lensNormX * (res.width - 1))));
-        const dy = Math.max(0, Math.min(res.height - 1, Math.round(state.lensNormY * (res.height - 1))));
+        const dx = Math.max(
+          0,
+          Math.min(res.width - 1, Math.round(state.lensNormX * (res.width - 1))),
+        );
+        const dy = Math.max(
+          0,
+          Math.min(res.height - 1, Math.round(state.lensNormY * (res.height - 1))),
+        );
         const centerVal = res.depth[dy * res.width + dx];
         const band = 14; // ±5.5% depth band
         // Draw sparse focus-band contour overlay on a small grid for instant 60fps feedback
@@ -1802,16 +2017,18 @@ export function initAILensApp() {
       const radiusImg = (state.lensRadius / Math.max(1, els.stage.clientWidth)) * W;
 
       visible.forEach((d, i) => {
-        const color = OBJECT_PALETTE[i % OBJECT_PALETTE.length];
+        const rgb = OBJECT_PALETTE[i % OBJECT_PALETTE.length];
+        const strokeColor = rgbStr(rgb);
         const { xmin, ymin, xmax, ymax } = d.box;
         const bw = xmax - xmin;
         const bh = ymax - ymin;
-        const inLens = state.fullReveal || boxIntersectsLens(d.box, lx, ly, radiusImg, state.lensShape);
+        const inLens = state.fullReveal ||
+          boxIntersectsLens(d.box, lx, ly, radiusImg, state.lensShape);
 
         ctx.save();
-        ctx.fillStyle = inLens ? `${color}30` : `${color}18`;
+        ctx.fillStyle = rgbStr(rgb, inLens ? 0.19 : 0.09);
         ctx.fillRect(xmin, ymin, bw, bh);
-        ctx.strokeStyle = color;
+        ctx.strokeStyle = strokeColor;
         ctx.lineWidth = inLens ? 3.5 : 2;
         ctx.strokeRect(xmin, ymin, bw, bh);
 
@@ -1822,11 +2039,11 @@ export function initAILensApp() {
         const th = 22;
         const tagY = ymin > th + 4 ? ymin - th - 2 : ymin + 2;
         const tagX = Math.max(2, Math.min(W - tw - 2, xmin));
-        ctx.fillStyle = color;
+        ctx.fillStyle = strokeColor;
         ctx.beginPath();
         ctx.roundRect(tagX, tagY, tw, th, 4);
         ctx.fill();
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = "rgb(255 255 255)";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillText(text, tagX + 7, tagY + th / 2);
@@ -1844,7 +2061,10 @@ export function initAILensApp() {
 
       // Draw columns, rows, headers, spanning cells
       for (const p of grid.visible) {
-        const meta = STRUCT_COLORS[p.label] || { stroke: "#334155", fill: "rgba(51,65,85,0.1)" };
+        const meta = STRUCT_COLORS[p.label] || {
+          stroke: "rgb(51 65 85)",
+          fill: "rgba(51, 65, 85, 0.1)",
+        };
         const { xmin, ymin, xmax, ymax } = p.box;
         ctx.fillStyle = meta.fill;
         ctx.fillRect(xmin, ymin, xmax - xmin, ymax - ymin);
@@ -1860,21 +2080,23 @@ export function initAILensApp() {
           ly >= cell.box.ymin && ly <= cell.box.ymax,
       );
       if (activeCell) {
+        const accentColor = resolveTokenColor("--accent", "rgb(63 53 232)");
+        const accentInk = resolveTokenColor("--accent-ink", "rgb(255 255 255)");
         const b = activeCell.box;
         ctx.fillStyle = "rgba(63, 53, 232, 0.24)";
         ctx.fillRect(b.xmin, b.ymin, b.xmax - b.xmin, b.ymax - b.ymin);
-        ctx.strokeStyle = "#3f35e8";
+        ctx.strokeStyle = accentColor;
         ctx.lineWidth = 3;
         ctx.strokeRect(b.xmin, b.ymin, b.xmax - b.xmin, b.ymax - b.ymin);
 
         const tag = `R${activeCell.r}·C${activeCell.c}`;
         ctx.font = "700 13px ui-monospace, Menlo, monospace";
         const tw = ctx.measureText(tag).width + 12;
-        ctx.fillStyle = "#3f35e8";
+        ctx.fillStyle = accentColor;
         ctx.beginPath();
         ctx.roundRect(b.xmin + 3, Math.max(2, b.ymin - 22), tw, 20, 4);
         ctx.fill();
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = accentInk;
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
         ctx.fillText(tag, b.xmin + 9, Math.max(12, b.ymin - 12));
@@ -1909,13 +2131,17 @@ export function initAILensApp() {
     els.lensHandle.style.top = `${pxY.toFixed(1)}px`;
     els.lensHandle.setAttribute(
       "aria-valuetext",
-      `${Math.round(state.lensNormX * 100)}% horizontal, ${Math.round(state.lensNormY * 100)}% vertical`,
+      `${Math.round(state.lensNormX * 100)}% horizontal, ${
+        Math.round(state.lensNormY * 100)
+      }% vertical`,
     );
 
     // Flip HUD pill above the lens if near the bottom edge
     els.lensHud.dataset.place = state.lensNormY > 0.72 ? "top" : "bottom";
 
-    if (state.activeLens === "depth" || state.activeLens === "table" || state.activeLens === "objects") {
+    if (
+      state.activeLens === "depth" || state.activeLens === "table" || state.activeLens === "objects"
+    ) {
       if (currentResult()) paintCurrentOverlay();
     }
     updateTelemetryAndInspector();
@@ -1929,7 +2155,9 @@ export function initAILensApp() {
     const imgY = Math.round(state.lensNormY * state.sceneHeight);
 
     els.rModel.textContent = spec.modelName;
-    els.rBackend.textContent = res ? `${res.device.toUpperCase()} (${res.dtype})` : `${client.device.toUpperCase()} (${spec.dtype})`;
+    els.rBackend.textContent = res
+      ? `${res.device.toUpperCase()} (${res.dtype})`
+      : `${client.device.toUpperCase()} (${spec.dtype})`;
     els.rLoadMs.textContent = client.loadMs != null ? `${client.loadMs} ms` : "–";
     els.rInferMs.textContent = res ? `${res.ms} ms` : "–";
     els.rCoords.textContent = `(${imgX}, ${imgY}) · r=${state.lensRadius}px`;
@@ -1937,23 +2165,34 @@ export function initAILensApp() {
     if (!res) {
       els.lensHud.textContent = `${spec.shortLabel} · awaiting model`;
       els.inspectorTitle.textContent = `Inside the Lens — ${spec.label}`;
-      const p = document.createElement("p");
-      p.className = "muted";
-      p.style.margin = "0";
-      p.style.fontFamily = "var(--font-mono)";
-      p.style.fontSize = "0.82rem";
-      p.textContent = `Load ${spec.modelName} in Engine & Local Models below to run local analysis on this scene.`;
-      els.inspectorBody.replaceChildren(p);
+      els.inspectorBody.replaceChildren(
+        el("p", {
+          class: "al-empty-copy",
+          textContent: `Click ${LENS_ACTION_VERBS[state.activeLens] || "Analyze"} (~${
+            Math.round(spec.sizeMB)
+          } MB) above to run local ${spec.modelName} inference on this scene.`,
+        }),
+      );
       return;
     }
 
     const radiusImg = (state.lensRadius / Math.max(1, els.stage.clientWidth)) * state.sceneWidth;
 
     if (state.activeLens === "depth") {
-      const dx = Math.max(0, Math.min(res.width - 1, Math.round(state.lensNormX * (res.width - 1))));
-      const dy = Math.max(0, Math.min(res.height - 1, Math.round(state.lensNormY * (res.height - 1))));
+      const dx = Math.max(
+        0,
+        Math.min(res.width - 1, Math.round(state.lensNormX * (res.width - 1))),
+      );
+      const dy = Math.max(
+        0,
+        Math.min(res.height - 1, Math.round(state.lensNormY * (res.height - 1))),
+      );
       const centerVal = res.depth[dy * res.width + dx] / 255;
-      const plane = centerVal >= 0.66 ? "Near / Foreground" : centerVal >= 0.34 ? "Midground" : "Far / Background";
+      const plane = centerVal >= 0.66
+        ? "Near / Foreground"
+        : centerVal >= 0.34
+        ? "Midground"
+        : "Far / Background";
 
       // Sample aperture mean/min/max over a fast stride inside the lens
       const lrW = (radiusImg / state.sceneWidth) * res.width;
@@ -1986,18 +2225,52 @@ export function initAILensApp() {
 
       els.lensHud.textContent = `Depth ${centerVal.toFixed(2)} · ${plane}`;
       els.inspectorTitle.textContent = `Inside the Lens — Depth X-Ray (${dims} tensor)`;
-      els.inspectorBody.innerHTML = `
-        <div class="inspector-metrics">
-          <div class="metric-box"><span class="muted">Center depth</span><strong>${centerVal.toFixed(2)}</strong><small>${plane}</small></div>
-          <div class="metric-box"><span class="muted">Lens mean</span><strong>${mean.toFixed(2)}</strong><small>min ${minN.toFixed(2)} · max ${maxN.toFixed(2)}</small></div>
-          <div class="metric-box"><span class="muted">Raw tensor range</span><strong>${rawSpan}</strong><small>predicted_depth (${dims})</small></div>
-        </div>
-        <div class="depth-meter" aria-label="Center pixel relative depth ${Math.round(centerVal * 100)} percent">
-          <span class="muted">0.00 Far</span>
-          <div class="depth-meter-track"><div class="depth-meter-pin" style="left:${(centerVal * 100).toFixed(1)}%"></div></div>
-          <span class="muted">1.00 Near</span>
-        </div>
-      `;
+
+      const metricsEl = el(
+        "div",
+        { class: "inspector-metrics" },
+        el(
+          "div",
+          { class: "metric-box" },
+          el("span", { textContent: "Center depth" }),
+          el("strong", { textContent: centerVal.toFixed(2) }),
+          el("small", { textContent: plane }),
+        ),
+        el(
+          "div",
+          { class: "metric-box" },
+          el("span", { textContent: "Lens mean" }),
+          el("strong", { textContent: mean.toFixed(2) }),
+          el("small", { textContent: `min ${minN.toFixed(2)} · max ${maxN.toFixed(2)}` }),
+        ),
+        el(
+          "div",
+          { class: "metric-box" },
+          el("span", { textContent: "Raw tensor range" }),
+          el("strong", { textContent: rawSpan }),
+          el("small", { textContent: `predicted_depth (${dims})` }),
+        ),
+      );
+
+      const meterEl = el(
+        "div",
+        {
+          class: "depth-meter",
+          "aria-label": `Center pixel relative depth ${Math.round(centerVal * 100)} percent`,
+        },
+        el("span", { class: "muted", textContent: "0.00 Far" }),
+        el(
+          "div",
+          { class: "depth-meter-track" },
+          el("div", {
+            class: "depth-meter-pin",
+            style: { left: `${(centerVal * 100).toFixed(1)}%` },
+          }),
+        ),
+        el("span", { class: "muted", textContent: "1.00 Near" }),
+      );
+
+      els.inspectorBody.replaceChildren(metricsEl, meterEl);
       return;
     }
 
@@ -2005,38 +2278,76 @@ export function initAILensApp() {
       const thresh = state.thresholds.objects;
       const visible = res.items.filter((d) => d.score >= thresh);
       const inLens = visible.filter((d) =>
-        state.fullReveal || boxIntersectsLens(d.box, imgX, imgY, radiusImg, state.lensShape),
+        state.fullReveal || boxIntersectsLens(d.box, imgX, imgY, radiusImg, state.lensShape)
       );
       const top = inLens[0];
       els.lensHud.textContent = top
         ? `${inLens.length} in lens · ${top.label} ${(top.score * 100).toFixed(0)}%`
         : `${inLens.length} in lens (${visible.length} total)`;
 
-      els.inspectorTitle.textContent = `Inside the Lens — Object Radar (${inLens.length} in aperture · ${visible.length} above ${(thresh * 100).toFixed(0)}%)`;
+      els.inspectorTitle.textContent =
+        `Inside the Lens — Object Radar (${inLens.length} in aperture · ${visible.length} above ${
+          (thresh * 100).toFixed(0)
+        }%)`;
       if (!visible.length) {
-        els.inspectorBody.innerHTML = `<p class="muted" style="margin:0;font-family:var(--font-mono);font-size:0.82rem">
-          0 detections above ${(thresh * 100).toFixed(0)}% confidence (${res.items.length} above 5% floor). Lower the confidence threshold slider or upload a photo.
-        </p>`;
+        els.inspectorBody.replaceChildren(
+          el("p", {
+            class: "al-empty-copy",
+            textContent: `0 detections above ${
+              (thresh * 100).toFixed(0)
+            }% confidence (${res.items.length} above 5% floor). Lower the confidence threshold slider or upload a photo.`,
+          }),
+        );
       } else {
-        const rowsHtml = visible.slice(0, 12).map((d) => {
-          const hit = inLens.includes(d);
-          const w = Math.round(d.box.xmax - d.box.xmin);
-          const h = Math.round(d.box.ymax - d.box.ymin);
-          return `<tr class="${hit ? "hit-row" : ""}">
-            <td>${hit ? '<span class="tag tag-run">In lens</span>' : '<span class="tag">Frame</span>'}</td>
-            <td><strong>${escapeHTML(d.label)}</strong></td>
-            <td>${(d.score * 100).toFixed(1)}%</td>
-            <td>${Math.round(d.box.xmin)}, ${Math.round(d.box.ymin)} (${w}×${h})</td>
-          </tr>`;
-        }).join("");
-        els.inspectorBody.innerHTML = `
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Aperture</th><th>Class</th><th>Confidence</th><th>Box (x, y · w×h)</th></tr></thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
-          </div>
-        `;
+        const tbody = el(
+          "tbody",
+          {},
+          ...visible.slice(0, 12).map((d) => {
+            const hit = inLens.includes(d);
+            const w = Math.round(d.box.xmax - d.box.xmin);
+            const h = Math.round(d.box.ymax - d.box.ymin);
+            return el(
+              "tr",
+              { class: hit ? "hit-row" : "" },
+              el(
+                "td",
+                {},
+                el("span", {
+                  class: hit ? "tag tag-run" : "tag",
+                  textContent: hit ? "In lens" : "Frame",
+                }),
+              ),
+              el("td", {}, el("strong", { textContent: d.label })),
+              el("td", { textContent: `${(d.score * 100).toFixed(1)}%` }),
+              el("td", {
+                textContent: `${Math.round(d.box.xmin)}, ${Math.round(d.box.ymin)} (${w}×${h})`,
+              }),
+            );
+          }),
+        );
+        els.inspectorBody.replaceChildren(
+          el(
+            "div",
+            { class: "table-scroll" },
+            el(
+              "table",
+              {},
+              el(
+                "thead",
+                {},
+                el(
+                  "tr",
+                  {},
+                  el("th", { textContent: "Aperture" }),
+                  el("th", { textContent: "Class" }),
+                  el("th", { textContent: "Confidence" }),
+                  el("th", { textContent: "Box (x, y · w×h)" }),
+                ),
+              ),
+              tbody,
+            ),
+          ),
+        );
       }
       return;
     }
@@ -2061,20 +2372,51 @@ export function initAILensApp() {
         els.lensHud.textContent = `${grid.rows.length} rows × ${grid.cols.length} cols detected`;
       }
 
-      els.inspectorTitle.textContent = `Inside the Lens — Table Structure X-Ray (${grid.rows.length} rows × ${grid.cols.length} columns)`;
+      els.inspectorTitle.textContent =
+        `Inside the Lens — Table Structure X-Ray (${grid.rows.length} rows × ${grid.cols.length} columns)`;
       const cellDesc = activeCell
         ? `Row ${activeCell.r}, Col ${activeCell.c} · ${
-            activeCell.isHeaderRow ? "Column header" : activeCell.isProjected ? "Projected section header" : "Body cell"
-          } (${Math.round(activeCell.box.xmax - activeCell.box.xmin)}×${Math.round(activeCell.box.ymax - activeCell.box.ymin)} px)`
+          activeCell.isHeaderRow
+            ? "Column header"
+            : activeCell.isProjected
+            ? "Projected section header"
+            : "Body cell"
+        } (${Math.round(activeCell.box.xmax - activeCell.box.xmin)}×${
+          Math.round(activeCell.box.ymax - activeCell.box.ymin)
+        } px)`
         : "Move the lens over a table cell to inspect its row × column intersection.";
 
-      els.inspectorBody.innerHTML = `
-        <div class="inspector-metrics">
-          <div class="metric-box"><span class="muted">Reconstructed grid</span><strong>${grid.rows.length} × ${grid.cols.length}</strong><small>${grid.cells.length} cell intersections</small></div>
-          <div class="metric-box"><span class="muted">Header bands</span><strong>${grid.headers.length} col · ${grid.projHeaders.length} section</strong><small>${grid.spans.length} spanning cell(s)</small></div>
-          <div class="metric-box"><span class="muted">Under lens center</span><strong>${activeCell ? `R${activeCell.r} · C${activeCell.c}` : "Outside grid"}</strong><small>${escapeHTML(cellDesc)}</small></div>
-        </div>
-      `;
+      els.inspectorBody.replaceChildren(
+        el(
+          "div",
+          { class: "inspector-metrics" },
+          el(
+            "div",
+            { class: "metric-box" },
+            el("span", { textContent: "Reconstructed grid" }),
+            el("strong", { textContent: `${grid.rows.length} × ${grid.cols.length}` }),
+            el("small", { textContent: `${grid.cells.length} cell intersections` }),
+          ),
+          el(
+            "div",
+            { class: "metric-box" },
+            el("span", { textContent: "Header bands" }),
+            el("strong", {
+              textContent: `${grid.headers.length} col · ${grid.projHeaders.length} section`,
+            }),
+            el("small", { textContent: `${grid.spans.length} spanning cell(s)` }),
+          ),
+          el(
+            "div",
+            { class: "metric-box" },
+            el("span", { textContent: "Under lens center" }),
+            el("strong", {
+              textContent: activeCell ? `R${activeCell.r} · C${activeCell.c}` : "Outside grid",
+            }),
+            el("small", { textContent: cellDesc }),
+          ),
+        ),
+      );
     }
   }
 
@@ -2099,6 +2441,7 @@ export function initAILensApp() {
     for (const [id, mount] of Object.entries(els.loaderMounts)) {
       mount.hidden = id !== state.activeLens;
     }
+    syncPrimaryLensButton();
   }
 
   async function selectLens(lensId) {
@@ -2223,7 +2566,6 @@ export function initAILensApp() {
     });
   }
 
-  els.uploadBtn.addEventListener("click", () => els.fileInput.click());
   els.fileInput.addEventListener("change", () => {
     const file = els.fileInput.files?.[0];
     if (file) void loadUploadedFile(file);
@@ -2259,12 +2601,14 @@ export function initAILensApp() {
     state.fullReveal = !state.fullReveal;
     els.fullRevealBtn.setAttribute("aria-pressed", String(state.fullReveal));
     els.fullRevealBtn.classList.toggle("active", state.fullReveal);
-    els.fullRevealBtn.textContent = state.fullReveal ? "Back to Lens Aperture" : "Full-Frame Reveal";
+    els.fullRevealBtn.textContent = state.fullReveal
+      ? "Back to Lens Aperture"
+      : "Full-Frame Reveal";
     updateLensVisuals();
   }
   els.fullRevealBtn.addEventListener("click", toggleFullReveal);
 
-  els.rerunBtn.addEventListener("click", () => void maybeRunActiveLens(true));
+  els.rerunBtn.addEventListener("click", () => void activateAndRunActiveLens());
 
   els.colormapSelect.addEventListener("change", async () => {
     state.colormap = els.colormapSelect.value;
@@ -2272,7 +2616,12 @@ export function initAILensApp() {
     if (state.activeLens !== "depth" || !res) return;
     const key = `${currentSceneKey()}::${state.colormap}`;
     if (!state.depthCanvases.has(key)) {
-      const bitmap = await state.clients.depth.recolor(res.depth, res.width, res.height, state.colormap);
+      const bitmap = await state.clients.depth.recolor(
+        res.depth,
+        res.width,
+        res.height,
+        state.colormap,
+      );
       const c = document.createElement("canvas");
       c.width = res.width;
       c.height = res.height;
@@ -2301,7 +2650,9 @@ export function initAILensApp() {
     state.focusPlane = !state.focusPlane;
     els.focusPlaneToggle.setAttribute("aria-pressed", String(state.focusPlane));
     els.focusPlaneToggle.classList.toggle("active", state.focusPlane);
-    els.focusPlaneToggle.textContent = state.focusPlane ? "Depth-Plane Ring: On" : "Depth-Plane Ring: Off";
+    els.focusPlaneToggle.textContent = state.focusPlane
+      ? "Depth-Plane Ring: On"
+      : "Depth-Plane Ring: Off";
     if (state.activeLens === "depth" && currentResult()) paintCurrentOverlay();
   });
 
@@ -2312,55 +2663,6 @@ export function initAILensApp() {
     if (currentResult()) {
       paintCurrentOverlay();
       updateTelemetryAndInspector();
-    }
-  });
-
-  // ── Standalone Zero-CLS `</> Show the code` Panel ──────────────────────────
-
-  const codeCache = new Map();
-  let activeCodeFile = "./worker.js";
-
-  async function renderCodeFile(file) {
-    activeCodeFile = file;
-    for (const tab of els.codeTabs) {
-      const active = tab.dataset.codeFile === file;
-      tab.setAttribute("aria-pressed", String(active));
-      tab.classList.toggle("active", active);
-    }
-    if (!codeCache.has(file)) {
-      els.codePre.textContent = `Loading ${file}…`;
-      try {
-        const resp = await fetch(new URL(file, import.meta.url));
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        codeCache.set(file, await resp.text());
-      } catch (err) {
-        els.codePre.textContent = `Could not load ${file}: ${err?.message || err}`;
-        return;
-      }
-    }
-    els.codePre.textContent = codeCache.get(file);
-  }
-
-  els.showCodeDetails.addEventListener("toggle", () => {
-    if (els.showCodeDetails.open) {
-      void renderCodeFile(activeCodeFile);
-    }
-  });
-
-  for (const tab of els.codeTabs) {
-    tab.addEventListener("click", () => void renderCodeFile(tab.dataset.codeFile));
-  }
-
-  els.copyCodeBtn.addEventListener("click", async () => {
-    const text = codeCache.get(activeCodeFile) || els.codePre.textContent || "";
-    try {
-      await navigator.clipboard.writeText(text);
-      els.copyStatus.textContent = `Copied ${activeCodeFile.replace("./", "")} (${text.length.toLocaleString()} chars)`;
-      setTimeout(() => {
-        els.copyStatus.textContent = "";
-      }, 2400);
-    } catch {
-      els.copyStatus.textContent = "Clipboard access unavailable in this context.";
     }
   });
 

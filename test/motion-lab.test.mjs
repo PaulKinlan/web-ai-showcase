@@ -517,6 +517,7 @@ test("motion-lab satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tokens,
 
   for (const [name, src] of files) {
     assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b/, `${name} must not contain raw hex colours`);
+    assert.doesNotMatch(src, /\b999px\b/, `${name} must not use 999px pill radii`);
     assert.doesNotMatch(
       src,
       /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/,
@@ -565,6 +566,10 @@ test("motion-lab satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tokens,
   assert.match(html, /initStudioBar/);
   assert.match(html, /modern-web-guidance consulted/);
   assert.match(html, /accept="image\/\*,\s*video\/\*"/);
+  assert.doesNotMatch(html, /type="file"[^>]*\bhidden\b/);
+  const runAllTag = html.match(/<button\b[^>]*id="runAllBtn"[^>]*>/)?.[0] || "";
+  assert.ok(runAllTag, "Missing #runAllBtn");
+  assert.doesNotMatch(runAllTag, /\bdisabled\b/, "#runAllBtn must start enabled on fresh visit");
   assert.match(
     html,
     /<link\b[^>]*rel="icon"[^>]*href="data:image\/svg\+xml,<svg xmlns='http:\/\/www\.w3\.org\/2000\/svg'/,
@@ -592,6 +597,7 @@ test("motion-lab satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tokens,
   assert.match(js, /getSnapshot\?\.\(\)/);
   assert.match(js, /operation [!=]== "releasing"/);
   assert.match(js, /packTeardownSeen/);
+  assert.match(js, /triggerPrimaryAction/);
   assert.match(js, /resolveTokenRgb/);
   assert.match(js, /capture:\s*true/);
   assert.match(js, /e\.defaultPrevented/);
@@ -602,6 +608,8 @@ test("motion-lab satisfies app-shell, NON_LITERAL_STAGE_PATTERNS, design tokens,
   assert.ok(existsSync(fileURLToPath(WORKER_URLS.gesture)));
 
   const css = files.find(([n]) => n === "styles.css")[1];
+  assert.match(css, /\[hidden\]\s*\{[^}]*display:\s*none\s*!important/s);
+  assert.doesNotMatch(css, /\.file-btn\s*\{[^}]*border:\s*[^;]*dashed/s);
   assert.match(css, /min-block-size:\s*44px/);
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);

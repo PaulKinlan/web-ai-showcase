@@ -22,10 +22,21 @@ let runningMode = "IMAGE";
 let delegate = "CPU";
 let lastTs = -1;
 
+function webgl2ContextAvailable() {
+  try {
+    if (typeof globalThis.OffscreenCanvas === "undefined") return false;
+    const c = new globalThis.OffscreenCanvas(2, 2);
+    const gl = c.getContext("webgl2");
+    return Boolean(gl && typeof gl.activeTexture === "function");
+  } catch {
+    return false;
+  }
+}
+
 function webgl2HardwareAvailable() {
   try {
-    if (typeof OffscreenCanvas === "undefined") return false;
-    const c = new OffscreenCanvas(2, 2);
+    if (typeof globalThis.OffscreenCanvas === "undefined") return false;
+    const c = new globalThis.OffscreenCanvas(2, 2);
     const gl = c.getContext("webgl2");
     if (!gl || typeof gl.activeTexture !== "function") return false;
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
@@ -177,6 +188,13 @@ import(PROTOCOL_URL)
                 }
                 task = await buildTask("CPU");
                 raw = runSyncInference(bitmap, wantMode, ts);
+              } else if (
+                /activeTexture|webgl/i.test(String(err?.message || err)) &&
+                !webgl2ContextAvailable()
+              ) {
+                throw new Error(
+                  "WebGL2 is disabled in this browser context — MediaPipe Tasks Vision requires WebGL2 for frame upload.",
+                );
               } else {
                 throw err;
               }

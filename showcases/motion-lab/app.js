@@ -15,7 +15,6 @@ import {
   computePostureMetrics,
   computeThereminParams,
   DEFAULT_DWELL_MS,
-  DEFAULT_PINCH_RELEASE,
   DEFAULT_PINCH_THRESHOLD,
   formatMotionCsv,
   formatMotionJson,
@@ -947,6 +946,13 @@ export function drawThereminScope(canvas, { analyser = null, theremin = null, mu
 export function initMotionLab({ createModelLoader, createModelPack, initStudioBar = null }) {
   const $ = (id) => document.getElementById(id);
 
+  if (
+    typeof globalThis.location !== "undefined" &&
+    new URLSearchParams(globalThis.location.search).get("standalone") === "1"
+  ) {
+    document.documentElement.dataset.hostMode = "standalone";
+  }
+
   const shell = initStudioBar ? initStudioBar() : { isStandalone: false };
   if (shell?.isStandalone) {
     const back = $("studioBack");
@@ -964,7 +970,12 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
   const videoMetaEl = $("videoMeta");
 
   const statusEl = $("motionStatus");
+  const motionProgress = $("motionProgress");
   const sourceMetaPill = $("sourceMetaPill");
+  const gestureBeacon = $("gestureBeacon");
+  const quickNeckOut = $("quickNeckOut");
+  const quickPinchOut = $("quickPinchOut");
+  const quickScoreOut = $("quickScoreOut");
   const diagFpsEl = $("diagFps");
   const diagPinchEl = $("diagPinch");
   const diagNeckEl = $("diagNeck");
@@ -1102,7 +1113,9 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     stageSnap: { hand: null, face: null, pose: null, gesture: null },
     stageInfo: { hand: null, face: null, pose: null, gesture: null },
     timings: { handMs: null, faceMs: null, poseMs: null, gestureMs: null, totalMs: null },
+    packSnap: null,
     packing: false,
+    pendingAnalyze: false,
 
     sourceSeq: 0,
     frameInFlight: false,
@@ -1147,6 +1160,64 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     statusEl.classList.toggle("err", tone === "err");
   }
 
+  function setInlineProgress(pct) {
+    if (!motionProgress) return;
+    if (pct === null || pct === undefined) {
+      motionProgress.hidden = true;
+      motionProgress.value = 0;
+      return;
+    }
+    motionProgress.hidden = false;
+    if (pct === "indeterminate") {
+      motionProgress.removeAttribute("value");
+    } else {
+      motionProgress.value = clamp(Math.round(pct), 0, 100);
+    }
+  }
+
+  function computePackProgressPct(packSnap) {
+    if (
+      typeof packSnap?.progress?.percent === "number" && Number.isFinite(packSnap.progress.percent)
+    ) {
+      return clamp(Math.round(packSnap.progress.percent), 0, 100);
+    }
+    const list = packSnap?.loaders || [];
+    if (!list.length) return null;
+    let sum = 0;
+    let anyProgress = false;
+    for (const l of list) {
+      if (l?.isReady || l?.state === "ready") {
+        sum += 100;
+        anyProgress = true;
+      } else if (typeof l?.progress?.ratio === "number" && Number.isFinite(l.progress.ratio)) {
+        sum += clamp(Math.round(l.progress.ratio * 100), 0, 100);
+        anyProgress = true;
+      }
+    }
+    return anyProgress ? Math.round(sum / list.length) : null;
+  }
+
+  function waitUntilSettled(target, { timeoutMs = 4000 } = {}) {
+    return new Promise((resolve) => {
+      const snap = target?.getSnapshot?.();
+      if (!snap || snap.state !== "checking") {
+        resolve(snap || null);
+        return;
+      }
+      let unsub = null;
+      let timer = null;
+      const finish = (s) => {
+        if (timer) clearTimeout(timer);
+        unsub?.();
+        resolve(s);
+      };
+      timer = setTimeout(() => finish(target.getSnapshot?.() || null), timeoutMs);
+      unsub = target.subscribe?.((next) => {
+        if (next && next.state !== "checking") finish(next);
+      });
+    });
+  }
+
   function pushActionLog(msg) {
     const stamp = new Date().toLocaleTimeString([], {
       hour: "2-digit",
@@ -1172,8 +1243,46 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
 
   function syncControls() {
     const readyAny = anyStageReady();
-    runAllBtn.disabled = !readyAny || state.camOn || state.hasInputError;
-    webcamBtn.textContent = state.camOn ? "Stop Webcam" : "Start Live Webcam";
+    const pSnap = state.packSnap || packBar?.getSnapshot?.() || null;
+
+    if (state.hasInputError) {
+      runAllBtn.disabled = true;
+      runAllBtn.textContent = "Analyze Frame";
+    } else if (state.packing) {
+      runAllBtn.disabled = true;
+      const pct = computePackProgressPct(pSnap);
+      runAllBtn.textContent = pct != null && pct > 0
+        ? `Loading Models (${pct}%)…`
+        : "Loading Models…";
+    } else if (!readyAny) {
+      runAllBtn.disabled = false;
+      const cachedOnly = Boolean(
+        pSnap && (pSnap.primaryAction?.kind === "load" ||
+          (pSnap.downloadCount === 0 && pSnap.releasedCount > 0)),
+      );
+      if (cachedOnly) {
+        runAllBtn.textContent = state.camOn
+          ? "Reload AI Tracking (0 B)"
+          : "Load Models & Analyze (0 B)";
+      } else if (pSnap?.state === "partial-error" || pSnap?.primaryAction?.kind === "retry") {
+        runAllBtn.textContent = state.camOn
+          ? "Retry AI Tracking (~30 MB)"
+          : "Retry AI & Analyze (~30 MB)";
+      } else {
+        const mb = pSnap?.remainingDownloadMB > 0 ? Math.round(pSnap.remainingDownloadMB) : 30;
+        runAllBtn.textContent = state.camOn
+          ? `Enable AI Tracking (~${mb} MB)`
+          : `Enable AI & Analyze (~${mb} MB)`;
+      }
+    } else if (state.camOn) {
+      runAllBtn.disabled = true;
+      runAllBtn.textContent = "Live Tracking Active";
+    } else {
+      runAllBtn.disabled = false;
+      runAllBtn.textContent = "Analyze Frame";
+    }
+
+    webcamBtn.textContent = state.camOn ? "Stop Webcam" : "Start Webcam";
     webcamBtn.setAttribute("aria-pressed", String(state.camOn));
 
     videoBar.hidden = state.sourceKind !== "video";
@@ -1263,34 +1372,65 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     }
 
     if (state.lastPinch?.detected) {
-      diagPinchEl.textContent = state.lastPinch.isPinching
+      const pinchLabel = state.lastPinch.isPinching
         ? `PINCH (${state.lastPinch.pinchRatio})`
         : `Open (${state.lastPinch.pinchRatio})`;
+      diagPinchEl.textContent = pinchLabel;
       diagPinchEl.className = state.lastPinch.isPinching ? "good" : "";
+      if (quickPinchOut) {
+        quickPinchOut.textContent = pinchLabel;
+        quickPinchOut.className = state.lastPinch.isPinching ? "good" : "";
+      }
     } else if (state.lastGesture?.categoryName) {
-      diagPinchEl.textContent = `${state.lastGesture.categoryName} (${
+      const gLabel = `${state.lastGesture.categoryName} (${
         Math.round((state.lastGesture.score || 0) * 100)
       }%)`;
+      diagPinchEl.textContent = gLabel;
       diagPinchEl.className = "";
+      if (quickPinchOut) {
+        quickPinchOut.textContent = gLabel;
+        quickPinchOut.className = "";
+      }
     } else {
       diagPinchEl.textContent = "–";
       diagPinchEl.className = "";
+      if (quickPinchOut) {
+        quickPinchOut.textContent = "–";
+        quickPinchOut.className = "";
+      }
     }
 
     if (state.lastPosture?.detected) {
-      diagNeckEl.textContent = `${state.lastPosture.neckInclinationDeg}°`;
-      diagNeckEl.className = state.lastPosture.tier === "good"
+      const tierCls = state.lastPosture.tier === "good"
         ? "good"
         : state.lastPosture.tier === "warn"
         ? "warn"
         : "bad";
+      diagNeckEl.textContent = `${state.lastPosture.neckInclinationDeg}°`;
+      diagNeckEl.className = tierCls;
       diagTiltEl.textContent = state.lastPosture.shoulderTiltDeg != null
         ? `${state.lastPosture.shoulderTiltDeg}°`
         : "–";
+      if (quickNeckOut) {
+        quickNeckOut.textContent = `${state.lastPosture.neckInclinationDeg}°`;
+        quickNeckOut.className = tierCls;
+      }
+      if (quickScoreOut) {
+        quickScoreOut.textContent = `${state.lastPosture.score}/100`;
+        quickScoreOut.className = tierCls;
+      }
     } else {
       diagNeckEl.textContent = "–";
       diagNeckEl.className = "";
       diagTiltEl.textContent = "–";
+      if (quickNeckOut) {
+        quickNeckOut.textContent = "–";
+        quickNeckOut.className = "";
+      }
+      if (quickScoreOut) {
+        quickScoreOut.textContent = "–";
+        quickScoreOut.className = "";
+      }
     }
 
     const th = state.lastTheremin;
@@ -1305,9 +1445,9 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
       postureVerdictCard.dataset.tier = "idle";
       postureVerdictTitle.textContent = state.ready.pose
         ? "No full torso/shoulders detected yet"
-        : "Load Pose Landmarker below for posture coaching";
+        : "Ready for posture tracking";
       postureVerdictCue.textContent = p?.cue ||
-        "Select Yoga Alignment or Runner Stride, or enable Live Webcam.";
+        "Click Enable AI & Analyze (~30 MB) above, select Yoga Alignment or Runner Stride, or start Live Webcam.";
       postureNeckOut.textContent = "–";
       postureTiltOut.textContent = "–";
       postureLeanOut.textContent = "–";
@@ -1340,7 +1480,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
           class: "muted",
           textContent: state.ready.face
             ? "Run on Smile Portrait or webcam to inspect top 8 ARKit blendshapes."
-            : "Load Face Landmarker below to inspect live expression blendshapes.",
+            : "Click Enable AI & Analyze (~30 MB) above to inspect live ARKit expression blendshapes.",
         }),
       );
     } else {
@@ -1367,14 +1507,14 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     }
 
     const gTop = state.lastGesture;
+    const gestureActive = Boolean(gTop?.categoryName && gTop.categoryName !== "None");
+    if (gestureBeacon) gestureBeacon.dataset.active = String(gestureActive);
     if (gTop?.categoryName) {
       gestureReadoutEl.textContent = `Gesture: ${gTop.categoryName.replace(/_/g, " ")} (${
         Math.round((gTop.score || 0) * 100)
       }%)`;
     } else {
-      gestureReadoutEl.textContent = state.ready.gesture
-        ? "Gesture: None"
-        : "Gesture idle";
+      gestureReadoutEl.textContent = state.ready.gesture ? "Gesture: None" : "Gesture idle";
     }
   }
 
@@ -1938,7 +2078,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     }
     if (!src) return null;
     if (!anyStageReady()) {
-      setStatus("Load the tracking models in Engine & Local Models below to analyze this frame.");
+      setStatus("Click Enable AI & Analyze (~30 MB) above to download and run local tracking.");
       return null;
     }
     setStatus("Running ready MediaPipe detectors off-thread…");
@@ -2114,7 +2254,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
         await runActiveFrame();
       } else {
         setStatus(
-          `${plate.label} ready (${im.naturalWidth}×${im.naturalHeight}). Load the tracking models below to detect landmarks.`,
+          `${plate.label} ready (${im.naturalWidth}×${im.naturalHeight}). Click Enable AI & Analyze (~30 MB) above to detect landmarks.`,
         );
       }
       return { ok: true, plateId: plate.id };
@@ -2351,25 +2491,106 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     });
     let packTeardownSeen = false;
     packBar.subscribe((packSnap) => {
+      state.packSnap = packSnap;
       const wasPacking = state.packing;
       const isBusy = packSnap.state === "busy";
       if (isBusy) {
         const anyTeardown = Boolean(
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
-        if (anyTeardown) packTeardownSeen = true;
+        if (anyTeardown) {
+          packTeardownSeen = true;
+          setInlineProgress(null);
+        } else {
+          const pct = computePackProgressPct(packSnap);
+          setInlineProgress(pct != null && pct > 0 ? pct : "indeterminate");
+          setStatus(
+            packSnap.statusText ||
+              (pct != null && pct > 0
+                ? `Loading local MediaPipe models (${pct}%)…`
+                : "Initialising local MediaPipe workers…"),
+          );
+        }
       }
       state.packing = isBusy;
       if (wasPacking && !state.packing) {
+        setInlineProgress(null);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
-        if (wasTeardown) return;
+        state.pendingAnalyze = false;
+        if (wasTeardown) {
+          syncControls();
+          return;
+        }
+        if (packSnap.state === "partial-error" && !anyStageReady()) {
+          setStatus(
+            "Model download or initialisation failed. Click Retry AI & Analyze above.",
+            "err",
+          );
+          syncControls();
+          return;
+        }
         queueMicrotask(() => {
           if (state.packing || state.hasInputError || state.camOn) return;
           if (anyStageReady()) void runActiveFrame();
         });
       }
+      syncControls();
     });
+  }
+
+  async function ensurePackAndAnalyze() {
+    if (state.hasInputError) return null;
+    if (anyStageReady() && !state.packing) {
+      if (state.camOn) {
+        setStatus("Live webcam tracking active — 100% on-device inference.", "ok");
+        return { ok: true, live: true };
+      }
+      return await runActiveFrame();
+    }
+    if (!packBar || typeof packBar.triggerPrimaryAction !== "function") {
+      setStatus("Load the tracking models in Engine & Local Models below to analyze this frame.");
+      return null;
+    }
+
+    const snap = await waitUntilSettled(packBar);
+    if (anyStageReady() && !state.packing) {
+      return state.camOn ? { ok: true, live: true } : await runActiveFrame();
+    }
+    if (snap?.state === "unsupported" && !snap?.primaryAction) {
+      setStatus("Local MediaPipe models are unsupported on this device.", "err");
+      return null;
+    }
+
+    state.pendingAnalyze = !state.camOn;
+    setInlineProgress("indeterminate");
+    const cachedOnly = Boolean(
+      snap && (snap.primaryAction?.kind === "load" ||
+        (snap.downloadCount === 0 && snap.releasedCount > 0)),
+    );
+    setStatus(
+      cachedOnly
+        ? "Reloading cached MediaPipe models (~0 B download)…"
+        : "Downloading local MediaPipe models (~30 MB)…",
+    );
+    syncControls();
+
+    try {
+      await Promise.resolve().then(() => packBar.triggerPrimaryAction());
+    } catch (err) {
+      state.pendingAnalyze = false;
+      setInlineProgress(null);
+      setStatus(`Model load failed: ${String(err?.message || err)}`, "err");
+      syncControls();
+      return null;
+    }
+
+    if (anyStageReady() && !state.packing && state.pendingAnalyze && !state.camOn) {
+      state.pendingAnalyze = false;
+      setInlineProgress(null);
+      return await runActiveFrame();
+    }
+    return null;
   }
 
   // ── Sample Strip & UI Event Wiring ─────────────────────────────────────────
@@ -2414,7 +2635,7 @@ export function initMotionLab({ createModelLoader, createModelPack, initStudioBa
     void toggleWebcam();
   });
   runAllBtn.addEventListener("click", () => {
-    void runActiveFrame();
+    void ensurePackAndAnalyze();
   });
 
   videoPlayBtn.addEventListener("click", async () => {

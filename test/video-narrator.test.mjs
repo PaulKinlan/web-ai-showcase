@@ -463,6 +463,7 @@ test("video-narrator satisfies app-shell, zero hex/innerHTML/pins, 3 reused work
 
   for (const [name, src] of files) {
     assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b/, `${name} must not contain raw hex`);
+    assert.doesNotMatch(src, /\b999px\b/, `${name} must not use 999px pill radii`);
     assert.doesNotMatch(
       src,
       /\.innerHTML\b|outerHTML\s*=|insertAdjacentHTML/,
@@ -520,6 +521,11 @@ test("video-narrator satisfies app-shell, zero hex/innerHTML/pins, 3 reused work
   assert.match(html, /initStudioBar/);
   assert.match(html, /modern-web-guidance consulted/);
   assert.doesNotMatch(html, /type="file"[^>]*\bhidden\b/);
+  for (const id of ["runPipelineBtn", "detectShotsBtn", "captionAllBtn", "narrateAllBtn"]) {
+    const tag = html.match(new RegExp(`<button\\b[^>]*id="${id}"[^>]*>`))?.[0] || "";
+    assert.ok(tag, `Missing #${id}`);
+    assert.doesNotMatch(tag, /\bdisabled\b/, `#${id} must start enabled on fresh visit`);
+  }
 
   const blocks = [
     ...html.matchAll(/<details\s+class="show-code"([\s\S]*?)>\s*<summary>([\s\S]*?)<\/summary>/g),
@@ -550,6 +556,7 @@ test("video-narrator satisfies app-shell, zero hex/innerHTML/pins, 3 reused work
   assert.match(js, /getSnapshot\?\.\(\)/);
   assert.match(js, /clearInputError/);
   assert.match(js, /createCamGuard/);
+  assert.match(js, /triggerPrimaryAction/);
   assert.doesNotMatch(
     js,
     /stopPropagation\s*\(/,

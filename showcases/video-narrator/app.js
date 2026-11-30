@@ -828,6 +828,13 @@ function waitForVideoMetadata(video, timeoutMs = 8000) {
 export function initVideoNarrator({ createModelLoader, createModelPack, initStudioBar }) {
   const $ = (id) => document.getElementById(id);
 
+  if (
+    typeof globalThis.location !== "undefined" &&
+    new URLSearchParams(globalThis.location.search).get("standalone") === "1"
+  ) {
+    document.documentElement.dataset.hostMode = "standalone";
+  }
+
   initStudioBar?.();
 
   const workspaceFrame = $("workspaceFrame");
@@ -976,6 +983,7 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     timings: { stage1Ms: null, stage2Ms: null, stage3Ms: null },
 
     packing: false,
+    pendingAction: null,
     readingFile: false,
     hasInputError: false,
     inputErrorMsg: null,
@@ -1189,7 +1197,7 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     if (!cue) {
       adShotBadge.textContent = "Ready";
       adCaptionText.textContent =
-        "Enable local models below and generate narration to detect scene cuts, write alt text, and synthesize spoken Audio Descriptions.";
+        "Click Download & Generate (~300 MB) above to detect scene cuts, stream scene descriptions, and synthesize spoken Audio Descriptions.";
       adBar.classList.remove("is-speaking");
       activeShotPill.textContent = "Shot –";
       return;
@@ -1599,10 +1607,79 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     const hasCaptions = state.cues.some((c) => String(c.text || "").trim().length > 0);
     const hasAudio = state.cues.some((c) => c.pcm && c.pcm.length > 0);
 
-    runPipelineBtn.disabled = blocked || !state.ready.stage1;
-    detectShotsBtn.disabled = blocked || !state.ready.stage1;
-    captionAllBtn.disabled = blocked || !state.ready.stage2 || !hasCues;
-    narrateAllBtn.disabled = blocked || !state.ready.stage3 || !hasCaptions;
+    const packSnap = packBar?.getSnapshot?.() || null;
+    const s1Snap = state.stageSnap.stage1 || loaders.stage1?.getSnapshot?.() || null;
+    const s2Snap = state.stageSnap.stage2 || loaders.stage2?.getSnapshot?.() || null;
+    const s3Snap = state.stageSnap.stage3 || loaders.stage3?.getSnapshot?.() || null;
+    const s1Busy = Boolean(s1Snap?.isBusy);
+    const s2Busy = Boolean(s2Snap?.isBusy);
+    const s3Busy = Boolean(s3Snap?.isBusy);
+    const anyModelBusy = state.packing || s1Busy || s2Busy || s3Busy;
+    const allReady = state.ready.stage1 && state.ready.stage2 && state.ready.stage3;
+    const remainingMB = Math.round(
+      packSnap?.remainingDownloadMB > 0
+        ? packSnap.remainingDownloadMB
+        : (state.ready.stage1 ? 0 : DINOV3_SIZE_MB) +
+          (state.ready.stage2 ? 0 : CAPTION_SIZE_MB) +
+          (state.ready.stage3 ? 0 : TTS_SIZE_MB),
+    );
+    const allCachedOrReady = Boolean(
+      packSnap && packSnap.downloadCount === 0 && packSnap.releasedCount > 0,
+    );
+
+    runPipelineBtn.disabled = blocked || anyModelBusy;
+    if (anyModelBusy) {
+      const pct = packSnap?.progress?.percent;
+      runPipelineBtn.textContent = pct != null
+        ? `Preparing models (${pct}%)…`
+        : "Preparing models…";
+    } else if (allReady) {
+      runPipelineBtn.textContent = "Generate Narration";
+    } else if (allCachedOrReady) {
+      runPipelineBtn.textContent = "Load & Generate (0 B)";
+    } else if (state.ready.stage1) {
+      runPipelineBtn.textContent = remainingMB > 0
+        ? `Generate & Fetch (~${remainingMB} MB)`
+        : "Generate Narration";
+    } else {
+      runPipelineBtn.textContent = `Download & Generate (~${
+        Math.round(remainingMB || TOTAL_PACK_SIZE_MB)
+      } MB)`;
+    }
+
+    detectShotsBtn.disabled = blocked || anyModelBusy;
+    if (s1Busy) {
+      detectShotsBtn.textContent = "Loading DINOv3…";
+    } else if (state.ready.stage1) {
+      detectShotsBtn.textContent = "Detect Cuts";
+    } else if (s1Snap?.isReleased) {
+      detectShotsBtn.textContent = "Load & Detect Cuts (0 B)";
+    } else {
+      detectShotsBtn.textContent = `Detect Cuts (~${Math.round(DINOV3_SIZE_MB)} MB)`;
+    }
+
+    captionAllBtn.disabled = blocked || anyModelBusy;
+    if (s2Busy) {
+      captionAllBtn.textContent = "Loading ViT-GPT2…";
+    } else if (state.ready.stage2) {
+      captionAllBtn.textContent = "Describe Scenes";
+    } else if (s2Snap?.isReleased) {
+      captionAllBtn.textContent = "Load & Describe (0 B)";
+    } else {
+      captionAllBtn.textContent = `Describe (~${Math.round(CAPTION_SIZE_MB)} MB)`;
+    }
+
+    narrateAllBtn.disabled = blocked || anyModelBusy;
+    if (s3Busy) {
+      narrateAllBtn.textContent = "Loading KittenTTS…";
+    } else if (state.ready.stage3) {
+      narrateAllBtn.textContent = "Synthesize Voice";
+    } else if (s3Snap?.isReleased) {
+      narrateAllBtn.textContent = "Load & Narrate (0 B)";
+    } else {
+      narrateAllBtn.textContent = `Narrate (~${Math.round(TTS_SIZE_MB)} MB)`;
+    }
+
     stitchWavBtn.disabled = blocked || !hasAudio;
 
     playBtn.disabled = state.readingFile || state.hasInputError || camGuard.recording;
@@ -1992,7 +2069,7 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
         `Loaded “${reel.label}” (${reel.durationSec.toFixed(1)}s · 4 scenes). ${
           state.ready.stage1
             ? "Click 'Generate Narration' or let auto-run detect scene cuts."
-            : "Enable local models below to detect scene cuts, describe scenes, and narrate."
+            : "Click Download & Generate (~300 MB) above — or Detect Cuts (~22 MB) — to begin locally."
         }`,
       );
       renderAll();
@@ -2601,7 +2678,7 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     state.ready[stageId] = true;
     state.stageInfo[stageId] = info;
     syncControls();
-    if (state.hasInputError || state.readingFile || state.packing) return;
+    if (state.hasInputError || state.readingFile || state.packing || state.pendingAction) return;
     scheduleAutoRun();
   }
 
@@ -2726,8 +2803,181 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     ldr.subscribe((snap) => {
       state.stageSnap[id] = snap;
       state.ready[id] = Boolean(snap?.isReady);
+      if (!state.packing && snap?.isBusy) {
+        const isTeardown = snap.operation === "releasing" || snap.operation === "clearing";
+        if (!isTeardown) {
+          const ratio = snap.progress?.ratio;
+          if (ratio != null && Number.isFinite(ratio)) {
+            setBatchProgress(Math.round(ratio * 100), 100);
+          } else {
+            batchProgress.hidden = false;
+            batchProgress.removeAttribute("value");
+          }
+          setStatus(
+            `${STAGE_LABELS[id]}: ${
+              snap.operation === "initialising" ? "initialising" : "downloading"
+            } locally…`,
+          );
+        }
+      } else if (!state.packing && !anyBusy()) {
+        setBatchProgress(0, 0);
+      }
       syncControls();
     });
+  }
+
+  async function waitUntilSettled(target) {
+    if (!target || target.getSnapshot?.().state !== "checking") return;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        unsub?.();
+        resolve();
+      }, 3000);
+      const unsub = target.subscribe?.((s) => {
+        if (s.state !== "checking") {
+          clearTimeout(timer);
+          unsub?.();
+          resolve();
+        }
+      });
+    });
+  }
+
+  async function executePendingAction(action) {
+    if (!action || state.hasInputError || state.readingFile || anyBusy()) return;
+    if (action === "pipeline") {
+      await runFullPipeline();
+      return;
+    }
+    if (action === "stage1") {
+      await runStage1ShotDetection();
+      return;
+    }
+    if (action === "stage2") {
+      if (!state.cues.length && state.ready.stage1) {
+        const s1 = await runStage1ShotDetection();
+        if (!s1 || state.pageUnloading) return;
+      }
+      if (state.ready.stage2 && state.cues.length > 0) {
+        await runStage2CaptionAll();
+      }
+      return;
+    }
+    if (action === "stage3") {
+      if (!state.cues.length && state.ready.stage1) {
+        const s1 = await runStage1ShotDetection();
+        if (!s1 || state.pageUnloading) return;
+      }
+      const hasCaptions = state.cues.some((c) => String(c.text || "").trim().length > 0);
+      if (!hasCaptions && state.ready.stage2 && state.cues.length > 0) {
+        const s2 = await runStage2CaptionAll();
+        if (!s2 || state.pageUnloading) return;
+      }
+      if (state.ready.stage3 && state.cues.some((c) => String(c.text || "").trim().length > 0)) {
+        await runStage3NarrateAll();
+      }
+    }
+  }
+
+  async function ensureModelsAndRun(mode) {
+    if (state.hasInputError || state.readingFile || anyBusy() || state.packing) return;
+
+    if (mode === "stage1") {
+      if (state.ready.stage1) {
+        await runStage1ShotDetection();
+        return;
+      }
+      if (loaders.stage1?.triggerPrimaryAction) {
+        await waitUntilSettled(loaders.stage1);
+        if (state.ready.stage1) {
+          await runStage1ShotDetection();
+          return;
+        }
+        state.pendingAction = "stage1";
+        setStatus(
+          `Downloading Stage 1 · DINOv3 Shot-Cut Detector (~${Math.round(DINOV3_SIZE_MB)} MB)…`,
+        );
+        syncControls();
+        await loaders.stage1.triggerPrimaryAction();
+        if (state.ready.stage1 && state.pendingAction === "stage1") {
+          state.pendingAction = null;
+          await executePendingAction("stage1");
+        }
+      }
+      return;
+    }
+
+    if (mode === "stage2") {
+      if (state.ready.stage2 && state.cues.length > 0) {
+        await runStage2CaptionAll();
+        return;
+      }
+      if (state.cues.length > 0 && loaders.stage2?.triggerPrimaryAction) {
+        await waitUntilSettled(loaders.stage2);
+        if (state.ready.stage2) {
+          await runStage2CaptionAll();
+          return;
+        }
+        state.pendingAction = "stage2";
+        setStatus(
+          `Downloading Stage 2 · ViT-GPT2 Scene Captioner (~${Math.round(CAPTION_SIZE_MB)} MB)…`,
+        );
+        syncControls();
+        await loaders.stage2.triggerPrimaryAction();
+        if (state.ready.stage2 && state.pendingAction === "stage2") {
+          state.pendingAction = null;
+          await executePendingAction("stage2");
+        }
+        return;
+      }
+    }
+
+    if (mode === "stage3") {
+      const hasCaptions = state.cues.some((c) => String(c.text || "").trim().length > 0);
+      if (state.ready.stage3 && hasCaptions) {
+        await runStage3NarrateAll();
+        return;
+      }
+      if (hasCaptions && loaders.stage3?.triggerPrimaryAction) {
+        await waitUntilSettled(loaders.stage3);
+        if (state.ready.stage3) {
+          await runStage3NarrateAll();
+          return;
+        }
+        state.pendingAction = "stage3";
+        setStatus(
+          `Downloading Stage 3 · KittenTTS Nano 0.8 (~${Math.round(TTS_SIZE_MB)} MB)…`,
+        );
+        syncControls();
+        await loaders.stage3.triggerPrimaryAction();
+        if (state.ready.stage3 && state.pendingAction === "stage3") {
+          state.pendingAction = null;
+          await executePendingAction("stage3");
+        }
+        return;
+      }
+    }
+
+    const allReady = state.ready.stage1 && state.ready.stage2 && state.ready.stage3;
+    if (allReady) {
+      await executePendingAction(mode);
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      await waitUntilSettled(packBar);
+      if (state.ready.stage1 && state.ready.stage2 && state.ready.stage3) {
+        await executePendingAction(mode);
+        return;
+      }
+      state.pendingAction = mode;
+      setStatus(
+        `Downloading local narration models (~${
+          Math.round(TOTAL_PACK_SIZE_MB)
+        } MB, cached locally for offline reuse)…`,
+      );
+      syncControls();
+      await packBar.triggerPrimaryAction();
+    }
   }
 
   const packMount = document.querySelector("[data-model-pack]");
@@ -2748,20 +2998,43 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
         const anyTeardown = Boolean(
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
-        if (anyTeardown) packTeardownSeen = true;
+        if (anyTeardown) {
+          packTeardownSeen = true;
+        } else {
+          if (packSnap.progress?.percent != null) {
+            setBatchProgress(packSnap.progress.percent, 100);
+          } else {
+            batchProgress.hidden = false;
+            batchProgress.removeAttribute("value");
+          }
+          setStatus(
+            packSnap.activeStageText ||
+              `Preparing local narration models (${packSnap.readyCount}/${packSnap.total} ready)…`,
+          );
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        setBatchProgress(0, 0);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
-        if (wasTeardown) return;
+        if (wasTeardown) {
+          state.pendingAction = null;
+          return;
+        }
         const pSnap = packBar?.getSnapshot?.();
         if (pSnap?.state === "ready") {
+          const pending = state.pendingAction;
+          state.pendingAction = null;
           queueMicrotask(() => {
             if (!state.packing && !state.hasInputError && !state.readingFile && !anyBusy()) {
-              scheduleAutoRun();
+              if (pending) void executePendingAction(pending);
+              else scheduleAutoRun();
             }
           });
+        } else {
+          state.pendingAction = null;
         }
       }
     });
@@ -2792,10 +3065,10 @@ export function initVideoNarrator({ createModelLoader, createModelPack, initStud
     syncControls();
   });
 
-  runPipelineBtn.addEventListener("click", () => void runFullPipeline());
-  detectShotsBtn.addEventListener("click", () => void runStage1ShotDetection());
-  captionAllBtn.addEventListener("click", () => void runStage2CaptionAll());
-  narrateAllBtn.addEventListener("click", () => void runStage3NarrateAll());
+  runPipelineBtn.addEventListener("click", () => void ensureModelsAndRun("pipeline"));
+  detectShotsBtn.addEventListener("click", () => void ensureModelsAndRun("stage1"));
+  captionAllBtn.addEventListener("click", () => void ensureModelsAndRun("stage2"));
+  narrateAllBtn.addEventListener("click", () => void ensureModelsAndRun("stage3"));
 
   playBtn.addEventListener("click", () => {
     if (state.playing) stopPlayback({ resetToStart: false });
