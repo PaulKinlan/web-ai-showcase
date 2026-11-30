@@ -91,6 +91,17 @@ export function escapeHTML(s) {
 
 /** Shared inline styles for the captioning widgets (dropzone, caption box, token trace). */
 export const CAP_CSS = `
+[hidden] { display: none !important; }
+main, section, .panel, .field-row > * { min-inline-size: 0; }
+canvas, img, video, svg { max-inline-size: 100%; }
+button, .button, .chip, select,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-block-size: 44px;
+}
+button, .button, .chip, select {
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+}
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);
@@ -132,14 +143,15 @@ export const CAP_CSS = `
 .token-trace .tok small { color: var(--muted); margin-inline-start: .3rem; }
 .field-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .6rem 0; }
 .chip {
-  font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+  font: inherit; font-size: .78rem; padding: .45rem .85rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
 }
 .chip:hover { border-color: var(--accent); }
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td {
   text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono); overflow-wrap: anywhere;
 }
 .inside-table th { color: var(--muted); font-weight: 600; }
 .code-snippet { font-family: var(--font-mono); font-size: .82rem; background: var(--bg-raised);

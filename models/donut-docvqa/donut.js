@@ -104,16 +104,27 @@ export const DONUT_CSS = `
 }
 .dropzone.drag { border-color: var(--accent); background: var(--bg-secondary); }
 .dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+main, section, .panel, .field-row > *, .q-row > * { min-inline-size: 0; }
+canvas, img, video, svg { max-inline-size: 100%; }
+button, .button, .chip, select,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-block-size: 44px;
+}
+button, .button, .chip, select {
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+}
 .sample-strip { display: flex; gap: .5rem; flex-wrap: wrap; margin: .5rem 0; }
 .sample-thumb {
   block-size: 68px; max-inline-size: 90px; object-fit: cover; object-position: top;
-  border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 2px; background: #fff;
+  border-radius: 6px; border: 2px solid transparent; cursor: pointer; padding: 2px; background: white;
 }
 .sample-thumb.active { border-color: var(--accent); }
 .sample-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .doc-wrap { position: relative; display: inline-block; max-inline-size: 100%; }
 .doc-img { max-inline-size: 100%; max-block-size: 360px; border-radius: 8px; display: block;
-  background: #fff; border: 1px solid var(--border); }
+  background: white; border: 1px solid var(--border); }
 .answer-box {
   font-family: var(--font-display, Georgia, serif); font-size: 1.3rem; line-height: 1.4;
   padding: .8rem 1rem; border-radius: var(--radius); background: var(--bg-raised);
@@ -123,12 +134,13 @@ export const DONUT_CSS = `
   animation: dqblink 1s steps(2) infinite; }
 @keyframes dqblink { 50% { opacity: 0; } }
 .q-row { display: flex; gap: .5rem; flex-wrap: wrap; margin: .5rem 0; }
-.q-row input[type="text"] { flex: 1 1 200px; font: inherit; padding: .4rem .5rem;
+.q-row input[type="text"] { flex: 1 1 min(100%, 200px); min-inline-size: 0; font: inherit; padding: .5rem .65rem;
   border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); color: var(--color); }
 .preset-qs { display: flex; gap: .4rem; flex-wrap: wrap; margin: .4rem 0; }
 .chip {
-  font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+  font: inherit; font-size: .78rem; padding: .45rem .85rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
 }
 .chip:hover { border-color: var(--accent); }
 .chip[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-secondary); }
@@ -147,7 +159,7 @@ export const DONUT_CSS = `
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td {
   text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono); overflow-wrap: anywhere;
 }
 .inside-table th { color: var(--muted); font-weight: 600; }
 .tmpl { font-family: var(--font-mono); font-size: .82rem; background: var(--bg-raised);

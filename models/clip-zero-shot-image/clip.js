@@ -112,18 +112,36 @@ export function renderBars(container, items, { showCosine = false } = {}) {
       const row = document.createElement("div");
       row.className = "bar-row" + (it.label === top ? " bar-top" : "");
       const pct = (it.prob * 100).toFixed(1);
-      const meta = showCosine && it.cosine != null
-        ? `<span class="bar-cos">cos ${it.cosine.toFixed(3)}</span>`
-        : "";
-      row.innerHTML = `
-        <div class="bar-head">
-          <span class="bar-label">${escapeHTML(it.label)}</span>
-          <span class="bar-val">${meta}${pct}%</span>
-        </div>
-        <div class="bar-track" role="meter" aria-valuemin="0" aria-valuemax="100"
-             aria-valuenow="${pct}" aria-label="${escapeHTML(it.label)}: ${pct} percent">
-          <div class="bar-fill" style="inline-size:${pct}%"></div>
-        </div>`;
+
+      const head = document.createElement("div");
+      head.className = "bar-head";
+      const lbl = document.createElement("span");
+      lbl.className = "bar-label";
+      lbl.textContent = it.label;
+      const val = document.createElement("span");
+      val.className = "bar-val";
+      if (showCosine && it.cosine != null) {
+        const cos = document.createElement("span");
+        cos.className = "bar-cos";
+        cos.textContent = `cos ${it.cosine.toFixed(3)}`;
+        val.append(cos);
+      }
+      val.append(`${pct}%`);
+      head.append(lbl, val);
+
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      track.setAttribute("role", "meter");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", pct);
+      track.setAttribute("aria-label", `${it.label}: ${pct} percent`);
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.style.inlineSize = `${pct}%`;
+      track.append(fill);
+
+      row.append(head, track);
       return row;
     }),
   );
@@ -137,6 +155,17 @@ export function escapeHTML(s) {
 
 /** Shared inline styles for the CLIP-specific widgets (bars, dropzone). Injected once per page. */
 export const CLIP_CSS = `
+[hidden] { display: none !important; }
+main, section, .panel, .field-row > *, .bar-head { min-inline-size: 0; }
+canvas, img, video, svg { max-inline-size: 100%; }
+button, .button, .chip, select,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-block-size: 44px;
+}
+button, .button, .chip, select {
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+}
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);
@@ -160,7 +189,7 @@ export const CLIP_CSS = `
 .bars { display: flex; flex-direction: column; gap: .55rem; margin-top: .5rem; }
 .bar-row { }
 .bar-head { display: flex; justify-content: space-between; gap: .5rem; font-size: .85rem; }
-.bar-label { font-family: var(--font-body); }
+.bar-label { font-family: var(--font-body); overflow-wrap: anywhere; }
 .bar-val { font-family: var(--font-mono); color: var(--muted); white-space: nowrap; }
 .bar-cos { margin-inline-end: .5rem; opacity: .8; }
 .bar-track {
@@ -174,22 +203,23 @@ export const CLIP_CSS = `
 .bar-top .bar-fill { background: var(--accent); }
 .bar-top .bar-label { font-weight: 600; }
 .field-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .6rem 0; }
-.field-row label { display: flex; flex-direction: column; gap: .25rem; font-size: .82rem; flex: 1 1 240px; }
-.field-row input[type=text] { inline-size: 100%; }
+.field-row label { display: flex; flex-direction: column; gap: .25rem; font-size: .82rem; flex: 1 1 min(100%, 240px); min-inline-size: 0; }
+.field-row input[type=text], .field-row input[type=range] { inline-size: 100%; }
 .readout {
   display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem;
 }
 .readout b { color: var(--color); font-weight: 600; }
 .chip {
-  font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+  font: inherit; font-size: .78rem; padding: .45rem .85rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
 }
 .chip:hover { border-color: var(--accent); }
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td {
   text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono); overflow-wrap: anywhere;
 }
 .inside-table th { color: var(--muted); font-weight: 600; }
 `;

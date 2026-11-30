@@ -118,21 +118,43 @@ export function renderSigmoidBars(
       row.className = "bar-row" + (match ? " bar-top" : "");
       const pct = (it.prob * 100).toFixed(2);
       const rel = (it.prob / maxProb) * 100;
-      const meta = showCosine && it.cosine != null
-        ? `<span class="bar-cos">cos ${it.cosine.toFixed(3)}</span>`
-        : "";
-      const tick = match ? '<span class="bar-match" aria-hidden="true">✓</span> ' : "";
-      row.innerHTML = `
-        <div class="bar-head">
-          <span class="bar-label">${tick}${escapeHTML(it.label)}</span>
-          <span class="bar-val">${meta}${pct}%</span>
-        </div>
-        <div class="bar-track" role="meter" aria-valuemin="0" aria-valuemax="100"
-             aria-valuenow="${pct}" aria-label="${
-        escapeHTML(it.label)
-      }: ${pct} percent independent probability">
-          <div class="bar-fill" style="inline-size:${rel.toFixed(1)}%"></div>
-        </div>`;
+
+      const head = document.createElement("div");
+      head.className = "bar-head";
+      const lbl = document.createElement("span");
+      lbl.className = "bar-label";
+      if (match) {
+        const tick = document.createElement("span");
+        tick.className = "bar-match";
+        tick.setAttribute("aria-hidden", "true");
+        tick.textContent = "✓";
+        lbl.append(tick, " ");
+      }
+      lbl.append(it.label);
+      const val = document.createElement("span");
+      val.className = "bar-val";
+      if (showCosine && it.cosine != null) {
+        const cos = document.createElement("span");
+        cos.className = "bar-cos";
+        cos.textContent = `cos ${it.cosine.toFixed(3)}`;
+        val.append(cos);
+      }
+      val.append(`${pct}%`);
+      head.append(lbl, val);
+
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      track.setAttribute("role", "meter");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", pct);
+      track.setAttribute("aria-label", `${it.label}: ${pct} percent independent probability`);
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.style.inlineSize = `${rel.toFixed(1)}%`;
+      track.append(fill);
+
+      row.append(head, track);
       return row;
     }),
   );
@@ -146,6 +168,17 @@ export function escapeHTML(s) {
 
 /** Shared inline styles for the SigLIP 2 widgets (bars, dropzone, threshold). Injected once. */
 export const SIGLIP2_CSS = `
+[hidden] { display: none !important; }
+main, section, .panel, .grid-2 > *, .field-row > *, .bar-head { min-inline-size: 0; }
+canvas, img, video, svg { max-inline-size: 100%; }
+button, .button, .chip, select,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-block-size: 44px;
+}
+button, .button, .chip, select {
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+}
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);
@@ -168,7 +201,7 @@ export const SIGLIP2_CSS = `
 .sample-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bars { display: flex; flex-direction: column; gap: .55rem; margin-top: .5rem; }
 .bar-head { display: flex; justify-content: space-between; gap: .5rem; font-size: .85rem; }
-.bar-label { font-family: var(--font-body); }
+.bar-label { font-family: var(--font-body); overflow-wrap: anywhere; }
 .bar-match { color: var(--good); font-weight: 700; }
 .bar-val { font-family: var(--font-mono); color: var(--muted); white-space: nowrap; }
 .bar-cos { margin-inline-end: .5rem; opacity: .8; }
@@ -189,12 +222,13 @@ export const SIGLIP2_CSS = `
 }
 .readout b { color: var(--color); font-weight: 600; }
 .chip {
-  font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+  font: inherit; font-size: .78rem; padding: .45rem .85rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
 }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .threshold-row { display:flex; align-items:center; gap:.6rem; font-size:.82rem; margin:.5rem 0; flex-wrap:wrap; }
-.threshold-row input[type=range] { accent-color: var(--accent); flex: 1 1 160px; max-inline-size: 260px; }
+.threshold-row input[type=range] { accent-color: var(--accent); flex: 1 1 min(100%, 160px); max-inline-size: 260px; min-block-size: 44px; }
 .table-scroll { inline-size: 100%; overflow-x: auto; }
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td {
@@ -206,5 +240,5 @@ export const SIGLIP2_CSS = `
 .verdict { font-family: var(--font-display); font-size:1.4rem; padding:.3rem 0; }
 .verdict.ok { color: var(--good); }
 .verdict.flag { color: var(--bad); }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; align-items: start; }
 `;

@@ -112,14 +112,14 @@ export function escapeHTML(s) {
 
 // Saturated, all dark enough that white label text passes WCAG AA on top of them.
 export const BOX_PALETTE = [
-  "#b3261e",
-  "#1565c0",
-  "#1a7a3a",
-  "#6a1b9a",
-  "#a15c00",
-  "#00695c",
-  "#ad1457",
-  "#37474f",
+  "rgb(179 38 30)",
+  "rgb(21 101 192)",
+  "rgb(26 122 58)",
+  "rgb(106 27 154)",
+  "rgb(161 92 0)",
+  "rgb(0 105 92)",
+  "rgb(173 20 87)",
+  "rgb(55 71 79)",
 ];
 
 const _queryColors = new Map();
@@ -160,7 +160,7 @@ export function drawDetections(canvas, imgEl, detections, opts = {}) {
     const ly = Math.max(0, ymin - th);
     ctx.fillStyle = color;
     ctx.fillRect(xmin - lw / 2, ly, tw, th);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "white";
     ctx.fillText(text, xmin - lw / 2 + padX, ly + th / 2);
   });
   return detections;
@@ -180,6 +180,17 @@ export function summariseByQuery(queries, detections) {
 
 /** Shared inline styles for the OWLv2 widgets (canvas stage, dropzone, query chips, box table). */
 export const GDINO_CSS = `
+[hidden] { display: none !important; }
+main, section, .panel, .slider-row > *, .query-field > * { min-inline-size: 0; }
+canvas, img, video, svg { max-inline-size: 100%; }
+button, .button, .chip, select,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-block-size: 44px;
+}
+button, .button, .chip, select {
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+}
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);
@@ -208,7 +219,7 @@ export const GDINO_CSS = `
 .stage-canvas { display: block; inline-size: 100%; block-size: auto; max-block-size: 62vh; object-fit: contain; }
 .stage-canvas:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .slider-row { display: flex; align-items: center; gap: .6rem; margin: .6rem 0; flex-wrap: wrap; }
-.slider-row input[type=range] { flex: 1 1 180px; accent-color: var(--accent); }
+.slider-row input[type=range] { flex: 1 1 min(100%, 180px); accent-color: var(--accent); min-block-size: 44px; }
 .slider-row output { font-family: var(--font-mono); font-size: .82rem; min-inline-size: 3ch; }
 .readout {
   display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
@@ -216,8 +227,9 @@ export const GDINO_CSS = `
 }
 .readout b { color: var(--color); font-weight: 600; }
 .chip {
-  font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+  font: inherit; font-size: .78rem; padding: .45rem .85rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
 }
 .chip:hover { border-color: var(--accent); }
 .count-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
@@ -231,7 +243,7 @@ export const GDINO_CSS = `
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td {
   text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono); overflow-wrap: anywhere;
 }
 .inside-table th { color: var(--muted); font-weight: 600; }
 .fallback { border: 1px solid var(--warn); border-radius: var(--radius); background: var(--bg-raised); padding: 1rem; }

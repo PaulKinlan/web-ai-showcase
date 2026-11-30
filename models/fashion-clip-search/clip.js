@@ -82,14 +82,26 @@ export class ClipEngine {
 }
 
 export const CLIP_CSS = `
+[hidden] { display: none !important; }
+main, section, .panel, .query-row > * { min-inline-size: 0; }
+canvas, img, video, svg { max-inline-size: 100%; }
+button, .button, .chip, select,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-block-size: 44px;
+}
+button, .button, .chip, select {
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+}
 .query-row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .5rem 0; }
-input.query { flex: 1 1 16rem; font: inherit; padding: .5rem .6rem; border-radius: 8px;
+input.query { flex: 1 1 min(100%, 16rem); min-inline-size: 0; font: inherit; padding: .5rem .6rem; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .4rem 0; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+.chip { font: inherit; font-size: .78rem; padding: .45rem .85rem; border-radius: 999px;
+  min-block-size: 44px; min-inline-size: 44px; display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
 .chip:hover, .chip:focus-visible { border-color: var(--accent); }
-.results { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .7rem; margin-top: .6rem; }
+.results { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .7rem; margin-top: .6rem; }
 .result-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-raised); }
 .result-card img { inline-size: 100%; block-size: 8.5rem; object-fit: cover; display: block; }
 .result-card .meta { padding: .4rem .5rem; font-size: .78rem; }

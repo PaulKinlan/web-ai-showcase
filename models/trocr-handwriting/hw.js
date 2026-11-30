@@ -206,7 +206,7 @@ export class CropCanvas {
         rw,
         rh,
       );
-      ctx.strokeStyle = "#6366f1";
+      ctx.strokeStyle = "rgb(99 102 241)";
       ctx.lineWidth = 2;
       ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
     }
@@ -274,8 +274,8 @@ export class DrawPad {
   }
   _ink() {
     const ctx = this.ctx;
-    ctx.strokeStyle = "#1a1a2e";
-    ctx.fillStyle = "#1a1a2e";
+    ctx.strokeStyle = "rgb(26 26 46)";
+    ctx.fillStyle = "rgb(26 26 46)";
     ctx.lineWidth = Math.max(3, this.canvas.width / 160);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -294,7 +294,7 @@ export class DrawPad {
     this.ctx.stroke();
   }
   clear() {
-    this.ctx.fillStyle = "#ffffff";
+    this.ctx.fillStyle = "white";
     this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     this.strokes = 0;
     this.onChange?.();
@@ -310,6 +310,17 @@ export class DrawPad {
 
 /** Shared inline styles for the OCR widgets (dropzone, crop overlay, transcript box, token trace). */
 export const OCR_CSS = `
+[hidden] { display: none !important; }
+main, section, .panel, .field-row > * { min-inline-size: 0; }
+canvas, img, video, svg { max-inline-size: 100%; }
+button, .button, .chip, select,
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  min-block-size: 44px;
+}
+button, .button, .chip, select {
+  min-inline-size: 44px;
+  max-inline-size: 100%;
+}
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);
@@ -323,14 +334,15 @@ export const OCR_CSS = `
 .dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sample-strip { display: flex; gap: .5rem; flex-wrap: wrap; margin: .5rem 0; }
 .sample-thumb {
-  block-size: 44px; max-inline-size: 150px; object-fit: contain; border-radius: 6px;
-  border: 2px solid transparent; cursor: pointer; padding: 2px; background: #fff;
+  block-size: 44px; min-block-size: 44px; min-inline-size: 44px; max-inline-size: 150px;
+  object-fit: contain; border-radius: 6px;
+  border: 2px solid transparent; cursor: pointer; padding: 2px; background: white;
 }
 .sample-thumb.active { border-color: var(--accent); }
 .sample-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .crop-wrap { position: relative; display: inline-block; max-inline-size: 100%; touch-action: none; }
 .crop-wrap canvas { max-inline-size: 100%; block-size: auto; border-radius: 8px; display: block;
-  background: #fff; border: 1px solid var(--border); cursor: crosshair; }
+  background: white; border: 1px solid var(--border); cursor: crosshair; }
 .crop-hint { font-size: .75rem; color: var(--muted); margin: .3rem 0; }
 .text-box {
   font-family: var(--font-mono); font-size: 1.15rem; line-height: 1.4; letter-spacing: .01em;
@@ -353,15 +365,16 @@ export const OCR_CSS = `
 .token-trace .tok small { color: var(--muted); margin-inline-start: .3rem; }
 .field-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin: .6rem 0; }
 .chip {
-  font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px;
+  font: inherit; font-size: .78rem; padding: .45rem .85rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
 }
 .chip:hover { border-color: var(--accent); }
 .chip[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-secondary); }
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td {
   text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono);
+  font-family: var(--font-mono); overflow-wrap: anywhere;
 }
 .inside-table th { color: var(--muted); font-weight: 600; }
 .rows-out { display: flex; flex-direction: column; gap: .4rem; margin: .5rem 0; }
@@ -372,7 +385,7 @@ export const OCR_CSS = `
 .draw-wrap { position: relative; max-inline-size: 100%; }
 .draw-wrap canvas {
   inline-size: 100%; max-inline-size: 560px; block-size: auto; border-radius: 8px; display: block;
-  background: #fff; border: 1px solid var(--border); cursor: crosshair; touch-action: none;
+  background: white; border: 1px solid var(--border); cursor: crosshair; touch-action: none;
 }
 .draw-wrap canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 `;
