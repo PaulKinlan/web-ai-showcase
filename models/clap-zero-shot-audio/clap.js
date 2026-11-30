@@ -161,7 +161,7 @@ export function escapeHTML(s) {
 /** Draw a mono waveform into a <canvas>, matching the design system's accent colour. */
 export function drawWaveform(canvas, pcm) {
   const cs = getComputedStyle(document.body);
-  const accent = cs.getPropertyValue("--accent").trim() || "#4b3aff";
+  const accent = cs.getPropertyValue("--accent").trim() || "rgb(75 58 255)";
   const dpr = self.devicePixelRatio || 1;
   const w = canvas.clientWidth || 600, h = canvas.clientHeight || 80;
   canvas.width = w * dpr;
@@ -245,34 +245,59 @@ export function renderBars(container, items, { showCosine = false, max = 12 } = 
       const row = document.createElement("div");
       row.className = "bar-row" + (it.label === top ? " bar-top" : "");
       const pct = (it.prob * 100).toFixed(1);
-      const meta = showCosine && it.cosine != null
-        ? `<span class="bar-cos">cos ${it.cosine.toFixed(3)}</span>`
-        : "";
-      row.innerHTML = `
-        <div class="bar-head">
-          <span class="bar-label">${escapeHTML(it.label)}</span>
-          <span class="bar-val">${meta}${pct}%</span>
-        </div>
-        <div class="bar-track" role="meter" aria-valuemin="0" aria-valuemax="100"
-             aria-valuenow="${pct}" aria-label="${escapeHTML(it.label)}: ${pct} percent">
-          <div class="bar-fill" style="inline-size:${pct}%"></div>
-        </div>`;
+      const head = document.createElement("div");
+      head.className = "bar-head";
+      const lbl = document.createElement("span");
+      lbl.className = "bar-label";
+      lbl.textContent = it.label;
+      const val = document.createElement("span");
+      val.className = "bar-val";
+      if (showCosine && it.cosine != null) {
+        const cosEl = document.createElement("span");
+        cosEl.className = "bar-cos";
+        cosEl.textContent = `cos ${it.cosine.toFixed(3)}`;
+        val.append(cosEl);
+      }
+      val.append(document.createTextNode(`${pct}%`));
+      head.append(lbl, val);
+
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      track.setAttribute("role", "meter");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", pct);
+      track.setAttribute("aria-label", `${it.label}: ${pct} percent`);
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.style.inlineSize = `${pct}%`;
+      track.append(fill);
+
+      row.append(head, track);
       return row;
     }),
   );
 }
 
 export const CLAP_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, audio, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .wave-wrap { margin:.6rem 0; }
 .wave { inline-size:100%; block-size:80px; display:block; background:var(--bg-raised);
   border:1px solid var(--border); border-radius:var(--radius); }
-.spec-canvas { inline-size:100%; block-size:auto; image-rendering:pixelated; display:block;
+.spec-canvas { inline-size:100%; block-size:auto; min-block-size:64px; image-rendering:pixelated; display:block;
   border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-raised);
   max-block-size:40vh; object-fit:fill; }
 .spec-canvas:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
 .audio-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.5rem 0; }
-.audio-row audio { block-size:34px; }
-.rec-dot { inline-size:.7rem; block-size:.7rem; border-radius:50%; background:var(--bad,#c0392b);
+.audio-row audio { min-block-size:44px; max-inline-size:100%; }
+.rec-dot { inline-size:.7rem; block-size:.7rem; border-radius:50%; background:var(--bad);
   display:inline-block; margin-inline-end:.4rem; animation:recpulse 1s ease-in-out infinite; }
 @keyframes recpulse { 50% { opacity:.25; } }
 @media (prefers-reduced-motion: reduce) { .rec-dot { animation:none; } }

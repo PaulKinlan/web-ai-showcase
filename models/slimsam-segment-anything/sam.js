@@ -125,10 +125,10 @@ export function drawMaskOverlay(canvas, imgEl, overlay, w, h, points = [], _opts
     const rad = Math.max(5, w / 90);
     ctx.beginPath();
     ctx.arc(px, py, rad, 0, Math.PI * 2);
-    ctx.fillStyle = p.label === 0 ? "#c0392b" : "#fff";
+    ctx.fillStyle = p.label === 0 ? "rgb(192 57 43)" : "white";
     ctx.fill();
     ctx.lineWidth = Math.max(2, w / 260);
-    ctx.strokeStyle = p.label === 0 ? "#fff" : "#4b3aff";
+    ctx.strokeStyle = p.label === 0 ? "white" : "rgb(75 58 255)";
     ctx.stroke();
   }
 }
@@ -156,6 +156,15 @@ export function eventToNorm(canvas, evt) {
 }
 
 export const SAM_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip, .obj-btn, .point-grid button {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+input[type="color"] { min-block-size: 44px; min-inline-size: 44px; }
+canvas, img, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .dropzone {
   border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg-raised);
   padding: 1rem; text-align: center; cursor: pointer; transition: border-color .15s, background .15s;
@@ -197,8 +206,8 @@ export const SAM_CSS = `
 }
 .chip:hover { border-color: var(--accent); }
 .chip[aria-pressed=true] { border-color: var(--accent); background: var(--bg-secondary); }
-.point-grid { display: grid; grid-template-columns: repeat(3, auto); gap: .3rem; inline-size: max-content; margin: .5rem 0; }
-.point-grid button { padding: .3rem .5rem; font-size: .8rem; }
+.point-grid { display: grid; grid-template-columns: repeat(3, minmax(44px, auto)); gap: .3rem; inline-size: max-content; margin: .5rem 0; }
+.point-grid button { padding: .3rem .5rem; font-size: .8rem; min-inline-size: 44px; min-block-size: 44px; }
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td {
   text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--border); font-family: var(--font-mono);

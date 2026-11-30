@@ -150,8 +150,8 @@ export function fmtTime(s) {
 /** Draw a mono waveform into a <canvas>, matching the light/dark design system. progress in 0..1. */
 export function drawWaveform(canvas, pcm, progress = 0) {
   const cs = getComputedStyle(document.body);
-  const accent = cs.getPropertyValue("--accent").trim() || "#4b3aff";
-  const muted = cs.getPropertyValue("--muted").trim() || "#888";
+  const accent = cs.getPropertyValue("--accent").trim() || "rgb(75 58 255)";
+  const muted = cs.getPropertyValue("--muted").trim() || "rgb(136 136 136)";
   const dpr = self.devicePixelRatio || 1;
   const w = canvas.clientWidth || 600;
   const h = canvas.clientHeight || 96;
@@ -189,11 +189,20 @@ export function escapeHTML(s) {
 
 /** Distil-Whisper widget styles, injected once per page (keeps us on the shared design system). */
 export const DISTIL_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+input[type="number"] { min-block-size: 44px; min-inline-size: 44px; }
+canvas, audio, video, svg { max-inline-size: 100%; }
+#segWrap { overflow-x: auto; max-inline-size: 100%; }
 .wave-wrap { margin:.6rem 0; }
 .wave { inline-size:100%; block-size:96px; display:block; background:var(--bg-raised);
   border:1px solid var(--border); border-radius:var(--radius); }
 .audio-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.5rem 0; }
-.audio-row audio { block-size:34px; }
+.audio-row audio { min-block-size:44px; max-inline-size:100%; }
 .rec-dot { inline-size:.7rem; block-size:.7rem; border-radius:50%; background:var(--bad);
   display:inline-block; margin-inline-end:.4rem; animation:recpulse 1s ease-in-out infinite; }
 @keyframes recpulse { 50% { opacity:.25; } }

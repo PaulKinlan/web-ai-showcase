@@ -179,11 +179,19 @@ export function renderScoreBars(container, labels, threshold = 0) {
     const row = document.createElement("div");
     row.className = "score-row" + (i === 0 ? " top" : "");
     const pct = (score * 100).toFixed(1);
-    row.innerHTML = `<span class="score-label">“${escapeHTML(label)}”</span>` +
-      `<span class="score-track"><span class="score-fill" style="inline-size:${
-        Math.max(2, score * 100)
-      }%"></span></span>` +
-      `<span class="score-val">${pct}%</span>`;
+    const lbl = document.createElement("span");
+    lbl.className = "score-label";
+    lbl.textContent = `“${label}”`;
+    const track = document.createElement("span");
+    track.className = "score-track";
+    const fill = document.createElement("span");
+    fill.className = "score-fill";
+    fill.style.inlineSize = `${Math.max(2, score * 100)}%`;
+    track.append(fill);
+    const val = document.createElement("span");
+    val.className = "score-val";
+    val.textContent = `${pct}%`;
+    row.append(lbl, track, val);
     return row;
   });
   const margin = Math.abs(labels[0].score - labels[1].score);
@@ -205,11 +213,19 @@ export function renderScoreBars(container, labels, threshold = 0) {
 }
 
 export const GENDER_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, audio, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .wave-wrap { margin:.6rem 0; }
 .wave { inline-size:100%; block-size:80px; display:block; background:var(--bg-raised);
   border:1px solid var(--border); border-radius:var(--radius); }
 .audio-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.5rem 0; }
-.audio-row audio { block-size:34px; max-inline-size:100%; }
+.audio-row audio { min-block-size:44px; max-inline-size:100%; }
 .sample-row { display:flex; flex-wrap:wrap; gap:.4rem; margin:.5rem 0; }
 .scores { display:flex; flex-direction:column; gap:.35rem; margin:.5rem 0; }
 .score-row { display:grid; grid-template-columns:minmax(8ch,10rem) 1fr 5ch; align-items:center; gap:.5rem;
@@ -234,7 +250,7 @@ export const GENDER_CSS = `
   font-family:var(--font-mono); overflow-wrap:anywhere; }
 .inside-table th { color:var(--muted); font-weight:600; }
 .logit-line { font-family:var(--font-mono); font-size:.82rem; margin-top:.5rem; overflow-wrap:anywhere; }
-.batch-table { inline-size:100%; border-collapse:collapse; font-size:.82rem; margin-top:.5rem; display:block;
+.batch-table { inline-size:100%; max-inline-size:100%; border-collapse:collapse; font-size:.82rem; margin-top:.5rem; display:block;
   overflow-x:auto; }
 .batch-table table { inline-size:100%; border-collapse:collapse; }
 .batch-table th, .batch-table td { text-align:left; padding:.35rem .5rem; border-bottom:1px solid var(--border);

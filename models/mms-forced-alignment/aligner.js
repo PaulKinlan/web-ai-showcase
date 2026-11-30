@@ -61,7 +61,9 @@ export class AlignerEngine {
     const copy = audio.slice();
     return new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
-      this.worker.postMessage({ type: "align", id, audio: copy, transcript, audioDur }, [copy.buffer]);
+      this.worker.postMessage({ type: "align", id, audio: copy, transcript, audioDur }, [
+        copy.buffer,
+      ]);
     });
   }
 }
@@ -150,9 +152,13 @@ export function renderWordChips(container, words, onPick) {
       const timed = w.start !== null && w.end !== null;
       b.disabled = !timed;
       b.classList.toggle("untimed", !timed);
-      b.innerHTML = timed
-        ? `<span class="w">${w.text}</span> <span class="t">${w.start.toFixed(2)}–${w.end.toFixed(2)}s</span>`
-        : `<span class="w">${w.text}</span> <span class="t">no match</span>`;
+      const wordSpan = document.createElement("span");
+      wordSpan.className = "w";
+      wordSpan.textContent = w.text;
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "t";
+      timeSpan.textContent = timed ? `${w.start.toFixed(2)}–${w.end.toFixed(2)}s` : "no match";
+      b.append(wordSpan, document.createTextNode(" "), timeSpan);
       if (onPick) b.addEventListener("click", () => onPick(w, i));
       return b;
     }),
@@ -160,6 +166,14 @@ export function renderWordChips(container, words, onPick) {
 }
 
 export const ALIGN_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip, .wchip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, audio, video, svg, pre.srt { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 textarea.prompt { inline-size: 100%; font: inherit; padding: .6rem .7rem; border-radius: 8px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); min-block-size: 4.2rem; resize: vertical; }
 .wchip { display: inline-flex; align-items: center; gap: .35rem; font: inherit; font-size: .85rem;
@@ -185,5 +199,5 @@ pre.srt { font-family: var(--font-mono); font-size: .8rem; white-space: pre-wrap
 .license-note { border: 1px solid var(--border); border-inline-start: 4px solid var(--accent); border-radius: var(--radius, 8px);
   background: var(--bg-raised); color: var(--color); padding: .7rem .8rem; margin: .9rem 0; font-size: .86rem; line-height: 1.55; }
 .license-note strong { color: var(--color); }
-audio { inline-size: 100%; margin-top: .5rem; }
+audio { inline-size: 100%; min-block-size: 44px; margin-top: .5rem; }
 `;

@@ -85,14 +85,14 @@ export function escapeHTML(s) {
 
 // Saturated, all dark enough that white label text passes WCAG AA on top of them.
 export const BOX_PALETTE = [
-  "#b3261e",
-  "#1565c0",
-  "#1a7a3a",
-  "#6a1b9a",
-  "#a15c00",
-  "#00695c",
-  "#ad1457",
-  "#37474f",
+  "rgb(179 38 30)",
+  "rgb(21 101 192)",
+  "rgb(26 122 58)",
+  "rgb(106 27 154)",
+  "rgb(161 92 0)",
+  "rgb(0 105 92)",
+  "rgb(173 20 87)",
+  "rgb(55 71 79)",
 ];
 
 /** Deterministic colour per class label so the same object type keeps its colour across frames. */
@@ -138,7 +138,7 @@ export function drawDetections(canvas, imgEl, detections, opts = {}) {
     const ly = Math.max(0, ymin - th);
     ctx.fillStyle = color;
     ctx.fillRect(xmin - lw / 2, ly, tw, th);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "white";
     ctx.fillText(text, xmin - lw / 2 + padX, ly + th / 2);
   });
   return detections;
@@ -154,6 +154,14 @@ export function countByLabel(detections) {
 
 /** Shared inline styles for the DETR-specific widgets (canvas stage, dropzone, box table). */
 export const DETR_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip, .obj-btn, button.count-chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, img, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);

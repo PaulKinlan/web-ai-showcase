@@ -122,21 +122,42 @@ export function renderBars(container, classes) {
     const pct = (c.prob * 100).toFixed(1);
     const row = document.createElement("div");
     row.className = "bar-row" + (c.label === top ? " bar-top" : "");
-    row.innerHTML = `
-      <div class="bar-head"><span class="bar-label">${
-      escapeHTML(c.label)
-    }</span><span class="bar-val">${pct}%</span></div>
-      <div class="bar-track" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"
-           aria-label="${escapeHTML(c.label)}: ${pct} percent">
-        <div class="bar-fill ${
-      c.label === "nsfw" ? "fill-nsfw" : "fill-safe"
-    }" style="inline-size:${pct}%"></div>
-      </div>`;
+    const head = document.createElement("div");
+    head.className = "bar-head";
+    const lbl = document.createElement("span");
+    lbl.className = "bar-label";
+    lbl.textContent = c.label;
+    const val = document.createElement("span");
+    val.className = "bar-val";
+    val.textContent = `${pct}%`;
+    head.append(lbl, val);
+
+    const track = document.createElement("div");
+    track.className = "bar-track";
+    track.setAttribute("role", "meter");
+    track.setAttribute("aria-valuemin", "0");
+    track.setAttribute("aria-valuemax", "100");
+    track.setAttribute("aria-valuenow", pct);
+    track.setAttribute("aria-label", `${c.label}: ${pct} percent`);
+    const fill = document.createElement("div");
+    fill.className = `bar-fill ${c.label === "nsfw" ? "fill-nsfw" : "fill-safe"}`;
+    fill.style.inlineSize = `${pct}%`;
+    track.append(fill);
+
+    row.append(head, track);
     return row;
   }));
 }
 
 export const NSFW_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, img, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .dropzone { border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg-raised);
   padding: 1rem; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
 .dropzone.drag { border-color: var(--accent); background: var(--bg-secondary); }

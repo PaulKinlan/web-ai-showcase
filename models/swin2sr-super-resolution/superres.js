@@ -206,6 +206,14 @@ export function escapeHTML(s) {
 
 /** Shared inline styles for the Swin2SR widgets (dropzone, sample strip, compare slider, readouts). */
 export const SUPERRES_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, img, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);

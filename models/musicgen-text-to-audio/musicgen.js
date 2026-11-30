@@ -86,8 +86,8 @@ export function wavUrl(wavBuffer) {
 /** Draw a mono waveform into a <canvas>, matching the light/dark design system. progress in 0..1. */
 export function drawWaveform(canvas, pcm, progress = 0) {
   const cs = getComputedStyle(document.body);
-  const accent = cs.getPropertyValue("--accent").trim() || "#4b3aff";
-  const muted = cs.getPropertyValue("--muted").trim() || "#888";
+  const accent = cs.getPropertyValue("--accent").trim() || "rgb(75 58 255)";
+  const muted = cs.getPropertyValue("--muted").trim() || "rgb(136 136 136)";
   const dpr = self.devicePixelRatio || 1;
   const w = canvas.clientWidth || 600;
   const h = canvas.clientHeight || 110;
@@ -125,15 +125,22 @@ export function escapeHTML(s) {
 
 /** MusicGen-specific widget styles, injected once per page (keeps us on the shared design system). */
 export const MUSICGEN_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, audio, video, img, svg { max-inline-size: 100%; }
 .wave-wrap { margin:.6rem 0; }
 .wave { inline-size:100%; block-size:120px; display:block; background:var(--bg-raised);
   border:1px solid var(--border); border-radius:var(--radius); }
 .mg-grid { display:flex; flex-wrap:wrap; gap:1rem; align-items:flex-end; margin:.6rem 0; }
-.mg-grid label { display:flex; flex-direction:column; gap:.25rem; font-size:.82rem; }
-.mg-grid input[type=range] { inline-size:150px; }
+.mg-grid label { display:flex; flex-direction:column; gap:.25rem; font-size:.82rem; min-inline-size:0; max-inline-size:100%; }
+.mg-grid input[type=range] { inline-size:min(100%, 150px); }
 #prompt, .mg-prompt { inline-size:100%; min-block-size:64px; }
 .audio-row { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; margin:.5rem 0; }
-.audio-row audio { block-size:36px; }
+.audio-row audio { min-block-size:44px; max-inline-size:100%; }
 .readout { display:flex; flex-wrap:wrap; gap:1rem; font-family:var(--font-mono); font-size:.78rem;
   color:var(--muted); margin-top:.6rem; }
 .readout b { color:var(--color); font-weight:600; }

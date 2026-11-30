@@ -90,17 +90,30 @@ export function renderBars(container, items) {
       const row = document.createElement("div");
       row.className = "bar-row" + (it.label === top ? " bar-top" : "");
       const pct = (it.prob * 100).toFixed(1);
-      row.innerHTML = `
-        <div class="bar-head">
-          <span class="bar-label">${escapeHTML(cleanLabel(it.label))}</span>
-          <span class="bar-val">${pct}%</span>
-        </div>
-        <div class="bar-track" role="meter" aria-valuemin="0" aria-valuemax="100"
-             aria-valuenow="${pct}" aria-label="${
-        escapeHTML(cleanLabel(it.label))
-      }: ${pct} percent">
-          <div class="bar-fill" style="inline-size:${pct}%"></div>
-        </div>`;
+      const label = cleanLabel(it.label);
+      const head = document.createElement("div");
+      head.className = "bar-head";
+      const lbl = document.createElement("span");
+      lbl.className = "bar-label";
+      lbl.textContent = label;
+      const val = document.createElement("span");
+      val.className = "bar-val";
+      val.textContent = `${pct}%`;
+      head.append(lbl, val);
+
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      track.setAttribute("role", "meter");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", pct);
+      track.setAttribute("aria-label", `${label}: ${pct} percent`);
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.style.inlineSize = `${pct}%`;
+      track.append(fill);
+
+      row.append(head, track);
       return row;
     }),
   );
@@ -119,6 +132,14 @@ export function escapeHTML(s) {
 
 /** Shared inline styles for the ViT widgets (bars, dropzone, readout). Injected once per page. */
 export const VIT_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, img, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .dropzone {
   border: 2px dashed var(--border-strong);
   border-radius: var(--radius);

@@ -139,15 +139,15 @@ export function escapeHTML(s) {
 
 // Distinct, WCAG-friendly colours per structure class.
 export const STRUCTURE_COLORS = {
-  "table": "#37474f",
-  "table row": "#1565c0",
-  "table column": "#1a7a3a",
-  "table column header": "#ad1457",
-  "table projected row header": "#6a1b9a",
-  "table spanning cell": "#a15c00",
+  "table": "rgb(55 71 79)",
+  "table row": "rgb(21 101 192)",
+  "table column": "rgb(26 122 58)",
+  "table column header": "rgb(173 20 87)",
+  "table projected row header": "rgb(106 27 154)",
+  "table spanning cell": "rgb(161 92 0)",
 };
 export function structureColor(label) {
-  return STRUCTURE_COLORS[label] || "#b3261e";
+  return STRUCTURE_COLORS[label] || "rgb(179 38 30)";
 }
 
 /** Draw an image + labelled detection boxes at natural resolution (CSS scales it down). */
@@ -164,7 +164,7 @@ export function drawDetections(canvas, img, detections, opts = {}) {
   ctx.textBaseline = "middle";
   detections.forEach((d, i) => {
     const { xmin, ymin, xmax, ymax } = d.box;
-    const color = d.label === "table rotated" ? "#a15c00" : "#1565c0";
+    const color = d.label === "table rotated" ? "rgb(161 92 0)" : "rgb(21 101 192)";
     ctx.lineWidth = i === opts.highlightIndex ? lw * 1.8 : lw;
     ctx.strokeStyle = color;
     ctx.strokeRect(xmin, ymin, xmax - xmin, ymax - ymin);
@@ -174,7 +174,7 @@ export function drawDetections(canvas, img, detections, opts = {}) {
     const ly = Math.max(0, ymin - th);
     ctx.fillStyle = color;
     ctx.fillRect(xmin - lw / 2, ly, tw, th);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = "white";
     ctx.fillText(text, xmin - lw / 2 + padX, ly + th / 2);
   });
 }
@@ -193,16 +193,28 @@ export function drawStructure(canvas, img, cells, show, opts = {}) {
   ctx.drawImage(img, 0, 0, w, h);
   const lw = Math.max(2, w / 400);
   // Draw bands first (rows/cols), then emphasis boxes on top.
-  const order = ["table row", "table column", "table column header", "table projected row header", "table spanning cell"];
+  const order = [
+    "table row",
+    "table column",
+    "table column header",
+    "table projected row header",
+    "table spanning cell",
+  ];
   for (const label of order) {
     if (!show.has(label)) continue;
     for (const c of cells) {
       if (c.label !== label) continue;
       const { xmin, ymin, xmax, ymax } = c.box;
       const color = structureColor(label);
-      if (label === "table column header" || label === "table spanning cell" || label === "table projected row header") {
-        ctx.fillStyle = color + "33";
+      if (
+        label === "table column header" || label === "table spanning cell" ||
+        label === "table projected row header"
+      ) {
+        ctx.save();
+        ctx.globalAlpha = 0.2;
+        ctx.fillStyle = color;
         ctx.fillRect(xmin, ymin, xmax - xmin, ymax - ymin);
+        ctx.restore();
       }
       ctx.lineWidth = lw;
       ctx.strokeStyle = color;
@@ -211,7 +223,7 @@ export function drawStructure(canvas, img, cells, show, opts = {}) {
   }
   // Optionally draw reconstructed cell grid dots at row×col intersections.
   if (opts.gridCells) {
-    ctx.fillStyle = "#b3261e";
+    ctx.fillStyle = "rgb(179 38 30)";
     for (const g of opts.gridCells) {
       ctx.beginPath();
       ctx.arc((g.xmin + g.xmax) / 2, (g.ymin + g.ymax) / 2, Math.max(3, w / 260), 0, Math.PI * 2);
@@ -256,13 +268,21 @@ export function reconstructGrid(cells) {
 }
 
 export const TT_CSS = `
+[hidden] { display: none !important; }
+button, .button, [role="button"], select, summary, .chip, .toggle-chip, .obj-btn, button.count-chip {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+input[type="range"] { min-block-size: 44px; max-inline-size: 100%; cursor: pointer; }
+canvas, img, video, svg { max-inline-size: 100%; }
+#insideWrap { overflow-x: auto; max-inline-size: 100%; }
 .dropzone { border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg-raised);
   padding: 1rem; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; }
 .dropzone.drag { border-color: var(--accent); background: var(--bg-secondary); }
 .dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sample-strip { display: flex; gap: .5rem; flex-wrap: wrap; margin: .5rem 0; }
 .sample-thumb { inline-size: 84px; block-size: 60px; object-fit: cover; object-position: top; border-radius: 6px;
-  border: 2px solid transparent; cursor: pointer; padding: 0; background: #fff; }
+  border: 2px solid transparent; cursor: pointer; padding: 0; background: white; }
 .sample-thumb.active { border-color: var(--accent); }
 .sample-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .canvas-wrap { position: relative; display: block; margin-top: .5rem; border-radius: 8px; overflow: hidden;
@@ -301,7 +321,8 @@ export const TT_CSS = `
 .obj-btn:hover, .obj-btn:focus-visible { border-color: var(--accent); }
 .obj-btn[aria-pressed=true] { border-color: var(--accent); background: var(--bg-secondary); }
 .obj-btn .sc { margin-inline-start: auto; font-family: var(--font-mono); color: var(--muted); }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; align-items: start; }
+.grid-2 > * { min-inline-size: 0; }
 .legend { display: flex; flex-wrap: wrap; gap: .8rem; font-size: .76rem; color: var(--muted);
   font-family: var(--font-mono); margin-top: .5rem; }
 .legend .swatch { display: inline-block; inline-size: .8rem; block-size: .8rem; border-radius: 3px;
