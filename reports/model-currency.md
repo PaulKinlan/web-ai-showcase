@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-11-29T21:59:31.068Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-11-30T00:13:09.786Z by `scripts/audit-model-currency.mjs`.
 
 - Built routes: **494** · scanned: **494** · unique HF repos health-checked: **640**
-  (490 cited · 468 weight-serving · 53 config/tokenizer-only)
+  (490 cited · 468 weight-serving · 57 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
 - Checkpoint/pin findings: **14**
@@ -114,8 +114,8 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `longt5-summarization` (transformers.js, q8): `Xenova/long-t5-tglobal-base`
 - `flan-t5-instruct` (transformers.js, q8): `Xenova/flan-t5-small`
 - `m2m100-translation` (transformers.js, q8): `Xenova/m2m100_418M`
-- `bert-fill-mask` (transformers.js, q8): `Xenova/bert-base-uncased`
-- `modernbert-fill-mask` (transformers.js, q8): `answerdotai/ModernBERT-base`
+- `bert-fill-mask` (transformers.js, q8): `Xenova/bert-base-uncased` · config-only: `Xenova/bert-base-uncased`
+- `modernbert-fill-mask` (transformers.js, q8): `answerdotai/ModernBERT-base` · config-only: `answerdotai/ModernBERT-base`
 - `bge-sentence-similarity` (transformers.js, q8): `Xenova/bge-small-en-v1.5`
 - `all-mpnet-base-v2` (transformers.js, q8): `Xenova/all-mpnet-base-v2`, `Xenova/ms-marco-MiniLM-L-6-v2`
 - `t5-small` (unknown, q8): `Xenova/t5-small`
@@ -133,9 +133,9 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `qwen3-embedding-0-6b` (transformers.js, q8): `onnx-community/Qwen3-Embedding-0.6B-ONNX`
 - `distilbert-base-uncased` (transformers.js, q8): `Xenova/distilbert-base-uncased` · config-only: `Xenova/distilbert-base-uncased`
 - `nsfw-image-detection` (transformers.js, q8): `AdamCodd/vit-base-nsfw-detector`
-- `toxicity-detection` (transformers.js, q8): `Xenova/toxic-bert`
+- `toxicity-detection` (transformers.js, q8): `Xenova/toxic-bert` · config-only: `Xenova/toxic-bert`
 - `multilingual-toxicity` (transformers.js, q8): `onnx-community/bert-multilingual-toxicity-classifier-ONNX`
-- `hate-speech-detection` (transformers.js, q8): `onnx-community/twitter-roberta-large-hate-latest-ONNX`
+- `hate-speech-detection` (transformers.js, q8): `onnx-community/twitter-roberta-large-hate-latest-ONNX` · config-only: `onnx-community/twitter-roberta-large-hate-latest-ONNX`
 - `offensive-language-detection` (transformers.js, q8): `onnx-community/hate_speech_en-ONNX`
 - `whisper-large-v3-turbo` (transformers.js, q4f16 (WebGPU) / q8 (WASM)): no explicit model id in source
 - `modernbert-base` (transformers.js, q8): `onnx-community/ModernBERT-base-ONNX` · config-only: `onnx-community/ModernBERT-base-ONNX`
