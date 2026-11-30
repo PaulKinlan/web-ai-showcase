@@ -39,6 +39,7 @@ import {
   SAMPLE_PLATES,
   stepRedo,
   stepUndo,
+  TOTAL_PACK_SIZE_MB,
   validateImageDimensions,
 } from "./canvas-core.mjs";
 
@@ -683,7 +684,12 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
   const exportReadout = $("exportReadout");
 
   const statusEl = $("studioStatus");
+  const studioProgressEl = $("studioProgress");
   const imageMetaPill = $("imageMetaPill");
+  const maskLayerSamEl = $("maskLayerSam");
+  const maskLayerBrushEl = $("maskLayerBrush");
+  const maskLayerDilationEl = $("maskLayerDilation");
+  const brushPreviewDot = $("brushPreviewDot");
   const diagEncodeEl = $("diagEncode");
   const diagMaskEl = $("diagMask");
   const diagLamaEl = $("diagLama");
@@ -764,6 +770,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     inputErrorMsg: null,
     readingFile: false,
     packing: false,
+    pendingEraseAfterLoad: false,
 
     uploadSeq: 0,
     sourceSeq: 0,
@@ -818,6 +825,48 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
 
   function anyBusy() {
     return state.busy.embed || state.busy.segment || state.busy.erase;
+  }
+
+  function setStudioProgress(ratio, indeterminate = false) {
+    if (!studioProgressEl) return;
+    if (ratio == null && !indeterminate) {
+      studioProgressEl.hidden = true;
+      studioProgressEl.value = 0;
+      return;
+    }
+    studioProgressEl.hidden = false;
+    if (indeterminate) {
+      studioProgressEl.removeAttribute("value");
+    } else {
+      studioProgressEl.max = 100;
+      studioProgressEl.value = Math.max(1, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
+  function isStageTransferring(stageId) {
+    const st = state.stageSnap[stageId]?.state;
+    return st === "downloading" || st === "initialising";
+  }
+
+  function isAnyTransferring() {
+    return state.packing || isStageTransferring("stage1") || isStageTransferring("stage2");
+  }
+
+  async function waitUntilSettled(target) {
+    if (!target || target.getSnapshot?.().state !== "checking") return;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        unsub?.();
+        resolve();
+      }, 3000);
+      const unsub = target.subscribe?.((s) => {
+        if (s.state !== "checking") {
+          clearTimeout(timer);
+          unsub?.();
+          resolve();
+        }
+      });
+    });
   }
 
   function revokePendingDownloads() {
@@ -1092,6 +1141,41 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     const totalSteps = state.history.entries.length;
     const curStep = state.history.index;
     diagHistoryEl.textContent = totalSteps > 1 ? `Step ${curStep} / ${totalSteps - 1}` : "Original";
+
+    if (maskLayerSamEl) {
+      if (state.samResult?.scores?.length) {
+        const score = state.samResult.scores[state.chosenCandidate] ?? 0;
+        maskLayerSamEl.textContent = `Mask ${state.chosenCandidate + 1} · IoU ${score.toFixed(2)}`;
+      } else if (state.ready.stage1) {
+        maskLayerSamEl.textContent = "Ready · Click or box";
+      } else {
+        maskLayerSamEl.textContent = "Not loaded";
+      }
+    }
+    if (maskLayerBrushEl) {
+      let brushPainted = 0;
+      let brushErased = 0;
+      if (state.brushMask) {
+        for (let i = 0; i < state.brushMask.length; i++) {
+          if (state.brushMask[i] > 0) brushPainted++;
+          else if (state.brushMask[i] < 0) brushErased++;
+        }
+      }
+      if (brushPainted || brushErased) {
+        maskLayerBrushEl.textContent = brushPainted && brushErased
+          ? "Paint + Erase active"
+          : brushPainted
+          ? "Paint override active"
+          : "Erase trim active";
+      } else {
+        maskLayerBrushEl.textContent = "Clean";
+      }
+    }
+    if (maskLayerDilationEl) {
+      maskLayerDilationEl.textContent = state.maskCoverage.count > 0
+        ? `+${state.dilationPx} px · ${state.maskCoverage.pct}% plate`
+        : `+${state.dilationPx} px edge`;
+    }
   }
 
   function renderCandidates() {
@@ -1222,8 +1306,34 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
       (state.maskCoverage.count === 0 && state.points.length === 0 && !state.box);
     clearPointsBtn.disabled = !hasImage || busyNow || (state.points.length === 0 && !state.box);
 
-    eraseBtn.disabled = !hasImage || !state.ready.stage2 || busyNow || state.hasInputError;
-    reEmbedBtn.disabled = !hasImage || !state.ready.stage1 || busyNow;
+    const transferring = isAnyTransferring();
+    if (transferring) {
+      eraseBtn.disabled = true;
+      eraseBtn.textContent = "Downloading models…";
+    } else if (state.ready.stage2) {
+      eraseBtn.disabled = !hasImage || busyNow || state.hasInputError;
+      eraseBtn.textContent = "Erase Selection";
+    } else if (state.maskCoverage.count > 0) {
+      eraseBtn.disabled = !hasImage || busyNow;
+      eraseBtn.textContent = `Download LaMa & Erase (~${LAMA_SIZE_MB} MB)`;
+    } else if (!state.ready.stage1) {
+      eraseBtn.disabled = !hasImage || busyNow;
+      eraseBtn.textContent = `Download & Enable AI (~${TOTAL_PACK_SIZE_MB} MB)`;
+    } else {
+      eraseBtn.disabled = !hasImage || busyNow;
+      eraseBtn.textContent = `Download LaMa Fill (~${LAMA_SIZE_MB} MB)`;
+    }
+
+    if (transferring) {
+      reEmbedBtn.disabled = true;
+      reEmbedBtn.textContent = "Downloading…";
+    } else if (state.ready.stage1) {
+      reEmbedBtn.disabled = !hasImage || busyNow;
+      reEmbedBtn.textContent = "Continue Editing Result";
+    } else {
+      reEmbedBtn.disabled = !hasImage || busyNow;
+      reEmbedBtn.textContent = `Download Smart Select (~${SAM2_SIZE_MB} MB)`;
+    }
 
     copyImageBtn.disabled = !hasImage || busyNow;
     exportPngBtn.disabled = !hasImage || busyNow;
@@ -1232,6 +1342,10 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
 
     brushSizeOut.textContent = `${state.brushSize} px`;
     dilationOut.textContent = `${state.dilationPx} px`;
+    if (brushPreviewDot) {
+      const scaled = Math.max(8, Math.min(28, Math.round(state.brushSize * 0.32)));
+      brushPreviewDot.style.setProperty("--brush-dot-px", `${scaled}px`);
+    }
   }
 
   // ── Image Loading (Samples, Upload, Drop, Paste, Camera) ───────────────────
@@ -1324,7 +1438,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
       setStatus(
         state.ready.stage1
           ? `Loaded "${plate.label}" — preparing smart selection…`
-          : `Loaded "${plate.label}" — load the local models below, or start painting a mask now.`,
+          : `Loaded "${plate.label}" — click Download & Enable AI (~${TOTAL_PACK_SIZE_MB} MB), or start painting a mask now.`,
       );
       if (state.ready.stage1 && !state.packing) {
         void ensureEmbedded();
@@ -1525,7 +1639,9 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
   async function runErase() {
     if (!state.currentRgba || !state.width || !state.height) return null;
     if (!state.ready.stage2) {
-      handleInputError(new Error("Load the inpainting model in Engine & Local Models below before erasing."));
+      handleInputError(
+        new Error("Load the inpainting model in Engine & Local Models below before erasing."),
+      );
       return null;
     }
     if (!state.finalMask || state.maskCoverage.count === 0) {
@@ -1725,6 +1841,19 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     ) {
       void ensureEmbedded();
     }
+    if (
+      stageId === "stage2" &&
+      state.pendingEraseAfterLoad &&
+      !state.packing &&
+      !state.hasInputError &&
+      !state.readingFile &&
+      !anyBusy()
+    ) {
+      state.pendingEraseAfterLoad = false;
+      if (state.maskCoverage.count > 0) {
+        void runErase();
+      }
+    }
   }
 
   function onStageDispose(stageId) {
@@ -1803,6 +1932,17 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     ldr.subscribe((snap) => {
       state.stageSnap[id] = snap;
       state.ready[id] = Boolean(snap?.isReady);
+      const isTransfer = snap?.state === "downloading" || snap?.state === "initialising";
+      if (isTransfer && !state.packing) {
+        const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+        setStudioProgress(pct != null ? pct / 100 : 0, pct == null);
+        const label = id === "stage1" ? "SAM 2.1" : "LaMa Inpainting";
+        setStatus(
+          pct != null ? `Downloading ${label} (${pct}%)…` : `Initialising ${label} locally…`,
+        );
+      } else if (!isAnyTransferring()) {
+        setStudioProgress(null);
+      }
       syncControls();
     });
   }
@@ -1812,7 +1952,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     studioPack = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2],
-      title: "Local Vision Models (~298 MB · SAM 2.1 + LaMa)",
+      title: `Local Vision Models (~${TOTAL_PACK_SIZE_MB} MB · SAM 2.1 + LaMa)`,
       description:
         "Downloads and initialises smart selection (~90 MB) and generative inpainting (208 MB) locally in shared browser storage.",
       tuckIndividual: true,
@@ -1826,14 +1966,35 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown) {
+          const pct = Number.isFinite(packSnap?.progress?.percent)
+            ? packSnap.progress.percent
+            : null;
+          setStudioProgress(
+            pct != null ? pct / 100 : 0,
+            Boolean(packSnap?.progress?.indeterminate) || pct == null,
+          );
+          if (pct != null) {
+            setStatus(`Downloading & initialising SAM 2.1 + LaMa (${pct}%)…`);
+          } else if (packSnap.statusText) {
+            setStatus(packSnap.statusText);
+          }
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        setStudioProgress(null);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
         if (wasTeardown) return;
         queueMicrotask(() => {
           if (state.packing || state.hasInputError || state.readingFile || anyBusy()) return;
+          if (state.pendingEraseAfterLoad && state.ready.stage2 && state.maskCoverage.count > 0) {
+            state.pendingEraseAfterLoad = false;
+            void runErase();
+            return;
+          }
           if (
             state.ready.stage1 && state.currentRgba && state.embeddedVersion !== state.canvasVersion
           ) {
@@ -1902,7 +2063,7 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     // Point prompt (+ Keep or - Exclude; right click always forces Exclude)
     if (!state.ready.stage1) {
       setStatus(
-        "Load the selection model in Engine & Local Models below for click/box selection, or switch to Paint.",
+        `Click Download Smart Select (~${SAM2_SIZE_MB} MB) or Download & Enable AI (~${TOTAL_PACK_SIZE_MB} MB), or switch to Paint now.`,
       );
       return;
     }
@@ -2129,8 +2290,67 @@ export function initMagicCanvas({ createModelLoader, createModelPack, initStudio
     );
   });
 
-  eraseBtn.addEventListener("click", () => void runErase());
-  reEmbedBtn.addEventListener("click", () => void ensureEmbedded({ force: true }));
+  eraseBtn.addEventListener("click", async () => {
+    if (state.ready.stage2) {
+      void runErase();
+      return;
+    }
+    if (state.maskCoverage.count > 0 && loaders.stage2?.triggerPrimaryAction) {
+      state.pendingEraseAfterLoad = true;
+      await waitUntilSettled(loaders.stage2);
+      if (state.ready.stage2) {
+        state.pendingEraseAfterLoad = false;
+        void runErase();
+        return;
+      }
+      setStatus(`Downloading LaMa Inpainting (~${LAMA_SIZE_MB} MB, cached for offline reuse)…`);
+      setStudioProgress(0, true);
+      await loaders.stage2.triggerPrimaryAction();
+      return;
+    }
+    if (!state.ready.stage1 && studioPack?.triggerPrimaryAction) {
+      await waitUntilSettled(studioPack);
+      if (state.ready.stage2) {
+        void runErase();
+        return;
+      }
+      setStatus(
+        `Downloading SAM 2.1 + LaMa (~${TOTAL_PACK_SIZE_MB} MB, cached for offline reuse)…`,
+      );
+      setStudioProgress(0, true);
+      await studioPack.triggerPrimaryAction();
+      return;
+    }
+    if (loaders.stage2?.triggerPrimaryAction) {
+      await waitUntilSettled(loaders.stage2);
+      if (state.ready.stage2) {
+        void runErase();
+        return;
+      }
+      setStatus(`Downloading LaMa Inpainting (~${LAMA_SIZE_MB} MB, cached for offline reuse)…`);
+      setStudioProgress(0, true);
+      await loaders.stage2.triggerPrimaryAction();
+    }
+  });
+
+  reEmbedBtn.addEventListener("click", async () => {
+    if (state.ready.stage1) {
+      void ensureEmbedded({ force: true });
+      return;
+    }
+    if (loaders.stage1?.triggerPrimaryAction) {
+      await waitUntilSettled(loaders.stage1);
+      if (state.ready.stage1) {
+        void ensureEmbedded({ force: true });
+        return;
+      }
+      setStatus(
+        `Downloading SAM 2.1 Smart Select (~${SAM2_SIZE_MB} MB, cached for offline reuse)…`,
+      );
+      setStudioProgress(0, true);
+      await loaders.stage1.triggerPrimaryAction();
+    }
+  });
 
   // ── Exports & Clipboard Copy ───────────────────────────────────────────────
 

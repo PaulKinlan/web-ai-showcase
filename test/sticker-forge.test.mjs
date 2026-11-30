@@ -609,6 +609,15 @@ test("sticker-forge satisfies app-shell, zero hex/innerHTML/pins, vm.Script show
   assert.match(css, /min-inline-size:\s*44px/);
   assert.match(css, /@container studio/);
   assert.doesNotMatch(css, /object-fit:\s*contain/);
+  assert.doesNotMatch(css, /999px/);
+  assert.doesNotMatch(css, /\bdashed\b/i);
+
+  // Fresh-visit primary CTAs start enabled and invoke triggerPrimaryAction()
+  assert.doesNotMatch(html, /id="rescanBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="stampStickerBtn"[^>]*\bdisabled\b/);
+  assert.match(js, /TOTAL_PACK_SIZE_MB/);
+  assert.match(js, /triggerPrimaryAction/);
+  assert.match(js, /tuckIndividual:\s*true/);
 
   const manifest = JSON.parse(read("showcases/sticker-forge/manifest.webmanifest"));
   assert.equal(manifest.display, "standalone");

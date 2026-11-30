@@ -39,6 +39,7 @@ import {
   SAMPLE_PLATES,
   stepRedoBoard,
   stepUndoBoard,
+  TOTAL_PACK_SIZE_MB,
   updateStickerTransform,
   validateImageDimensions,
   VINYL_THEMES,
@@ -598,6 +599,7 @@ export function initStickerForge({
   const cameraOpenBtn = $("cameraOpenBtn");
   const studioStatusEl = $("studioStatus");
   const imageMetaPill = $("imageMetaPill");
+  const forgeProgressEl = $("forgeProgress");
 
   const diagDetectEl = $("diagDetect");
   const diagSamEl = $("diagSam");
@@ -633,6 +635,7 @@ export function initStickerForge({
   const boardCanvas = $("boardCanvas");
   const boardLiveEl = $("boardLive");
   const boardThemeSelect = $("boardThemeSelect");
+  const stickerSheetStripEl = $("stickerSheetStrip");
   const captionTextInput = $("captionTextInput");
   const stampCaptionBtn = $("stampCaptionBtn");
 
@@ -758,6 +761,48 @@ export function initStickerForge({
 
   function anyBusy() {
     return state.busy.detect || state.busy.embed || state.busy.segment;
+  }
+
+  function setForgeProgress(ratio, indeterminate = false) {
+    if (!forgeProgressEl) return;
+    if (ratio == null && !indeterminate) {
+      forgeProgressEl.hidden = true;
+      forgeProgressEl.value = 0;
+      return;
+    }
+    forgeProgressEl.hidden = false;
+    if (indeterminate) {
+      forgeProgressEl.removeAttribute("value");
+    } else {
+      forgeProgressEl.max = 100;
+      forgeProgressEl.value = Math.max(1, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
+  function isStageTransferring(stageId) {
+    const st = state.stageSnap[stageId]?.state;
+    return st === "downloading" || st === "initialising";
+  }
+
+  function isAnyTransferring() {
+    return state.packing || isStageTransferring("stage1") || isStageTransferring("stage2");
+  }
+
+  async function waitUntilSettled(target) {
+    if (!target || target.getSnapshot?.().state !== "checking") return;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        unsub?.();
+        resolve();
+      }, 3000);
+      const unsub = target.subscribe?.((s) => {
+        if (s.state !== "checking") {
+          clearTimeout(timer);
+          unsub?.();
+          resolve();
+        }
+      });
+    });
   }
 
   function revokePendingDownloads() {
@@ -916,6 +961,7 @@ export function initStickerForge({
     const hasImage = Boolean(state.sourceRgba && state.width && state.height);
     const hasCut = Boolean(state.cutSticker);
     const busy = anyBusy();
+    const transferring = isAnyTransferring();
     const sel = getSelectedBoardItem();
 
     for (const btn of sampleStripEl.querySelectorAll("button[data-sample]")) {
@@ -923,7 +969,22 @@ export function initStickerForge({
       btn.disabled = busy || state.readingFile;
     }
 
-    rescanBtn.disabled = !hasImage || !state.ready.stage1 || busy || state.readingFile;
+    if (transferring) {
+      rescanBtn.disabled = true;
+      rescanBtn.textContent = "Downloading models…";
+      rescanBtn.classList.remove("secondary");
+    } else if (state.ready.stage1) {
+      rescanBtn.disabled = !hasImage || busy || state.readingFile;
+      rescanBtn.textContent = state.rtdetrMetrics ? "Re-Detect Objects" : "Detect Objects";
+      rescanBtn.classList.toggle("secondary", Boolean(state.rtdetrMetrics));
+    } else {
+      const s1State = state.stageSnap.stage1?.state;
+      rescanBtn.disabled = !hasImage || busy || state.readingFile;
+      rescanBtn.textContent = s1State === "released"
+        ? "Load & Detect"
+        : `Download & Detect (~${TOTAL_PACK_SIZE_MB} MB)`;
+      rescanBtn.classList.remove("secondary");
+    }
     undoPointBtn.disabled = state.points.length === 0 || busy;
     clearPointsBtn.disabled = (state.points.length === 0 && !state.samResult) || busy;
 
@@ -938,7 +999,21 @@ export function initStickerForge({
     borderThicknessOut.textContent = `${state.borderPx} px`;
     proposalThresholdOut.textContent = state.proposalThreshold.toFixed(2);
 
-    stampStickerBtn.disabled = !hasCut || busy;
+    if (hasCut) {
+      stampStickerBtn.disabled = busy;
+      stampStickerBtn.textContent = "Add to Sheet →";
+    } else if (transferring) {
+      stampStickerBtn.disabled = true;
+      stampStickerBtn.textContent = "Downloading models…";
+    } else if (!state.ready.stage2) {
+      stampStickerBtn.disabled = !hasImage || busy || state.readingFile;
+      stampStickerBtn.textContent = !state.ready.stage1
+        ? `Download & Cut (~${TOTAL_PACK_SIZE_MB} MB)`
+        : `Download Cutout AI (~${Math.round(SAM_SIZE_MB)} MB)`;
+    } else {
+      stampStickerBtn.disabled = true;
+      stampStickerBtn.textContent = "Click Subject to Cut";
+    }
     downloadStickerPngBtn.disabled = !hasCut || busy;
     downloadStickerSvgBtn.disabled = !hasCut || busy;
 
@@ -974,10 +1049,10 @@ export function initStickerForge({
     if (!state.proposals.length) {
       proposalStripEl.replaceChildren(
         el("span", {
-          class: "sf-meta-pill",
+          class: "sf-meta-hint",
           textContent: state.ready.stage1
-            ? "No boxes above threshold — lower threshold or click image directly"
-            : "Load the local models below to auto-detect objects, or click directly on the photo",
+            ? "No boxes above sensitivity threshold — lower slider or click image directly."
+            : `Click Download & Detect (~${TOTAL_PACK_SIZE_MB} MB) above to discover clickable objects.`,
         }),
       );
       return;
@@ -1011,7 +1086,7 @@ export function initStickerForge({
     if (!state.samResult || !Array.isArray(state.samResult.scores)) {
       candidateMetaEl.textContent = state.ready.stage2
         ? "Click an object or point to cut out"
-        : "Load local models below to cut out stickers";
+        : `Click Download & Detect (~${TOTAL_PACK_SIZE_MB} MB) to enable cutouts`;
       candidateRowEl.replaceChildren(
         ...MASK_LAYER_LABELS.map((lbl, idx) =>
           el(
@@ -1341,7 +1416,7 @@ export function initStickerForge({
       ctx.fillText("Your Die-Cut Vinyl Sticker Sheet", BOARD_W * 0.5, BOARD_H * 0.46);
       ctx.font = "18px sans-serif";
       ctx.fillText(
-        "Cut out a sticker on the left and click Add to Board →",
+        "Cut out a sticker on the mat and click Add to Sheet →",
         BOARD_W * 0.5,
         BOARD_H * 0.53,
       );
@@ -1742,11 +1817,68 @@ export function initStickerForge({
 
   // ── Stamping Stickers & Captions onto Tactile Collage Board ────────────────
 
+  function renderSheetStrip() {
+    if (!stickerSheetStripEl) return;
+    if (!state.boardItems.length) {
+      stickerSheetStripEl.replaceChildren(
+        el("span", {
+          class: "sf-sheet-empty",
+          textContent:
+            "Sticker sheet is empty — stamp a die-cut sticker or caption badge to build your sheet.",
+        }),
+      );
+      return;
+    }
+    const ordered = normalizeStickerZOrder(state.boardItems);
+    stickerSheetStripEl.replaceChildren(
+      ...ordered.map((item, idx) => {
+        const sprite = state.boardRenderMap.get(item.id);
+        const thumbWrap = el("span", { class: "sf-sheet-thumb-box", "aria-hidden": "true" });
+        if (sprite && typeof sprite.toDataURL === "function") {
+          thumbWrap.append(
+            el("img", {
+              src: sprite.toDataURL("image/png"),
+              alt: "",
+              class: "sf-sheet-thumb-img",
+            }),
+          );
+        }
+        const btn = el(
+          "button",
+          {
+            type: "button",
+            class: "sf-sheet-chip",
+            "aria-pressed": String(item.id === state.selectedBoardId),
+            title: `Select layer ${idx + 1}: ${item.label}`,
+          },
+          thumbWrap,
+          el(
+            "span",
+            { class: "sf-sheet-chip-text" },
+            el("strong", { textContent: item.label }),
+            el("span", {
+              textContent: `${Math.round(item.scale * 100)}% · ${Math.round(item.rotationDeg)}°`,
+            }),
+          ),
+        );
+        btn.addEventListener("click", () => {
+          state.selectedBoardId = item.id;
+          renderSheetStrip();
+          scheduleBoardRender();
+          syncControls();
+          announceBoard(`Selected ${item.label} on sticker sheet.`);
+        });
+        return btn;
+      }),
+    );
+  }
+
   function commitBoardMutation(nextItems, nextSelectedId, announceText) {
     const normalized = normalizeStickerZOrder(nextItems);
     state.boardItems = normalized;
     state.boardHistory = pushBoardHistory(state.boardHistory, normalized);
     state.selectedBoardId = nextSelectedId;
+    renderSheetStrip();
     updateDiagnostics();
     scheduleBoardRender();
     syncControls();
@@ -1997,6 +2129,17 @@ export function initStickerForge({
     ldr.subscribe((snap) => {
       state.stageSnap[id] = snap;
       state.ready[id] = Boolean(snap?.isReady);
+      const isTransfer = snap?.state === "downloading" || snap?.state === "initialising";
+      if (isTransfer && !state.packing) {
+        const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+        setForgeProgress(pct != null ? pct / 100 : 0, pct == null);
+        const label = id === "stage1" ? "RT-DETRv2" : "SAM ViT-Base";
+        setStatus(
+          pct != null ? `Downloading ${label} (${pct}%)…` : `Initialising ${label} locally…`,
+        );
+      } else if (!isAnyTransferring()) {
+        setForgeProgress(null);
+      }
       syncControls();
     });
   }
@@ -2006,7 +2149,7 @@ export function initStickerForge({
     studioPack = createModelPack({
       mount: packMount,
       loaders: [loaders.stage1, loaders.stage2],
-      title: "Local Vision Models (~127 MB · RT-DETRv2 + SAM ViT-Base)",
+      title: `Local Vision Models (~${TOTAL_PACK_SIZE_MB} MB · RT-DETRv2 + SAM ViT-Base)`,
       description:
         "Downloads and initialises object detection (~21 MB) and cutout segmentation (105.99 MB) locally in shared browser storage.",
       tuckIndividual: true,
@@ -2020,9 +2163,25 @@ export function initStickerForge({
           packSnap.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
         );
         if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown) {
+          const pct = Number.isFinite(packSnap?.progress?.percent)
+            ? packSnap.progress.percent
+            : null;
+          setForgeProgress(
+            pct != null ? pct / 100 : 0,
+            Boolean(packSnap?.progress?.indeterminate) || pct == null,
+          );
+          if (pct != null) {
+            setStatus(`Downloading & initialising local vision models (${pct}%)…`);
+          } else if (packSnap.statusText) {
+            setStatus(packSnap.statusText);
+          }
+        }
       }
       state.packing = isBusy;
+      syncControls();
       if (wasPacking && !state.packing) {
+        setForgeProgress(null);
         const wasTeardown = packTeardownSeen;
         packTeardownSeen = false;
         if (wasTeardown) return;
@@ -2067,7 +2226,9 @@ export function initStickerForge({
     }
 
     if (!state.ready.stage2) {
-      setStatus("Load the local cutout model in Engine & Local Models below to segment point clicks.");
+      setStatus(
+        `Click Download & Detect (~${TOTAL_PACK_SIZE_MB} MB) above to enable click-to-cut segmentation.`,
+      );
       return;
     }
 
@@ -2122,11 +2283,13 @@ export function initStickerForge({
     const hit = hitTestSticker(state.boardItems, pt.x, pt.y, BOARD_W, BOARD_H);
     if (!hit) {
       state.selectedBoardId = null;
+      renderSheetStrip();
       scheduleBoardRender();
       syncControls();
       return;
     }
     state.selectedBoardId = hit.id;
+    renderSheetStrip();
     boardDrag = {
       id: hit.id,
       offsetX: hit.x - pt.nx,
@@ -2318,7 +2481,31 @@ export function initStickerForge({
     syncControls();
   });
 
-  rescanBtn.addEventListener("click", () => void runProposalScan({ force: true }));
+  rescanBtn.addEventListener("click", async () => {
+    if (state.ready.stage1) {
+      void runProposalScan({ force: true });
+      return;
+    }
+    if (studioPack?.triggerPrimaryAction) {
+      await waitUntilSettled(studioPack);
+      if (state.ready.stage1) {
+        void runProposalScan({ force: true });
+        return;
+      }
+      setStatus(
+        `Downloading local vision models (~${TOTAL_PACK_SIZE_MB} MB, cached for offline reuse)…`,
+      );
+      setForgeProgress(0, true);
+      await studioPack.triggerPrimaryAction();
+      return;
+    }
+    if (loaders.stage1?.triggerPrimaryAction) {
+      await waitUntilSettled(loaders.stage1);
+      setStatus(`Downloading RT-DETRv2 (~${RTDETR_SIZE_MB} MB, cached for offline reuse)…`);
+      setForgeProgress(0, true);
+      await loaders.stage1.triggerPrimaryAction();
+    }
+  });
 
   for (const btn of toolGroupEl.querySelectorAll("button[data-tool]")) {
     btn.addEventListener("click", () => {
@@ -2374,8 +2561,38 @@ export function initStickerForge({
     void rebuildStickerCutout();
   });
 
-  stampStickerBtn.addEventListener("click", () => {
-    stampCurrentSticker();
+  stampStickerBtn.addEventListener("click", async () => {
+    if (state.cutSticker) {
+      stampCurrentSticker();
+      return;
+    }
+    if (!state.ready.stage2) {
+      if (!state.ready.stage1 && studioPack?.triggerPrimaryAction) {
+        await waitUntilSettled(studioPack);
+        if (state.cutSticker) {
+          stampCurrentSticker();
+          return;
+        }
+        setStatus(
+          `Downloading local vision models (~${TOTAL_PACK_SIZE_MB} MB, cached for offline reuse)…`,
+        );
+        setForgeProgress(0, true);
+        await studioPack.triggerPrimaryAction();
+        return;
+      }
+      if (loaders.stage2?.triggerPrimaryAction) {
+        await waitUntilSettled(loaders.stage2);
+        if (state.cutSticker) {
+          stampCurrentSticker();
+          return;
+        }
+        setStatus(
+          `Downloading SAM ViT-Base (~${Math.round(SAM_SIZE_MB)} MB, cached for offline reuse)…`,
+        );
+        setForgeProgress(0, true);
+        await loaders.stage2.triggerPrimaryAction();
+      }
+    }
   });
 
   stampCaptionBtn.addEventListener("click", () => {
@@ -2464,6 +2681,7 @@ export function initStickerForge({
     if (state.selectedBoardId && !state.boardItems.some((it) => it.id === state.selectedBoardId)) {
       state.selectedBoardId = state.boardItems[state.boardItems.length - 1]?.id || null;
     }
+    renderSheetStrip();
     updateDiagnostics();
     scheduleBoardRender();
     syncControls();
@@ -2479,6 +2697,7 @@ export function initStickerForge({
     if (state.selectedBoardId && !state.boardItems.some((it) => it.id === state.selectedBoardId)) {
       state.selectedBoardId = state.boardItems[state.boardItems.length - 1]?.id || null;
     }
+    renderSheetStrip();
     updateDiagnostics();
     scheduleBoardRender();
     syncControls();
@@ -2836,6 +3055,7 @@ export function initStickerForge({
   });
 
   // Boot initial curated zero-person sample plate
+  renderSheetStrip();
   void selectSample(SAMPLE_PLATES[0].id);
 
   return {

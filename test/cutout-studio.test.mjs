@@ -114,11 +114,20 @@ test("curated studio presets strictly reference rights-verified media/assets/ in
   for (const preset of STUDIO_PRESETS) {
     assert.ok(!seen.has(preset.id), `duplicate preset id: ${preset.id}`);
     seen.add(preset.id);
-    assert.ok(preset.path.startsWith("media/assets/"), `preset must live under media/assets/: ${preset.path}`);
+    assert.ok(
+      preset.path.startsWith("media/assets/"),
+      `preset must live under media/assets/: ${preset.path}`,
+    );
     assert.ok(existsSync(join(ROOT, preset.path)), `preset file must exist: ${preset.path}`);
     assert.ok(manifestIds.has(preset.id), `preset must exist in media/manifest.json: ${preset.id}`);
-    assert.ok(ledgerPaths.has(preset.path), `preset must be tracked in image-provenance/ledger.json: ${preset.path}`);
-    assert.ok(paletteIds.has(preset.defaultPalette), `invalid default palette: ${preset.defaultPalette}`);
+    assert.ok(
+      ledgerPaths.has(preset.path),
+      `preset must be tracked in image-provenance/ledger.json: ${preset.path}`,
+    );
+    assert.ok(
+      paletteIds.has(preset.defaultPalette),
+      `invalid default palette: ${preset.defaultPalette}`,
+    );
     assert.equal(getPresetById(preset.id).id, preset.id);
   }
   assert.equal(getPresetById("missing-id").id, STUDIO_PRESETS[0].id);
@@ -126,7 +135,11 @@ test("curated studio presets strictly reference rights-verified media/assets/ in
   // Every headline palette maps strictly to public/styles.css semantic tokens
   for (const p of HEADLINE_PALETTES) {
     for (const field of ["fillToken", "accentToken", "frameToken", "kickerToken"]) {
-      assert.match(p[field], /^--[a-z-]+$/, `palette ${p.id}.${field} must reference a CSS custom property`);
+      assert.match(
+        p[field],
+        /^--[a-z-]+$/,
+        `palette ${p.id}.${field} must reference a CSS custom property`,
+      );
     }
   }
 });
@@ -143,7 +156,10 @@ test("0x0 dimension guard, dynamic aspect-ratio stage sizing, and transparent-PN
   const portrait = computeStageDimensions(1200, 1600, 960);
   assert.equal(portrait.width, 720);
   assert.equal(portrait.height, 960);
-  assert.ok(portrait.height > portrait.width, "portrait aspect ratio must stay portrait (never forced 3:2)");
+  assert.ok(
+    portrait.height > portrait.width,
+    "portrait aspect ratio must stay portrait (never forced 3:2)",
+  );
 
   const square = computeStageDimensions(1280, 1280, 960);
   assert.equal(square.width, 960);
@@ -154,9 +170,18 @@ test("0x0 dimension guard, dynamic aspect-ratio stage sizing, and transparent-PN
 
   // Pure pixel-level white-flattening
   const src = new Uint8ClampedArray([
-    10, 20, 30, 0, // fully transparent -> opaque white
-    0, 0, 0, 128, // 50% black -> mid grey
-    40, 80, 200, 255, // fully opaque -> preserved
+    10,
+    20,
+    30,
+    0, // fully transparent -> opaque white
+    0,
+    0,
+    0,
+    128, // 50% black -> mid grey
+    40,
+    80,
+    200,
+    255, // fully opaque -> preserved
   ]);
   const flat = flattenImageToOpaqueWhite(src, 3, 1);
   assert.deepEqual([...flat.subarray(0, 4)], [255, 255, 255, 255]);
@@ -258,7 +283,10 @@ test("separable O(W·H) depth-guided bokeh keeps focal plane sharp, blurs far pi
 
   // Far background checkerboard (x=24, y=8) collapses toward mean ~120
   const bgIdx = (8 * w + 24) * 4;
-  assert.ok(bokeh[bgIdx] > 80 && bokeh[bgIdx] < 165, `expected blurred far pixel near ~120, got ${bokeh[bgIdx]}`);
+  assert.ok(
+    bokeh[bgIdx] > 80 && bokeh[bgIdx] < 165,
+    `expected blurred far pixel near ~120, got ${bokeh[bgIdx]}`,
+  );
 
   // Background-weighted blur suppresses red foreground bleed into adjacent blue/grey background
   const solidTestW = 24;
@@ -285,11 +313,15 @@ test("separable O(W·H) depth-guided bokeh keeps focal plane sharp, blurs far pi
     }
   }
   const naive = separableBoxBlurRgba(haloSrc, solidTestW, solidTestH, 4, { passes: 2 });
-  const weighted = separableWeightedBlurRgba(haloSrc, haloAlpha, solidTestW, solidTestH, 4, { passes: 2 });
+  const weighted = separableWeightedBlurRgba(haloSrc, haloAlpha, solidTestW, solidTestH, 4, {
+    passes: 2,
+  });
   const seamBgOffset = (4 * solidTestW + 12) * 4;
   assert.ok(
     weighted[seamBgOffset] < naive[seamBgOffset] - 40,
-    `background-weighted blur must strongly suppress red FG halo (weighted R=${weighted[seamBgOffset]} vs naive R=${naive[seamBgOffset]})`,
+    `background-weighted blur must strongly suppress red FG halo (weighted R=${
+      weighted[seamBgOffset]
+    } vs naive R=${naive[seamBgOffset]})`,
   );
   assert.ok(weighted[seamBgOffset + 2] > 210, "background blue channel stays clean at boundary");
 });
@@ -330,7 +362,10 @@ test("computeParallaxOffsets shifts 3 optical planes proportionally, overscans b
     frozen: false,
   });
   assert.ok(live.bg.dx < 0, "background must shift opposite positive tiltX");
-  assert.ok(live.mid.dx > 0 && live.mid.dx < live.fg.dx, "mid typography plane must sit strictly between bg and fg");
+  assert.ok(
+    live.mid.dx > 0 && live.mid.dx < live.fg.dx,
+    "mid typography plane must sit strictly between bg and fg",
+  );
   assert.ok(live.fg.dx > live.mid.dx, "foreground cutout must exhibit largest parallax shift");
   assert.ok(live.bg.scale > 1.02, "background must overscan to prevent exposed edges");
   assert.ok(live.depthBoost > 1, "strong depthSeparation must boost parallax subtly");
@@ -446,7 +481,12 @@ test("analyzeCutoutAndDepth, resampling, typography layout, and JSON telemetry e
 });
 
 test("snapshot-stamped PNG export remains immutable even if studio source mutates mid-encode", async () => {
-  const mutableSource = { id: "face-young-woman", label: "Editorial Portrait", width: 960, height: 638 };
+  const mutableSource = {
+    id: "face-young-woman",
+    label: "Editorial Portrait",
+    width: 960,
+    height: 638,
+  };
   const snapPreview = captureExportSnapshot({ ...mutableSource, mode: "poster", suffix: "poster" });
   assert.equal(snapPreview.filename, "cutout-studio-face-young-woman-poster.png");
 
@@ -454,11 +494,19 @@ test("snapshot-stamped PNG export remains immutable even if studio source mutate
   const delivered = [];
   const exportPromise = exportCanvasPngWithSnapshot(
     {},
-    { id: mutableSource.id, label: mutableSource.label, mode: "poster", width: mutableSource.width, height: mutableSource.height, suffix: "poster" },
     {
-      encodePng: () => new Promise((res) => {
-        resolveBlob = res;
-      }),
+      id: mutableSource.id,
+      label: mutableSource.label,
+      mode: "poster",
+      width: mutableSource.width,
+      height: mutableSource.height,
+      suffix: "poster",
+    },
+    {
+      encodePng: () =>
+        new Promise((res) => {
+          resolveBlob = res;
+        }),
       deliver: (blob, filename) => delivered.push({ blob, filename }),
     },
   );
@@ -506,7 +554,9 @@ test("OrmbgStageClient and DepthStageClient enforce strict FIFO serialization, c
   assert.equal(oWorkers.length, 2);
   oWorkers[0].emit("error", { message: "stale worker crash" });
   assert.equal(ormbg.worker, oWorkers[1]);
-  oWorkers[1].emit("message", { data: { type: "ready", device: "wasm", dtype: "q8", inputSize: 1024 } });
+  oWorkers[1].emit("message", {
+    data: { type: "ready", device: "wasm", dtype: "q8", inputSize: 1024 },
+  });
   const oInfo = await ol3;
   assert.equal(oInfo.modelId, ORMBG_MODEL_ID);
   assert.equal(ormbg.ready, true);
@@ -523,7 +573,9 @@ test("OrmbgStageClient and DepthStageClient enforce strict FIFO serialization, c
   assert.equal(segBefore[0].image, "https://example.test/a.jpg");
 
   // Per-id error rejects #1 and drains #2 cleanly without killing the worker
-  oWorkers[1].emit("message", { data: { type: "error", id: segBefore[0].id, message: "Bad image" } });
+  oWorkers[1].emit("message", {
+    data: { type: "error", id: segBefore[0].id, message: "Bad image" },
+  });
   await assert.rejects(os1, /Bad image/);
   const segAfter = oWorkers[1].posted.filter((m) => m.type === "segment");
   assert.equal(segAfter.length, 2);
@@ -532,7 +584,15 @@ test("OrmbgStageClient and DepthStageClient enforce strict FIFO serialization, c
   // Orphaned result closes leaked cutout ImageBitmap safely
   let orphanClosed = false;
   oWorkers[1].emit("message", {
-    data: { type: "result", id: 99999, cutout: { close() { orphanClosed = true; } } },
+    data: {
+      type: "result",
+      id: 99999,
+      cutout: {
+        close() {
+          orphanClosed = true;
+        },
+      },
+    },
   });
   assert.equal(orphanClosed, true);
 
@@ -587,7 +647,16 @@ test("OrmbgStageClient and DepthStageClient enforce strict FIFO serialization, c
   // ArrayBuffer rehydration into Uint8Array
   const buf = new Uint8Array([10, 80, 180, 240]).buffer;
   dWorkers[1].emit("message", {
-    data: { type: "result", id: dRunsBefore[0].id, width: 2, height: 2, depth: buf, ms: 120, device: "wasm", dtype: "q8" },
+    data: {
+      type: "result",
+      id: dRunsBefore[0].id,
+      width: 2,
+      height: 2,
+      depth: buf,
+      ms: 120,
+      device: "wasm",
+      dtype: "q8",
+    },
   });
   const dRes1 = await dr1;
   assert.ok(dRes1.depth instanceof Uint8Array);
@@ -608,7 +677,10 @@ test("OrmbgStageClient and DepthStageClient enforce strict FIFO serialization, c
 test("showcases/cutout-studio/ enforces design tokens, exact data-lines, reused workers, a11y, honest sizes, image-credit, and 3:2 WebP thumbnail", () => {
   const dir = join(ROOT, "showcases/cutout-studio");
   const files = readdirSync(dir);
-  assert.ok(!files.includes("worker.js"), "must reuse existing model workers rather than duplicating worker.js");
+  assert.ok(
+    !files.includes("worker.js"),
+    "must reuse existing model workers rather than duplicating worker.js",
+  );
 
   const html = readFileSync(join(dir, "index.html"), "utf8");
   const js = readFileSync(join(dir, "studio.js"), "utf8");
@@ -622,7 +694,11 @@ test("showcases/cutout-studio/ enforces design tokens, exact data-lines, reused 
 
   // public/image-credit.js must be included exactly once
   const creditMatches = html.match(/public\/image-credit\.js/g) || [];
-  assert.equal(creditMatches.length, 1, "index.html must include public/image-credit.js exactly once");
+  assert.equal(
+    creditMatches.length,
+    1,
+    "index.html must include public/image-credit.js exactly once",
+  );
 
   // Honest dual-backend disclosure for ORMBG (44.3 MB WASM q8) and Depth Anything v2 (~27 MB WASM q8 / ~50 MB WebGPU fp16)
   assert.match(html, /44\.3 MB WASM q8/);
@@ -642,7 +718,21 @@ test("showcases/cutout-studio/ enforces design tokens, exact data-lines, reused 
       /aspect-ratio:\s*3\s*\/\s*2/,
       "must never hardcode fixed 3:2 aspect-ratio on uploadable canvases",
     );
+    assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+    assert.doesNotMatch(css, /999px/);
+    assert.doesNotMatch(css, /\bdashed\b/i);
   }
+
+  // Fresh-visit primary CTAs start enabled, wire triggerPrimaryAction + tuckIndividual pack bar, and avoid hidden file input
+  assert.doesNotMatch(html, /id="runBothBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="runOrmbgBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /id="runDepthBtn"[^>]*\bdisabled\b/);
+  assert.doesNotMatch(html, /<input[^>]*type="file"[^>]*\bhidden\b/);
+  assert.match(html, /<div data-model-pack><\/div>/);
+  assert.match(html, /modern-web-guidance consulted/);
+  assert.match(js, /createModelPack/);
+  assert.match(js, /tuckIndividual:\s*true/);
+  assert.match(js, /triggerPrimaryAction/);
 
   // Zero innerHTML assignments, reused workers, exact cache-key modelIds, busy file lock, Promise.allSettled, pagehide
   assert.doesNotMatch(html, /\.innerHTML\s*=/);
@@ -671,9 +761,14 @@ test("showcases/cutout-studio/ enforces design tokens, exact data-lines, reused 
     "./studio.js": js.split("\n"),
   };
   const showCodeMatches = [
-    ...html.matchAll(/<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs),
+    ...html.matchAll(
+      /<details[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/gs,
+    ),
   ];
-  assert.ok(showCodeMatches.length >= 3, "index.html must include >=3 Show the code disclosures with data-lines");
+  assert.ok(
+    showCodeMatches.length >= 3,
+    "index.html must include >=3 Show the code disclosures with data-lines",
+  );
   for (const [, src, startStr, endStr] of showCodeMatches) {
     const lines = fileLineMap[src];
     assert.ok(lines, `unexpected show-code data-src: ${src}`);

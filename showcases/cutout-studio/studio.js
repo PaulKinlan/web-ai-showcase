@@ -37,7 +37,10 @@ import {
   VIEW_MODES,
 } from "./studio-core.mjs";
 
-const ORMBG_WORKER_URL = new URL("../../models/ormbg-background-removal/worker.js", import.meta.url);
+const ORMBG_WORKER_URL = new URL(
+  "../../models/ormbg-background-removal/worker.js",
+  import.meta.url,
+);
 const DEPTH_WORKER_URL = new URL("../../models/depth-anything/worker.js", import.meta.url);
 
 export function closeBitmapSafe(bmp) {
@@ -188,9 +191,7 @@ export class OrmbgStageClient {
       this._running = false;
       const width = Number(msg.width) || 0;
       const height = Number(msg.height) || 0;
-      const alpha = msg.alpha instanceof Uint8Array
-        ? msg.alpha
-        : new Uint8Array(msg.alpha || 0);
+      const alpha = msg.alpha instanceof Uint8Array ? msg.alpha : new Uint8Array(msg.alpha || 0);
       const rgba = msg.rgba instanceof Uint8ClampedArray
         ? msg.rgba
         : msg.rgba
@@ -345,7 +346,9 @@ export class DepthStageClient {
     while (!this._running && this._runQueue.length > 0) {
       const next = this._runQueue.shift();
       if (this.worker !== next.worker || !this.ready) {
-        next.reject(createDisposedError("Depth Anything v2 was released before this pass started."));
+        next.reject(
+          createDisposedError("Depth Anything v2 was released before this pass started."),
+        );
         continue;
       }
       this._running = true;
@@ -387,9 +390,7 @@ export class DepthStageClient {
       }
       this._pending.delete(msg.id);
       this._running = false;
-      const depth = msg.depth instanceof Uint8Array
-        ? msg.depth
-        : new Uint8Array(msg.depth || 0);
+      const depth = msg.depth instanceof Uint8Array ? msg.depth : new Uint8Array(msg.depth || 0);
       p.resolve({
         width: Number(msg.width) || 0,
         height: Number(msg.height) || 0,
@@ -527,7 +528,8 @@ export async function loadUploadedImage(
  * presets or releasing a model mid-encode never crashes or stamps the wrong filename/dimensions.
  */
 export function captureExportSnapshot({ id, label, mode, width, height, suffix }) {
-  const safeId = String(id || "photo").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") || "photo";
+  const safeId = String(id || "photo").replace(/[^a-z0-9_-]+/gi, "-").replace(/^-|-$/g, "") ||
+    "photo";
   const safeSuffix = String(suffix || mode || "poster").replace(/[^a-z0-9_-]+/gi, "-");
   return Object.freeze({
     id: safeId,
@@ -637,7 +639,9 @@ function resolveDesignTokens() {
 function resolveTokenValue(tokens, tokenName, { isDark = false, paletteId = null } = {}) {
   // Keep "Alabaster Paper" bright paper ink and "Editorial Ink" deep ink on photos across both
   // light & dark system color schemes strictly by swapping between public/styles.css tokens.
-  if (isDark && paletteId === "paper" && (tokenName === "--bg-raised" || tokenName === "--background")) {
+  if (
+    isDark && paletteId === "paper" && (tokenName === "--bg-raised" || tokenName === "--background")
+  ) {
     return tokens.color;
   }
   if (isDark && paletteId === "ink" && tokenName === "--color") {
@@ -694,7 +698,7 @@ function paintCheckerboard(ctx, w, h, tokens, cell = 16) {
 
 // ── Main Interactive Studio Controller ──────────────────────────────────────────────────────────
 
-export async function initCutoutStudio({ createModelLoader }) {
+export async function initCutoutStudio({ createModelLoader, createModelPack = null }) {
   const $ = (id) => document.getElementById(id);
 
   const stageFrame = $("stageFrame");
@@ -733,8 +737,13 @@ export async function initCutoutStudio({ createModelLoader }) {
   const dlJsonBtn = $("dlJsonBtn");
 
   const stageStatus = $("stageStatus");
+  const studioProgress = $("studioProgress");
   const sourceCaption = $("sourceCaption");
   const stageHint = $("stageHint");
+  const tiltReadout = $("tiltReadout");
+  const planeBgEl = $("planeBgState");
+  const planeMidEl = $("planeMidState");
+  const planeFgEl = $("planeFgState");
   const alphaHistoEl = $("alphaHisto");
   const depthHistoEl = $("depthHisto");
 
@@ -758,10 +767,16 @@ export async function initCutoutStudio({ createModelLoader }) {
   let depthReady = false;
   let ormbgBusy = false;
   let depthBusy = false;
+  let ormbgLoading = false;
+  let depthLoading = false;
+  let packBusy = false;
   let sampleSeq = 0;
   let runSeq = 0;
   let pendingReadyRerun = false;
   let depthSpec = { device: "wasm", dtype: "q8", sizeMB: DEPTH_WASM_SIZE_MB };
+  let ormbgLoader = null;
+  let depthLoader = null;
+  let packBar = null;
 
   // Active photo + cached neural outputs at stage dimensions (stageW x stageH)
   let currentSource = null; // { id, label, imageArg, img, naturalWidth, naturalHeight, stageW, stageH, isUpload, caption, defaultTextY }
@@ -810,6 +825,41 @@ export async function initCutoutStudio({ createModelLoader }) {
   let activeRunBanner = "";
 
   const anyBusy = () => ormbgBusy || depthBusy;
+  const anyTransferring = () => packBusy || ormbgLoading || depthLoading;
+  const totalPackMB = () => Math.round(ORMBG_SIZE_MB + depthSpec.sizeMB);
+
+  function setStudioProgress(ratio, indeterminate = false) {
+    if (!studioProgress) return;
+    if (ratio == null && !indeterminate) {
+      studioProgress.hidden = true;
+      studioProgress.value = 0;
+      return;
+    }
+    studioProgress.hidden = false;
+    if (indeterminate) {
+      studioProgress.removeAttribute("value");
+    } else {
+      studioProgress.max = 100;
+      studioProgress.value = Math.max(1, Math.min(100, Math.round(ratio * 100)));
+    }
+  }
+
+  async function waitUntilSettled(target) {
+    if (!target || target.getSnapshot?.().state !== "checking") return;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        unsub?.();
+        resolve();
+      }, 3000);
+      const unsub = target.subscribe?.((s) => {
+        if (s.state !== "checking") {
+          clearTimeout(timer);
+          unsub?.();
+          resolve();
+        }
+      });
+    });
+  }
 
   function setStatus(text, cls = "") {
     stageStatus.textContent = text;
@@ -850,21 +900,46 @@ export async function initCutoutStudio({ createModelLoader }) {
     freezeTiltBtn.classList.toggle("active", tiltFrozen);
     freezeTiltBtn.textContent = tiltFrozen ? "Tilt Frozen (Enable)" : "Freeze Tilt";
     stageCanvas.dataset.frozen = String(tiltFrozen);
+    if (tiltReadout) {
+      tiltReadout.textContent = tiltFrozen
+        ? "Tilt frozen"
+        : `Parallax ${Math.round(tiltX * 100)}%, ${Math.round(tiltY * 100)}%`;
+    }
   }
 
   function syncControls() {
     const busy = anyBusy();
+    const transferring = anyTransferring();
     const oUp = ormbgReady && ormbgClient.ready;
     const dUp = depthReady && depthClient.ready;
     const hasSrc = Boolean(currentSource);
 
-    runBothBtn.disabled = !(oUp && dUp) || busy || !hasSrc;
-    runOrmbgBtn.disabled = !oUp || busy || !hasSrc;
-    runDepthBtn.disabled = !dUp || busy || !hasSrc;
+    if (transferring) {
+      runBothBtn.disabled = true;
+      runBothBtn.textContent = "Downloading models…";
+      runOrmbgBtn.disabled = true;
+      runOrmbgBtn.textContent = "Downloading…";
+      runDepthBtn.disabled = true;
+      runDepthBtn.textContent = "Downloading…";
+    } else {
+      runBothBtn.disabled = busy || !hasSrc;
+      runBothBtn.textContent = oUp && dUp
+        ? "Cutout + Depth"
+        : `Download & Build (~${totalPackMB()} MB)`;
+
+      runOrmbgBtn.disabled = busy || !hasSrc;
+      runOrmbgBtn.textContent = oUp ? "Cutout Only" : `Download Cutout (~${ORMBG_SIZE_MB} MB)`;
+
+      runDepthBtn.disabled = busy || !hasSrc;
+      runDepthBtn.textContent = dUp ? "Depth Only" : `Download Depth (~${depthSpec.sizeMB} MB)`;
+    }
 
     // Disable file input & upload trigger while inference is active to prevent upload races
     fileInput.disabled = busy;
-    uploadBtn.disabled = busy;
+    if (uploadBtn) {
+      uploadBtn.setAttribute("aria-disabled", String(busy));
+      if ("disabled" in uploadBtn) uploadBtn.disabled = busy;
+    }
 
     const hasAnyResult = Boolean(stage1Result || stage2Result);
     dlPosterBtn.disabled = !hasSrc || busy;
@@ -1097,11 +1172,18 @@ export async function initCutoutStudio({ createModelLoader }) {
   }
 
   function paintSandwichedTypography(ctx, w, h, midOffset, tokens) {
-    const palette = HEADLINE_PALETTES.find((p) => p.id === headlinePaletteId) || HEADLINE_PALETTES[0];
+    const palette = HEADLINE_PALETTES.find((p) => p.id === headlinePaletteId) ||
+      HEADLINE_PALETTES[0];
     const isDark = Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
     const fillCol = resolveTokenValue(tokens, palette.fillToken, { isDark, paletteId: palette.id });
-    const frameCol = resolveTokenValue(tokens, palette.frameToken, { isDark, paletteId: palette.id });
-    const kickerCol = resolveTokenValue(tokens, palette.kickerToken, { isDark, paletteId: palette.id });
+    const frameCol = resolveTokenValue(tokens, palette.frameToken, {
+      isDark,
+      paletteId: palette.id,
+    });
+    const kickerCol = resolveTokenValue(tokens, palette.kickerToken, {
+      isDark,
+      paletteId: palette.id,
+    });
 
     const layout = computeEditorialTextLayout(headlineText, kickerText, w, h, {
       verticalBias: textVerticalBias,
@@ -1174,7 +1256,12 @@ export async function initCutoutStudio({ createModelLoader }) {
       ctx.globalCompositeOperation = "source-atop";
       const gx = w * (0.5 + tiltX * 0.38);
       const gy = h * (0.45 + tiltY * 0.38);
-      const sheen = ctx.createLinearGradient(gx - w * 0.35, gy - h * 0.35, gx + w * 0.35, gy + h * 0.35);
+      const sheen = ctx.createLinearGradient(
+        gx - w * 0.35,
+        gy - h * 0.35,
+        gx + w * 0.35,
+        gy + h * 0.35,
+      );
       sheen.addColorStop(0, "rgba(255, 255, 255, 0)");
       sheen.addColorStop(0.46, "rgba(255, 255, 255, 0.14)");
       sheen.addColorStop(0.54, "rgba(255, 255, 255, 0.04)");
@@ -1208,7 +1295,10 @@ export async function initCutoutStudio({ createModelLoader }) {
     }
 
     // Layer 3: Crisp ORMBG foreground cutout (+ optional Euclidean vinyl sticker outline)
-    if (stage1Result && (activeMode === "poster" || activeMode === "sticker" || activeMode === "bokeh")) {
+    if (
+      stage1Result &&
+      (activeMode === "poster" || activeMode === "sticker" || activeMode === "bokeh")
+    ) {
       paintForegroundCutout(ctx, w, h, offsets.fg, tokens);
     }
   }
@@ -1306,10 +1396,14 @@ export async function initCutoutStudio({ createModelLoader }) {
       const band2W = Math.max(0, cut2 - cut1 - 16);
       const band3W = Math.max(0, w - cut2 - 16);
       if (band1W >= 54) {
-        paintPill(stageCtx, 8, 10, stage1Result ? "MATTE" : "NO MATTE", tokens, { maxWidth: band1W });
+        paintPill(stageCtx, 8, 10, stage1Result ? "MATTE" : "NO MATTE", tokens, {
+          maxWidth: band1W,
+        });
       }
       if (band2W >= 54) {
-        paintPill(stageCtx, cut1 + 8, 10, stage2Result ? "DEPTH" : "NO DEPTH", tokens, { maxWidth: band2W });
+        paintPill(stageCtx, cut1 + 8, 10, stage2Result ? "DEPTH" : "NO DEPTH", tokens, {
+          maxWidth: band2W,
+        });
       }
       if (band3W >= 54) {
         paintPill(stageCtx, cut2 + 8, 10, "3D POSTER", tokens, { accent: true, maxWidth: band3W });
@@ -1352,21 +1446,25 @@ export async function initCutoutStudio({ createModelLoader }) {
         maxWidth: Math.round(w * 0.56),
       });
 
-      const rightText =
-        diagnostics?.depthSeparation != null
-          ? `SEP ${diagnostics.depthSeparation >= 0 ? "+" : ""}${Math.round(diagnostics.depthSeparation)} · F${focusDepth}`
-          : stage1Result && diagnostics?.solidFgPct != null
-          ? `FG ${diagnostics.solidFgPct.toFixed(0)}%`
-          : stage2Result
-          ? `FOCUS ${focusDepth}/255`
-          : `${currentSource.naturalWidth}×${currentSource.naturalHeight}`;
+      const rightText = diagnostics?.depthSeparation != null
+        ? `SEP ${diagnostics.depthSeparation >= 0 ? "+" : ""}${
+          Math.round(diagnostics.depthSeparation)
+        } · F${focusDepth}`
+        : stage1Result && diagnostics?.solidFgPct != null
+        ? `FG ${diagnostics.solidFgPct.toFixed(0)}%`
+        : stage2Result
+        ? `FOCUS ${focusDepth}/255`
+        : `${currentSource.naturalWidth}×${currentSource.naturalHeight}`;
 
       // Place secondary metric pill right-aligned in bottom-right so it can NEVER collide with top-left pill even at 360px
       const fontSize = Math.max(11, Math.min(13, Math.round(w * 0.0155)));
       stageCtx.save();
       stageCtx.font = `600 ${fontSize}px ${tokens.fontMono}`;
       const maxRightW = Math.max(80, Math.round(w * 0.56));
-      const exactRightW = Math.min(maxRightW, Math.ceil(stageCtx.measureText(rightText).width) + 20);
+      const exactRightW = Math.min(
+        maxRightW,
+        Math.ceil(stageCtx.measureText(rightText).width) + 20,
+      );
       stageCtx.restore();
       if (w - exactRightW - 12 > 8 && h > leftPill.height + 48) {
         paintPill(stageCtx, w - exactRightW - 12, h - 38, rightText, tokens, {
@@ -1434,11 +1532,13 @@ export async function initCutoutStudio({ createModelLoader }) {
         tiltX = targetTiltX;
         tiltY = targetTiltY;
         tiltRaf = null;
+        syncTiltControls();
         drawStage();
         return;
       }
       tiltX += dx * 0.2;
       tiltY += dy * 0.2;
+      syncTiltControls();
       drawStage();
       tiltRaf = requestAnimationFrame(step);
     };
@@ -1450,36 +1550,39 @@ export async function initCutoutStudio({ createModelLoader }) {
   function updateTelemetryUi() {
     diagnostics = currentSource
       ? analyzeCutoutAndDepth({
-          alpha: stage1Result?.alpha || null,
-          depth: stage2Result?.depth || null,
-          width: currentSource.stageW,
-          height: currentSource.stageH,
-          rawDepthMeta: stage2Result?.rawMeta || null,
-        })
+        alpha: stage1Result?.alpha || null,
+        depth: stage2Result?.depth || null,
+        width: currentSource.stageW,
+        height: currentSource.stageH,
+        rawDepthMeta: stage2Result?.rawMeta || null,
+      })
       : null;
 
-    const stagesLabel =
-      stage1Result && stage2Result
-        ? "ORMBG + Depth v2"
-        : stage1Result
-        ? "ORMBG only"
-        : stage2Result
-        ? "Depth v2 only"
-        : "Waiting";
+    const stagesLabel = stage1Result && stage2Result
+      ? "ORMBG + Depth v2"
+      : stage1Result
+      ? "ORMBG only"
+      : stage2Result
+      ? "Depth v2 only"
+      : "Waiting";
     mStages.textContent = stagesLabel;
 
-    mFgSolid.textContent = diagnostics?.solidFgPct != null ? `${diagnostics.solidFgPct.toFixed(1)}%` : "—";
-    mSoftEdge.textContent = diagnostics?.softEdgePct != null ? `${diagnostics.softEdgePct.toFixed(1)}%` : "—";
-    mDepthSep.textContent =
-      diagnostics?.depthSeparation != null
-        ? `${diagnostics.depthSeparation >= 0 ? "+" : ""}${diagnostics.depthSeparation.toFixed(1)} (${diagnostics.depthConsistency})`
-        : "—";
-    mFgBgDepth.textContent =
-      diagnostics?.fgMeanDepth != null && diagnostics?.bgMeanDepth != null
-        ? `${diagnostics.fgMeanDepth.toFixed(0)} vs ${diagnostics.bgMeanDepth.toFixed(0)}`
-        : diagnostics?.depthMean != null
-        ? `mean ${diagnostics.depthMean.toFixed(0)}`
-        : "—";
+    mFgSolid.textContent = diagnostics?.solidFgPct != null
+      ? `${diagnostics.solidFgPct.toFixed(1)}%`
+      : "—";
+    mSoftEdge.textContent = diagnostics?.softEdgePct != null
+      ? `${diagnostics.softEdgePct.toFixed(1)}%`
+      : "—";
+    mDepthSep.textContent = diagnostics?.depthSeparation != null
+      ? `${diagnostics.depthSeparation >= 0 ? "+" : ""}${
+        diagnostics.depthSeparation.toFixed(1)
+      } (${diagnostics.depthConsistency})`
+      : "—";
+    mFgBgDepth.textContent = diagnostics?.fgMeanDepth != null && diagnostics?.bgMeanDepth != null
+      ? `${diagnostics.fgMeanDepth.toFixed(0)} vs ${diagnostics.bgMeanDepth.toFixed(0)}`
+      : diagnostics?.depthMean != null
+      ? `mean ${diagnostics.depthMean.toFixed(0)}`
+      : "—";
 
     const lParts = [];
     if (stage1Result) lParts.push(`M ${stage1Result.ms}ms`);
@@ -1509,10 +1612,28 @@ export async function initCutoutStudio({ createModelLoader }) {
       depthBars[i].title = `Depth ${i * 16}–${i * 16 + 15}: ${c.toLocaleString()} px`;
     }
 
+    // Update live 3-plane optical layer indicators
+    if (planeBgEl) {
+      planeBgEl.textContent = stage2Result
+        ? `Depth Live (${stage2Result.ms} ms)`
+        : backdrop === "original-bokeh"
+        ? "Photo Plate"
+        : BACKDROP_PRESETS.find((b) => b.id === backdrop)?.label || "Backdrop";
+      planeBgEl.dataset.active = String(Boolean(stage2Result));
+    }
+    if (planeMidEl) {
+      planeMidEl.textContent = stage1Result ? "Sandwiched Behind Subject" : "Editorial Type";
+      planeMidEl.dataset.active = String(Boolean(stage1Result));
+    }
+    if (planeFgEl) {
+      planeFgEl.textContent = stage1Result ? `Alpha Live (${stage1Result.ms} ms)` : "Standby";
+      planeFgEl.dataset.active = String(Boolean(stage1Result));
+    }
+
     // Contextual stage interaction hint
     if (!stage1Result && !stage2Result) {
       stageHint.textContent =
-        "Load the cutout and/or depth models in Engine & Local Models below, then run the studio.";
+        `Click Download & Build (~${totalPackMB()} MB) above to extract the foreground alpha matte and depth map, or preview backdrops and typography right away.`;
     } else if (viewMode === "bokeh") {
       stageHint.textContent =
         "Click any point on the photo to pull synthetic focus onto that depth plane (0–255), or drag the Focus & Bokeh sliders.";
@@ -1594,7 +1715,8 @@ export async function initCutoutStudio({ createModelLoader }) {
           stageW,
           stageH,
           isUpload: false,
-          caption: `Active photo: ${preset.label} (${img.naturalWidth}×${img.naturalHeight} · ${preset.creator} · ${preset.license})`,
+          caption:
+            `Active photo: ${preset.label} (${img.naturalWidth}×${img.naturalHeight} · ${preset.creator} · ${preset.license})`,
         },
         { autoRun },
       );
@@ -1614,7 +1736,11 @@ export async function initCutoutStudio({ createModelLoader }) {
         btn.classList.remove("active");
         btn.setAttribute("aria-pressed", "false");
       }
-      const { width: stageW, height: stageH } = computeStageDimensions(width, height, MAX_STAGE_SIDE);
+      const { width: stageW, height: stageH } = computeStageDimensions(
+        width,
+        height,
+        MAX_STAGE_SIDE,
+      );
       textVerticalBias = 0.28;
       applyActiveSource(
         {
@@ -1627,7 +1753,8 @@ export async function initCutoutStudio({ createModelLoader }) {
           stageW,
           stageH,
           isUpload: true,
-          caption: `Local upload: ${file.name} (${width}×${height} · transparent pixels flattened to white · 0 bytes uploaded)`,
+          caption:
+            `Local upload: ${file.name} (${width}×${height} · transparent pixels flattened to white · 0 bytes uploaded)`,
         },
         { autoRun: ormbgReady || depthReady },
       );
@@ -1669,12 +1796,11 @@ export async function initCutoutStudio({ createModelLoader }) {
     depthBusy = wantDepth;
     syncControls();
 
-    const banner =
-      wantOrmbg && wantDepth
-        ? "RUNNING ORMBG + DEPTH v2…"
-        : wantOrmbg
-        ? "RUNNING ORMBG MATTE…"
-        : "RUNNING DEPTH v2…";
+    const banner = wantOrmbg && wantDepth
+      ? "RUNNING ORMBG + DEPTH v2…"
+      : wantOrmbg
+      ? "RUNNING ORMBG MATTE…"
+      : "RUNNING DEPTH v2…";
     startPulseAnimation(banner);
     setStatus(
       wantOrmbg && wantDepth
@@ -1822,16 +1948,23 @@ export async function initCutoutStudio({ createModelLoader }) {
         ormbgErr ? `Stage 1 ORMBG failed: ${ormbgErr.message || ormbgErr}` : null,
         depthErr ? `Stage 2 Depth failed: ${depthErr.message || depthErr}` : null,
       ].filter(Boolean);
-      setStatus(`${errs.join(" · ")}. Reload the affected model in Engine & Local Models below to retry.`, "err");
+      setStatus(
+        `${errs.join(" · ")}. Reload the affected model in Engine & Local Models below to retry.`,
+        "err",
+      );
       return;
     }
 
     const doneBits = [];
     if (wantOrmbg && stage1Result && !ormbgDisposedDuringRun) {
-      doneBits.push(`ORMBG matte ${stage1Result.ms} ms (${stage1Result.device.toUpperCase()} ${stage1Result.dtype})`);
+      doneBits.push(
+        `ORMBG matte ${stage1Result.ms} ms (${stage1Result.device.toUpperCase()} ${stage1Result.dtype})`,
+      );
     }
     if (wantDepth && stage2Result && !depthDisposedDuringRun) {
-      doneBits.push(`Depth v2 ${stage2Result.ms} ms (${stage2Result.device.toUpperCase()} ${stage2Result.dtype})`);
+      doneBits.push(
+        `Depth v2 ${stage2Result.ms} ms (${stage2Result.device.toUpperCase()} ${stage2Result.dtype})`,
+      );
     }
 
     const releasedBits = [];
@@ -1844,10 +1977,11 @@ export async function initCutoutStudio({ createModelLoader }) {
       return;
     }
 
-    const sepNote =
-      diagnostics?.depthSeparation != null
-        ? ` · FG/BG depth separation ${diagnostics.depthSeparation >= 0 ? "+" : ""}${diagnostics.depthSeparation.toFixed(1)}`
-        : "";
+    const sepNote = diagnostics?.depthSeparation != null
+      ? ` · FG/BG depth separation ${diagnostics.depthSeparation >= 0 ? "+" : ""}${
+        diagnostics.depthSeparation.toFixed(1)
+      }`
+      : "";
     setStatus(`Studio layers ready (${doneBits.join(" + ")}${sepNote} · 0 bytes uploaded).`, "ok");
 
     // If the companion stage became ready while this run was in-flight (e.g. staggered download or
@@ -1943,13 +2077,23 @@ export async function initCutoutStudio({ createModelLoader }) {
   for (const b of BACKDROP_PRESETS) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "secondary chip-btn";
+    btn.className = "secondary backdrop-swatch-btn";
     btn.dataset.backdrop = b.id;
     btn.setAttribute("aria-pressed", String(b.id === backdrop));
-    btn.textContent = b.label;
+
+    const swatch = document.createElement("span");
+    swatch.className = `cs-backdrop-swatch is-${b.id}`;
+    swatch.setAttribute("aria-hidden", "true");
+
+    const label = document.createElement("span");
+    label.className = "cs-backdrop-label";
+    label.textContent = b.label;
+
+    btn.append(swatch, label);
     btn.addEventListener("click", () => {
       backdrop = b.id;
       syncBackdropButtons();
+      updateTelemetryUi();
       drawStage();
     });
     backdropBar.append(btn);
@@ -2036,7 +2180,10 @@ export async function initCutoutStudio({ createModelLoader }) {
   });
 
   inspectorSplitInput.addEventListener("input", () => {
-    inspectorSplitPct = Math.max(15, Math.min(85, Math.round(Number(inspectorSplitInput.value) || 50)));
+    inspectorSplitPct = Math.max(
+      15,
+      Math.min(85, Math.round(Number(inspectorSplitInput.value) || 50)),
+    );
     syncControls();
     drawStage();
   });
@@ -2059,6 +2206,7 @@ export async function initCutoutStudio({ createModelLoader }) {
     targetTiltY = 0;
     tiltX = 0;
     tiltY = 0;
+    syncTiltControls();
     drawStage();
   });
 
@@ -2129,18 +2277,80 @@ export async function initCutoutStudio({ createModelLoader }) {
       e.preventDefault();
       tiltX = targetTiltX;
       tiltY = targetTiltY;
+      syncTiltControls();
       drawStage();
     }
   });
 
-  // Run & upload actions
-  runBothBtn.addEventListener("click", () => void runPipeline({ mode: "auto" }));
-  runOrmbgBtn.addEventListener("click", () => void runPipeline({ mode: "ormbg-only" }));
-  runDepthBtn.addEventListener("click", () => void runPipeline({ mode: "depth-only" }));
-
-  uploadBtn.addEventListener("click", () => {
-    if (!anyBusy()) fileInput.click();
+  // Run & upload actions (fresh-visit primary CTAs trigger real local model download on explicit click)
+  runBothBtn.addEventListener("click", async () => {
+    if (ormbgReady && ormbgClient.ready && depthReady && depthClient.ready) {
+      void runPipeline({ mode: "auto" });
+      return;
+    }
+    if (packBar?.triggerPrimaryAction) {
+      await waitUntilSettled(packBar);
+      if (ormbgReady && ormbgClient.ready && depthReady && depthClient.ready) {
+        void runPipeline({ mode: "auto" });
+        return;
+      }
+      setStatus(
+        `Downloading ORMBG + Depth Anything v2 (~${totalPackMB()} MB, cached for offline reuse)…`,
+      );
+      setStudioProgress(0, true);
+      await packBar.triggerPrimaryAction();
+      return;
+    }
+    setStudioProgress(0, true);
+    await Promise.all([
+      ormbgLoader?.triggerPrimaryAction?.(),
+      depthLoader?.triggerPrimaryAction?.(),
+    ]);
   });
+
+  runOrmbgBtn.addEventListener("click", async () => {
+    if (ormbgReady && ormbgClient.ready) {
+      void runPipeline({ mode: "ormbg-only" });
+      return;
+    }
+    if (ormbgLoader?.triggerPrimaryAction) {
+      await waitUntilSettled(ormbgLoader);
+      if (ormbgReady && ormbgClient.ready) {
+        void runPipeline({ mode: "ormbg-only" });
+        return;
+      }
+      setStatus(
+        `Downloading ORMBG Cutout Matte (~${ORMBG_SIZE_MB} MB WASM q8, cached for offline reuse)…`,
+      );
+      setStudioProgress(0, true);
+      await ormbgLoader.triggerPrimaryAction();
+    }
+  });
+
+  runDepthBtn.addEventListener("click", async () => {
+    if (depthReady && depthClient.ready) {
+      void runPipeline({ mode: "depth-only" });
+      return;
+    }
+    if (depthLoader?.triggerPrimaryAction) {
+      await waitUntilSettled(depthLoader);
+      if (depthReady && depthClient.ready) {
+        void runPipeline({ mode: "depth-only" });
+        return;
+      }
+      setStatus(
+        `Downloading Depth Anything v2 (~${depthSpec.sizeMB} MB ${depthSpec.device.toUpperCase()} ${depthSpec.dtype})…`,
+      );
+      setStudioProgress(0, true);
+      await depthLoader.triggerPrimaryAction();
+    }
+  });
+
+  if (uploadBtn && uploadBtn.tagName === "BUTTON") {
+    uploadBtn.addEventListener("click", () => {
+      if (!anyBusy()) fileInput.click();
+    });
+  }
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
     fileInput.value = "";
@@ -2185,7 +2395,10 @@ export async function initCutoutStudio({ createModelLoader }) {
     });
     try {
       const snap = await exportCanvasPngWithSnapshot(outCanvas, snapInput);
-      setStatus(`Exported ${snap.filename} (${snap.width}×${snap.height} PNG · 0 bytes uploaded).`, "ok");
+      setStatus(
+        `Exported ${snap.filename} (${snap.width}×${snap.height} PNG · 0 bytes uploaded).`,
+        "ok",
+      );
     } catch (err) {
       setStatus(`Poster PNG export failed: ${err?.message || err}`, "err");
     }
@@ -2218,14 +2431,21 @@ export async function initCutoutStudio({ createModelLoader }) {
     } else if (stage1Result.naturalCutout) {
       octx.drawImage(stage1Result.naturalCutout, 0, 0, snapInput.width, snapInput.height);
     } else if (stage1Result.naturalRgba) {
-      octx.putImageData(new ImageData(stage1Result.naturalRgba, snapInput.width, snapInput.height), 0, 0);
+      octx.putImageData(
+        new ImageData(stage1Result.naturalRgba, snapInput.width, snapInput.height),
+        0,
+        0,
+      );
     } else {
       octx.drawImage(stage1Result.cutoutCanvas, 0, 0, snapInput.width, snapInput.height);
     }
 
     try {
       const snap = await exportCanvasPngWithSnapshot(outCanvas, snapInput);
-      setStatus(`Exported transparent RGBA PNG ${snap.filename} (${snap.width}×${snap.height}).`, "ok");
+      setStatus(
+        `Exported transparent RGBA PNG ${snap.filename} (${snap.width}×${snap.height}).`,
+        "ok",
+      );
     } catch (err) {
       setStatus(`Transparent cutout PNG export failed: ${err?.message || err}`, "err");
     }
@@ -2284,14 +2504,15 @@ export async function initCutoutStudio({ createModelLoader }) {
 
   depthSpec = await detectDepthRuntimeSpec();
   if (depthSlotTitle) {
-    depthSlotTitle.textContent =
-      depthSpec.device === "webgpu"
-        ? `Stage 2 · Depth Anything v2 Small (~50 MB WebGPU fp16 · ~27 MB WASM q8 fallback)`
-        : `Stage 2 · Depth Anything v2 Small (~27 MB WASM q8 · ~50 MB WebGPU fp16)`;
+    depthSlotTitle.textContent = depthSpec.device === "webgpu"
+      ? `Stage 2 · Depth Anything v2 Small (~50 MB WebGPU fp16 · ~27 MB WASM q8 fallback)`
+      : `Stage 2 · Depth Anything v2 Small (~27 MB WASM q8 · ~50 MB WebGPU fp16)`;
   }
 
-  createModelLoader({
+  ormbgLoader = createModelLoader({
     mount: $("loader-ormbg"),
+    group: false,
+    label: "Cutout Matte · ORMBG",
     model: {
       modelId: ORMBG_MODEL_ID,
       runtime: "transformers.js",
@@ -2308,17 +2529,24 @@ export async function initCutoutStudio({ createModelLoader }) {
     },
     onReady: () => {
       ormbgReady = true;
+      ormbgLoading = false;
+      if (!anyTransferring()) setStudioProgress(null);
       syncControls();
+      if (packBusy) return;
       if (anyBusy()) {
         pendingReadyRerun = true;
       } else if (currentSource && !stage1Result) {
-        void runPipeline({ mode: depthReady && depthClient.ready && !stage2Result ? "auto" : "ormbg-only" });
+        void runPipeline({
+          mode: depthReady && depthClient.ready && !stage2Result ? "auto" : "ormbg-only",
+        });
       }
     },
     onDispose: () => {
       ormbgReady = false;
+      ormbgLoading = false;
       const wasBusy = ormbgBusy;
       ormbgBusy = false;
+      if (!anyTransferring()) setStudioProgress(null);
       syncControls();
       // Preserve Stage 2 depth bokeh gracefully and NEVER flash .status.err!
       if (!wasBusy && !depthBusy) {
@@ -2330,10 +2558,19 @@ export async function initCutoutStudio({ createModelLoader }) {
       }
       drawStage();
     },
+    onError: (err) => {
+      ormbgReady = false;
+      ormbgLoading = false;
+      if (!anyTransferring()) setStudioProgress(null);
+      syncControls();
+      setStatus(`Cutout model failed to load: ${err?.message || err}`, "err");
+    },
   });
 
-  createModelLoader({
+  depthLoader = createModelLoader({
     mount: $("loader-depth"),
+    group: false,
+    label: "Depth Map · Depth Anything v2",
     model: {
       modelId: DEPTH_MODEL_ID,
       runtime: "transformers.js",
@@ -2350,17 +2587,24 @@ export async function initCutoutStudio({ createModelLoader }) {
     },
     onReady: () => {
       depthReady = true;
+      depthLoading = false;
+      if (!anyTransferring()) setStudioProgress(null);
       syncControls();
+      if (packBusy) return;
       if (anyBusy()) {
         pendingReadyRerun = true;
       } else if (currentSource && !stage2Result) {
-        void runPipeline({ mode: ormbgReady && ormbgClient.ready && !stage1Result ? "auto" : "depth-only" });
+        void runPipeline({
+          mode: ormbgReady && ormbgClient.ready && !stage1Result ? "auto" : "depth-only",
+        });
       }
     },
     onDispose: () => {
       depthReady = false;
+      depthLoading = false;
       const wasBusy = depthBusy;
       depthBusy = false;
+      if (!anyTransferring()) setStudioProgress(null);
       syncControls();
       // Preserve Stage 1 ORMBG cutout + text-behind-subject gracefully and NEVER flash .status.err!
       if (!wasBusy && !ormbgBusy) {
@@ -2372,7 +2616,99 @@ export async function initCutoutStudio({ createModelLoader }) {
       }
       drawStage();
     },
+    onError: (err) => {
+      depthReady = false;
+      depthLoading = false;
+      if (!anyTransferring()) setStudioProgress(null);
+      syncControls();
+      setStatus(`Depth model failed to load: ${err?.message || err}`, "err");
+    },
   });
+
+  ormbgLoader?.subscribe?.((snap) => {
+    ormbgLoading = snap?.state === "downloading" || snap?.state === "initialising";
+    if (ormbgLoading && !packBusy) {
+      const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+      setStudioProgress(pct != null ? pct / 100 : 0, pct == null);
+      setStatus(
+        pct != null
+          ? `Downloading ORMBG Cutout Matte (~${ORMBG_SIZE_MB} MB · ${pct}%)…`
+          : `Initialising ORMBG Cutout Matte (~${ORMBG_SIZE_MB} MB)…`,
+      );
+    } else if (!anyTransferring()) {
+      setStudioProgress(null);
+    }
+    syncControls();
+  });
+
+  depthLoader?.subscribe?.((snap) => {
+    depthLoading = snap?.state === "downloading" || snap?.state === "initialising";
+    if (depthLoading && !packBusy) {
+      const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+      setStudioProgress(pct != null ? pct / 100 : 0, pct == null);
+      setStatus(
+        pct != null
+          ? `Downloading Depth Anything v2 (~${depthSpec.sizeMB} MB · ${pct}%)…`
+          : `Initialising Depth Anything v2 (~${depthSpec.sizeMB} MB)…`,
+      );
+    } else if (!anyTransferring()) {
+      setStudioProgress(null);
+    }
+    syncControls();
+  });
+
+  const packMount = document.querySelector("[data-model-pack]");
+  if (packMount && typeof createModelPack === "function") {
+    packBar = createModelPack({
+      mount: packMount,
+      loaders: [ormbgLoader, depthLoader],
+      title: `Cutout & Depth Studio Models (~${totalPackMB()} MB)`,
+      description:
+        `Downloads and initialises ORMBG Cutout Matte (${ORMBG_SIZE_MB} MB WASM q8) and Depth Anything v2 Small (~${depthSpec.sizeMB} MB ${depthSpec.device.toUpperCase()} ${depthSpec.dtype}) locally in shared browser storage.`,
+      tuckIndividual: true,
+    });
+    let packTeardownSeen = false;
+    packBar.subscribe((snap) => {
+      const wasBusy = packBusy;
+      packBusy = snap?.state === "busy";
+      if (packBusy) {
+        const anyTeardown = Boolean(
+          snap?.loaders?.some((l) => l.operation === "releasing" || l.operation === "clearing"),
+        );
+        if (anyTeardown) packTeardownSeen = true;
+        if (!anyTeardown) {
+          const pct = Number.isFinite(snap?.progress?.percent) ? snap.progress.percent : null;
+          setStudioProgress(
+            pct != null ? pct / 100 : 0,
+            Boolean(snap?.progress?.indeterminate) || pct == null,
+          );
+          if (pct != null) {
+            setStatus(`Downloading & initialising Cutout + Depth models (${pct}%)…`);
+          }
+        }
+      } else if (!anyTransferring()) {
+        setStudioProgress(null);
+      }
+      syncControls();
+      if (wasBusy && !packBusy) {
+        const wasTeardown = packTeardownSeen;
+        packTeardownSeen = false;
+        if (wasTeardown) return;
+        queueMicrotask(() => {
+          if (packBusy || anyBusy() || !currentSource) return;
+          const oUp = ormbgReady && ormbgClient.ready;
+          const dUp = depthReady && depthClient.ready;
+          if (oUp && dUp && (!stage1Result || !stage2Result)) {
+            void runPipeline({ mode: "auto" });
+          } else if (oUp && !stage1Result) {
+            void runPipeline({ mode: "ormbg-only" });
+          } else if (dUp && !stage2Result) {
+            void runPipeline({ mode: "depth-only" });
+          }
+        });
+      }
+    });
+  }
 
   // Clean worker, ImageBitmap, and ObjectURL release on pagehide
   window.addEventListener("pagehide", () => {
