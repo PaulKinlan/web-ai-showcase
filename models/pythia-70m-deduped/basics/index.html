@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/pythia-70m-deduped/basics/" />
+    <meta property="og:url" content="https://webai.show/models/pythia-70m-deduped/basics/" />
+    <title>Basics: Decoding, 50,304-Vocab BPE &amp; Partial RoPE · Pythia-70M-Deduped</title>
+    <meta
+      name="description"
+      content="Compare deterministic greedy decoding against temperature, top-k, and repetition-penalty sampling on EleutherAI/pythia-70m-deduped (Xenova/pythia-70m-deduped, 73.6 MB q8 WASM), and inspect GPT-NeoX 50,304-vocab BPE tokenization and partial RoPE geometry."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../pythia.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>⚡</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to decoding and BPE playground</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">pythia-70m-deduped</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Greedy vs sampling · 50,304-vocab BPE · rotary_pct 0.25 · WASM q8 · 73.6 MB</p>
+      <h1>Decoding Strategy, BPE &amp; Partial-RoPE Playground</h1>
+      <p class="lede">
+        Run <strong>deterministic greedy decoding</strong> side by side against
+        <strong>temperature, top-k, and repetition-penalty sampling</strong> on the same document prefix,
+        see exactly which token index diverges, and inspect GPT-NeoX's 50,304-token byte-level BPE
+        and 25% partial rotary position embeddings.
+      </p>
+      <nav class="ladder-nav" aria-label="pythia-70m-deduped use-case ladder">
+        <a href="../">Overview</a>
+        <a href="./" aria-current="page">Basics: Decoding &amp; BPE</a>
+        <a href="../practical/">Practical: Prefix Queue</a>
+        <a href="../wild/">Wild: Failure-Mode Lab</a>
+        <a href="../multi-model/">Multi-model: Entity Auditor</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel py-workspace" aria-labelledby="basics-h">
+        <h2 id="basics-h" style="margin-top: 0">Greedy vs Sampled Decoding Lab</h2>
+
+        <p class="py-callout">
+          <strong>Why decoding matters on a base LM:</strong> Pythia-70M-Deduped is a non-instruct
+          causal LM. Greedy decoding always picks the argmax token (deterministic, but prone to short
+          cycles without repetition penalty), whereas temperature + top-k reshape the 50,304-token
+          softmax distribution before sampling.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="py-preset-row" id="preset-row" role="group" aria-label="Decoding and BPE test presets"></div>
+
+        <div class="py-field">
+          <label for="prompt-input">Shared prefix (fed to both greedy and sampled runs)</label>
+          <textarea id="prompt-input" rows="3"></textarea>
+        </div>
+
+        <div class="py-controls-grid">
+          <div class="py-field">
+            <label for="max-tokens">
+              Max new tokens: <output id="max-tokens-out" for="max-tokens">28</output>
+            </label>
+            <input id="max-tokens" type="range" min="8" max="96" step="4" value="28" />
+          </div>
+
+          <div class="py-field">
+            <label for="temp-range">
+              Sampled temperature: <output id="temp-out" for="temp-range">0.85</output>
+            </label>
+            <input id="temp-range" type="range" min="0.15" max="1.60" step="0.05" value="0.85" />
+          </div>
+
+          <div class="py-field">
+            <label for="topk-range">
+              Sampled top-k: <output id="topk-out" for="topk-range">35</output>
+            </label>
+            <input id="topk-range" type="range" min="5" max="120" step="5" value="35" />
+          </div>
+
+          <div class="py-field">
+            <label for="rep-range">
+              Sampled repetition penalty: <output id="rep-out" for="rep-range">1.15</output>
+            </label>
+            <input id="rep-range" type="range" min="1.00" max="1.50" step="0.05" value="1.15" />
+          </div>
+        </div>
+
+        <div class="py-toolbar" role="group" aria-label="Decoding comparison controls">
+          <button id="compare-btn" type="button" disabled>Compare Greedy vs Sampled</button>
+          <button id="tokenize-btn" type="button" class="secondary" disabled>Analyze BPE &amp; Logits</button>
+          <button id="stop-btn" type="button" class="secondary" disabled>Stop</button>
+          <button id="export-btn" type="button" class="secondary" disabled>Export Comparison JSON</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Load Xenova/pythia-70m-deduped to run side-by-side decoding comparisons.
+        </p>
+        <p id="err-status" class="status err" role="alert" aria-live="assertive" hidden></p>
+
+        <div class="py-metrics" aria-label="Comparison metrics">
+          <div class="py-metric"><span>First divergence</span><strong id="m-div">–</strong></div>
+          <div class="py-metric"><span>Greedy entropy (T=1.0)</span><strong id="m-ent-g">–</strong></div>
+          <div class="py-metric"><span>Sampled entropy</span><strong id="m-ent-s">–</strong></div>
+          <div class="py-metric"><span>Prompt BPE tokens</span><strong id="m-ptoks">–</strong></div>
+          <div class="py-metric"><span>Chars / token</span><strong id="m-cpt">–</strong></div>
+          <div class="py-metric"><span>Context / 2048</span><strong id="m-ctx">–</strong></div>
+        </div>
+
+        <div class="py-compare-grid">
+          <div class="py-card">
+            <h3>Run A · Greedy (do_sample=false, penalty=1.00)</h3>
+            <div class="py-output-box" id="greedy-box" aria-live="polite">
+              <span class="muted">Waiting for greedy run…</span>
+            </div>
+            <p class="muted" id="greedy-meta" style="margin: 0; font-family: var(--font-mono); font-size: 0.78rem"></p>
+            <div class="py-topk-list" id="greedy-topk"></div>
+          </div>
+
+          <div class="py-card">
+            <h3>Run B · Sampled (T, top-k, repetition penalty)</h3>
+            <div class="py-output-box" id="sampled-box" aria-live="polite">
+              <span class="muted">Waiting for sampled run…</span>
+            </div>
+            <p class="muted" id="sampled-meta" style="margin: 0; font-family: var(--font-mono); font-size: 0.78rem"></p>
+            <div class="py-topk-list" id="sampled-topk"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel py-workspace" aria-labelledby="bpe-h">
+        <h2 id="bpe-h" style="margin-top: 0">GPT-NeoX 50,304-Vocab BPE &amp; Partial-RoPE Geometry</h2>
+        <p class="muted" style="margin: 0">
+          GPT-NeoX uses a 50,254-merge byte-level BPE tokenizer padded to <strong>50,304</strong>
+          entries for tensor-core alignment, plus <strong>partial RoPE</strong>
+          (<code>rotary_pct = 0.25</code>): only the first 16 of each attention head's 64 dimensions
+          carry rotary position angles (<code>base = 10000</code>), while 48 dimensions stay unrotated
+          across the 2,048-token window.
+        </p>
+
+        <div class="py-canvas-frame">
+          <canvas
+            id="rope-canvas"
+            class="py-rope-canvas"
+            width="920"
+            height="148"
+            aria-label="Partial RoPE head-dimension diagram showing 16 rotary dims and 48 unrotated dims plus 2048 context window bar"
+          ></canvas>
+          <p class="py-canvas-caption" id="rope-caption">
+            GPTNeoXForCausalLM: 6 layers · 8 heads · 64 dims/head · rotary_pct = 0.25 (16 rotary / 48 pass-through) · parallel residual.
+          </p>
+        </div>
+
+        <div class="py-detail-bar" id="tok-detail" aria-live="polite">
+          Click any BPE token chip below to inspect its vocabulary ID, visible whitespace markers, and UTF-8 byte count.
+        </div>
+        <div class="py-token-strip" id="token-strip" role="group" aria-label="Prompt BPE token breakdown"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top: 0">See inside the code</h2>
+        <details class="show-code" data-src="../pythia-core.mjs" data-lines="267-356">
+          <summary>Show the code — pythia-core.mjs: computeTopKFromLogits() (temperature-scaled softmax &amp; entropy)</summary>
+        </details>
+        <details class="show-code" data-src="../pythia-core.mjs" data-lines="385-424">
+          <summary>Show the code — pythia-core.mjs: analyzeTokenPieces() (BPE &amp; partial-RoPE summary)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Runs locally via Transformers.js 3.7.5 WASM (<code>Xenova/pythia-70m-deduped</code>, q8).
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        analyzeTokenPieces,
+        ARCHITECTURE,
+        BASICS_PRESETS,
+        findFirstDivergenceIndex,
+        formatPythiaJson,
+        MODEL_SIZE_MB,
+      } from "../pythia-core.mjs";
+      import {
+        drawRopeGeometryCanvas,
+        el,
+        PythiaEngine,
+        renderTokenChips,
+        renderTopKBars,
+        revokeTrackedUrls,
+        triggerTextDownload,
+      } from "../pythia.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new PythiaEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let lastReport = null;
+      let lastRopeCounts = { prompt: 0, generated: 0 };
+
+      function setStatus(msg) {
+        $("status").textContent = msg;
+      }
+
+      function setError(msg) {
+        const node = $("err-status");
+        node.hidden = !msg;
+        node.textContent = msg || "";
+      }
+
+      function syncControls() {
+        const hasPrompt = Boolean($("prompt-input").value.trim());
+        $("compare-btn").disabled = !modelReady || busy || !hasPrompt;
+        $("tokenize-btn").disabled = !modelReady || busy || !hasPrompt;
+        $("stop-btn").disabled = !busy;
+        $("export-btn").disabled = !lastReport;
+      }
+
+      function renderSpanBox(box, prompt, generated) {
+        box.replaceChildren(
+          el("span", { className: "py-prefix-span", textContent: prompt }),
+          el("span", { className: "py-gen-span", textContent: generated }),
+        );
+      }
+
+      function showTokenDetail(piece, idx) {
+        $("tok-detail").textContent =
+          `Token #${idx + 1} · raw ${JSON.stringify(piece.text)} [visible: ${piece.display}] · ` +
+          `vocab ID ${piece.id} / ${ARCHITECTURE.vocabSize} · ${piece.bytes} UTF-8 byte(s)`;
+      }
+
+      function selectPreset(preset) {
+        $("prompt-input").value = preset.prompt;
+        for (const btn of $("preset-row").children) {
+          btn.setAttribute("aria-pressed", btn.dataset.id === preset.id ? "true" : "false");
+        }
+        syncControls();
+        if (modelReady && !busy) void runAnalyzeOnly();
+      }
+
+      for (const preset of BASICS_PRESETS) {
+        $("preset-row").append(
+          el("button", {
+            type: "button",
+            className: "py-preset-btn",
+            dataset: { id: preset.id },
+            "aria-pressed": "false",
+            title: preset.note,
+            textContent: preset.label,
+            onClick: () => selectPreset(preset),
+          }),
+        );
+      }
+
+      async function runAnalyzeOnly() {
+        const prompt = $("prompt-input").value;
+        if (!modelReady || busy || !prompt.trim()) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        setError("");
+        setStatus("Tokenizing prompt and computing temperature-scaled next-token distributions…");
+        syncControls();
+
+        try {
+          const temp = Number($("temp-range").value);
+          const [topBase, topTemp] = [
+            await engine.inspectNextToken(prompt, { k: 6, temperature: 1.0 }),
+            await engine.inspectNextToken(prompt, { k: 6, temperature: temp }),
+          ];
+          if (mySeq !== runSeq) return;
+
+          const stats = analyzeTokenPieces(topBase.promptPieces);
+          $("m-ent-g").textContent = `${topBase.entropyBits} bits`;
+          $("m-ent-s").textContent = `${topTemp.entropyBits} bits`;
+          $("m-ptoks").textContent = String(stats.tokenCount);
+          $("m-cpt").textContent = String(stats.charsPerToken);
+          $("m-ctx").textContent = `${stats.tokenCount} / ${ARCHITECTURE.maxPositionEmbeddings}`;
+
+          renderTopKBars($("greedy-topk"), topBase.tokens);
+          renderTopKBars($("sampled-topk"), topTemp.tokens);
+          await renderTokenChips($("token-strip"), topBase.promptPieces, { onSelect: showTokenDetail });
+          lastRopeCounts = { prompt: stats.tokenCount, generated: 0 };
+          drawRopeGeometryCanvas($("rope-canvas"), stats.tokenCount, 0);
+          $("tok-detail").textContent =
+            `${stats.tokenCount} BPE tokens · ${stats.byteCount} UTF-8 bytes · ` +
+            `${stats.leadingSpaceCount} space-prefixed tokens · ${stats.newlineCount} newline tokens.`;
+          setStatus(
+            `Analyzed ${stats.tokenCount} BPE tokens · T=1.0 entropy ${topBase.entropyBits} bits vs ` +
+              `T=${temp.toFixed(2)} entropy ${topTemp.entropyBits} bits.`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.cancelled) return;
+          setError(`BPE / logit analysis failed: ${err?.message ?? err}`);
+          setStatus("Analysis stopped with an error.");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runComparison() {
+        const prompt = $("prompt-input").value;
+        if (!modelReady || busy || !prompt.trim()) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        setError("");
+
+        const maxNewTokens = Number($("max-tokens").value);
+        const temperature = Number($("temp-range").value);
+        const topK = Number($("topk-range").value);
+        const repetitionPenalty = Number($("rep-range").value);
+
+        renderSpanBox($("greedy-box"), prompt, "");
+        renderSpanBox($("sampled-box"), prompt, "");
+        setStatus("Running Run A (deterministic greedy) then Run B (temperature + top-k + repetition penalty)…");
+        syncControls();
+
+        try {
+          let gStream = "";
+          const greedy = await engine.generate(
+            prompt,
+            { maxNewTokens, doSample: false, repetitionPenalty: 1.0 },
+            (tok) => {
+              if (mySeq !== runSeq) return;
+              gStream += tok.chunk;
+              renderSpanBox($("greedy-box"), prompt, gStream);
+            },
+          );
+          if (mySeq !== runSeq) return;
+          renderSpanBox($("greedy-box"), prompt, greedy.generated);
+          $("greedy-meta").textContent =
+            `${greedy.tokens} tok in ${greedy.ms} ms (${greedy.tokPerSec} tok/s) · ` +
+            `distinct-2=${greedy.repetition.distinct2.toFixed(2)} (${greedy.repetition.verdict})`;
+
+          let sStream = "";
+          const sampled = await engine.generate(
+            prompt,
+            { maxNewTokens, doSample: true, temperature, topK, repetitionPenalty },
+            (tok) => {
+              if (mySeq !== runSeq) return;
+              sStream += tok.chunk;
+              renderSpanBox($("sampled-box"), prompt, sStream);
+            },
+          );
+          if (mySeq !== runSeq) return;
+          renderSpanBox($("sampled-box"), prompt, sampled.generated);
+          $("sampled-meta").textContent =
+            `${sampled.tokens} tok in ${sampled.ms} ms (${sampled.tokPerSec} tok/s) · ` +
+            `T=${temperature.toFixed(2)}, top-k=${topK}, rep=${repetitionPenalty.toFixed(2)} · ` +
+            `distinct-2=${sampled.repetition.distinct2.toFixed(2)}`;
+
+          const [topBase, topTemp] = [
+            await engine.inspectNextToken(prompt, { k: 6, temperature: 1.0 }),
+            await engine.inspectNextToken(prompt, { k: 6, temperature }),
+          ];
+          if (mySeq !== runSeq) return;
+
+          const divIdx = findFirstDivergenceIndex(greedy.generatedIds, sampled.generatedIds);
+          const stats = analyzeTokenPieces(greedy.promptPieces);
+          $("m-div").textContent = divIdx < 0 ? "Identical" : `Token #${divIdx + 1}`;
+          $("m-ent-g").textContent = `${topBase.entropyBits} bits`;
+          $("m-ent-s").textContent = `${topTemp.entropyBits} bits`;
+          $("m-ptoks").textContent = String(stats.tokenCount);
+          $("m-cpt").textContent = String(stats.charsPerToken);
+          $("m-ctx").textContent =
+            `${stats.tokenCount + Math.max(greedy.tokens, sampled.tokens)} / ${ARCHITECTURE.maxPositionEmbeddings}`;
+
+          renderTopKBars($("greedy-topk"), topBase.tokens);
+          renderTopKBars($("sampled-topk"), topTemp.tokens);
+          await renderTokenChips($("token-strip"), greedy.promptPieces, { onSelect: showTokenDetail });
+          lastRopeCounts = {
+            prompt: stats.tokenCount,
+            generated: Math.max(greedy.tokens, sampled.tokens),
+          };
+          drawRopeGeometryCanvas(
+            $("rope-canvas"),
+            lastRopeCounts.prompt,
+            lastRopeCounts.generated,
+          );
+
+          lastReport = {
+            prompt,
+            firstDivergenceIndex: divIdx,
+            greedy,
+            sampled,
+            topBase,
+            topTemp,
+            bpeSummary: stats,
+          };
+          setStatus(
+            `Comparison complete: ${divIdx < 0 ? "runs matched" : `diverged at token #${divIdx + 1}`} ` +
+              `(greedy ${greedy.ms} ms vs sampled ${sampled.ms} ms).`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.cancelled) return;
+          setError(`Decoding comparison failed: ${err?.message ?? err}`);
+          setStatus("Decoding comparison stopped with an error.");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("max-tokens").addEventListener("input", () => {
+        $("max-tokens-out").textContent = $("max-tokens").value;
+      });
+      $("temp-range").addEventListener("input", () => {
+        $("temp-out").textContent = Number($("temp-range").value).toFixed(2);
+      });
+      $("topk-range").addEventListener("input", () => {
+        $("topk-out").textContent = $("topk-range").value;
+      });
+      $("rep-range").addEventListener("input", () => {
+        $("rep-out").textContent = Number($("rep-range").value).toFixed(2);
+      });
+      $("prompt-input").addEventListener("input", syncControls);
+
+      $("compare-btn").addEventListener("click", () => void runComparison());
+      $("tokenize-btn").addEventListener("click", () => void runAnalyzeOnly());
+      $("stop-btn").addEventListener("click", () => {
+        engine.cancel();
+        setStatus("Stopping active decoding run…");
+      });
+      $("export-btn").addEventListener("click", () => {
+        if (!lastReport) return;
+        triggerTextDownload(
+          "pythia-70m-decoding-comparison.json",
+          formatPythiaJson(lastReport),
+          "application/json;charset=utf-8",
+        );
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/pythia-70m-deduped",
+          label: "Pythia-70M-Deduped",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          setError("");
+          setStatus("Pythia-70M-Deduped ready on WASM (q8). Compare Greedy vs Sampled or inspect BPE tokens.");
+          syncControls();
+        },
+        dispose: () => {
+          runSeq += 1;
+          busy = false;
+          engine.dispose("Pythia-70M-Deduped released");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          setError("");
+          setStatus("Model released from memory.");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+        revokeTrackedUrls();
+      });
+
+      const darkMedia = window.matchMedia?.("(prefers-color-scheme: dark)");
+      darkMedia?.addEventListener?.("change", () => {
+        drawRopeGeometryCanvas($("rope-canvas"), lastRopeCounts.prompt, lastRopeCounts.generated);
+      });
+
+      hydrateShowCode();
+      drawRopeGeometryCanvas($("rope-canvas"), 0, 0);
+      selectPreset(BASICS_PRESETS[0]);
+    </script>
+  </body>
+</html>
