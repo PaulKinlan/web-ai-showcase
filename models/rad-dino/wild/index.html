@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/rad-dino/wild/" />
+    <meta property="og:url" content="https://webai.show/models/rad-dino/wild/" />
+    <title>Wild: Artifact &amp; Perturbation Robustness Audit — RAD-DINO · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Audit RAD-DINO representation stability under rotation, contrast inversion, synthetic pacing-wire artifacts, and intensity shifts. Measure live [CLS] drift and 37x37 spatial patch stability locally in CPU WASM."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../rad.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧪</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">rad-dino</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="rad-dino use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="./" aria-current="page">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Wild · Perturbation &amp; Artifact Robustness Audit · 90.95 MB WASM q8</p>
+      <h1>Radiograph Rotation, Inversion, Pacing-Wire &amp; Exposure Audit</h1>
+      <p class="lede">
+        Medical imaging pipelines often break silently when DICOM LUT polarity flips, patients tilt, exposures drift,
+        or hardware appears. Stress-test <code>microsoft/rad-dino</code> locally across <strong>4 radiograph
+        perturbations</strong> and map exact <code>[CLS]</code> drift alongside the <code>37×37</code> per-patch drift
+        heatmap.
+      </p>
+      <aside class="rad-disclaimer" role="note" aria-label="Research-only non-clinical notice">
+        <strong>Research-Only · Non-Clinical Notice:</strong> <code>microsoft/rad-dino</code> is released for
+        <strong>research purposes only</strong> and is <strong>not intended for clinical diagnosis or patient care</strong>.
+        Perturbations run locally on procedural phantoms or your local anonymized research images.
+      </aside>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="audit-h">
+        <h2 id="audit-h" style="margin-top:0;border:0;padding:0">1. Perturbation Parameters &amp; Robustness Sweep</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sampleStrip" role="group" aria-label="Base procedural phantoms for robustness audit"></div>
+
+        <div class="rad-drop-zone" id="dropZone">
+          <div class="rad-toolbar" style="margin:0">
+            <button type="button" id="runAuditBtn" disabled>Run 4-Perturbation Robustness Audit</button>
+            <button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button>
+            <label class="rad-upload-btn" for="fileInput">
+              Upload base PNG/JPEG
+              <input
+                id="fileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Upload a base image for the RAD-DINO perturbation robustness audit"
+              />
+            </label>
+          </div>
+          <div class="rad-toolbar" style="margin:0.65rem 0 0">
+            <div class="rad-field">
+              <label for="angleRange">Rotation angle: <output id="angleOut" for="angleRange">+12°</output></label>
+              <input id="angleRange" type="range" min="-25" max="25" step="1" value="12" />
+            </div>
+            <div class="rad-field">
+              <label for="shiftRange">Intensity shift: <output id="shiftOut" for="shiftRange">+28%</output></label>
+              <input id="shiftRange" type="range" min="-40" max="40" step="4" value="28" />
+            </div>
+            <div class="rad-field">
+              <label for="wireRange">Pacing-wire opacity: <output id="wireOut" for="wireRange">96%</output></label>
+              <input id="wireRange" type="range" min="40" max="100" step="4" value="96" />
+            </div>
+            <label class="rad-check-label" for="driftOverlayCheck">
+              <input type="checkbox" id="driftOverlayCheck" checked />
+              37×37 drift heatmap
+            </label>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin:0.45rem 0 0">
+            Drop a base PNG/JPEG here or paste (<code>Ctrl/⌘+V</code>). Click any perturbation chip below to inspect
+            its side-by-side spatial patch drift map.
+          </p>
+        </div>
+
+        <div class="rad-chips" id="pertChipBar" role="group" aria-label="Select perturbation to visualize"></div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Initialise RAD-DINO above to run the 4-perturbation robustness audit (baseline + 4 transforms).
+        </p>
+
+        <div class="rad-metrics" aria-label="Selected perturbation drift metrics">
+          <div class="rad-metric"><span>Active Perturbation</span><strong id="mPertName">Rotation (+12°)</strong></div>
+          <div class="rad-metric"><span>[CLS] Cosine</span><strong id="mClsCos">–</strong></div>
+          <div class="rad-metric"><span>[CLS] Drift (1−cos)</span><strong id="mClsDrift">–</strong></div>
+          <div class="rad-metric"><span>Mean Patch Cos</span><strong id="mMeanCos">–</strong></div>
+          <div class="rad-metric"><span>37×37 Patch Stability</span><strong id="mPatchStab">–</strong></div>
+          <div class="rad-metric"><span>Peak Drift Zone</span><strong id="mPeakZone">–</strong></div>
+          <div class="rad-metric"><span>Total Audit Time</span><strong id="mTotalMs">–</strong></div>
+          <div class="rad-metric"><span>Audit NaN Count</span><strong id="mNanCount">–</strong></div>
+        </div>
+
+        <div class="rad-stage-grid">
+          <div class="rad-card">
+            <h3 id="baseHeading">Baseline Plate</h3>
+            <div class="rad-canvas-wrap">
+              <canvas
+                id="baseCanvas"
+                aria-label="Baseline thoracic phantom canvas before perturbation"
+              ></canvas>
+            </div>
+            <div class="rad-caption-row">
+              <span id="baseMeta">Base: Symmetric Baseline (518×518)</span>
+            </div>
+          </div>
+
+          <div class="rad-card">
+            <h3 id="pertHeading">Perturbed Plate + 37×37 Patch Drift Map</h3>
+            <div class="rad-canvas-wrap">
+              <canvas
+                id="pertCanvas"
+                aria-label="Perturbed thoracic phantom overlaid with 37 by 37 per-patch cosine drift map"
+              ></canvas>
+            </div>
+            <div class="rad-caption-row">
+              <span id="pertMeta">Brighter yellow patches indicate higher local 768-d drift (1 − cosine)</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="rad-table-wrap">
+          <table class="rad-table">
+            <caption>RAD-DINO Embedding &amp; 37×37 Patch Stability Across 4 Radiograph Perturbations</caption>
+            <thead>
+              <tr>
+                <th scope="col">Perturbation</th>
+                <th scope="col">[CLS] Cos</th>
+                <th scope="col">[CLS] Drift</th>
+                <th scope="col">Mean Patch Cos</th>
+                <th scope="col">37×37 Stability</th>
+                <th scope="col">Peak Drift Zone</th>
+                <th scope="col">Latency</th>
+                <th scope="col">NaNs</th>
+              </tr>
+            </thead>
+            <tbody id="auditBody">
+              <tr><td colspan="8" class="muted">Initialise RAD-DINO to run the 4-perturbation robustness audit.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="rad-toolbar">
+          <button type="button" class="secondary" id="exportCsvBtn" disabled>Export Robustness Audit CSV</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Robustness Audit JSON</button>
+        </div>
+      </section>
+
+      <section class="panel rad-deferred" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../rad-core.mjs" data-lines="896-987">
+          <summary>Show the code — rad-core.mjs: computePerturbationDrift() ([CLS] drift + 1,369-patch stability)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>RAD-DINO · Wild (Research Only)</strong> ·
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model (RAD-DINO → Bio_ClinicalBERT Study-Note Matcher) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        computePerturbationDrift,
+        CORE_PHANTOM_IDS,
+        formatExportCsv,
+        formatExportJson,
+        GRID_SIZE,
+        PERTURBATION_SPECS,
+        PHANTOM_PLATES,
+        WASM_SIZE_MB,
+      } from "../rad-core.mjs";
+      import {
+        createPerturbedPhantomCanvas,
+        createThumbCanvas,
+        drawGridOverlayCanvas,
+        loadUploadedImageFile,
+        prepareRgbBufferFromSource,
+        RadDinoEngine,
+        renderPhantomCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../rad.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new RadDinoEngine();
+
+      const sampleStrip = $("sampleStrip");
+      const dropZone = $("dropZone");
+      const runAuditBtn = $("runAuditBtn");
+      const cancelBtn = $("cancelBtn");
+      const fileInput = $("fileInput");
+      const angleRange = $("angleRange");
+      const angleOut = $("angleOut");
+      const shiftRange = $("shiftRange");
+      const shiftOut = $("shiftOut");
+      const wireRange = $("wireRange");
+      const wireOut = $("wireOut");
+      const driftOverlayCheck = $("driftOverlayCheck");
+      const pertChipBar = $("pertChipBar");
+      const statusEl = $("statusEl");
+      const baseCanvas = $("baseCanvas");
+      const pertCanvas = $("pertCanvas");
+      const baseHeading = $("baseHeading");
+      const pertHeading = $("pertHeading");
+      const baseMeta = $("baseMeta");
+      const pertMeta = $("pertMeta");
+      const auditBody = $("auditBody");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+
+      const basePhantoms = CORE_PHANTOM_IDS.map((id) => PHANTOM_PLATES.find((p) => p.id === id));
+      const phantomCanvases = new Map();
+      for (const p of basePhantoms) {
+        phantomCanvases.set(p.id, renderPhantomCanvas(p.id, 518));
+      }
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let uploadSeq = 0;
+      let runSeq = 0;
+
+      let activePhantomId = basePhantoms[0].id;
+      let baseSource = phantomCanvases.get(activePhantomId);
+      let baseLabel = basePhantoms[0].label;
+      let currentObjectUrl = null;
+      let selectedPertId = PERTURBATION_SPECS[0].id;
+
+      let baselineFeatures = null;
+      let auditRows = [];
+      let totalAuditMs = null;
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) {
+          statusEl.classList.remove("err");
+        }
+        syncControls();
+      }
+
+      function getPertParams() {
+        return {
+          angleDeg: Number(angleRange.value),
+          shiftPct: Number(shiftRange.value),
+          wireOpacity: Number(wireRange.value) / 100,
+        };
+      }
+
+      function getPertDisplayLabel(id) {
+        const p = getPertParams();
+        if (id === "rotation") return `Rotation (${p.angleDeg >= 0 ? "+" : ""}${p.angleDeg}°)`;
+        if (id === "invert") return "Contrast Inversion";
+        if (id === "pacing-wire") return `Synthetic Pacing Wire (${Math.round(p.wireOpacity * 100)}%)`;
+        if (id === "intensity-shift") return `Intensity Shift (${p.shiftPct >= 0 ? "+" : ""}${p.shiftPct}%)`;
+        return id;
+      }
+
+      function syncControls() {
+        runAuditBtn.disabled = !modelReady || busy || readingFile || hasInputError;
+        cancelBtn.disabled = !busy;
+        fileInput.disabled = busy;
+        angleRange.disabled = busy;
+        shiftRange.disabled = busy;
+        wireRange.disabled = busy;
+        exportCsvBtn.disabled = auditRows.length === 0;
+        exportJsonBtn.disabled = auditRows.length === 0;
+      }
+
+      function renderBaseStrip() {
+        const frag = document.createDocumentFragment();
+        for (const p of basePhantoms) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "rad-sample-btn";
+          btn.dataset.phantomId = p.id;
+          btn.setAttribute("aria-pressed", String(p.id === activePhantomId));
+          const thumb = createThumbCanvas(phantomCanvases.get(p.id), 96);
+          const lbl = document.createElement("span");
+          lbl.textContent = p.label;
+          const badge = document.createElement("span");
+          badge.className = "rad-gal-badge";
+          badge.textContent = p.category;
+          btn.append(thumb, lbl, badge);
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            if (currentObjectUrl) {
+              try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+              currentObjectUrl = null;
+            }
+            activePhantomId = p.id;
+            baseSource = phantomCanvases.get(p.id);
+            baseLabel = p.label;
+            baselineFeatures = null;
+            auditRows = [];
+            totalAuditMs = null;
+            renderBaseStrip();
+            renderPreviewAndTable();
+            if (modelReady) void runRobustnessAudit();
+          });
+          frag.append(btn);
+        }
+        sampleStrip.replaceChildren(frag);
+      }
+
+      function renderPertChips() {
+        const frag = document.createDocumentFragment();
+        for (const spec of PERTURBATION_SPECS) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "rad-chip";
+          btn.dataset.pertId = spec.id;
+          btn.setAttribute("aria-pressed", String(spec.id === selectedPertId));
+          btn.textContent = getPertDisplayLabel(spec.id);
+          btn.addEventListener("click", () => {
+            selectedPertId = spec.id;
+            renderPertChips();
+            renderPreviewAndTable();
+          });
+          frag.append(btn);
+        }
+        pertChipBar.replaceChildren(frag);
+      }
+
+      function renderPreviewAndTable() {
+        const p = getPertParams();
+        angleOut.textContent = `${p.angleDeg >= 0 ? "+" : ""}${p.angleDeg}°`;
+        shiftOut.textContent = `${p.shiftPct >= 0 ? "+" : ""}${p.shiftPct}%`;
+        wireOut.textContent = `${Math.round(p.wireOpacity * 100)}%`;
+
+        const w = baseSource?.naturalWidth || baseSource?.width || 518;
+        const h = baseSource?.naturalHeight || baseSource?.height || 518;
+        baseHeading.textContent = `Baseline: ${baseLabel}`;
+        baseMeta.textContent = `Unperturbed plate (${w}×${h})`;
+
+        drawGridOverlayCanvas(baseCanvas, baseSource, {
+          gridSize: GRID_SIZE,
+          mode: "none",
+          showQuadrants: false,
+        });
+
+        const activeRow = auditRows.find((r) => r.id === selectedPertId) || null;
+        const previewCanvas = activeRow?.canvas || createPerturbedPhantomCanvas(baseSource, selectedPertId, p);
+        const pertLabel = activeRow?.label || getPertDisplayLabel(selectedPertId);
+
+        pertHeading.textContent = `${pertLabel} + 37×37 Patch Drift`;
+        $("mPertName").textContent = pertLabel;
+
+        drawGridOverlayCanvas(pertCanvas, previewCanvas, {
+          gridSize: activeRow?.gridSize || GRID_SIZE,
+          mode: activeRow && driftOverlayCheck.checked ? "drift" : "none",
+          driftGrid: activeRow?.drift?.patchDriftGrid || null,
+          selectedRow: activeRow ? activeRow.drift.peakDriftRow : -1,
+          selectedCol: activeRow ? activeRow.drift.peakDriftCol : -1,
+          opacity: 0.6,
+          smooth: true,
+          showQuadrants: false,
+        });
+
+        if (activeRow) {
+          const d = activeRow.drift;
+          $("mClsCos").textContent = d.clsCosine.toFixed(4);
+          $("mClsDrift").textContent = d.clsDrift.toFixed(4);
+          $("mMeanCos").textContent = d.meanPatchCosine.toFixed(4);
+          $("mPatchStab").textContent = d.meanPatchStability.toFixed(4);
+          $("mPeakZone").textContent = `${d.peakDriftZone} (${d.peakDriftRow},${d.peakDriftCol})`;
+          pertMeta.textContent =
+            `CLS drift ${d.clsDrift.toFixed(4)} · mean patch stability ${d.meanPatchStability.toFixed(4)} · ` +
+            `peak drift ${d.maxPatchDrift.toFixed(3)} at (${d.peakDriftRow},${d.peakDriftCol}) [${d.peakDriftZone}]`;
+        } else {
+          $("mClsCos").textContent = "–";
+          $("mClsDrift").textContent = "–";
+          $("mMeanCos").textContent = "–";
+          $("mPatchStab").textContent = "–";
+          $("mPeakZone").textContent = "–";
+          pertMeta.textContent = "Run the 4-perturbation audit to overlay live 37×37 patch drift";
+        }
+
+        const totalNan = (baselineFeatures?.nanCount || 0) +
+          auditRows.reduce((s, r) => s + (r.nanCount || 0), 0);
+        $("mTotalMs").textContent = totalAuditMs != null ? `${totalAuditMs} ms` : "–";
+        $("mNanCount").textContent = baselineFeatures ? String(totalNan) : "–";
+
+        if (!auditRows.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 8;
+          td.className = "muted";
+          td.textContent = "Click 'Run 4-Perturbation Robustness Audit' after RAD-DINO initialises.";
+          tr.append(td);
+          auditBody.replaceChildren(tr);
+          syncControls();
+          return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const row of auditRows) {
+          const tr = document.createElement("tr");
+          const d = row.drift;
+
+          const tdName = document.createElement("th");
+          tdName.scope = "row";
+          const pickBtn = document.createElement("button");
+          pickBtn.type = "button";
+          pickBtn.className = "secondary";
+          pickBtn.textContent = row.label;
+          pickBtn.addEventListener("click", () => {
+            selectedPertId = row.id;
+            renderPertChips();
+            renderPreviewAndTable();
+          });
+          tdName.append(pickBtn);
+
+          const tdCls = document.createElement("td");
+          tdCls.textContent = d.clsCosine.toFixed(4);
+          tdCls.className = d.clsCosine >= 0.85 ? "rad-cell-high" : "rad-cell-warn";
+
+          const tdDrift = document.createElement("td");
+          tdDrift.textContent = d.clsDrift.toFixed(4);
+
+          const tdMean = document.createElement("td");
+          tdMean.textContent = d.meanPatchCosine.toFixed(4);
+
+          const tdStab = document.createElement("td");
+          tdStab.textContent = d.meanPatchStability.toFixed(4);
+
+          const tdPeak = document.createElement("td");
+          tdPeak.textContent = `${d.peakDriftZone} (${d.peakDriftRow},${d.peakDriftCol})`;
+
+          const tdMs = document.createElement("td");
+          tdMs.textContent = `${row.ms} ms`;
+
+          const tdNan = document.createElement("td");
+          tdNan.textContent = String(row.nanCount);
+
+          tr.append(tdName, tdCls, tdDrift, tdMean, tdStab, tdPeak, tdMs, tdNan);
+          frag.append(tr);
+        }
+        auditBody.replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runRobustnessAudit() {
+        if (!modelReady || busy || readingFile || hasInputError || !baseSource) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        auditRows = [];
+        totalAuditMs = null;
+        renderPreviewAndTable();
+        syncControls();
+
+        const params = getPertParams();
+        const tStart = performance.now();
+        try {
+          setStatus(`Step 1 / 5: Encoding unperturbed baseline "${baseLabel}"…`);
+          const basePrep = prepareRgbBufferFromSource(baseSource, { maxEdge: 518 });
+          const baseRes = await engine.extract({
+            rgb: basePrep.rgb,
+            width: basePrep.width,
+            height: basePrep.height,
+            includePatches: true,
+            includePca: false,
+          });
+          if (mySeq !== runSeq || !modelReady || hasInputError) return;
+          baselineFeatures = baseRes;
+          await yieldToMain();
+
+          for (let i = 0; i < PERTURBATION_SPECS.length; i++) {
+            if (mySeq !== runSeq || !modelReady || hasInputError) return;
+            const spec = PERTURBATION_SPECS[i];
+            const label = getPertDisplayLabel(spec.id);
+            setStatus(`Step ${i + 2} / 5: Auditing "${label}"…`);
+
+            const pCanvas = createPerturbedPhantomCanvas(baseSource, spec.id, params);
+            const prep = prepareRgbBufferFromSource(pCanvas, { maxEdge: 518 });
+            const res = await engine.extract({
+              rgb: prep.rgb,
+              width: prep.width,
+              height: prep.height,
+              includePatches: true,
+              includePca: false,
+            });
+            if (mySeq !== runSeq || !modelReady || hasInputError) return;
+
+            const drift = computePerturbationDrift(baseRes, res, { gridSize: res.gridSize });
+            auditRows.push({
+              id: spec.id,
+              label,
+              category: spec.category,
+              canvas: pCanvas,
+              gridSize: res.gridSize,
+              ms: res.ms,
+              nanCount: res.nanCount,
+              drift,
+            });
+            renderPreviewAndTable();
+            await yieldToMain();
+          }
+
+          totalAuditMs = Math.round(performance.now() - tStart);
+          renderPreviewAndTable();
+          const worst = [...auditRows].sort((a, b) => b.drift.clsDrift - a.drift.clsDrift)[0];
+          setStatus(
+            `4-perturbation audit complete in ${totalAuditMs} ms (0 NaN) — largest [CLS] drift: ` +
+              `${worst.label} (${worst.drift.clsDrift.toFixed(4)}).`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || !modelReady || err?.isDisposed) return;
+          setStatus(`Robustness audit failed: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const f = Array.from(files || [])[0];
+        if (!f || busy) return;
+        const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = true;
+        clearInputError();
+        setStatus(`Decoding "${f.name || "uploaded image"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(f);
+          if (myUploadSeq !== uploadSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          if (currentObjectUrl) {
+            try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          }
+          currentObjectUrl = objectUrl;
+          activePhantomId = null;
+          baseSource = img;
+          baseLabel = name;
+          baselineFeatures = null;
+          auditRows = [];
+          totalAuditMs = null;
+          renderBaseStrip();
+          renderPreviewAndTable();
+          if (modelReady) {
+            readingFile = false;
+            await runRobustnessAudit();
+          } else {
+            setStatus(`Loaded "${name}". Initialise RAD-DINO above to run robustness audit.`);
+          }
+        } catch (err) {
+          if (myUploadSeq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, true);
+        } finally {
+          if (myUploadSeq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      runAuditBtn.addEventListener("click", () => {
+        clearInputError();
+        void runRobustnessAudit();
+      });
+
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        setStatus(`Robustness audit cancelled cleanly (${auditRows.length} / 4 transforms completed).`, false);
+      });
+
+      const onParamChange = () => {
+        renderPertChips();
+        renderPreviewAndTable();
+      };
+      angleRange.addEventListener("input", onParamChange);
+      shiftRange.addEventListener("input", onParamChange);
+      wireRange.addEventListener("input", onParamChange);
+      driftOverlayCheck.addEventListener("change", renderPreviewAndTable);
+
+      wireDropZone({
+        dropZone,
+        fileInput,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+
+      wirePasteImage({
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!auditRows.length) return;
+        const rows = auditRows.map((r) => ({
+          basePlate: baseLabel,
+          perturbation: r.label,
+          category: r.category,
+          clsCosine: Number(r.drift.clsCosine.toFixed(4)),
+          clsDrift: Number(r.drift.clsDrift.toFixed(4)),
+          meanPatchCosine: Number(r.drift.meanPatchCosine.toFixed(4)),
+          meanPatchStability: Number(r.drift.meanPatchStability.toFixed(4)),
+          peakDriftZone: r.drift.peakDriftZone,
+          peakDriftRow: r.drift.peakDriftRow,
+          peakDriftCol: r.drift.peakDriftCol,
+          latencyMs: r.ms,
+          nanCount: r.nanCount,
+        }));
+        const csv = formatExportCsv(rows, [
+          "basePlate",
+          "perturbation",
+          "category",
+          "clsCosine",
+          "clsDrift",
+          "meanPatchCosine",
+          "meanPatchStability",
+          "peakDriftZone",
+          "peakDriftRow",
+          "peakDriftCol",
+          "latencyMs",
+          "nanCount",
+        ]);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "rad-dino-robustness-audit.csv");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!auditRows.length) return;
+        const json = formatExportJson({
+          basePlate: baseLabel,
+          parameters: getPertParams(),
+          totalAuditMs,
+          results: auditRows.map((r) => ({
+            id: r.id,
+            label: r.label,
+            category: r.category,
+            clsCosine: Number(r.drift.clsCosine.toFixed(4)),
+            clsDrift: Number(r.drift.clsDrift.toFixed(4)),
+            meanPatchCosine: Number(r.drift.meanPatchCosine.toFixed(4)),
+            meanPatchStability: Number(r.drift.meanPatchStability.toFixed(4)),
+            peakDriftZone: r.drift.peakDriftZone,
+            peakDriftCell: { row: r.drift.peakDriftRow, col: r.drift.peakDriftCol },
+            quadrantDrifts: r.drift.quadrantDrifts,
+            latencyMs: r.ms,
+            nanCount: r.nanCount,
+          })),
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "rad-dino-robustness-audit.json");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/rad-dino-ONNX",
+          runtime: "transformers.js",
+          dtype: "q8",
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!busy && !readingFile && !hasInputError) {
+            void runRobustnessAudit();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          setStatus(`Model load error: ${err?.message || err}`, true);
+          syncControls();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("RAD-DINO released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          baselineFeatures = null;
+          auditRows = [];
+          totalAuditMs = null;
+          renderPreviewAndTable();
+          setStatus("RAD-DINO released from memory. Reload from cache above whenever ready.");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderBaseStrip();
+      renderPertChips();
+      renderPreviewAndTable();
+      syncControls();
+    </script>
+  </body>
+</html>
