@@ -7,9 +7,6 @@
 
 import { loadPipeline } from "/web-ai-showcase/lib/webai.js";
 
-const EMBED_ID = "Xenova/all-MiniLM-L6-v2";
-const RERANK_ID = "Xenova/bge-reranker-base";
-
 let embedPipe = null;
 let rerankPipe = null;
 let device = "wasm";
@@ -24,7 +21,7 @@ async function ensureLoaded() {
     post({ type: "stage", stage: "Loading MiniLM retriever…" });
     const e = await loadPipeline({
       task: "feature-extraction",
-      model: EMBED_ID,
+      model: "Xenova/all-MiniLM-L6-v2",
       backend: "wasm",
       dtype: "q8",
       onProgress: (p) => post({ type: "progress", p }),
@@ -36,7 +33,7 @@ async function ensureLoaded() {
     post({ type: "stage", stage: "Loading BGE reranker…" });
     const r = await loadPipeline({
       task: "text-classification",
-      model: RERANK_ID,
+      model: "Xenova/bge-reranker-base",
       backend: "wasm",
       dtype: "q8",
       onProgress: (p) => post({ type: "progress", p }),

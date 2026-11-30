@@ -193,4 +193,17 @@ button.pred-row:hover, button.pred-row:focus-visible { border-color: var(--accen
 .tok-meter { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; font-family:var(--font-mono); font-size:.78rem; color:var(--muted); margin:.3rem 0; }
 .tok-meter .track { flex:1 1 160px; max-inline-size:320px; block-size:.55rem; border-radius:999px; background:var(--bg-raised); border:1px solid var(--border); overflow:hidden; }
 .tok-meter .track > span { display:block; block-size:100%; background:var(--accent); }
+[hidden] { display: none !important; }
+.mask-input { min-block-size: 44px; box-sizing: border-box; }
+.mask-chip { display: inline-flex; align-items: center; justify-content: center; padding: .45rem .8rem; }
+.pred-row { min-block-size: 44px; box-sizing: border-box; }
+@media (max-width: 560px) {
+  .pred-row { grid-template-columns: 1.8rem 6rem 1fr 3rem; }
+  .pred-logit { display: none; }
+  .cand-row { grid-template-columns: 5.5rem 1fr 3.4rem; }
+}
+:is(button, .button, .mask-chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .mask-chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .mask-chip, select, input[type="number"]) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

@@ -29,10 +29,10 @@ async function ensureLoaded() {
   if (model) return;
   const { AutoTokenizer, AutoModelForSequenceClassification, env } = await import(TRANSFORMERS_URL);
   env.allowLocalModels = false;
-  tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, {
+  tokenizer = await AutoTokenizer.from_pretrained("Xenova/toxic-bert", {
     progress_callback: (p) => post({ type: "progress", p }),
   });
-  model = await AutoModelForSequenceClassification.from_pretrained(MODEL_ID, {
+  model = await AutoModelForSequenceClassification.from_pretrained("Xenova/toxic-bert", {
     dtype: "q8",
     device: "wasm",
     progress_callback: (p) => post({ type: "progress", p }),

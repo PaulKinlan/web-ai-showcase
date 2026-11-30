@@ -56,14 +56,20 @@ async function ensureLoaded() {
   if (model) return;
   const { AutoTokenizer, AutoModelForSequenceClassification, env } = await import(TRANSFORMERS_URL);
   env.allowLocalModels = false;
-  tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, {
-    progress_callback: (p) => post({ type: "progress", p }),
-  });
-  model = await AutoModelForSequenceClassification.from_pretrained(MODEL_ID, {
-    dtype: "q8",
-    device: "wasm",
-    progress_callback: (p) => post({ type: "progress", p }),
-  });
+  tokenizer = await AutoTokenizer.from_pretrained(
+    "onnx-community/twitter-roberta-large-hate-latest-ONNX",
+    {
+      progress_callback: (p) => post({ type: "progress", p }),
+    },
+  );
+  model = await AutoModelForSequenceClassification.from_pretrained(
+    "onnx-community/twitter-roberta-large-hate-latest-ONNX",
+    {
+      dtype: "q8",
+      device: "wasm",
+      progress_callback: (p) => post({ type: "progress", p }),
+    },
+  );
   device = "wasm";
   id2label = model.config.id2label || {};
   post({ type: "ready", device, labels: RAW_LABELS });

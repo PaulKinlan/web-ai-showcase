@@ -181,4 +181,12 @@ button.pred-row:hover, button.pred-row:focus-visible { border-color: var(--accen
 .cand-bar { block-size: .65rem; border-radius: 999px; background: var(--bg-secondary); border: 1px solid var(--border); overflow: hidden; }
 .cand-fill { display: block; block-size: 100%; background: var(--accent); }
 .cand-num { font-family: var(--font-mono); font-size: .76rem; text-align: end; color: var(--muted); }
+[hidden] { display: none !important; }
+.mask-input { min-block-size: 44px; box-sizing: border-box; }
+.mask-chip { justify-content: center; padding: .45rem .8rem; }
+.pred-row { min-block-size: 44px; box-sizing: border-box; }
+:is(button, .button, .mask-chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .mask-chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .mask-chip, select, input[type="number"]) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

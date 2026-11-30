@@ -147,18 +147,28 @@ function topEigen(M, n) {
   let lambda = 0;
   for (let iter = 0; iter < 200; iter++) {
     const w = new Array(n).fill(0);
-    for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < n; j++) s += M[i][j] * v[j]; w[i] = s; }
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (let j = 0; j < n; j++) s += M[i][j] * v[j];
+      w[i] = s;
+    }
     const norm = Math.sqrt(w.reduce((a, x) => a + x * x, 0));
     if (norm < 1e-12) break;
     for (let i = 0; i < n; i++) w[i] /= norm;
     const diff = w.reduce((a, x, i) => a + Math.abs(x - v[i]), 0);
-    v = w; lambda = norm;
+    v = w;
+    lambda = norm;
     if (diff < 1e-9) break;
   }
   return [v, lambda];
 }
-function deflate(M, u, lambda, n) { for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) M[i][j] -= lambda * u[i] * u[j]; }
-function normalizeVec(v) { const norm = Math.sqrt(v.reduce((a, x) => a + x * x, 0)) || 1; for (let i = 0; i < v.length; i++) v[i] /= norm; }
+function deflate(M, u, lambda, n) {
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) M[i][j] -= lambda * u[i] * u[j];
+}
+function normalizeVec(v) {
+  const norm = Math.sqrt(v.reduce((a, x) => a + x * x, 0)) || 1;
+  for (let i = 0; i < v.length; i++) v[i] /= norm;
+}
 
 /** Parse a textarea of one-per-line into a clean, de-duped, non-empty list. */
 export function parseLines(text) {
@@ -188,15 +198,20 @@ export function renderMatrix(container, matrix, labels) {
   hr.appendChild(document.createElement("th"));
   for (let j = 0; j < n; j++) {
     const th = document.createElement("th");
-    th.scope = "col"; th.textContent = short[j]; th.title = labels[j];
+    th.scope = "col";
+    th.textContent = short[j];
+    th.title = labels[j];
     hr.appendChild(th);
   }
-  thead.appendChild(hr); table.appendChild(thead);
+  thead.appendChild(hr);
+  table.appendChild(thead);
   const tb = document.createElement("tbody");
   for (let i = 0; i < n; i++) {
     const tr = document.createElement("tr");
     const rh = document.createElement("th");
-    rh.scope = "row"; rh.textContent = short[i]; rh.title = labels[i];
+    rh.scope = "row";
+    rh.textContent = short[i];
+    rh.title = labels[i];
     tr.appendChild(rh);
     for (let j = 0; j < n; j++) {
       const td = document.createElement("td");
@@ -223,21 +238,54 @@ export function renderProjection(container, points, labels) {
   const spanX = maxX - minX || 1, spanY = maxY - minY || 1;
   const sx = (x) => pad + ((x - minX) / spanX) * (W - 2 * pad);
   const sy = (y) => H - pad - ((y - minY) / spanY) * (H - 2 * pad);
-  const dots = points.map((p, i) => {
+  const ns = "http://www.w3.org/2000/svg";
+  const svgEl = (tag, attrs) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  };
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "proj-svg",
+    role: "img",
+    "aria-label": "2D PCA projection of the sentence embeddings",
+  });
+  svg.append(
+    svgEl("line", { x1: pad, y1: H - pad, x2: W - pad, y2: H - pad, class: "proj-axis" }),
+    svgEl("line", { x1: pad, y1: pad, x2: pad, y2: H - pad, class: "proj-axis" }),
+  );
+  const xLbl = svgEl("text", {
+    x: W - pad,
+    y: H - pad + 20,
+    "text-anchor": "end",
+    class: "proj-axis-label",
+  });
+  xLbl.textContent = "PC1 →";
+  const yLbl = svgEl("text", { x: pad - 6, y: pad - 10, class: "proj-axis-label" });
+  yLbl.textContent = "PC2 ↑";
+  svg.append(xLbl, yLbl);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
     const cx = sx(p.x), cy = sy(p.y);
-    const label = (labels[i] || "").replace(/[<>&]/g, "");
+    const label = String(labels[i] || "");
     const clipped = label.length > 22 ? label.slice(0, 21) + "…" : label;
-    return `<g><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="var(--accent)"></circle>
-      <text x="${(cx + 9).toFixed(1)}" y="${(cy + 4).toFixed(1)}" class="proj-label">S${i + 1} ${clipped}</text></g>`;
-  }).join("");
-  container.innerHTML =
-    `<svg viewBox="0 0 ${W} ${H}" class="proj-svg" role="img" aria-label="2D PCA projection of the sentence embeddings">
-      <line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" class="proj-axis"></line>
-      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" class="proj-axis"></line>
-      <text x="${W - pad}" y="${H - pad + 20}" text-anchor="end" class="proj-axis-label">PC1 →</text>
-      <text x="${pad - 6}" y="${pad - 10}" class="proj-axis-label">PC2 ↑</text>
-      ${dots}
-    </svg>`;
+    const g = document.createElementNS(ns, "g");
+    const c = svgEl("circle", {
+      cx: cx.toFixed(1),
+      cy: cy.toFixed(1),
+      r: 6,
+      fill: "var(--accent)",
+    });
+    const t = svgEl("text", {
+      x: (cx + 9).toFixed(1),
+      y: (cy + 4).toFixed(1),
+      class: "proj-label",
+    });
+    t.textContent = `S${i + 1} ${clipped}`;
+    g.append(c, t);
+    svg.append(g);
+  }
+  container.replaceChildren(svg);
 }
 
 /** Render a ranked list into `container`. `hits` = [{text, score, tag?}]. */
@@ -251,11 +299,13 @@ export function renderRanked(container, hits, { tags = null } = {}) {
     t.textContent = `${rank + 1}. ${h.text}`;
     if (tags && tags[rank] != null) {
       const tag = document.createElement("span");
-      tag.className = "tone"; tag.textContent = tags[rank];
+      tag.className = "tone";
+      tag.textContent = tags[rank];
       t.append(tag);
     }
     const sc = document.createElement("span");
-    sc.className = "result-score"; sc.textContent = h.score.toFixed(3);
+    sc.className = "result-score";
+    sc.textContent = h.score.toFixed(3);
     head.append(t, sc);
     row.append(head);
     const bar = document.createElement("div");
@@ -290,9 +340,10 @@ export const MXBAI_CSS = `
 .tone { display: inline-block; font-family: var(--font-mono); font-size: .68rem; padding: .1rem .45rem; border-radius: 999px; border: 1px solid var(--border); margin-inline-start: .4rem; color: var(--muted); }
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono); font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; align-items: start; }
-.chip { font: inherit; font-size: .78rem; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
-.chip:hover { border-color: var(--accent); }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1rem; align-items: start; }
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer; }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
+.sim-matrix td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ab-table, .mat-table { border-collapse: collapse; font-family: var(--font-mono); font-size: .82rem; margin-top: .6rem; inline-size: 100%; }
 .ab-table th, .ab-table td, .mat-table th, .mat-table td { border: 1px solid var(--border); padding: .35rem .55rem; text-align: center; }
 .ab-table th:first-child, .ab-table td:first-child, .mat-table th:first-child, .mat-table td:first-child { text-align: start; }
@@ -300,4 +351,9 @@ export const MXBAI_CSS = `
 .win { color: var(--good); font-weight: 600; }
 .prefix-toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; min-inline-size: 44px; font-size: .8rem; cursor: pointer; }
 .prefix-toggle input[type="checkbox"] { flex: none; inline-size: 1.5rem; block-size: 1.5rem; min-inline-size: 24px; min-block-size: 24px; margin: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select, input[type="number"]) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

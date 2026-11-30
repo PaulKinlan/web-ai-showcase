@@ -85,6 +85,11 @@ export function escapeHTML(s) {
   ));
 }
 
+/** A token string for plain-text DOM nodes: make leading spaces and newlines visible without HTML escaping. */
+export function formatToken(t) {
+  return String(t).replace(/\n/g, "⏎").replace(/^ /, "␣");
+}
+
 /** A token string for display: make leading spaces and newlines visible. */
 export function showToken(t) {
   return escapeHTML(t).replace(/\n/g, "⏎").replace(/^ /, "␣");
@@ -105,7 +110,9 @@ export function renderDist(container, items, onPick) {
     rank.textContent = `#${n + 1}`;
     const tok = document.createElement("span");
     tok.className = "tok-str";
-    tok.innerHTML = `<code>${showToken(it.token)}</code>`;
+    const code = document.createElement("code");
+    code.textContent = formatToken(it.token);
+    tok.append(code);
     const barWrap = document.createElement("span");
     barWrap.className = "tok-bar";
     const bar = document.createElement("span");
@@ -160,4 +167,13 @@ button.tok-row:hover, button.tok-row:focus-visible { border-color: var(--accent)
 .chain .t { border-radius: 3px; padding: 0 .1rem; }
 .chain .picked { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 @media (max-width: 560px){ .tok-row { grid-template-columns: 1.8rem 5rem 1fr 3.2rem; } }
+[hidden] { display: none !important; }
+textarea.prompt, input.prompt { min-block-size: 44px; box-sizing: border-box; }
+.chip { display: inline-flex; align-items: center; justify-content: center; padding: .45rem .8rem; }
+.seg button { min-block-size: 44px; min-inline-size: 44px; padding: .45rem .85rem; }
+button.tok-row { min-block-size: 44px; box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select, input[type="number"]) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

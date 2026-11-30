@@ -8,9 +8,6 @@
 
 import { loadPipeline } from "/web-ai-showcase/lib/webai.js";
 
-const EMBED_ID = "Xenova/multilingual-e5-small";
-const RERANK_ID = "onnx-community/bge-reranker-v2-m3-ONNX";
-
 let embedPipe = null;
 let rerankPipe = null;
 let device = "wasm";
@@ -25,7 +22,7 @@ async function ensureLoaded() {
     post({ type: "stage", stage: "Loading multilingual E5 retriever…" });
     const e = await loadPipeline({
       task: "feature-extraction",
-      model: EMBED_ID,
+      model: "Xenova/multilingual-e5-small",
       backend: "wasm",
       dtype: "q8",
       onProgress: (p) => post({ type: "progress", p }),
@@ -37,7 +34,7 @@ async function ensureLoaded() {
     post({ type: "stage", stage: "Loading BGE-reranker-v2-m3…" });
     const r = await loadPipeline({
       task: "text-classification",
-      model: RERANK_ID,
+      model: "onnx-community/bge-reranker-v2-m3-ONNX",
       backend: "wasm",
       dtype: "q8",
       onProgress: (p) => post({ type: "progress", p }),

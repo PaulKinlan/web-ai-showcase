@@ -12,8 +12,6 @@
 
 import { loadPipeline } from "/web-ai-showcase/lib/webai.js";
 
-const MODEL_ID = "onnx-community/bge-reranker-v2-m3-ONNX";
-
 let pipe = null;
 let device = "wasm";
 
@@ -25,7 +23,7 @@ async function ensureLoaded() {
   if (pipe) return;
   const loaded = await loadPipeline({
     task: "text-classification",
-    model: MODEL_ID,
+    model: "onnx-community/bge-reranker-v2-m3-ONNX",
     backend: "wasm",
     dtype: "q8",
     onProgress: (p) => post({ type: "progress", p }),

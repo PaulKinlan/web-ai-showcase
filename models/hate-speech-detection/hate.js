@@ -128,15 +128,28 @@ export function renderHateBars(container, labels) {
       const isHate = l.label !== NOT_HATE;
       const row = document.createElement("div");
       row.className = "bar-row" + (isHate ? " bar-flag" : " bar-ok");
-      row.innerHTML = `
-        <div class="bar-head">
-          <span class="bar-label">${escapeHTML(prettyLabel(l.label))}</span>
-          <span class="bar-val">${pct}%</span>
-        </div>
-        <div class="bar-track" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"
-             aria-label="${escapeHTML(prettyLabel(l.label))}: ${pct} percent">
-          <div class="bar-fill" style="inline-size:${pct}%"></div>
-        </div>`;
+      const label = prettyLabel(l.label);
+      const head = document.createElement("div");
+      head.className = "bar-head";
+      const lbl = document.createElement("span");
+      lbl.className = "bar-label";
+      lbl.textContent = label;
+      const val = document.createElement("span");
+      val.className = "bar-val";
+      val.textContent = `${pct}%`;
+      head.append(lbl, val);
+      const track = document.createElement("div");
+      track.className = "bar-track";
+      track.setAttribute("role", "meter");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", pct);
+      track.setAttribute("aria-label", `${label}: ${pct} percent`);
+      const fill = document.createElement("div");
+      fill.className = "bar-fill";
+      fill.style.inlineSize = `${pct}%`;
+      track.append(fill);
+      row.append(head, track);
       return row;
     }),
   );
@@ -168,23 +181,28 @@ export const HATE_CSS = `
 .readout { display: flex; flex-wrap: wrap; gap: 1rem; font-family: var(--font-mono);
   font-size: .78rem; color: var(--muted); margin-top: .6rem; }
 .readout b { color: var(--color); font-weight: 600; }
-.chip { font: inherit; font-size: .78rem; padding: .3rem .7rem; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: .78rem; padding: .45rem .8rem; border-radius: 999px;
   border: 1px solid var(--border); background: var(--bg-raised); color: var(--color); cursor: pointer;
-  min-block-size: 34px; }
-.chip:hover { border-color: var(--accent); }
+  min-block-size: 44px; min-inline-size: 44px; }
+.chip:hover, .chip:focus-visible { border-color: var(--accent); }
 .inside-table { inline-size: 100%; border-collapse: collapse; font-size: .82rem; margin-top: .5rem; }
 .inside-table th, .inside-table td { text-align: left; padding: .3rem .5rem;
   border-bottom: 1px solid var(--border); font-family: var(--font-mono); }
 .inside-table th { color: var(--muted); font-weight: 600; }
 .queue-row { border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised);
-  padding: .5rem .7rem; display: flex; justify-content: space-between; gap: .6rem; align-items: center; }
+  padding: .5rem .7rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .6rem; align-items: center; }
 .queue-row.flag { border-inline-start: 4px solid var(--bad); }
 .queue-row.allow { border-inline-start: 4px solid var(--good); }
-.queue-text { flex: 1 1 auto; overflow-wrap: anywhere; }
+.queue-text { flex: 1 1 200px; overflow-wrap: anywhere; }
 .queue-meta { font-family: var(--font-mono); font-size: .74rem; color: var(--muted); white-space: nowrap; text-align: right; }
 .badge { font-family: var(--font-mono); font-size: .68rem; padding: .1rem .45rem; border-radius: 999px;
   border: 1px solid var(--border); }
 .badge.flag { color: var(--bad); border-color: var(--bad); }
 .badge.allow { color: var(--good); border-color: var(--good); }
 .queue-list { display: flex; flex-direction: column; gap: .5rem; margin-top: .6rem; }
+[hidden] { display: none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing: border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size: 44px; }
+:is(button, .button, .chip, select, input[type="number"]) { min-inline-size: 44px; }
+input[type="range"] { block-size: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 `;

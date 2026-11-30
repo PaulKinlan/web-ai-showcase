@@ -11,8 +11,6 @@
 
 import { loadPipeline } from "/web-ai-showcase/lib/webai.js";
 
-const MODEL_ID = "Xenova/bge-reranker-base";
-
 let pipe = null;
 let device = "wasm";
 
@@ -24,7 +22,7 @@ async function ensureLoaded() {
   if (pipe) return;
   const loaded = await loadPipeline({
     task: "text-classification",
-    model: MODEL_ID,
+    model: "Xenova/bge-reranker-base",
     backend: "wasm",
     dtype: "q8",
     onProgress: (p) => post({ type: "progress", p }),

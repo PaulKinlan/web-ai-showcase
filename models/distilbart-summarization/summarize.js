@@ -172,15 +172,20 @@ export const SUMMARIZE_CSS = `
 .stat .v { font-family:var(--font-display); font-size:1.4rem; }
 .readout { display:flex; flex-wrap:wrap; gap:1rem; font-family:var(--font-mono); font-size:.78rem; color:var(--muted); margin-top:.6rem; }
 .readout b { color:var(--color); font-weight:600; }
-.chip { font:inherit; font-size:.78rem; padding:.2rem .6rem; border-radius:999px; border:1px solid var(--border);
+.chip { display:inline-flex; align-items:center; justify-content:center; font:inherit; font-size:.78rem; padding:.45rem .8rem; border-radius:999px; border:1px solid var(--border);
   background:var(--bg-raised); color:var(--color); cursor:pointer; }
-.chip:hover { border-color:var(--accent); }
+.chip:hover, .chip:focus-visible { border-color:var(--accent); }
 .timeline { inline-size:100%; block-size:90px; display:block; }
 .seg-toggle { display:inline-flex; border:1px solid var(--border); border-radius:999px; overflow:hidden; }
-.seg-toggle button { border:0; border-radius:0; background:var(--bg-raised); padding:.3rem .8rem; font-size:.8rem; }
+.seg-toggle button { border:0; border-radius:0; background:var(--bg-raised); padding:.45rem .85rem; font-size:.8rem; }
 .seg-toggle button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink); }
 .recap-chain { display:flex; flex-direction:column; gap:.5rem; margin-top:.6rem; }
 .recap-step { border:1px solid var(--border); border-inline-start:4px solid var(--accent); border-radius:8px;
   background:var(--bg-raised); padding:.5rem .7rem; }
 .recap-step .meta { font-family:var(--font-mono); font-size:.72rem; color:var(--muted); }
+[hidden] { display:none !important; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"]), textarea) { box-sizing:border-box; }
+:is(button, .button, .chip, select, input:not([type="checkbox"]):not([type="radio"])) { min-block-size:44px; }
+:is(button, .button, .chip, select, input[type="number"]) { min-inline-size:44px; }
+input[type="range"] { block-size:44px; margin:0; accent-color:var(--accent); cursor:pointer; }
 `;

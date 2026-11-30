@@ -32,7 +32,7 @@ async function ensureLoaded() {
   const { pipeline, TextStreamer: TS, env } = await import(TRANSFORMERS_URL);
   TextStreamer = TS;
   env.allowLocalModels = false;
-  pipe = await pipeline("summarization", MODEL, {
+  pipe = await pipeline("summarization", "Xenova/long-t5-tglobal-base", {
     device: "wasm",
     dtype: "q8",
     progress_callback: (p) => post({ type: "progress", p }),

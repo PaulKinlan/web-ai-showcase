@@ -37,10 +37,10 @@ async function ensureLoaded() {
   if (model) return;
   const { AutoTokenizer, AutoModelForMaskedLM, env } = await import(TRANSFORMERS_URL);
   env.allowLocalModels = false; // let the library own its Cache Storage; don't fight the SW.
-  tokenizer = await AutoTokenizer.from_pretrained(MODEL_ID, {
+  tokenizer = await AutoTokenizer.from_pretrained("answerdotai/ModernBERT-base", {
     progress_callback: (p) => post({ type: "progress", p }),
   });
-  model = await AutoModelForMaskedLM.from_pretrained(MODEL_ID, {
+  model = await AutoModelForMaskedLM.from_pretrained("answerdotai/ModernBERT-base", {
     dtype: "q8",
     device: "wasm",
     progress_callback: (p) => post({ type: "progress", p }),
