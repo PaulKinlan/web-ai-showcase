@@ -405,16 +405,16 @@ test("an external runner covers a path — and is collected so the gate really r
   const config = {
     external: [{
       globs: [SERVER],
-      cmd: ["deno", "task", "test:server"],
-      label: "deno server",
+      cmd: ["npm", "run", "test:server"],
+      label: "npm server",
     }],
   };
   const r = routeChanges({ entries: [change(SERVER)], index, config });
   assert.deepEqual(r.unmappedAll, []);
   assert.equal(r.fallback, null);
-  assert.deepEqual(r.external.map((e) => e.label), ["deno server"]);
+  assert.deepEqual(r.external.map((e) => e.label), ["npm server"]);
   assert.deepEqual(r.external[0].paths, [SERVER]);
-  assert.deepEqual(r.external[0].cmd, ["deno", "task", "test:server"]);
+  assert.deepEqual(r.external[0].cmd, ["npm", "run", "test:server"]);
 });
 
 test("without an external rule the same path still falls back", () => {

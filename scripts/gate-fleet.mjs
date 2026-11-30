@@ -4,7 +4,7 @@
 // WHY THIS EXISTS
 // ~/.fleet/check.conf is host-local, unversioned, and hand-maintained: its CHECK_CMD ran the nine
 // static stages and ZERO of the test files, while CI (.github/workflows/gate.yml) — tracked —
-// already enforced the same statics PLUS the full Node suite PLUS the Deno server suite. Two
+// already enforced the same statics PLUS the full Node suite (including the Cloudflare Worker suite). Two
 // gate definitions diverged, and the weaker one (the fleet's) drifted by hand-edit. This script is
 // the ONE tracked definition of the fleet gate chain; the host check.conf delegates to it
 // (CHECK_CMD="node scripts/gate-fleet.mjs", CHECK_FAST_CMD="node scripts/gate-fleet.mjs --fast"),
@@ -30,14 +30,14 @@
 //     installer for the context: `fleet-deps` on fleet VMs (hard-links the lockfile store),
 //     `npm ci --ignore-scripts` in CI. npm ci inside a worktree is forbidden by fleet policy.
 //   * NO Chrome anywhere: test-browser/ stays outside this chain (jdz cgroup containment BLOCKED);
-//     the scheduled adversarial tier (deno task test:adversarial) is separately wired in gate.yml.
+//     the scheduled adversarial tier (npm run test:adversarial) is separately wired in gate.yml.
 //   * Child env strips NODE_TEST_CONTEXT: when this script itself runs under `node --test` (its own
 //     unit tests), an inherited NODE_TEST_CONTEXT makes a child `node --test` skip every file and
 //     exit 0 — a vacuous green. Same guard as scripts/test-changed.mjs's childEnv().
 //   * Stage argv is passed to spawnSync WITHOUT a shell and WITHOUT literal quote characters: the
 //     quoted-glob discipline ("test/**/*.test.mjs") is a SHELL requirement; here the glob is one
 //     bare argv element expanded by Node's own test runner.
-//   * A missing `deno` binary is a named fail-closed diagnostic, not an ENOENT stack trace.
+//   * A missing stage binary is a named fail-closed diagnostic, not an ENOENT stack trace.
 //
 // Exit code: 0 all stages green; otherwise the first failing stage's exit code (or 1).
 
@@ -143,8 +143,8 @@ function runStage(stage, index, total) {
     if (res.error.code === "ENOENT") {
       console.error(
         `\n[gate-fleet] FAIL-CLOSED at stage ${index + 1}/${total} (${stage.id}): ` +
-          `'${stage.cmd}' is not on PATH. This stage declares that dependency — see deno.json ` +
-          `tasks and .github/workflows/gate.yml for how CI provisions it.`,
+          `'${stage.cmd}' is not on PATH. This stage declares that dependency — see package.json ` +
+          `scripts and .github/workflows/gate.yml for how CI provisions it.`,
       );
       return 1;
     }

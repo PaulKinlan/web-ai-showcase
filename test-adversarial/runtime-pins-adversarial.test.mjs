@@ -10,7 +10,7 @@
 // `node --test "test/**/*.test.mjs"` suite — run by CI on every push/PR and by the fleet gate —
 // stays fast, while the clean-tree/core protections remain in test/runtime-pins.test.mjs and the
 // static audit (`scripts/audit-model-currency.mjs --check`) still runs in EVERY gate. This tier is
-// run by `deno task test:adversarial` and by the scheduled CI job in .github/workflows/gate.yml
+// run by `npm run test:adversarial` and by the scheduled CI job in .github/workflows/gate.yml
 // (daily cron + manual workflow_dispatch), so its result is durable without taxing every push.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";

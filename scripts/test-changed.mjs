@@ -61,10 +61,10 @@
 //     "browser": ["public/**", "**/*.css"],        // browser-facing: reported BROWSER_UNVERIFIED
 //     "inert": ["docs/**"],                        // extra no-test-needed globs (last resort only)
 //     "map": { "models/**": ["test/x.test.mjs"] }, // extra routing overrides
-//     "external": [{ "globs": ["server.ts"], "cmd": ["deno", "task", "test:server"] }]
+//     "external": [{ "globs": ["worker.mjs"], "cmd": ["npm", "run", "test:server"] }]
 //   }
 // An `external` rule's command is EXECUTED by this gate, so it is verification rather than a
-// promise: it exists for paths another runner owns (the Deno server proxy tests) that no Node test
+// promise: it exists for paths another runner owns (e.g. a non-default server suite) that no default Node test
 // covers. A declared-but-unrun claim would be the green skip this router exists to prevent — there
 // is deliberately no flag that skips a matched external rule.
 
@@ -1239,7 +1239,7 @@ export function main(argv = process.argv.slice(2)) {
     }
   }
 
-  // External runners (e.g. `deno task test:server`) are EXECUTED here, so a config declaration is
+  // External runners (e.g. `npm run test:server`) are EXECUTED here, so a config declaration is
   // never an unverified claim. A failure fails the gate.
   let externalFailed = false;
   for (const e of needExternal ? route.external : []) {

@@ -1,5 +1,5 @@
 // The CI step that runs `node --test "test/**/*.test.mjs"` is labelled browser-free and earns that
-// label by construction: browser-driven tests live in test-browser/ and run via deno task test:viewport.
+// label by construction: browser-driven tests live in test-browser/ and run via npm run test:viewport.
 // This asserts the property rather than trusting it, because a browser test dropped back into test/
 // would silently make the suite slow, dependent on Chrome, and confusing when Chrome is absent
 // (web-ai-showcase-cj5; the failure mode was 5x spawn ENOENT behind a multi-minute retry storm).
@@ -49,7 +49,7 @@ test("no file under test/ launches a browser (the bare suite stays dependency-fr
     offenders,
     [],
     `browser-driven test(s) inside the fast suite: ${offenders.join(", ")} — move them to test-browser/ ` +
-      "and add them to deno task test:viewport (the CI step for test/ is labelled browser-free)",
+      "and add them to npm run test:viewport (the CI step for test/ is labelled browser-free)",
   );
 });
 
@@ -67,24 +67,20 @@ test("those markers are not vacuous: the browser suite does call the launcher", 
 });
 
 test("the two suites stay declared apart, so the browser one cannot be orphaned", () => {
-  const deno = JSON.parse(readFileSync(join(ROOT, "deno.json"), "utf8"));
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   assert.match(
-    String(deno.tasks?.["test:viewport"] || ""),
+    String(pkg.scripts?.["test:viewport"] || ""),
     /test-browser/,
-    "the browser suite needs a declared task of its own (cj5)",
+    "the browser suite needs a declared npm script of its own (cj5)",
   );
-  // The fast suite has no deno task: CI runs it directly. So the property to assert is that no task
-  // anywhere mixes the two globs, and that CI declares the browser step instead of leaving it orphaned.
-  // `//`-prefixed keys are deno.json's comment mechanism (JSON.parse keeps them as ordinary keys), and
-  // a comment is prose, not a command — it can launch nothing. The ehf adversarial-tier comment names
-  // both suites while explaining the layout, which tripped this check as a false positive; comments
-  // are skipped rather than prose reworded, so future documentation cannot break this guard either.
-  for (const [name, cmd] of Object.entries(deno.tasks || {})) {
+  // Assert that no npm script in package.json mixes the fast and browser globs, and that CI
+  // declares the browser step separately instead of leaving it orphaned.
+  for (const [name, cmd] of Object.entries(pkg.scripts || {})) {
     if (name.startsWith("//")) continue;
     if (!String(cmd).includes("node --test")) continue;
     assert.ok(
       !(String(cmd).includes("test-browser") && String(cmd).includes("test/**")),
-      `task ${name} runs the fast and browser suites in one glob, so the browser-free label breaks`,
+      `npm script ${name} runs the fast and browser suites in one glob, so the browser-free label breaks`,
     );
   }
   const workflow = readFileSync(join(ROOT, ".github/workflows/gate.yml"), "utf8");

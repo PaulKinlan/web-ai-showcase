@@ -15,7 +15,7 @@
 //      enumerated route.
 // Legacy families published at the baseline are out of scope — nothing retroactively marks the
 // 294 passed. A family touched after the baseline (any programme) enters scope. The six existing
-// gates run first; this runs among them via `deno task gate`.
+// gates run first; this runs among them via `npm run gate`.
 //
 // Modes:
 //   node scripts/check-portfolio-acceptance.mjs                 → enforce (exit 1 on any FAIL)

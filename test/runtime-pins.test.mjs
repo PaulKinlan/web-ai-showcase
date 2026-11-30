@@ -14,10 +14,10 @@
 // tampering / vs2 falsification; ~60+ full gate runs, ~7 minutes measured, bead ehf) — moved to
 // test-adversarial/runtime-pins-adversarial.test.mjs, OUTSIDE the default `node --test
 // "test/**/*.test.mjs"` glob (the same layout test-browser/ uses to stay out of the browser-free
-// suite). Run it with `deno task test:adversarial`; CI runs it as a scheduled job
+// suite). Run it with `npm run test:adversarial`; CI runs it as a scheduled job
 // (.github/workflows/gate.yml) so its result is durable without taxing every push.
 //
-// The STATIC runtime-pin audit itself is unchanged and still runs in every gate (deno task gate,
+// The STATIC runtime-pin audit itself is unchanged and still runs in every gate (npm run gate,
 // the fleet CHECK_CMD, and CI) — this split moves only where the MUTATION proofs live.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";

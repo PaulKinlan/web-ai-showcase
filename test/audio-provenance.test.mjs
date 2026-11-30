@@ -101,15 +101,15 @@ test("the fail-closed audio gate passes on the current tree", () => {
   assert.match(r.stderr, /PASS — every in-scope file maps by content hash/);
 });
 
-test("the audio gate is wired into the gate chain (deno task gate) and CI", () => {
-  const deno = JSON.parse(readFileSync("deno.json", "utf8"));
+test("the audio gate is wired into the gate chain (npm run gate) and CI", () => {
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
   assert.match(
-    String(deno.tasks?.gate || ""),
+    String(pkg.scripts?.gate || ""),
     /check-audio-provenance\.mjs/,
-    "the audio gate must sit in `deno task gate` beside the image gate",
+    "the audio gate must sit in `npm run gate` beside the image gate",
   );
   // Positioned exactly where the image gate sits, so both provenance stations run before the rest.
-  const chain = String(deno.tasks.gate).split(" && ").map((s) => s.trim());
+  const chain = String(pkg.scripts.gate).split(" && ").map((s) => s.trim());
   assert.equal(
     chain[chain.indexOf("node scripts/check-audio-provenance.mjs") - 1],
     "node scripts/check-image-provenance.mjs",

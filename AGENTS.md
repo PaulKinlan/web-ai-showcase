@@ -267,7 +267,7 @@ short version for tools that look for `AGENTS.md`.
   anything in `migrations.json`. Refresh the manifest with `node scripts/route-manifest.mjs`
   (`--json` / `--write-baseline`). Fold the gate into every build wave.
 - **Every image needs honest, visible provenance — fail-closed.** `node scripts/check-image-provenance.mjs`
-  (in `deno task gate` + CI) re-hashes every tracked raster and requires each to map, BY CONTENT HASH, to
+  (in `npm run gate` + CI) re-hashes every tracked raster and requires each to map, BY CONTENT HASH, to
   an entry in `image-provenance/ledger.json`; any image depicting an **identifiable person** must be
   rights-cleared with a source URL, creator, and license. A new/changed image with no ledger entry FAILS.
   Rules: sample **faces/people are clearly-licensed** (Wikimedia Commons PD/CC0/CC-BY/CC-BY-SA) or
@@ -278,7 +278,7 @@ short version for tools that look for `AGENTS.md`.
   shown on a page get a visible credit via the shared annotator `public/image-credit.js` (include it once
   per page); the full record renders at `/image-credits/`. Strip EXIF on bundled images.
 - **Every bundled audio file needs a recorded provenance entry — fail-closed.** `node scripts/check-audio-provenance.mjs`
-  (in `deno task gate` + CI) re-hashes every in-scope tracked file and requires each to map, BY CONTENT HASH,
+  (in `npm run gate` + CI) re-hashes every in-scope tracked file and requires each to map, BY CONTENT HASH,
   to an entry in `audio-provenance/ledger.json` (`audio-provenance/ledger.schema.json` is documentation only;
   the gate's in-code checks are the contract). **Scope is INVERTED and fails closed:** every git-tracked file
   is in scope unless it is on the explicit "cannot contain audio" allowlist in
@@ -323,7 +323,7 @@ short version for tools that look for `AGENTS.md`.
   (transformers-pipeline / -from_pretrained / -wrapped / -resumable-prefetch, webllm, mediapipe, raw-ort,
   browser-builtin, non-applicable), who controls the byte transfer, and the honest resume capability
   (resumable / restart-only / runtime-owned / cached-only). The gate
-  `node scripts/check-download-inventory.mjs` (in `deno task gate` + CI) re-classifies the current source
+  `node scripts/check-download-inventory.mjs` (in `npm run gate` + CI) re-classifies the current source
   and FAILS if any built route is missing, orphaned, `unknown`, or drifts from the committed inventory — so
   a new downloading demo can't land un-classified. Regenerate with
   `node scripts/route-download-inventory.mjs` after adding/retooling a demo. This is the coverage
@@ -355,7 +355,7 @@ short version for tools that look for `AGENTS.md`.
     bypasses the component/adapter.
   - **Phase 5 (done): fail-closed adoption gate + crawler.** `download-routes.json` records per route an
     `adoption` (central-loader / resumable-loader / bypass) + terminal `status` (adopted / blocked /
-    non-applicable). `node scripts/check-download-adoption.mjs` (in `deno task gate` + CI) FAILS on any
+    non-applicable). `node scripts/check-download-adoption.mjs` (in `npm run gate` + CI) FAILS on any
     downloading route that bypasses the shared `createModelLoader`/`createResumableLoader` unless it is in
     `scripts/download-adoption-allowlist.json` with a reason — so a new demo can't ship a custom
     last-callback-wins loader. Current state: **270/270 downloading routes adopt** (central-loader 269,

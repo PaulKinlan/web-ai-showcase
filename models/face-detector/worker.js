@@ -85,7 +85,6 @@ function serializeDetections(res) {
     },
     methods: {
       // Cheap metadata request the main side calls once after ready (delegate for the readout).
-      // deno-lint-ignore require-await
       async info() {
         return { delegate };
       },

@@ -11,7 +11,7 @@
 //
 // REFERENCE: ~/merger-push-gated.sh (merger lane, heavily rehearsed 2026-10-05; rehearsal
 // provenance recorded in bead web-ai-showcase-053). This is an EXTRACTION into this repo's script
-// conventions (Node .mjs, deno fmt/check, node --test), not a byte copy. Deliberate deviations
+// conventions (Node .mjs, node --check, node --test), not a byte copy. Deliberate deviations
 // are listed under DEVIATIONS below; everything else follows the reference's measured behaviour.
 //
 // THE FOUR-BRANCH FORM, in this exact order (the order IS the safety property):

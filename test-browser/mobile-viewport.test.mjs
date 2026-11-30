@@ -17,7 +17,7 @@ import {
 // tests SKIP with a stated reason instead of failing five times on spawn ENOENT after a retry storm.
 const SKIP_NO_BROWSER =
   "no Chrome/Chromium resolvable — this is a browser-driven test; install one or set CHROME_BIN, " +
-  "or run it via: deno task test:viewport";
+  "or run it via: npm run test:viewport";
 const browserSkip = chromeAvailable() ? false : SKIP_NO_BROWSER;
 
 const SUBCLASS_B_ROUTES = [

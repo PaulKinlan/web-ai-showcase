@@ -98,7 +98,7 @@ record (all provenance fields) to `manifest.json`. Incomplete provenance = don't
 file served by the site** by content hash — the documented sources here, the cropped/re-encoded copies
 demos use, first-party generated samples (illustrations, mock documents, synthetic textures), and QA
 screenshots — and maps each to its provenance. The gate `node scripts/check-image-provenance.mjs`
-(in `deno task gate` + CI) re-hashes every image and **fails** on any file that isn't ledgered or any
+(in `npm run gate` + CI) re-hashes every image and **fails** on any file that isn't ledgered or any
 identifiable person that isn't rights-cleared, so a new image cannot ship without recorded provenance.
 Faces and people are always clearly-licensed (Commons PD/CC0/CC-BY/CC-BY-SA) or documented assets here —
 never of unverified origin. The full record renders at `/image-credits/`; CC-BY/CC-BY-SA images shown on

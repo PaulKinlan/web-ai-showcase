@@ -70,7 +70,7 @@ prefill), updates at most four times per second, and announces the final rate ac
 families' token counters have not been audited by this change.
 
 ```bash
-deno task test:diagnostics                      # download-free browser fault/lifecycle checks
+npm run test:diagnostics                        # download-free browser fault/lifecycle checks
 node scripts/validate-model-diagnostics.mjs      # also runs the 15 MB model on 4 routes × 2 viewports
 ```
 

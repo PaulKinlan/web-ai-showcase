@@ -124,7 +124,7 @@ public/styles.css     The design system (see below). Every page links it.
 sw.js                 Service worker: offline caching of the app shell + HF model blobs. DO NOT
                       double-store what transformers.js already caches (see sw.js header — hard-won).
 scripts/
-  discover-models.mjs Node/Deno script: query the HF API for browser-runnable models -> models.json.
+  discover-models.mjs Node script: query the HF API for browser-runnable models -> models.json.
 .claude/routine-prompt.md   Source of truth for the freshness/build routine (see "The routine").
 ```
 
@@ -576,7 +576,7 @@ explicit-download policy (invariant 12).
   dispose + object-URL cleanup. Dedicated **module** workers. Image/video preprocessing via
   OffscreenCanvas/ImageBitmap with a measured main-thread fallback; real-time audio via
   **AudioWorklet** posting bounded chunks/ring-buffer to a worker — SharedArrayBuffer needs
-  COOP/COEP. The Deno deployment supplies those headers and uses the SAB ring; GitHub Pages cannot,
+  COOP/COEP. The Cloudflare Workers deployment supplies those headers and uses the SAB ring; GitHub Pages cannot,
   so it retains the non-isolated postMessage fallback (`lib/media-pipeline.js`).
 - **Resumable downloads are REAL here (researched + proven), not faked** (`lib/model-download.js`):
   fetch the `…/resolve/…` URL, `Range: bytes=<received>-` + `If-Range:<strong-etag>` (206 append /
@@ -709,9 +709,8 @@ verified. Source of truth: `.claude/routine-prompt.md`; runs on Opus, bootstrap-
 
 ## Testing checklist (before pushing)
 
-- `deno fmt --check` (HTML/CSS excluded); `deno check scripts/*.mjs lib/*.js` where typed.
-- Serve locally (`python3 -m http.server` or
-  `deno run --allow-net --allow-read jsr:@std/http/file-server`) and open each new page.
+- `npm run check` (runs `node --check` on `lib/*.js`, `lib/*.mjs`, `scripts/*.mjs`, and `worker.mjs`).
+- Serve locally (`npm run serve` via Wrangler for COOP/COEP headers, or `python3 -m http.server`) and open each new page.
 - Verify in a real browser: the model actually loads and runs (WebGPU path AND the WASM fallback
   path), the "see inside" viz renders, errors surface on the page, light+dark both pass contrast,
   keyboard works, and the SW doesn't double-store (check Application → Cache Storage).
