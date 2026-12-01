@@ -635,10 +635,49 @@ export function formatRedactionPlaceholder(entity, redactionStyle = "typed", raw
   return `[REDACTED_${clean}]`;
 }
 
+const EMAIL_SPAN_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+const EMAIL_GLOBAL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+
+/**
+ * Explicit deterministic email safety-net scanner (category: "pii") so malformed or
+ * context-heavy comments never leak raw email addresses into scrubbed patches or Stage 3 prompts.
+ */
+export function detectDeterministicEmails(text, lines = []) {
+  const src = String(text ?? "");
+  if (!src) return [];
+  const hits = [];
+  EMAIL_GLOBAL_RE.lastIndex = 0;
+  let m;
+  while ((m = EMAIL_GLOBAL_RE.exec(src)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (lines.length > 0) {
+      const owner = lines.find((l) => start >= l.start && start <= l.end);
+      if (owner && (owner.kind === "file-header" || owner.kind === "meta" || owner.kind === "hunk")) {
+        continue;
+      }
+    }
+    hits.push({
+      start,
+      end,
+      text: m[0],
+      entity: "EMAIL_ADDRESS",
+      category: "pii",
+      severity: "medium",
+      score: 1.0,
+      source: "deterministic-email-rule",
+      ruleId: "email-safety-net",
+      priority: 0,
+    });
+  }
+  return hits;
+}
+
 /**
  * Merge neural BERT-Small 49-label BIO PII spans with deterministic secret-prefix spans into
  * non-overlapping, character-accurate spans sorted by offset. Deterministic full-secret matches
  * take priority over partial subword overlaps so API keys, JWTs, and DB URIs are never half-redacted.
+ * Multi-word neural EMAIL_ADDRESS spans are trimmed to the exact email substring rather than dropped.
  */
 export function mergeSecurityFindings(
   text,
@@ -668,8 +707,8 @@ export function mergeSecurityFindings(
   for (const n of neuralSpans) {
     const score = Number(n.score ?? 0);
     if (!Number.isFinite(score) || score < minScore) continue;
-    const start = Number(n.start);
-    const end = Number(n.end);
+    let start = Number(n.start);
+    let end = Number(n.end);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
     const slice = src.slice(start, end);
     const trimmed = slice.trim();
@@ -681,13 +720,18 @@ export function mergeSecurityFindings(
       }
     }
     const entity = String(n.type || n.entity || "PII").toUpperCase();
-    // Reject diff-header/punctuation false positives so unified patch headers stay valid
-    if (entity === "EMAIL_ADDRESS" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) continue;
+    // Trim multi-word EMAIL_ADDRESS spans to the exact email address (never drop leading-word spans)
+    if (entity === "EMAIL_ADDRESS") {
+      const em = EMAIL_SPAN_RE.exec(slice);
+      if (!em) continue;
+      start += em.index;
+      end = start + em[0].length;
+    }
     if (entity === "URL" && /^(?:a|b)\//.test(trimmed)) continue;
     candidates.push({
       start,
       end,
-      text: slice,
+      text: src.slice(start, end),
       entity,
       category: "pii",
       severity: "medium",
@@ -696,6 +740,11 @@ export function mergeSecurityFindings(
       ruleId: null,
       priority: 1,
     });
+  }
+
+  // Deterministic email safety net (priority 0: neural BERT-Small wins when present; catches misses)
+  for (const e of detectDeterministicEmails(src, lines)) {
+    candidates.push(e);
   }
 
   candidates.sort(

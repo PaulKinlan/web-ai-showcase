@@ -827,9 +827,11 @@ export async function initCodeArchitectStudio({
     if (!state.audited || !state.evaluation) {
       verdictBox.dataset.verdict = "pending";
       verdictLabel.textContent = "AWAITING AUDIT";
-      verdictReason.textContent =
-        "No synthetic findings shown. Click Download & Audit PR above to execute all 3 local ONNX stages.";
       const readyCount = [state.ready.embeddings, state.ready.pii, state.ready.reviewer].filter(Boolean).length;
+      verdictReason.textContent =
+        readyCount === 3
+          ? "No synthetic findings shown. Click Run 3-Stage PR Audit above to execute all 3 local ONNX stages."
+          : "No synthetic findings shown. Click Download & Audit PR above to execute all 3 local ONNX stages.";
       verdictMeta.textContent = `${readyCount}/3 models ready`;
       stage1PillVal.textContent = `${state.workspace.symbols.length} parsed`;
       stage2PillVal.textContent = "Idle";
@@ -951,7 +953,7 @@ export async function initCodeArchitectStudio({
       tag.textContent = `${f.entity} · ${f.score.toFixed(2)}`;
       const loc = dom.createElement("span");
       loc.className = "ca-card-meta";
-      loc.textContent = `${f.file}:L${f.lineNumber} · ${f.source === "deterministic-secret-rule" ? "Rule" : "BERT-PII"}`;
+      loc.textContent = `${f.file}:L${f.lineNumber} · ${String(f.source || "").startsWith("deterministic-") ? "Rule" : "BERT-PII"}`;
       head.append(tag, loc);
 
       const ex = dom.createElement("p");

@@ -245,6 +245,56 @@ test("evaluateArchitectAudit handles BLOCK MERGE, SCRUB & REVIEW, READY TO MERGE
   assert.equal(evClean.verdict, "READY TO MERGE");
   assert.equal(evClean.counts.totalFindings, 0);
   assert.equal(evClean.scrubbedPatch, wsClean.text);
+
+  // Regression (#488): multi-word neural EMAIL_ADDRESS span ("TODO ping bob.jones@contoso.org") must
+  // trim to the exact email rather than drop it, and zero @contoso.org may leak into scrubbedPatch,
+  // Stage 3 prompt, JSON audit, or Markdown report.
+  const reproText =
+    WORKSPACE_PRESETS[0].text +
+    "\n+// TODO ping bob.jones@contoso.org about AKIAIOSFODNN7EXAMPLE rotation";
+  const wsRepro = parseCodeWorkspace(reproText, "stripeWebhook.ts");
+  const noisySpanText = "TODO ping bob.jones@contoso.org";
+  const noisyStart = reproText.indexOf(noisySpanText);
+  const evRepro = evaluateArchitectAudit({
+    workspace: wsRepro,
+    neuralPiiSpans: [
+      {
+        start: noisyStart,
+        end: noisyStart + noisySpanText.length,
+        type: "EMAIL_ADDRESS",
+        score: 0.935,
+      },
+    ],
+    rankedSymbols: [{ ...wsRepro.symbols[1], score: 0.72 }],
+    policy: DEFAULT_POLICY,
+  });
+  const bobFinding = evRepro.findings.find((f) => f.text === "bob.jones@contoso.org");
+  assert.ok(bobFinding, "multi-word neural EMAIL_ADDRESS span must trim to exact email finding");
+  assert.equal(bobFinding.entity, "EMAIL_ADDRESS");
+  assert.equal(bobFinding.source, "bert-small-pii");
+  assert.ok(!evRepro.scrubbedPatch.includes("@contoso.org"), "scrubbedPatch must not leak @contoso.org");
+  assert.ok(!evRepro.scrubbedPatch.includes("AKIAIOSFODNN7EXAMPLE"), "scrubbedPatch must redact appended AWS key");
+
+  const reproPrompt = buildGroundedReviewPrompt({
+    title: WORKSPACE_PRESETS[0].title,
+    query: WORKSPACE_PRESETS[0].defaultQuery,
+    lensId: "security",
+    evaluation: evRepro,
+    topSymbols: evRepro.rankedSymbols,
+  });
+  assert.ok(!reproPrompt.userPrompt.includes("@contoso.org"), "Stage 3 prompt must not leak @contoso.org");
+
+  // Deterministic email safety net catches raw email even if neural spans are empty
+  const evFallback = evaluateArchitectAudit({
+    workspace: wsRepro,
+    neuralPiiSpans: [],
+    rankedSymbols: [],
+    policy: DEFAULT_POLICY,
+  });
+  assert.ok(!evFallback.scrubbedPatch.includes("@contoso.org"), "deterministic email rule must prevent leaks");
+  assert.ok(
+    evFallback.findings.some((f) => f.text === "bob.jones@contoso.org" && f.source === "deterministic-email-rule"),
+  );
 });
 
 // ── 5. OWASP Formula-Neutralized .json & .md Exports ─────────────────────────

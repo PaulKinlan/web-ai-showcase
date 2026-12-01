@@ -110,21 +110,17 @@ async function ensureLoaded({ emitReady = true, reqDisposeEpoch = disposeEpoch }
     }
 
     // Literal quoted model IDs at call sites for static stage extraction.
-    const loadedTok = await tjs.AutoTokenizer.from_pretrained("onnx-community/MNN-Pocket-0.3B-ONNX", {
-      progress_callback: postProgress,
-    });
-    if (myLoadEpoch !== loadEpoch || myDisposeEpoch !== disposeEpoch) {
-      throw makeCancelError("Reviewer load cancelled after tokenizer");
-    }
-
-    const loadedModel = await tjs.AutoModelForCausalLM.from_pretrained(
-      "onnx-community/MNN-Pocket-0.3B-ONNX",
-      {
+    // Start tokenizer and model concurrently so download-tracker knows full ONNX bytes upfront (no 99% -> 36% jump).
+    const [loadedTok, loadedModel] = await Promise.all([
+      tjs.AutoTokenizer.from_pretrained("onnx-community/MNN-Pocket-0.3B-ONNX", {
+        progress_callback: postProgress,
+      }),
+      tjs.AutoModelForCausalLM.from_pretrained("onnx-community/MNN-Pocket-0.3B-ONNX", {
         device: ACTIVE_DEVICE,
         dtype: ACTIVE_DTYPE,
         progress_callback: postProgress,
-      },
-    );
+      }),
+    ]);
 
     if (myLoadEpoch !== loadEpoch || myDisposeEpoch !== disposeEpoch) {
       try {
