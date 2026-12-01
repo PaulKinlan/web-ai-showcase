@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/kitten-tts-2-pico/practical/" />
+    <meta property="og:url" content="https://webai.show/models/kitten-tts-2-pico/practical/" />
+    <title>Practical: Multi-Line Dialogue &amp; Audiobook Batch Renderer — Kitten TTS 2 Pico · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Render multi-character dialogue and audiobook scripts line-by-line with Kitten TTS 2 Pico (13.46 MB CPU WASM), Pause/Resume/Cancel mid-batch, and export stitched 24 kHz .WAV, .SRT captions, and OWASP formula-safe .CSV."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../pico.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🎙️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">kitten-tts-2-pico</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · practical · multi-line dialogue &amp; audiobook batch renderer · 24 kHz WAV + SRT + CSV</p>
+      <h1>Multi-Line Dialogue &amp; Audiobook Batch Renderer</h1>
+      <p class="lede">
+        Assign Kitten TTS 2 Pico's 4 voices line-by-line (<code>Eleanor [1.00x]: …</code>), render sequentially off
+        the main thread with true <strong>Pause / Resume / Cancel</strong> controls mid-batch, audition individual
+        takes or the unified 24 kHz master timeline, and export <strong>.WAV</strong>, <strong>.SRT</strong>, and
+        <strong>OWASP-safe .CSV</strong> locally.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Kitten TTS 2 Pico use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Timbre &amp; Rate Lab</a>
+      <a href="./" aria-current="page">Practical · Dialogue Renderer</a>
+      <a href="../wild/">Wild · Pronunciation Stress</a>
+      <a href="../multi-model/">Multi-model · TTS → ASR Check</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="script-h">
+        <h2 id="script-h" style="margin-top:0">1 · Dialogue script &amp; batch queue controls</h2>
+        <div id="model-loader"></div>
+
+        <fieldset class="pk-fieldset">
+          <legend class="pk-legend">Script presets</legend>
+          <div class="pk-row" id="presetBar" role="group" aria-label="Multi-line dialogue script presets"></div>
+        </fieldset>
+
+        <label for="scriptInput" class="pk-field-label">
+          Script lines (format: <code>Speaker [speed]: spoken line</code> — speakers: Eleanor, Edith, Otis, Frank)
+        </label>
+        <textarea id="scriptInput" class="pk-textarea mono" rows="6"></textarea>
+
+        <div class="pk-row">
+          <label for="defaultVoice">
+            Fallback voice
+            <select id="defaultVoice"></select>
+          </label>
+          <label for="gapRange">
+            Inter-line pause
+            <input id="gapRange" type="range" min="0.10" max="1.20" step="0.05" value="0.35" />
+            <output id="gapOut" for="gapRange">0.35 s</output>
+          </label>
+        </div>
+
+        <div class="pk-row">
+          <button id="renderBtn" type="button" disabled>Render dialogue batch</button>
+          <button id="pauseBtn" type="button" class="secondary" disabled>Pause</button>
+          <button id="resumeBtn" type="button" class="secondary" disabled>Resume</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Kitten TTS 2 Pico (13.46 MB int8 CPU WASM) above to render multi-line scripts locally.
+        </p>
+
+        <div class="pk-metrics" aria-label="Batch rendering progress and telemetry">
+          <div class="pk-metric"><span>Queue progress</span><strong id="mProg">0 / 0</strong></div>
+          <div class="pk-metric"><span>Master length</span><strong id="mDur">–</strong></div>
+          <div class="pk-metric"><span>Total compute</span><strong id="mMs">–</strong></div>
+          <div class="pk-metric"><span>Average RTF</span><strong id="mRtf" class="good">–</strong></div>
+          <div class="pk-metric"><span>Sample rate</span><strong>24,000 Hz</strong></div>
+          <div class="pk-metric"><span>NaN check</span><strong id="mNan">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="master-h">
+        <h2 id="master-h" style="margin-top:0">2 · Stitched 24 kHz master timeline &amp; exports</h2>
+        <canvas
+          id="timelineCanvas"
+          class="pk-timeline"
+          width="760"
+          height="112"
+          role="img"
+          aria-label="Stitched multi-speaker 24 kHz dialogue timeline"
+        ></canvas>
+
+        <div class="pk-audio-bar">
+          <audio id="masterPlayer" class="pk-audio" controls aria-label="Stitched 24 kHz master audiobook playback"></audio>
+        </div>
+
+        <div class="pk-row">
+          <button id="exportWavBtn" type="button" class="secondary" disabled>Export 24 kHz .WAV</button>
+          <button id="exportSrtBtn" type="button" class="secondary" disabled>Export .SRT captions</button>
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Export OWASP .CSV</button>
+        </div>
+
+        <h3>Rendered line takes</h3>
+        <div id="lineList" class="pk-list" aria-live="polite">
+          <p class="pk-note">Click Render dialogue batch above to synthesize each line off the main thread.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3 · Inspect timeline stitching &amp; OWASP CSV escaping</h2>
+        <details class="show-code" data-src="../pico-core.mjs" data-lines="1115-1151">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>pico-core.mjs</code> — <code>stitchDialogueTakes()</code> (24 kHz mixdown &amp; SRT timing)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../pico-core.mjs" data-lines="1186-1195">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>pico-core.mjs</code> — <code>escapeCsvCell()</code> (OWASP formula-injection defense)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/KittenML/kitten-tts-2-pico" target="_blank" rel="noopener">KittenML/kitten-tts-2-pico</a>
+      (<strong>Apache-2.0</strong>) · <a href="../">← Back to Overview</a>.
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        buildSrtFromSegments,
+        DIALOGUE_PRESETS,
+        encodeWavPcm16,
+        formatCsvRows,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        parseDialogueScript,
+        PICO_VOICES,
+        SAMPLE_RATE,
+        stitchDialogueTakes,
+      } from "../pico-core.mjs";
+      import {
+        drawTimelineCanvas,
+        el,
+        formatDisposeStatus,
+        isDisposedError,
+        KittenPicoEngine,
+        pcmToWavUrl,
+        revokeAudioUrl,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../pico.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new KittenPicoEngine();
+
+      let modelReady = false;
+      let batchState = "idle"; // idle | running | paused
+      let batchSeq = 0;
+      let activePresetId = DIALOGUE_PRESETS[0].id;
+      let lastDisposeReason = "";
+      let queueRows = [];
+      let renderedTakes = [];
+      let nextIndex = 0;
+      let stitched = null;
+      let masterUrl = null;
+      const lineAudioUrls = [];
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function clearLineAudioUrls() {
+        while (lineAudioUrls.length) revokeAudioUrl(lineAudioUrls.pop());
+      }
+
+      function syncControls() {
+        const isRunning = batchState === "running";
+        const isPaused = batchState === "paused";
+        $("renderBtn").disabled = !modelReady || isRunning || isPaused;
+        $("pauseBtn").disabled = !isRunning;
+        $("resumeBtn").disabled = !modelReady || !isPaused;
+        $("cancelBtn").disabled = !isRunning && !isPaused;
+        $("scriptInput").disabled = isRunning || isPaused;
+        $("defaultVoice").disabled = isRunning || isPaused;
+        const hasAudio = Boolean(stitched && stitched.pcm.length > 0);
+        $("exportWavBtn").disabled = !hasAudio;
+        $("exportSrtBtn").disabled = !hasAudio;
+        $("exportCsvBtn").disabled = !hasAudio;
+      }
+
+      function updateMasterOutputs() {
+        const gapSec = Number($("gapRange").value);
+        stitched = stitchDialogueTakes(renderedTakes, SAMPLE_RATE, gapSec);
+        if (masterUrl) {
+          revokeAudioUrl(masterUrl);
+          masterUrl = null;
+        }
+        if (stitched.pcm.length > 0) {
+          masterUrl = pcmToWavUrl(stitched.pcm, SAMPLE_RATE);
+          $("masterPlayer").src = masterUrl;
+        } else {
+          $("masterPlayer").removeAttribute("src");
+        }
+        drawTimelineCanvas($("timelineCanvas"), stitched.segments, stitched.durationSec);
+
+        const totalMs = renderedTakes.reduce((a, t) => a + (t.ms || 0), 0);
+        const totalDur = renderedTakes.reduce((a, t) => a + (t.durSec || 0), 0);
+        const avgRtf = totalDur > 0 ? (totalMs / 1000) / totalDur : 0;
+        const totalNan = renderedTakes.reduce((a, t) => a + (t.nanCount || 0), 0);
+
+        $("mProg").textContent = `${renderedTakes.length} / ${queueRows.length}`;
+        $("mDur").textContent = stitched.durationSec > 0 ? `${stitched.durationSec.toFixed(2)} s` : "–";
+        $("mMs").textContent = totalMs > 0 ? `${totalMs} ms` : "–";
+        $("mRtf").textContent = totalDur > 0 ? `${avgRtf.toFixed(2)}× (${(1 / Math.max(0.01, avgRtf)).toFixed(1)}× RT)` : "–";
+        const nanEl = $("mNan");
+        nanEl.textContent = renderedTakes.length ? `${totalNan} NaN` : "–";
+        nanEl.className = totalNan === 0 ? "good" : "bad";
+        syncControls();
+      }
+
+      async function renderTakeCards() {
+        clearLineAudioUrls();
+        if (!renderedTakes.length) {
+          $("lineList").replaceChildren(
+            el("p", { className: "pk-note", textContent: "Click Render dialogue batch above to synthesize each line off the main thread." }),
+          );
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        let deadline = performance.now() + 40;
+        for (const take of renderedTakes) {
+          const clipUrl = pcmToWavUrl(take.pcm, SAMPLE_RATE);
+          lineAudioUrls.push(clipUrl);
+          const card = el(
+            "article",
+            { className: "pk-card" },
+            el(
+              "div",
+              { className: "pk-item-head" },
+              el("strong", { textContent: `#${take.index} · ${take.speaker} (${take.speed.toFixed(2)}×)` }),
+              el("span", {
+                className: take.nanCount === 0 ? "pk-badge good" : "pk-badge bad",
+                textContent: `${take.durSec.toFixed(2)} s · ${take.ms} ms · ${take.rtf.toFixed(2)}× RTF · ${take.nanCount} NaN`,
+              }),
+            ),
+            el("p", { style: { margin: "0 0 0.5rem" }, textContent: take.text }),
+            el("audio", {
+              className: "pk-audio",
+              controls: "controls",
+              src: clipUrl,
+              "aria-label": `Line ${take.index} spoken by ${take.speaker}`,
+            }),
+          );
+          frag.append(card);
+          if (performance.now() >= deadline) {
+            await yieldToMain();
+            deadline = performance.now() + 40;
+          }
+        }
+        $("lineList").replaceChildren(frag);
+      }
+
+      async function pumpBatch(seq) {
+        while (batchState === "running" && seq === batchSeq && nextIndex < queueRows.length) {
+          if (!modelReady) {
+            batchState = "paused";
+            syncControls();
+            return;
+          }
+          const row = queueRows[nextIndex];
+          setStatus(`Rendering line ${nextIndex + 1} / ${queueRows.length} (${row.speaker} @ ${row.speed.toFixed(2)}×)…`);
+          try {
+            const res = await engine.synthesize(row.text, {
+              voice: row.voice,
+              speed: row.speed,
+              normalize: true,
+            });
+            if (seq !== batchSeq) return;
+            renderedTakes.push({
+              index: row.index,
+              speaker: row.speaker,
+              voice: row.voice,
+              speed: row.speed,
+              text: row.text,
+              pcm: res.pcm,
+              durSec: res.durSec,
+              ms: res.ms,
+              rtf: res.rtf,
+              rmsDb: res.rmsDb,
+              peak: res.peak,
+              nanCount: res.nanCount,
+            });
+            nextIndex += 1;
+            updateMasterOutputs();
+            await renderTakeCards();
+            await yieldToMain();
+          } catch (err) {
+            if (seq !== batchSeq || isDisposedError(err)) return;
+            batchState = "idle";
+            syncControls();
+            setStatus(`Batch failed on line ${nextIndex + 1}: ${err?.message ?? err}`, "err");
+            return;
+          }
+        }
+
+        if (seq !== batchSeq) return;
+        if (batchState === "paused") {
+          setStatus(`Paused at ${renderedTakes.length} / ${queueRows.length} lines — click Resume to continue or export completed takes.`);
+        } else if (nextIndex >= queueRows.length && queueRows.length > 0) {
+          batchState = "idle";
+          setStatus(
+            `Rendered ${renderedTakes.length} / ${queueRows.length} lines (${stitched.durationSec.toFixed(2)} s stitched 24 kHz master ready).`,
+            "ok",
+          );
+        }
+        syncControls();
+      }
+
+      function loadPreset(preset) {
+        activePresetId = preset.id;
+        $("scriptInput").value = preset.script;
+        $("gapRange").value = preset.gapSec.toFixed(2);
+        $("gapOut").textContent = `${preset.gapSec.toFixed(2)} s`;
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
+        }
+      }
+
+      function initUi() {
+        const pFrag = document.createDocumentFragment();
+        for (const p of DIALOGUE_PRESETS) {
+          const btn = el("button", {
+            type: "button",
+            className: "pk-chip",
+            dataset: { preset: p.id },
+            "aria-pressed": String(p.id === activePresetId),
+            textContent: p.label,
+          });
+          btn.addEventListener("click", () => {
+            if (batchState !== "idle") return;
+            loadPreset(p);
+          });
+          pFrag.append(btn);
+        }
+        $("presetBar").replaceChildren(pFrag);
+
+        const vFrag = document.createDocumentFragment();
+        for (const v of PICO_VOICES) {
+          vFrag.append(el("option", { value: v.key, textContent: `${v.label} (${v.gender})` }));
+        }
+        $("defaultVoice").replaceChildren(vFrag);
+        loadPreset(DIALOGUE_PRESETS[0]);
+        drawTimelineCanvas($("timelineCanvas"), [], 0);
+      }
+
+      initUi();
+
+      $("gapRange").addEventListener("input", () => {
+        $("gapOut").textContent = `${Number($("gapRange").value).toFixed(2)} s`;
+        if (renderedTakes.length) updateMasterOutputs();
+      });
+
+      $("renderBtn").addEventListener("click", () => {
+        if (!modelReady || batchState !== "idle") return;
+        const parsed = parseDialogueScript($("scriptInput").value, $("defaultVoice").value);
+        if (!parsed.length) {
+          setStatus("Enter at least one dialogue line to render.", "err");
+          return;
+        }
+        batchSeq += 1;
+        queueRows = parsed;
+        renderedTakes = [];
+        nextIndex = 0;
+        batchState = "running";
+        updateMasterOutputs();
+        void pumpBatch(batchSeq);
+      });
+
+      $("pauseBtn").addEventListener("click", () => {
+        if (batchState !== "running") return;
+        batchState = "paused";
+        syncControls();
+        setStatus(`Pausing after current line (${renderedTakes.length} / ${queueRows.length} complete)…`);
+      });
+
+      $("resumeBtn").addEventListener("click", () => {
+        if (!modelReady || batchState !== "paused") return;
+        batchState = "running";
+        syncControls();
+        void pumpBatch(batchSeq);
+      });
+
+      $("cancelBtn").addEventListener("click", () => {
+        if (batchState === "idle") return;
+        batchSeq += 1;
+        batchState = "idle";
+        syncControls();
+        setStatus(
+          `Batch cancelled at ${renderedTakes.length} / ${queueRows.length} lines. Completed takes remain playable and exportable.`,
+        );
+      });
+
+      $("exportWavBtn").addEventListener("click", () => {
+        if (!stitched || !stitched.pcm.length) return;
+        const wavBuf = encodeWavPcm16(stitched.pcm, SAMPLE_RATE);
+        triggerBlobDownload("kitten-tts-2-pico-dialogue-24k.wav", new Blob([wavBuf], { type: "audio/wav" }), "audio/wav");
+      });
+
+      $("exportSrtBtn").addEventListener("click", () => {
+        if (!stitched || !stitched.segments.length) return;
+        const srt = buildSrtFromSegments(stitched.segments);
+        triggerBlobDownload("kitten-tts-2-pico-dialogue.srt", srt, "application/x-subrip;charset=utf-8");
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!stitched || !stitched.segments.length) return;
+        const rows = stitched.segments.map((seg) => ({
+          line: seg.index,
+          speaker: seg.speaker,
+          voice: seg.voice,
+          speed: seg.speed.toFixed(2),
+          start_sec: seg.startSec.toFixed(3),
+          end_sec: seg.endSec.toFixed(3),
+          duration_sec: seg.durationSec.toFixed(3),
+          latency_ms: seg.ms,
+          rtf: seg.rtf.toFixed(3),
+          rms_db: seg.rmsDb.toFixed(1),
+          peak: seg.peak.toFixed(3),
+          nan_count: seg.nanCount,
+          text: seg.text,
+        }));
+        const csv = formatCsvRows(rows, [
+          "line",
+          "speaker",
+          "voice",
+          "speed",
+          "start_sec",
+          "end_sec",
+          "duration_sec",
+          "latency_ms",
+          "rtf",
+          "rms_db",
+          "peak",
+          "nan_count",
+          "text",
+        ]);
+        triggerBlobDownload("kitten-tts-2-pico-dialogue-ledger.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Kitten TTS 2 Pico",
+        model: {
+          modelId: "KittenML/kitten-tts-2-pico",
+          runtime: "onnxruntime-web",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (batchState === "idle") {
+            setStatus("Kitten TTS 2 Pico ready — click Render dialogue batch to synthesize all lines.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          batchSeq += 1;
+          batchState = "idle";
+          modelReady = false;
+          engine.dispose(reason || "Kitten TTS 2 Pico released from memory");
+        },
+        onDispose: () => {
+          batchSeq += 1;
+          batchState = "idle";
+          modelReady = false;
+          syncControls();
+          const msg = formatDisposeStatus("Kitten TTS 2 Pico", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      const redraw = () => {
+        drawTimelineCanvas($("timelineCanvas"), stitched?.segments || [], stitched?.durationSec || 0);
+      };
+      window.addEventListener("resize", redraw);
+      window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+
+      window.addEventListener("pagehide", () => {
+        batchSeq += 1;
+        batchState = "idle";
+        if (masterUrl) revokeAudioUrl(masterUrl);
+        clearLineAudioUrls();
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
