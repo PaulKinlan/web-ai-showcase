@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/sprite-forge/" />
+    <meta property="og:url" content="https://webai.show/showcases/sprite-forge/" />
+    <title>Sprite Forge — Pixel-Art Cartridge Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress CPU WebAssembly pixel-art cartridge studio (~84.87 MB core pack): PixelSprite Canvas v2 (80.30 MB autoregressive transformer, CC BY-NC 4.0) turns captions or drawn/U-2-Netp-extracted silhouettes into 16x16, 24x24, and 32x32 sprites with Game Boy, PICO-8, and NES quantization, pixel touch-up, and PNG, sprite-sheet, CSS, and favicon .ICO exports."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic landmarks, sequential h1-h3, skip link, >= 44x44px hit targets across desktop and mobile, keyboard arrow/space pixel-grid editing, polite role="status", WCAG AA semantic tokens only, safe DOM construction only),
+        css-layout (@container studio 2-col desktop pixel cartridge deck + inspector, min-inline-size: 0, logical properties, 0px horizontal overflow at 1280x800, 390x844, and 360x740),
+        dark-mode (meta color-scheme: light dark + public/styles.css semantic tokens only, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="sheetDialog" closedby="any"> + <dialog id="cssExportDialog" closedby="any"> + commandfor/command invokers + progressive fallbacks),
+        expose-canvas-content-to-browser-features (live-synced accessible fallback markup inside <canvas id="spriteCanvas"> describing cursor position, grid dimensions, filled pixels, and palette state + full keyboard operability),
+        break-up-long-tasks (dedicated off-main-thread Web Workers for PixelSprite Canvas v2, U-2-Netp silhouette extraction, and optional MiniLM-L12-v2 custom captions + row-by-row transferable streaming + yieldToMain() before multi-scale sheet and ICO rasterization),
+        clipboard (graceful feature-detected Clipboard API copy for CSS pixel art and PNG with honest fallback messaging).
+      file-handlers note: applied standard Web App Manifest image/* file_handlers + window.launchQueue.setConsumer with graceful feature detection for Photo -> Silhouette workflows.
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Sprite Forge</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Sprite Forge</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/sprite-forge/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Sprite Forge</strong> from its dedicated origin as an offline desktop or mobile PWA with OS
+        <code>image/*</code> <code>file_handlers</code> support for photo-to-silhouette pixelization and zero
+        camera/microphone permissions.
+      </p>
+      <a class="button studio-popover-cta" href="https://sprites.webai.show" rel="noopener">
+        Open sprites.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate OPFS and Cache Storage per origin, so <code>sprites.webai.show</code>
+        caches its own ~84.9 MB core ONNX weights (~80.3 MB PixelSprite Canvas v2 + 4.6 MB U-2-Netp). Staying on
+        <strong>webai.show</strong> shares cached U-2-Netp and MiniLM weights with their model pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Pixel-Art Cartridge Workbench Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Sprite Forge pixel-art cartridge generator, silhouette auto-colorizer, hardware palette quantizer, and export bench"
+      >
+        <!-- Top Cartridge Command Bar: Mode Switcher + Prompt Input + Forge CTA -->
+        <div class="sf-command-bar">
+          <div class="sf-segmented sf-mode-group" id="workflowModeGroup" role="group" aria-label="Sprite creation workflow">
+            <button type="button" class="sf-seg-btn" data-mode="text" aria-pressed="true">Text → Sprite</button>
+            <button type="button" class="sf-seg-btn" data-mode="silhouette" aria-pressed="false">Silhouette Colorize</button>
+            <button type="button" class="sf-seg-btn" data-mode="photo" aria-pressed="false">Photo → Sprite</button>
+          </div>
+
+          <div class="sf-prompt-box">
+            <label class="visually-hidden" for="promptInput">Sprite caption (English, Russian, or Ukrainian)</label>
+            <input
+              type="text"
+              id="promptInput"
+              class="sf-prompt-input"
+              value="frost sword"
+              placeholder="frost sword, golden crown, red potion, or custom EN/RU/UK caption…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <span class="sf-prompt-badge" id="promptSourceBadge">Preset 384-d</span>
+          </div>
+
+          <div class="sf-cta-group" role="group" aria-label="Generate sprites or cancel active run">
+            <button type="button" class="sf-primary-btn" id="forgeBtn">
+              Download &amp; Forge Sprite (~80.3 MB)
+            </button>
+            <button type="button" class="secondary" id="cancelBtn" hidden>Stop</button>
+          </div>
+        </div>
+
+        <!-- Instant 15-Prompt Preset Cartridge Rail -->
+        <div class="sf-preset-rail" id="promptPresetRow" role="group" aria-label="15 instant MiniLM preset prompts"></div>
+
+        <div class="sf-panes">
+          <!-- Left Column: Tactile Pixel Stage, Multi-Scale Hardware Preview, Variant Cartridge Reel & Export Dock -->
+          <div class="sf-col sf-stage-col">
+            <div class="sf-stage-toolbar">
+              <div class="sf-segmented" id="sizeModeGroup" role="group" aria-label="Sprite canvas dimensions">
+                <button type="button" class="sf-seg-btn" data-size="16" aria-pressed="true">16×16</button>
+                <button type="button" class="sf-seg-btn" data-size="24" aria-pressed="false">24×24</button>
+                <button type="button" class="sf-seg-btn" data-size="32" aria-pressed="false">32×32</button>
+              </div>
+              <div class="sf-stage-toggles" role="group" aria-label="Gridlines, symmetry mirror, and sprite sheet preview">
+                <button type="button" class="secondary sf-tool-btn" id="gridToggleBtn" aria-pressed="true">
+                  Pixel Grid
+                </button>
+                <button type="button" class="secondary sf-tool-btn" id="mirrorToggleBtn" aria-pressed="false">
+                  Mirror X
+                </button>
+                <button
+                  type="button"
+                  class="secondary sf-tool-btn"
+                  id="previewSheetBtn"
+                  commandfor="sheetDialog"
+                  command="show-modal"
+                >
+                  Sprite Sheet
+                </button>
+              </div>
+            </div>
+
+            <div class="sf-stage-frame" id="stageFrame">
+              <div class="sf-stage-meta">
+                <span class="sf-meta-left" id="stageMetaLeft">16×16 · Indexed 1024 · Cursor (8, 8)</span>
+                <span class="sf-meta-right" id="stageMetaRight">Tool: Pencil · Ready</span>
+              </div>
+
+              <div class="sf-stage-inner">
+                <div class="sf-canvas-shell" id="canvasShell">
+                  <canvas
+                    id="spriteCanvas"
+                    class="sf-canvas"
+                    width="384"
+                    height="384"
+                    tabindex="0"
+                    role="application"
+                    aria-label="Sprite Forge pixel canvas — click or drag to paint pixels or silhouette mask, or use Arrow keys to move cursor, Space or Enter to paint, E to erase, M to toggle X mirror, and Z to undo."
+                  >
+                    <p id="canvasFallbackDesc">
+                      Interactive 16 by 16 pixel-art canvas ready to generate sprites with PixelSprite Canvas v2 or
+                      paint custom silhouettes.
+                    </p>
+                  </canvas>
+                </div>
+
+                <!-- Live 1x / 2x / 4x Crisp Hardware Scale Preview Rail -->
+                <div class="sf-scale-rail" aria-label="Actual-size 1x, 2x, and 4x hardware scale previews">
+                  <div class="sf-scale-card">
+                    <span class="sf-scale-tag">1× Native</span>
+                    <div class="sf-scale-well is-light">
+                      <canvas id="preview1x" class="sf-mini-canvas" width="16" height="16" aria-hidden="true"></canvas>
+                    </div>
+                  </div>
+                  <div class="sf-scale-card">
+                    <span class="sf-scale-tag">2× HUD</span>
+                    <div class="sf-scale-well is-dark">
+                      <canvas id="preview2x" class="sf-mini-canvas" width="32" height="32" aria-hidden="true"></canvas>
+                    </div>
+                  </div>
+                  <div class="sf-scale-card">
+                    <span class="sf-scale-tag">4× Cartridge</span>
+                    <div class="sf-scale-well is-checker">
+                      <canvas id="preview4x" class="sf-mini-canvas" width="64" height="64" aria-hidden="true"></canvas>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4-Slot Cartridge Variant Tray -->
+            <section class="sf-reel-card" aria-labelledby="reel-h">
+              <div class="sf-card-head">
+                <h2 class="sf-card-title" id="reel-h">Cartridge Reel (4 Slots)</h2>
+                <button type="button" class="secondary sf-tool-btn" id="forgeVariantsBtn">
+                  Forge 4 Variants
+                </button>
+              </div>
+              <div class="sf-slot-grid" id="cartridgeSlotGrid" role="group" aria-label="Generated sprite cartridge slots"></div>
+            </section>
+
+            <!-- Polite Status, Inline Progress & Honest License Attribution -->
+            <div class="sf-status-strip">
+              <div class="sf-status-top">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Ready to forge 16×16, 24×24, or 32×32 sprites locally in CPU WASM. Click Download &amp; Forge Sprite (~80.3 MB) or paint a silhouette directly on the canvas.
+                </p>
+                <progress id="forgeProgress" class="sf-progress" max="100" value="0" hidden></progress>
+              </div>
+              <p class="sf-credit" id="creditLine">
+                Model weights: ihor-umanets/pixelsprite-canvas-v2 (CC BY-NC 4.0 non-commercial · © 2026 Ihor Umanets) ·
+                Inference, presets, U-2-Netp &amp; MiniLM: Apache-2.0.
+              </p>
+            </div>
+
+            <!-- Cartridge Export Dock -->
+            <section class="sf-export-dock" aria-labelledby="export-h">
+              <div class="sf-export-head">
+                <h2 class="sf-card-title" id="export-h">Cartridge Exports</h2>
+                <span class="sf-card-meta" id="exportMeta">0 filled px · 0 colors</span>
+              </div>
+              <div class="sf-export-body">
+                <button
+                  type="button"
+                  class="sf-sheet-thumb-btn"
+                  id="sheetThumbTrigger"
+                  commandfor="sheetDialog"
+                  command="show-modal"
+                  aria-label="Inspect multi-scale sprite sheet preview"
+                >
+                  <canvas id="sheetThumbCanvas" class="sf-sheet-thumb" width="120" height="84" aria-hidden="true"></canvas>
+                  <span class="sf-sheet-thumb-cap">Inspect Sheet</span>
+                </button>
+                <div class="sf-export-actions">
+                  <div class="sf-scale-select-row">
+                    <label for="pngScaleSelect">PNG Scale</label>
+                    <select id="pngScaleSelect" aria-label="Transparent PNG export scale">
+                      <option value="1">1× Native (16–32 px)</option>
+                      <option value="4">4× Crisp (64–128 px)</option>
+                      <option value="8" selected>8× Retinal (128–256 px)</option>
+                      <option value="16">16× Poster (256–512 px)</option>
+                    </select>
+                  </div>
+                  <div class="sf-export-grid" role="group" aria-label="Sprite file and CSS exports">
+                    <button type="button" id="exportPngBtn" disabled>Transparent PNG</button>
+                    <button type="button" class="secondary" id="exportSheetBtn" disabled>Sprite Sheet PNG</button>
+                    <button
+                      type="button"
+                      class="secondary"
+                      id="exportCssBtn"
+                      commandfor="cssExportDialog"
+                      command="show-modal"
+                      disabled
+                    >
+                      CSS Pixel Art
+                    </button>
+                    <button type="button" class="secondary" id="exportFaviconBtn" disabled>Favicon .ICO</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Column: Mode-Specific Generator/Silhouette/Photo Deck, Hardware Palette Quantizer & Pixel Toolbelt -->
+          <div class="sf-col sf-inspector-col">
+            <!-- Card 1A: Silhouette Presets & Mask Controls (shown in Silhouette mode) -->
+            <section class="sf-card" id="silhouetteCard" aria-labelledby="sil-h" hidden>
+              <div class="sf-card-head">
+                <h2 class="sf-card-title" id="sil-h">Silhouette Auto-Colorize</h2>
+                <span class="sf-card-meta" id="silhouetteMeta">Exact outline locked</span>
+              </div>
+              <p class="sf-card-note">
+                Pick a starter silhouette or paint your own mask on the grid. PixelSprite fills shading strictly inside
+                every active silhouette pixel (0 outline violations).
+              </p>
+              <div class="sf-silhouette-grid" id="silhouettePresetGrid" role="group" aria-label="Starter pixel silhouettes"></div>
+              <div class="sf-inline-actions" role="group" aria-label="Silhouette mask edit actions">
+                <button type="button" class="secondary sf-tool-btn" id="maskPaintBtn" aria-pressed="true">
+                  Paint Mask
+                </button>
+                <button type="button" class="secondary sf-tool-btn" id="maskEraseBtn" aria-pressed="false">
+                  Erase Mask
+                </button>
+                <button type="button" class="secondary sf-tool-btn" id="invertMaskBtn">Invert</button>
+                <button type="button" class="secondary sf-tool-btn" id="clearMaskBtn">Clear</button>
+              </div>
+            </section>
+
+            <!-- Card 1B: Photo -> U-2-Netp Silhouette Extractor (shown in Photo mode) -->
+            <section class="sf-card" id="photoCard" aria-labelledby="photo-h" hidden>
+              <div class="sf-card-head">
+                <h2 class="sf-card-title" id="photo-h">Photo → Silhouette (U-2-Netp)</h2>
+                <span class="sf-card-meta" id="photoMeta">4.57 MB CPU WASM</span>
+              </div>
+              <div class="sf-photo-grid" id="photoPresetGrid" role="group" aria-label="Rights-cleared object sample photos"></div>
+              <div class="sf-photo-preview-row">
+                <canvas id="photoThumbCanvas" class="sf-photo-thumb" width="84" height="84" aria-hidden="true"></canvas>
+                <div class="sf-photo-controls">
+                  <div class="sf-inline-actions">
+                    <label class="file-btn" id="uploadDropLabel" for="photoFileInput">
+                      <span>Open Photo</span>
+                      <input
+                        type="file"
+                        id="photoFileInput"
+                        accept="image/png,image/jpeg,image/webp,image/avif,image/*"
+                        data-no-media-enhance
+                        aria-label="Open a local object photo to extract a pixel silhouette"
+                      />
+                    </label>
+                    <button type="button" class="secondary sf-tool-btn" id="extractSilhouetteBtn">
+                      Extract Silhouette
+                    </button>
+                  </div>
+                  <div class="sf-slider-row">
+                    <label for="saliencySlider">Mask Cut</label>
+                    <input type="range" id="saliencySlider" min="20" max="80" step="5" value="45" />
+                    <output id="saliencyOut" for="saliencySlider">0.45</output>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Card 1C: Autoregressive Sampler & CFG Controls -->
+            <section class="sf-card" aria-labelledby="sampler-h">
+              <div class="sf-card-head">
+                <h2 class="sf-card-title" id="sampler-h">Cartridge Sampler</h2>
+                <span class="sf-card-meta" id="samplerMeta">Split CFG · B=2</span>
+              </div>
+
+              <div class="sf-seed-row">
+                <label for="seedInput">Seed</label>
+                <input type="number" id="seedInput" class="sf-seed-input" min="0" max="999999" step="1" value="7" />
+                <button type="button" class="secondary sf-tool-btn" id="rollSeedBtn">Randomize</button>
+              </div>
+
+              <div class="sf-sliders">
+                <div class="sf-slider-row">
+                  <label for="gColourInput">Colour CFG</label>
+                  <input type="range" id="gColourInput" min="10" max="35" step="1" value="20" />
+                  <output id="gColourOut" for="gColourInput">2.0</output>
+                </div>
+                <div class="sf-slider-row">
+                  <label for="gShapeInput">Shape CFG</label>
+                  <input type="range" id="gShapeInput" min="5" max="25" step="1" value="10" />
+                  <output id="gShapeOut" for="gShapeInput">1.0</output>
+                </div>
+                <div class="sf-slider-row">
+                  <label for="tempInput">Temperature</label>
+                  <input type="range" id="tempInput" min="60" max="130" step="5" value="100" />
+                  <output id="tempOut" for="tempInput">1.00</output>
+                </div>
+              </div>
+
+              <label class="sf-check-row" for="fastPassCheck">
+                <input type="checkbox" id="fastPassCheck" />
+                <span>Fast single-pass mode (B=1, ~1.5× quicker on CPU WASM)</span>
+              </label>
+            </section>
+
+            <!-- Card 2: Hardware Palette Quantizer (Game Boy / PICO-8 / NES / CGA / Indexed 1024) -->
+            <section class="sf-card" aria-labelledby="palette-h">
+              <div class="sf-card-head">
+                <h2 class="sf-card-title" id="palette-h">Hardware Palette Quantizer</h2>
+                <span class="sf-card-meta" id="paletteMeta">Indexed 1024</span>
+              </div>
+              <div class="sf-palette-grid" id="palettePresetGrid" role="group" aria-label="Retro hardware palettes"></div>
+              <div class="sf-dither-row">
+                <span class="sf-dither-label">Dither</span>
+                <div class="sf-segmented" id="ditherModeGroup" role="group" aria-label="Palette quantization dithering">
+                  <button type="button" class="sf-seg-btn" data-dither="none" aria-pressed="true">Nearest OKLab</button>
+                  <button type="button" class="sf-seg-btn" data-dither="bayer2x2" aria-pressed="false">Bayer 2×2</button>
+                </div>
+              </div>
+              <div class="sf-swatch-section">
+                <div class="sf-swatch-head">
+                  <span class="sf-swatch-title">Active Ink Swatches</span>
+                  <span class="sf-active-ink" id="activeInkReadout">
+                    <span class="sf-ink-chip" id="activeInkDot" aria-hidden="true"></span>
+                    <span id="activeInkText">rgb(63 53 232)</span>
+                  </span>
+                </div>
+                <div class="sf-swatch-grid" id="swatchGrid" role="group" aria-label="Pick active paint color from hardware or sprite palette"></div>
+              </div>
+            </section>
+
+            <!-- Card 3: Per-Pixel Touch-Up Toolbelt -->
+            <section class="sf-card" aria-labelledby="tools-h">
+              <div class="sf-card-head">
+                <h2 class="sf-card-title" id="tools-h">Pixel Touch-Up</h2>
+                <span class="sf-card-meta" id="historyMeta">Undo 0 · Redo 0</span>
+              </div>
+              <div class="sf-tool-grid" id="pixelToolGroup" role="group" aria-label="Pixel canvas painting tools">
+                <button type="button" class="sf-tool-card-btn" data-tool="pencil" aria-pressed="true">Pencil</button>
+                <button type="button" class="sf-tool-card-btn" data-tool="eraser" aria-pressed="false">Eraser</button>
+                <button type="button" class="sf-tool-card-btn" data-tool="bucket" aria-pressed="false">Fill Bucket</button>
+                <button type="button" class="sf-tool-card-btn" data-tool="eyedropper" aria-pressed="false">Eyedropper</button>
+              </div>
+              <div class="sf-inline-actions" role="group" aria-label="Undo, redo, flip, and clear canvas">
+                <button type="button" class="secondary sf-tool-btn" id="undoBtn" disabled>Undo</button>
+                <button type="button" class="secondary sf-tool-btn" id="redoBtn" disabled>Redo</button>
+                <button type="button" class="secondary sf-tool-btn" id="flipHBtn">Flip H</button>
+                <button type="button" class="secondary sf-tool-btn" id="clearCanvasBtn">Clear</button>
+              </div>
+              <p class="sf-kbd-hint">
+                Keyboard on canvas: <kbd>Arrows</kbd> move cursor · <kbd>Space</kbd>/<kbd>Enter</kbd> paint ·
+                <kbd>E</kbd> erase · <kbd>M</kbd> mirror · <kbd>Z</kbd> undo
+              </p>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local AI Engine & 3-Stage Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="sf-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="sf-engine-sub">
+            Core pack (~84.87 MB CPU WASM · OPFS/Cache backed): PixelSprite Canvas v2 (80.30 MB, CC BY-NC 4.0) +
+            U-2-Netp silhouette extraction (4.57 MB, Apache-2.0). Optional Stage 3 MiniLM-L12-v2 (+118.31 MB q8) loads
+            only for custom free-form EN/RU/UK captions beyond the 15 presets.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Core CPU WebAssembly model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · PixelSprite Canvas v2 (80.30 MB fp16→fp32 · CC BY-NC 4.0)</p>
+            <div id="loader-pixelsprite"></div>
+            <p class="sf-stage-sub">
+              <code>ihor-umanets/pixelsprite-canvas-v2</code> · onnxruntime-web 1.21.0 · OPFS via <code>lib/model-store.mjs</code>
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · U-2-Netp Silhouette Extractor (4.57 MB fp32 · Apache-2.0)</p>
+            <div id="loader-u2netp"></div>
+            <p class="sf-stage-sub"><code>BritishWerewolf/U-2-Netp</code> · onnxruntime-web 1.21.0 · shared worker</p>
+          </div>
+        </div>
+
+        <div class="sf-optional-loader-card" aria-label="Optional Stage 3 custom multilingual text encoder">
+          <p class="loader-slot-title">
+            Optional Stage 3 · Multilingual MiniLM-L12-v2 Caption Encoder (118.31 MB q8 · Apache-2.0)
+          </p>
+          <div id="loader-minilm"></div>
+          <p class="sf-stage-sub">
+            <code>Xenova/paraphrase-multilingual-MiniLM-L12-v2</code> · Transformers.js 3.7.5 · 384-d L2-normalized EN /
+            RU / UK embeddings · Downloaded only when typing custom captions outside the 15 presets.
+          </p>
+        </div>
+
+        <div class="sf-diag-row" aria-label="Pipeline inference timings and integrity telemetry">
+          <div class="sf-diag-cell">
+            <span>Stage 1 · PixelSprite</span>
+            <strong id="diagPixelSprite">Not run</strong>
+          </div>
+          <div class="sf-diag-cell">
+            <span>Stage 2 · U-2-Netp</span>
+            <strong id="diagU2net">Standby</strong>
+          </div>
+          <div class="sf-diag-cell">
+            <span>Stage 3 · MiniLM-L12</span>
+            <strong id="diagMinilm">Preset 384-d</strong>
+          </div>
+          <div class="sf-diag-cell">
+            <span>Active Sprite</span>
+            <strong id="diagSprite">16×16 · 0 px</strong>
+          </div>
+          <div class="sf-diag-cell">
+            <span>Integrity &amp; Store</span>
+            <strong id="diagIntegrity">0 NaN · OPFS</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture, Non-Commercial License Notice & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Sprite Forge Works</h2>
+          <p class="lede">
+            A 39.1M-parameter autoregressive CanvasGPT2 transformer writes pixel-art sprites token-by-token (1,024 OKLab
+            colours + EMPTY) strictly inside off-main-thread Web Workers, paired with U-2-Netp photo silhouette
+            extraction, real-time retro hardware quantization, and binary PNG / CSS / ICO export.
+          </p>
+        </div>
+
+        <div class="sf-license-box" role="note" aria-label="Model weights license and attribution notice">
+          <h3>Non-Commercial Model Weights Notice (CC BY-NC 4.0)</h3>
+          <p>
+            The <code>ihor-umanets/pixelsprite-canvas-v2</code> model weights (<code>onnx/decoder.onnx</code>,
+            <code>onnx/decoder.f16</code>, <code>onnx/embeddings.bin</code>, <code>palette.json</code>) are © 2026 Ihor
+            Umanets and licensed under
+            <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>
+            (non-commercial use with attribution). Training datasets:
+            <code>Angais/pixel-art-atlas-1.4m</code> (CC0 1.0, Krea 2 Turbo LoRA terms not waived) and
+            <code>azyg0s/pixelart-172k</code> (MIT). Inference code, 15 preset prompt vectors
+            (<code>umanets/pixelsprite</code>), <code>BritishWerewolf/U-2-Netp</code>, and
+            <code>sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2</code> are licensed under Apache-2.0.
+          </p>
+        </div>
+
+        <div class="sf-model-grid">
+          <article class="sf-model-card">
+            <h3>1. PixelSprite Canvas v2</h3>
+            <p>
+              <a href="https://huggingface.co/ihor-umanets/pixelsprite-canvas-v2" target="_blank" rel="noopener">ihor-umanets/pixelsprite-canvas-v2</a>
+              (80.30 MB total; 76.64 MB <code>decoder.f16</code> external data expanded to float32 in-worker,
+              onnxruntime-web 1.21.0, CC BY-NC 4.0) predicts each pixel autoregressively with split shape/colour CFG and
+              exact silhouette conditioning.
+            </p>
+          </article>
+          <article class="sf-model-card">
+            <h3>2. Photo Silhouette (U-2-Netp)</h3>
+            <p>
+              <a href="../../models/u-2-netp/">BritishWerewolf/U-2-Netp</a> (4.57 MB fp32, onnxruntime-web 1.21.0,
+              Apache-2.0) extracts a 320×320 foreground saliency mask from local or rights-cleared object photos,
+              downsampled cleanly into an editable 16×16, 24×24, or 32×32 silhouette outline.
+            </p>
+          </article>
+          <article class="sf-model-card">
+            <h3>3. Custom EN / RU / UK Captions</h3>
+            <p>
+              15 starter captions use bundled Apache-2.0 384-d vectors for instant forging. Typing any custom caption
+              activates optional <code>Xenova/paraphrase-multilingual-MiniLM-L12-v2</code> (118.31 MB q8, shared
+              Transformers.js 3.7.5, Apache-2.0) to encode live L2-normalized vectors on-device.
+            </p>
+          </article>
+          <article class="sf-model-card">
+            <h3>4. Hardware Quantize &amp; Exports</h3>
+            <p>
+              Non-destructive OKLab quantization snaps any sprite onto Game Boy DMG (4), PICO-8 (16), NES 2C02 (54),
+              CGA Mode 4 (4), or 1-Bit Ink palettes with optional Bayer 2×2 dithering, exporting nearest-neighbor PNGs,
+              multi-scale sprite sheets, CSS <code>box-shadow</code> art, and dual-size 16+32 px <code>.ico</code>
+              favicons.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./sprite-worker.js" data-lines="327-463">
+          <summary>Show the code — OPFS model fetch, float16 weight expansion &amp; ORT 1.21.0 session creation</summary>
+        </details>
+        <details class="show-code" data-src="./sprite-worker.js" data-lines="467-652">
+          <summary>Show the code — Autoregressive KV-cached pixel loop with split CFG &amp; live row streaming</summary>
+        </details>
+        <details class="show-code" data-src="./sprite-core.mjs" data-lines="444-492">
+          <summary>Show the code — quantizeRgbaToPalette() perceptual OKLab quantization &amp; Bayer 2×2 dithering</summary>
+        </details>
+        <details class="show-code" data-src="./sprite-core.mjs" data-lines="545-619">
+          <summary>Show the code — extractSilhouetteFromSaliency() U-2-Netp saliency to centered pixel silhouette</summary>
+        </details>
+        <details class="show-code" data-src="./sprite-core.mjs" data-lines="789-864">
+          <summary>Show the code — buildCssBoxShadowArt() &amp; buildFaviconIcoBytes() binary ICO packaging</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="94-346">
+          <summary>Show the code — StageWorkerClient FIFO lifecycle, live pixel streaming &amp; cancel/dispose isolation</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Multi-Scale Sprite Sheet Preview Dialog -->
+    <dialog id="sheetDialog" class="sf-dialog" closedby="any" aria-labelledby="sheetDialogTitle">
+      <div class="sf-dialog-head">
+        <div>
+          <h2 id="sheetDialogTitle">Multi-Scale Cartridge Sprite Sheet</h2>
+          <p class="sf-dialog-sub" id="sheetDialogSub">Nearest-neighbor 1× / 2× / 4× / 8× PNG contact sheet with palette legend.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="sheetDialog"
+          command="close"
+          id="sheetDialogCloseBtn"
+          aria-label="Close sprite sheet preview"
+        >
+          ×
+        </button>
+      </div>
+      <div class="sf-dialog-stage">
+        <canvas
+          id="sheetModalCanvas"
+          class="sf-sheet-modal-canvas"
+          width="600"
+          height="320"
+          role="img"
+          aria-label="Preview of multi-scale nearest-neighbor sprite sheet with hardware palette legend"
+        ></canvas>
+      </div>
+      <div class="sf-dialog-actions">
+        <button type="button" id="sheetDialogDownloadBtn">Download Sprite Sheet PNG</button>
+        <button type="button" class="secondary" commandfor="sheetDialog" command="close" id="sheetDialogDoneBtn">
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <!-- Declarative CSS Pixel-Art Export Dialog -->
+    <dialog id="cssExportDialog" class="sf-dialog" closedby="any" aria-labelledby="cssDialogTitle">
+      <div class="sf-dialog-head">
+        <div>
+          <h2 id="cssDialogTitle">Single-Element CSS Pixel Art</h2>
+          <p class="sf-dialog-sub">Pure CSS <code>box-shadow</code> markup using modern <code>rgb()</code> colors — zero image requests.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="cssExportDialog"
+          command="close"
+          id="cssDialogCloseBtn"
+          aria-label="Close CSS pixel art export dialog"
+        >
+          ×
+        </button>
+      </div>
+      <pre class="sf-css-pre"><code id="cssExportCode">/* Forge or paint a sprite to generate CSS box-shadow pixel art. */</code></pre>
+      <div class="sf-dialog-actions">
+        <button type="button" id="copyCssBtn">Copy CSS</button>
+        <button type="button" class="secondary" id="downloadCssBtn">Download .css</button>
+        <button type="button" class="secondary" commandfor="cssExportDialog" command="close" id="cssDialogDoneBtn">
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>
+      </span>
+      <span>100% client-side CPU WASM · Zero uploads · PixelSprite weights CC BY-NC 4.0</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { deleteOpfsEntries } from "../../lib/model-store.mjs";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initSpriteForge } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initSpriteForge({
+        createModelLoader,
+        createModelPack,
+        deleteOpfsEntries,
+        initStudioBar,
+        hydrateShowCode,
+      });
+    </script>
+  </body>
+</html>
