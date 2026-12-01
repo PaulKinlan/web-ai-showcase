@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-12-01T14:51:51.265Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-12-01T15:44:21.943Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **506** · scanned: **506** · unique HF repos health-checked: **659**
-  (502 cited · 480 weight-serving · 62 config/tokenizer-only)
+- Built routes: **513** · scanned: **513** · unique HF repos health-checked: **666**
+  (509 cited · 487 weight-serving · 64 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s), `4.3.2` on 4 route(s)
-- Checkpoint/pin findings: **15**
+- Checkpoint/pin findings: **17**
 
 ### Recorded vocabulary equivalences (40 routes)
 
@@ -29,8 +29,8 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 
 ## Findings by kind
 
+- taskDrift: 7
 - gatedInformational: 7
-- taskDrift: 5
 - dtypeFileAbsent: 2
 - unauthorized: 1
 
@@ -38,6 +38,8 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 
 - `PaddlePaddle/PP-DocLayoutV3` — {"taskDrift":{"recorded":"object-detection","upstream":"image-segmentation","reading":"review — confirm the page's claim matches how it is used"}}
 - `Wespeaker/wespeaker-voxceleb-resnet34-LM` — {"taskDrift":{"recorded":"audio-feature-extraction","upstream":"summarization","reading":"review — confirm the page's claim matches how it is used"}}
+- `arbazsiddiqui/voxlock` — {"taskDrift":{"recorded":"audio-classification","upstream":"audio-to-audio","reading":"review — confirm the page's claim matches how it is used"}}
+- `dempfi/redpen-slop-11m` — {"taskDrift":{"recorded":"text-classification","upstream":"token-classification","reading":"review — confirm the page's claim matches how it is used"}}
 - `facebook/dinov3-vits16-pretrain-lvd1689m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/embeddinggemma-300m` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
 - `google/functiongemma-270m-it` — {"gatedInformational":"gated=manual — cited only; weights arrive via a CDN build"}
@@ -573,7 +575,14 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `u-2-netp` (raw-ort, fp32): `BritishWerewolf/U-2-Netp`
 - `deberta-v2-tiny-japanese-ime-web` (transformers.js, q8): `limoXD/deberta-v2-tiny-japanese-ime-web`
 - `birefnet-lite-512` (transformers.js, fp16): no explicit model id in source · config-only: `studioludens/birefnet-lite-512`
+- `kitten-tts-2-pico` (raw-ort, int8): `KittenML/kitten-tts-2-pico`
 - `sam3-tracker-onnx` (transformers.js, q4f16): `onnx-community/sam3-tracker-ONNX` · config-only: `onnx-community/sam3-tracker-ONNX`
+- `tinybert-address-autofill` (transformers.js, q8): no explicit model id in source · config-only: `rolf-mozilla/tinybert-address-autofill`
 - `pixelsprite-canvas-v2` (raw-ort, fp16): `ihor-umanets/pixelsprite-canvas-v2`
 - `qwen3-5-0-8b` (transformers.js, q4f16): `onnx-community/Qwen3.5-0.8B-ONNX` · config-only: `onnx-community/Qwen3.5-0.8B-ONNX`
 - `chatterbox-turbo` (raw-ort, q4f16): `ResembleAI/chatterbox-turbo-ONNX` · config-only: `ResembleAI/chatterbox-turbo-ONNX`
+- `geoclip-large-patch14` (raw-ort, q4+int8): `Xenova/geoclip-large-patch14`
+- `redpen-slop-11m` (unknown, fp32): no explicit model id in source · config-only: `dempfi/redpen-slop-11m`
+- `voxlock` (raw-ort, fp16): `arbazsiddiqui/voxlock`
+- `pipecat-backchannel-detector` (raw-ort, fp32): `pipecat-ai/backchannel-detector`
+- `tinyfix` (raw-ort, quint8): `paperweight/tinyfix`
