@@ -1,12 +1,12 @@
 # Model + runtime currency audit
 
-Generated 2026-11-30T23:42:02.582Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-12-01T14:51:51.265Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **500** · scanned: **500** · unique HF repos health-checked: **651**
-  (496 cited · 474 weight-serving · 57 config/tokenizer-only)
+- Built routes: **506** · scanned: **506** · unique HF repos health-checked: **659**
+  (502 cited · 480 weight-serving · 62 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s)
-- Checkpoint/pin findings: **14**
+- Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s), `4.3.2` on 4 route(s)
+- Checkpoint/pin findings: **15**
 
 ### Recorded vocabulary equivalences (40 routes)
 
@@ -30,7 +30,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 ## Findings by kind
 
 - gatedInformational: 7
-- taskDrift: 4
+- taskDrift: 5
 - dtypeFileAbsent: 2
 - unauthorized: 1
 
@@ -50,8 +50,9 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `onnx-community/Supertonic-TTS-2-ONNX` — {"dtypeFileAbsent":{"slug":"supertonic-tts-2","dtype":"fp32","onnxFiles":["onnx/latent_denoiser.onnx","onnx/text_encoder.onnx","onnx/voice_decoder.onnx"]}}
 - `onnx-community/granite-docling-258M-ONNX` — {"dtypeFileAbsent":{"slug":"granite-docling-258m","dtype":"fp32","onnxFiles":["onnx/decoder_model_merged.onnx","onnx/decoder_model_merged_fp16.onnx","onnx/decoder_model_merged_q4.onnx","onnx/decoder_model_merged_q4f16.onnx","onnx/decoder_model_merged_quantized.onnx","onnx/embed_tokens.onnx","onnx/embed_tokens_fp16.onnx","onnx/embed_tokens_int8.onnx","onnx/embed_tokens_q4.onnx","onnx/embed_tokens_q4f16.onnx","onnx/embed_tokens_quantized.onnx","onnx/embed_tokens_uint8.onnx","onnx/vision_encoder.onnx","onnx/vision_encoder_bnb4.onnx"]}}
 - `roboflow/rf-detr` — {"unauthorized":"HTTP 401 — private or non-HF identifier"}
+- `zai-org/GLM-OCR` — {"taskDrift":{"recorded":"image-text-to-text","upstream":"image-to-text","reading":"review — confirm the page's claim matches how it is used"}}
 
-## Catalogue dtype vs worker dtype (9)
+## Catalogue dtype vs worker dtype (10)
 
 - `gemma-3-270m`: catalogue `fp32`, worker `q4f16+fp32` — catalogue-names-one-of-several
 - `florence2-vision`: catalogue `fp16`, worker `fp16+q4+q8` — catalogue-names-one-of-several
@@ -62,6 +63,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `falcon3`: catalogue `q8`, worker `q4f16+q8` — catalogue-names-one-of-several
 - `ernie-4-5-0-3b`: catalogue `q8`, worker `q4f16+q8` — catalogue-names-one-of-several
 - `parakeet-ctc-0-6b`: catalogue `int8`, worker `q4f16+int8` — catalogue-names-one-of-several
+- `sam3-tracker-onnx`: catalogue `q4f16`, worker `q4` — mismatch
 
 ## Catalogue accuracy — cited `hfId` vs requested weights (0)
 
@@ -155,6 +157,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `clip-vit-b-32-laion2b-s34b-b79k` (transformers.js, q8): `onnx-community/CLIP-ViT-B-32-laion2B-s34B-b79K-ONNX`
 - `bge-small-zh-v1-5` (transformers.js, q8): `Xenova/bge-small-zh-v1.5`
 - `distilbert-base-uncased-finetuned-sst-2-english` (transformers.js, q8): `Xenova/distilbert-base-uncased-finetuned-sst-2-english`
+- `glm-ocr` (transformers.js, q4f16): `Xenova/bge-small-en-v1.5`, `onnx-community/GLM-OCR-ONNX` · config-only: `onnx-community/GLM-OCR-ONNX`
 - `bart-zero-shot` (transformers.js, q4f16): `Xenova/bart-large-mnli`, `Xenova/nli-deberta-v3-xsmall`
 - `all-minilm-l12-v2` (transformers.js, q8): `Xenova/all-MiniLM-L12-v2`
 - `bert-base-cased` (transformers.js, q8): `Xenova/bert-base-cased`
@@ -569,3 +572,8 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `vitmatte-small-distinctions-646` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/vitmatte-small-distinctions-646`
 - `u-2-netp` (raw-ort, fp32): `BritishWerewolf/U-2-Netp`
 - `deberta-v2-tiny-japanese-ime-web` (transformers.js, q8): `limoXD/deberta-v2-tiny-japanese-ime-web`
+- `birefnet-lite-512` (transformers.js, fp16): no explicit model id in source · config-only: `studioludens/birefnet-lite-512`
+- `sam3-tracker-onnx` (transformers.js, q4f16): `onnx-community/sam3-tracker-ONNX` · config-only: `onnx-community/sam3-tracker-ONNX`
+- `pixelsprite-canvas-v2` (raw-ort, fp16): `ihor-umanets/pixelsprite-canvas-v2`
+- `qwen3-5-0-8b` (transformers.js, q4f16): `onnx-community/Qwen3.5-0.8B-ONNX` · config-only: `onnx-community/Qwen3.5-0.8B-ONNX`
+- `chatterbox-turbo` (raw-ort, q4f16): `ResembleAI/chatterbox-turbo-ONNX` · config-only: `ResembleAI/chatterbox-turbo-ONNX`
