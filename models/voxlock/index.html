@@ -1,0 +1,806 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/voxlock/" />
+    <meta property="og:url" content="https://webai.show/models/voxlock/" />
+    <title>VoxLock v2 (49.8 MB) — Target-Speaker Voice Isolation · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run VoxLock v2 (arbazsiddiqui/voxlock, Apache-2.0, 49.84 MB fp16 CPU WASM) locally in your browser. Enroll a 5-second target speaker voiceprint, strip interfering bystanders in real-time causal frames, inspect ECAPA embedding & frame energy telemetry, and export isolated WAV audio."
+    />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="./voxlock.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🔒</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">voxlock</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        audio-classification · 27M causal BSRNN + ECAPA-TDNN512 · WASM fp16 · 49.84 MB · Apache-2.0
+      </p>
+      <h1>VoxLock v2: <em>Target-Speaker Voice Isolation</em></h1>
+      <p class="lede">
+        <strong>VoxLock v2</strong> (<code>arbazsiddiqui/voxlock</code>, 27M parameters,
+        <strong>Apache-2.0</strong>) locks onto one enrolled speaker from a 5-second voice sample
+        (extracting the loudest 3.0 s window via <code>enroll_fp16.onnx</code>) and strips background
+        bystander voices with a causal Band-Split RNN (<code>chunk_fp16.onnx</code>, 24 ms algorithmic
+        latency) entirely on CPU WebAssembly.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="VoxLock v2 use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics · Voiceprint Lab</a>
+      <a href="./practical/">Practical · Meeting Queue</a>
+      <a href="./wild/">Wild · SNR Stress Matrix</a>
+      <a href="./multi-model/">Multi-model · VoxLock → Moonshine</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="glance-h">
+        <h2 id="glance-h" style="margin-top:0">At a glance</h2>
+        <div class="vl-table-wrap">
+          <table class="vl-table">
+            <caption class="vl-sr-only">VoxLock v2 model specifications and browser runtime contract</caption>
+            <tbody>
+              <tr>
+                <th scope="row">Source model</th>
+                <td>
+                  <a href="https://huggingface.co/arbazsiddiqui/voxlock" target="_blank" rel="noopener">arbazsiddiqui/voxlock</a>
+                  (<strong>Apache-2.0</strong> · 27M params · causal 6-layer Band-Split RNN <code>TSE_BSRNN_SPK</code> fine-tuned from REAL-TSE with WeSpeaker <code>ECAPA_TDNN_GLOB_c512</code> speaker encoder)
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Browser ONNX weights</th>
+                <td>
+                  <code>onnx/v2/enroll_fp16.onnx</code> (<strong>10.89 MB</strong> = 10,893,975 B) +
+                  <code>onnx/v2/chunk_fp16.onnx</code> (<strong>38.95 MB</strong> = 38,947,947 B) =
+                  <strong>49.84 MB</strong> decimal (<code>fp16</code> matches <code>fp32</code> to &gt;70 dB; 4.95% Krisp WER, 0.11 leaked background words/min)
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Task &amp; runtime</th>
+                <td>
+                  Catalogue task: <code>audio-classification</code> (upstream HF <code>audio-to-audio</code> target-speaker extraction) ·
+                  CPU <code>wasm</code> via isolated <code>onnxruntime-web@1.21.0</code> in a dedicated module Web Worker
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">I/O contract</th>
+                <td>
+                  16 kHz mono <code>Float32Array</code> PCM · Enrollment input <code>[1, 48000]</code> (3.0 s voiced span selected from 5.0 s capture) → <code>{ enroll_n, k, v }</code> · Causal chunk input (512-pt window, 128-sample / 8 ms hop, persistent LSTM <code>h/c [6, 32, 256]</code>) + <code>-0.5</code> polarity/gain calibration
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Web APIs</th>
+                <td>
+                  WebAssembly, Module Web Workers, Cache Storage, Web Audio / <code>AudioContext</code>, MediaRecorder (optional mic enrollment), Canvas 2D — Baseline widely available
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="vl-callout" aria-label="How VoxLock differs from generic speech denoisers">
+          <p>
+            <strong>Why target-speaker isolation differs from generic denoisers:</strong>
+            Single-channel denoisers like <a href="../gtcrn-speech-enhancement/">GTCRN</a> suppress
+            stationary noise (fans, hum, hiss) but keep every human voice in the room.
+            <strong>VoxLock v2</strong> conditions its 32-band causal separator on a specific speaker's
+            ECAPA-TDNN voiceprint (<code>enroll_n</code>, <code>k</code>, <code>v</code>), silencing
+            interfering human bystanders while keeping the enrolled caller intact.
+          </p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h" style="margin-top:0">1 · 5-Second Enrollment &amp; Target-Speaker Isolation</h2>
+        <div id="model-loader"></div>
+
+        <div class="vl-row" id="scenarioBar" role="group" aria-label="Multi-talker crosstalk scenarios"></div>
+        <p class="vl-note">
+          Reused ledgered repo audio only (zero duplicate audio files): Speaker A = JFK inaugural address
+          (20 Jan 1961, public domain, via <code>models/whisper-speech-to-text/jfk.wav</code>) and Speaker B =
+          LibriSpeech <code>test-clean</code> <code>61-70968-0000</code> (Paul-Gabriel Wiener,
+          <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> ·
+          <a href="../../models/whisper-speech-to-text/CREDITS.md" target="_blank" rel="noopener">credits</a>),
+          mixed deterministically in-memory with calibrated crosstalk &amp; ambience — or upload/record your own audio below.
+        </p>
+
+        <div class="vl-row">
+          <button id="micBtn" type="button" class="secondary">● Record 5s enrollment (mic)</button>
+          <label class="vl-file-zone" id="enrollDropZone">
+            <input
+              id="enrollFileInput"
+              class="vl-file-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac"
+              data-no-media-enhance
+              aria-label="Upload custom target-speaker enrollment audio"
+            />
+            <span id="enrollDropLabel">Upload enrollment clip</span>
+          </label>
+          <label class="vl-file-zone" id="mixDropZone">
+            <input
+              id="mixFileInput"
+              class="vl-file-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac"
+              data-no-media-enhance
+              aria-label="Upload custom room-mix audio to isolate"
+            />
+            <span id="mixDropLabel">Upload room mix</span>
+          </label>
+          <button id="runBtn" type="button" disabled>Isolate target speaker</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise VoxLock v2 (49.84 MB fp16 CPU WASM) above to enroll a target speaker and isolate crosstalk locally.
+        </p>
+
+        <div class="vl-audio-grid">
+          <div class="vl-audio-card">
+            <h3>1 · Enrollment Sample (5s → loudest 3.0 s)</h3>
+            <audio id="enrollPlayer" class="vl-audio" controls preload="metadata" aria-label="Target speaker enrollment clip playback"></audio>
+            <p class="vl-note mono" id="enrollMeta">Loading speaker sample…</p>
+          </div>
+          <div class="vl-audio-card">
+            <h3>2 · Before · Room Mix (Caller + Bystander)</h3>
+            <audio id="mixPlayer" class="vl-audio" controls preload="metadata" aria-label="Before isolation room mix audio playback"></audio>
+            <p class="vl-note mono" id="mixMeta">Preparing mixture…</p>
+          </div>
+          <div class="vl-audio-card is-isolated">
+            <h3>3 · After · VoxLock Isolated Caller</h3>
+            <audio id="isoPlayer" class="vl-audio" controls preload="metadata" aria-label="After VoxLock target-speaker isolated audio playback"></audio>
+            <p class="vl-note mono" id="isoMeta">Run VoxLock isolation to audition isolated output.</p>
+          </div>
+        </div>
+
+        <div class="vl-legend" aria-hidden="true">
+          <span class="vl-legend-item"><span class="vl-swatch"></span>Before (Room Mix)</span>
+          <span class="vl-legend-item"><span class="vl-swatch good"></span>After (VoxLock Isolated)</span>
+          <span class="vl-legend-item"><span class="vl-swatch warn"></span>Shaded: Bystander-Only Window</span>
+        </div>
+
+        <canvas
+          id="waveCanvas"
+          class="vl-canvas"
+          width="780"
+          height="140"
+          role="img"
+          aria-label="Dual-trace waveform comparing Before room mix against After VoxLock isolated target speaker"
+        ></canvas>
+
+        <div class="vl-row">
+          <button id="downloadWavBtn" type="button" class="secondary" disabled>Download Isolated .WAV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Download Telemetry .JSON</button>
+        </div>
+
+        <div class="vl-metrics" aria-label="Live VoxLock isolation telemetry">
+          <div class="vl-metric"><span>Bystander Cut</span><strong id="mCut" class="good">–</strong></div>
+          <div class="vl-metric"><span>Target Corr</span><strong id="mCorr">–</strong></div>
+          <div class="vl-metric"><span>SI-SNR Gain</span><strong id="mSnr" class="good">–</strong></div>
+          <div class="vl-metric"><span>Enroll · Chunk</span><strong id="mTime">–</strong></div>
+          <div class="vl-metric"><span>RTF · Chunks</span><strong id="mRtf">–</strong></div>
+          <div class="vl-metric"><span>Runtime · NaN</span><strong id="mNan">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h" style="margin-top:0">2 · See inside: Speaker Embedding Tensors &amp; 50 ms Frame Energy</h2>
+        <p class="muted" style="margin-top:0">
+          <code>onnx/v2/enroll_fp16.onnx</code> projects the loudest 3.0 s voiced window (48,000 samples) into three
+          voiceprint conditioning tensors: normalized spectral TF-map <code>enroll_n [257, 376]</code> plus ECAPA
+          cross-attention keys <code>k [32, 2, 64, 298]</code> and values <code>v [32, 2, 298, 64]</code>. Each
+          causal 100-frame chunk of <code>chunk_fp16.onnx</code> carries 6-layer Band-Split LSTM states
+          <code>h/c [6, 32, 256]</code> across time, attenuating frames where only the bystander speaks.
+        </p>
+
+        <canvas
+          id="energyCanvas"
+          class="vl-canvas-tall"
+          width="780"
+          height="190"
+          role="img"
+          aria-label="50 ms frame energy chart comparing Room Mix dBFS against VoxLock Isolated dBFS across time"
+        ></canvas>
+
+        <div class="vl-metrics" aria-label="Voiceprint tensor statistics">
+          <div class="vl-metric"><span>enroll_n tensor</span><strong id="tEnrollN">–</strong></div>
+          <div class="vl-metric"><span>Cross-attn k</span><strong id="tKey">–</strong></div>
+          <div class="vl-metric"><span>Cross-attn v</span><strong id="tVal">–</strong></div>
+          <div class="vl-metric"><span>Voiceprint Window</span><strong id="tWin">–</strong></div>
+        </div>
+      </section>
+
+      <section aria-labelledby="why-h">
+        <h2 id="why-h">Why VoxLock v2 matters</h2>
+        <p>
+          Voice agents, live captions, and call transcribers break down whenever a colleague, television, or café
+          neighbor talks near the microphone. Running <code>arbazsiddiqui/voxlock</code> locally in 49.84 MB CPU
+          WebAssembly removes interfering speakers <em>before</em> ASR or turn-taking hears them — with zero audio
+          leaving the device and Apache-2.0 freedom.
+        </p>
+        <ul>
+          <li><strong>Clean speech-to-text front-end</strong> — drop background words leaked into local ASR (Moonshine Tiny / Whisper) without cloud APIs.</li>
+          <li><strong>3-second speaker locking</strong> — capture 5 seconds of a caller, lock onto the loudest 3.0 s voiced span, and isolate continuously across 8 ms causal hops.</li>
+          <li><strong>Private meeting &amp; voice-note isolation</strong> — batch-clean recorded clips offline and export uncompressed 16 kHz mono <code>.WAV</code> files.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="ladder-h">
+        <h2 id="ladder-h">3 · Use-case ladder</h2>
+        <div class="model-grid">
+          <a class="model-card" href="./basics/">
+            <h3>Basics · Enrollment Window &amp; Voiceprint Similarity</h3>
+            <p class="muted">Compare 1.0 s, 3.0 s, and 5.0 s enrollment windows and measure live ONNX ECAPA cosine similarity across same-speaker vs different-speaker clips.</p>
+          </a>
+          <a class="model-card" href="./practical/">
+            <h3>Practical · Multi-Clip Meeting Isolation Queue</h3>
+            <p class="muted">Process a multi-clip meeting queue with Pause, Resume, and Cancel mid-batch, per-clip isolated .WAV downloads, and OWASP CSV/JSON export.</p>
+          </a>
+          <a class="model-card" href="./wild/">
+            <h3>Wild · Cocktail-Party Bystander &amp; SNR Stress Matrix</h3>
+            <p class="muted">Stress-test +12 dB, +6 dB, 0 dB, -3 dB, HVAC hum, and bystander-only mixes to quantify real SI-SNR improvement and silence-gate stability.</p>
+          </a>
+          <a class="model-card" href="./multi-model/">
+            <h3>Multi-model · 78.0 MB VoxLock → Moonshine Tiny ASR</h3>
+            <p class="muted">Chain VoxLock v2 (49.84 MB fp16) into built Moonshine Tiny (28.18 MB q8) and compare Before vs After transcripts &amp; WER live on-device.</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="api-h">
+        <h2 id="api-h" style="margin-top:0">4 · How the ONNX Runtime Web API works</h2>
+        <pre><code>import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs";
+
+const enrollSess = await ort.InferenceSession.create(enrollFp16Bytes, { executionProviders: ["wasm"] });
+const chunkSess  = await ort.InferenceSession.create(chunkFp16Bytes,  { executionProviders: ["wasm"] });
+
+// 1. Extract voiceprint conditioning tensors from 3.0 s (48,000 samples @ 16 kHz)
+const { enroll_n, k, v } = await enrollSess.run({
+  enroll: new ort.Tensor("float32", enroll3sPcm, [1, 48000]),
+});
+
+// 2. Stream causal 100-frame chunks with persistent LSTM states h, c [6, 32, 256]
+const res = await chunkSess.run({ wav: chunkTensor, enroll_n, k, v, h, c });
+// Overlap-add res.frames with Hann² window and multiply by -0.5 for exact polarity &amp; level.</code></pre>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">5 · Inspect worker &amp; enrollment DSP code</h2>
+        <details class="show-code" data-src="./worker.js" data-lines="171-284">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>ensureLoaded()</code> (epoch-guarded Cache Storage &amp; ORT Web fp16 init)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="./worker.js" data-lines="349-496">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>isolateSpeaker()</code> (ECAPA enrollment + streaming causal BSRNN loop)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="./voxlock-core.mjs" data-lines="525-599">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>voxlock-core.mjs</code> — <code>fitVoxLockEnrollment()</code> (loudest 3.0 s voiced window selector)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/arbazsiddiqui/voxlock" target="_blank" rel="noopener">arbazsiddiqui/voxlock</a>
+      (<strong>Apache-2.0</strong>) ·
+      Audio: <a href="../../models/whisper-speech-to-text/CREDITS.md" target="_blank" rel="noopener">JFK (Public domain) &amp; LibriSpeech (CC BY 4.0)</a>.
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import "../../lib/show-code.js";
+      import {
+        buildScenarioClip,
+        computeFrameEnergyEnvelope,
+        encodeMonoWav,
+        formatJsonExport,
+        measureIsolationMetrics,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        OVERVIEW_SCENARIOS,
+        SAMPLE_RATE,
+      } from "./voxlock-core.mjs";
+      import {
+        bindDropZone,
+        createMicRecorder,
+        decodeAudioToMono16k,
+        drawDualWaveform,
+        drawFrameEnergyCanvas,
+        el,
+        formatDisposeStatus,
+        isDisposedError,
+        loadSpeakerFixtures,
+        pcmToWavUrl,
+        revokeAudioUrl,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        VoxLockEngine,
+      } from "./voxlock.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new VoxLockEngine();
+      const recorder = createMicRecorder({ maxDurationSec: 5.5 });
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let sourceSeq = 0;
+      let readingSource = false;
+      let micPending = false;
+      let hasInputError = false;
+      let lastDisposeReason = "";
+
+      let fixtures = null;
+      let activeScenarioId = OVERVIEW_SCENARIOS[0].id;
+      let currentLabel = OVERVIEW_SCENARIOS[0].shortLabel;
+      let enrollPcm = null;
+      let mixPcm = null;
+      let targetTrack = null;
+      let bystanderOnlyRanges = [];
+      let isolatedPcm = null;
+      let lastResult = null;
+      let lastMetrics = null;
+
+      let enrollUrl = null;
+      let mixUrl = null;
+      let isoUrl = null;
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function syncButtons() {
+        const rec = recorder.isRecording;
+        const micActive = rec || micPending || recorder.isPending;
+        const locked = busy || micActive || readingSource;
+        const hasInputs = Boolean(enrollPcm?.length && mixPcm?.length);
+        $("runBtn").disabled = !modelReady || locked || !hasInputs;
+        $("micBtn").disabled = (busy && !rec) || micPending || recorder.isPending || readingSource;
+        $("enrollFileInput").disabled = locked;
+        $("mixFileInput").disabled = locked;
+        for (const b of $("scenarioBar").querySelectorAll("button")) b.disabled = locked;
+        const hasOut = Boolean(isolatedPcm?.length && lastResult);
+        $("downloadWavBtn").disabled = !hasOut;
+        $("exportJsonBtn").disabled = !hasOut;
+      }
+
+      function clearOutput() {
+        isolatedPcm = null;
+        lastResult = null;
+        lastMetrics = null;
+        if (isoUrl) {
+          revokeAudioUrl(isoUrl);
+          isoUrl = null;
+        }
+        $("isoPlayer").removeAttribute("src");
+        $("isoPlayer").load();
+        $("isoMeta").textContent = "Run VoxLock isolation to audition isolated output.";
+        for (const id of ["mCut", "mCorr", "mSnr", "mTime", "mRtf", "mNan", "tEnrollN", "tKey", "tVal", "tWin"]) {
+          $(id).textContent = "–";
+        }
+        $("mNan").className = "";
+        drawDualWaveform($("waveCanvas"), mixPcm, null, { bystanderOnlyRanges });
+        drawFrameEnergyCanvas($("energyCanvas"), null, { bystanderOnlyRanges });
+      }
+
+      function updateSourceAudio({ enroll, mix, enrollLabel, mixLabel, target = null, gaps = [] }) {
+        enrollPcm = enroll;
+        mixPcm = mix;
+        targetTrack = target;
+        bystanderOnlyRanges = gaps;
+        clearOutput();
+
+        if (enrollUrl) revokeAudioUrl(enrollUrl);
+        if (mixUrl) revokeAudioUrl(mixUrl);
+        enrollUrl = pcmToWavUrl(enroll, SAMPLE_RATE);
+        mixUrl = pcmToWavUrl(mix, SAMPLE_RATE);
+        $("enrollPlayer").src = enrollUrl;
+        $("mixPlayer").src = mixUrl;
+        $("enrollMeta").textContent = `${enrollLabel} · ${(enroll.length / SAMPLE_RATE).toFixed(2)} s @ 16 kHz`;
+        $("mixMeta").textContent = `${mixLabel} · ${(mix.length / SAMPLE_RATE).toFixed(2)} s @ 16 kHz`;
+        drawDualWaveform($("waveCanvas"), mixPcm, null, { bystanderOnlyRanges });
+        syncButtons();
+      }
+
+      function renderScenarios() {
+        const frag = document.createDocumentFragment();
+        for (const sc of OVERVIEW_SCENARIOS) {
+          const btn = el("button", {
+            type: "button",
+            className: "vl-chip",
+            dataset: { scenario: sc.id },
+            "aria-pressed": String(sc.id === activeScenarioId),
+            textContent: sc.label,
+          });
+          btn.addEventListener("click", () => void selectScenario(sc));
+          frag.append(btn);
+        }
+        $("scenarioBar").replaceChildren(frag);
+      }
+
+      async function ensureFixtures() {
+        if (!fixtures) fixtures = await loadSpeakerFixtures();
+        return fixtures;
+      }
+
+      async function selectScenario(sc) {
+        if (busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        activeScenarioId = sc.id;
+        currentLabel = sc.shortLabel;
+        for (const b of $("scenarioBar").querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", String(b.dataset.scenario === activeScenarioId));
+        }
+        syncButtons();
+        setStatus(`Preparing ${sc.shortLabel}…`);
+        try {
+          const fx = await ensureFixtures();
+          if (mySource !== sourceSeq) return;
+          const built = buildScenarioClip(sc, fx.speakerA, fx.speakerB);
+          readingSource = false;
+          updateSourceAudio({
+            enroll: built.enrollClip,
+            mix: built.mix,
+            enrollLabel: `${built.targetLabel} enrollment`,
+            mixLabel: `${sc.shortLabel} (${built.targetLabel} + ${built.interfererLabel})`,
+            target: built.targetTrack,
+            gaps: built.bystanderOnlyRanges,
+          });
+          if (modelReady && !micPending && !recorder.isRecording) {
+            void runIsolation();
+          } else {
+            setStatus(`Loaded ${sc.shortLabel}. Initialise VoxLock v2 above to isolate the target speaker.`);
+          }
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not load scenario: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function handleUpload(file, role) {
+        if (!file || busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        syncButtons();
+        setStatus(`Decoding ${file.name} (${role}) to 16 kHz mono PCM…`);
+        try {
+          const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
+          activeScenarioId = "";
+          for (const b of $("scenarioBar").querySelectorAll("button")) {
+            b.setAttribute("aria-pressed", "false");
+          }
+          if (role === "enrollment") {
+            currentLabel = `Custom enrollment (${file.name})`;
+            updateSourceAudio({
+              enroll: pcm,
+              mix: mixPcm || pcm,
+              enrollLabel: file.name,
+              mixLabel: mixPcm ? $("mixMeta").textContent.split(" · ")[0] : file.name,
+              target: null,
+              gaps: [],
+            });
+          } else {
+            currentLabel = `Custom mix (${file.name})`;
+            updateSourceAudio({
+              enroll: enrollPcm || pcm,
+              mix: pcm,
+              enrollLabel: enrollPcm ? $("enrollMeta").textContent.split(" · ")[0] : file.name,
+              mixLabel: file.name,
+              target: null,
+              gaps: [],
+            });
+          }
+          if (modelReady) {
+            void runIsolation();
+          } else {
+            setStatus(`Decoded ${file.name} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s). Initialise VoxLock v2 above to isolate.`, "ok");
+          }
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Invalid audio upload (${file.name}): ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runIsolation() {
+        if (
+          !modelReady || busy || readingSource || micPending || recorder.isRecording ||
+          recorder.isPending || !enrollPcm?.length || !mixPcm?.length
+        ) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        hasInputError = false;
+        syncButtons();
+        setStatus(`Running VoxLock v2 on ${currentLabel} (3.0 s enrollment + causal BSRNN chunks)…`);
+        try {
+          const res = await engine.isolate(mixPcm, enrollPcm);
+          if (mySeq !== runSeq || !modelReady) return;
+          isolatedPcm = res.isolated;
+          lastResult = res;
+          const metrics = measureIsolationMetrics(mixPcm, isolatedPcm, {
+            targetTrack,
+            bystanderOnlyRanges,
+          });
+          lastMetrics = metrics;
+          const totalNan = (res.nanCount || 0) + (metrics.nans || 0);
+
+          if (isoUrl) revokeAudioUrl(isoUrl);
+          isoUrl = pcmToWavUrl(isolatedPcm, SAMPLE_RATE);
+          $("isoPlayer").src = isoUrl;
+          $("isoMeta").textContent = `Isolated caller · ${(isolatedPcm.length / SAMPLE_RATE).toFixed(2)} s · ${metrics.isolatedDb} dBFS`;
+
+          $("mCut").textContent = metrics.bystanderCutDb != null ? `-${metrics.bystanderCutDb} dB` : "–";
+          $("mCorr").textContent = metrics.targetCorr != null ? `${metrics.targetCorr.toFixed(3)}` : "n/a (upload)";
+          $("mSnr").textContent = metrics.snrImprovementDb != null
+            ? `${metrics.snrImprovementDb >= 0 ? "+" : ""}${metrics.snrImprovementDb} dB`
+            : `${metrics.mixDb} → ${metrics.isolatedDb} dB`;
+          $("mTime").textContent = `${res.enrollMs} ms · ${res.chunkMs} ms`;
+          $("mRtf").textContent = `${res.rtf}× · ${res.chunksRun} chunks`;
+          const nanEl = $("mNan");
+          nanEl.textContent = `${res.device.toUpperCase()} ${res.dtype} · ${totalNan} NaN`;
+          nanEl.className = totalNan === 0 ? "good" : "bad";
+
+          const ts = res.tensorStats;
+          $("tEnrollN").textContent = `[${ts.enroll_n.dims.join("×")}] L2 ${ts.enroll_n.l2Norm}`;
+          $("tKey").textContent = `[${ts.k.dims.join("×")}] L2 ${ts.k.l2Norm}`;
+          $("tVal").textContent = `[${ts.v.dims.join("×")}] L2 ${ts.v.l2Norm}`;
+          $("tWin").textContent = res.fit.padded
+            ? `0.00–${res.fit.windowEndSec.toFixed(2)} s (tiled)`
+            : `${res.fit.windowStartSec.toFixed(2)}–${res.fit.windowEndSec.toFixed(2)} s (${res.fit.rmsDb} dBFS)`;
+
+          drawDualWaveform($("waveCanvas"), mixPcm, isolatedPcm, { bystanderOnlyRanges });
+          const env = computeFrameEnergyEnvelope(mixPcm, isolatedPcm, 50);
+          drawFrameEnergyCanvas($("energyCanvas"), env, { bystanderOnlyRanges });
+
+          setStatus(
+            `Isolated ${currentLabel} in ${res.totalMs} ms (${res.enrollMs} ms enroll + ${res.chunkMs} ms BSRNN, ${res.rtf}× RTF, ${metrics.bystanderCutDb != null ? `-${metrics.bystanderCutDb} dB bystander cut` : "isolated"}, ${totalNan} NaN).`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq === runSeq && !isDisposedError(err)) {
+            setStatus(`Isolation failed: ${err?.message ?? err}`, "err");
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      $("runBtn").addEventListener("click", () => {
+        hasInputError = false;
+        void runIsolation();
+      });
+
+      $("enrollFileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) void handleUpload(f, "enrollment");
+        e.target.value = "";
+      });
+      $("mixFileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) void handleUpload(f, "mix");
+        e.target.value = "";
+      });
+      const unbindEnrollDrop = bindDropZone($("enrollDropZone"), (files) => {
+        if (files?.[0]) void handleUpload(files[0], "enrollment");
+      });
+      const unbindMixDrop = bindDropZone($("mixDropZone"), (files) => {
+        if (files?.[0]) void handleUpload(files[0], "mix");
+      });
+
+      function resetMicBtn() {
+        $("micBtn").textContent = "● Record 5s enrollment (mic)";
+        $("micBtn").setAttribute("aria-pressed", "false");
+      }
+
+      $("micBtn").addEventListener("click", async () => {
+        if (micPending || recorder.isPending) return;
+        if (recorder.isRecording) {
+          await recorder.stop();
+          resetMicBtn();
+          syncButtons();
+          return;
+        }
+        micPending = true;
+        hasInputError = false;
+        syncButtons();
+        try {
+          const started = await recorder.start({
+            onTick: (sec, maxSec) => {
+              setStatus(`Recording 5s speaker enrollment… ${sec.toFixed(1)} s / ${maxSec.toFixed(1)} s`);
+            },
+            onFinish: (pcm) => {
+              micPending = false;
+              resetMicBtn();
+              if (!pcm || !pcm.length) {
+                setStatus("Microphone stopped with no captured audio.");
+                syncButtons();
+                return;
+              }
+              sourceSeq += 1;
+              readingSource = false;
+              activeScenarioId = "";
+              for (const b of $("scenarioBar").querySelectorAll("button")) {
+                b.setAttribute("aria-pressed", "false");
+              }
+              currentLabel = `Mic enrollment (${(pcm.length / SAMPLE_RATE).toFixed(2)} s)`;
+              updateSourceAudio({
+                enroll: pcm,
+                mix: mixPcm || pcm,
+                enrollLabel: `Mic recording`,
+                mixLabel: mixPcm ? $("mixMeta").textContent.split(" · ")[0] : "Mic recording",
+                target: null,
+                gaps: [],
+              });
+              if (modelReady && !busy) void runIsolation();
+            },
+            onError: (err) => {
+              micPending = false;
+              hasInputError = true;
+              resetMicBtn();
+              setStatus(`Microphone error: ${err?.message ?? err}`, "err");
+              syncButtons();
+            },
+          });
+          micPending = false;
+          if (started) {
+            $("micBtn").textContent = "■ Stop recording";
+            $("micBtn").setAttribute("aria-pressed", "true");
+          }
+          syncButtons();
+        } catch (err) {
+          micPending = false;
+          hasInputError = true;
+          resetMicBtn();
+          setStatus(err?.message ?? String(err), "err");
+          syncButtons();
+        }
+      });
+
+      $("downloadWavBtn").addEventListener("click", () => {
+        if (!isolatedPcm?.length) return;
+        const wav = encodeMonoWav(isolatedPcm, SAMPLE_RATE);
+        triggerBlobDownload("voxlock-isolated-caller.wav", wav, "audio/wav");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastResult || !lastMetrics) return;
+        const json = formatJsonExport({
+          scenario: currentLabel,
+          enrollMs: lastResult.enrollMs,
+          chunkMs: lastResult.chunkMs,
+          totalMs: lastResult.totalMs,
+          rtf: lastResult.rtf,
+          chunksRun: lastResult.chunksRun,
+          totalFrames: lastResult.totalFrames,
+          nanCount: (lastResult.nanCount || 0) + (lastMetrics.nans || 0),
+          enrollmentWindow: {
+            inputDurationSec: lastResult.fit.inputDurationSec,
+            selectedStartSec: lastResult.fit.windowStartSec,
+            selectedEndSec: lastResult.fit.windowEndSec,
+            padded: lastResult.fit.padded,
+          },
+          tensorStats: lastResult.tensorStats,
+          metrics: lastMetrics,
+        });
+        triggerBlobDownload("voxlock-isolation-telemetry.json", json, "application/json;charset=utf-8");
+      });
+
+      renderScenarios();
+      void selectScenario(OVERVIEW_SCENARIOS[0]);
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "VoxLock v2 fp16",
+        model: {
+          modelId: "arbazsiddiqui/voxlock",
+          runtime: "onnxruntime-web",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+          if (
+            !busy && !readingSource && !hasInputError && !micPending &&
+            !recorder.isRecording && !recorder.isPending && enrollPcm?.length && mixPcm?.length
+          ) {
+            void runIsolation();
+          } else if (!busy && !readingSource && !hasInputError) {
+            setStatus("VoxLock v2 ready (49.84 MB fp16 CPU WASM) — choose a scenario or upload audio.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncButtons();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          clearOutput();
+          engine.dispose(reason || "VoxLock v2 released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          clearOutput();
+          hasInputError = false;
+          syncButtons();
+          const msg = formatDisposeStatus("VoxLock v2", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        sourceSeq += 1;
+        busy = false;
+        readingSource = false;
+        micPending = false;
+        unbindEnrollDrop();
+        unbindMixDrop();
+        recorder.abort();
+        engine.dispose("Page unloading");
+        revokeAudioUrl(enrollUrl);
+        revokeAudioUrl(mixUrl);
+        revokeAudioUrl(isoUrl);
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
