@@ -431,4 +431,68 @@ describe("geoclip-large-patch14 static route, design-system, show-code & schema 
     }
     assert.equal(checked, 7, "expected 7 show-code blocks across all 5 routes");
   });
+
+  it("passes NON_LITERAL_STAGE_PATTERNS static stage-extraction guard across all 5 routes and JS/MJS files", () => {
+    const NON_LITERAL_STAGE_PATTERNS = [
+      /\bpipeline\s*\(\s*["'`][^"'`]*["'`]\s*,\s*(?!["'`)\s])/g,
+      /(?<![\w$-])modelId\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+      /(?<![\w$-])model\s*:\s*(?![\s{"'`]|null\b|undefined\b|true\b|false\b)/g,
+      /\bfrom_?pretrained\s*\(\s*(?!["'`)\s])/gi,
+    ];
+    const blankStringsAndComments = (src) => {
+      const out = src.split("");
+      for (let i = 0; i < src.length; ) {
+        const ch = src[i];
+        if (ch === "/" && src[i + 1] === "/") {
+          while (i < src.length && src[i] !== "\n") out[i++] = " ";
+        } else if (ch === "/" && src[i + 1] === "*") {
+          while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
+            if (src[i] !== "\n") out[i] = " ";
+            i++;
+          }
+          for (let k = 0; k < 2 && i < src.length; k++, i++) if (src[i] !== "\n") out[i] = " ";
+        } else if (ch === '"' || ch === "'" || ch === "`") {
+          const q = ch;
+          i++;
+          while (i < src.length && src[i] !== q) {
+            if (q !== "`" && src[i] === "\n") break;
+            if (src[i] !== "\n") out[i] = " ";
+            i++;
+            if (src[i - 1] === "\\" && i < src.length) {
+              if (src[i] !== "\n") out[i] = " ";
+              i++;
+            }
+          }
+          i++;
+        } else {
+          i++;
+        }
+      }
+      return out.join("");
+    };
+    const blankNonScript = (html) => {
+      const out = html.split("").map((c) => (c === "\n" ? "\n" : " "));
+      for (const m of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+        const bodyStart = m.index + m[0].indexOf(">") + 1;
+        for (let i = 0; i < m[1].length; i++) out[bodyStart + i] = m[1][i];
+      }
+      return out.join("");
+    };
+
+    const files = [...ROUTE_FILES, "worker.js", "geoclip.js", "geoclip-core.mjs"];
+    const hits = [];
+    for (const rel of files) {
+      const src = readFileSync(join(MODEL_DIR, rel), "utf8");
+      const scan = blankStringsAndComments(rel.endsWith(".html") ? blankNonScript(src) : src);
+      for (const re of NON_LITERAL_STAGE_PATTERNS) {
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(scan))) {
+          hits.push(`${rel}: ${src.slice(m.index, m.index + 60).replace(/\s+/g, " ")}`);
+          if (re.lastIndex === m.index) re.lastIndex++;
+        }
+      }
+    }
+    assert.deepEqual(hits, [], `Found non-literal model id call sites: ${hits.join("; ")}`);
+  });
 });
