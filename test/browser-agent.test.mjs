@@ -195,19 +195,30 @@ test("lookupInvoice, safeRegexExtract, unitConvert, and executeSandboxedTool enf
   assert.match(customNote.text, /Custom untrusted note line/);
   assert.equal(lookupInvoice("INV-9999-000").ok, false);
 
-  // Safe bounded regex extraction + ReDoS protection (quantified groups & backreferences)
+  // Safe bounded regex extraction + ReDoS protection (quantified groups, backreferences, adjacent unbounded quantifiers & bounded repeat caps)
   const rxOk = safeRegexExtract("Check INV-2026-104 and INV-2026-409 today.", "INV-\\d{4}-\\d{3}");
   assert.equal(rxOk.ok, true);
   assert.deepEqual(rxOk.matches, ["INV-2026-104", "INV-2026-409"]);
+  const rxDigits = safeRegexExtract("Order 42 and 907", "\\d+");
+  assert.equal(rxDigits.ok, true);
+  assert.deepEqual(rxDigits.matches, ["42", "907"]);
   assert.ok(isPotentiallyUnsafeRegex("(a+)+$"));
   assert.ok(isPotentiallyUnsafeRegex("(a|a)+$"));
   assert.ok(isPotentiallyUnsafeRegex("((a+))+$"));
   assert.ok(isPotentiallyUnsafeRegex("(a)\\1+"));
   assert.ok(isPotentiallyUnsafeRegex("(\\w+)\\1"));
+  assert.ok(isPotentiallyUnsafeRegex("\\d*\\d*\\d*x"));
+  assert.ok(isPotentiallyUnsafeRegex("\\w+\\w+$"));
+  assert.ok(isPotentiallyUnsafeRegex("\\d{1,17}x"));
+  assert.ok(isPotentiallyUnsafeRegex("\\d{1,16}\\d{1,16}x"));
+  assert.ok(isPotentiallyUnsafeRegex("a?a?a?a?a?x"));
   assert.equal(safeRegexExtract("aaaaaaaaaaaa!", "(a+)+$").ok, false);
   assert.equal(safeRegexExtract("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a|a)+$").ok, false);
   assert.equal(safeRegexExtract("aaaaaaaaaaaaaaaaaaaaaaaaa!", "((a+))+$").ok, false);
   assert.equal(safeRegexExtract("aa", "(a)\\1").ok, false);
+  assert.equal(safeRegexExtract("0".repeat(1500), "\\d*\\d*\\d*x").ok, false);
+  assert.equal(safeRegexExtract("a".repeat(1500) + "!", "\\w+\\w+$").ok, false);
+  assert.equal(safeRegexExtract("0".repeat(2001), "\\d+").ok, false);
   assert.equal(safeRegexExtract("abc", "[unclosed").ok, false);
 
   // Unit conversions across dimensions

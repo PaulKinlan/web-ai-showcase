@@ -513,8 +513,33 @@ export function isPotentiallyUnsafeRegex(pattern) {
   if (/\\[1-9]/.test(p)) {
     return "Backreferences are blocked in the sandbox to prevent ReDoS backtracking.";
   }
-  if (/(\.\*){3,}|(\.\+){3,}/.test(p)) {
-    return "Repeated greedy wildcard chains are blocked in the sandbox.";
+  // Strip escaped character pairs so literals (\+, \*) are ignored while \\+ is still caught
+  const unescaped = p.replace(/\\./g, "");
+  // Allow at most one unbounded quantifier (*, +, or {n,}) to block polynomial backtracking (\d*\d*\d*x, \w+\w+$)
+  const unbounded = unescaped.match(/(?:[*+]|\{\d+,\})/g) || [];
+  if (unbounded.length > 1) {
+    return "Multiple unbounded quantifiers are blocked in the sandbox to prevent ReDoS backtracking.";
+  }
+  // Cap optional ? quantifiers to block exponential a?^n backtracking
+  const optionals = unescaped.match(/\?/g) || [];
+  if (optionals.length > 4) {
+    return "Excessive optional quantifiers are blocked in the sandbox to prevent ReDoS backtracking.";
+  }
+  // Reject bounded repeats {n} / {n,m} above 16 and cap variable-width {n,m} ranges
+  let variableRanges = 0;
+  for (const m of unescaped.matchAll(/\{(\d+)(?:,(\d*))?\}/g)) {
+    const lo = Number(m[1]);
+    const hasComma = m[2] !== undefined;
+    const hi = !hasComma ? lo : m[2] === "" ? Infinity : Number(m[2]);
+    if (lo > 16 || (Number.isFinite(hi) && hi > 16)) {
+      return "Quantifier repeat counts above 16 are blocked in the sandbox to prevent ReDoS backtracking.";
+    }
+    if (hasComma && lo !== hi) {
+      variableRanges += 1;
+      if (variableRanges > 1) {
+        return "Multiple variable-width range quantifiers are blocked in the sandbox to prevent ReDoS backtracking.";
+      }
+    }
   }
   return null;
 }
@@ -525,8 +550,8 @@ export function safeRegexExtract(text, pattern) {
   if (!srcPattern) {
     return { ok: false, error: "Regex pattern is required." };
   }
-  if (srcText.length > 8000) {
-    return { ok: false, error: "Input text exceeds 8,000-character sandbox limit." };
+  if (srcText.length > 2000) {
+    return { ok: false, error: "Input text exceeds 2,000-character sandbox limit." };
   }
   const unsafeReason = isPotentiallyUnsafeRegex(srcPattern);
   if (unsafeReason) {
