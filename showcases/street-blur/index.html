@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/street-blur/" />
+    <meta property="og:url" content="https://webai.show/showcases/street-blur/" />
+    <title>Street &amp; Dashcam Privacy Blur — RF-DETR + PP-OCRv6 + YuNet Redactor · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Automatically detect and redact license plates, street signs, house numbers, vehicles, and bystander faces locally in your browser using RF-DETR Nano (Transformers.js 4.3.2), PP-OCRv6 Small Det+Rec (ONNX Runtime Web 1.21.0), and OpenCV YuNet — with per-region Mosaic, Gaussian Blur, or Solid Bar toggles, manual privacy brush, zero-EXIF PNG/WebP export, and OWASP-safe audit manifest."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic header/nav/main/section/footer landmarks, sequential h1-h3, skip link, >= 44x44px hit targets on every button/link/slider/switch, keyboard Arrow/Space/Enter canvas region cycling, polite role="status" live region, safe DOM construction only),
+        css-layout (@container studio 2-col desktop privacy stage + region ledger split, min-inline-size: 0, logical properties, 0px horizontal overflow across 1280x800, 390x844, and 360x740),
+        dark-mode (meta color-scheme: light dark + ../../public/styles.css semantic tokens exclusively, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + progressive fallback),
+        expose-canvas-content-to-browser-features (live-synced accessible fallback summary inside <canvas id="stageCanvas"> + role="application" + keyboard controls),
+        break-up-long-tasks (4 dedicated off-main-thread module Web Workers — rfdetr-worker.js, ppocrv6-worker.js, built yunet worker.js, redactor-worker.js — plus scheduler.yield()/setTimeout yieldToMain() between passes and exports),
+        export-html-media-from-canvas (clean offscreen Canvas toBlob PNG/WebP re-encoding stripping all EXIF/GPS metadata strictly on-device),
+        agentic-javascript-tools (feature-detected document.modelContext || navigator.modelContext WebMCP registration with AbortController pagehide teardown).
+      file-handlers note: applied standard W3C Web App Manifest file_handlers (image/*) + window.launchQueue.setConsumer with graceful feature detection.
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Street &amp; Dashcam Privacy Blur</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Street &amp; Dashcam Privacy Blur</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/street-blur/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Street &amp; Dashcam Privacy Blur</strong> from its dedicated origin as an offline desktop or
+        mobile PWA with direct OS <code>image/*</code> <code>file_handlers</code> support and zero camera, microphone,
+        or geolocation permissions.
+      </p>
+      <a class="button studio-popover-cta" href="https://plates.webai.show" rel="noopener">
+        Open plates.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>plates.webai.show</code> caches its own
+        RF-DETR Nano (~25.0 MB WebGPU q4 / ~28.8 MB CPU WASM int8), PP-OCRv6 Small (~31.2 MB), and YuNet (~0.23 MB)
+        weights. Staying on <strong>webai.show</strong> shares Cache Storage across the catalogue.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Above-the-Fold Street & Dashcam Privacy Redaction Studio -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Street and Dashcam Privacy Blur tri-pass neural redaction stage, manual privacy brush, region ledger, and zero-EXIF export"
+      >
+        <div class="sb-scene-bar">
+          <div class="sb-scene-presets" id="scenePresetRow" role="group" aria-label="Zero-identifiable-person street and dashcam starter scenes"></div>
+          <div class="sb-scene-actions" role="group" aria-label="Open local street photo and run tri-pass privacy sweep">
+            <label class="file-btn" id="uploadDropLabel" for="photoFileInput">
+              <span>Open Photo</span>
+              <input
+                type="file"
+                id="photoFileInput"
+                accept="image/png,image/jpeg,image/webp,image/avif,image/*"
+                data-no-media-enhance
+                aria-label="Open a local dashcam, curbside, or street photograph for on-device privacy redaction"
+              />
+            </label>
+            <button type="button" class="sb-primary-btn" id="sweepPrimaryBtn">
+              Download &amp; Sweep 3 Models (~56.4 MB)
+            </button>
+          </div>
+        </div>
+
+        <div class="sb-panes">
+          <!-- Left Column: Interactive Privacy Stage & Hardware Telemetry -->
+          <div class="sb-col sb-stage-col">
+            <div class="sb-stage-toolbar">
+              <div class="sb-segmented" id="toolGroup" role="group" aria-label="Canvas interaction tool">
+                <button type="button" class="sb-seg-btn" data-tool="inspect" aria-pressed="true">Click Box</button>
+                <button type="button" class="sb-seg-btn" data-tool="brush" aria-pressed="false">Manual Brush</button>
+              </div>
+              <div class="sb-stage-toggles" role="group" aria-label="Overlay display, before-after comparison, and manual zone controls">
+                <button type="button" class="secondary sb-tool-btn" id="overlaysToggleBtn" aria-pressed="true">
+                  Overlays
+                </button>
+                <button type="button" class="secondary sb-tool-btn" id="compareToggleBtn" aria-pressed="false">
+                  Compare Original
+                </button>
+                <button type="button" class="secondary sb-tool-btn" id="undoManualBtn" disabled>
+                  Undo Brush
+                </button>
+                <button type="button" class="secondary sb-tool-btn" id="clearManualBtn" disabled>
+                  Clear Brush
+                </button>
+              </div>
+            </div>
+
+            <div class="sb-stage-frame">
+              <div class="sb-stage-meta">
+                <span id="stageSceneReadout">Dashcam Commute · 960×600</span>
+                <span id="stageRedactReadout">Pending tri-pass neural sweep</span>
+              </div>
+              <div class="sb-viewport">
+                <div class="sb-canvas-box">
+                  <canvas
+                    id="stageCanvas"
+                    class="sb-canvas"
+                    width="960"
+                    height="600"
+                    tabindex="0"
+                    role="application"
+                    aria-label="Interactive street privacy canvas — click any detected region to cycle Mosaic, Blur, Solid Bar, or Unredact; switch to Manual Brush to drag custom redaction boxes; or press Arrow keys and Enter to cycle regions via keyboard."
+                  >
+                    <p id="canvasFallbackDesc">
+                      Interactive Street and Dashcam Privacy Blur canvas showing the active street plate and live on-device redactions.
+                    </p>
+                  </canvas>
+                </div>
+              </div>
+              <p class="sb-canvas-hint">
+                <span>Click any detected box to cycle Mosaic → Blur → Bar → Keep, or drag in Manual Brush mode.</span>
+                <span>Keys: ←/→ select region · Space/Enter cycle style</span>
+              </p>
+            </div>
+
+            <!-- Live Status, Honest Hardware Diagnostics & Scene Attribution -->
+            <div class="sb-status-strip">
+              <div class="sb-status-top">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Rendering procedural Dashcam Commute plate… Every pixel stays strictly on your device.
+                </p>
+                <progress id="pipelineProgress" class="sb-progress" max="100" value="0" hidden></progress>
+              </div>
+              <p class="sb-hw-banner" id="hwDiagBanner">Detecting WebGPU &amp; CPU WASM capabilities…</p>
+              <p class="sb-credit" id="sceneCredit"></p>
+            </div>
+          </div>
+
+          <!-- Right Column: Redaction Controls, Per-Region Ledger & Zero-EXIF Export -->
+          <div class="sb-col sb-inspector-col">
+            <!-- Card 1: Global Policy & Blur/Mosaic Intensity -->
+            <section class="sb-card" aria-labelledby="controls-h">
+              <div class="sb-card-head">
+                <h2 class="sb-card-title" id="controls-h">Redaction Policy &amp; Strength</h2>
+                <span class="sb-card-meta">Off-Thread Worker</span>
+              </div>
+
+              <div class="sb-policy-row" role="group" aria-label="Quick privacy redaction policies">
+                <button type="button" class="secondary sb-policy-btn" id="policyPlatesBtn">Plates &amp; Signs</button>
+                <button type="button" class="secondary sb-policy-btn" id="policyVehiclesBtn">Redact Vehicles</button>
+                <button type="button" class="secondary sb-policy-btn" id="policyKeepBtn">Unredact All</button>
+              </div>
+
+              <div class="sb-sliders">
+                <div class="sb-slider-row">
+                  <label for="strengthInput">Blur / Block</label>
+                  <input type="range" id="strengthInput" min="4" max="32" step="2" value="14" />
+                  <output id="strengthOut" for="strengthInput">14 px</output>
+                </div>
+                <div class="sb-slider-row">
+                  <label for="paddingInput">Box Margin</label>
+                  <input type="range" id="paddingInput" min="0" max="16" step="2" value="4" />
+                  <output id="paddingOut" for="paddingInput">4 px</output>
+                </div>
+              </div>
+
+              <div class="sb-brush-row">
+                <span>Manual brush style:</span>
+                <div class="sb-segmented" id="brushStyleGroup" role="group" aria-label="Default redaction style for newly drawn manual privacy boxes">
+                  <button type="button" class="sb-seg-btn" data-brush-mode="pixelate" aria-pressed="true">Mosaic</button>
+                  <button type="button" class="sb-seg-btn" data-brush-mode="blur" aria-pressed="false">Blur</button>
+                  <button type="button" class="sb-seg-btn" data-brush-mode="bar" aria-pressed="false">Bar</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Card 2: Interactive Per-Region Redaction Ledger -->
+            <section class="sb-card" aria-labelledby="regions-h">
+              <div class="sb-card-head">
+                <h2 class="sb-card-title" id="regions-h">Detected &amp; Manual Regions</h2>
+                <span class="sb-card-meta" id="regionCountMeta">0 masked / 0 total</span>
+              </div>
+              <div class="sb-summary-bar" id="regionSummaryBar" aria-label="Detected region counts by category"></div>
+              <div class="sb-region-list" id="regionList" aria-label="Interactive per-region redaction toggles"></div>
+            </section>
+
+            <!-- Card 3: Zero-EXIF Clean Image Export & Audit Manifest -->
+            <section class="sb-card" aria-labelledby="export-h">
+              <div class="sb-card-head">
+                <h2 class="sb-card-title" id="export-h">Zero-EXIF Export &amp; Manifest</h2>
+                <span class="sb-card-meta">EXIF / GPS Stripped</span>
+              </div>
+              <div class="sb-export-grid" role="group" aria-label="Export zero-EXIF clean PNG, WebP, or inspect OWASP-safe manifest">
+                <button type="button" id="exportPngBtn">Clean PNG (No EXIF)</button>
+                <button type="button" class="secondary" id="exportWebpBtn">Clean WebP (No EXIF)</button>
+              </div>
+              <button
+                type="button"
+                class="secondary sb-tool-btn"
+                id="openManifestDialogBtn"
+                commandfor="exportDialog"
+                command="show-modal"
+              >
+                Inspect &amp; Export Audit Manifest (.json)
+              </button>
+              <p class="sb-exif-note">
+                Export re-encodes fresh RGBA pixels through a clean offscreen Canvas, mathematically stripping camera
+                EXIF, GPS coordinates, XMP, and device serial metadata before saving.
+              </p>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local Models & Pipeline Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="sb-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="sb-engine-sub">
+            Three permissive open-source ONNX models chained in isolated FIFO Web Workers (~56.4 MB WebGPU / ~60.2 MB
+            CPU WASM total) — RF-DETR Nano on an isolated Transformers.js 4.3.2 pin, PP-OCRv6 Small Det+Rec on ONNX
+            Runtime Web 1.21.0, and built OpenCV YuNet.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Street Blur local ONNX model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · RF-DETR Nano (25.0 MB WebGPU q4 / 28.8 MB WASM int8)</p>
+            <div id="loader-rfdetr"></div>
+            <p class="sb-stage-sub">
+              <code>onnx-community/rfdetr_nano-ONNX</code> (Apache-2.0) · isolated
+              <code>@huggingface/transformers@4.3.2</code> in <code>rfdetr-worker.js</code>
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · PP-OCRv6 Small Det + Rec (31.2 MB CPU WASM)</p>
+            <div id="loader-ppocrv6"></div>
+            <p class="sb-stage-sub">
+              <code>PaddlePaddle/PP-OCRv6_small_det_onnx</code> (9.88 MB) +
+              <code>PP-OCRv6_small_rec_onnx</code> (21.16 MB + 0.15 MB dict, Apache-2.0) · raw ORT 1.21.0
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 3 · OpenCV YuNet Bystander Faces (0.23 MB CPU WASM)</p>
+            <div id="loader-yunet"></div>
+            <p class="sb-stage-sub">
+              <code>opencv/face_detection_yunet</code> (MIT) · reuses built
+              <code>../../models/yunet-face-detection/worker.js</code>
+            </p>
+          </div>
+        </div>
+
+        <div class="sb-diag-row" aria-label="Tri-pass inference timings and numeric integrity telemetry">
+          <div class="sb-diag-cell">
+            <span>Stage 1 · RF-DETR Nano</span>
+            <strong id="diagRfdetr">Not downloaded</strong>
+          </div>
+          <div class="sb-diag-cell">
+            <span>Stage 2 · PP-OCRv6 Small</span>
+            <strong id="diagOcr">Not downloaded</strong>
+          </div>
+          <div class="sb-diag-cell">
+            <span>Stage 3 · YuNet Face</span>
+            <strong id="diagYunet">Not downloaded</strong>
+          </div>
+          <div class="sb-diag-cell">
+            <span>Numeric Integrity</span>
+            <strong id="diagIntegrity">0 NaN · 960×600</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Street &amp; Dashcam Privacy Blur Works</h2>
+          <p class="lede">
+            Every vehicle sweep, plate OCR pass, face detection pass, pixel redaction filter, and zero-EXIF re-encode
+            runs off the main thread in four dedicated module Web Workers with zero server traffic.
+          </p>
+        </div>
+
+        <div class="sb-model-grid">
+          <article class="sb-model-card">
+            <h3>1. RF-DETR Nano Vehicle &amp; Street Object Pass</h3>
+            <p>
+              <code>onnx-community/rfdetr_nano-ONNX</code> (Apache-2.0, <code>model_type: rf_detr</code>, isolated
+              Transformers.js 4.3.2 worker pin in <code>rfdetr-worker.js</code>) locates cars, trucks, buses, bicycles,
+              traffic lights, stop signs, and pedestrians at 384×384. On WebGPU it deliberately runs <code>q4</code>
+              (25.0 MB, FP32 activations, ~60–160 ms) rather than <code>q4f16</code>/<code>fp16</code>, because Stage 0
+              live Chrome diagnostics proved ORT WebGPU FP16 collapses RF-DETR logits to a constant; CPU browsers fall
+              back cleanly to <code>wasm int8</code> (28.8 MB, ~770 ms).
+            </p>
+          </article>
+          <article class="sb-model-card">
+            <h3>2. PP-OCRv6 Small License Plate &amp; Sign OCR</h3>
+            <p>
+              <code>PaddlePaddle/PP-OCRv6_small_det_onnx</code> (9.88 MB DBNet, BGR ImageNet normalization,
+              <code>thresh 0.2</code>, <code>box_thresh 0.45</code>, <code>unclip_ratio 1.4</code>) finds rotated text
+              quads and feeds deskewed 48px crops into <code>PP-OCRv6_small_rec_onnx</code> (21.16 MB, 18,708-character
+              multilingual CTC dictionary, 18,710 vocab dims) via raw <code>onnxruntime-web 1.21.0</code> CPU WASM.
+              Spatial fusion tags text inside RF-DETR vehicle boxes or alphanumeric plate formats as License Plates.
+            </p>
+          </article>
+          <article class="sb-model-card">
+            <h3>3. YuNet Bystander Faces &amp; Zero-EXIF Re-Encode</h3>
+            <p>
+              Stage 3 reuses built <code>../../models/yunet-face-detection/worker.js</code> (0.23 MB MIT, 640×640 BGR
+              0..255) to mask bystander faces automatically (~20–35 ms). <code>redactor-worker.js</code> applies
+              transferable Mosaic Pixelation, 2-pass separable Gaussian Blur, or Solid Black Bars off-thread, and
+              exports fresh Canvas blobs with all camera EXIF/GPS metadata stripped plus an OWASP-safe audit manifest.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./rfdetr-worker.js" data-lines="96-179">
+          <summary>Show the code — RF-DETR Nano loader with WebGPU q4 &amp; CPU WASM int8 fallback (Transformers.js 4.3.2)</summary>
+        </details>
+        <details class="show-code" data-src="./rfdetr-worker.js" data-lines="181-235">
+          <summary>Show the code — RF-DETR Nano detection pass &amp; finite-coordinate NaN check</summary>
+        </details>
+        <details class="show-code" data-src="./ppocrv6-worker.js" data-lines="338-461">
+          <summary>Show the code — PP-OCRv6 Small DBNet connected-component &amp; unclip polygon decoder</summary>
+        </details>
+        <details class="show-code" data-src="./ppocrv6-worker.js" data-lines="535-625">
+          <summary>Show the code — PP-OCRv6 Small 2-stage det+rec CTC recognition on ORT 1.21.0 CPU WASM</summary>
+        </details>
+        <details class="show-code" data-src="./street-core.mjs" data-lines="213-256">
+          <summary>Show the code — classifyOcrText() spatial license plate, house number &amp; street sign classifier</summary>
+        </details>
+        <details class="show-code" data-src="./street-core.mjs" data-lines="529-562">
+          <summary>Show the code — applyRedactionsToRgba() Mosaic Pixelate, Gaussian Blur &amp; Solid Bar engine</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Zero-EXIF Export & OWASP-Safe Audit Manifest Dialog -->
+    <dialog id="exportDialog" class="sb-export-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="sb-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Zero-EXIF Export &amp; Redaction Audit Manifest</h2>
+          <p class="sb-dialog-sub" id="exportDialogSub">Dashcam Commute · 960×600 · EXIF/GPS stripped</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close export and redaction manifest dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="sb-dialog-banner">
+        Zero-EXIF verified: exported PNG and WebP files are freshly re-encoded from sanitized Canvas pixel buffers,
+        stripping all camera EXIF, GPS coordinates, and XMP tags. All manifest strings are OWASP-sanitized.
+      </p>
+      <div class="sb-switch-row">
+        <span>Privacy default omits raw OCR license plate &amp; sign strings from the audit JSON:</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked="false"
+          class="secondary sb-switch-btn"
+          id="includeOcrSwitchBtn"
+        >
+          OCR Text: Omitted (Private)
+        </button>
+      </div>
+      <pre class="sb-manifest-pre" id="manifestPreview"></pre>
+      <div class="sb-dialog-actions">
+        <button type="button" id="dialogDownloadPngBtn">Download Clean PNG</button>
+        <button type="button" class="secondary" id="dialogDownloadWebpBtn">Download Clean WebP</button>
+        <button type="button" class="secondary" id="dialogDownloadJsonBtn">Download Manifest .json</button>
+        <button type="button" class="secondary" id="dialogCopyJsonBtn">Copy JSON</button>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogDoneBtn"
+        >
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>
+      </span>
+      <span>100% client-side WebGPU &amp; CPU WASM · Zero camera/mic/GPS · Zero bytes uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initStreetBlurStudio } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initStreetBlurStudio({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
