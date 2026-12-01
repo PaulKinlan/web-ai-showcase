@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/pp-ocrv6-small-det-onnx/basics/" />
+    <meta property="og:url" content="https://webai.show/models/pp-ocrv6-small-det-onnx/basics/" />
+    <title>Basics: DBNet Threshold &amp; Unclip-Ratio Ablation · PP-OCRv6 Small Det · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Probe PaddlePaddle/PP-OCRv6_small_det_onnx DBNet post-processing locally on CPU WASM: sweep binarization threshold (0.2 to 0.7) and unclip ratio (1.0 to 2.2) to compare box merging vs fragmenting and connected-component counts."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../ppocr-det.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📐</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">PP-OCRv6 Small Det</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="PP-OCRv6 Small Det use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Threshold Ablation</a>
+      <a href="../practical/">Practical: Batch Scan Queue</a>
+      <a href="../wild/">Wild: 5-Regime Stress</a>
+      <a href="../multi-model/">Multi-model: Det → Rec OCR</a>
+    </nav>
+
+    <header class="det-header">
+      <p class="eyebrow">Basics · DBPostProcess Mechanics · thresh 0.2..0.7 · unclip_ratio 1.0..2.2 · onnxruntime-web@1.21.0 WASM</p>
+      <h1>DBNet Probability Threshold &amp; Unclip-Ratio Ablation</h1>
+      <p class="lede">
+        Differentiable Binarization predicts shrunk text-line kernels so adjacent lines do not fuse, then expands
+        each surviving blob outward by <code>d = (area × unclip_ratio) / perimeter</code>. Sweep
+        <code>thresh</code> from <strong>0.2 to 0.7</strong> and <code>unclip_ratio</code> from
+        <strong>1.0 to 2.2</strong> on a live <code>PaddlePaddle/PP-OCRv6_small_det_onnx</code> probability map
+        to watch box merging, fragmenting, and raw 8-connected component counts directly.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="det-loader-bar" id="model-loader"></div>
+
+      <section class="det-studio-wrap" aria-labelledby="ablation-h">
+        <div class="det-studio">
+          <div class="det-stage-col">
+            <div class="det-card" id="drop-zone">
+              <h2 id="ablation-h">Side-by-side comparison: Low threshold (0.2) vs Active threshold</h2>
+              <div class="det-compare-grid">
+                <div class="det-compare-pane">
+                  <h3 id="left-pane-title">Low threshold · thresh = 0.20 (merging risk)</h3>
+                  <canvas
+                    id="low-canvas"
+                    width="460"
+                    height="300"
+                    role="img"
+                    aria-label="Scene overlaid with DBNet boxes decoded at low binarization threshold 0.20"
+                  ></canvas>
+                </div>
+                <div class="det-compare-pane">
+                  <h3 id="right-pane-title">Active setting · thresh = 0.40 · unclip = 1.40</h3>
+                  <canvas
+                    id="active-canvas"
+                    width="460"
+                    height="300"
+                    role="img"
+                    aria-label="Scene overlaid with DBNet boxes decoded at the visitor-selected binarization threshold and unclip ratio"
+                  ></canvas>
+                </div>
+              </div>
+              <p id="status" class="status" role="status" aria-live="polite" style="margin-top:0.55rem">
+                Loading starter Wikipedia article scene…
+              </p>
+            </div>
+
+            <div class="det-card">
+              <h2>Connected components &amp; surviving polygons across thresh 0.2 → 0.7</h2>
+              <svg
+                id="ablation-svg"
+                class="det-chart-svg"
+                viewBox="0 0 680 240"
+                role="img"
+                aria-label="Line chart plotting raw connected components and surviving DBNet text polygons across thresholds 0.2 to 0.7"
+              ></svg>
+              <div class="det-legend" aria-label="Ablation chart legend">
+                <span><i class="det-dot det-dot-accent" aria-hidden="true"></i>Surviving DBNet polygons</span>
+                <span><i class="det-dot det-dot-warn" aria-hidden="true"></i>Raw 8-connected components</span>
+                <span><i class="det-dot det-dot-good" aria-hidden="true"></i>Selected threshold marker</span>
+              </div>
+            </div>
+
+            <div class="det-card">
+              <h2>Threshold sweep table (0.2..0.7) — click any row to inspect</h2>
+              <div class="det-table-wrap">
+                <table class="det-table">
+                  <caption>Live PP-OCRv6 Small DBNet ablation across binarization thresholds 0.2 to 0.7</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Threshold</th>
+                      <th scope="col">Raw Components</th>
+                      <th scope="col">Polygons</th>
+                      <th scope="col">Mean Score</th>
+                      <th scope="col">Mean Box Area</th>
+                      <th scope="col">Active Pixels</th>
+                      <th scope="col">Behavior</th>
+                    </tr>
+                  </thead>
+                  <tbody id="thresh-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <aside class="det-side-col" aria-label="Ablation controls, unclip table, and exports">
+            <div class="det-card">
+              <h2>Select scene (dense receipts highlight merging best)</h2>
+              <div class="sample-strip" id="sample-strip" role="group" aria-label="Starter scenes for threshold ablation"></div>
+              <div class="det-toolbar" style="margin-top:0.65rem">
+                <label class="det-upload-btn" id="upload-label">
+                  <span>Upload image…</span>
+                  <input
+                    id="file-input"
+                    type="file"
+                    accept="image/*"
+                    data-no-media-enhance
+                    aria-label="Upload a local image for DBNet threshold ablation"
+                  />
+                </label>
+                <button type="button" id="rerun-btn" disabled>Re-run ONNX</button>
+              </div>
+            </div>
+
+            <div class="det-card">
+              <h2>Interactive threshold &amp; unclip controls</h2>
+              <div class="det-field">
+                <div class="det-field-head">
+                  <label for="active-thresh">Active threshold (<code>0.2..0.7</code>)</label>
+                  <output id="active-thresh-out" for="active-thresh">0.40</output>
+                </div>
+                <input id="active-thresh" type="range" min="0.20" max="0.70" step="0.10" value="0.40" />
+              </div>
+              <div class="det-field">
+                <div class="det-field-head">
+                  <label for="active-unclip">Unclip expansion ratio (<code>1.0..2.2</code>)</label>
+                  <output id="active-unclip-out" for="active-unclip">1.40</output>
+                </div>
+                <input id="active-unclip" type="range" min="1.00" max="2.20" step="0.20" value="1.40" />
+              </div>
+              <div class="det-seg" role="group" aria-label="Quick threshold presets" style="margin-top:0.45rem">
+                <button type="button" data-t="0.2">0.2 Merge</button>
+                <button type="button" data-t="0.4" aria-pressed="true">0.4 Balanced</button>
+                <button type="button" data-t="0.7">0.7 Fragment</button>
+              </div>
+            </div>
+
+            <div class="det-card">
+              <h2>Live ablation summary</h2>
+              <div class="det-metrics" aria-label="Ablation telemetry">
+                <div class="det-metric"><span>Det ms</span><strong id="m-det-ms">–</strong></div>
+                <div class="det-metric"><span>Boxes @ 0.2</span><strong id="m-b02">–</strong></div>
+                <div class="det-metric"><span>Boxes @ 0.7</span><strong id="m-b07">–</strong></div>
+                <div class="det-metric"><span>Blobs @ active</span><strong id="m-blobs">–</strong></div>
+                <div class="det-metric"><span>Unclip pad</span><strong id="m-pad">–</strong></div>
+                <div class="det-metric"><span>NaN count</span><strong id="m-nan">–</strong></div>
+              </div>
+              <div class="det-toolbar" style="margin-top:0.65rem">
+                <button type="button" id="export-csv-btn" class="secondary" disabled>Export CSV</button>
+                <button type="button" id="export-json-btn" class="secondary" disabled>Export JSON</button>
+              </div>
+            </div>
+
+            <div class="det-card">
+              <h2>Unclip-ratio expansion sweep (1.0 → 2.2)</h2>
+              <div class="det-table-wrap">
+                <table class="det-table">
+                  <caption>Effect of DBNet Vatti unclip_ratio on polygon expansion and coverage</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Unclip</th>
+                      <th scope="col">Polygons</th>
+                      <th scope="col">Mean Pad</th>
+                      <th scope="col">Mean Area</th>
+                      <th scope="col">Coverage</th>
+                    </tr>
+                  </thead>
+                  <tbody id="unclip-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h" style="margin-top:1rem">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">How DBNet unclipping &amp; ablation work</h2>
+        <details class="show-code" data-src="../ppocr-det-core.mjs" data-lines="369-417">
+          <summary>Show the code — Rotating-calipers minimum-area rect &amp; DBNet Vatti unclip expansion (minAreaUnclippedRect)</summary>
+        </details>
+        <details class="show-code" data-src="../ppocr-det-core.mjs" data-lines="630-706">
+          <summary>Show the code — Deterministic 0.2..0.7 threshold &amp; 1.0..2.2 unclip-ratio sweep (runThresholdAblation)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical Batch Scan Queue →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        decodeDbProbabilityMap,
+        DET_DEFAULT_BOX_THRESH,
+        DET_DEFAULT_UNCLIP_RATIO,
+        DET_EXACT_MB,
+        DET_SIZE_MB,
+        DTYPE,
+        formatAblationCsv,
+        getScenePreset,
+        runThresholdAblation,
+        SCENE_PRESETS,
+      } from "../ppocr-det-core.mjs";
+      import {
+        createProceduralThumbUrl,
+        exportTextFile,
+        loadPresetToCanvas,
+        loadUploadedImageFile,
+        PpOcrDetEngine,
+        renderAblationChartSvg,
+        renderDetectionOverlay,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        wireImageDropAndPaste,
+      } from "../ppocr-det.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new PpOcrDetEngine();
+
+      const DEFAULT_ID = "wiki-article";
+      let modelReady = false;
+      let inFlightRuns = 0;
+      let imgSeq = 0;
+      let runSeq = 0;
+
+      let currentName = DEFAULT_ID;
+      let sourceBundle = null;
+      let lastRawResult = null;
+      let lastAblation = null;
+
+      let activeThresh = 0.4;
+      let activeUnclip = DET_DEFAULT_UNCLIP_RATIO;
+
+      const statusEl = $("status");
+      function setStatus(text, isError = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", Boolean(isError));
+      }
+
+      function syncControls() {
+        const busy = inFlightRuns > 0;
+        $("rerun-btn").disabled = !modelReady || busy || !sourceBundle;
+        const hasRes = Boolean(lastAblation?.thresholdRows?.length);
+        $("export-csv-btn").disabled = !hasRes;
+        $("export-json-btn").disabled = !hasRes;
+        $("file-input").disabled = busy;
+        $("upload-label").setAttribute("aria-disabled", String(busy));
+      }
+
+      function renderSamples() {
+        $("sample-strip").replaceChildren(
+          ...SCENE_PRESETS.slice(0, 6).map((s) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "sample-btn";
+            btn.dataset.sample = s.id;
+            btn.setAttribute("aria-pressed", s.id === DEFAULT_ID ? "true" : "false");
+
+            const img = document.createElement("img");
+            img.src = s.kind === "procedural"
+              ? createProceduralThumbUrl(s.id)
+              : resolveMediaUrl(s.file, 3);
+            img.alt = s.alt;
+            if (s.id === DEFAULT_ID) img.fetchPriority = "high";
+            else img.loading = "lazy";
+
+            const lbl = document.createElement("span");
+            lbl.className = "sample-lbl";
+            lbl.textContent = s.shortLabel;
+
+            btn.append(img, lbl);
+            btn.addEventListener("click", () => selectSample(s.id));
+            return btn;
+          }),
+        );
+      }
+
+      function renderTablesAndPanes() {
+        if (!lastRawResult?.probMap || !sourceBundle) return;
+        const ab = runThresholdAblation(
+          lastRawResult.probMap,
+          lastRawResult.nw,
+          lastRawResult.nh,
+          sourceBundle.width,
+          sourceBundle.height,
+          { thresh: activeThresh, unclipRatio: activeUnclip, boxThresh: DET_DEFAULT_BOX_THRESH },
+        );
+        lastAblation = ab;
+
+        const lowDec = decodeDbProbabilityMap(
+          lastRawResult.probMap,
+          lastRawResult.nw,
+          lastRawResult.nh,
+          { thresh: 0.2, boxThresh: DET_DEFAULT_BOX_THRESH, unclipRatio: activeUnclip },
+          sourceBundle.width,
+          sourceBundle.height,
+        );
+        const activeDec = decodeDbProbabilityMap(
+          lastRawResult.probMap,
+          lastRawResult.nw,
+          lastRawResult.nh,
+          { thresh: activeThresh, boxThresh: DET_DEFAULT_BOX_THRESH, unclipRatio: activeUnclip },
+          sourceBundle.width,
+          sourceBundle.height,
+        );
+
+        $("left-pane-title").textContent =
+          `Low threshold · thresh = 0.20 (${lowDec.boxes.length} polygons · ${lowDec.rawComponentCount} blobs)`;
+        $("right-pane-title").textContent =
+          `Active · thresh = ${activeThresh.toFixed(2)} · unclip = ${activeUnclip.toFixed(2)} (${activeDec.boxes.length} polygons · ${activeDec.rawComponentCount} blobs)`;
+
+        renderDetectionOverlay($("low-canvas"), sourceBundle.canvas, {
+          boxes: lowDec.boxes,
+          probMap: lastRawResult.probMap,
+          nw: lastRawResult.nw,
+          nh: lastRawResult.nh,
+          thresh: 0.2,
+          mode: "polygons",
+        });
+        renderDetectionOverlay($("active-canvas"), sourceBundle.canvas, {
+          boxes: activeDec.boxes,
+          probMap: lastRawResult.probMap,
+          nw: lastRawResult.nw,
+          nh: lastRawResult.nh,
+          thresh: activeThresh,
+          mode: "polygons",
+        });
+
+        renderAblationChartSvg($("ablation-svg"), ab.thresholdRows, activeThresh);
+
+        const r02 = ab.thresholdRows[0];
+        const r07 = ab.thresholdRows[ab.thresholdRows.length - 1];
+        const activePad = activeDec.boxes.length
+          ? (activeDec.boxes.reduce((s, b) => s + b.unclipDistancePx, 0) / activeDec.boxes.length).toFixed(1)
+          : "0.0";
+
+        $("m-det-ms").textContent = `${lastRawResult.detMs} ms`;
+        $("m-b02").textContent = String(r02?.boxCount ?? 0);
+        $("m-b07").textContent = String(r07?.boxCount ?? 0);
+        $("m-blobs").textContent = String(activeDec.rawComponentCount);
+        $("m-pad").textContent = `+${activePad} px`;
+        const nanEl = $("m-nan");
+        nanEl.textContent = String(lastRawResult.nanCount);
+        nanEl.classList.toggle("is-good", lastRawResult.nanCount === 0);
+
+        $("thresh-tbody").replaceChildren(
+          ...ab.thresholdRows.map((r) => {
+            const tr = document.createElement("tr");
+            if (Math.abs(r.thresh - activeThresh) < 0.03) tr.className = "is-active";
+
+            const tdBtn = document.createElement("td");
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "secondary";
+            btn.textContent = r.thresh.toFixed(2);
+            btn.setAttribute("aria-label", `Inspect threshold ${r.thresh.toFixed(2)}`);
+            btn.addEventListener("click", () => {
+              activeThresh = r.thresh;
+              $("active-thresh").value = r.thresh.toFixed(2);
+              $("active-thresh-out").textContent = r.thresh.toFixed(2);
+              syncQuickButtons();
+              renderTablesAndPanes();
+            });
+            tdBtn.append(btn);
+
+            const makeTd = (val) => {
+              const td = document.createElement("td");
+              td.className = "det-mono";
+              td.textContent = String(val);
+              return td;
+            };
+            const tdReg = document.createElement("td");
+            const badge = document.createElement("span");
+            badge.className =
+              r.regime === "Balanced"
+                ? "det-badge is-good"
+                : r.regime === "Dropped"
+                  ? "det-badge is-bad"
+                  : "det-badge is-warn";
+            badge.textContent = r.regime;
+            tdReg.append(badge);
+
+            tr.append(
+              tdBtn,
+              makeTd(r.rawComponentCount),
+              makeTd(r.boxCount),
+              makeTd(`${(r.meanBoxScore * 100).toFixed(1)}%`),
+              makeTd(`${r.meanBoxAreaPx} px²`),
+              makeTd(`${r.activePixelPct}%`),
+              tdReg,
+            );
+            return tr;
+          }),
+        );
+
+        $("unclip-tbody").replaceChildren(
+          ...ab.unclipRows.map((u) => {
+            const tr = document.createElement("tr");
+            if (Math.abs(u.unclipRatio - activeUnclip) < 0.05) tr.className = "is-active";
+            const cells = [
+              `${u.unclipRatio.toFixed(1)}×`,
+              String(u.boxCount),
+              `+${u.meanExpansionPx} px`,
+              `${u.meanBoxAreaPx} px²`,
+              `${u.totalAreaPct}%`,
+            ];
+            for (const c of cells) {
+              const td = document.createElement("td");
+              td.className = "det-mono";
+              td.textContent = c;
+              tr.append(td);
+            }
+            return tr;
+          }),
+        );
+
+        syncControls();
+      }
+
+      function syncQuickButtons() {
+        for (const b of document.querySelectorAll("[data-t]")) {
+          const v = Number(b.dataset.t);
+          b.setAttribute("aria-pressed", Math.abs(v - activeThresh) < 0.03 ? "true" : "false");
+        }
+      }
+
+      async function runInference() {
+        if (!modelReady || !sourceBundle) return;
+        const myRun = ++runSeq;
+        const myImg = imgSeq;
+        inFlightRuns += 1;
+        syncControls();
+        setStatus(`Running live PP-OCRv6 Small DBNet inference on ${currentName} for 0.2..0.7 ablation…`);
+        try {
+          const res = await engine.detectCanvas(sourceBundle.canvas, {
+            limit: 640,
+            thresh: 0.2,
+            boxThresh: DET_DEFAULT_BOX_THRESH,
+            unclipRatio: activeUnclip,
+          });
+          if (myRun !== runSeq || myImg !== imgSeq) return;
+          lastRawResult = res;
+          renderTablesAndPanes();
+          const r02 = lastAblation.thresholdRows[0];
+          const r07 = lastAblation.thresholdRows[lastAblation.thresholdRows.length - 1];
+          setStatus(
+            `Ablation ready (${res.detMs} ms ONNX, nanCount=${res.nanCount}): thresh 0.20 → ${r02.boxCount} boxes (${r02.rawComponentCount} blobs), thresh 0.70 → ${r07.boxCount} boxes (${r07.rawComponentCount} blobs).`,
+          );
+        } catch (err) {
+          if (err?.cancelledByEpoch) return;
+          if (myRun === runSeq) setStatus(`Ablation inference failed: ${err?.message || err}`, true);
+        } finally {
+          inFlightRuns = Math.max(0, inFlightRuns - 1);
+          syncControls();
+        }
+      }
+
+      async function applyBundle(bundle, name, preset = null) {
+        const myImg = ++imgSeq;
+        runSeq += 1;
+        currentName = name;
+        sourceBundle = bundle;
+        lastRawResult = null;
+        lastAblation = null;
+        for (const b of $("sample-strip").querySelectorAll(".sample-btn")) {
+          b.setAttribute("aria-pressed", b.dataset.sample === preset?.id ? "true" : "false");
+        }
+        renderDetectionOverlay($("low-canvas"), bundle.canvas, { boxes: [] });
+        renderDetectionOverlay($("active-canvas"), bundle.canvas, { boxes: [] });
+        syncControls();
+        if (modelReady && myImg === imgSeq) {
+          await runInference();
+        } else {
+          setStatus(`Loaded ${preset ? preset.label : name}. Initialise PP-OCRv6 Small Det above to run threshold ablation.`);
+        }
+      }
+
+      async function selectSample(id) {
+        const preset = getScenePreset(id);
+        const myImg = ++imgSeq;
+        try {
+          const bundle = await loadPresetToCanvas(preset, 3);
+          if (myImg !== imgSeq) return;
+          await applyBundle(bundle, preset.id, preset);
+        } catch (err) {
+          setStatus(`Could not load sample: ${err?.message || err}`, true);
+        }
+      }
+
+      $("active-thresh").addEventListener("input", (e) => {
+        activeThresh = Number(e.target.value);
+        $("active-thresh-out").textContent = activeThresh.toFixed(2);
+        syncQuickButtons();
+        renderTablesAndPanes();
+      });
+
+      $("active-unclip").addEventListener("input", (e) => {
+        activeUnclip = Number(e.target.value);
+        $("active-unclip-out").textContent = activeUnclip.toFixed(2);
+        renderTablesAndPanes();
+      });
+
+      for (const btn of document.querySelectorAll("[data-t]")) {
+        btn.addEventListener("click", () => {
+          activeThresh = Number(btn.dataset.t);
+          $("active-thresh").value = activeThresh.toFixed(2);
+          $("active-thresh-out").textContent = activeThresh.toFixed(2);
+          syncQuickButtons();
+          renderTablesAndPanes();
+        });
+      }
+
+      $("rerun-btn").addEventListener("click", () => runInference());
+
+      $("export-csv-btn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        const csv = formatAblationCsv(lastAblation.thresholdRows, lastAblation.unclipRows, currentName);
+        const bytes = exportTextFile(csv, `${currentName}-dbnet-ablation.csv`, "text/csv;charset=utf-8");
+        setStatus(`Exported formula-safe DBNet ablation CSV (${bytes} bytes).`);
+      });
+
+      $("export-json-btn").addEventListener("click", () => {
+        if (!lastAblation) return;
+        const payload = {
+          model: "PaddlePaddle/PP-OCRv6_small_det_onnx",
+          license: "apache-2.0",
+          runtime: "onnxruntime-web@1.21.0",
+          dtype: DTYPE,
+          sizeMB: DET_EXACT_MB,
+          source: currentName,
+          detMs: lastRawResult?.detMs ?? null,
+          nanCount: lastRawResult?.nanCount ?? 0,
+          thresholdRows: lastAblation.thresholdRows,
+          unclipRows: lastAblation.unclipRows,
+        };
+        const bytes = exportTextFile(
+          JSON.stringify(payload, null, 2),
+          `${currentName}-dbnet-ablation.json`,
+          "application/json;charset=utf-8",
+        );
+        setStatus(`Exported DBNet ablation JSON (${(bytes / 1024).toFixed(1)} KB).`);
+      });
+
+      wireImageDropAndPaste({
+        dropZone: $("drop-zone"),
+        fileInput: $("file-input"),
+        multiple: false,
+        onFiles: async (files) => {
+          if (inFlightRuns > 0 || !files.length) return;
+          try {
+            const uploaded = await loadUploadedImageFile(files[0]);
+            await applyBundle(uploaded, uploaded.name.replace(/\.[^.]+$/, ""), null);
+          } catch (err) {
+            setStatus(err?.message || String(err), true);
+          }
+        },
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "PaddlePaddle/PP-OCRv6_small_det_onnx",
+          runtime: "onnxruntime-web · WASM",
+          dtype: DTYPE,
+          sizeMB: DET_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (sourceBundle) runInference();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          inFlightRuns = 0;
+          engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          inFlightRuns = 0;
+          syncControls();
+          setStatus("Model released from memory (files remain cached locally).");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose();
+        revokePendingDownloads();
+      });
+
+      renderSamples();
+      selectSample(DEFAULT_ID);
+    </script>
+  </body>
+</html>
