@@ -70,7 +70,7 @@ function postProgress(p) {
   }
   const key = String(p.file || p.status || "");
   const now = performance.now();
-  const prev = lastProgressAt.get(key) || 0;
+  const prev = lastProgressAt.get(key) ?? -Infinity;
   const done = p.total && p.loaded >= p.total;
   if (done || now - prev >= 150) {
     lastProgressAt.set(key, now);
@@ -89,7 +89,7 @@ function reflectPad(x, p) {
   return y;
 }
 
-async function fetchCachedWeight(url, fileLabel, onBytes, myLoadEpoch, myDisposeEpoch) {
+async function fetchCachedWeight(url, fileLabel, defaultTotal, myLoadEpoch, myDisposeEpoch) {
   let cache = null;
   try {
     cache = await caches.open(CACHE_NAME);
@@ -99,14 +99,25 @@ async function fetchCachedWeight(url, fileLabel, onBytes, myLoadEpoch, myDispose
   const hit = cache ? await cache.match(url) : null;
   if (hit) {
     const ab = await hit.arrayBuffer();
-    onBytes(ab.byteLength, ab.byteLength, fileLabel);
+    postProgress({
+      status: "done",
+      file: fileLabel,
+      name: fileLabel,
+      total: ab.byteLength || defaultTotal,
+    });
     return new Uint8Array(ab);
   }
   const resp = await fetch(url);
   if (!resp.ok || !resp.body) {
     throw new Error(`VoxLock weight fetch failed (${fileLabel}: HTTP ${resp.status})`);
   }
-  const total = Number(resp.headers.get("content-length")) || 0;
+  const fileTotal = Number(resp.headers.get("content-length")) || defaultTotal;
+  postProgress({
+    status: "download",
+    file: fileLabel,
+    name: fileLabel,
+    total: fileTotal,
+  });
   const reader = resp.body.getReader();
   const parts = [];
   let received = 0;
@@ -123,7 +134,14 @@ async function fetchCachedWeight(url, fileLabel, onBytes, myLoadEpoch, myDispose
     if (done) break;
     parts.push(value);
     received += value.length;
-    onBytes(received, total, fileLabel);
+    postProgress({
+      status: "progress",
+      file: fileLabel,
+      name: fileLabel,
+      loaded: received,
+      total: fileTotal,
+      progress: fileTotal > 0 ? Math.min(100, (received / fileTotal) * 100) : 0,
+    });
   }
   const merged = new Uint8Array(received);
   let offset = 0;
@@ -146,6 +164,13 @@ async function fetchCachedWeight(url, fileLabel, onBytes, myLoadEpoch, myDispose
       // Best-effort Cache Storage persistence (quota/private-mode safe).
     }
   }
+  postProgress({
+    status: "done",
+    file: fileLabel,
+    name: fileLabel,
+    loaded: received,
+    total: received || fileTotal,
+  });
   return merged;
 }
 
@@ -211,30 +236,22 @@ export async function ensureLoaded({ emitReady = true, reqDisposeEpoch = dispose
       ort.env.wasm.numThreads = 1;
     }
 
-    const byteState = {
-      "onnx/v2/enroll_fp16.onnx": { loaded: 0, total: ENROLL_SIZE_BYTES },
-      "onnx/v2/chunk_fp16.onnx": { loaded: 0, total: CHUNK_SIZE_BYTES },
-    };
-    const reportBytes = (loaded, total, fileLabel) => {
-      byteState[fileLabel] = { loaded, total: total || byteState[fileLabel].total };
-      const loadedSum =
-        byteState["onnx/v2/enroll_fp16.onnx"].loaded +
-        byteState["onnx/v2/chunk_fp16.onnx"].loaded;
-      const totalSum =
-        byteState["onnx/v2/enroll_fp16.onnx"].total +
-        byteState["onnx/v2/chunk_fp16.onnx"].total;
-      postProgress({
-        status: "progress",
-        file: fileLabel,
-        loaded: loadedSum,
-        total: totalSum,
-        progress: totalSum > 0 ? Math.min(100, (loadedSum / totalSum) * 100) : 0,
-      });
-    };
+    postProgress({
+      status: "initiate",
+      file: "onnx/v2/enroll_fp16.onnx",
+      name: "onnx/v2/enroll_fp16.onnx",
+      total: ENROLL_SIZE_BYTES,
+    });
+    postProgress({
+      status: "initiate",
+      file: "onnx/v2/chunk_fp16.onnx",
+      name: "onnx/v2/chunk_fp16.onnx",
+      total: CHUNK_SIZE_BYTES,
+    });
 
     const [enrollBytes, chunkBytes] = await Promise.all([
-      fetchCachedWeight(ENROLL_URL, "onnx/v2/enroll_fp16.onnx", reportBytes, myLoadEpoch, myDisposeEpoch),
-      fetchCachedWeight(CHUNK_URL, "onnx/v2/chunk_fp16.onnx", reportBytes, myLoadEpoch, myDisposeEpoch),
+      fetchCachedWeight(ENROLL_URL, "onnx/v2/enroll_fp16.onnx", ENROLL_SIZE_BYTES, myLoadEpoch, myDisposeEpoch),
+      fetchCachedWeight(CHUNK_URL, "onnx/v2/chunk_fp16.onnx", CHUNK_SIZE_BYTES, myLoadEpoch, myDisposeEpoch),
     ]);
 
     if (myLoadEpoch !== loadEpoch || myDisposeEpoch !== disposeEpoch) {

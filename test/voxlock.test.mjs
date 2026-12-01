@@ -69,6 +69,8 @@ import {
   VoxLockEngine,
 } from "../models/voxlock/voxlock.js";
 import { validateCritique, validateSuite } from "../scripts/conformance-lib.mjs";
+import { createDownloadTracker } from "../lib/download-tracker.mjs";
+import { transformersAdapter } from "../lib/download-adapters.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -596,11 +598,15 @@ test("all 5 VoxLock routes, worker, JS/CSS, Show the code, pin hygiene, and sche
   assert.match(cssSrc, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
   assert.doesNotMatch(cssSrc, /\bdashed\b/i);
 
-  // Worker checks: allowlisted `onnxruntime-web@1.21.0`, exact HF v2 URLs, FIFO, epochs, dispose
+  // Worker checks: allowlisted `onnxruntime-web@1.21.0`, exact HF v2 URLs, FIFO, epochs, dispose, per-file download events
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
   assert.match(workerSrc, /onnxruntime-web@1\.21\.0/);
   assert.match(workerSrc, /arbazsiddiqui\/voxlock\/resolve\/main\/onnx\/v2\/enroll_fp16\.onnx/);
   assert.match(workerSrc, /arbazsiddiqui\/voxlock\/resolve\/main\/onnx\/v2\/chunk_fp16\.onnx/);
+  assert.match(workerSrc, /status:\s*"initiate"/);
+  assert.match(workerSrc, /status:\s*"download"/);
+  assert.match(workerSrc, /status:\s*"done"/);
+  assert.doesNotMatch(workerSrc, /\bloadedSum\b|\btotalSum\b/);
   assert.match(workerSrc, /let opQueue = Promise\.resolve\(\)/);
   assert.match(workerSrc, /let loadEpoch = 0/);
   assert.match(workerSrc, /let disposeEpoch = 0/);
@@ -677,4 +683,52 @@ test("all 5 VoxLock routes, worker, JS/CSS, Show the code, pin hygiene, and sche
   assert.deepEqual(validateCritique(critique), []);
   assert.equal(critique.id, "voxlock");
   assert.ok(critique.guidanceConsulted.length >= 4);
+});
+
+test("per-file VoxLock progress events aggregate to exact 49,841,922 B (never doubled) and advance 0/2 -> 1/2 -> 2/2", () => {
+  // Cold download path: initiate both -> download + progress per file -> done per file
+  const coldTracker = createDownloadTracker();
+  const coldFeed = transformersAdapter((evt) => coldTracker.ingest(evt));
+
+  coldFeed({ status: "initiate", file: "onnx/v2/enroll_fp16.onnx", name: "onnx/v2/enroll_fp16.onnx", total: ENROLL_SIZE_BYTES });
+  coldFeed({ status: "initiate", file: "onnx/v2/chunk_fp16.onnx", name: "onnx/v2/chunk_fp16.onnx", total: CHUNK_SIZE_BYTES });
+  let snap = coldTracker.snapshot();
+  assert.equal(snap.aggregate.totalBytes, MODEL_SIZE_BYTES);
+  assert.equal(snap.files.length, 2);
+  assert.equal(snap.aggregate.complete, 0);
+  assert.equal(snap.phase, "discovering");
+
+  coldFeed({ status: "download", file: "onnx/v2/enroll_fp16.onnx", name: "onnx/v2/enroll_fp16.onnx", total: ENROLL_SIZE_BYTES });
+  coldFeed({ status: "download", file: "onnx/v2/chunk_fp16.onnx", name: "onnx/v2/chunk_fp16.onnx", total: CHUNK_SIZE_BYTES });
+  coldFeed({ status: "progress", file: "onnx/v2/enroll_fp16.onnx", name: "onnx/v2/enroll_fp16.onnx", loaded: 5_000_000, total: ENROLL_SIZE_BYTES });
+  coldFeed({ status: "progress", file: "onnx/v2/chunk_fp16.onnx", name: "onnx/v2/chunk_fp16.onnx", loaded: 15_000_000, total: CHUNK_SIZE_BYTES });
+  snap = coldTracker.snapshot();
+  assert.equal(snap.aggregate.totalBytes, MODEL_SIZE_BYTES);
+  assert.equal(snap.aggregate.loadedBytes, 20_000_000);
+  assert.equal(snap.phase, "downloading");
+
+  coldFeed({ status: "done", file: "onnx/v2/enroll_fp16.onnx", name: "onnx/v2/enroll_fp16.onnx", loaded: ENROLL_SIZE_BYTES, total: ENROLL_SIZE_BYTES });
+  snap = coldTracker.snapshot();
+  assert.equal(snap.aggregate.complete, 1);
+  assert.equal(snap.files.find((f) => f.id === "onnx/v2/enroll_fp16.onnx")?.state, "complete");
+
+  coldFeed({ status: "done", file: "onnx/v2/chunk_fp16.onnx", name: "onnx/v2/chunk_fp16.onnx", loaded: CHUNK_SIZE_BYTES, total: CHUNK_SIZE_BYTES });
+  snap = coldTracker.snapshot();
+  assert.equal(snap.aggregate.complete, 2);
+  assert.equal(snap.aggregate.loadedBytes, MODEL_SIZE_BYTES);
+  assert.equal(snap.aggregate.totalBytes, MODEL_SIZE_BYTES);
+  assert.equal(snap.phase, "initialising");
+
+  // Cache-hit path: initiate both -> done without prior progress => state === "cached"
+  const warmTracker = createDownloadTracker();
+  const warmFeed = transformersAdapter((evt) => warmTracker.ingest(evt));
+  warmFeed({ status: "initiate", file: "onnx/v2/enroll_fp16.onnx", name: "onnx/v2/enroll_fp16.onnx", total: ENROLL_SIZE_BYTES });
+  warmFeed({ status: "initiate", file: "onnx/v2/chunk_fp16.onnx", name: "onnx/v2/chunk_fp16.onnx", total: CHUNK_SIZE_BYTES });
+  warmFeed({ status: "done", file: "onnx/v2/enroll_fp16.onnx", name: "onnx/v2/enroll_fp16.onnx", total: ENROLL_SIZE_BYTES });
+  warmFeed({ status: "done", file: "onnx/v2/chunk_fp16.onnx", name: "onnx/v2/chunk_fp16.onnx", total: CHUNK_SIZE_BYTES });
+  const warmSnap = warmTracker.snapshot();
+  assert.equal(warmSnap.aggregate.totalBytes, MODEL_SIZE_BYTES);
+  assert.equal(warmSnap.aggregate.complete, 2);
+  assert.ok(warmSnap.files.every((f) => f.state === "cached"));
+  assert.equal(warmSnap.phase, "initialising");
 });
