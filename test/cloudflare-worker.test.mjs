@@ -584,6 +584,14 @@ const LOCAL_ICON_SVG_HOSTS = new Set([
   "papers.webai.show",
   "where.webai.show",
   "dub.webai.show",
+  "beats.webai.show",
+  "forecast.webai.show",
+  "stitch.webai.show",
+  "ink.webai.show",
+  "outfit.webai.show",
+  "tone.webai.show",
+  "plates.webai.show",
+  "readalong.webai.show",
 ]);
 
 const EXPECTED_SUBDOMAINS = Object.freeze({
@@ -853,6 +861,62 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/webm", "audio/ogg"],
     sampleLocalFile: "app.js",
   },
+  "beats.webai.show": {
+    mount: "/showcases/beat-grid",
+    name: "Beat Grid & Loop Slicer — Neural Beat Tracker, 4×4 MPC Slicer & Quantized MIDI · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "app.js",
+  },
+  "forecast.webai.show": {
+    mount: "/showcases/forecast-lab",
+    name: "Time-Series Forecast Lab — 3-Model Neural Forecasting Workbench · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/csv", "text/tab-separated-values", "application/json", "text/plain"],
+    sampleLocalFile: "app.js",
+  },
+  "stitch.webai.show": {
+    mount: "/showcases/pano-stitch",
+    name: "Panorama & Stitch Studio — Neural Feature Matching & Homography Workbench · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "ink.webai.show": {
+    mount: "/showcases/ink-color",
+    name: "Colorize & Manga Ink Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "outfit.webai.show": {
+    mount: "/showcases/wardrobe-lab",
+    name: "Wardrobe & Outfit Stylist — OKLCH Garment Recoloring & FashionSigLIP Radar · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "tone.webai.show": {
+    mount: "/showcases/prosody-coach",
+    name: "Subtext & Prosody Coach — What You Said vs. How You Sounded · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/webm", "audio/ogg"],
+    sampleLocalFile: "app.js",
+  },
+  "plates.webai.show": {
+    mount: "/showcases/street-blur",
+    name: "Street & Dashcam Privacy Blur — RF-DETR + PP-OCRv6 + YuNet Redactor · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "readalong.webai.show": {
+    mount: "/showcases/read-along",
+    name: "Read-Along & Karaoke TTS Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -965,6 +1029,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   assert.deepEqual(
     micSelfHosts.sort(),
     [
+      "beats.webai.show",
       "copilot.webai.show",
       "dub.webai.show",
       "foley.webai.show",
@@ -974,6 +1039,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
       "scribe.webai.show",
       "stems.webai.show",
       "studio.webai.show",
+      "tone.webai.show",
       "voice.webai.show",
     ],
     "microphone=(self) granted only to audio apps",
