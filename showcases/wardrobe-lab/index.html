@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/wardrobe-lab/" />
+    <meta property="og:url" content="https://webai.show/showcases/wardrobe-lab/" />
+    <title>Wardrobe &amp; Outfit Stylist — OKLCH Garment Recoloring &amp; FashionSigLIP Radar · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress in-browser wardrobe stylist: segment 18 clothing zones locally with SegFormer-B0 Clothes (4.4 MB q8 CPU WASM), recolor garments in OKLCH with matte/satin finish while strictly locking skin and background, and measure live before-vs-after style tag shifts with Marqo-FashionSigLIP."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic landmarks, sequential h1-h3, skip link, >= 44x44px hit targets across all buttons/links/range sliders, keyboard canvas zone cycling, polite role="status", WCAG AA tokens only, safe DOM construction only),
+        css-layout (@container studio 2-col desktop atelier canvas + garment/radar inspector, min-inline-size: 0, logical properties, 0px horizontal overflow across 1280x800, 390x844, 360x740),
+        dark-mode (meta color-scheme: light dark + ../../public/styles.css semantic tokens exclusively, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="lookbookDialog" closedby="any"> + commandfor/command invokers + progressive JS fallbacks),
+        light-dismiss-a-dialog (closedby="any" with bounding-rect backdrop click fallback for browsers without closedBy),
+        expose-canvas-content-to-browser-features (accessible fallback description #canvasFallbackDesc inside <canvas id="outfitStageCanvas"> synced live with active garment zone and lock telemetry),
+        break-up-long-tasks (2 dedicated FIFO Web Workers segformer-worker.js + fashionsiglip-worker.js with transferable ArrayBuffers + yieldToMain() before OKLCH recoloring and 1200x760 Lookbook PNG rasterization),
+        defer-rendering-heavy-content (content-visibility: auto + contain-intrinsic-size on below-the-fold #engine-models and #about-code),
+        agentic-javascript-tools (WebMCP imperative document.modelContext / navigator.modelContext registration with AbortController pagehide teardown).
+      file-handlers note: applied standard Web App Manifest file_handlers + window.launchQueue.setConsumer with graceful feature detection.
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Wardrobe &amp; Outfit Stylist</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Wardrobe &amp; Outfit Stylist</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/wardrobe-lab/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Wardrobe &amp; Outfit Stylist</strong> from its dedicated origin as an offline garment
+        recoloring &amp; fashion-vibe studio with direct OS <code>image/*</code> <code>file_handlers</code> support
+        and zero camera, microphone, or location permissions.
+      </p>
+      <a class="button studio-popover-cta" href="https://outfit.webai.show" rel="noopener">
+        Open outfit.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>outfit.webai.show</code> caches its own
+        4.4 MB SegFormer-B0 Clothes weights and optional Marqo-FashionSigLIP weights (~165 MB WebGPU / ~207.5 MB CPU
+        WASM). Staying on <strong>webai.show</strong> keeps cached weights shared across the showcase origin.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Wardrobe Styling Workspace Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Wardrobe & Outfit Stylist interactive garment stage, OKLCH fabric recolor inspector, and FashionSigLIP style vibe radar"
+      >
+        <div class="wl-top-bar">
+          <div class="wl-preset-row" id="presetRow" role="group" aria-label="Zero-person atelier outfit presets and garment photos"></div>
+          <div class="wl-top-actions" role="group" aria-label="Open outfit photo and run SegFormer garment segmentation">
+            <label class="file-btn" id="uploadDropLabel" for="photoFileInput">
+              <span>Open Outfit Photo</span>
+              <input
+                type="file"
+                id="photoFileInput"
+                accept="image/png,image/jpeg,image/webp,image/avif,image/*"
+                data-no-media-enhance
+                aria-label="Open a local outfit photo (PNG, JPEG, WebP, or AVIF) for private in-browser garment segmentation and recoloring"
+              />
+            </label>
+            <button type="button" class="wl-primary-btn" id="segmentBtn">
+              Download &amp; Segment (~4.4 MB)
+            </button>
+          </div>
+        </div>
+
+        <div class="wl-panes">
+          <!-- Left Column: Interactive Outfit Stage Canvas + Split Compare + Protected Lock Readout -->
+          <div class="wl-col">
+            <section class="wl-card" aria-labelledby="stage-h">
+              <div class="wl-stage-toolbar">
+                <div class="wl-segmented" id="viewModeGroup" role="group" aria-label="Outfit canvas view mode">
+                  <button type="button" class="wl-seg-btn" data-view="styled" aria-pressed="true">Styled</button>
+                  <button type="button" class="wl-seg-btn" data-view="split" aria-pressed="false">Split Compare</button>
+                  <button type="button" class="wl-seg-btn" data-view="original" aria-pressed="false">Original</button>
+                  <button type="button" class="wl-seg-btn" data-view="mask" aria-pressed="false" disabled>Mask Zones</button>
+                </div>
+                <button type="button" class="secondary" id="resetAllBtn" disabled>Reset Outfit</button>
+              </div>
+
+              <h2 class="visually-hidden" id="stage-h">Interactive Outfit Garment Canvas</h2>
+              <div class="wl-stage-frame">
+                <canvas
+                  id="outfitStageCanvas"
+                  class="wl-stage-canvas"
+                  width="560"
+                  height="700"
+                  tabindex="0"
+                  role="application"
+                  aria-label="Interactive outfit canvas. Click a garment to select its clothing zone for OKLCH recoloring, or press Arrow keys to cycle detected garment zones."
+                >
+                  <p id="canvasFallbackDesc">
+                    Atelier Blazer headless tailor-form outfit awaiting SegFormer-B0 Clothes segmentation.
+                  </p>
+                </canvas>
+              </div>
+
+              <div class="wl-split-bar" id="splitControlBar" hidden>
+                <label for="splitRange">Before / After Split</label>
+                <input
+                  type="range"
+                  id="splitRange"
+                  min="5"
+                  max="95"
+                  step="1"
+                  value="50"
+                  aria-label="Adjust Before and After comparison split position percentage"
+                />
+                <output id="splitOutput" for="splitRange">50%</output>
+              </div>
+
+              <div class="wl-stage-overlay-bar">
+                <span id="stageSelectionReadout">Click any garment after segmentation to dye in OKLCH.</span>
+                <span class="wl-lock-pill" id="lockedSummaryPill">Skin · Face · Hair · BG Locked</span>
+              </div>
+
+              <div class="wl-status-wrap">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Loading Atelier Blazer headless tailor form…
+                </p>
+                <progress id="pipelineProgress" value="0" max="100" hidden aria-label="Model download and inference progress"></progress>
+                <p class="wl-credit" id="presetCredit"></p>
+              </div>
+            </section>
+
+            <!-- Export Lookbook & Palette Spec Card -->
+            <section class="wl-card" aria-labelledby="export-h">
+              <div class="wl-card-head">
+                <h2 class="wl-card-title" id="export-h">Export Lookbook &amp; Spec</h2>
+                <p class="wl-card-meta">Zero server upload</p>
+              </div>
+              <div class="wl-export-row" role="group" aria-label="Export Lookbook PNG card, Styled Outfit PNG, and Palette Specification JSON">
+                <button
+                  type="button"
+                  class="secondary"
+                  id="previewLookbookBtn"
+                  commandfor="lookbookDialog"
+                  command="show-modal"
+                >
+                  Preview Lookbook Card
+                </button>
+                <button type="button" class="secondary" id="exportLookbookPngBtn">Lookbook .png</button>
+                <button type="button" class="secondary" id="exportStyledPngBtn">Styled Outfit .png</button>
+                <button type="button" class="secondary" id="exportSpecJsonBtn">Palette Spec .json</button>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Column: Zone Chips + FashionSigLIP Style-Tag Radar + OKLCH Fabric Stylist -->
+          <div class="wl-col">
+            <!-- 1. Garment Zone Selector & 1-Click Tonal Capsule Matcher -->
+            <section class="wl-card" aria-labelledby="zones-h">
+              <div class="wl-card-head">
+                <h2 class="wl-card-title" id="zones-h">Detected Garment Zones</h2>
+                <p class="wl-card-meta" id="zoneMeta">Awaiting SegFormer-B0</p>
+              </div>
+              <div class="wl-zone-grid" id="zoneGrid" role="group" aria-label="Editable clothing zones segmented by SegFormer-B0 Clothes"></div>
+
+              <div class="wl-card-head">
+                <h3 class="wl-card-title">1-Click Tonal Capsule Recipes</h3>
+                <p class="wl-card-meta">Coordinates every garment</p>
+              </div>
+              <div class="wl-capsule-row" id="capsuleRow" role="group" aria-label="One-click monochrome and capsule outfit recoloring presets"></div>
+            </section>
+
+            <!-- 2. Stage 2 Marqo-FashionSigLIP Style-Tag Vibe Radar -->
+            <section class="wl-card" aria-labelledby="radar-h">
+              <div class="wl-card-head">
+                <h2 class="wl-card-title" id="radar-h">FashionSigLIP Style-Tag Radar</h2>
+                <span class="wl-hw-badge" id="siglipHwBadge">Probing GPU…</span>
+              </div>
+
+              <div class="wl-radar-layout">
+                <div class="wl-radar-box">
+                  <svg
+                    id="styleRadarSvg"
+                    class="wl-radar-svg"
+                    viewBox="0 0 320 296"
+                    role="img"
+                    aria-label="Six-axis hexagonal style vibe radar comparing Original Before outfit against OKLCH Styled After outfit across Minimalist, Streetwear, Ivy Prep, Monochrome, Earth Tones, and Techwear"
+                  ></svg>
+                  <div class="wl-radar-legend" aria-hidden="true">
+                    <span class="wl-legend-item"><span class="wl-legend-swatch before"></span>Before</span>
+                    <span class="wl-legend-item"><span class="wl-legend-swatch after"></span>After</span>
+                  </div>
+                </div>
+                <ul class="wl-shift-list" id="styleShiftList" aria-label="Before versus After FashionSigLIP style probabilities"></ul>
+              </div>
+
+              <div class="wl-radar-actions">
+                <button type="button" id="scoreRadarBtn">
+                  Download &amp; Score Style Radar (~165 MB WebGPU)
+                </button>
+              </div>
+
+              <p class="wl-radar-note" id="radarNote">
+                Measures 6 fashion style embeddings via Marqo-FashionSigLIP (local Transformers.js 4.3.2 worker)
+                before vs. after garment recoloring.
+              </p>
+            </section>
+
+            <!-- 3. OKLCH Garment Recolor & Matte/Satin Fabric Finish Controls -->
+            <section class="wl-card" aria-labelledby="activeZoneTitle">
+              <div class="wl-card-head">
+                <h2 class="wl-card-title" id="activeZoneTitle">OKLCH Dye &amp; Finish Stylist</h2>
+                <div class="wl-zone-actions" role="group" aria-label="Active garment zone recolor toggle and reset">
+                  <button type="button" class="secondary" id="toggleZoneEnableBtn" aria-pressed="false" disabled>
+                    Enable Zone Recolor
+                  </button>
+                  <button type="button" class="secondary" id="resetZoneBtn" disabled>Reset Zone</button>
+                </div>
+              </div>
+
+              <div class="wl-swatch-grid" id="swatchGrid" role="group" aria-label="Curated atelier fabric OKLCH color swatches"></div>
+
+              <div class="wl-sliders">
+                <div class="wl-slider-row">
+                  <label for="hueRange">Hue</label>
+                  <input
+                    type="range"
+                    id="hueRange"
+                    min="0"
+                    max="360"
+                    step="1"
+                    value="262"
+                    disabled
+                    aria-label="Garment OKLCH hue angle in degrees"
+                  />
+                  <output id="hueOutput" for="hueRange">262°</output>
+                </div>
+                <div class="wl-slider-row">
+                  <label for="chromaRange">Chroma</label>
+                  <input
+                    type="range"
+                    id="chromaRange"
+                    min="0"
+                    max="0.26"
+                    step="0.005"
+                    value="0.140"
+                    disabled
+                    aria-label="Garment OKLCH color chroma intensity"
+                  />
+                  <output id="chromaOutput" for="chromaRange">0.14</output>
+                </div>
+                <div class="wl-slider-row">
+                  <label for="lightnessRange">Lightness</label>
+                  <input
+                    type="range"
+                    id="lightnessRange"
+                    min="-0.25"
+                    max="0.25"
+                    step="0.01"
+                    value="0.00"
+                    disabled
+                    aria-label="Garment OKLCH lightness shift preserving cloth fold contrast"
+                  />
+                  <output id="lightnessOutput" for="lightnessRange">+0.00</output>
+                </div>
+                <div class="wl-slider-row">
+                  <label for="sheenRange">Finish</label>
+                  <input
+                    type="range"
+                    id="sheenRange"
+                    min="-1"
+                    max="1"
+                    step="0.05"
+                    value="0.00"
+                    disabled
+                    aria-label="Fabric finish sheen from Matte wool to Satin silk"
+                  />
+                  <output id="sheenOutput" for="sheenRange">Natural +0.0</output>
+                </div>
+              </div>
+
+              <p class="wl-oklch-readout" id="oklchReadout">
+                Run Stage 1 SegFormer-B0 Clothes (~4.4 MB) to unlock per-garment OKLCH recoloring.
+              </p>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Model Pack & Individual Loaders (Tucked Cleanly Below Workspace) -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="studio-engine-head">
+          <h2 id="engine-h">On-Device Models &amp; Pipeline Diagnostics</h2>
+          <p class="lede">
+            Both neural stages run 100% locally inside dedicated Web Workers with zero outfit photos ever leaving your
+            device. Stage 1 caches instantaneously (~4.4 MB); Stage 2 adds optional real-time fashion style-vibe radar
+            scoring on WebGPU or CPU WebAssembly.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Core Stage 1 SegFormer-B0 Clothes loader">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · SegFormer-B0 Clothes (4.4 MB q8 · MIT · CPU WASM)</p>
+            <div id="loader-segformer"></div>
+            <p class="wl-stage-sub">
+              <code>Xenova/segformer_b0_clothes</code> (upstream <code>mattmdjaga/segformer_b0_clothes</code>, MIT) ·
+              <code>onnx/model_quantized.onnx</code> (4.38 MB) · Shared <code>lib/webai.js</code> Transformers.js 3.7.5
+            </p>
+          </div>
+        </div>
+
+        <div class="wl-optional-loader-card" aria-label="Stage 2 Marqo-FashionSigLIP style radar loader">
+          <p class="loader-slot-title">
+            Stage 2 · Marqo-FashionSigLIP Style Radar (Apache-2.0 · ~165 MB WebGPU q4f16 / ~207.5 MB CPU WASM int8)
+          </p>
+          <div id="loader-fashionsiglip"></div>
+          <p class="wl-stage-sub">
+            <code>Marqo/marqo-fashionSigLIP</code> (Apache-2.0, ViT-B-16 SigLIP, 768-dim) · Scoped local
+            Transformers.js 4.3.2 worker override required because 3.7.5 lacks <code>ConvInteger(10)</code> on WASM
+            and produces degenerate WebGPU <code>q4f16</code> embeddings; 4.3.2 runs cleanly on both WebGPU and CPU WASM.
+          </p>
+        </div>
+
+        <div class="wl-diag-row" aria-label="Pipeline timings and integrity telemetry">
+          <div class="wl-diag-cell">
+            <span>Stage 1 · SegFormer-B0</span>
+            <strong id="diagSegformer">Not run</strong>
+          </div>
+          <div class="wl-diag-cell">
+            <span>Detected / Locked</span>
+            <strong id="diagZones">Pending mask</strong>
+          </div>
+          <div class="wl-diag-cell">
+            <span>OKLCH Recolor Pass</span>
+            <strong id="diagRecolor">Idle</strong>
+          </div>
+          <div class="wl-diag-cell">
+            <span>Stage 2 · FashionSigLIP</span>
+            <strong id="diagSiglip">Optional · Off</strong>
+          </div>
+          <div class="wl-diag-cell">
+            <span>Tensor Integrity</span>
+            <strong id="diagIntegrity">0 NaN · 18 classes</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Wardrobe &amp; Outfit Stylist Works</h2>
+          <p class="lede">
+            Semantic clothing parsing isolates individual garments down to pixel boundaries so perceptually uniform
+            OKLCH recoloring shifts hue, chroma, and specular fabric finish without ever tinting skin, hair, face, or
+            backdrop — while Marqo-FashionSigLIP quantifies how every color tweak changes the outfit's style signature.
+          </p>
+        </div>
+
+        <div class="wl-model-grid">
+          <article class="wl-model-card">
+            <h3>1. SegFormer-B0 Clothes (MIT · 4.4 MB)</h3>
+            <p>
+              <code>Xenova/segformer_b0_clothes</code> runs on shared Transformers.js 3.7.5 CPU WASM inside
+              <code>segformer-worker.js</code> to classify 18 ATR clothing &amp; human-parsing classes at 512×512.
+              Editable apparel masks unlock per-garment dyeing while <code>Background</code>, <code>Face</code>,
+              <code>Hair</code>, and limb classes stay strictly bit-locked.
+            </p>
+          </article>
+          <article class="wl-model-card">
+            <h3>2. Luminance-Anchored OKLCH Dye &amp; Sheen</h3>
+            <p>
+              Exact Björn Ottosson sRGB ↔ Linear RGB ↔ Oklab ↔ OKLCH conversions anchor each garment's folds, creases,
+              and micro-weave contrast around its source lightness, then apply matte wool compression or satin specular
+              curves with gamut-envelope chroma tapering so fabrics never clip into flat neon tint.
+            </p>
+          </article>
+          <article class="wl-model-card">
+            <h3>3. Marqo-FashionSigLIP Radar (Apache-2.0)</h3>
+            <p>
+              <code>Marqo/marqo-fashionSigLIP</code> runs in an isolated Transformers.js 4.3.2 worker
+              (<code>fashionsiglip-worker.js</code>), caching 768-dim text embeddings for 6 style prompts once and
+              re-running <code>SiglipVisionModel</code> on Before vs. After outfit frames (~25 ms on WebGPU
+              <code>q4f16</code> or ~0.7 s on CPU WASM <code>int8</code>).
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./wardrobe-core.mjs" data-lines="229-250">
+          <summary>Show the code — srgbToOklch() exact Björn Ottosson perceptual color transform</summary>
+        </details>
+        <details class="show-code" data-src="./wardrobe-core.mjs" data-lines="307-417">
+          <summary>Show the code — applyGarmentStylesToRgba() luminance-preserving OKLCH dye, matte/satin sheen &amp; skin/background lock</summary>
+        </details>
+        <details class="show-code" data-src="./segformer-worker.js" data-lines="163-246">
+          <summary>Show the code — runSegmentation() SegFormer-B0 Clothes 18-class worker &amp; off-thread mask bitmap</summary>
+        </details>
+        <details class="show-code" data-src="./fashionsiglip-worker.js" data-lines="102-206">
+          <summary>Show the code — ensureLoaded() Marqo-FashionSigLIP dual WebGPU q4f16 / CPU WASM int8 loader (Transformers.js 4.3.2)</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="74-257">
+          <summary>Show the code — StageWorkerClient FIFO queue &amp; lifecycle-safe worker teardown</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative 1200x760 Editorial Lookbook Card Preview Dialog -->
+    <dialog id="lookbookDialog" class="wl-lookbook-dialog" closedby="any" aria-labelledby="lookbookDialogTitle">
+      <div class="wl-dialog-head">
+        <div>
+          <h2 id="lookbookDialogTitle">Editorial Lookbook Card (1200×760 PNG)</h2>
+          <p class="wl-dialog-sub">
+            Before vs. After styled outfit plate, OKLCH garment swatches, and live Marqo-FashionSigLIP style shift spec.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="lookbookDialog"
+          command="close"
+          id="lookbookDialogCloseBtn"
+          aria-label="Close Editorial Lookbook Card preview"
+        >
+          ×
+        </button>
+      </div>
+      <div class="wl-dialog-stage">
+        <canvas
+          id="lookbookModalCanvas"
+          class="wl-lookbook-canvas"
+          width="1200"
+          height="760"
+          role="img"
+          aria-label="Preview of 1200 by 760 pixel Editorial Lookbook Card with Before and After outfit plates, OKLCH swatches, and FashionSigLIP style shifts"
+        ></canvas>
+      </div>
+      <div class="wl-dialog-actions">
+        <button type="button" id="lookbookDialogDownloadBtn">Download 1200×760 PNG</button>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="lookbookDialog"
+          command="close"
+          id="lookbookDialogDoneBtn"
+        >
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>
+      </span>
+      <span>100% client-side · Zero outfit photos uploaded · Zero camera/mic permissions</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initWardrobeLab } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initWardrobeLab({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
