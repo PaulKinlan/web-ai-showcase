@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/voice-director/" />
+    <meta property="og:url" content="https://webai.show/showcases/voice-director/" />
+    <title>Voice Director — Screenplay Cue-Sheet &amp; Zero-Shot Voice Cloning Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="On-device screenplay cue-sheet and ADR voice-directing booth: instant ~13.5 MB CPU WASM draft read-through via Kitten TTS 2 Pico int8, 2.2 MB Silero VAD reference speech trimming, and ~561.8 MB WebGPU zero-shot voice cloning with Chatterbox Turbo (Transformers.js 4.3.2) featuring native [sigh], [chuckle], [laugh], and [cough] cues plus stitched 24 kHz .wav and .srt export."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic landmarks, sequential h1-h3, skip link, >= 44x44px hit targets, keyboard timeline scrubbing, polite role="status", WCAG AA tokens only, safe DOM construction only),
+        css-layout (@container studio 2-col desktop dubbing booth + cue-sheet deck, min-inline-size: 0, logical properties, 0px horizontal overflow at 1280x800, 390x844, 360x740),
+        dark-mode (meta color-scheme: light dark + public/styles.css semantic tokens, zero raw hex),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + initStudioBar fallback),
+        expose-canvas-content-to-browser-features (accessible fallback content inside #refCanvas and #timelineCanvas synced with live speech window and cue-sheet telemetry + keyboard operability),
+        break-up-long-tasks (3 isolated FIFO Web Workers with transferable Float32Array audio buffers + yieldToMain() between batch cue renders and WAV stitching),
+        agentic-javascript-tools (feature-detected imperative WebMCP registration with AbortController lifecycle cleanup).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Voice Director</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Voice Director</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/voice-director/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Voice Director</strong> from its dedicated origin as an offline desktop or mobile PWA with
+        <code>audio/*</code> file handling and local-only microphone permission for optional 5-second reference clips.
+      </p>
+      <a class="button studio-popover-cta" href="https://dub.webai.show" rel="noopener">
+        Open dub.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>dub.webai.show</code> caches its own
+        weights (~15.7 MB CPU Draft + VAD, or ~577.5 MB with WebGPU Chatterbox Turbo). Staying on
+        <strong>webai.show</strong> shares cached Silero VAD weights with sibling model pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary ADR Dubbing Booth & Screenplay Cue-Sheet Workspace Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Voice Director reference booth, master cue timeline, and screenplay cue-sheet deck"
+      >
+        <div class="vd-cap-banner" id="capBanner" role="status" hidden>
+          <div class="vd-cap-copy">
+            <strong>WebGPU adapter unavailable — CPU Draft &amp; VAD Mode active</strong>
+            <p id="capBannerText">
+              Zero-shot voice cloning with Chatterbox Turbo (~561.8 MB q4f16) requires WebGPU. Instant screenplay
+              table-reads via Kitten TTS 2 Pico int8 (~13.5 MB CPU WASM) and Silero VAD speech trimming (2.2 MB CPU
+              WASM) run fully on this device with stitched .wav and .srt export.
+            </p>
+          </div>
+          <button type="button" class="secondary" id="capCpuDraftBtn">
+            Download &amp; Run CPU Draft (~15.7 MB)
+          </button>
+        </div>
+
+        <div class="vd-scene-bar">
+          <div class="vd-scene-presets" id="scenePresetRow" role="group" aria-label="Screenplay and audiobook scene presets"></div>
+          <div class="vd-scene-actions" role="group" aria-label="Scene table-read and voice-cloning render actions">
+            <button type="button" class="secondary" id="draftAllBtn">
+              Draft Table-Read (~13.5 MB)
+            </button>
+            <button type="button" class="vd-primary-btn" id="cloneSelectedBtn">
+              Download &amp; Clone Active Cue (~562 MB)
+            </button>
+            <button type="button" class="secondary" id="cloneAllBtn">
+              Clone All Cues
+            </button>
+          </div>
+        </div>
+
+        <div class="vd-panes">
+          <!-- Left Column: Reference Voice Booth, Master Stitched Timeline & Export Dock -->
+          <div class="vd-col">
+            <!-- Card 1: Reference Voice Booth & Silero VAD Window -->
+            <section class="vd-card" aria-labelledby="ref-booth-h">
+              <div class="vd-card-head">
+                <h2 class="vd-card-title" id="ref-booth-h">Reference Voice Booth</h2>
+                <span class="vd-card-meta" id="refSpeakerMeta">Speaker cache: awaiting clip</span>
+              </div>
+
+              <div class="vd-ref-bar">
+                <div class="vd-ref-chips" id="refPresetRow" role="group" aria-label="Rights-cleared reference speaker clips"></div>
+                <div class="vd-ref-tools" role="group" aria-label="Open local reference audio or record microphone">
+                  <label class="file-btn" id="refUploadLabel" for="refFileInput">
+                    <span>Open Audio</span>
+                    <input
+                      type="file"
+                      id="refFileInput"
+                      accept=".wav,.mp3,.ogg,.webm,.flac,.m4a,audio/*"
+                      data-no-media-enhance
+                      aria-label="Open a local reference voice recording (WAV, MP3, OGG, WebM, FLAC, or M4A)"
+                    />
+                  </label>
+                  <button type="button" class="secondary vd-mic-btn" id="micRecordBtn" aria-pressed="false">
+                    Record 5s Mic
+                  </button>
+                </div>
+              </div>
+
+              <div class="vd-canvas-frame">
+                <canvas
+                  id="refCanvas"
+                  class="vd-canvas"
+                  width="640"
+                  height="96"
+                  tabindex="0"
+                  role="application"
+                  aria-label="Reference speaker waveform with Silero VAD speech probability ribbon and active trim window. Use Left and Right Arrow keys to nudge the trim start window."
+                >
+                  <p id="refCanvasFallback">
+                    Reference speaker waveform showing active speech trim window for Chatterbox Turbo conditioning.
+                  </p>
+                </canvas>
+              </div>
+
+              <div class="vd-ref-controls">
+                <div class="vd-btn-group" role="group" aria-label="Reference clip audition and Silero VAD trimming">
+                  <button type="button" class="secondary" id="playRefBtn" disabled>
+                    Audition Ref
+                  </button>
+                  <button type="button" class="secondary" id="runVadBtn" disabled>
+                    Trim Speech (Silero VAD · 2.2 MB)
+                  </button>
+                </div>
+                <span class="vd-card-meta" id="vadSummaryMeta">0.00 s – 4.91 s (4.91 s)</span>
+              </div>
+
+              <div class="vd-trim-grid" aria-label="Reference speaker window bounds">
+                <div class="vd-slider-row">
+                  <label for="trimStartInput">In Point</label>
+                  <input type="range" id="trimStartInput" min="0" max="5" step="0.05" value="0" />
+                  <output id="trimStartOut" for="trimStartInput">0.00 s</output>
+                </div>
+                <div class="vd-slider-row">
+                  <label for="trimEndInput">Out Point</label>
+                  <input type="range" id="trimEndInput" min="0.5" max="5" step="0.05" value="4.9" />
+                  <output id="trimEndOut" for="trimEndInput">4.90 s</output>
+                </div>
+              </div>
+
+              <p class="vd-credit" id="refCredit"></p>
+            </section>
+
+            <!-- Card 2: Master Stitched Timeline & Live Scrubber -->
+            <section class="vd-card" aria-labelledby="timeline-h">
+              <div class="vd-card-head">
+                <h2 class="vd-card-title" id="timeline-h">Master Cue Timeline</h2>
+                <span class="vd-card-meta" id="timelineSummaryMeta">0 rendered takes · 24 kHz PCM</span>
+              </div>
+
+              <div class="vd-canvas-frame">
+                <canvas
+                  id="timelineCanvas"
+                  class="vd-canvas"
+                  width="640"
+                  height="128"
+                  tabindex="0"
+                  role="slider"
+                  aria-label="Interactive stitched screenplay audio timeline. Click or drag to scrub; press ArrowLeft or ArrowRight to seek, Space to play or pause."
+                  aria-valuemin="0"
+                  aria-valuemax="10"
+                  aria-valuenow="0"
+                  aria-valuetext="00:00.0"
+                >
+                  <p id="timelineCanvasFallback">
+                    Stitched multi-beat screenplay waveform timeline showing Pico Draft and Chatterbox Cloned cue blocks.
+                  </p>
+                </canvas>
+              </div>
+
+              <div class="vd-transport" role="group" aria-label="Master timeline playback transport">
+                <button type="button" id="playMasterBtn" disabled aria-pressed="false">Play Master</button>
+                <button type="button" class="secondary" id="stopMasterBtn" disabled>Stop</button>
+                <button type="button" class="secondary" id="rewindMasterBtn" disabled>Rewind</button>
+                <label class="vd-inline-field" for="gapSelect">
+                  <span>Cue Gap</span>
+                  <select id="gapSelect">
+                    <option value="0.2">0.20 s</option>
+                    <option value="0.35" selected>0.35 s</option>
+                    <option value="0.6">0.60 s</option>
+                  </select>
+                </label>
+                <output class="vd-timecode" id="playheadOut" aria-live="off">00:00.0 / 00:00.0</output>
+              </div>
+
+              <div class="vd-legend-row" aria-label="Timeline color key">
+                <span class="vd-legend-item"><span class="vd-swatch is-cloned" aria-hidden="true"></span>Chatterbox Cloned (WebGPU)</span>
+                <span class="vd-legend-item"><span class="vd-swatch is-draft" aria-hidden="true"></span>Kitten Pico Draft (CPU WASM)</span>
+                <span class="vd-legend-item"><span class="vd-swatch is-vad" aria-hidden="true"></span>Silero VAD Speech Gate</span>
+              </div>
+            </section>
+
+            <!-- Live Status Bar -->
+            <div class="vd-status-strip">
+              <div class="vd-status-top">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Loading reference voice clip… All audio stays strictly on your device.
+                </p>
+                <progress id="pipelineProgress" class="vd-progress" max="100" value="0" hidden></progress>
+              </div>
+            </div>
+
+            <!-- Card 3: Master Audio & Subtitle Export Dock -->
+            <section class="vd-card" aria-labelledby="export-h">
+              <div class="vd-card-head">
+                <h2 class="vd-card-title" id="export-h">Master Exports</h2>
+                <span class="vd-card-meta" id="exportSummaryMeta">Render at least one beat to unlock exports</span>
+              </div>
+              <div class="vd-export-grid" role="group" aria-label="Audio, subtitle, and session export controls">
+                <button type="button" id="exportWavBtn" disabled>Master .WAV</button>
+                <button type="button" class="secondary" id="exportSrtBtn" disabled>Subtitles .SRT</button>
+                <button
+                  type="button"
+                  class="secondary"
+                  id="previewExportBtn"
+                  commandfor="exportDialog"
+                  command="show-modal"
+                  disabled
+                >
+                  Preview .SRT
+                </button>
+                <button type="button" class="secondary" id="exportJsonBtn">Session .JSON</button>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Column: Screenplay Cue-Sheet Deck & Paralinguistic Tag Director -->
+          <div class="vd-col">
+            <section class="vd-card" aria-labelledby="cues-h">
+              <div class="vd-card-head">
+                <h2 class="vd-card-title" id="cues-h">Screenplay Cue Sheet</h2>
+                <div class="vd-btn-group" role="group" aria-label="Cue sheet management">
+                  <button type="button" class="secondary" id="addCueBtn">+ Add Cue</button>
+                  <button type="button" class="secondary" id="resetSceneBtn">Reset Scene</button>
+                </div>
+              </div>
+
+              <div class="vd-tag-bar">
+                <div class="vd-tag-head">
+                  <span class="vd-tag-label">Paralinguistic Cue Chips (Insert at Cursor)</span>
+                  <span class="vd-tag-hint">Native to Chatterbox Turbo · auto-stripped in Pico Draft</span>
+                </div>
+                <div class="vd-tag-palette" id="tagPalette" role="group" aria-label="Insert paralinguistic vocal cue tag into active script line"></div>
+              </div>
+
+              <ul class="vd-cue-list" id="cueList" aria-label="Screenplay dialogue beats"></ul>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local AI Engine & 3-Stage Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="vd-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="vd-engine-sub">
+            Three on-device speech models running in isolated FIFO Web Workers: instant ~13.5 MB CPU WASM draft
+            read-through, 2.2 MB CPU WASM reference speech trimming, and ~561.8 MB WebGPU zero-shot voice cloning.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Three on-device speech model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · Chatterbox Turbo Voice Cloning (~561.8 MB q4f16 · WebGPU · MIT)</p>
+            <div id="loader-chatterbox"></div>
+            <p class="vd-stage-sub"><code>ResembleAI/chatterbox-turbo-ONNX</code> · Transformers.js 4.3.2 (worker-local pin)</p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · Kitten TTS 2 Pico Draft Read-Through (~13.5 MB int8 · WASM · Apache-2.0)</p>
+            <div id="loader-pico"></div>
+            <p class="vd-stage-sub"><code>KittenML/kitten-tts-2-pico</code> · ONNX Runtime Web 1.21.0 + Misaki US G2P</p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 3 · Silero VAD v5 Reference Trimmer (2.2 MB fp32 · WASM · MIT)</p>
+            <div id="loader-vad"></div>
+            <p class="vd-stage-sub"><code>onnx-community/silero-vad</code> · ONNX Runtime Web 1.20.1 (reused sibling worker)</p>
+          </div>
+        </div>
+
+        <div class="vd-diag-row" aria-label="Live inference latency and output integrity telemetry">
+          <div class="vd-diag-cell">
+            <span>Stage 1 · Chatterbox</span>
+            <strong id="diagChatterbox">Not run</strong>
+          </div>
+          <div class="vd-diag-cell">
+            <span>Stage 2 · Kitten Pico</span>
+            <strong id="diagPico">Not run</strong>
+          </div>
+          <div class="vd-diag-cell">
+            <span>Stage 3 · Silero VAD</span>
+            <strong id="diagVad">Not run</strong>
+          </div>
+          <div class="vd-diag-cell">
+            <span>Audio Integrity</span>
+            <strong id="diagIntegrity">0 NaN · 24 kHz</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Voice Director Works</h2>
+          <p class="lede">
+            Voice Director pairs fast CPU table-read synthesis with WebGPU zero-shot voice cloning so writers and
+            directors can block pacing in milliseconds, lock a clean speaker clip with neural VAD, and render final
+            takes with inline vocal reactions completely offline.
+          </p>
+        </div>
+
+        <div class="vd-model-grid">
+          <article class="vd-model-card">
+            <h3>1. Zero-Shot Cloning (Chatterbox Turbo)</h3>
+            <p>
+              <code>ResembleAI/chatterbox-turbo-ONNX</code> (MIT, 350M GPT-2 backbone + 1-step conditional decoder,
+              ~561.8 MB <code>q4f16</code> across all 4 graphs, isolated Transformers.js 4.3.2 WebGPU worker) encodes
+              the trimmed 24 kHz reference speaker clip once and reuses its conditioning tensors across every cue, with
+              19 native paralinguistic tags including <code>[sigh]</code>, <code>[chuckle]</code>,
+              <code>[laugh]</code>, and <code>[cough]</code>. Selected over base
+              <code>onnx-community/chatterbox-ONNX</code> whose three companion graphs ship fp32-only (1.50 GB total).
+            </p>
+          </article>
+          <article class="vd-model-card">
+            <h3>2. Instant CPU Draft (Kitten TTS 2 Pico)</h3>
+            <p>
+              <code>KittenML/kitten-tts-2-pico</code> (Apache-2.0, 7.95 MB <code>int8</code> ONNX + 2.09 MB
+              <code>voices_en.npz</code> + 3.42 MB <code>cmu_misaki_us.json</code> = ~13.5 MB, ONNX Runtime Web 1.21.0
+              CPU WASM) synthesizes 24 kHz draft takes across four character voices (Eleanor, Edith, Otis, Frank) at
+              ~0.11× real-time. Uses verified <code>int8</code> because the <code>int4</code> export fails ORT 1.21.0
+              graph validation on duplicate node <code>/GatherSliceToSplitFusion/</code>.
+            </p>
+          </article>
+          <article class="vd-model-card">
+            <h3>3. Reference Speech Audit (Silero VAD v5)</h3>
+            <p>
+              Reuses the audited sibling <a href="../../models/silero-vad/">Silero VAD v5</a> worker
+              (<code>onnx-community/silero-vad</code>, 2.2 MB fp32, ONNX Runtime Web 1.20.1 CPU WASM, MIT) at 16 kHz to
+              score frame-by-frame speech probabilities and automatically trim leading/trailing room tone before
+              speaker conditioning.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./worker-chatterbox.js" data-lines="61-199">
+          <summary>Show the code — Isolated Transformers.js 4.3.2 Chatterbox Turbo loader, speaker cache &amp; generate()</summary>
+        </details>
+        <details class="show-code" data-src="./worker-pico.js" data-lines="116-226">
+          <summary>Show the code — Kitten TTS 2 Pico int8 ONNX CPU WASM draft synthesizer</summary>
+        </details>
+        <details class="show-code" data-src="./director-core.mjs" data-lines="390-429">
+          <summary>Show the code — Misaki US English G2P lookup &amp; Pico token-ID encoder</summary>
+        </details>
+        <details class="show-code" data-src="./director-core.mjs" data-lines="675-768">
+          <summary>Show the code — Multi-beat timeline stitching, 24 kHz WAV encoder &amp; SRT export</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="76-279">
+          <summary>Show the code — StageWorkerClient FIFO queue &amp; lifecycle-safe multi-worker client</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Subtitle & Cue-Sheet Preview Dialog -->
+    <dialog id="exportDialog" class="vd-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="vd-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Stitched .SRT Subtitles &amp; Cue Sheet</h2>
+          <p class="vd-dialog-sub" id="exportDialogSub">Synchronized with the 24 kHz master timeline.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close subtitle export preview"
+        >
+          ×
+        </button>
+      </div>
+      <pre class="vd-dialog-pre" id="exportDialogPreview" tabindex="0"></pre>
+      <div class="vd-dialog-actions">
+        <button type="button" class="secondary" id="copySrtDialogBtn">Copy .SRT</button>
+        <button type="button" id="downloadSrtDialogBtn">Download .SRT</button>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogDoneBtn"
+        >
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../models/silero-vad/">Silero VAD</a>
+      </span>
+      <span>100% client-side WebGPU + CPU WASM · Zero bytes uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initVoiceDirector } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initVoiceDirector({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
