@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/paper-reader/" />
+    <meta property="og:url" content="https://webai.show/showcases/paper-reader/" />
+    <title>Pocket Paper &amp; Math Reader — GLM-OCR + Qwen3.5 Equation Lab · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress 2-pane academic paper and equation reader powered by @huggingface/transformers@4.3.2 on WebGPU: GLM-OCR (658.1 MB q4f16, MIT) extracts Markdown, LaTeX formulas, and tables, while Qwen3.5-0.8B (666.1 MB q4f16, Apache-2.0) explains equations step-by-step, checks SI units, or converts math to clean JS/Python code locally — plus an optional 21.5 MB PP-OCRv5 Mobile CPU WASM text fallback."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic header/nav/main/footer landmarks, sequential h1-h3, skip link, >= 44x44px hit targets, keyboard canvas crop controls, polite role="status", WCAG AA tokens only, safe DOM construction only),
+        css-layout (@container studio 2-pane desktop paper stage + math reader split, min-inline-size: 0, logical properties, 0px horizontal overflow at 1280x800, 390x844, 360x740),
+        dark-mode (meta color-scheme: light dark + public/styles.css semantic tokens, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + progressive fallback),
+        expose-canvas-content-to-browser-features (accessible live-synced fallback content inside <canvas id="paperCanvas"> + keyboard Arrow crop navigation),
+        break-up-long-tasks (isolated FIFO module Web Workers for GLM-OCR, Qwen3.5-0.8B, and PP-OCRv5 + scheduler.yield() with setTimeout fallback),
+        webmcp (imperative navigator.modelContext.registerTool for inspect_extracted_paper, select_paper_preset, export_paper_document with AbortSignal cleanup).
+      file-handlers note: queried modern-web-guidance CLI (no guide in catalog); applied standard Web App Manifest image/* file_handlers + window.launchQueue.setConsumer with graceful feature detection.
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Pocket Paper &amp; Math Reader</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Pocket Paper &amp; Math Reader</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/paper-reader/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Pocket Paper &amp; Math Reader</strong> from its dedicated origin as an offline academic
+        reading PWA with OS <code>image/*</code> <code>file_handlers</code> support and zero camera/microphone access.
+      </p>
+      <a class="button studio-popover-cta" href="https://papers.webai.show" rel="noopener">
+        Open papers.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>papers.webai.show</code> stores its
+        own WebGPU ONNX weights (GLM-OCR 658.1 MB + Qwen3.5-0.8B 666.1 MB <code>q4f16</code>). Staying on
+        <strong>webai.show</strong> shares cached weights across the site.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary 2-Pane Academic Paper & Math Reader Workspace Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Pocket Paper and Math Reader workspace with paper plate viewer, LaTeX math renderer, and Qwen3.5 tutor"
+      >
+        <div class="pr-cap-banner" id="capBanner" role="status" aria-live="polite" hidden>
+          <p class="pr-cap-copy" id="capCopy">Checking WebGPU shader-f16 capability…</p>
+          <div class="pr-cap-actions">
+            <button type="button" class="secondary pr-tool-btn" id="capCpuBtn" hidden>
+              Run CPU Text OCR (21.5 MB)
+            </button>
+          </div>
+        </div>
+
+        <div class="pr-top-bar">
+          <div class="pr-preset-strip" id="presetStrip" role="group" aria-label="Academic paper and whiteboard presets"></div>
+          <div class="pr-top-actions" role="group" aria-label="Open local paper screenshot and run extraction">
+            <label class="file-btn" id="uploadDropLabel" for="paperFileInput">
+              <span>Open Paper Image</span>
+              <input
+                type="file"
+                id="paperFileInput"
+                accept="image/png,image/jpeg,image/webp,image/avif,image/bmp,image/*"
+                data-no-media-enhance
+                aria-label="Open a local academic paper or whiteboard screenshot (PNG, JPEG, WebP, AVIF, or BMP)"
+              />
+            </label>
+            <button type="button" class="pr-primary-btn" id="extractPaperBtn">
+              Download &amp; Extract (~658.1 MB q4f16)
+            </button>
+          </div>
+        </div>
+
+        <div class="pr-panes">
+          <!-- Left Pane: Paper Plate Canvas, GLM-OCR Mode & Crop Selector, Export Dock -->
+          <div class="pr-col pr-left-col">
+            <div class="pr-toolbar">
+              <div class="pr-segmented" id="ocrModeGroup" role="group" aria-label="GLM-OCR extraction mode">
+                <button type="button" class="pr-seg-btn" data-mode="text" aria-pressed="true">Full Paper</button>
+                <button type="button" class="pr-seg-btn" data-mode="formula" aria-pressed="false">Formula Crop</button>
+                <button type="button" class="pr-seg-btn" data-mode="table" aria-pressed="false">Table Crop</button>
+              </div>
+              <div class="pr-tool-group" role="group" aria-label="Crop reset and optional CPU text OCR fallback">
+                <button type="button" class="secondary pr-tool-btn" id="resetCropBtn" hidden>
+                  Reset Crop
+                </button>
+                <button type="button" class="secondary pr-tool-btn" id="cpuFallbackBtn">
+                  CPU Text Fallback (21.5 MB)
+                </button>
+              </div>
+            </div>
+
+            <div class="pr-stage-frame">
+              <div class="pr-stage-meta">
+                <span id="stageSourceMeta">Quadratic &amp; Energy · 960×640</span>
+                <span id="stageModeMeta">Prompt: Text Recognition:</span>
+              </div>
+              <div class="pr-viewport">
+                <div class="pr-canvas-box" id="canvasBox">
+                  <canvas
+                    id="paperCanvas"
+                    class="pr-canvas"
+                    width="960"
+                    height="640"
+                    tabindex="0"
+                    role="application"
+                    aria-label="Academic paper canvas — drag across any equation or table to crop for Formula Recognition or Table Recognition, or press Arrow keys to nudge the crop box."
+                  >
+                    <p id="canvasFallbackDesc">
+                      Academic paper plate preview ready for local GLM-OCR extraction.
+                    </p>
+                  </canvas>
+                  <div class="pr-crop-overlay" id="cropOverlay" hidden aria-hidden="true">
+                    <span class="pr-crop-tag" id="cropTag">Formula Crop</span>
+                  </div>
+                </div>
+              </div>
+              <p class="pr-stage-hint" id="stageHint">
+                Drop or paste (Ctrl/Cmd+V) any arXiv screenshot, lecture slide, or whiteboard photo. All pixels stay strictly on your device.
+              </p>
+            </div>
+
+            <div class="pr-status-strip">
+              <p class="status" id="studioStatus" role="status" aria-live="polite">
+                Loaded Quadratic &amp; Energy preset. Run local OCR to extract real Markdown &amp; LaTeX on-device.
+              </p>
+              <progress id="pipelineProgress" class="pr-progress" max="100" value="0" hidden></progress>
+            </div>
+
+            <section class="pr-card" aria-labelledby="export-h">
+              <div class="pr-card-head">
+                <h2 class="pr-card-title" id="export-h">Markdown &amp; LaTeX Exports</h2>
+                <span class="pr-card-meta">Zero CDN · Pure Local Files</span>
+              </div>
+              <p class="pr-export-note" id="exportNote">
+                Extract a paper page above (or enter LaTeX in Raw LaTeX view) to unlock .md, compilable .tex, and .json exports.
+              </p>
+              <div class="pr-export-grid" role="group" aria-label="Export extracted paper and tutor notes">
+                <button type="button" id="exportMdBtn" disabled>Export .md</button>
+                <button type="button" class="secondary" id="exportTexBtn" disabled>Export .tex</button>
+                <button type="button" class="secondary" id="exportJsonBtn" disabled>Session .json</button>
+                <button
+                  type="button"
+                  class="secondary"
+                  id="previewExportBtn"
+                  disabled
+                >
+                  Inspect LaTeX
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Pane: Extracted Markdown+LaTeX Reader (Pure-JS Math AST) + Stage 2 Qwen3.5 Tutor -->
+          <div class="pr-col pr-right-col">
+            <section class="pr-card" aria-labelledby="doc-h">
+              <div class="pr-card-head">
+                <h2 class="pr-card-title" id="doc-h">Extracted Paper &amp; Math Preview</h2>
+                <span class="pr-card-meta" id="docSummaryMeta">Awaiting live OCR</span>
+              </div>
+
+              <div class="pr-toolbar">
+                <div class="pr-segmented" id="docViewGroup" role="group" aria-label="Document view mode">
+                  <button type="button" class="pr-seg-btn" data-doc-view="rendered" aria-pressed="true">
+                    Rendered Math
+                  </button>
+                  <button type="button" class="pr-seg-btn" data-doc-view="raw" aria-pressed="false">
+                    Raw LaTeX / MD
+                  </button>
+                </div>
+                <span class="pr-card-meta">Pure-JS AST Renderer · Zero External Fonts</span>
+              </div>
+
+              <div class="pr-doc-surface" id="docSurface" aria-live="polite"></div>
+              <textarea
+                id="rawMarkdownEditor"
+                class="pr-raw-editor"
+                spellcheck="false"
+                hidden
+                aria-label="Editable Markdown and LaTeX source extracted from the paper"
+                placeholder="Extracted Markdown and $$...$$ LaTeX equations appear here — you can also type or edit LaTeX directly to re-render the Math AST preview."
+              ></textarea>
+            </section>
+
+            <section class="pr-card" aria-labelledby="tutor-h">
+              <div class="pr-card-head">
+                <h2 class="pr-card-title" id="tutor-h">Stage 2 · Qwen3.5-0.8B Math Tutor</h2>
+                <span class="pr-card-meta">Local WebGPU · Apache-2.0</span>
+              </div>
+
+              <div class="pr-selected-pill">
+                <span class="pr-selected-meta" id="tutorSelectedMeta">No equation selected</span>
+                <span class="pr-selected-preview" id="tutorSelectedPreview">
+                  Extract a paper (or enter $$...$$ in Raw LaTeX) to select any equation or table for Qwen3.5-0.8B.
+                </span>
+              </div>
+
+              <div class="pr-tutor-actions" id="tutorActionGroup" role="group" aria-label="Qwen3.5 equation analysis actions">
+                <button type="button" class="pr-action-btn" data-action="explain" aria-pressed="true">
+                  Explain Step-by-Step
+                </button>
+                <button type="button" class="pr-action-btn" data-action="js-code" aria-pressed="false">
+                  Convert to JS
+                </button>
+                <button type="button" class="pr-action-btn" data-action="py-code" aria-pressed="false">
+                  Convert to Python
+                </button>
+                <button type="button" class="pr-action-btn" data-action="check-units" aria-pressed="false">
+                  Check SI Units
+                </button>
+              </div>
+
+              <div class="pr-tutor-opts">
+                <label class="pr-check-row" for="deepThinkCheck">
+                  <input type="checkbox" id="deepThinkCheck" />
+                  <span>Deep Thinking (&lt;think&gt; trace)</span>
+                </label>
+                <div class="pr-tool-group">
+                  <button type="button" class="secondary pr-tool-btn" id="copyTutorBtn" disabled>
+                    Copy Output
+                  </button>
+                  <button type="button" id="runTutorBtn" disabled>
+                    Download Qwen3.5 &amp; Explain (~666.1 MB)
+                  </button>
+                </div>
+              </div>
+
+              <div class="pr-tutor-output" id="tutorOutput" aria-live="polite"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local AI Engine & Diagnostics -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="pr-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="pr-engine-sub">
+            Two <code>@huggingface/transformers@4.3.2</code> WebGPU workers (<code>1,324.2 MB</code> combined
+            <code>q4f16</code>) plus an optional <code>21.5 MB</code> PP-OCRv5 Mobile CPU WASM text fallback.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="WebGPU Stage 1 and Stage 2 model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · GLM-OCR Document &amp; Formula OCR (658.1 MB q4f16 · MIT)</p>
+            <div id="loader-glm-ocr"></div>
+            <p class="pr-stage-sub">
+              <code>onnx-community/GLM-OCR-ONNX</code> · local <code>transformers@4.3.2</code> override · WebGPU
+              (<code>use_external_data_format: true</code>)
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · Qwen3.5-0.8B Math Explainer &amp; Coder (666.1 MB q4f16 · Apache-2.0)</p>
+            <div id="loader-qwen35"></div>
+            <p class="pr-stage-sub">
+              <code>onnx-community/Qwen3.5-0.8B-ONNX</code> · local <code>transformers@4.3.2</code> override · WebGPU
+            </p>
+          </div>
+        </div>
+
+        <div class="pr-optional-loader-card" aria-label="Optional CPU WASM text OCR fallback model loader">
+          <p class="loader-slot-title">Optional CPU Fallback · PP-OCRv5 Mobile Text-Line OCR (21.5 MB fp32 · Apache-2.0)</p>
+          <div id="loader-pp-ocrv5"></div>
+          <p class="pr-stage-sub">
+            <code>PaddlePaddle/PP-OCRv5_mobile_det_onnx</code> + <code>rec</code> · reused
+            <code>../../models/pp-ocrv5-mobile/worker.js</code> (<code>onnxruntime-web@1.21.0</code> CPU WASM) · Plain text
+            only; use WebGPU for full LaTeX formula recovery.
+          </p>
+        </div>
+
+        <div class="pr-diag-row" aria-label="Live inference latency, throughput, and device telemetry">
+          <div class="pr-diag-cell">
+            <span>Stage 1 · GLM-OCR</span>
+            <strong id="diagGlm">Not loaded</strong>
+          </div>
+          <div class="pr-diag-cell">
+            <span>Stage 2 · Qwen3.5-0.8B</span>
+            <strong id="diagQwen">Not loaded</strong>
+          </div>
+          <div class="pr-diag-cell">
+            <span>CPU Fallback · PP-OCRv5</span>
+            <strong id="diagCpuOcr">Optional · Standby</strong>
+          </div>
+          <div class="pr-diag-cell">
+            <span>Detected Runtime</span>
+            <strong id="diagDevice">Checking…</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Model Architecture, License Audit & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Pocket Paper &amp; Math Reader Works</h2>
+          <p class="lede">
+            Two bleeding-edge 2026 multimodal ONNX models run off the main thread on WebGPU via isolated
+            <code>@huggingface/transformers@4.3.2</code> workers — paired with a pure-JavaScript LaTeX-to-Math-AST
+            typesetter (zero external KaTeX/MathJax scripts) and a permissive CPU WASM fallback.
+          </p>
+        </div>
+
+        <div class="pr-model-grid">
+          <article class="pr-model-card">
+            <h3>1. GLM-OCR (0.9B · MIT)</h3>
+            <p>
+              <code>onnx-community/GLM-OCR-ONNX</code> (<code>model_type: glm_ocr</code>, <code>658.1 MB</code>
+              <code>q4f16</code> or <code>742.4 MB</code> <code>q4</code>) uses CogViT + GLM-0.5B with official
+              <code>Text Recognition:</code>, <code>Formula Recognition:</code>, and <code>Table Recognition:</code>
+              prompts. Passes <code>use_external_data_format: true</code> so all three <code>.onnx_data</code> sidecars
+              load cleanly on <code>4.3.2</code>.
+            </p>
+          </article>
+          <article class="pr-model-card">
+            <h3>2. Qwen3.5-0.8B (Apache-2.0)</h3>
+            <p>
+              <code>onnx-community/Qwen3.5-0.8B-ONNX</code> (<code>model_type: qwen3_5</code>, <code>666.1 MB</code>
+              <code>q4f16</code> incl. 19.2 MB tokenizer) combines linear-attention layers with gated full attention.
+              Runs locally at ~30 tok/s on Apple Metal-3 WebGPU to explain formulas, generate JS/Python code, or audit
+              SI units with optional <code>&lt;think&gt;</code> traces.
+            </p>
+          </article>
+          <article class="pr-model-card">
+            <h3>3. Honest WebGPU Gate &amp; CPU Fallback</h3>
+            <p>
+              Quantized <code>q4f16</code>/<code>q4</code> embeddings use <code>com.microsoft.GatherBlockQuantized(1)</code>,
+              which lacks a CPU kernel in <code>ort-wasm-simd-threaded.asyncify.wasm</code>, while <code>fp32</code>
+              exceeds wasm32 4 GB. On CPU-only browsers, <a href="../../models/pp-ocrv5-mobile/">PP-OCRv5 Mobile</a>
+              (21.5 MB, Apache-2.0) provides real local text OCR (<code>datalab-to/indra-ocr</code> was excluded due to
+              its Modified OpenRAIL-M $5M commercial revenue restriction).
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./glm-ocr-worker.js" data-lines="84-224">
+          <summary>Show the code — Stage 1 GLM-OCR WebGPU worker (@huggingface/transformers@4.3.2 + use_external_data_format)</summary>
+        </details>
+        <details class="show-code" data-src="./qwen35-worker.js" data-lines="141-230">
+          <summary>Show the code — Stage 2 Qwen3.5-0.8B streaming math tutor &amp; code-conversion worker</summary>
+        </details>
+        <details class="show-code" data-src="./paper-core.mjs" data-lines="574-765">
+          <summary>Show the code — parseOcrDocument() Markdown, LaTeX equation &amp; HTML/pipe table extractor</summary>
+        </details>
+        <details class="show-code" data-src="./paper-core.mjs" data-lines="963-1124">
+          <summary>Show the code — parseLatexToAst() zero-CDN recursive-descent LaTeX math parser</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="295-412">
+          <summary>Show the code — renderMathAstToNode() safe pure-DOM math typesetting (createElement only)</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="67-291">
+          <summary>Show the code — StageWorkerClient FIFO queue &amp; live token-streaming lifecycle</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Export Inspector Dialog (<dialog closedby="any">) -->
+    <dialog id="exportDialog" class="pr-export-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="pr-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">LaTeX Export (.tex)</h2>
+          <p class="pr-dialog-sub" id="exportDialogSub">Standalone compilable LaTeX document.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          id="exportDialogCloseBtn"
+          commandfor="exportDialog"
+          command="close"
+          aria-label="Close export preview dialog"
+        >
+          ×
+        </button>
+      </div>
+      <pre class="pr-dialog-pre" id="exportDialogPre"></pre>
+      <div class="pr-dialog-actions">
+        <button type="button" class="secondary" id="exportDialogCopyBtn">Copy Source</button>
+        <button type="button" id="exportDialogDownloadBtn">Download File</button>
+        <button
+          type="button"
+          class="secondary"
+          id="exportDialogDoneBtn"
+          commandfor="exportDialog"
+          command="close"
+        >
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../storage/">Storage</a>
+      </span>
+      <span>100% client-side WebGPU + optional CPU WASM · Zero camera/mic · Zero bytes uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initPaperReader } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initPaperReader({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
