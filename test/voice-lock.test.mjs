@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 import {
   BACKCHANNEL_SIZE_MB,
@@ -412,7 +413,7 @@ test("showcases/voice-lock static invariants: zero .innerHTML, zero hex, zero 99
   assert.ok(parsedManifest.file_handlers[0].accept["audio/wav"]);
   assert.match(iconSvg, /<svg\b/);
 
-  // Every show-code panel points to a real file with valid data-lines bounds
+  // Every show-code panel points to a real file with valid data-lines bounds & balanced JS syntax
   const panels = [
     ...html.matchAll(
       /<details\b[^>]*class="show-code"[^>]*data-src="([^"]+)"[^>]*data-lines="(\d+)-(\d+)"/g,
@@ -422,12 +423,18 @@ test("showcases/voice-lock static invariants: zero .innerHTML, zero hex, zero 99
   for (const [, src, startStr, endStr] of panels) {
     const abs = resolve(DIR, src);
     assert.ok(existsSync(abs), `show-code data-src missing: ${src}`);
-    const totalLines = readFileSync(abs, "utf8").split("\n").length;
+    const lines = readFileSync(abs, "utf8").split("\n");
+    const totalLines = lines.length;
     const start = Number(startStr);
     const end = Number(endStr);
     assert.ok(
       start >= 1 && end >= start && end <= totalLines,
       `invalid data-lines ${start}-${end} for ${src} (${totalLines} lines)`,
+    );
+    const snippet = lines.slice(start - 1, end).join("\n").replace(/^\s*export\s+/, "");
+    assert.doesNotThrow(
+      () => new vm.Script(snippet),
+      `show-code snippet ${src}:${start}-${end} must be syntactically balanced`,
     );
   }
 

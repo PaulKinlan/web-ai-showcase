@@ -902,25 +902,39 @@ export function initVoiceLockBooth({
         ctx.stroke();
       }
 
-      // Overlay Pipecat barge-in / backchannel markers on bottom lane
+      // Overlay Pipecat barge-in / backchannel markers on bottom lane (collision-free labels on narrow screens)
       if (state.lockedPolicy) {
+        ctx.font = `600 9px ${tokens.mono}`;
+        let lastLabelRightX = -Infinity;
+        const maxRightX = padL + plotW - 2;
         for (const ev of state.lockedPolicy.events) {
           const ex = padL + (ev.triggerSec / dur) * plotW;
-          ctx.strokeStyle = ev.type === "barge-in" ? tokens.bad : tokens.good;
+          const color = ev.type === "barge-in" ? tokens.bad : tokens.good;
+          ctx.strokeStyle = color;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(ex, botTop + 14);
           ctx.lineTo(ex, cssH - padB);
           ctx.stroke();
 
-          ctx.fillStyle = ev.type === "barge-in" ? tokens.bad : tokens.good;
-          ctx.font = `600 9px ${tokens.mono}`;
-          ctx.textAlign = ex > padL + plotW - 72 ? "right" : "left";
-          ctx.fillText(
-            ev.type === "barge-in" ? "BARGE-IN" : "BACKCHANNEL",
-            ex + (ex > padL + plotW - 72 ? -4 : 4),
-            cssH - padB - 4,
-          );
+          const label = ev.type === "barge-in" ? "BARGE-IN" : "BACKCHANNEL";
+          const labelW = ctx.measureText(label).width;
+          let drawX = ex + 4;
+          let align = "left";
+          let labelLeft = drawX;
+          let labelRight = drawX + labelW;
+          if (labelRight > maxRightX) {
+            drawX = ex - 4;
+            align = "right";
+            labelRight = drawX;
+            labelLeft = drawX - labelW;
+          }
+          if (labelLeft >= Math.max(padL + 2, lastLabelRightX + 6) && labelRight <= maxRightX) {
+            ctx.fillStyle = color;
+            ctx.textAlign = align;
+            ctx.fillText(label, drawX, cssH - padB - 4);
+            lastLabelRightX = labelRight;
+          }
         }
       }
     } else if (state.viewMode === "spectrogram") {
