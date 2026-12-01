@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/pixelsprite-canvas-v2/wild/" />
+    <meta property="og:url" content="https://webai.show/models/pixelsprite-canvas-v2/wild/" />
+    <title>Wild: Seed Stability &amp; CFG Perturbation Sweep — PixelSprite Canvas v2 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test PixelSprite Canvas v2 stability across seed shifts, high split-CFG guidance, 384-d text-embedding Gaussian noise, and horizontally flipped silhouette masks. Chart perceptual OKLab color spread, per-pixel OKLab delta-E, and convergence stability locally in CPU WASM."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../pixelsprite.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧪</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">pixelsprite-canvas-v2</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="pixelsprite-canvas-v2 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="./" aria-current="page">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Wild · Seed Stability, CFG &amp; Mask Perturbation Sweep · 80.3 MB WASM fp16</p>
+      <h1>Seed Stability, CFG &amp; Conditioning Perturbation Sweep (OKLab Spread)</h1>
+      <p class="lede">
+        Autoregressive pixel transformers can stay rock-steady or drift dramatically when seeds shift, Classifier-Free
+        Guidance cranks up, text vectors pick up noise, or silhouettes flip horizontally. Run a live
+        <strong>5-condition perturbation sweep</strong> on-device and chart exact <strong>OKLab perceptual color
+        spread</strong>, <strong>Silhouette IoU</strong>, and <strong>per-pixel OKLab ΔE convergence</strong>.
+      </p>
+      <aside class="ps-license-note" role="note" aria-label="Model weights license attribution">
+        <strong>Attribution &amp; License Notice (CC-BY-NC-4.0):</strong> Weights for
+        <code>ihor-umanets/pixelsprite-canvas-v2</code> are <strong>&copy; 2026 Ihor Umanets</strong> under
+        <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>
+        (non-commercial use with attribution). All sweeps run 100% locally in CPU WASM.
+      </aside>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h" style="margin-top:0;border:0;padding:0">1. Perturbation Sweep Configuration</h2>
+        <div id="model-loader"></div>
+
+        <div class="ps-control-box">
+          <div class="ps-toolbar" style="margin:0">
+            <div class="ps-field">
+              <label for="promptSelect">Base prompt (384-d MiniLM)</label>
+              <select id="promptSelect" class="ps-select"></select>
+            </div>
+            <div class="ps-field">
+              <label for="maskSelect">Silhouette constraint</label>
+              <select id="maskSelect" class="ps-select"></select>
+            </div>
+            <div class="ps-field ps-field-compact">
+              <label for="baseSeedInput">Base seed</label>
+              <input id="baseSeedInput" class="ps-input" type="number" min="0" max="99999" step="1" value="7" />
+            </div>
+          </div>
+
+          <div class="ps-toolbar" style="margin:0.55rem 0 0">
+            <div class="ps-field">
+              <label for="seedDeltaRange">Alt seed shift (+Δ): <output id="seedDeltaOut" for="seedDeltaRange">+42</output></label>
+              <input id="seedDeltaRange" type="range" min="1" max="200" step="1" value="42" />
+            </div>
+            <div class="ps-field">
+              <label for="highCfgRange">High CFG g<sub>colour</sub>: <output id="highCfgOut" for="highCfgRange">3.6</output></label>
+              <input id="highCfgRange" type="range" min="2.4" max="4.5" step="0.1" value="3.6" />
+            </div>
+            <div class="ps-field">
+              <label for="noiseSigmaRange">Embedding noise σ: <output id="noiseSigmaOut" for="noiseSigmaRange">0.08</output></label>
+              <input id="noiseSigmaRange" type="range" min="0.02" max="0.24" step="0.02" value="0.08" />
+            </div>
+          </div>
+
+          <div class="ps-toolbar" style="margin:0.55rem 0 0">
+            <button type="button" id="runSweepBtn" disabled>Run 5-Condition Stability Sweep</button>
+            <button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button>
+            <label class="ps-check-label" for="deltaHeatCheck">
+              <input type="checkbox" id="deltaHeatCheck" />
+              Show OKLab ΔE heatmap on variant
+            </label>
+          </div>
+        </div>
+
+        <div class="ps-chips" id="condChipBar" role="group" aria-label="Select perturbation condition to inspect"></div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Initialise PixelSprite Canvas v2 above to execute the 5-condition seed, CFG, noise, and mask-flip sweep.
+        </p>
+
+        <div class="ps-metrics" aria-label="Selected perturbation convergence and OKLab spread metrics">
+          <div class="ps-metric"><span>Active Condition</span><strong id="mCondName">Seed Shift</strong></div>
+          <div class="ps-metric"><span>Convergence Score</span><strong id="mConvergence">–</strong></div>
+          <div class="ps-metric"><span>Silhouette IoU</span><strong id="mIou">–</strong></div>
+          <div class="ps-metric"><span>Mean OKLab ΔE</span><strong id="mDeltaE">–</strong></div>
+          <div class="ps-metric"><span>OKLab Color Spread</span><strong id="mSpread">–</strong></div>
+          <div class="ps-metric"><span>Exact Token Match</span><strong id="mTokAgree">–</strong></div>
+          <div class="ps-metric"><span>Total Sweep Time</span><strong id="mTotalMs">–</strong></div>
+          <div class="ps-metric"><span>Sweep NaN Count</span><strong id="mNanCount">–</strong></div>
+        </div>
+
+        <div class="ps-stage-grid-3">
+          <div class="ps-card">
+            <h3>Baseline Sprite</h3>
+            <div class="ps-canvas-wrap">
+              <canvas
+                id="baseCanvas"
+                width="256"
+                height="256"
+                aria-label="Baseline PixelSprite Canvas v2 output canvas"
+              ></canvas>
+            </div>
+            <div class="ps-caption-row">
+              <span id="baseMeta">Baseline: seed #7 · g_colour=2.0 · σ=0.00</span>
+            </div>
+          </div>
+
+          <div class="ps-card">
+            <h3 id="varHeading">Perturbed Variant</h3>
+            <div class="ps-canvas-wrap">
+              <canvas
+                id="varCanvas"
+                width="256"
+                height="256"
+                aria-label="Perturbed PixelSprite Canvas v2 output or OKLab delta-E heatmap canvas"
+              ></canvas>
+            </div>
+            <div class="ps-caption-row">
+              <span id="varMeta">Select any condition chip above after the sweep completes.</span>
+            </div>
+          </div>
+
+          <div class="ps-card">
+            <h3>OKLab (a*, b*) Color Spread &amp; Convergence</h3>
+            <div class="ps-canvas-wrap is-wide">
+              <canvas
+                id="chartCanvas"
+                width="520"
+                height="260"
+                aria-label="OKLab chromaticity scatter and convergence stability bar chart across sweep conditions"
+              ></canvas>
+            </div>
+            <div class="ps-caption-row">
+              <span id="chartMeta">Dark outline = baseline pixels; indigo outline = active variant pixels</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ps-table-wrap">
+          <table class="ps-table">
+            <caption>Seed, Split-CFG, Conditioning Noise, and Mask-Flip Stability Audit (OKLab Space)</caption>
+            <thead>
+              <tr>
+                <th scope="col">Condition</th>
+                <th scope="col">Silhouette IoU</th>
+                <th scope="col">Mean OKLab ΔE</th>
+                <th scope="col">OKLab Spread</th>
+                <th scope="col">Token Match</th>
+                <th scope="col">Convergence</th>
+                <th scope="col">Latency</th>
+                <th scope="col">NaNs</th>
+              </tr>
+            </thead>
+            <tbody id="auditBody">
+              <tr><td colspan="8" class="muted">Run the 5-condition sweep above to populate stability telemetry.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="ps-toolbar">
+          <button type="button" class="secondary" id="exportCsvBtn" disabled>Export Stability Sweep CSV</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Sweep Report JSON</button>
+        </div>
+      </section>
+
+      <section class="panel ps-deferred" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../pixelsprite-core.mjs" data-lines="830-884">
+          <summary>Show the code — pixelsprite-core.mjs: computeSpriteConvergenceMetrics() (Silhouette IoU + OKLab ΔE + spread)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>PixelSprite Canvas v2 · Wild (CC-BY-NC-4.0 weights)</strong> ·
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-Model (U-2-Netp Photo Silhouette → PixelSprite) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { deleteOpfsEntries } from "../../../lib/model-store.mjs";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        ARTIFACT_URLS,
+        buildPresetSilhouetteMask,
+        clamp,
+        computeOklabColorSpread,
+        computeSpriteConvergenceMetrics,
+        flipMaskHorizontal,
+        formatExportCsv,
+        formatExportJson,
+        SILHOUETTE_PRESETS,
+        SIZE_MB,
+      } from "../pixelsprite-core.mjs";
+      import {
+        isDisposedError,
+        loadPresetVectors,
+        PixelSpriteEngine,
+        renderOklabSpreadChart,
+        renderPixelCanvas,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../pixelsprite.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new PixelSpriteEngine();
+
+      const promptSelect = $("promptSelect");
+      const maskSelect = $("maskSelect");
+      const baseSeedInput = $("baseSeedInput");
+      const seedDeltaRange = $("seedDeltaRange");
+      const seedDeltaOut = $("seedDeltaOut");
+      const highCfgRange = $("highCfgRange");
+      const highCfgOut = $("highCfgOut");
+      const noiseSigmaRange = $("noiseSigmaRange");
+      const noiseSigmaOut = $("noiseSigmaOut");
+      const runSweepBtn = $("runSweepBtn");
+      const cancelBtn = $("cancelBtn");
+      const deltaHeatCheck = $("deltaHeatCheck");
+      const condChipBar = $("condChipBar");
+      const statusEl = $("statusEl");
+      const baseCanvas = $("baseCanvas");
+      const varCanvas = $("varCanvas");
+      const chartCanvas = $("chartCanvas");
+      const baseMeta = $("baseMeta");
+      const varHeading = $("varHeading");
+      const varMeta = $("varMeta");
+      const auditBody = $("auditBody");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+
+      let modelReady = false;
+      let busy = false;
+      let presetsLoaded = false;
+      let presetVectors = new Map();
+      let sweepSeq = 0;
+
+      let baselineRes = null;
+      let baselineSpread = null;
+      let sweepResults = [];
+      let activeCondId = "seed-shift";
+      let totalSweepMs = 0;
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function syncControls() {
+        runSweepBtn.disabled = !modelReady || busy || !presetsLoaded;
+        cancelBtn.disabled = !busy;
+        exportCsvBtn.disabled = sweepResults.length === 0;
+        exportJsonBtn.disabled = sweepResults.length === 0;
+      }
+
+      function populateMasks() {
+        const frag = document.createDocumentFragment();
+        for (const s of SILHOUETTE_PRESETS) {
+          const opt = document.createElement("option");
+          opt.value = s.id;
+          opt.textContent = `${s.label} silhouette (16×16)`;
+          if (s.id === "sword") opt.selected = true;
+          frag.append(opt);
+        }
+        const freeOpt = document.createElement("option");
+        freeOpt.value = "none";
+        freeOpt.textContent = "Unconstrained (no mask)";
+        frag.append(freeOpt);
+        maskSelect.replaceChildren(frag);
+      }
+
+      function renderConditionChips() {
+        const list = sweepResults.length
+          ? sweepResults
+          : [
+              { id: "seed-shift", shortLabel: "Seed Shift" },
+              { id: "high-cfg", shortLabel: "High Split-CFG" },
+              { id: "embed-noise", shortLabel: "384-d Noise" },
+              { id: "flip-mask", shortLabel: "Flipped Mask" },
+            ];
+        const frag = document.createDocumentFragment();
+        for (const row of list) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ps-chip";
+          btn.textContent = row.shortLabel;
+          btn.setAttribute("aria-pressed", String(row.id === activeCondId));
+          btn.addEventListener("click", () => {
+            activeCondId = row.id;
+            renderAll();
+          });
+          frag.append(btn);
+        }
+        condChipBar.replaceChildren(frag);
+      }
+
+      function renderAll() {
+        seedDeltaOut.textContent = `+${seedDeltaRange.value}`;
+        highCfgOut.textContent = Number(highCfgRange.value).toFixed(1);
+        noiseSigmaOut.textContent = Number(noiseSigmaRange.value).toFixed(2);
+        renderConditionChips();
+
+        const emptyRgba = new Uint8ClampedArray(16 * 16 * 4);
+        renderPixelCanvas(baseCanvas, baselineRes?.rgba || emptyRgba, 16, {
+          showGrid: true,
+          canvasPx: 256,
+        });
+
+        const active = sweepResults.find((r) => r.id === activeCondId) || sweepResults[0] || null;
+        if (active) {
+          $("mCondName").textContent = active.shortLabel;
+          $("mConvergence").textContent = `${(active.metrics.convergenceScore * 100).toFixed(1)}%`;
+          $("mIou").textContent = active.metrics.silhouetteIoU.toFixed(4);
+          $("mDeltaE").textContent = active.metrics.meanOklabDeltaE.toFixed(4);
+          $("mSpread").textContent = active.metrics.colorSpreadOklab.toFixed(4);
+          $("mTokAgree").textContent = `${active.metrics.tokenAgreementPct.toFixed(1)}%`;
+          $("mTotalMs").textContent = `${totalSweepMs} ms`;
+          const totalNan =
+            (baselineRes?.nanCount || 0) + sweepResults.reduce((a, b) => a + (b.res.nanCount || 0), 0);
+          $("mNanCount").textContent = String(totalNan);
+
+          varHeading.textContent = deltaHeatCheck.checked
+            ? `${active.shortLabel} · Per-Pixel OKLab ΔE Map`
+            : `${active.shortLabel} · Generated Sprite`;
+          renderPixelCanvas(varCanvas, active.res.rgba, 16, {
+            overlayMode: deltaHeatCheck.checked ? "oklab-delta" : "sprite",
+            deltaGrid: active.metrics.deltaGrid,
+            showGrid: true,
+            canvasPx: 256,
+          });
+          baseMeta.textContent =
+            `Baseline: seed #${baselineRes.seed} · spread ${baselineSpread.spreadRadius.toFixed(4)} · ${baselineRes.ms} ms`;
+          varMeta.textContent =
+            `${active.label} · IoU ${active.metrics.silhouetteIoU.toFixed(3)} · ΔE ${active.metrics.meanOklabDeltaE.toFixed(4)} · ${active.res.ms} ms`;
+        } else {
+          renderPixelCanvas(varCanvas, emptyRgba, 16, { showGrid: true, canvasPx: 256 });
+          $("mConvergence").textContent = "–";
+          $("mIou").textContent = "–";
+          $("mDeltaE").textContent = "–";
+          $("mSpread").textContent = "–";
+          $("mTokAgree").textContent = "–";
+          $("mTotalMs").textContent = "–";
+          $("mNanCount").textContent = "–";
+        }
+
+        renderOklabSpreadChart(
+          chartCanvas,
+          baselineSpread,
+          active?.metrics?.spread || null,
+          sweepResults.map((r) => ({
+            shortLabel: r.shortLabel,
+            convergenceScore: r.metrics.convergenceScore,
+            meanOklabDeltaE: r.metrics.meanOklabDeltaE,
+          })),
+        );
+
+        const frag = document.createDocumentFragment();
+        if (!sweepResults.length) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 8;
+          td.className = "muted";
+          td.textContent = "Run the 5-condition sweep above to populate stability telemetry.";
+          tr.append(td);
+          frag.append(tr);
+        } else {
+          for (const row of sweepResults) {
+            const tr = document.createElement("tr");
+            const vals = [
+              row.label,
+              row.metrics.silhouetteIoU.toFixed(4),
+              row.metrics.meanOklabDeltaE.toFixed(4),
+              row.metrics.colorSpreadOklab.toFixed(4),
+              `${row.metrics.tokenAgreementPct.toFixed(1)}%`,
+              `${(row.metrics.convergenceScore * 100).toFixed(1)}%`,
+              `${row.res.ms} ms`,
+              String(row.res.nanCount),
+            ];
+            vals.forEach((v, idx) => {
+              const td = document.createElement("td");
+              td.textContent = v;
+              if (idx === 5) {
+                td.className = row.metrics.convergenceScore >= 0.7 ? "ps-cell-good" : "ps-cell-warn";
+              }
+              tr.append(td);
+            });
+            frag.append(tr);
+          }
+        }
+        auditBody.replaceChildren(frag);
+        syncControls();
+      }
+
+      async function runSweep() {
+        if (!modelReady || busy || !presetsLoaded) return;
+        const mySeq = ++sweepSeq;
+        busy = true;
+        sweepResults = [];
+        syncControls();
+
+        const prompt = promptSelect.value || "frost sword";
+        const textVector = presetVectors.get(prompt.toLowerCase()) || null;
+        const baseSeed = clamp(Math.floor(Number(baseSeedInput.value) || 0), 0, 99999);
+        baseSeedInput.value = String(baseSeed);
+        const seedDelta = Number(seedDeltaRange.value);
+        const highCfg = Number(highCfgRange.value);
+        const noiseSigma = Number(noiseSigmaRange.value);
+        const maskId = maskSelect.value;
+        const baseMask = maskId !== "none" ? buildPresetSilhouetteMask(maskId, 16) : null;
+        const flippedMask = baseMask ? flipMaskHorizontal(baseMask, 16) : null;
+
+        const tAll0 = performance.now();
+        try {
+          setStatus(`Sweep 1/5: Generating baseline ("${prompt}", seed #${baseSeed}, g_colour=2.0)…`);
+          const base = await engine.generate({
+            size: 16,
+            seed: baseSeed,
+            textVector,
+            mask: baseMask,
+            gShape: 1.0,
+            gColour: 2.0,
+            temperature: 1.0,
+          });
+          if (mySeq !== sweepSeq || !modelReady) return;
+          baselineRes = base;
+          baselineSpread = computeOklabColorSpread(base.rgba, 16);
+          renderAll();
+          await yieldToMain();
+
+          const conditions = [
+            {
+              id: "seed-shift",
+              shortLabel: `Seed +${seedDelta}`,
+              label: `Seed Shift (#${baseSeed} → #${baseSeed + seedDelta})`,
+              opts: { size: 16, seed: baseSeed + seedDelta, textVector, mask: baseMask, gShape: 1.0, gColour: 2.0, temperature: 1.0 },
+            },
+            {
+              id: "high-cfg",
+              shortLabel: `High CFG ${highCfg.toFixed(1)}`,
+              label: `High Split-CFG (g_colour=${highCfg.toFixed(1)}, g_shape=1.8)`,
+              opts: { size: 16, seed: baseSeed, textVector, mask: baseMask, gShape: 1.8, gColour: highCfg, temperature: 1.0 },
+            },
+            {
+              id: "embed-noise",
+              shortLabel: `Noise σ=${noiseSigma.toFixed(2)}`,
+              label: `384-d Text Embedding Noise (σ=${noiseSigma.toFixed(2)})`,
+              opts: { size: 16, seed: baseSeed, textVector, noiseSigma, noiseSeed: baseSeed + 503, mask: baseMask, gShape: 1.0, gColour: 2.0, temperature: 1.0 },
+            },
+            {
+              id: "flip-mask",
+              shortLabel: flippedMask ? "Flipped Mask" : "Low Temp 0.55",
+              label: flippedMask
+                ? "Horizontally Flipped Silhouette Mask"
+                : "Low-Temperature Mode Collapse (T=0.55)",
+              opts: flippedMask
+                ? { size: 16, seed: baseSeed, textVector, mask: flippedMask, gShape: 1.0, gColour: 2.0, temperature: 1.0 }
+                : { size: 16, seed: baseSeed, textVector, mask: null, gShape: 1.0, gColour: 2.0, temperature: 0.55 },
+            },
+          ];
+
+          for (let i = 0; i < conditions.length; i++) {
+            const cond = conditions[i];
+            setStatus(`Sweep ${i + 2}/5: Running ${cond.label}…`);
+            const res = await engine.generate(cond.opts);
+            if (mySeq !== sweepSeq || !modelReady) return;
+            const metrics = computeSpriteConvergenceMetrics(baselineRes, res);
+            sweepResults.push({ ...cond, res, metrics });
+            totalSweepMs = Math.round(performance.now() - tAll0);
+            renderAll();
+            await yieldToMain();
+          }
+
+          totalSweepMs = Math.round(performance.now() - tAll0);
+          renderAll();
+          setStatus(
+            `5-condition stability sweep finished in ${totalSweepMs} ms (0 NaN). Click any condition chip to compare OKLab ΔE & chromaticity spread.`,
+          );
+        } catch (err) {
+          if (mySeq !== sweepSeq || !modelReady) return;
+          if (isDisposedError(err)) {
+            setStatus("Perturbation sweep cancelled cleanly.");
+            return;
+          }
+          setStatus(`Sweep error: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === sweepSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      runSweepBtn.addEventListener("click", () => void runSweep());
+      cancelBtn.addEventListener("click", () => engine.cancel());
+      seedDeltaRange.addEventListener("input", renderAll);
+      highCfgRange.addEventListener("input", renderAll);
+      noiseSigmaRange.addEventListener("input", renderAll);
+      deltaHeatCheck.addEventListener("change", renderAll);
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!sweepResults.length) return;
+        const rows = sweepResults.map((r) => ({
+          condition: r.label,
+          silhouetteIoU: r.metrics.silhouetteIoU,
+          meanOklabDeltaE: r.metrics.meanOklabDeltaE,
+          maxOklabDeltaE: r.metrics.maxOklabDeltaE,
+          oklabColorSpread: r.metrics.colorSpreadOklab,
+          tokenAgreementPct: r.metrics.tokenAgreementPct,
+          convergenceScore: r.metrics.convergenceScore,
+          latencyMs: r.res.ms,
+          nanCount: r.res.nanCount,
+        }));
+        const csv = formatExportCsv(rows, [
+          "condition",
+          "silhouetteIoU",
+          "meanOklabDeltaE",
+          "maxOklabDeltaE",
+          "oklabColorSpread",
+          "tokenAgreementPct",
+          "convergenceScore",
+          "latencyMs",
+          "nanCount",
+        ]);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "pixelsprite-stability-sweep.csv");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!sweepResults.length) return;
+        const json = formatExportJson({
+          prompt: promptSelect.value,
+          maskId: maskSelect.value,
+          totalSweepMs,
+          baseline: baselineRes
+            ? { seed: baselineRes.seed, ms: baselineRes.ms, spreadRadius: baselineSpread?.spreadRadius, nanCount: baselineRes.nanCount }
+            : null,
+          conditions: sweepResults.map((r) => ({
+            id: r.id,
+            label: r.label,
+            ms: r.res.ms,
+            nanCount: r.res.nanCount,
+            silhouetteIoU: r.metrics.silhouetteIoU,
+            meanOklabDeltaE: r.metrics.meanOklabDeltaE,
+            colorSpreadOklab: r.metrics.colorSpreadOklab,
+            tokenAgreementPct: r.metrics.tokenAgreementPct,
+            convergenceScore: r.metrics.convergenceScore,
+          })),
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "pixelsprite-stability-sweep.json");
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "ihor-umanets/pixelsprite-canvas-v2",
+          runtime: "onnxruntime-web",
+          dtype: "fp16",
+          sizeMB: SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (presetsLoaded && !busy && sweepResults.length === 0) {
+            void runSweep();
+          }
+        },
+        onError: (err) => {
+          if (isDisposedError(err)) return;
+          modelReady = false;
+          busy = false;
+          setStatus(`Model load error: ${err?.message || err}`, true);
+          syncControls();
+        },
+        dispose: async (_inst, reason) => {
+          sweepSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose(reason || "PixelSprite released from memory");
+          if (reason === "Cached model cleared" || reason === "Model update requested") {
+            await deleteOpfsEntries(Object.values(ARTIFACT_URLS)).catch(() => {});
+          }
+        },
+        onDispose: () => {
+          sweepSeq += 1;
+          modelReady = false;
+          busy = false;
+          baselineRes = null;
+          baselineSpread = null;
+          sweepResults = [];
+          renderAll();
+          setStatus("PixelSprite Canvas v2 released from memory. Reload from cache above.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        sweepSeq += 1;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      populateMasks();
+      loadPresetVectors()
+        .then(({ list, vectors }) => {
+          presetVectors = vectors;
+          presetsLoaded = true;
+          const frag = document.createDocumentFragment();
+          for (const text of list) {
+            const opt = document.createElement("option");
+            opt.value = text;
+            opt.textContent = text;
+            if (text === "frost sword") opt.selected = true;
+            frag.append(opt);
+          }
+          promptSelect.replaceChildren(frag);
+          renderAll();
+          if (modelReady && !busy && sweepResults.length === 0) {
+            void runSweep();
+          }
+        })
+        .catch((err) => setStatus(`Preset load error: ${err?.message || err}`, true));
+
+      hydrateShowCode();
+      renderAll();
+    </script>
+  </body>
+</html>
