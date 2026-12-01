@@ -592,6 +592,12 @@ const LOCAL_ICON_SVG_HOSTS = new Set([
   "tone.webai.show",
   "plates.webai.show",
   "readalong.webai.show",
+  "imagine.webai.show",
+  "upscale.webai.show",
+  "coach.webai.show",
+  "captions.webai.show",
+  "arena.webai.show",
+  "arcade.webai.show",
 ]);
 
 const EXPECTED_SUBDOMAINS = Object.freeze({
@@ -917,6 +923,48 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["text/plain", "text/markdown", "application/json"],
     sampleLocalFile: "app.js",
   },
+  "imagine.webai.show": {
+    mount: "/showcases/imagine-studio",
+    name: "Imagine Studio — Emoji & Compact Text-to-Image Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "upscale.webai.show": {
+    mount: "/showcases/upscale-lab",
+    name: "4× Upscale, Deblur & Rescue Darkroom · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "coach.webai.show": {
+    mount: "/showcases/sports-coach",
+    name: "Sports Form Coach — Multi-Athlete Pose & Optical Flow Analyzer · Web AI Showcase",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/*", "video/*"],
+    sampleLocalFile: "app.js",
+  },
+  "captions.webai.show": {
+    mount: "/showcases/live-captions",
+    name: "Live Diarizer & 88-Language Punctuator · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/webm", "audio/ogg"],
+    sampleLocalFile: "app.js",
+  },
+  "arena.webai.show": {
+    mount: "/showcases/arch-arena",
+    name: "Pocket Architecture Arena — Mamba-2, 1-Bit & Compact Transformers · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
+  "arcade.webai.show": {
+    mount: "/showcases/rl-arcade",
+    name: "Neural RL Policy Sandbox — Decision Transformer Hopper · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -1023,13 +1071,14 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["3d.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "narrator.webai.show", "stickers.webai.show", "vault.webai.show"],
+    ["3d.webai.show", "coach.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "narrator.webai.show", "stickers.webai.show", "vault.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(
     micSelfHosts.sort(),
     [
       "beats.webai.show",
+      "captions.webai.show",
       "copilot.webai.show",
       "dub.webai.show",
       "foley.webai.show",
