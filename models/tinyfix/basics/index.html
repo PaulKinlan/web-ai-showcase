@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/tinyfix/basics/" />
+    <meta property="og:url" content="https://webai.show/models/tinyfix/basics/" />
+    <title>Basics: Context-Window Sensitivity Lab (TinyFix) · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Probe paperweight/tinyfix's 16-word left + 4-word right bidirectional GRU live in CPU WASM: watch how swapping left and right surrounding words flips the top-1 candidate and raw output logits."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../tinyfix.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>✎</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to context-window sensitivity lab</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">tinyfix</a>
+      <span aria-hidden="true">/</span>
+      <span>Basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Bidirectional Context Window · 16 Left + 4 Right · WASM · quint8 · 3.55 MB · MIT</p>
+      <h1>Context-Window Sensitivity Lab</h1>
+      <p class="lede">
+        Hold the <strong>same typed word</strong> constant (<code>form</code>, <code>their</code>,
+        <code>to</code>, <code>your</code>, <code>its</code>) across two different surrounding
+        sentences and inspect how <code>paperweight/tinyfix</code>'s left-to-right (16 words) and
+        right-to-left (4 words) GRUs flip the top-1 candidate and raw logits in real time.
+      </p>
+      <nav class="ladder-nav" aria-label="tinyfix use-case ladder">
+        <a href="../">Overview</a>
+        <a href="./" aria-current="page">Basics: Context Lab</a>
+        <a href="../practical/">Practical: Batch Queue</a>
+        <a href="../wild/">Wild: Stress Matrix</a>
+        <a href="../multi-model/">Multi-model: Sentiment Pipeline</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel tf-workspace" aria-labelledby="lab-h">
+        <h2 id="lab-h" style="margin-top: 0">1 · Minimal-Pair Bidirectional Context Probe</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="tf-preset-row" id="pair-row" role="group" aria-label="Homophone and real-word minimal pairs"></div>
+        <p class="tf-note" id="pair-note"></p>
+
+        <div class="tf-controls-grid">
+          <div class="tf-field">
+            <label for="target-word">Typed word at slot (held constant in A &amp; B)</label>
+            <input id="target-word" type="text" value="form" />
+          </div>
+
+          <div class="tf-field">
+            <label for="right-limit">
+              Right-to-left GRU lookahead: <output id="right-limit-out" for="right-limit">4 words (full)</output>
+            </label>
+            <input id="right-limit" type="range" min="0" max="4" step="1" value="4" />
+          </div>
+        </div>
+
+        <div class="tf-compare-grid">
+          <div class="tf-card">
+            <h3>Context A</h3>
+            <div class="tf-field">
+              <label for="left-a">Left context A (up to 16 words before slot)</label>
+              <input id="left-a" type="text" />
+            </div>
+            <div class="tf-field">
+              <label for="right-a">Right context A (up to 4 words after slot)</label>
+              <input id="right-a" type="text" />
+            </div>
+          </div>
+
+          <div class="tf-card">
+            <h3>Context B</h3>
+            <div class="tf-field">
+              <label for="left-b">Left context B (up to 16 words before slot)</label>
+              <input id="left-b" type="text" />
+            </div>
+            <div class="tf-field">
+              <label for="right-b">Right context B (up to 4 words after slot)</label>
+              <input id="right-b" type="text" />
+            </div>
+          </div>
+        </div>
+
+        <div class="tf-toolbar" role="group" aria-label="Probe actions">
+          <button id="probe-btn" type="button" disabled>Probe both contexts</button>
+          <button id="swap-btn" type="button" class="secondary" disabled>Swap A ↔ B</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise paperweight/tinyfix to run live bidirectional GRU probes.
+        </p>
+        <p id="err-status" class="status err" role="alert" aria-live="assertive" hidden></p>
+
+        <div class="tf-metrics" aria-label="Context flip summary">
+          <div class="tf-metric is-good"><span>Context A top-1</span><strong id="m-top-a">–</strong></div>
+          <div class="tf-metric"><span>Context A margin</span><strong id="m-margin-a">–</strong></div>
+          <div class="tf-metric is-good"><span>Context B top-1</span><strong id="m-top-b">–</strong></div>
+          <div class="tf-metric"><span>Context B margin</span><strong id="m-margin-b">–</strong></div>
+          <div class="tf-metric"><span>Top-1 flipped?</span><strong id="m-flipped">–</strong></div>
+          <div class="tf-metric"><span>Lookahead</span><strong id="m-lookahead">4 words</strong></div>
+          <div class="tf-metric"><span>NaN / Latency</span><strong id="m-perf">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel tf-workspace" aria-labelledby="compare-h">
+        <h2 id="compare-h" style="margin-top: 0">2 · Raw GRU Logits &amp; Tensor Windows</h2>
+
+        <div class="tf-canvas-frame">
+          <canvas
+            id="compare-canvas"
+            class="tf-chart-canvas"
+            width="640"
+            height="196"
+            aria-label="Grouped horizontal bar chart comparing Context A and Context B raw GRU candidate logits"
+          ></canvas>
+          <p class="tf-canvas-caption">
+            Indigo bars = Context A raw GRU logits; green bars = Context B raw GRU logits for the exact same target word.
+            Lower the right-to-left lookahead slider to 0 words to see how removing future context weakens or breaks disambiguation.
+          </p>
+        </div>
+
+        <div class="tf-compare-grid">
+          <div class="tf-card">
+            <h3 id="title-a">Context A candidates</h3>
+            <p class="tf-note" id="verdict-a"></p>
+            <div class="tf-cand-list" id="cands-a"></div>
+            <p class="tf-note" style="font-family: var(--font-mono); font-size: 0.76rem">
+              Non-pad left tokens → [SLOT] → right tokens fed into <code>wrong-word.onnx</code>:
+            </p>
+            <div class="tf-window-strip" id="win-a"></div>
+          </div>
+
+          <div class="tf-card">
+            <h3 id="title-b">Context B candidates</h3>
+            <p class="tf-note" id="verdict-b"></p>
+            <div class="tf-cand-list" id="cands-b"></div>
+            <p class="tf-note" style="font-family: var(--font-mono); font-size: 0.76rem">
+              Non-pad left tokens → [SLOT] → right tokens fed into <code>wrong-word.onnx</code>:
+            </p>
+            <div class="tf-window-strip" id="win-b"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top: 0">See inside the code</h2>
+        <details class="show-code" data-src="../worker.js" data-lines="402-424">
+          <summary>Show the code — worker.js: runGruBatch() (int64 left[B,16], right[B,4], candidates[B,9] ORT run)</summary>
+        </details>
+        <details class="show-code" data-src="../worker.js" data-lines="524-594">
+          <summary>Show the code — worker.js: checkContextSwap() (bidirectional neighbor lookup &amp; margin scoring)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Live <code>wrong-word.onnx</code> bidirectional GRU probing on CPU WASM (<code>paperweight/tinyfix</code>, MIT).
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import { BASICS_MINIMAL_PAIRS, TINYFIX_SIZE_MB } from "../tinyfix-core.mjs";
+      import {
+        bindThemeRedraw,
+        drawContextCompareCanvas,
+        el,
+        fmtSigned,
+        isCancelledError,
+        renderCandidateBars,
+        TinyFixEngine,
+      } from "../tinyfix.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new TinyFixEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let lastResA = null;
+      let lastResB = null;
+
+      function setStatus(msg) {
+        $("status").textContent = msg;
+      }
+
+      function setError(msg) {
+        const node = $("err-status");
+        node.hidden = !msg;
+        node.textContent = msg || "";
+      }
+
+      function syncControls() {
+        const hasTarget = Boolean($("target-word").value.trim());
+        $("probe-btn").disabled = !modelReady || busy || !hasTarget;
+        $("swap-btn").disabled = busy;
+      }
+
+      function renderWindowStrip(container, res) {
+        const frag = document.createDocumentFragment();
+        const nonPadLeft = (res.leftTokens || []).filter((t) => t.token !== "<pad>");
+        for (const t of nonPadLeft) {
+          frag.append(
+            el(
+              "span",
+              { className: `tf-tok-chip${t.id < 5 ? " is-special" : ""}` },
+              el("span", { textContent: t.token }),
+              el("span", { className: "tf-tok-id", textContent: `#${t.id}` }),
+            ),
+          );
+        }
+        frag.append(
+          el(
+            "span",
+            { className: "tf-tok-chip is-target" },
+            el("span", { textContent: `[${res.targetWord}]` }),
+            el("span", { className: "tf-tok-id", textContent: `#${res.typedId}` }),
+          ),
+        );
+        const rightToks = res.rightTokensForward || [];
+        if (rightToks.length === 0) {
+          frag.append(el("span", { className: "tf-tok-chip is-pad", textContent: "(0 right tokens)" }));
+        } else {
+          for (const t of rightToks) {
+            frag.append(
+              el(
+                "span",
+                { className: `tf-tok-chip${t.id < 5 ? " is-special" : ""}` },
+                el("span", { textContent: t.token }),
+                el("span", { className: "tf-tok-id", textContent: `#${t.id}` }),
+              ),
+            );
+          }
+        }
+        container.replaceChildren(frag);
+      }
+
+      function renderProbePair(resA, resB) {
+        lastResA = resA;
+        lastResB = resB;
+
+        const topA = resA.topCandidate;
+        const topB = resB.topCandidate;
+        const flipped = Boolean(topA && topB && topA.word !== topB.word);
+
+        $("m-top-a").textContent = topA ? `${topA.word} (z=${topA.logit.toFixed(2)})` : "–";
+        $("m-margin-a").textContent = topA ? `Δ ${fmtSigned(topA.margin, 2)}` : "–";
+        $("m-top-b").textContent = topB ? `${topB.word} (z=${topB.logit.toFixed(2)})` : "–";
+        $("m-margin-b").textContent = topB ? `Δ ${fmtSigned(topB.margin, 2)}` : "–";
+        $("m-flipped").textContent = flipped ? `YES (${topA.word} ≠ ${topB.word})` : `Same (${topA?.word || "–"})`;
+        $("m-lookahead").textContent = `${resA.rightWindowLimit} right word${resA.rightWindowLimit === 1 ? "" : "s"}`;
+        $("m-perf").textContent = `${resA.nanCount + resB.nanCount} NaN · ${resA.ms + resB.ms} ms`;
+
+        $("title-a").textContent = `Context A → top-1 "${topA?.word || "–"}"`;
+        $("verdict-a").textContent =
+          `Typed "${resA.targetWord}" (z=${resA.typedLogit.toFixed(2)}) · ` +
+          `Eager: ${resA.wouldSwapEager ? `swap → "${resA.wouldSwapEager}"` : "keep"} · ` +
+          `Careful: ${resA.wouldSwapCareful ? `swap → "${resA.wouldSwapCareful}"` : "keep"}`;
+        renderCandidateBars($("cands-a"), resA.candidates);
+        renderWindowStrip($("win-a"), resA);
+
+        $("title-b").textContent = `Context B → top-1 "${topB?.word || "–"}"`;
+        $("verdict-b").textContent =
+          `Typed "${resB.targetWord}" (z=${resB.typedLogit.toFixed(2)}) · ` +
+          `Eager: ${resB.wouldSwapEager ? `swap → "${resB.wouldSwapEager}"` : "keep"} · ` +
+          `Careful: ${resB.wouldSwapCareful ? `swap → "${resB.wouldSwapCareful}"` : "keep"}`;
+        renderCandidateBars($("cands-b"), resB.candidates);
+        renderWindowStrip($("win-b"), resB);
+
+        drawContextCompareCanvas($("compare-canvas"), resA, resB);
+      }
+
+      async function runProbe() {
+        const targetWord = $("target-word").value.trim();
+        if (!modelReady || !targetWord) return;
+        const seq = ++runSeq;
+        busy = true;
+        setError("");
+        setStatus("Running paired bidirectional GRU context probes…");
+        syncControls();
+
+        try {
+          const rightWindowLimit = Number($("right-limit").value);
+          const resA = await engine.probeContext({
+            leftText: $("left-a").value,
+            targetWord,
+            rightText: $("right-a").value,
+            rightWindowLimit,
+          });
+          if (seq !== runSeq) return;
+          const resB = await engine.probeContext({
+            leftText: $("left-b").value,
+            targetWord,
+            rightText: $("right-b").value,
+            rightWindowLimit,
+          });
+          if (seq !== runSeq) return;
+          renderProbePair(resA, resB);
+          setStatus(
+            `Probed "${targetWord}" across Context A (top-1 "${resA.topCandidate?.word}") vs Context B ` +
+              `(top-1 "${resB.topCandidate?.word}") with ${rightWindowLimit} right-lookahead words in ` +
+              `${resA.ms + resB.ms} ms (${resA.nanCount + resB.nanCount} NaN).`,
+          );
+        } catch (err) {
+          if (isCancelledError(err)) return;
+          setError(`Context probe failed: ${String(err?.message || err)}`);
+          setStatus("Context probe failed.");
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function selectPair(pair) {
+        $("target-word").value = pair.targetWord;
+        $("left-a").value = pair.contextA.left;
+        $("right-a").value = pair.contextA.right;
+        $("left-b").value = pair.contextB.left;
+        $("right-b").value = pair.contextB.right;
+        $("pair-note").textContent = pair.explanation;
+        for (const btn of $("pair-row").children) {
+          btn.setAttribute("aria-pressed", btn.dataset.id === pair.id ? "true" : "false");
+        }
+        syncControls();
+        if (modelReady) runProbe();
+      }
+
+      const pairRow = $("pair-row");
+      for (const pair of BASICS_MINIMAL_PAIRS) {
+        pairRow.append(
+          el("button", {
+            type: "button",
+            className: "tf-preset-btn",
+            dataset: { id: pair.id },
+            "aria-pressed": pair.id === BASICS_MINIMAL_PAIRS[0].id ? "true" : "false",
+            textContent: pair.title,
+            onClick: () => selectPair(pair),
+          }),
+        );
+      }
+      selectPair(BASICS_MINIMAL_PAIRS[0]);
+
+      $("right-limit").addEventListener("input", () => {
+        const v = Number($("right-limit").value);
+        $("right-limit-out").textContent =
+          v === 0 ? "0 words (left-only)" : v === 4 ? "4 words (full)" : `${v} word${v === 1 ? "" : "s"}`;
+        if (modelReady) runProbe();
+      });
+
+      $("target-word").addEventListener("input", syncControls);
+      $("probe-btn").addEventListener("click", () => runProbe());
+      $("swap-btn").addEventListener("click", () => {
+        const lA = $("left-a").value;
+        const rA = $("right-a").value;
+        $("left-a").value = $("left-b").value;
+        $("right-a").value = $("right-b").value;
+        $("left-b").value = lA;
+        $("right-b").value = rA;
+        if (modelReady) runProbe();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "paperweight/tinyfix",
+          runtime: "onnxruntime-web",
+          dtype: "quint8",
+          sizeMB: TINYFIX_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          setError("");
+          syncControls();
+          runProbe();
+        },
+        onError: (err) => {
+          modelReady = false;
+          setError(`Model load error: ${String(err?.message || err)}`);
+          syncControls();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          busy = false;
+          engine.dispose("TinyFix released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          setError("");
+          setStatus("TinyFix released from memory.");
+          syncControls();
+        },
+      });
+
+      const unbindTheme = bindThemeRedraw(() => {
+        drawContextCompareCanvas($("compare-canvas"), lastResA, lastResB);
+      });
+      drawContextCompareCanvas($("compare-canvas"), null, null);
+
+      hydrateShowCode();
+      window.addEventListener("pagehide", () => {
+        unbindTheme();
+        engine.dispose();
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/tinyfix/" />
+    <meta property="og:url" content="https://webai.show/models/tinyfix/" />
+    <title>TinyFix — 3.55 MB Bidirectional GRU Contextual Autocorrect · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run paperweight/tinyfix (3.55 MB quint8 bidirectional GRU + 80,000-word lexicon, MIT) 100% locally in your browser on CPU WASM via onnxruntime-web 1.21.0 — real-word homophone & contextual spelling correction with live inline diff and top-k GRU logits."
+    />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="./tinyfix.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>✎</text></svg>"
+    />
+  </head>
+  <body>
+    <a href="#content" class="studio-skip-link">Skip to TinyFix contextual autocorrect console</a>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <span>tinyfix</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">text2text-generation · Bidirectional GRU + 80k Lexicon · WASM · quint8 · 3.55 MB · MIT</p>
+      <h1>TinyFix — Bidirectional Contextual Autocorrect</h1>
+      <p class="lede">
+        A <strong>1.9M-parameter bidirectional GRU</strong> (<code>paperweight/tinyfix</code>, 2.09 MB
+        <code>quint8</code> ONNX + 80,000-word lexicon = <strong>3.55 MB</strong> total) that reads
+        <strong>16 words left and 4 words right</strong> to catch real-word mix-ups
+        (<code>form</code>/<code>from</code>, <code>their</code>/<code>there</code>/<code>they're</code>,
+        <code>to</code>/<code>too</code>, <code>your</code>/<code>you're</code>) and QWERTY typos
+        completely locally in CPU WebAssembly.
+      </p>
+      <nav class="ladder-nav" aria-label="tinyfix use-case ladder">
+        <a href="./" aria-current="page">Overview</a>
+        <a href="./basics/">Basics: Context Lab</a>
+        <a href="./practical/">Practical: Batch Queue</a>
+        <a href="./wild/">Wild: Stress Matrix</a>
+        <a href="./multi-model/">Multi-model: Sentiment Pipeline</a>
+      </nav>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Interactive Contextual Autocorrect Console (App-First Above the Fold) -->
+      <section class="panel tf-workspace" aria-labelledby="console-h">
+        <h2 id="console-h" style="margin-top: 0">Live Contextual Proofreader</h2>
+
+        <p class="tf-callout">
+          <strong>Two-stage local correction:</strong> Misspellings (<code>recieve</code> → <code>receive</code>)
+          are searched in an 80,000-word flat Trie with QWERTY edit costs and re-ranked by the left GRU.
+          Real words in the wrong place (<code>letter form the harbor</code> → <code>from</code>) are scored
+          against up to 8 confusion &amp; 1-edit neighbors using both left (16 words) and right (4 words) context —
+          while valid uses (<code>fill out the form</code>) stay quiet.
+        </p>
+
+        <div id="model-loader"></div>
+
+        <div class="tf-preset-row" id="preset-row" role="group" aria-label="Contextual proofreading presets"></div>
+        <p class="tf-note" id="preset-note"></p>
+
+        <div class="tf-field">
+          <label for="text-input">English prose to proofread (Markdown code blocks &amp; URLs are protected)</label>
+          <textarea
+            id="text-input"
+            rows="4"
+            placeholder="Type or paste English text with homophones or typos…"
+          ></textarea>
+        </div>
+
+        <div class="tf-controls-grid">
+          <div class="tf-field">
+            <label for="mode-select">Real-word sensitivity mode</label>
+            <select id="mode-select">
+              <option value="eager" selected>Eager (margin ≥ 3.0 · higher catch rate)</option>
+              <option value="careful">Careful (margin ≥ 5.0 · ~1 wrong edit / 2,000 words)</option>
+            </select>
+          </div>
+
+          <div class="tf-field">
+            <label for="conf-slider">
+              Confidence threshold: <output id="conf-out" for="conf-slider">70%</output>
+            </label>
+            <input
+              id="conf-slider"
+              type="range"
+              min="0.50"
+              max="0.99"
+              step="0.01"
+              value="0.70"
+            />
+          </div>
+        </div>
+
+        <div class="tf-toolbar" role="group" aria-label="Proofreading, upload, and export controls">
+          <button id="run-btn" type="button" disabled>Proof text</button>
+          <label class="tf-file-label">
+            <span>Upload .txt / .md</span>
+            <input
+              id="file-input"
+              class="tf-file-input"
+              type="file"
+              accept=".txt,.md,.markdown,.log,.csv,text/plain,text/markdown"
+              aria-label="Upload a plain-text or Markdown document to proofread"
+            />
+          </label>
+          <button id="copy-btn" type="button" class="secondary" disabled>Copy clean text</button>
+          <button id="export-btn" type="button" class="secondary" disabled>Export JSON</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Ready to download or initialise paperweight/tinyfix (3.55 MB quint8 WASM).
+        </p>
+        <p id="err-status" class="status err" role="alert" aria-live="assertive" hidden></p>
+
+        <div class="tf-compare-grid">
+          <div class="tf-card">
+            <h3>Inline diff (<code>&lt;del&gt;</code> / <code>&lt;ins&gt;</code>)</h3>
+            <div class="tf-diff-box" id="diff-box" aria-live="polite">
+              <span class="muted">Initialise TinyFix and click Proof text to highlight contextual edits inline.</span>
+            </div>
+          </div>
+
+          <div class="tf-card">
+            <h3>Cleaned output</h3>
+            <div class="tf-clean-box" id="clean-box" aria-live="polite">
+              <span class="muted">Accepted edits above the confidence threshold appear here as clean copy.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tf-metrics" aria-label="Live inference telemetry">
+          <div class="tf-metric"><span>Backend</span><strong id="m-backend">–</strong></div>
+          <div class="tf-metric"><span>Latency</span><strong id="m-ms">–</strong></div>
+          <div class="tf-metric"><span>Words checked</span><strong id="m-words">–</strong></div>
+          <div class="tf-metric"><span>Protected skipped</span><strong id="m-skipped">–</strong></div>
+          <div class="tf-metric is-good"><span>Applied fixes</span><strong id="m-applied">–</strong></div>
+          <div class="tf-metric is-warn"><span>Held back</span><strong id="m-held">–</strong></div>
+          <div class="tf-metric"><span>NaN check</span><strong id="m-nan">–</strong></div>
+        </div>
+      </section>
+
+      <!-- See Inside: Top-K GRU Lexicon Candidates & Logit Chart -->
+      <section class="panel tf-workspace" aria-labelledby="inside-h">
+        <h2 id="inside-h" style="margin-top: 0">See inside — Top-k GRU lexicon candidates</h2>
+        <p class="tf-note">
+          Select any flagged edit below to inspect the exact candidate set scored by
+          <code>wrong-word.onnx</code>, its raw bidirectional GRU logits, margin over the typed word,
+          and QWERTY keyboard typo cost. Dragging the confidence slider above immediately updates which
+          edits apply without re-running inference.
+        </p>
+
+        <div class="tf-fix-list" id="fix-list" role="group" aria-label="Detected edits to inspect"></div>
+
+        <div class="tf-compare-grid">
+          <div class="tf-card">
+            <h3>Candidate probabilities &amp; margins</h3>
+            <p class="tf-note" id="cand-meta" style="font-family: var(--font-mono); font-size: 0.78rem">
+              Run Proof text to inspect top-k bidirectional GRU candidates.
+            </p>
+            <div class="tf-cand-list" id="cand-list"></div>
+          </div>
+
+          <div class="tf-card">
+            <h3>Bidirectional GRU logit profile</h3>
+            <div class="tf-canvas-frame">
+              <canvas
+                id="cand-canvas"
+                class="tf-chart-canvas"
+                width="480"
+                height="168"
+                aria-label="Horizontal bar chart of bidirectional GRU raw logits for top candidate words"
+              ></canvas>
+              <p class="tf-canvas-caption" id="cand-caption">
+                Green = top-1 accepted replacement; amber = originally typed word (*); indigo = competing lexicon neighbors.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- At a Glance (Grounded directly in paperweight/tinyfix model card & HF API) -->
+      <section class="panel" aria-labelledby="glance-h">
+        <h2 id="glance-h" style="margin-top: 0">At a glance</h2>
+        <div class="tf-table-wrap">
+          <table class="tf-spec-table">
+            <tbody>
+              <tr>
+                <th>Model</th>
+                <td>
+                  <a href="https://huggingface.co/paperweight/tinyfix" target="_blank" rel="noopener">
+                    paperweight/tinyfix
+                  </a>
+                  <span class="muted">(revision <code>5b1491e3e3a59ca75a51a952912ca1200b172d87</code>, created for offlinepage.app)</span>
+                </td>
+              </tr>
+              <tr>
+                <th>Task</th>
+                <td><code>text2text-generation</code> — contextual real-word autocorrect &amp; spelling correction</td>
+              </tr>
+              <tr>
+                <th>Architecture</th>
+                <td>
+                  Two single-layer GRUs (left-to-right 16 words + right-to-left 4 words) joined and scored
+                  against up to 9 candidate embeddings (<code>1.9M</code> params, <code>64</code>-dim embeddings,
+                  <code>256</code> hidden size, plain matrix multiplies for 8-bit ONNX quantization)
+                </td>
+              </tr>
+              <tr>
+                <th>Vocabulary &amp; lexicon</th>
+                <td>
+                  <code>20,000</code> lowercase GRU words + 5 special tokens
+                  (<code>&lt;pad&gt;=0</code>, <code>&lt;unk&gt;=1</code>, <code>&lt;num&gt;=2</code>,
+                  <code>&lt;start&gt;=3</code>, <code>&lt;name&gt;=4</code>),
+                  <code>~160</code> confusion groups (<code>wrong-word-confusions.txt</code>), and an
+                  <code>80,000</code>-word frequency Trie (<code>words.txt</code>)
+                </td>
+              </tr>
+              <tr>
+                <th>Tensor I/O shape</th>
+                <td>
+                  Inputs: <code>left [B, 16]</code>, <code>right [B, 4]</code> (reversed),
+                  <code>candidates [B, 9]</code> (<code>int64</code>) → Output: <code>scores [B, 9]</code> (<code>float32</code> logits)
+                </td>
+              </tr>
+              <tr>
+                <th>Quantisation &amp; download</th>
+                <td>
+                  <code>quint8</code> (8-bit quantized ONNX graph) · <strong>3.55 MB</strong> decimal
+                  (<code>3,549,457</code> bytes · 3.39 MiB total: <code>wrong-word.onnx</code> 2.09 MB +
+                  <code>words.txt</code> 1.28 MB + <code>wrong-word-vocab.txt</code> 0.17 MB +
+                  <code>wrong-word-confusions.txt</code> 2.9 KB)
+                </td>
+              </tr>
+              <tr>
+                <th>Backend &amp; runtime</th>
+                <td>
+                  CPU WebAssembly (<code>wasm</code>) via <code>onnxruntime-web 1.21.0</code> in a dedicated
+                  module Web Worker — no WebGPU required (~3 ms per word check in Chrome)
+                </td>
+              </tr>
+              <tr>
+                <th>Training data</th>
+                <td>
+                  ~120M words of self-supervised English text (70M FineWeb-Edu + 50M SmolTalk + OpenAssistant),
+                  with 25% of examples centered on 160 human confusion groups (half unswapped to teach restraint)
+                </td>
+              </tr>
+              <tr>
+                <th>License</th>
+                <td>MIT License (verified from <code>paperweight/tinyfix</code> <code>LICENSE</code> &amp; model card)</td>
+              </tr>
+              <tr>
+                <th>Honest limitations</th>
+                <td>
+                  English-only. Model-card benchmarks report 69% fix rate (99% precision) on classic mix-ups,
+                  29% on real-word finger slips, and 18% on GitHub commit typos (~1 wrong edit per 2,000 clean
+                  words in Careful mode). Stays quiet when both words fit context, cannot judge words outside its
+                  20,000-word GRU vocabulary, and needs right-hand words before firing a real-word swap.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Show the code disclosures -->
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top: 0">See inside the code</h2>
+        <details class="show-code" data-src="./worker.js" data-lines="596-659">
+          <summary>Show the code — worker.js: checkManuscript() (off-main-thread 2-pass TinyFix proof loop)</summary>
+        </details>
+        <details class="show-code" data-src="./tinyfix-core.mjs" data-lines="506-535">
+          <summary>Show the code — tinyfix-core.mjs: rankWrongWordCandidates() (GRU margin &amp; QWERTY cost ranking)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Runs <code>paperweight/tinyfix</code> (MIT, 3.55 MB <code>quint8</code>) locally in CPU WASM via
+      <code>onnxruntime-web 1.21.0</code>. Explore the
+      <a href="./basics/">Context Lab</a>, <a href="./practical/">Batch Queue</a>,
+      <a href="./wild/">Stress Matrix</a>, or <a href="./multi-model/">2-Stage Sentiment Pipeline</a>.
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import {
+        DEFAULT_CONFIDENCE_THRESHOLD,
+        DEFAULT_TINYFIX_MODE,
+        filterFixesByConfidence,
+        formatOverviewJson,
+        OVERVIEW_PRESETS,
+        TINYFIX_SIZE_MB,
+        validateUploadFile,
+      } from "./tinyfix-core.mjs";
+      import {
+        bindThemeRedraw,
+        drawCandidateLogitCanvas,
+        el,
+        fmtPct,
+        fmtSigned,
+        isCancelledError,
+        renderCandidateBars,
+        renderInlineDiff,
+        revokeTrackedUrls,
+        TinyFixEngine,
+        triggerTextDownload,
+      } from "./tinyfix.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new TinyFixEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let lastRawResult = null;
+      let lastSourceText = OVERVIEW_PRESETS[0].text;
+      let lastCleanedText = OVERVIEW_PRESETS[0].text;
+      let selectedFixId = null;
+
+      function setStatus(msg) {
+        $("status").textContent = msg;
+      }
+
+      function setError(msg) {
+        const node = $("err-status");
+        node.hidden = !msg;
+        node.textContent = msg || "";
+      }
+
+      function syncControls() {
+        const hasText = Boolean($("text-input").value.trim());
+        $("run-btn").disabled = !modelReady || busy || !hasText;
+        $("copy-btn").disabled = !lastRawResult;
+        $("export-btn").disabled = !lastRawResult;
+      }
+
+      function renderInspector() {
+        const allFixes = lastRawResult?.fixes || [];
+        const cutoff = Number($("conf-slider").value);
+        const { applied, suppressed } = filterFixesByConfidence(allFixes, cutoff);
+
+        lastCleanedText = renderInlineDiff($("diff-box"), lastSourceText, applied);
+        $("clean-box").textContent = lastCleanedText;
+
+        $("m-applied").textContent = String(applied.length);
+        $("m-held").textContent = String(suppressed.length);
+
+        const fixList = $("fix-list");
+        if (allFixes.length === 0) {
+          fixList.replaceChildren(
+            el("span", {
+              className: "tf-badge is-good",
+              textContent: lastRawResult ? "0 edits — prose looks clean" : "Run Proof text to inspect edits",
+            }),
+          );
+          $("cand-meta").textContent = lastRawResult
+            ? "TinyFix found zero typos or real-word context swaps above the active mode margin."
+            : "Run Proof text to inspect top-k bidirectional GRU candidates.";
+          renderCandidateBars($("cand-list"), []);
+          drawCandidateLogitCanvas($("cand-canvas"), [], "No edits flagged");
+          return;
+        }
+
+        if (!selectedFixId || !allFixes.some((f) => f.id === selectedFixId)) {
+          selectedFixId = (applied[0] || allFixes[0]).id;
+        }
+
+        const appliedSet = new Set(applied.map((f) => f.id));
+        const frag = document.createDocumentFragment();
+        for (const fx of allFixes) {
+          const isApplied = appliedSet.has(fx.id);
+          const btn = el("button", {
+            type: "button",
+            className: `tf-fix-btn${isApplied ? "" : " is-suppressed"}`,
+            "aria-pressed": fx.id === selectedFixId ? "true" : "false",
+            textContent: `${fx.original} → ${fx.replacement} (${fmtPct(fx.confidence)}${isApplied ? "" : " · held"})`,
+            onClick: () => {
+              selectedFixId = fx.id;
+              renderInspector();
+            },
+          });
+          frag.append(btn);
+        }
+        fixList.replaceChildren(frag);
+
+        const activeFix = allFixes.find((f) => f.id === selectedFixId) || allFixes[0];
+        const isApplied = appliedSet.has(activeFix.id);
+        const marginText = Number.isFinite(activeFix.margin)
+          ? `margin ${fmtSigned(activeFix.margin, 2)}`
+          : "fixed contraction rule";
+        $("cand-meta").textContent =
+          `"${activeFix.original}" → "${activeFix.replacement}" · ${activeFix.kind} · ` +
+          `conf ${fmtPct(activeFix.confidence)} (${isApplied ? "APPLIED" : "HELD < threshold"}) · ` +
+          `${marginText} · cost ${Number(activeFix.cost ?? 0).toFixed(2)}`;
+
+        renderCandidateBars($("cand-list"), activeFix.candidates || []);
+        drawCandidateLogitCanvas(
+          $("cand-canvas"),
+          activeFix.candidates || [],
+          `GRU logits for "${activeFix.original}" → "${activeFix.replacement}"`,
+        );
+      }
+
+      async function runProof() {
+        const text = $("text-input").value;
+        if (!modelReady || !text.trim()) return;
+        const seq = ++runSeq;
+        busy = true;
+        setError("");
+        setStatus("Running TinyFix bidirectional GRU + 80k lexicon check off the main thread…");
+        syncControls();
+
+        try {
+          const mode = $("mode-select").value === "careful" ? "careful" : DEFAULT_TINYFIX_MODE;
+          const res = await engine.check(text, { mode });
+          if (seq !== runSeq) return;
+          lastRawResult = res;
+          lastSourceText = text;
+          selectedFixId = null;
+
+          $("m-backend").textContent = `${engine.device} · ${engine.dtype}`;
+          $("m-ms").textContent = `${res.ms} ms`;
+          $("m-words").textContent = String(res.wordsChecked);
+          $("m-skipped").textContent = String(res.protectedSkipped);
+          $("m-nan").textContent = `${res.nanCount} NaN`;
+
+          renderInspector();
+          const { applied, suppressed } = filterFixesByConfidence(res.fixes, Number($("conf-slider").value));
+          setStatus(
+            `Proofed ${res.wordsChecked} words in ${res.ms} ms (${applied.length} applied, ` +
+              `${suppressed.length} held below ${Math.round(Number($("conf-slider").value) * 100)}%, ` +
+              `${res.protectedSkipped} protected tokens skipped, ${res.nanCount} NaN).`,
+          );
+        } catch (err) {
+          if (isCancelledError(err)) return;
+          setError(`TinyFix inference failed: ${String(err?.message || err)}`);
+          setStatus("Inference stopped with an error.");
+        } finally {
+          if (seq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      function selectPreset(preset) {
+        setError("");
+        $("text-input").value = preset.text;
+        $("preset-note").textContent = preset.summary;
+        for (const btn of $("preset-row").children) {
+          btn.setAttribute("aria-pressed", btn.dataset.id === preset.id ? "true" : "false");
+        }
+        syncControls();
+        if (modelReady) {
+          runProof();
+        }
+      }
+
+      // Mount presets
+      const presetRow = $("preset-row");
+      for (const preset of OVERVIEW_PRESETS) {
+        presetRow.append(
+          el("button", {
+            type: "button",
+            className: "tf-preset-btn",
+            dataset: { id: preset.id },
+            "aria-pressed": preset.id === OVERVIEW_PRESETS[0].id ? "true" : "false",
+            textContent: preset.label,
+            onClick: () => selectPreset(preset),
+          }),
+        );
+      }
+      $("text-input").value = OVERVIEW_PRESETS[0].text;
+      $("preset-note").textContent = OVERVIEW_PRESETS[0].summary;
+      $("conf-slider").value = String(DEFAULT_CONFIDENCE_THRESHOLD);
+      $("conf-out").textContent = `${Math.round(DEFAULT_CONFIDENCE_THRESHOLD * 100)}%`;
+
+      // Interactive listeners
+      $("text-input").addEventListener("input", () => {
+        setError("");
+        syncControls();
+      });
+
+      $("mode-select").addEventListener("change", () => {
+        if (modelReady) runProof();
+      });
+
+      $("conf-slider").addEventListener("input", () => {
+        const val = Number($("conf-slider").value);
+        $("conf-out").textContent = `${Math.round(val * 100)}%`;
+        if (lastRawResult) {
+          renderInspector();
+          const { applied, suppressed } = filterFixesByConfidence(lastRawResult.fixes, val);
+          setStatus(
+            `Threshold updated to ${Math.round(val * 100)}%: ${applied.length} applied, ${suppressed.length} held back.`,
+          );
+        }
+      });
+
+      $("file-input").addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const check = validateUploadFile({ name: file.name, size: file.size, text });
+          if (!check.ok) {
+            setError(check.error);
+            setStatus("File upload rejected — see error details below.");
+            return;
+          }
+          setError("");
+          $("text-input").value = check.text;
+          $("preset-note").textContent = `Loaded local file "${file.name}" (${file.size.toLocaleString()} bytes).`;
+          for (const btn of $("preset-row").children) btn.setAttribute("aria-pressed", "false");
+          syncControls();
+          if (modelReady && !busy) runProof();
+          else setStatus(`Loaded "${file.name}". Initialise TinyFix to proofread locally.`);
+        } catch (err) {
+          setError(`Could not read "${file.name}": ${String(err?.message || err)}`);
+        }
+      });
+
+      $("run-btn").addEventListener("click", () => runProof());
+
+      $("copy-btn").addEventListener("click", async () => {
+        if (!lastRawResult) return;
+        try {
+          await navigator.clipboard.writeText(lastCleanedText);
+          setStatus("Copied cleaned text to clipboard.");
+        } catch (err) {
+          setError(`Clipboard write failed: ${String(err?.message || err)}`);
+        }
+      });
+
+      $("export-btn").addEventListener("click", () => {
+        if (!lastRawResult) return;
+        const cutoff = Number($("conf-slider").value);
+        const { applied, suppressed } = filterFixesByConfidence(lastRawResult.fixes, cutoff);
+        const json = formatOverviewJson({
+          mode: $("mode-select").value,
+          confidenceThreshold: cutoff,
+          wordsChecked: lastRawResult.wordsChecked,
+          protectedSkipped: lastRawResult.protectedSkipped,
+          ms: lastRawResult.ms,
+          nanCount: lastRawResult.nanCount,
+          originalText: lastSourceText,
+          cleanedText: lastCleanedText,
+          appliedFixes: applied,
+          suppressedFixes: suppressed,
+        });
+        triggerTextDownload("tinyfix-proof.json", json, "application/json;charset=utf-8");
+        setStatus("Exported tinyfix-proof.json.");
+      });
+
+      // Shared auto-init model loader (literal modelId required by static stage contract)
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "paperweight/tinyfix",
+          runtime: "onnxruntime-web",
+          dtype: "quint8",
+          sizeMB: TINYFIX_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          setError("");
+          $("m-backend").textContent = `${engine.device} · ${engine.dtype}`;
+          setStatus(
+            `TinyFix ready (${engine.vocabCount.toLocaleString()}-word GRU vocab + ` +
+              `${engine.wordsCount.toLocaleString()}-word lexicon). Running initial proof…`,
+          );
+          syncControls();
+          runProof();
+        },
+        onError: (err) => {
+          modelReady = false;
+          setError(`Model load error: ${String(err?.message || err)}`);
+          syncControls();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          busy = false;
+          engine.dispose("TinyFix released from memory");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          setError("");
+          setStatus("TinyFix released from memory. Cached files stay on-device — click Load model into memory to reload.");
+          syncControls();
+        },
+      });
+
+      const unbindTheme = bindThemeRedraw(() => {
+        if (lastRawResult) renderInspector();
+        else drawCandidateLogitCanvas($("cand-canvas"), [], "GRU candidate logits");
+      });
+      drawCandidateLogitCanvas($("cand-canvas"), [], "GRU candidate logits");
+
+      hydrateShowCode();
+      window.addEventListener("pagehide", () => {
+        unbindTheme();
+        revokeTrackedUrls();
+        engine.dispose();
+      });
+    </script>
+  </body>
+</html>
