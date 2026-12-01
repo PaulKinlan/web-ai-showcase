@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/ink-color/" />
+    <meta property="og:url" content="https://webai.show/showcases/ink-color/" />
+    <title>Colorize &amp; Manga Ink Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress CPU WebAssembly darkroom and manga studio (~155 MB full pack): DDColor (130 MB Lab-space photo colorization), Informative Drawings (17 MB vector-grade ink line-art), and AnimeGANv2 Hayao (8 MB cel-shading synthesis) with live Split Wipe, sepia grading, procedural 45-degree screentone dot halftones, printable coloring-book line sheets, and PNG / WebP / layered JSON preset exports."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic header/nav/main/section/footer landmarks, sequential h1-h3, skip link, >= 44x44px hit targets across all interactive controls including range sliders at 1280x800, 390x844, and 360x740, keyboard split wipe & mode shortcuts, polite role="status", WCAG AA semantic tokens only, safe DOM construction only),
+        css-layout (@container studio 2-col desktop darkroom lightbox + inspector and stacked mobile flow, min-inline-size: 0, logical properties, 0px horizontal overflow across all viewports),
+        dark-mode (meta color-scheme: light dark + public/styles.css semantic tokens exclusively, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + progressive showModal/close fallbacks),
+        expose-canvas-content-to-browser-features (live-synced accessible fallback markup inside <canvas id="stageCanvas"> describing active plate, resolution, mode, and split wipe state + keyboard ArrowLeft/ArrowRight operability),
+        break-up-long-tasks (3 sibling FIFO CPU-WASM inference workers + dedicated compositor-worker.js off-thread CIE-Lab grading & procedural 45-degree halftone synthesis + yieldToMain() before PNG/WebP encoding),
+        agentic-javascript-tools (WebMCP imperative registerTool 2-arg API with AbortController lifecycle cleanup on pagehide).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Colorize &amp; Manga Ink Studio</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Colorize &amp; Manga Ink Studio</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/ink-color/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Colorize &amp; Manga Ink Studio</strong> from its dedicated origin as an offline desktop or
+        mobile PWA with direct OS <code>image/*</code> <code>file_handlers</code> support and zero camera or microphone
+        permissions.
+      </p>
+      <a class="button studio-popover-cta" href="https://ink.webai.show" rel="noopener">
+        Open ink.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>ink.webai.show</code> caches its own
+        ONNX weights (~130 MB DDColor, ~17 MB Informative Drawings, ~8 MB AnimeGANv2 Hayao). Staying on
+        <strong>webai.show</strong> shares those cached weights directly with their individual model pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Darkroom & Manga Ink Workbench Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Colorize and Manga Ink Studio darkroom canvas, vintage Lab grading, manga screentone controls, and export bench"
+      >
+        <!-- Top Command Bar: Dual Mode Switcher + Upload + Primary AI Run CTA -->
+        <div class="ic-command-bar">
+          <div class="ic-segmented ic-mode-group" id="modeGroup" role="group" aria-label="Studio creative mode">
+            <button type="button" class="ic-seg-btn" data-mode="vintage" aria-pressed="true">
+              Vintage Photo Colorize
+            </button>
+            <button type="button" class="ic-seg-btn" data-mode="manga" aria-pressed="false">
+              Manga Ink &amp; Cel-Paint
+            </button>
+          </div>
+
+          <div class="ic-command-actions" role="group" aria-label="Open photo and run local AI pipeline">
+            <label class="file-btn" id="uploadDropLabel" for="photoFileInput">
+              <span>Open Photo</span>
+              <input
+                type="file"
+                id="photoFileInput"
+                accept="image/png,image/jpeg,image/webp,image/avif,image/*"
+                data-no-media-enhance
+                aria-label="Open a local photo (PNG, JPEG, WebP, or AVIF)"
+              />
+            </label>
+            <button type="button" class="ic-primary-btn" id="processBtn">
+              Download &amp; Colorize (~130 MB)
+            </button>
+          </div>
+        </div>
+
+        <!-- Zero-Person Rights-Cleared Starter Plate Rail -->
+        <div class="ic-plate-rail" id="platePresetRow" role="group" aria-label="Rights-cleared starter plates"></div>
+
+        <div class="ic-panes">
+          <!-- Left Column: Precision Darkroom Lightbox, Interactive Split Wipe, Telemetry & Export Dock -->
+          <div class="ic-col ic-stage-col">
+            <div class="ic-stage-toolbar">
+              <div class="ic-segmented" id="vintageViewGroup" role="group" aria-label="Vintage colorize canvas view">
+                <button type="button" class="ic-seg-btn" data-view="split" aria-pressed="true">Split Wipe</button>
+                <button type="button" class="ic-seg-btn" data-view="color" aria-pressed="false">AI Colorized</button>
+                <button type="button" class="ic-seg-btn" data-view="bw" aria-pressed="false">Original B&amp;W</button>
+                <button type="button" class="ic-seg-btn" data-view="chroma" aria-pressed="false">Chroma a/b</button>
+              </div>
+
+              <div class="ic-segmented" id="mangaViewGroup" role="group" aria-label="Manga ink canvas view" hidden>
+                <button type="button" class="ic-seg-btn" data-view="result" aria-pressed="true">Manga Finish</button>
+                <button type="button" class="ic-seg-btn" data-view="split" aria-pressed="false">Split Wipe</button>
+                <button type="button" class="ic-seg-btn" data-view="line-only" aria-pressed="false">Ink Only</button>
+                <button type="button" class="ic-seg-btn" data-view="cel-only" aria-pressed="false">Hayao Cel</button>
+              </div>
+
+              <button
+                type="button"
+                class="secondary ic-tool-btn"
+                id="openExportToolbarBtn"
+                commandfor="exportDialog"
+                command="show-modal"
+                disabled
+              >
+                Export Studio
+              </button>
+            </div>
+
+            <div class="ic-lightbox-frame" id="stageFrame">
+              <div class="ic-lightbox-meta">
+                <span id="stageMetaLeft">Pahalgam Valley · Loading…</span>
+                <span id="stageMetaRight">Desaturated Vintage B&amp;W Plate</span>
+              </div>
+
+              <div class="ic-viewport">
+                <div class="ic-canvas-box" id="canvasBox">
+                  <canvas
+                    id="stageCanvas"
+                    class="ic-canvas"
+                    width="768"
+                    height="432"
+                    tabindex="0"
+                    role="application"
+                    data-split-active="false"
+                    aria-label="Colorize and Manga Ink Studio canvas — drag horizontally to wipe between original and AI output, or press Left and Right Arrow keys to move the split divider and V or M to switch modes."
+                  >
+                    <p id="canvasFallbackDesc">
+                      Interactive Colorize and Manga Ink Studio canvas displaying the active vintage grayscale or manga plate.
+                    </p>
+                  </canvas>
+                  <div class="ic-wipe-line" id="wipeLine" aria-hidden="true" hidden>
+                    <span class="ic-wipe-knob">⇄</span>
+                  </div>
+                  <span class="ic-corner-tag is-before" id="cornerBefore" hidden>Original B&amp;W</span>
+                  <span class="ic-corner-tag is-after" id="cornerAfter" hidden>AI Colorized</span>
+                </div>
+              </div>
+
+              <div class="ic-wipe-bar" id="splitWipeBar" hidden>
+                <label for="splitWipeInput">Split Wipe</label>
+                <input type="range" id="splitWipeInput" min="0" max="100" step="1" value="50" />
+                <output id="splitWipeOut" for="splitWipeInput">50%</output>
+              </div>
+            </div>
+
+            <!-- Polite Live Status, Progress & Attribution -->
+            <div class="ic-status-strip">
+              <p class="status" id="studioStatus" role="status" aria-live="polite">
+                Loading desaturated vintage grayscale plate… Choose Vintage Photo Colorize (DDColor ~130 MB) or Manga Ink &amp; Cel-Paint (Informative Drawings + AnimeGAN ~25 MB).
+              </p>
+              <progress id="runProgress" class="ic-progress" max="100" value="0" hidden></progress>
+              <p class="ic-credit" id="creditLine">
+                Starter plate: KennyOMG — Pahalgam Valley.jpg — via Wikimedia Commons — CC BY-SA 3.0
+              </p>
+            </div>
+
+            <!-- Export Dock -->
+            <div class="ic-export-dock">
+              <div class="ic-card-head">
+                <h2 class="ic-card-title">Darkroom &amp; Print Exports</h2>
+                <span class="ic-card-meta" id="exportMeta">Run DDColor to enable exports</span>
+              </div>
+              <div class="ic-export-grid" role="group" aria-label="Export rendered artwork or layered JSON preset">
+                <button type="button" id="exportPngBtn" disabled>Download .PNG</button>
+                <button type="button" class="secondary" id="exportWebpBtn" disabled>Download .WebP</button>
+                <button
+                  type="button"
+                  class="secondary"
+                  id="openExportDockBtn"
+                  commandfor="exportDialog"
+                  command="show-modal"
+                  disabled
+                >
+                  Layered Preset &amp; Dialog
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Vintage Lab Grading Deck OR Manga Ink & Screentone Deck + Layer Status -->
+          <div class="ic-col ic-inspector-col">
+            <!-- Mode 1 Inspector: Vintage Photo Colorize (DDColor) -->
+            <div class="ic-card" id="vintageControlsCard">
+              <div class="ic-card-head">
+                <h2 class="ic-card-title">Vintage Lab Colorize (DDColor)</h2>
+                <span class="ic-card-meta">CIE-Lab · 130 MB</span>
+              </div>
+              <p class="ic-card-note">
+                DDColor predicts CIE-Lab chrominance only while keeping 100% of your photo's original luminance detail.
+                Adjust saturation, archival warm/cool sepia toning, and B&amp;W blend in real time off-thread.
+              </p>
+
+              <div class="ic-preset-grid" id="vintagePresetGrid" role="group" aria-label="Vintage film color presets"></div>
+
+              <div class="ic-sliders">
+                <div class="ic-slider-row">
+                  <label for="satInput">Chroma Sat</label>
+                  <input type="range" id="satInput" min="0" max="200" step="5" value="100" />
+                  <output id="satOut" for="satInput">100%</output>
+                </div>
+                <div class="ic-slider-row">
+                  <label for="warmthInput">Sepia Balance</label>
+                  <input type="range" id="warmthInput" min="-100" max="100" step="5" value="0" />
+                  <output id="warmthOut" for="warmthInput">Neutral</output>
+                </div>
+                <div class="ic-slider-row">
+                  <label for="bwBlendInput">B&amp;W Preserve</label>
+                  <input type="range" id="bwBlendInput" min="0" max="100" step="5" value="0" />
+                  <output id="bwBlendOut" for="bwBlendInput">0%</output>
+                </div>
+              </div>
+
+              <div class="ic-inline-actions">
+                <button type="button" class="secondary ic-tool-btn" id="resetVintageBtn">
+                  Reset Vintage Grading
+                </button>
+              </div>
+
+              <div class="ic-mini-readout" id="vintageChromaReadout" aria-label="Live Lab colorization telemetry"></div>
+            </div>
+
+            <!-- Mode 2 Inspector: Manga Ink & Cel-Paint (Informative Drawings + AnimeGAN) -->
+            <div class="ic-card" id="mangaControlsCard" hidden>
+              <div class="ic-card-head">
+                <h2 class="ic-card-title">Manga Ink &amp; Cel-Paint</h2>
+                <span class="ic-card-meta">17 MB + 8 MB</span>
+              </div>
+              <p class="ic-card-note">
+                Extracts vector-grade ink contours with Informative Drawings, layers AnimeGANv2 Hayao cel fills
+                underneath, and renders procedural 45° dot screentones or a printable coloring-book sheet.
+              </p>
+
+              <div class="ic-finish-grid" id="mangaFinishGroup" role="group" aria-label="Manga ink and coloring sheet finishes"></div>
+
+              <div class="ic-sliders">
+                <div class="ic-slider-row">
+                  <label for="inkThreshInput">Ink Threshold</label>
+                  <input type="range" id="inkThreshInput" min="20" max="90" step="2" value="62" />
+                  <output id="inkThreshOut" for="inkThreshInput">0.62</output>
+                </div>
+                <div class="ic-slider-row">
+                  <label for="halftoneDensityInput">Screentone</label>
+                  <input type="range" id="halftoneDensityInput" min="0" max="100" step="5" value="28" />
+                  <output id="halftoneDensityOut" for="halftoneDensityInput">28%</output>
+                </div>
+                <div class="ic-slider-row">
+                  <label for="halftoneScaleInput">Halftone Scale</label>
+                  <input type="range" id="halftoneScaleInput" min="4" max="14" step="1" value="7" />
+                  <output id="halftoneScaleOut" for="halftoneScaleInput">7 px</output>
+                </div>
+                <div class="ic-slider-row">
+                  <label for="celBlendInput">Cel Blend</label>
+                  <input type="range" id="celBlendInput" min="0" max="100" step="5" value="88" />
+                  <output id="celBlendOut" for="celBlendInput">88%</output>
+                </div>
+              </div>
+
+              <div class="ic-inline-actions">
+                <button type="button" class="secondary ic-tool-btn" id="quickColoringSheetBtn">
+                  Coloring-Book Line Sheet
+                </button>
+                <button type="button" class="secondary ic-tool-btn" id="resetMangaBtn">
+                  Reset Manga
+                </button>
+              </div>
+
+              <div class="ic-mini-readout" id="mangaInkReadout" aria-label="Live ink coverage and screentone telemetry"></div>
+            </div>
+
+            <!-- Pipeline Layers Card -->
+            <div class="ic-card" id="pipelineSummaryCard">
+              <div class="ic-card-head">
+                <h2 class="ic-card-title">On-Device Pipeline Layers</h2>
+                <span class="ic-card-meta">Tier 1 CPU WASM</span>
+              </div>
+              <ul class="ic-layer-list">
+                <li class="ic-layer-item">
+                  <span class="ic-layer-name">1. DDColor Lab Colorizer</span>
+                  <span class="ic-layer-badge" id="layerDDColorBadge">130 MB</span>
+                </li>
+                <li class="ic-layer-item">
+                  <span class="ic-layer-name">2. Informative Drawings Ink</span>
+                  <span class="ic-layer-badge" id="layerLineartBadge">17 MB</span>
+                </li>
+                <li class="ic-layer-item">
+                  <span class="ic-layer-name">3. AnimeGANv2 Hayao Cel</span>
+                  <span class="ic-layer-badge" id="layerAnimeganBadge">8 MB</span>
+                </li>
+              </ul>
+              <p class="ic-kbd-hint">
+                Keyboard on canvas: <kbd>←</kbd>/<kbd>→</kbd> wipe divider · <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd>
+                10% jump · <kbd>V</kbd> Vintage · <kbd>M</kbd> Manga · Drop or paste any image anywhere.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local AI Engine & 3-Model Pack -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="ic-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="ic-engine-sub">
+            Three audited Tier 1 CPU WASM image-to-image ONNX models (~155 MB full pack, ~25 MB for Manga Mode alone),
+            cached privately in browser Cache Storage and auto-initialized on return visits.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Individual CPU WebAssembly model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · DDColor Image Colorization (130 MB fp16 · Apache-2.0)</p>
+            <div id="loader-ddcolor"></div>
+            <p class="ic-stage-sub">
+              <code>edgetools/ddcolor</code> · onnxruntime-web 1.21.0 · shared <code>models/ddcolor-image-colorization/worker.js</code>
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · Informative Drawings Line-Art (17 MB fp32 · MIT)</p>
+            <div id="loader-lineart"></div>
+            <p class="ic-stage-sub">
+              <code>rocca/informative-drawings-line-art-onnx</code> · onnxruntime-web 1.21.0 · shared <code>models/informative-drawings-lineart/worker.js</code>
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 3 · AnimeGANv2 Hayao Cel-Paint (8 MB fp32 · Apache-2.0)</p>
+            <div id="loader-animegan"></div>
+            <p class="ic-stage-sub">
+              <code>vumichien/AnimeGANv2_Hayao</code> · onnxruntime-web 1.21.0 · shared <code>models/animegan-cartoonization/worker.js</code>
+            </p>
+          </div>
+        </div>
+
+        <div class="ic-diag-row" aria-label="Pipeline inference timings and integrity telemetry">
+          <div class="ic-diag-cell">
+            <span>DDColor (130 MB)</span>
+            <strong id="diagDDColor">Not loaded</strong>
+          </div>
+          <div class="ic-diag-cell">
+            <span>Line-Art (17 MB)</span>
+            <strong id="diagLineart">Not loaded</strong>
+          </div>
+          <div class="ic-diag-cell">
+            <span>AnimeGAN Hayao (8 MB)</span>
+            <strong id="diagAnimegan">Not loaded</strong>
+          </div>
+          <div class="ic-diag-cell">
+            <span>Off-Thread Composite</span>
+            <strong id="diagComposite">Standby</strong>
+          </div>
+          <div class="ic-diag-cell">
+            <span>Integrity &amp; Runtime</span>
+            <strong id="diagIntegrity">0 NaN · WASM</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Colorize &amp; Manga Ink Studio Works</h2>
+          <p class="lede">
+            Three complementary image-to-image ONNX models run off the main thread in CPU WebAssembly and feed a
+            dedicated real-time darkroom &amp; halftone compositor worker — preserving every pixel on your device.
+          </p>
+        </div>
+
+        <div class="ic-model-grid">
+          <article class="ic-model-card">
+            <h3>1. DDColor (Lab Chroma)</h3>
+            <p>
+              <a href="../../models/ddcolor-image-colorization/">edgetools/ddcolor</a> (130 MB fp16 weights with fp32
+              I/O, Apache-2.0) consumes a <code>[1, 3, 512, 512]</code> luminance-only plate and predicts
+              <code>[1, 2, 512, 512]</code> CIE-Lab <code>ab</code> chrominance, upsampled and recombined with full-res
+              original luminance so every edge stays razor sharp.
+            </p>
+          </article>
+          <article class="ic-model-card">
+            <h3>2. Informative Drawings</h3>
+            <p>
+              <a href="../../models/informative-drawings-lineart/">rocca/informative-drawings-line-art-onnx</a> (17 MB
+              fp32, MIT upstream) takes plain RGB <code>[1, 3, H, W]</code> and outputs a continuous
+              <code>[1, 1, H, W]</code> geometric ink map that thresholds cleanly into manga ink or printable
+              coloring-book line sheets.
+            </p>
+          </article>
+          <article class="ic-model-card">
+            <h3>3. AnimeGANv2 Hayao</h3>
+            <p>
+              <a href="../../models/animegan-cartoonization/">vumichien/AnimeGANv2_Hayao</a> (8 MB fp32, Apache-2.0)
+              accepts NHWC <code>[1, H, W, 3]</code> in <code>[-1, 1]</code> and synthesizes painterly cel-shaded color
+              fills that slip seamlessly underneath the extracted ink contours.
+            </p>
+          </article>
+          <article class="ic-model-card">
+            <h3>4. Off-Thread Compositor</h3>
+            <p>
+              A dedicated <code>compositor-worker.js</code> runs CIE-Lab chrominance saturation, archival warm/cool
+              sepia curves, grayscale-preserve blending, and rotated 45° Ben-Day screentone dot halftones off the main
+              thread using transferable <code>ImageBitmap</code> frames.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./ink-color-core.mjs" data-lines="263-320">
+          <summary>Show the code — gradeVintageColorize() CIE-Lab chrominance saturation, sepia balance &amp; B&amp;W blend</summary>
+        </details>
+        <details class="show-code" data-src="./ink-color-core.mjs" data-lines="330-346">
+          <summary>Show the code — computeScreentoneDot() procedural 45° rotated manga halftone dot matrix</summary>
+        </details>
+        <details class="show-code" data-src="./ink-color-core.mjs" data-lines="355-458">
+          <summary>Show the code — compositeMangaInk() neural ink contours + Hayao cel fills + coloring-book line sheet</summary>
+        </details>
+        <details class="show-code" data-src="./compositor-worker.js" data-lines="44-181">
+          <summary>Show the code — compositor-worker.js off-main-thread Lab grading &amp; halftone ImageBitmap worker</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="69-286">
+          <summary>Show the code — StageWorkerClient FIFO lifecycle manager across 3 ONNX workers + compositor</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="290-358">
+          <summary>Show the code — registerInkColorWebMcpTools() imperative WebMCP tools with AbortController cleanup</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Export Studio Dialog (<dialog closedby="any">) -->
+    <dialog id="exportDialog" class="ic-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="ic-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Export Artwork &amp; Layered JSON Preset</h2>
+          <p class="ic-dialog-sub" id="exportDialogSub">Lossless .PNG, compact .WebP, or reproducible layered JSON recipe.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close export dialog"
+        >
+          ×
+        </button>
+      </div>
+
+      <div class="ic-dialog-stage">
+        <canvas
+          id="exportPreviewCanvas"
+          class="ic-export-preview"
+          width="512"
+          height="288"
+          role="img"
+          aria-label="Preview of rendered artwork ready for PNG or WebP export"
+        ></canvas>
+      </div>
+
+      <pre class="ic-preset-pre"><code id="exportPresetCode">{}</code></pre>
+
+      <div class="ic-dialog-actions">
+        <button type="button" id="dialogPngBtn" disabled>Download .PNG</button>
+        <button type="button" class="secondary" id="dialogWebpBtn" disabled>Download .WebP</button>
+        <button type="button" class="secondary" id="dialogJsonBtn">Preset .JSON</button>
+        <button type="button" class="secondary" id="dialogCopyJsonBtn">Copy JSON</button>
+        <button type="button" class="secondary" commandfor="exportDialog" command="close" id="exportDialogDoneBtn">
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>
+      </span>
+      <span>100% client-side CPU WASM · Zero uploads · Apache-2.0 &amp; MIT weights</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initInkColorStudio } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initInkColorStudio({
+        createModelLoader,
+        createModelPack,
+        initStudioBar,
+        hydrateShowCode,
+      });
+    </script>
+  </body>
+</html>
