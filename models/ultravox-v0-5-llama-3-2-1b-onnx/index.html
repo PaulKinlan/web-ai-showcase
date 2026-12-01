@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/ultravox-v0-5-llama-3-2-1b-onnx/" />
+    <meta property="og:url" content="https://webai.show/models/ultravox-v0-5-llama-3-2-1b-onnx/" />
+    <title>Ultravox v0.5 Llama-3.2-1B — Speech straight into an LLM, in your browser · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run Ultravox v0.5 Llama-3.2-1B (onnx-community/ultravox-v0_5-llama-3_2-1b-ONNX, MIT, 1,382.7 MB) locally with Transformers.js 4.3.2: raw 16 kHz audio goes through a Whisper-large-v3-turbo encoder on WASM and straight into Llama-3.2-1B on WebGPU — no separate ASR step. Stream Q&A, summaries and action-item JSON, and inspect the 128-mel spectrogram, projected audio frames, TTFT and tok/s."
+    />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="./ultravox.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎙</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">ultravox-v0-5-llama-3-2-1b-onnx</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Ultravox v0.5 use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics</a>
+      <a href="./practical/">Practical</a>
+      <a href="./wild/">Wild</a>
+      <a href="./multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">audio-text-to-text · audio · WebGPU decoder + WASM audio encoder · 1,382.7 MB · MIT</p>
+      <h1>Ultravox v0.5 Llama-3.2-1B — speech goes straight into the LLM</h1>
+      <p class="lede">
+        Ultravox skips the usual "transcribe first, then prompt" pipeline. A Whisper-large-v3-turbo encoder turns
+        16 kHz audio into embeddings, a stack-8 projector maps them into Llama-3.2-1B's 2,048-d space, and the
+        LLM reasons over the <em>sound</em> of the clip directly — all in a Web Worker on your device.
+      </p>
+      <aside class="uvx-notice" id="webgpuNotice" role="note" aria-label="WebGPU requirement">
+        <strong>Needs WebGPU.</strong> The Llama-3.2-1B decoder and token embeddings run on WebGPU; the audio
+        encoder deliberately runs on WASM because Apple Metal-3 WebGPU zeroed 69 of 70 projected audio frames in
+        our Stage 0 probe. On a CPU-only browser this page shows an honest unsupported state instead of fake output.
+      </aside>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="glance-h">
+        <h2 id="glance-h" style="margin-top:0">At a glance</h2>
+        <div class="uvx-table-wrap">
+          <table class="uvx-table">
+            <caption class="uvx-sr-only">Verified model card and Hugging Face file metadata</caption>
+            <tbody>
+              <tr>
+                <th scope="row">Browser ONNX repo</th>
+                <td>
+                  <a href="https://huggingface.co/onnx-community/ultravox-v0_5-llama-3_2-1b-ONNX" target="_blank" rel="noopener">onnx-community/ultravox-v0_5-llama-3_2-1b-ONNX</a>
+                  (rev <code>1ccaedd</code>) · base <a href="https://huggingface.co/fixie-ai/ultravox-v0_5-llama-3_2-1b" target="_blank" rel="noopener">fixie-ai/ultravox-v0_5-llama-3_2-1b</a>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Task · class</th>
+                <td><code>audio-text-to-text</code> · <code>UltravoxProcessor</code> + <code>UltravoxModel</code> (Transformers.js 4.3.2, pinned only in <code>worker.js</code>)</td>
+              </tr>
+              <tr>
+                <th scope="row">Architecture</th>
+                <td>Whisper-large-v3-turbo encoder (32 layers, 1,280-d, 128 mel bins) → stack-8 SwiGLU projector → Llama-3.2-1B-Instruct (16 layers, 2,048-d, 32/8 GQA heads, 128,256 vocab)</td>
+              </tr>
+              <tr>
+                <th scope="row">Audio → tokens</th>
+                <td>16 kHz mono → <code>[1, 128, T]</code> log-mel (hop 160) → <code>round(samples / 320)</code> encoder frames → <code>1 + ceil(frames / 8)</code> <code>&lt;|audio|&gt;</code> embeddings (11 s JFK clip → <code>[1, 70, 2048]</code>)</td>
+              </tr>
+              <tr>
+                <th scope="row">Weights downloaded</th>
+                <td>
+                  <code>embed_tokens_quantized</code> (q8) 262.7 MB + <code>audio_encoder_q4f16</code> 396.1 MB +
+                  <code>decoder_model_merged_q4f16</code> 712.3 MB + tokenizer/configs 11.6 MB =
+                  <strong>1,382.7 MB</strong>; adapters without <code>shader-f16</code> fall back to q8/q4/q4 = <strong>1,534.8 MB</strong>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Execution split</th>
+                <td><code>{ audio_encoder: "wasm", embed_tokens: "webgpu", decoder_model_merged: "webgpu" }</code> with an explicit dtype per module — embed/encoder/decoder dtype map <code>q8/q4f16/q4f16</code></td>
+              </tr>
+              <tr>
+                <th scope="row">License</th>
+                <td><strong>MIT</strong> (ONNX export) · Llama 3.2 community license applies to the base LLM weights upstream</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h" style="margin-top:0">Run it — ask questions about a clip, no transcript needed</h2>
+        <div id="model-loader"></div>
+
+        <div class="uvx-row" id="clipBar" role="group" aria-label="Ledgered speech clips"></div>
+        <div class="uvx-row">
+          <label class="uvx-file-zone" id="dropZone">
+            <input id="fileInput" class="uvx-file-input" type="file" accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac" aria-label="Upload or drop an audio clip (max 30 s)" />
+            <span>Upload or drop audio (≤ 30 s)</span>
+          </label>
+          <button id="micBtn" type="button" class="secondary" aria-pressed="false">● Record from mic</button>
+        </div>
+
+        <div class="uvx-audio-bar">
+          <audio id="player" class="uvx-audio" controls preload="metadata" aria-label="Active clip playback"></audio>
+          <span class="muted mono" id="clipMeta">Loading clip…</span>
+        </div>
+        <p class="muted uvx-note" id="clipAttrib"></p>
+
+        <div class="uvx-grid-2">
+          <div>
+            <h3>Waveform</h3>
+            <canvas id="waveCanvas" class="uvx-canvas uvx-canvas-wave" role="img" aria-label="Waveform of the active clip"></canvas>
+          </div>
+          <div>
+            <h3>128-bin log-mel spectrogram (what the encoder sees)</h3>
+            <canvas id="specCanvas" class="uvx-canvas uvx-canvas-spec" role="img" aria-label="128-bin Whisper log-mel spectrogram of the active clip"></canvas>
+          </div>
+        </div>
+
+        <div class="uvx-row" id="promptBar" role="group" aria-label="Prompt presets"></div>
+        <div class="uvx-field">
+          <label for="promptInput">Prompt (sent with the clip as <code>&lt;|audio|&gt;</code>)</label>
+          <textarea id="promptInput" class="uvx-textarea" rows="3"></textarea>
+        </div>
+        <div class="uvx-row">
+          <label for="maxTokRange">Max new tokens <strong id="maxTokOut">128</strong>
+            <input id="maxTokRange" type="range" min="32" max="320" step="16" value="128" />
+          </label>
+          <label for="tempRange">Temperature <strong id="tempOut">0.0</strong>
+            <input id="tempRange" type="range" min="0" max="1" step="0.1" value="0" />
+          </label>
+        </div>
+        <div class="uvx-row">
+          <button id="runBtn" type="button" disabled>Ask about this clip</button>
+          <button id="followBtn" type="button" class="secondary" disabled>Ask follow-up (cached audio)</button>
+          <button id="stopBtn" type="button" class="secondary" disabled>Stop</button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">Initialise Ultravox above to reason over speech locally.</p>
+
+        <h3>Streamed answer</h3>
+        <div id="outputBox" class="uvx-output" aria-live="off">The model's answer streams here token by token.</div>
+        <div id="jsonCard" class="uvx-json-card" hidden></div>
+
+        <div class="uvx-metrics" aria-label="Live Ultravox telemetry">
+          <div class="uvx-metric"><span>Backend · dtype</span><strong id="mBackend">–</strong></div>
+          <div class="uvx-metric"><span>audio_features</span><strong id="mShape">–</strong></div>
+          <div class="uvx-metric"><span>Active frames</span><strong id="mActive">–</strong></div>
+          <div class="uvx-metric"><span>Encoder (WASM)</span><strong id="mEncoder">–</strong></div>
+          <div class="uvx-metric"><span>TTFT</span><strong id="mTtft">–</strong></div>
+          <div class="uvx-metric"><span>Decode</span><strong id="mTps">–</strong></div>
+          <div class="uvx-metric"><span>Audio tokens · input</span><strong id="mTokens">–</strong></div>
+          <div class="uvx-metric"><span>NaN count</span><strong id="mNan">–</strong></div>
+        </div>
+
+        <div class="uvx-row">
+          <button id="exportBtn" type="button" class="secondary" disabled>Export session JSON</button>
+          <button id="clearTurnsBtn" type="button" class="secondary" disabled>Clear turns</button>
+        </div>
+        <ol id="turnList" class="uvx-turns" aria-label="Turns on the active clip"></ol>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h" style="margin-top:0">See inside — the audio the LLM actually "hears"</h2>
+        <p class="muted uvx-note">
+          Each bar is one projected <code>&lt;|audio|&gt;</code> embedding (L2 norm of a 2,048-d row of
+          <code>audio_features</code>). Healthy runs show almost every frame non-zero; a red bar means a zeroed frame —
+          the exact failure the WASM audio-encoder split prevents.
+        </p>
+        <canvas id="frameCanvas" class="uvx-canvas uvx-canvas-frames" role="img" aria-label="Per-frame norms of projected audio embeddings"></canvas>
+        <div class="uvx-grid-2">
+          <div>
+            <h3>Latency breakdown</h3>
+            <div id="latencyBars"></div>
+          </div>
+          <div>
+            <h3>Exact chat template fed to the processor</h3>
+            <div id="templateBox" class="uvx-output is-mono">Run a turn to see the Llama-3 chat template with the &lt;|audio|&gt; placeholder that UltravoxProcessor expands into audio embeddings.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel uvx-deferred" aria-labelledby="why-h">
+        <h2 id="why-h" style="margin-top:0">Why it matters</h2>
+        <ul>
+          <li><strong>No ASR hop:</strong> tone, hesitation and emphasis survive because the LLM never sees a lossy transcript.</li>
+          <li><strong>Private voice notes:</strong> triage, summarise and extract action items from recordings that never leave the device.</li>
+          <li><strong>Cheap follow-ups:</strong> encode a clip once (~2–5 s on WASM), then ask more questions at ~200 ms TTFT from cached <code>audio_features</code>.</li>
+          <li><strong>One model, many prompts:</strong> Q&amp;A, summaries, transcription and structured JSON from the same 1.38 GB download.</li>
+        </ul>
+      </section>
+
+      <section class="panel uvx-deferred" aria-labelledby="ladder-h">
+        <h2 id="ladder-h" style="margin-top:0">Use-case ladder</h2>
+        <ul>
+          <li><a href="./basics/">Basics — encoder vs cached-features benchmark + temperature determinism</a></li>
+          <li><a href="./practical/">Practical — voice-note triage queue with Pause/Resume/Cancel and CSV/JSON/Markdown export</a></li>
+          <li><a href="./wild/">Wild — 5-regime acoustic stress suite for hallucination resistance</a></li>
+          <li><a href="./multi-model/">Multi-model — Silero VAD trims silence before Ultravox listens</a></li>
+        </ul>
+      </section>
+
+      <section class="panel uvx-deferred" aria-labelledby="api-h">
+        <h2 id="api-h" style="margin-top:0">How the API works</h2>
+        <p class="muted uvx-note">
+          The worker loads <code>UltravoxProcessor</code> + <code>UltravoxModel</code> with a per-module device and
+          dtype map, wraps the <code>audio_encoder</code> session to cache features per clip, then calls
+          <code>model.generate()</code> with a <code>TextStreamer</code>.
+        </p>
+        <details class="show-code" data-src="./worker.js" data-lines="170-245">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>ensureLoaded()</code> (split EPs + explicit dtypes)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="./worker.js" data-lines="142-168">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>installAudioFeatureCache()</code> (per-clip encoder cache)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+
+      <section class="panel uvx-deferred" aria-labelledby="ref-h">
+        <h2 id="ref-h" style="margin-top:0">References</h2>
+        <ul>
+          <li><a href="https://huggingface.co/onnx-community/ultravox-v0_5-llama-3_2-1b-ONNX" target="_blank" rel="noopener">ONNX model card (MIT)</a></li>
+          <li><a href="https://huggingface.co/fixie-ai/ultravox-v0_5-llama-3_2-1b" target="_blank" rel="noopener">fixie-ai/ultravox-v0_5-llama-3_2-1b</a></li>
+          <li><a href="https://github.com/fixie-ai/ultravox" target="_blank" rel="noopener">Ultravox source &amp; paper notes</a></li>
+          <li><a href="https://huggingface.co/docs/transformers.js" target="_blank" rel="noopener">Transformers.js documentation</a></li>
+          <li><a href="../../showcases/speech-llm/">Signature Showcase #54 — Speech-to-Text Conversational LLM</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>Ultravox v0.5 Llama-3.2-1B · Overview</strong> ·
+      <a href="../../">← All models</a> ·
+      <a href="./basics/">Next: Basics →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import {
+        buildMessages,
+        CATALOG_DTYPE,
+        CLIP_PRESETS,
+        describeWebGpuGate,
+        formatLoadError,
+        encodeWav16BitMono,
+        estimateUltravoxAudioTokens,
+        extractStructuredJson,
+        fingerprintPcm,
+        formatJsonExport,
+        getPromptPreset,
+        LEDGERED_CLIPS,
+        PROMPT_PRESETS,
+        REVISION_SHA,
+        SAMPLE_RATE,
+        SIZE_MB_Q4F16,
+        summarizeAudioFeatures,
+      } from "./ultravox-core.mjs";
+      import {
+        bindDropZone,
+        computeSpectrogramAsync,
+        createMicRecorder,
+        decodeAudioFile,
+        drawFrameStrip,
+        drawSpectrogram,
+        drawWaveform,
+        el,
+        formatDisposeStatus,
+        isDisposedError,
+        loadPresetPcm,
+        pcmToWavUrl,
+        renderBars,
+        revokeAudioUrl,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        UltravoxEngine,
+      } from "./ultravox.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new UltravoxEngine();
+      const recorder = createMicRecorder({ maxDurationSec: 20 });
+
+      let modelReady = false;
+      let busy = false;
+      let readingSource = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let sourceSeq = 0;
+      let activeRunId = null;
+      let lastDisposeReason = "";
+
+      let activePresetId = "jfk";
+      let activePromptId = "qa";
+      let currentPcm = null;
+      let currentKey = "";
+      let currentLabel = "";
+      let currentAudioUrl = null;
+      let currentSpec = null;
+      let turns = [];
+      let lastResult = null;
+
+      function setStatus(text, kind = "") {
+        const s = $("status");
+        s.textContent = text;
+        s.classList.toggle("err", kind === "err");
+        s.classList.toggle("ok", kind === "ok");
+      }
+
+      function locked() {
+        return busy || readingSource || recorder.isRecording || recorder.isPending;
+      }
+
+      function syncControls() {
+        const hasAudio = Boolean(currentPcm?.length);
+        $("runBtn").disabled = !modelReady || locked() || !hasAudio || hasInputError;
+        $("followBtn").disabled = !modelReady || locked() || !hasAudio || hasInputError || turns.length === 0;
+        $("stopBtn").disabled = !busy;
+        $("fileInput").disabled = locked();
+        $("micBtn").disabled = (busy && !recorder.isRecording) || readingSource || recorder.isPending;
+        for (const b of $("clipBar").querySelectorAll("button")) b.disabled = locked();
+        $("exportBtn").disabled = turns.length === 0;
+        $("clearTurnsBtn").disabled = turns.length === 0 || busy;
+      }
+
+      function renderClipBar() {
+        const frag = document.createDocumentFragment();
+        for (const p of CLIP_PRESETS) {
+          const b = el("button", { type: "button", className: "uvx-chip", "aria-pressed": String(p.id === activePresetId) }, `${p.label} · ${p.subtitle}`);
+          b.addEventListener("click", () => void selectPreset(p));
+          frag.append(b);
+        }
+        $("clipBar").replaceChildren(frag);
+      }
+
+      function renderPromptBar() {
+        const frag = document.createDocumentFragment();
+        for (const p of PROMPT_PRESETS) {
+          const b = el("button", { type: "button", className: "uvx-chip", "aria-pressed": String(p.id === activePromptId) }, p.label);
+          b.addEventListener("click", () => {
+            activePromptId = p.id;
+            $("promptInput").value = p.prompt;
+            renderPromptBar();
+          });
+          frag.append(b);
+        }
+        $("promptBar").replaceChildren(frag);
+      }
+
+      function renderTurns() {
+        const frag = document.createDocumentFragment();
+        turns.forEach((t, i) => {
+          frag.append(
+            el(
+              "li",
+              { className: "uvx-turn" },
+              el("strong", { textContent: `Turn ${i + 1} · ${t.audioCacheHit ? "cached audio_features" : `encoder ${t.audioEncoderMs} ms`} · TTFT ${t.ttftMs} ms · ${t.decodeTokPerSec} tok/s` }),
+              el("span", { textContent: `Q: ${t.prompt}` }),
+              el("br"),
+              el("span", { textContent: `A: ${t.answer}` }),
+            ),
+          );
+        });
+        $("turnList").replaceChildren(frag);
+      }
+
+      function renderTelemetry(res) {
+        const est = estimateUltravoxAudioTokens(currentPcm?.length || 0);
+        $("mBackend").textContent = res ? `${res.device} · ${res.dtype}` : modelReady ? `${engine.device} · ${engine.dtype}` : "–";
+        if (!res) {
+          $("mTokens").textContent = currentPcm ? `${est.audioTokens} (est.) · –` : "–";
+          return;
+        }
+        const s = summarizeAudioFeatures({
+          dims: res.audioFeaturesDims,
+          nonZeroFrames: res.audioNonZeroFrames,
+          totalFrames: res.audioTotalFrames,
+          nanCount: res.nanCount,
+          frameNorms: res.frameNorms,
+        });
+        $("mShape").textContent = s.shape;
+        $("mActive").textContent = s.activeLabel;
+        $("mActive").className = s.healthy ? "good" : "bad";
+        $("mEncoder").textContent = res.audioCacheHit ? "0 ms (cached)" : `${res.audioEncoderMs} ms`;
+        $("mTtft").textContent = `${res.ttftMs} ms`;
+        $("mTps").textContent = `${res.decodeTokPerSec} tok/s`;
+        $("mTokens").textContent = `${res.audioTotalFrames || est.audioTokens} · ${res.inputTokens}`;
+        $("mNan").textContent = String(res.nanCount);
+        $("mNan").className = res.nanCount === 0 ? "good" : "bad";
+        drawFrameStrip($("frameCanvas"), res.frameNorms);
+        const total = Math.max(1, res.prepMs + res.genMs);
+        renderBars($("latencyBars"), [
+          { label: "Processor (mel + tokenise)", ratio: res.prepMs / total, value: `${res.prepMs} ms` },
+          { label: res.audioCacheHit ? "Audio encoder (cache hit)" : "Audio encoder (WASM)", ratio: res.audioEncoderMs / total, value: `${res.audioEncoderMs} ms`, tone: "warn" },
+          { label: "Prefill → first token", ratio: Math.max(0, res.ttftMs - res.audioEncoderMs) / total, value: `${Math.max(0, res.ttftMs - res.audioEncoderMs)} ms`, tone: "accent" },
+          { label: `Decode ${res.newTokens} tokens`, ratio: Math.max(0, res.genMs - res.ttftMs) / total, value: `${Math.max(0, res.genMs - res.ttftMs)} ms`, tone: "good" },
+        ]);
+        $("templateBox").textContent = res.chatText || "";
+      }
+
+      function renderJsonCard(answer, expectsJson) {
+        const card = $("jsonCard");
+        if (!expectsJson) {
+          card.hidden = true;
+          return;
+        }
+        const parsed = extractStructuredJson(answer);
+        card.hidden = false;
+        if (!parsed.ok) {
+          card.replaceChildren(el("p", { className: "muted", textContent: `Model output did not parse as JSON (${parsed.error}). Raw text is shown above — nothing is invented.` }));
+          return;
+        }
+        const dl = el("dl");
+        for (const [k, v] of Object.entries(parsed.data)) {
+          dl.append(el("dt", { textContent: k }), el("dd", { textContent: Array.isArray(v) ? v.join(" · ") : typeof v === "object" ? JSON.stringify(v) : String(v) }));
+        }
+        card.replaceChildren(el("strong", { textContent: "Valid JSON object parsed from the stream" }), dl);
+      }
+
+      async function setClip(pcm, label, attribution) {
+        currentPcm = pcm;
+        currentKey = fingerprintPcm(pcm);
+        currentLabel = label;
+        currentSpec = null;
+        turns = [];
+        lastResult = null;
+        renderTurns();
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+        currentAudioUrl = pcmToWavUrl(pcm, encodeWav16BitMono);
+        $("player").src = currentAudioUrl;
+        const est = estimateUltravoxAudioTokens(pcm.length);
+        $("clipMeta").textContent = `${label} · ${est.durationSec.toFixed(2)} s · ${est.melFrames} mel frames → ${est.audioTokens} <|audio|> tokens`;
+        $("clipAttrib").textContent = attribution || "";
+        drawWaveform($("waveCanvas"), pcm);
+        drawFrameStrip($("frameCanvas"), []);
+        renderTelemetry(null);
+        const mySource = sourceSeq;
+        const spec = await computeSpectrogramAsync(pcm, { isStale: () => mySource !== sourceSeq });
+        if (spec && mySource === sourceSeq) {
+          currentSpec = spec;
+          drawSpectrogram($("specCanvas"), spec);
+        }
+        syncControls();
+      }
+
+      async function selectPreset(preset) {
+        if (locked()) return;
+        const my = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        activePresetId = preset.id;
+        renderClipBar();
+        syncControls();
+        try {
+          const pcm = await loadPresetPcm(preset);
+          if (my !== sourceSeq) return;
+          readingSource = false;
+          const clip = LEDGERED_CLIPS[preset.clipId];
+          await setClip(pcm, preset.speed ? `${preset.label}` : clip.label, clip.attribution + (preset.speed ? ` · resampled ${preset.speed}× in your browser` : ""));
+          setStatus(
+            modelReady
+              ? `Loaded ${preset.label}. Ask a question — the clip is encoded once, follow-ups reuse its audio_features.`
+              : `Loaded ${preset.label}. Waveform and 128-mel spectrogram are computed locally; Ultravox answers once the model above is ready on a WebGPU device.`,
+            modelReady ? "ok" : "",
+          );
+        } catch (err) {
+          if (my !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not load preset: ${err?.message || err}`, "err");
+        } finally {
+          if (my === sourceSeq) {
+            readingSource = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFile(file) {
+        if (!file || locked()) return;
+        const my = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        activePresetId = "";
+        renderClipBar();
+        syncControls();
+        try {
+          const pcm = await decodeAudioFile(file);
+          if (my !== sourceSeq) return;
+          if (pcm.length < 1600) throw new Error("Decoded audio is shorter than 0.1 s.");
+          readingSource = false;
+          await setClip(pcm, file.name, "Local file — decoded and resampled to 16 kHz mono in your browser; never uploaded.");
+          setStatus(`Decoded "${file.name}" (${(pcm.length / SAMPLE_RATE).toFixed(2)} s).`, "ok");
+        } catch (err) {
+          if (my !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(String(err?.message || err), "err");
+        } finally {
+          if (my === sourceSeq) {
+            readingSource = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runTurn({ followUp = false } = {}) {
+        if (!modelReady || locked() || !currentPcm) return;
+        const prompt = String($("promptInput").value || "").trim();
+        if (!prompt) {
+          hasInputError = true;
+          setStatus("Enter a prompt or pick a preset first.", "err");
+          syncControls();
+          return;
+        }
+        hasInputError = false;
+        const preset = PROMPT_PRESETS.find((p) => p.prompt === prompt);
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        $("outputBox").textContent = followUp ? "Reusing cached audio_features…" : "Encoding audio on WASM, then prefilling Llama-3.2-1B on WebGPU…";
+        $("jsonCard").hidden = true;
+        setStatus(followUp ? "Follow-up turn: audio encoder skipped via cached features…" : `Listening to ${currentLabel}…`);
+        try {
+          const messages = buildMessages({ userPrompt: prompt, history: followUp ? turns : [] });
+          const req = engine.reason(
+            {
+              pcm: currentPcm,
+              messages,
+              clipKey: currentKey,
+              maxNewTokens: Number($("maxTokRange").value) || 128,
+              temperature: Number($("tempRange").value) || 0,
+            },
+            {
+              onPrefill: (pre) => {
+                if (mySeq !== runSeq) return;
+                $("templateBox").textContent = pre.chatText;
+                setStatus(`Prefilling ${pre.inputTokens} tokens (mel ${JSON.stringify(pre.audioValuesDims)})…`);
+              },
+              onToken: (tok) => {
+                if (mySeq !== runSeq) return;
+                $("outputBox").textContent = tok.accumulated;
+                $("mTtft").textContent = `${tok.ttftMs} ms`;
+                $("mEncoder").textContent = tok.audioCacheHit ? "0 ms (cached)" : `${tok.audioEncoderMs ?? "…"} ms`;
+              },
+            },
+          );
+          activeRunId = req.runId;
+          const res = await req;
+          if (mySeq !== runSeq) return;
+          lastResult = res;
+          $("outputBox").textContent = res.answer || "(empty response)";
+          renderJsonCard(res.answer, Boolean(preset?.expectsJson));
+          turns.push({ prompt, answer: res.answer, ...res, presetId: preset?.id || "custom" });
+          renderTurns();
+          renderTelemetry(res);
+          setStatus(
+            `${res.stoppedEarly ? "Stopped" : "Done"} · ${res.audioCacheHit ? "cached audio_features" : `encoder ${res.audioEncoderMs} ms`} · TTFT ${res.ttftMs} ms · ${res.newTokens} tokens @ ${res.decodeTokPerSec} tok/s · ${res.audioNonZeroFrames}/${res.audioTotalFrames} active frames · ${res.nanCount} NaN.`,
+            "ok",
+          );
+        } catch (err) {
+          if (isDisposedError(err) || mySeq !== runSeq) return;
+          setStatus(`Inference failed: ${describeWebGpuGate(err?.message || err)}`, "err");
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            activeRunId = null;
+            syncControls();
+          }
+        }
+      }
+
+      $("runBtn").addEventListener("click", () => void runTurn({ followUp: false }));
+      $("followBtn").addEventListener("click", () => {
+        if ($("promptInput").value.trim() === turns.at(-1)?.prompt) {
+          activePromptId = "summary";
+          $("promptInput").value = getPromptPreset("summary").prompt;
+          renderPromptBar();
+        }
+        void runTurn({ followUp: true });
+      });
+      $("stopBtn").addEventListener("click", () => {
+        if (activeRunId != null) engine.stop(activeRunId);
+        setStatus("Stopping after the current token…");
+      });
+      $("maxTokRange").addEventListener("input", () => ($("maxTokOut").textContent = $("maxTokRange").value));
+      $("tempRange").addEventListener("input", () => ($("tempOut").textContent = Number($("tempRange").value).toFixed(1)));
+      $("promptInput").addEventListener("input", () => {
+        if (hasInputError) {
+          hasInputError = false;
+          syncControls();
+        }
+      });
+      $("fileInput").addEventListener("change", (e) => {
+        const f = e.target.files?.[0];
+        if (f) void handleFile(f);
+        e.target.value = "";
+      });
+      const unbindDrop = bindDropZone($("dropZone"), (files) => void handleFile(files[0]));
+
+      $("micBtn").addEventListener("click", async () => {
+        if (recorder.isPending) return;
+        if (recorder.isRecording) {
+          await recorder.stop();
+          $("micBtn").textContent = "● Record from mic";
+          $("micBtn").setAttribute("aria-pressed", "false");
+          syncControls();
+          return;
+        }
+        hasInputError = false;
+        try {
+          const started = await recorder.start({
+            onTick: (sec, max) => setStatus(`Recording… ${sec.toFixed(1)} s / ${max} s (click Stop recording when done)`),
+            onFinish: (pcm) => {
+              $("micBtn").textContent = "● Record from mic";
+              $("micBtn").setAttribute("aria-pressed", "false");
+              if (!pcm?.length) {
+                setStatus("Microphone stopped with no captured audio.");
+                syncControls();
+                return;
+              }
+              sourceSeq += 1;
+              activePresetId = "";
+              renderClipBar();
+              void setClip(pcm, `Mic recording (${(pcm.length / SAMPLE_RATE).toFixed(1)} s)`, "Recorded locally from your microphone; never uploaded.");
+            },
+            onError: (err) => {
+              hasInputError = true;
+              setStatus(`Microphone error: ${err?.message || err}`, "err");
+              syncControls();
+            },
+          });
+          if (started) {
+            $("micBtn").textContent = "■ Stop recording";
+            $("micBtn").setAttribute("aria-pressed", "true");
+          }
+        } catch (err) {
+          hasInputError = true;
+          setStatus(`Microphone unavailable: ${err?.message || err}`, "err");
+        }
+        syncControls();
+      });
+
+      $("exportBtn").addEventListener("click", () => {
+        const payload = {
+          schema: "webai.ultravox-overview-session.v1",
+          generatedAt: new Date().toISOString(),
+          model: { hfId: "onnx-community/ultravox-v0_5-llama-3_2-1b-ONNX", revision: REVISION_SHA, dtype: lastResult?.dtype || CATALOG_DTYPE, sizeMB: SIZE_MB_Q4F16, license: "MIT" },
+          clip: { label: currentLabel, durationSec: Number(((currentPcm?.length || 0) / SAMPLE_RATE).toFixed(2)), fingerprint: currentKey },
+          turns: turns.map((t, i) => ({
+            turn: i + 1,
+            prompt: t.prompt,
+            answer: t.answer,
+            ttftMs: t.ttftMs,
+            genMs: t.genMs,
+            audioEncoderMs: t.audioEncoderMs,
+            audioCacheHit: t.audioCacheHit,
+            audioFeaturesDims: t.audioFeaturesDims,
+            activeFrames: `${t.audioNonZeroFrames}/${t.audioTotalFrames}`,
+            decodeTokPerSec: t.decodeTokPerSec,
+            nanCount: t.nanCount,
+          })),
+        };
+        triggerBlobDownload("ultravox-overview-session.json", formatJsonExport(payload), "application/json;charset=utf-8");
+      });
+      $("clearTurnsBtn").addEventListener("click", () => {
+        turns = [];
+        renderTurns();
+        syncControls();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/ultravox-v0_5-llama-3_2-1b-ONNX",
+          runtime: "transformers.js",
+          dtype: CATALOG_DTYPE,
+          sizeMB: SIZE_MB_Q4F16,
+          requiresWebGPU: true,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          $("webgpuNotice").classList.add("is-good");
+          $("webgpuNotice").classList.remove("is-bad");
+          renderTelemetry(lastResult);
+          if (!busy && !hasInputError) setStatus(`Ultravox ready (${engine.device} · ${engine.dtype} · ${engine.sizeMB} MB${engine.adapter ? ` · ${engine.adapter}` : ""}). Ask about the clip.`, "ok");
+          syncControls();
+        },
+        onError: (err) => {
+          if (isDisposedError(err)) return;
+          modelReady = false;
+          busy = false;
+          $("webgpuNotice").classList.add("is-bad");
+          setStatus(formatLoadError(err?.message || err), "err");
+          syncControls();
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose(reason || "Ultravox released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          syncControls();
+          const msg = formatDisposeStatus("Ultravox v0.5 1B", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        sourceSeq += 1;
+        unbindDrop();
+        recorder.abort();
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+
+      hydrateShowCode();
+      $("promptInput").value = PROMPT_PRESETS[0].prompt;
+      renderPromptBar();
+      renderClipBar();
+      syncControls();
+      void selectPreset(CLIP_PRESETS[0]);
+    </script>
+  </body>
+</html>
