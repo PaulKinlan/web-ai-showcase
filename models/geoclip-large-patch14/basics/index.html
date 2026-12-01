@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/geoclip-large-patch14/basics/" />
+    <meta property="og:url" content="https://webai.show/models/geoclip-large-patch14/basics/" />
+    <title>Basics: Custom Coordinate Probe &amp; Logit-Scale Lab — GeoCLIP ViT-L/14 · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Probe any custom latitude/longitude coordinate live through GeoCLIP location_model_int8.onnx against any of 180 global anchors and inspect softmax temperature sensitivity in 0 ms on CPU WASM."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../geoclip.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧭</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">GeoCLIP ViT-L/14</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="GeoCLIP ViT-L/14 use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Coordinate Probe</a>
+      <a href="../practical/">Practical: Privacy Triage</a>
+      <a href="../wild/">Wild: Stress Sweep</a>
+      <a href="../multi-model/">Multi-model: GeoCLIP → YOLOS</a>
+    </nav>
+
+    <header class="geo-header">
+      <p class="eyebrow">Basics · Continuous GPS Location Encoder &amp; Softmax Calibration · Xenova/geoclip-large-patch14 · WASM q4+int8</p>
+      <h1>Custom Coordinate Probe &amp; Logit-Scale Sensitivity Lab</h1>
+      <p class="lede">
+        GeoCLIP encodes continuous Earth coordinates with multi-scale Random Fourier Features
+        (<code>location_model_int8.onnx</code>, 9.52 MB) into the same 512-dimensional hypersphere as its
+        ViT-L/14 vision encoder. Click anywhere on the map or enter exact <strong>latitude / longitude</strong>
+        coordinates to score them live (~3 ms), compare directly against any candidate anchor, and sweep the
+        calibrated <strong>logit-scale temperature</strong> in 0 ms without re-running the vision tower.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="geo-loader-bar" id="model-loader"></div>
+
+      <section class="geo-studio-wrap" aria-labelledby="probe-map-h">
+        <div class="geo-studio">
+          <div class="geo-stage-col">
+            <div class="geo-card">
+              <h2 id="probe-map-h">Click anywhere on Earth to probe location_model_int8.onnx</h2>
+              <div class="geo-map-frame">
+                <svg
+                  id="probe-radar-svg"
+                  class="geo-map-svg is-clickable"
+                  viewBox="0 0 1000 500"
+                  role="img"
+                  aria-label="Interactive vector world map for clicking custom latitude and longitude probes against GeoCLIP candidate anchors"
+                ></svg>
+              </div>
+              <div class="geo-legend" aria-label="Probe map legend">
+                <span><i class="geo-dot geo-dot-accent" aria-hidden="true"></i>#1 Gallery anchor</span>
+                <span><i class="geo-dot geo-dot-good" aria-hidden="true"></i>Custom lat/lon probe</span>
+                <span><i class="geo-dot geo-dot-bad" aria-hidden="true"></i>Comparison anchor ring</span>
+              </div>
+              <p id="status" class="status" role="status" aria-live="polite" style="margin-top:0.55rem">
+                Loading starter photograph…
+              </p>
+            </div>
+
+            <div class="geo-card">
+              <h2>Temperature-rescaled Top-8 distribution (0 ms main-thread rescore)</h2>
+              <div class="geo-rank-list" id="temp-rank-list" aria-live="polite">
+                <p class="muted" style="margin:0">
+                  Initialise GeoCLIP above to inspect live cosine ranking and temperature calibration.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <aside class="geo-side-col" aria-label="Coordinate probe inputs, candidate comparison, and temperature controls">
+            <div class="geo-card">
+              <h2>Active photograph</h2>
+              <div class="sample-strip" id="sample-strip" role="group" aria-label="Sample photographs"></div>
+            </div>
+
+            <div class="geo-card">
+              <h2>Custom coordinate probe vs candidate anchor</h2>
+              <div class="geo-field-grid">
+                <div class="geo-field">
+                  <label for="lat-input">Latitude (−85 to 85)</label>
+                  <input id="lat-input" type="number" min="-85" max="85" step="0.0001" value="37.7456" />
+                </div>
+                <div class="geo-field">
+                  <label for="lon-input">Longitude (−180 to 180)</label>
+                  <input id="lon-input" type="number" min="-180" max="180" step="0.0001" value="-119.5936" />
+                </div>
+              </div>
+              <div class="geo-field" style="margin-top:0.55rem">
+                <label for="compare-select">Compare probe against gallery anchor</label>
+                <select id="compare-select"></select>
+              </div>
+              <div class="geo-toolbar" style="margin-top:0.65rem">
+                <button type="button" id="probe-btn" disabled>Probe coordinate live</button>
+                <button type="button" id="use-truth-btn" class="secondary">Fill scene origin</button>
+              </div>
+
+              <div class="geo-metrics" style="margin-top:0.65rem" aria-label="Live coordinate probe telemetry">
+                <div class="geo-metric"><span>Probe cosine</span><strong id="m-probe-cos">–</strong></div>
+                <div class="geo-metric"><span>Anchor cosine</span><strong id="m-cmp-cos">–</strong></div>
+                <div class="geo-metric"><span>Cosine Δ</span><strong id="m-delta">–</strong></div>
+                <div class="geo-metric"><span>Distance</span><strong id="m-dist">–</strong></div>
+                <div class="geo-metric"><span>Rank (181)</span><strong id="m-rank">–</strong></div>
+                <div class="geo-metric"><span>Probe ms</span><strong id="m-probe-ms">–</strong></div>
+              </div>
+            </div>
+
+            <div class="geo-card">
+              <h2>Logit-scale / softmax temperature lab (0 ms)</h2>
+              <div class="geo-field">
+                <div class="geo-field-head">
+                  <label for="temp-range">Temperature T (1.00 = trained scale 39.69×)</label>
+                  <output id="temp-out" for="temp-range">T = 1.00 (39.69×)</output>
+                </div>
+                <input id="temp-range" type="range" min="0.25" max="4.00" step="0.05" value="1.00" />
+              </div>
+              <div class="geo-seg" role="group" aria-label="Temperature presets" style="margin-top:0.5rem">
+                <button type="button" data-temp="0.5" aria-pressed="false">Sharp 0.5×</button>
+                <button type="button" data-temp="1.0" aria-pressed="true">Trained 1.0×</button>
+                <button type="button" data-temp="2.0" aria-pressed="false">Soft 2.0×</button>
+                <button type="button" data-temp="3.5" aria-pressed="false">Flat 3.5×</button>
+              </div>
+              <div class="geo-metrics" style="margin-top:0.6rem" aria-label="Calibration metrics">
+                <div class="geo-metric"><span>Effective scale</span><strong id="m-scale">39.69×</strong></div>
+                <div class="geo-metric"><span>Top-1 prob</span><strong id="m-top1-prob">–</strong></div>
+                <div class="geo-metric"><span>Top-1/2 margin</span><strong id="m-margin">–</strong></div>
+                <div class="geo-metric"><span>Entropy (H)</span><strong id="m-entropy">–</strong></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="log-h" style="margin-top:1rem">
+        <h2 id="log-h" style="margin-top:0;border:0;padding:0">Coordinate probe comparison log</h2>
+        <div class="geo-toolbar" style="margin-bottom:0.6rem">
+          <button type="button" id="clear-log-btn" class="secondary" disabled>Clear log</button>
+          <button type="button" id="export-csv-btn" class="secondary" disabled>Export probe CSV</button>
+          <button type="button" id="export-json-btn" class="secondary" disabled>Export probe JSON</button>
+        </div>
+        <div class="geo-table-wrap">
+          <table class="geo-table">
+            <caption>Live location_model_int8.onnx custom probes vs selected candidate anchors</caption>
+            <thead>
+              <tr>
+                <th scope="col">Coordinates</th>
+                <th scope="col">Probe Cosine</th>
+                <th scope="col">Rank / 181</th>
+                <th scope="col">Prob @ T</th>
+                <th scope="col">Compared Anchor</th>
+                <th scope="col">Cosine Δ</th>
+                <th scope="col">Distance</th>
+                <th scope="col">Probe ms</th>
+              </tr>
+            </thead>
+            <tbody id="probe-tbody"></tbody>
+          </table>
+        </div>
+
+        <details class="show-code" data-src="../worker.js" data-lines="403-451">
+          <summary>Show the code — Live single-coordinate location_model_int8.onnx probe (runProbeCoord)</summary>
+        </details>
+        <details class="show-code" data-src="../geoclip-core.mjs" data-lines="814-892">
+          <summary>Show the code — 0 ms temperature / logit-scale sensitivity calibration (rescoreCosinesWithTemperature)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← GeoCLIP Overview</a> ·
+      <a href="../practical/">Next: Practical Privacy Triage →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        clamp,
+        DTYPE,
+        formatCoordinates,
+        formatDistanceKm,
+        formatProbeCsv,
+        GEO_GALLERY,
+        GEOCLIP_EXP_SCALE,
+        getSampleScene,
+        haversineKm,
+        MODEL_ID,
+        MODEL_SIZE_MB,
+        rescoreCosinesWithTemperature,
+        SAMPLE_SCENES,
+      } from "../geoclip-core.mjs";
+      import {
+        exportTextFile,
+        GeoClipEngine,
+        loadImageElement,
+        prepareWorkingCanvas,
+        renderWorldRadarSvg,
+        resolveMediaUrl,
+        revokePendingDownloads,
+      } from "../geoclip.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new GeoClipEngine();
+
+      let modelReady = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+
+      let currentScene = SAMPLE_SCENES[0];
+      let sourceBundle = null;
+      let lastGeo = null;
+      let lastProbe = null;
+      let temperature = 1.0;
+      let probeLog = [];
+
+      const radarSvg = $("probe-radar-svg");
+      const statusEl = $("status");
+
+      function setStatus(text, isError = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", Boolean(isError));
+      }
+
+      function getCompareAnchor() {
+        const id = $("compare-select").value;
+        const idx = GEO_GALLERY.findIndex((g) => g.id === id);
+        return idx >= 0 ? { anchor: GEO_GALLERY[idx], index: idx } : { anchor: GEO_GALLERY[0], index: 0 };
+      }
+
+      function syncControls() {
+        $("probe-btn").disabled = !modelReady || busy || !lastGeo;
+        $("clear-log-btn").disabled = probeLog.length === 0;
+        $("export-csv-btn").disabled = probeLog.length === 0;
+        $("export-json-btn").disabled = probeLog.length === 0;
+      }
+
+      function populateAnchorSelect() {
+        const sorted = [...GEO_GALLERY].sort((a, b) => a.name.localeCompare(b.name));
+        $("compare-select").replaceChildren(
+          ...sorted.map((g) => {
+            const opt = document.createElement("option");
+            opt.value = g.id;
+            opt.textContent = `${g.name} (${g.country})`;
+            return opt;
+          }),
+        );
+        $("compare-select").value = currentScene.truth.anchorId || "yosemite";
+      }
+
+      function renderSamples() {
+        $("sample-strip").replaceChildren(
+          ...SAMPLE_SCENES.map((s, idx) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "sample-btn";
+            btn.dataset.sample = s.id;
+            btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+            const img = document.createElement("img");
+            img.src = resolveMediaUrl(s.file, 3);
+            img.alt = s.alt;
+            if (idx === 0) img.fetchPriority = "high";
+            else img.loading = "lazy";
+            const lbl = document.createElement("span");
+            lbl.className = "sample-lbl";
+            lbl.textContent = s.label;
+            btn.append(img, lbl);
+            btn.addEventListener("click", () => selectSample(s.id));
+            return btn;
+          }),
+        );
+      }
+
+      function renderProbeTable() {
+        const tbody = $("probe-tbody");
+        tbody.replaceChildren(
+          ...probeLog.map((row) => {
+            const tr = document.createElement("tr");
+            const sign = row.cosineDelta >= 0 ? "+" : "";
+            const cols = [
+              formatCoordinates(row.lat, row.lon),
+              row.cosine.toFixed(4),
+              `#${row.rank} / 181`,
+              `${row.probPct.toFixed(2)}%`,
+              row.compareAnchorName,
+              `${sign}${row.cosineDelta.toFixed(4)}`,
+              formatDistanceKm(row.distanceKm),
+              `${row.probeMs} ms`,
+            ];
+            for (const c of cols) {
+              const td = document.createElement("td");
+              td.textContent = c;
+              tr.append(td);
+            }
+            return tr;
+          }),
+        );
+      }
+
+      function refreshTemperatureView() {
+        const effScale = GEOCLIP_EXP_SCALE / temperature;
+        $("temp-out").textContent = `T = ${temperature.toFixed(2)} (${effScale.toFixed(2)}×)`;
+        $("m-scale").textContent = `${effScale.toFixed(2)}×`;
+
+        const { anchor: cmpAnchor, index: cmpIdx } = getCompareAnchor();
+
+        if (!lastGeo?.allCosines) {
+          renderWorldRadarSvg(radarSvg, {
+            ranked: [],
+            compareCoord: cmpAnchor,
+            interactiveMapClick: true,
+            onMapClick: (coord) => handleMapCoordinateClick(coord),
+          });
+          return;
+        }
+
+        const rescored = rescoreCosinesWithTemperature(lastGeo.allCosines, GEO_GALLERY, {
+          temperature,
+          topK: 8,
+          extraProbe: lastProbe
+            ? { lat: lastProbe.lat, lon: lastProbe.lon, cosine: lastProbe.cosine, name: "Custom Probe" }
+            : null,
+        });
+
+        const top1 = rescored.ranked[0];
+        $("m-top1-prob").textContent = top1 ? `${top1.probPct.toFixed(2)}%` : "–";
+        $("m-margin").textContent = `${rescored.top1MarginPp.toFixed(2)} pp`;
+        $("m-entropy").textContent = rescored.entropyNorm.toFixed(4);
+
+        const cmpCos = Number(lastGeo.allCosines[cmpIdx] ?? 0);
+        $("m-cmp-cos").textContent = cmpCos.toFixed(4);
+        if (lastProbe) {
+          const delta = Number((lastProbe.cosine - cmpCos).toFixed(4));
+          const distKm = Math.round(haversineKm(lastProbe.lat, lastProbe.lon, cmpAnchor.lat, cmpAnchor.lon));
+          const sign = delta >= 0 ? "+" : "";
+          $("m-probe-cos").textContent = lastProbe.cosine.toFixed(4);
+          $("m-delta").textContent = `${sign}${delta.toFixed(4)}`;
+          $("m-dist").textContent = formatDistanceKm(distKm);
+          $("m-rank").textContent = rescored.probeRanked ? `#${rescored.probeRanked.rank}` : "–";
+          $("m-probe-ms").textContent = `${lastProbe.probeMs} ms`;
+        }
+
+        renderWorldRadarSvg(radarSvg, {
+          ranked: rescored.ranked.filter((r) => !r.isProbe),
+          allCosines: lastGeo.allCosines,
+          probeCoord: lastProbe,
+          compareCoord: cmpAnchor,
+          interactiveMapClick: true,
+          onSelectAnchor: (a) => {
+            $("compare-select").value = a.id;
+            refreshTemperatureView();
+          },
+          onMapClick: (coord) => handleMapCoordinateClick(coord),
+        });
+
+        const host = $("temp-rank-list");
+        const maxProb = Math.max(1, rescored.ranked[0]?.probPct || 1);
+        host.replaceChildren(
+          ...rescored.ranked.map((r) => {
+            const row = document.createElement("div");
+            row.className = "geo-rank-row" + (r.isProbe ? " is-probe" : "");
+            const head = document.createElement("div");
+            head.className = "geo-rank-head";
+            const title = document.createElement("strong");
+            title.textContent = r.isProbe
+              ? `#${r.rank} Custom Probe (${formatCoordinates(r.lat, r.lon)})`
+              : `#${r.rank} ${r.name}, ${r.country}`;
+            const val = document.createElement("span");
+            val.className = "geo-mono";
+            val.textContent = `${r.probPct.toFixed(2)}% · cos ${r.cosine.toFixed(4)} · logit ${r.logit.toFixed(2)}`;
+            head.append(title, val);
+
+            const track = document.createElement("div");
+            track.className = "geo-bar-track";
+            const fill = document.createElement("div");
+            fill.className = r.isProbe ? "geo-bar-fill geo-bar-fill-good" : "geo-bar-fill";
+            fill.style.width = `${Math.max(2, Math.min(100, (r.probPct / maxProb) * 100))}%`;
+            track.append(fill);
+
+            row.append(head, track);
+            return row;
+          }),
+        );
+      }
+
+      async function runCoordinateProbe(lat, lon) {
+        if (!modelReady || !lastGeo || busy) return;
+        const clampedLat = clamp(lat, -85, 85);
+        const clampedLon = clamp(lon, -180, 180);
+        $("lat-input").value = clampedLat.toFixed(4);
+        $("lon-input").value = clampedLon.toFixed(4);
+        busy = true;
+        syncControls();
+        try {
+          const probe = await engine.probeCoord(clampedLat, clampedLon);
+          lastProbe = probe;
+          const { anchor: cmpAnchor, index: cmpIdx } = getCompareAnchor();
+          const cmpCos = Number(lastGeo.allCosines[cmpIdx] ?? 0);
+          const rescored = rescoreCosinesWithTemperature(lastGeo.allCosines, GEO_GALLERY, {
+            temperature,
+            topK: 8,
+            extraProbe: { lat: probe.lat, lon: probe.lon, cosine: probe.cosine, name: "Custom Probe" },
+          });
+          const entry = {
+            label: `${currentScene.id}@${probe.lat},${probe.lon}`,
+            lat: probe.lat,
+            lon: probe.lon,
+            cosine: probe.cosine,
+            logit: probe.logit,
+            probPct: rescored.probeRanked?.probPct ?? 0,
+            rank: rescored.probeRanked?.rank ?? 181,
+            compareAnchorName: cmpAnchor.name,
+            cosineDelta: Number((probe.cosine - cmpCos).toFixed(4)),
+            distanceKm: Math.round(haversineKm(probe.lat, probe.lon, cmpAnchor.lat, cmpAnchor.lon)),
+            temperature,
+            probeMs: probe.probeMs,
+          };
+          probeLog = [entry, ...probeLog].slice(0, 20);
+          renderProbeTable();
+          refreshTemperatureView();
+          setStatus(
+            `Probed ${formatCoordinates(probe.lat, probe.lon)} in ${probe.probeMs} ms (location_model_int8.onnx): cos ${probe.cosine.toFixed(4)}, rank #${entry.rank}/181 vs ${cmpAnchor.name} (Δ ${entry.cosineDelta >= 0 ? "+" : ""}${entry.cosineDelta.toFixed(4)}, ${formatDistanceKm(entry.distanceKm)}).`,
+          );
+        } catch (err) {
+          if (!err?.cancelledByEpoch) setStatus(`Coordinate probe failed: ${err?.message || err}`, true);
+        } finally {
+          busy = false;
+          syncControls();
+        }
+      }
+
+      function handleMapCoordinateClick(coord) {
+        $("lat-input").value = coord.lat.toFixed(4);
+        $("lon-input").value = coord.lon.toFixed(4);
+        if (modelReady && lastGeo && !busy) {
+          runCoordinateProbe(coord.lat, coord.lon);
+        }
+      }
+
+      async function encodeActiveScene() {
+        if (!modelReady || !sourceBundle || busy) return;
+        const myRun = ++runSeq;
+        const myImg = imgSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Encoding ${currentScene.label} with vision_model_q4.onnx…`);
+        try {
+          const res = await engine.geolocateSource(sourceBundle.canvas, { mode: "clean", topK: 15 });
+          if (myRun !== runSeq || myImg !== imgSeq) return;
+          lastGeo = res;
+          lastProbe = null;
+          refreshTemperatureView();
+          setStatus(
+            `Encoded ${currentScene.label} in ${res.visionMs} ms (#1 ${res.ranked[0].name}, cos ${res.ranked[0].cosine.toFixed(4)}). Click the map or press "Probe coordinate live" to test custom GPS coordinates.`,
+          );
+        } catch (err) {
+          if (!err?.cancelledByEpoch) setStatus(`Vision encoding failed: ${err?.message || err}`, true);
+        } finally {
+          if (myRun === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function selectSample(id) {
+        const scene = getSampleScene(id);
+        const myImg = ++imgSeq;
+        runSeq += 1;
+        currentScene = scene;
+        for (const b of $("sample-strip").querySelectorAll(".sample-btn")) {
+          b.setAttribute("aria-pressed", b.dataset.sample === scene.id ? "true" : "false");
+        }
+        $("lat-input").value = scene.truth.lat.toFixed(4);
+        $("lon-input").value = scene.truth.lon.toFixed(4);
+        if (scene.truth.anchorId) $("compare-select").value = scene.truth.anchorId;
+        setStatus(`Loading ${scene.label}…`);
+        try {
+          const img = await loadImageElement(resolveMediaUrl(scene.file, 3));
+          if (myImg !== imgSeq) return;
+          sourceBundle = prepareWorkingCanvas(img, 640);
+          lastGeo = null;
+          lastProbe = null;
+          refreshTemperatureView();
+          if (modelReady) await encodeActiveScene();
+          else setStatus(`Loaded ${scene.label}. Initialise GeoCLIP above to probe custom coordinates.`);
+        } catch (err) {
+          setStatus(`Could not load sample: ${err?.message || err}`, true);
+        }
+      }
+
+      $("probe-btn").addEventListener("click", () => {
+        runCoordinateProbe(Number($("lat-input").value), Number($("lon-input").value));
+      });
+
+      $("use-truth-btn").addEventListener("click", () => {
+        $("lat-input").value = currentScene.truth.lat.toFixed(4);
+        $("lon-input").value = currentScene.truth.lon.toFixed(4);
+        if (modelReady && lastGeo && !busy) {
+          runCoordinateProbe(currentScene.truth.lat, currentScene.truth.lon);
+        }
+      });
+
+      $("compare-select").addEventListener("change", () => refreshTemperatureView());
+
+      $("temp-range").addEventListener("input", (e) => {
+        temperature = Number(e.target.value);
+        for (const b of document.querySelectorAll("[data-temp]")) {
+          b.setAttribute("aria-pressed", Math.abs(Number(b.dataset.temp) - temperature) < 0.01 ? "true" : "false");
+        }
+        refreshTemperatureView();
+      });
+
+      for (const btn of document.querySelectorAll("[data-temp]")) {
+        btn.addEventListener("click", () => {
+          temperature = Number(btn.dataset.temp);
+          $("temp-range").value = String(temperature);
+          for (const b of document.querySelectorAll("[data-temp]")) {
+            b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+          }
+          refreshTemperatureView();
+        });
+      }
+
+      $("clear-log-btn").addEventListener("click", () => {
+        probeLog = [];
+        renderProbeTable();
+        syncControls();
+      });
+
+      $("export-csv-btn").addEventListener("click", () => {
+        if (!probeLog.length) return;
+        const csv = formatProbeCsv(probeLog);
+        const bytes = exportTextFile(csv, `${currentScene.id}-geoclip-probes.csv`, "text/csv;charset=utf-8");
+        setStatus(`Exported formula-safe probe comparison CSV (${bytes} bytes).`);
+      });
+
+      $("export-json-btn").addEventListener("click", () => {
+        if (!probeLog.length) return;
+        const payload = {
+          model: MODEL_ID,
+          runtime: "onnxruntime-web@1.21.0",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          scene: currentScene.id,
+          temperature,
+          probes: probeLog,
+        };
+        const bytes = exportTextFile(
+          JSON.stringify(payload, null, 2),
+          `${currentScene.id}-geoclip-probes.json`,
+          "application/json;charset=utf-8",
+        );
+        setStatus(`Exported probe comparison JSON (${bytes} bytes).`);
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/geoclip-large-patch14",
+          runtime: "onnxruntime-web · WASM",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: async () => {
+          modelReady = true;
+          syncControls();
+          if (sourceBundle) {
+            await encodeActiveScene();
+            if (modelReady && lastGeo && !busy) {
+              await runCoordinateProbe(currentScene.truth.lat, currentScene.truth.lon);
+            }
+          }
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("GeoCLIP released from memory. Weights stay cached locally.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose();
+        revokePendingDownloads();
+      });
+
+      populateAnchorSelect();
+      renderSamples();
+      selectSample(SAMPLE_SCENES[0].id);
+    </script>
+  </body>
+</html>
