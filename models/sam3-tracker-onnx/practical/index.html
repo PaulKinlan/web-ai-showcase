@@ -1,0 +1,965 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/sam3-tracker-onnx/practical/" />
+    <meta property="og:url" content="https://webai.show/models/sam3-tracker-onnx/practical/" />
+    <title>Practical: Multi-Frame Object Tracking &amp; Privacy Anonymizer Queue — SAM 3 Tracker · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Track and anonymize objects across multi-frame bursts locally in your browser with SAM 3 Tracker (onnx-community/sam3-tracker-ONNX). Supports Pause, Resume, and Cancel mid-queue, optical motion prompt propagation, Color Pop, Privacy Blur, Transparent Cutout, and lossless PNG Sequence ZIP + JSON exports."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../sam3.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎞️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">sam3-tracker-onnx</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SAM 3 Tracker use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · Multi-Frame Object Tracking &amp; Privacy Anonymizer · Pause / Resume / Cancel</p>
+      <h1>Multi-Frame Object Tracking &amp; Privacy Anonymizer Queue</h1>
+      <p class="lede">
+        Synthesize a 6-frame dolly/pan burst directly on Canvas from any rights-cleared starter plate (or drop your own
+        image sequence). SAM 3 Tracker segments Frame 1, estimates optical motion shift <code>(dx, dy)</code> to each
+        next frame, propagates tight interior anchors + box prompts across the queue with full
+        <strong>Pause / Resume / Cancel</strong> control, renders live <strong>Color Pop</strong>,
+        <strong>Privacy Blur</strong>, or <strong>Transparent Cutout</strong>, and packages tracked frames into a valid
+        <strong>PNG Sequence ZIP</strong> or telemetry JSON — with zero server upload.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0;border:0;padding:0">1. Multi-Frame Tracking &amp; Anonymizer Workbench</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sampleStrip" role="group" aria-label="Multi-frame Canvas burst starter scenes"></div>
+
+        <div class="sam3-drop-zone" id="dropZone">
+          <div class="sam3-toolbar" style="margin:0">
+            <button type="button" id="trackAllBtn" disabled>Track All 6 Frames</button>
+            <button type="button" class="secondary" id="pauseBtn" disabled>Pause</button>
+            <button type="button" class="secondary" id="resumeBtn" disabled>Resume</button>
+            <button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button>
+            <button type="button" class="secondary" id="addFramesBtn" disabled>+2 Extra Frames</button>
+            <label class="sam3-upload-btn" for="fileInput">
+              Upload Frame Burst
+              <input
+                id="fileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                aria-label="Upload 1 to 10 local images as a multi-frame burst for SAM 3 tracking"
+              />
+            </label>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin:0.45rem 0 0">
+            Click the active frame below to re-seed the target object at any time, or drop multiple PNG/JPEG/WebP frames
+            here. Use <strong>Pause</strong>, <strong>Resume</strong>, and <strong>Cancel</strong> safely mid-queue.
+          </p>
+        </div>
+
+        <div class="sam3-toolbar">
+          <div class="sam3-chips" role="group" aria-label="Compositing effect mode" style="margin:0">
+            <button type="button" class="sam3-chip" data-effect="color-pop" aria-pressed="true">Color Pop</button>
+            <button type="button" class="sam3-chip" data-effect="privacy-blur" aria-pressed="false">Privacy Blur</button>
+            <button type="button" class="sam3-chip" data-effect="cutout" aria-pressed="false">Transparent Cutout</button>
+            <button type="button" class="sam3-chip" data-effect="mask-overlay" aria-pressed="false">SAM 3 Mask</button>
+          </div>
+          <div class="sam3-field">
+            <label for="blurRange">Blur radius: <output id="blurOut" for="blurRange">14 px</output></label>
+            <input id="blurRange" type="range" min="4" max="28" step="2" value="14" />
+          </div>
+          <label class="sam3-check-label" for="invertCheck">
+            <input type="checkbox" id="invertCheck" />
+            Invert mask (anonymize background)
+          </label>
+        </div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Initialising SAM 3 Tracker… Frame 1 will seed automatically once ready.
+        </p>
+
+        <div class="sam3-metrics" aria-label="Multi-frame tracking queue telemetry">
+          <div class="sam3-metric"><span>Queue State</span><strong id="mQueueState">Idle</strong></div>
+          <div class="sam3-metric"><span>Tracked Frames</span><strong id="mProgress">0 / 6</strong></div>
+          <div class="sam3-metric"><span>Mean Encode</span><strong id="mMeanEncode">–</strong></div>
+          <div class="sam3-metric"><span>Mean Decode</span><strong id="mMeanDecode">–</strong></div>
+          <div class="sam3-metric"><span>Mean IoU</span><strong id="mMeanIou">–</strong></div>
+          <div class="sam3-metric"><span>Active Frame</span><strong id="mActiveFrame">Frame 1</strong></div>
+          <div class="sam3-metric"><span>Optical Shift</span><strong id="mShift">0, 0 px</strong></div>
+          <div class="sam3-metric"><span>Total NaN Count</span><strong id="mNanCount">0</strong></div>
+        </div>
+
+        <div class="sam3-card">
+          <h3>Active Tracked Frame (Click to Re-Seed Target on Frame 1)</h3>
+          <div class="sam3-canvas-wrap">
+            <canvas
+              id="stageCanvas"
+              tabindex="0"
+              aria-label="Active frame in SAM 3 Tracker multi-frame queue — click to place a foreground seed point"
+            ></canvas>
+          </div>
+          <div class="sam3-caption-row">
+            <span id="stageMeta">Burst: Snow Bicycle (640×400 · 6 frames)</span>
+            <span id="frameTelemetryMeta">Status: waiting for model</span>
+          </div>
+        </div>
+
+        <h3 style="margin-top:0.95rem">Burst Filmstrip (Click Any Frame to Inspect)</h3>
+        <div class="sam3-filmstrip" id="filmstrip" role="group" aria-label="Tracked burst filmstrip frames"></div>
+
+        <div class="sam3-table-wrap">
+          <table class="sam3-table">
+            <caption>Per-frame SAM 3 encode/decode latency, predicted IoU, coverage, and optical motion shift</caption>
+            <thead>
+              <tr>
+                <th scope="col">Frame</th>
+                <th scope="col">Status</th>
+                <th scope="col">Encode ms</th>
+                <th scope="col">Decode ms</th>
+                <th scope="col">Best IoU</th>
+                <th scope="col">Coverage</th>
+                <th scope="col">Shift (dx, dy)</th>
+              </tr>
+            </thead>
+            <tbody id="frameTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="sam3-toolbar">
+          <button type="button" id="exportZipBtn" disabled>Download PNG Sequence ZIP</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Tracking Report JSON</button>
+        </div>
+      </section>
+
+      <section class="panel sam3-deferred" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../sam3-core.mjs" data-lines="577-606">
+          <summary>Show the code — sam3-core.mjs: derivePropagatedPrompts() (optical motion propagation of interior anchors + tight box)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>SAM 3 Tracker · Practical</strong> ·
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild (Prompt Ambiguity &amp; Occlusion Audit) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        buildUncompressedZip,
+        BURST_STAGE_HEIGHT,
+        BURST_STAGE_WIDTH,
+        DEFAULT_BURST_FRAMES,
+        derivePropagatedPrompts,
+        estimateFrameMotionShift,
+        extractMaskMetrics,
+        formatExportJson,
+        getStarterScene,
+        MAX_BURST_FRAMES,
+        rgbaToLumaUint8,
+        STARTER_SCENES,
+        WEBGPU_SIZE_MB,
+      } from "../sam3-core.mjs";
+      import {
+        canvasToPngBytes,
+        drawStageComposite,
+        eventToNorm,
+        generateBurstFramesFromImage,
+        loadImageElement,
+        loadUploadedImageFile,
+        resolveRootAssetUrl,
+        revokePendingDownloads,
+        rgbaToCanvas,
+        Sam3TrackerEngine,
+        triggerBlobDownload,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../sam3.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Sam3TrackerEngine();
+
+      const sampleStrip = $("sampleStrip");
+      const dropZone = $("dropZone");
+      const fileInput = $("fileInput");
+      const trackAllBtn = $("trackAllBtn");
+      const pauseBtn = $("pauseBtn");
+      const resumeBtn = $("resumeBtn");
+      const cancelBtn = $("cancelBtn");
+      const addFramesBtn = $("addFramesBtn");
+      const effectButtons = Array.from(document.querySelectorAll("[data-effect]"));
+      const blurRange = $("blurRange");
+      const blurOut = $("blurOut");
+      const invertCheck = $("invertCheck");
+      const statusEl = $("statusEl");
+      const stageCanvas = $("stageCanvas");
+      const stageMeta = $("stageMeta");
+      const frameTelemetryMeta = $("frameTelemetryMeta");
+      const filmstrip = $("filmstrip");
+      const frameTableBody = $("frameTableBody");
+      const exportZipBtn = $("exportZipBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+
+      let modelReady = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let uploadSeq = 0;
+      let queueSeq = 0;
+      let queueState = "Idle"; // Idle | Running | Paused | Complete | Cancelled
+      let pauseRequested = false;
+      let cancelRequested = false;
+      let activeSceneId = STARTER_SCENES[0].id;
+      let activeLabel = STARTER_SCENES[0].label;
+      let activeImg = null;
+      let burstGeneration = 0;
+
+      // Each frame item: { key, index, label, width, height, rgba, luma, status, encodeMs, decodeMs, iou, nanCount, mask, metrics, shift, prompt }
+      let frames = [];
+      let selectedFrameIdx = 0;
+      let activeEffect = "color-pop";
+      let seedPoints = STARTER_SCENES[0].burstSeedPoints.map((p) => ({ ...p }));
+      let seedBox = [...STARTER_SCENES[0].burstSeedBox];
+      let currentObjectUrls = [];
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) statusEl.classList.remove("err");
+        syncControls();
+      }
+
+      function isRunning() {
+        return queueState === "Running";
+      }
+
+      function trackedCount() {
+        return frames.filter((f) => f.status === "tracked").length;
+      }
+
+      function syncControls() {
+        const running = isRunning();
+        const tracked = trackedCount();
+        const hasPending = frames.some((f) => f.status !== "tracked");
+        trackAllBtn.disabled = !modelReady || running || readingFile || hasInputError || frames.length === 0;
+        pauseBtn.disabled = !running || pauseRequested;
+        resumeBtn.disabled = !modelReady || queueState !== "Paused" || !hasPending || readingFile;
+        cancelBtn.disabled = !running && queueState !== "Paused";
+        addFramesBtn.disabled = running || readingFile || !activeImg || frames.length >= MAX_BURST_FRAMES;
+        fileInput.disabled = running;
+        exportZipBtn.disabled = running || tracked === 0;
+        exportJsonBtn.disabled = running || tracked === 0;
+      }
+
+      function renderSampleStrip() {
+        const frag = document.createDocumentFragment();
+        for (const scene of STARTER_SCENES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sam3-sample-btn";
+          btn.dataset.sceneId = scene.id;
+          btn.setAttribute("aria-pressed", String(scene.id === activeSceneId));
+
+          const img = document.createElement("img");
+          img.className = "sam3-sample-thumb";
+          img.src = resolveRootAssetUrl("../../..", scene.assetPath);
+          img.alt = scene.alt;
+          img.loading = "eager";
+          img.decoding = "async";
+
+          const lbl = document.createElement("span");
+          lbl.textContent = scene.label;
+          const sub = document.createElement("span");
+          sub.className = "sam3-sub-badge";
+          sub.textContent = `${DEFAULT_BURST_FRAMES}-frame Canvas burst`;
+
+          btn.append(img, lbl, sub);
+          btn.addEventListener("click", () => {
+            if (isRunning()) return;
+            clearInputError();
+            void loadStarterBurst(scene.id, { seedFirstFrame: modelReady });
+          });
+          frag.append(btn);
+        }
+        sampleStrip.replaceChildren(frag);
+      }
+
+      function redrawStage() {
+        const f = frames[selectedFrameIdx];
+        if (!f) return;
+        drawStageComposite(stageCanvas, f.rgba, f.width, f.height, {
+          maskU8: f.mask || null,
+          effect: activeEffect,
+          invertMask: Boolean(invertCheck.checked),
+          blurRadius: Number(blurRange.value) || 14,
+          featherPx: 1,
+          points: f.index === 0 ? seedPoints : (f.prompt?.points || []),
+          box: activeEffect === "mask-overlay" ? (f.prompt?.box || (f.index === 0 ? seedBox : null)) : null,
+          showContour: activeEffect === "mask-overlay",
+        });
+
+        stageMeta.textContent = `Burst: ${activeLabel} (${f.width}×${f.height} · ${frames.length} frames)`;
+        frameTelemetryMeta.textContent = f.status === "tracked"
+          ? `${f.label}: IoU ${f.iou.toFixed(3)} · encode ${f.encodeMs} ms · decode ${f.decodeMs} ms · shift (${f.shift.dx}, ${f.shift.dy})`
+          : `${f.label}: ${f.status}`;
+      }
+
+      function renderFilmstrip() {
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < frames.length; i++) {
+          const f = frames[i];
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sam3-frame-btn";
+          btn.setAttribute("aria-pressed", String(i === selectedFrameIdx));
+
+          const thumb = document.createElement("canvas");
+          thumb.width = 160;
+          thumb.height = 100;
+          const tctx = thumb.getContext("2d");
+          const fullCanvas = document.createElement("canvas");
+          drawStageComposite(fullCanvas, f.rgba, f.width, f.height, {
+            maskU8: f.mask || null,
+            effect: activeEffect,
+            invertMask: Boolean(invertCheck.checked),
+            blurRadius: Math.max(4, Math.round((Number(blurRange.value) || 14) * 0.7)),
+            featherPx: 0,
+            showContour: false,
+          });
+          tctx.drawImage(fullCanvas, 0, 0, thumb.width, thumb.height);
+
+          const title = document.createElement("span");
+          title.textContent = f.label;
+          const badge = document.createElement("span");
+          badge.className = f.status === "tracked"
+            ? "sam3-sub-badge is-done"
+            : f.status === "paused"
+            ? "sam3-sub-badge is-paused"
+            : "sam3-sub-badge";
+          badge.textContent = f.status === "tracked"
+            ? `✓ IoU ${f.iou.toFixed(2)}`
+            : f.status;
+
+          btn.append(thumb, title, badge);
+          btn.addEventListener("click", () => {
+            selectedFrameIdx = i;
+            renderFilmstrip();
+            redrawStage();
+            renderMetrics();
+          });
+          frag.append(btn);
+        }
+        filmstrip.replaceChildren(frag);
+      }
+
+      function renderTable() {
+        const frag = document.createDocumentFragment();
+        for (const f of frames) {
+          const tr = document.createElement("tr");
+          const cells = [
+            f.label,
+            f.status,
+            f.encodeMs != null ? `${f.encodeMs}` : "–",
+            f.decodeMs != null ? `${f.decodeMs}` : "–",
+            f.iou != null ? f.iou.toFixed(3) : "–",
+            f.metrics ? `${(f.metrics.areaRatio * 100).toFixed(1)}%` : "–",
+            f.shift ? `${f.shift.dx}, ${f.shift.dy}` : "0, 0",
+          ];
+          for (const val of cells) {
+            const td = document.createElement("td");
+            td.textContent = val;
+            tr.append(td);
+          }
+          frag.append(tr);
+        }
+        frameTableBody.replaceChildren(frag);
+      }
+
+      function renderMetrics() {
+        const tracked = frames.filter((f) => f.status === "tracked");
+        $("mQueueState").textContent = queueState;
+        $("mProgress").textContent = `${tracked.length} / ${frames.length}`;
+        if (tracked.length > 0) {
+          const meanEnc = Math.round(tracked.reduce((a, f) => a + (f.encodeMs || 0), 0) / tracked.length);
+          const meanDec = Math.round(tracked.reduce((a, f) => a + (f.decodeMs || 0), 0) / tracked.length);
+          const meanIou = tracked.reduce((a, f) => a + (f.iou || 0), 0) / tracked.length;
+          const nanTotal = tracked.reduce((a, f) => a + (f.nanCount || 0), 0);
+          $("mMeanEncode").textContent = `${meanEnc} ms`;
+          $("mMeanDecode").textContent = `${meanDec} ms`;
+          $("mMeanIou").textContent = meanIou.toFixed(3);
+          $("mNanCount").textContent = String(nanTotal);
+        } else {
+          $("mMeanEncode").textContent = "–";
+          $("mMeanDecode").textContent = "–";
+          $("mMeanIou").textContent = "–";
+          $("mNanCount").textContent = "0";
+        }
+        const cur = frames[selectedFrameIdx];
+        $("mActiveFrame").textContent = cur ? cur.label : "–";
+        $("mShift").textContent = cur?.shift ? `${cur.shift.dx}, ${cur.shift.dy} px` : "0, 0 px";
+      }
+
+      function renderAll() {
+        redrawStage();
+        renderFilmstrip();
+        renderTable();
+        renderMetrics();
+        syncControls();
+      }
+
+      async function loadStarterBurst(sceneId, { frameCount = DEFAULT_BURST_FRAMES, seedFirstFrame = false } = {}) {
+        const scene = getStarterScene(sceneId);
+        activeSceneId = scene.id;
+        activeLabel = scene.label;
+        queueState = "Idle";
+        pauseRequested = false;
+        cancelRequested = false;
+        seedPoints = scene.burstSeedPoints.map((p) => ({ ...p }));
+        seedBox = [...scene.burstSeedBox];
+        renderSampleStrip();
+
+        try {
+          const img = await loadImageElement(
+            resolveRootAssetUrl("../../..", scene.assetPath),
+            resolveRootAssetUrl("../../..", scene.fallbackPath),
+          );
+          activeImg = img;
+          burstGeneration += 1;
+          const rawFrames = generateBurstFramesFromImage(
+            img,
+            scene.motionProfile,
+            frameCount,
+            BURST_STAGE_WIDTH,
+            BURST_STAGE_HEIGHT,
+          );
+          frames = rawFrames.map((rf) => ({
+            key: `burst:${burstGeneration}:${scene.id}:f${rf.index}`,
+            index: rf.index,
+            label: rf.label,
+            width: rf.width,
+            height: rf.height,
+            rgba: rf.rgba,
+            luma: rgbaToLumaUint8(rf.rgba, rf.width, rf.height),
+            status: "pending",
+            encodeMs: null,
+            decodeMs: null,
+            iou: null,
+            nanCount: 0,
+            mask: null,
+            metrics: null,
+            shift: { dx: 0, dy: 0, sad: 0 },
+            prompt: null,
+          }));
+          selectedFrameIdx = 0;
+          renderAll();
+          if ((seedFirstFrame || (modelReady && trackedCount() === 0)) && modelReady) {
+            await trackQueue({ maxFramesToProcess: 1 });
+          }
+        } catch (err) {
+          setStatus(`Could not build starter burst "${scene.label}": ${err?.message || err}`, true);
+        }
+      }
+
+      async function trackQueue({ maxFramesToProcess = Infinity } = {}) {
+        if (!modelReady || isRunning() || readingFile || hasInputError || !frames.length) return;
+        const mySeq = ++queueSeq;
+        queueState = "Running";
+        pauseRequested = false;
+        cancelRequested = false;
+        syncControls();
+
+        let processedInCall = 0;
+        try {
+          for (let i = 0; i < frames.length; i++) {
+            if (mySeq !== queueSeq || !modelReady) return;
+            if (cancelRequested) {
+              queueState = "Cancelled";
+              setStatus(
+                `Tracking queue cancelled cleanly — retained ${trackedCount()} / ${frames.length} tracked frames.`,
+                false,
+              );
+              renderAll();
+              return;
+            }
+            if (pauseRequested) {
+              queueState = "Paused";
+              setStatus(
+                `Queue paused at ${trackedCount()} / ${frames.length} frames. Click Resume to continue.`,
+                false,
+              );
+              renderAll();
+              return;
+            }
+            if (processedInCall >= maxFramesToProcess) break;
+
+            const f = frames[i];
+            if (f.status === "tracked") continue;
+
+            setStatus(`Tracking ${f.label} (${i + 1} / ${frames.length}) with SAM 3 Tracker (${engine.dtypeLabel})…`);
+            await yieldToMain();
+
+            let promptPoints = seedPoints;
+            let promptBox = seedBox;
+            let shift = { dx: 0, dy: 0, sad: 0 };
+
+            if (i > 0) {
+              const prev = frames[i - 1];
+              if (prev?.metrics?.bbox) {
+                shift = estimateFrameMotionShift(prev.luma, f.luma, f.width, f.height, prev.metrics.bbox, 48);
+                const prop = derivePropagatedPrompts(prev.metrics, f.width, f.height, shift.dx, shift.dy, 6);
+                if (prop) {
+                  promptPoints = prop.points;
+                  promptBox = prop.box;
+                }
+              }
+            }
+
+            const enc = await engine.encodeFrame({
+              frameKey: f.key,
+              rgba: f.rgba,
+              width: f.width,
+              height: f.height,
+            });
+            if (mySeq !== queueSeq || !modelReady) return;
+
+            const seg = await engine.segmentFrame({
+              frameKey: f.key,
+              points: promptPoints,
+              box: promptBox,
+            });
+            if (mySeq !== queueSeq || !modelReady) return;
+
+            const bestMask = seg.masks[seg.bestIndex];
+            f.encodeMs = enc.ms;
+            f.decodeMs = seg.ms;
+            f.iou = seg.scores?.[seg.bestIndex] ?? 0;
+            f.nanCount = seg.nanCount || 0;
+            f.mask = bestMask;
+            f.metrics = extractMaskMetrics(bestMask, f.width, f.height);
+            f.shift = shift;
+            f.prompt = { points: promptPoints, box: promptBox };
+            f.status = "tracked";
+            selectedFrameIdx = i;
+            processedInCall += 1;
+
+            renderAll();
+            await yieldToMain();
+          }
+
+          if (mySeq !== queueSeq || !modelReady) return;
+          if (cancelRequested) {
+            queueState = "Cancelled";
+            setStatus(
+              `Tracking queue cancelled cleanly — retained ${trackedCount()} / ${frames.length} tracked frames.`,
+              false,
+            );
+          } else if (pauseRequested && trackedCount() < frames.length) {
+            queueState = "Paused";
+            setStatus(
+              `Queue paused at ${trackedCount()} / ${frames.length} frames. Click Resume to finish.`,
+              false,
+            );
+          } else if (trackedCount() === frames.length) {
+            queueState = "Complete";
+            setStatus(
+              `Tracked all ${frames.length} / ${frames.length} frames cleanly (${engine.dtypeLabel}, 0 NaN). Ready for PNG ZIP / JSON export.`,
+            );
+          } else {
+            queueState = "Idle";
+            setStatus(
+              `Seeded ${trackedCount()} / ${frames.length} frames. Click "Track All ${frames.length} Frames" to propagate across the burst.`,
+            );
+          }
+          renderAll();
+        } catch (err) {
+          if (mySeq !== queueSeq || err?.isDisposed) return;
+          queueState = "Idle";
+          setStatus(`Tracking queue error: ${err?.message || err}`, true);
+          renderAll();
+        }
+      }
+
+      async function handleFiles(fileList) {
+        const picked = Array.from(fileList || []).slice(0, MAX_BURST_FRAMES);
+        if (!picked.length || isRunning()) return;
+        const myUploadSeq = ++uploadSeq;
+        queueSeq += 1;
+        queueState = "Idle";
+        readingFile = true;
+        clearInputError();
+        setStatus(`Decoding ${picked.length} uploaded frame(s)…`);
+
+        try {
+          const decoded = [];
+          for (const f of picked) {
+            const res = await loadUploadedImageFile(f);
+            decoded.push(res);
+          }
+          if (myUploadSeq !== uploadSeq) {
+            for (const d of decoded) { try { URL.revokeObjectURL(d.objectUrl); } catch { /* ignore */ } }
+            return;
+          }
+          for (const u of currentObjectUrls) { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }
+          currentObjectUrls = decoded.map((d) => d.objectUrl);
+          activeSceneId = null;
+          activeImg = decoded[0].img;
+          activeLabel = decoded.length === 1 ? decoded[0].name : `${decoded.length}-frame custom burst`;
+          burstGeneration += 1;
+
+          if (decoded.length === 1) {
+            const rawFrames = generateBurstFramesFromImage(
+              decoded[0].img,
+              STARTER_SCENES[0].motionProfile,
+              DEFAULT_BURST_FRAMES,
+              BURST_STAGE_WIDTH,
+              BURST_STAGE_HEIGHT,
+            );
+            frames = rawFrames.map((rf) => ({
+              key: `upload:${burstGeneration}:f${rf.index}`,
+              index: rf.index,
+              label: rf.label,
+              width: rf.width,
+              height: rf.height,
+              rgba: rf.rgba,
+              luma: rgbaToLumaUint8(rf.rgba, rf.width, rf.height),
+              status: "pending",
+              encodeMs: null,
+              decodeMs: null,
+              iou: null,
+              nanCount: 0,
+              mask: null,
+              metrics: null,
+              shift: { dx: 0, dy: 0, sad: 0 },
+              prompt: null,
+            }));
+          } else {
+            frames = decoded.map((d, idx) => {
+              const c = document.createElement("canvas");
+              c.width = BURST_STAGE_WIDTH;
+              c.height = BURST_STAGE_HEIGHT;
+              c.getContext("2d").drawImage(d.img, 0, 0, BURST_STAGE_WIDTH, BURST_STAGE_HEIGHT);
+              const rgba = new Uint8ClampedArray(c.getContext("2d").getImageData(0, 0, BURST_STAGE_WIDTH, BURST_STAGE_HEIGHT).data);
+              return {
+                key: `upload:${burstGeneration}:f${idx}`,
+                index: idx,
+                label: `Frame ${idx + 1}`,
+                width: BURST_STAGE_WIDTH,
+                height: BURST_STAGE_HEIGHT,
+                rgba,
+                luma: rgbaToLumaUint8(rgba, BURST_STAGE_WIDTH, BURST_STAGE_HEIGHT),
+                status: "pending",
+                encodeMs: null,
+                decodeMs: null,
+                iou: null,
+                nanCount: 0,
+                mask: null,
+                metrics: null,
+                shift: { dx: 0, dy: 0, sad: 0 },
+                prompt: null,
+              };
+            });
+          }
+          seedPoints = [{ x: 0.5, y: 0.5, label: 1 }];
+          seedBox = [0.2, 0.2, 0.8, 0.8];
+          selectedFrameIdx = 0;
+          renderSampleStrip();
+          renderAll();
+          if (modelReady) {
+            readingFile = false;
+            await trackQueue({ maxFramesToProcess: 1 });
+          } else {
+            setStatus(`Prepared ${frames.length} burst frames. Initialise SAM 3 Tracker above.`);
+          }
+        } catch (err) {
+          if (myUploadSeq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, true);
+        } finally {
+          if (myUploadSeq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      trackAllBtn.addEventListener("click", () => {
+        clearInputError();
+        void trackQueue({ maxFramesToProcess: Infinity });
+      });
+      pauseBtn.addEventListener("click", () => {
+        if (!isRunning()) return;
+        pauseRequested = true;
+        syncControls();
+        setStatus("Pausing after current frame completes…", false);
+      });
+      resumeBtn.addEventListener("click", () => {
+        if (queueState !== "Paused") return;
+        clearInputError();
+        void trackQueue({ maxFramesToProcess: Infinity });
+      });
+      cancelBtn.addEventListener("click", () => {
+        if (isRunning()) {
+          cancelRequested = true;
+          setStatus("Cancelling after current frame completes…", false);
+        } else if (queueState === "Paused") {
+          queueState = "Cancelled";
+          setStatus(`Queue cancelled cleanly — retained ${trackedCount()} / ${frames.length} tracked frames.`, false);
+          renderAll();
+        }
+      });
+
+      addFramesBtn.addEventListener("click", () => {
+        if (isRunning() || !activeImg || frames.length >= MAX_BURST_FRAMES) return;
+        const scene = activeSceneId ? getStarterScene(activeSceneId) : STARTER_SCENES[0];
+        const nextTotal = Math.min(MAX_BURST_FRAMES, frames.length + 2);
+        const generated = generateBurstFramesFromImage(
+          activeImg,
+          scene.motionProfile,
+          nextTotal,
+          BURST_STAGE_WIDTH,
+          BURST_STAGE_HEIGHT,
+        );
+        for (let i = frames.length; i < nextTotal; i++) {
+          const rf = generated[i];
+          frames.push({
+            key: `burst:${burstGeneration}:extra:f${i}`,
+            index: i,
+            label: `Frame ${i + 1}`,
+            width: rf.width,
+            height: rf.height,
+            rgba: rf.rgba,
+            luma: rgbaToLumaUint8(rf.rgba, rf.width, rf.height),
+            status: "pending",
+            encodeMs: null,
+            decodeMs: null,
+            iou: null,
+            nanCount: 0,
+            mask: null,
+            metrics: null,
+            shift: { dx: 0, dy: 0, sad: 0 },
+            prompt: null,
+          });
+        }
+        queueState = trackedCount() < frames.length ? "Idle" : "Complete";
+        trackAllBtn.textContent = `Track All ${frames.length} Frames`;
+        setStatus(`Added 2 frames (${frames.length} total). Click Track All ${frames.length} Frames to continue.`);
+        renderAll();
+      });
+
+      for (const btn of effectButtons) {
+        btn.addEventListener("click", () => {
+          activeEffect = btn.dataset.effect;
+          for (const b of effectButtons) b.setAttribute("aria-pressed", String(b === btn));
+          renderAll();
+        });
+      }
+      blurRange.addEventListener("input", () => {
+        blurOut.textContent = `${blurRange.value} px`;
+        renderAll();
+      });
+      invertCheck.addEventListener("change", () => renderAll());
+
+      stageCanvas.addEventListener("pointerdown", (e) => {
+        if (isRunning() || !frames.length) return;
+        clearInputError();
+        const pt = eventToNorm(stageCanvas, e);
+        seedPoints = [{ x: pt.x, y: pt.y, label: 1 }];
+        seedBox = null;
+        for (const f of frames) {
+          f.status = "pending";
+          f.mask = null;
+          f.metrics = null;
+          f.iou = null;
+        }
+        selectedFrameIdx = 0;
+        queueState = "Idle";
+        renderAll();
+        if (modelReady) void trackQueue({ maxFramesToProcess: 1 });
+      });
+
+      exportZipBtn.addEventListener("click", async () => {
+        const tracked = frames.filter((f) => f.status === "tracked" && f.mask);
+        if (!tracked.length) return;
+        setStatus(`Packaging ${tracked.length} composited PNG frames into a ZIP archive…`);
+        const entries = [];
+        for (const f of tracked) {
+          const outRgba = drawStageComposite(
+            document.createElement("canvas"),
+            f.rgba,
+            f.width,
+            f.height,
+            {
+              maskU8: f.mask,
+              effect: activeEffect,
+              invertMask: Boolean(invertCheck.checked),
+              blurRadius: Number(blurRange.value) || 14,
+              featherPx: 1,
+              showContour: activeEffect === "mask-overlay",
+            },
+          );
+          const png = await canvasToPngBytes(rgbaToCanvas(outRgba, f.width, f.height));
+          const num = String(f.index + 1).padStart(2, "0");
+          entries.push({ name: `frame-${num}.png`, data: png });
+          await yieldToMain();
+        }
+        const manifestJson = formatExportJson({
+          route: "models/sam3-tracker-onnx/practical/",
+          burstLabel: activeLabel,
+          effect: activeEffect,
+          invertMask: Boolean(invertCheck.checked),
+          device: engine.device,
+          dtype: engine.dtype,
+          frames: tracked.map((f) => ({
+            index: f.index,
+            encodeMs: f.encodeMs,
+            decodeMs: f.decodeMs,
+            iou: f.iou,
+            areaRatio: f.metrics?.areaRatio ?? null,
+            shift: f.shift,
+          })),
+        });
+        entries.push({ name: "manifest.json", data: new TextEncoder().encode(manifestJson) });
+        const zipBytes = buildUncompressedZip(entries);
+        triggerBlobDownload(new Blob([zipBytes], { type: "application/zip" }), `sam3-tracked-${activeEffect}.zip`);
+        setStatus(`Downloaded ${entries.length}-entry PNG Sequence ZIP (${(zipBytes.byteLength / 1024).toFixed(1)} KB).`);
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        const tracked = frames.filter((f) => f.status === "tracked");
+        if (!tracked.length) return;
+        const json = formatExportJson({
+          route: "models/sam3-tracker-onnx/practical/",
+          burstLabel: activeLabel,
+          effect: activeEffect,
+          invertMask: Boolean(invertCheck.checked),
+          device: engine.device,
+          dtype: engine.dtype,
+          trackedFrames: tracked.length,
+          totalFrames: frames.length,
+          frames: frames.map((f) => ({
+            index: f.index,
+            status: f.status,
+            encodeMs: f.encodeMs,
+            decodeMs: f.decodeMs,
+            iou: f.iou,
+            areaRatio: f.metrics?.areaRatio ?? null,
+            shift: f.shift,
+            nanCount: f.nanCount,
+          })),
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "sam3-tracking-queue.json");
+      });
+
+      wireDropZone({
+        dropZone,
+        fileInput,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => isRunning(),
+        multiple: true,
+      });
+      wirePasteImage({
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => isRunning(),
+        multiple: false,
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SAM 3 Tracker (onnx-community/sam3-tracker-ONNX)",
+        model: {
+          modelId: "onnx-community/sam3-tracker-ONNX",
+          runtime: "transformers.js",
+          dtype: "q4f16",
+          sizeMB: WEBGPU_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { preferredDevice: "auto" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (frames.length && trackedCount() === 0 && !isRunning() && !readingFile && !hasInputError) {
+            void trackQueue({ maxFramesToProcess: 1 });
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          queueState = "Idle";
+          syncControls();
+          setStatus(`Model load error: ${err?.message || err}`, true);
+        },
+        dispose: async () => {
+          queueSeq += 1;
+          modelReady = false;
+          queueState = "Idle";
+          engine.dispose("SAM 3 Tracker released");
+        },
+        onDispose: () => {
+          queueSeq += 1;
+          modelReady = false;
+          queueState = "Idle";
+          hasInputError = false;
+          syncControls();
+          setStatus("SAM 3 Tracker released from memory. Reload from local cache anytime.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        queueSeq += 1;
+        uploadSeq += 1;
+        for (const u of currentObjectUrls) { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }
+        currentObjectUrls = [];
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderSampleStrip();
+      void loadStarterBurst(STARTER_SCENES[0].id, { seedFirstFrame: false });
+    </script>
+  </body>
+</html>

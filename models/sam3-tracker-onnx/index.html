@@ -1,0 +1,1058 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/sam3-tracker-onnx/" />
+    <meta property="og:url" content="https://webai.show/models/sam3-tracker-onnx/" />
+    <title>SAM 3 Tracker — Promptable 3-Mask Segmentation &amp; FPN Embedding Cache · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run SAM 3 Tracker (onnx-community/sam3-tracker-ONNX, upstream facebook/sam3) locally in your browser on Metal WebGPU q4f16 (302.3 MB) or CPU WASM q4 (378.8 MB). Inspect split vision encoder vs cached mask decoder latency (<40 ms re-prompting), foreground/background point and box prompts, and 3-mask IoU candidates."
+    />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="./sam3.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🎯</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">sam3-tracker-onnx</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SAM 3 Tracker use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics</a>
+      <a href="./practical/">Practical</a>
+      <a href="./wild/">Wild</a>
+      <a href="./multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        mask-generation · Sam3TrackerModel (1008² ViT + 3-Level FPN) · WebGPU q4f16 (302.3 MB) / CPU WASM q4 (378.8 MB)
+      </p>
+      <h1>SAM 3 Tracker — Promptable Segmentation &amp; Fast Cached Mask Decoder</h1>
+      <p class="lede">
+        Meta's <strong>Segment Anything 3 Tracker</strong> (<code>onnx-community/sam3-tracker-ONNX</code>,
+        upstream <code>facebook/sam3</code>) splits segmentation into two dedicated ONNX sessions: a
+        32-layer <code>1008×1008</code> vision encoder emitting a 3-level feature pyramid
+        (<code>288²</code>, <code>144²</code>, <code>72²</code>) and a lightweight prompt encoder + mask decoder
+        that predicts <strong>three candidate masks</strong> (<code>[1, 1, 3, 288, 288]</code>) with calibrated
+        <code>iou_scores</code>. Encode an image once; every additional point or box prompt re-decodes from
+        the cached pyramid in under 40 ms — 100% locally in a Web Worker.
+      </p>
+      <aside class="sam3-note-banner" role="note" aria-label="ONNX graph scope and backend note">
+        <strong>Honest Architecture Note:</strong> This public ONNX export ships the 2-session
+        <code>vision_encoder</code> + <code>prompt_encoder_mask_decoder</code> graphs (Transformers.js 4.3.2
+        local worker override; upstream <code>facebook/sam3</code> is under the Meta SAM License). It does not
+        include the PyTorch-only temporal memory bank, so multi-frame workflows pair SAM 3's vision encoder and
+        mask decoder with optical motion prompt propagation and per-frame LRU embedding caching.
+      </aside>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="glance-h">
+        <h2 id="glance-h" style="margin-top:0;border:0;padding:0">At a glance</h2>
+        <table class="glance">
+          <caption>Verified Hugging Face Hub metadata and tensor shapes for onnx-community/sam3-tracker-ONNX</caption>
+          <tbody>
+            <tr>
+              <th scope="row">Browser ONNX repo</th>
+              <td>
+                <a href="https://huggingface.co/onnx-community/sam3-tracker-ONNX" target="_blank" rel="noopener">onnx-community/sam3-tracker-ONNX</a>
+                (upstream <a href="https://huggingface.co/facebook/sam3" target="_blank" rel="noopener">facebook/sam3</a>,
+                Meta SAM License — public community ONNX mirror)
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Task &amp; architecture</th>
+              <td>
+                <code>mask-generation</code> · <code>Sam3TrackerModel</code> (<code>model_type: sam3_tracker</code>):
+                32-layer ViT backbone (<code>1024-d</code>, 16 heads, <code>patch_size: 14</code>, window 24,
+                global attention layers 7/15/23/31, RoPE) + 3-level FPN neck (<code>256-d</code>) + 2-layer prompt/mask decoder
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Backends &amp; verified sizes</th>
+              <td>
+                <strong>WebGPU <code>q4f16</code></strong>: <code>302,301,763 B</code> (<strong>302.3 MB</strong>,
+                requires <code>shader-f16</code>) · <strong>CPU WASM <code>q4</code></strong> (and non-f16 WebGPU):
+                <code>378,752,101 B</code> (<strong>378.8 MB</strong>) — both verified live with 0 NaN
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Input &amp; output shapes</th>
+              <td>
+                <code>pixel_values</code> <code>[1, 3, 1008, 1008]</code> (mean/std <code>[0.5, 0.5, 0.5]</code>) →
+                3-level FPN embeddings (<code>288×288</code>, <code>144×144</code>, <code>72×72</code>) →
+                <code>pred_masks</code> <code>[1, 1, 3, 288, 288]</code>, <code>iou_scores</code> <code>[1, 1, 3]</code>,
+                <code>object_score_logits</code> <code>[1, 1]</code>
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Runtime isolation</th>
+              <td>
+                Transformers.js 4.3.2 pinned strictly inside <code>models/sam3-tracker-onnx/worker.js</code>
+                (off-main-thread FIFO Web Worker; shared <code>lib/webai.js</code> stays on 3.7.5)
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Hardware capability</th>
+              <td id="capSummary">Probing WebGPU adapter and shader-f16 support…</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="panel" aria-labelledby="workbench-h">
+        <h2 id="workbench-h" style="margin-top:0;border:0;padding:0">1. Interactive Point &amp; Box Workbench</h2>
+
+        <div class="sam3-toolbar" style="margin-top:0.25rem">
+          <div class="sam3-field">
+            <label for="backendSelect">Execution backend</label>
+            <select id="backendSelect" class="sam3-select">
+              <option value="auto">Auto (WebGPU q4f16 302.3 MB → CPU WASM q4 378.8 MB)</option>
+              <option value="webgpu">Prefer WebGPU (q4f16 302.3 MB / honest error if no GPU)</option>
+              <option value="wasm">Force CPU WASM (q4 378.8 MB, universal fallback)</option>
+            </select>
+          </div>
+          <button type="button" class="secondary" id="applyBackendBtn" disabled>Switch Backend</button>
+        </div>
+
+        <div id="model-loader"></div>
+
+        <div class="sam3-drop-zone" id="dropZone">
+          <div class="sam3-toolbar" style="margin:0">
+            <label class="sam3-upload-btn" for="fileInput">
+              Upload local PNG/JPEG/WebP
+              <input
+                id="fileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Upload a local image for SAM 3 Tracker segmentation"
+              />
+            </label>
+            <button type="button" id="presetMultiBtn" disabled>Add Refinement Points (Cached)</button>
+            <button type="button" class="secondary" id="presetBoxBtn" disabled>Apply Preset Box (Cached)</button>
+            <button type="button" class="secondary" id="clearPromptBtn" disabled>Clear Prompts</button>
+            <div class="sam3-field">
+              <label for="effectSelect">Preview overlay</label>
+              <select id="effectSelect" class="sam3-select">
+                <option value="mask-overlay">SAM 3 Mask Overlay</option>
+                <option value="cutout">Transparent Cutout</option>
+                <option value="color-pop">Color Pop</option>
+                <option value="privacy-blur">Privacy Blur</option>
+              </select>
+            </div>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin:0.45rem 0 0">
+            Pick a zero-person starter scene below, drop a local PNG/JPEG/WebP here, or paste from clipboard
+            (<code>Ctrl/⌘+V</code>). Click to add <code>+1</code> foreground / <code>−1</code> background points, or
+            switch to <strong>Box Prompt</strong> and drag a rectangle.
+          </p>
+        </div>
+
+        <div class="sample-strip" id="sampleStrip" role="group" aria-label="Rights-cleared starter images"></div>
+
+        <div class="sam3-chips" role="group" aria-label="Prompt mode and polarity controls">
+          <button type="button" class="sam3-chip" id="modePointBtn" aria-pressed="true">Point Prompt</button>
+          <button type="button" class="sam3-chip" id="modeBoxBtn" aria-pressed="false">Box Prompt</button>
+          <button type="button" class="sam3-chip" id="labelFgBtn" aria-pressed="true">+1 Foreground</button>
+          <button type="button" class="sam3-chip" id="labelBgBtn" aria-pressed="false">−1 Background</button>
+          <button type="button" class="sam3-chip" id="undoPointBtn" disabled>Undo Point</button>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite">
+          Initialise SAM 3 Tracker above to encode the scene into 3-level FPN embeddings and decode 3 candidate masks.
+        </p>
+
+        <div class="sam3-metrics" aria-label="Split vision encoder vs cached mask decoder telemetry">
+          <div class="sam3-metric"><span>Backend &amp; Dtype</span><strong id="mBackend">–</strong></div>
+          <div class="sam3-metric"><span>Vision Encode</span><strong id="mEncodeMs">–</strong></div>
+          <div class="sam3-metric"><span>Mask Decode</span><strong id="mDecodeMs">–</strong></div>
+          <div class="sam3-metric"><span>Embedding Cache</span><strong id="mCacheHit">–</strong></div>
+          <div class="sam3-metric"><span>Selected IoU</span><strong id="mIou">–</strong></div>
+          <div class="sam3-metric"><span>Object Logit</span><strong id="mObjLogit">–</strong></div>
+          <div class="sam3-metric"><span>Mask Coverage</span><strong id="mCoverage">–</strong></div>
+          <div class="sam3-metric"><span>Tensor NaN Count</span><strong id="mNanCount">–</strong></div>
+        </div>
+
+        <div class="sam3-stage-grid">
+          <div class="sam3-card">
+            <h3>Interactive Prompt Canvas</h3>
+            <div class="sam3-canvas-wrap">
+              <canvas
+                id="stageCanvas"
+                tabindex="0"
+                aria-label="Interactive SAM 3 Tracker segmentation canvas — click to add foreground or background point, drag in Box mode, or use arrow keys plus Enter"
+              ></canvas>
+            </div>
+            <div class="sam3-caption-row">
+              <span id="stageImageMeta">Scene: Snow Bicycle</span>
+              <span id="stagePromptMeta">Prompt: waiting for model</span>
+            </div>
+            <div class="sam3-kbd-controls" aria-label="Keyboard crosshair controls">
+              <button type="button" class="secondary" id="kbdUpBtn" aria-label="Move crosshair up" disabled>↑ Up</button>
+              <button type="button" class="secondary" id="kbdDownBtn" aria-label="Move crosshair down" disabled>↓ Down</button>
+              <button type="button" class="secondary" id="kbdLeftBtn" aria-label="Move crosshair left" disabled>← Left</button>
+              <button type="button" class="secondary" id="kbdRightBtn" aria-label="Move crosshair right" disabled>→ Right</button>
+              <button type="button" class="secondary" id="kbdDropBtn" disabled>Add Crosshair Point</button>
+            </div>
+
+            <h3 style="margin-top:0.85rem">3-Mask IoU Candidate Selector (<code>iou_scores</code>)</h3>
+            <div class="sam3-cand-grid" id="candGrid" role="group" aria-label="Three predicted SAM 3 candidate masks"></div>
+          </div>
+
+          <div class="sam3-card">
+            <h3>See Inside · Split Encoder vs Prompt/Mask Decoder</h3>
+            <p class="muted" style="font-size:0.82rem;margin:0 0 0.5rem">
+              <code>Sam3TrackerModel</code> separates heavy image encoding from lightweight prompt decoding so
+              interactive clicks re-run only the <code>~5.4 MB</code> decoder over cached 3-level FPN tensors.
+            </p>
+            <div class="sam3-arch-diagram" aria-label="Two-session SAM 3 ONNX graph pipeline">
+              <div class="sam3-arch-box sam3-arch-enc">
+                <strong>Session 1 · vision_encoder</strong>
+                1008×1008 ViT-L (32L) → 3-level FPN<br />
+                <span id="archEncMeta">288² · 144² · 72² (cached per image)</span>
+              </div>
+              <div class="sam3-arch-box sam3-arch-dec">
+                <strong>Session 2 · prompt_encoder_mask_decoder</strong>
+                Points + Box + FPN → 3 Masks + IoU<br />
+                <span id="archDecMeta">[1, 1, 3, 288, 288] (&lt;40 ms re-prompt)</span>
+              </div>
+            </div>
+
+            <h3 style="margin-top:0.75rem">Candidate Predicted IoU Distribution</h3>
+            <div class="sam3-bars" id="iouBars"></div>
+
+            <div class="sam3-table-wrap">
+              <table class="sam3-table">
+                <caption>Live ONNX session and tensor inspection readout</caption>
+                <tbody>
+                  <tr><th scope="row">ONNX sessions</th><td id="iSessions">–</td></tr>
+                  <tr><th scope="row">FPN embedding dims</th><td id="iFpnShapes">–</td></tr>
+                  <tr><th scope="row">Raw pred_masks dims</th><td id="iPredDims">–</td></tr>
+                  <tr><th scope="row">Active prompt</th><td id="iPromptText">–</td></tr>
+                  <tr><th scope="row">Encode / Decode split</th><td id="iTimingSplit">–</td></tr>
+                  <tr><th scope="row">Image attribution</th><td id="iAttribution">–</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="sam3-toolbar">
+          <button type="button" class="secondary" id="exportPngBtn" disabled>Download Cutout PNG</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Telemetry JSON</button>
+        </div>
+      </section>
+
+      <section class="panel sam3-deferred" aria-labelledby="ladder-h">
+        <h2 id="ladder-h" style="margin-top:0;border:0;padding:0">Use-Case Ladder</h2>
+        <p class="muted">
+          Four dedicated interactive routes pushing SAM 3 Tracker from single-click cutouts to multi-frame tracking,
+          prompt-ambiguity auditing, and zero-click RT-DETRv2 → SAM 3 instance segmentation.
+        </p>
+        <div class="sam3-ladder-cards">
+          <a class="sam3-ladder-card" href="./basics/">
+            <h3>1. Basics · Cutout Studio</h3>
+            <p>Warm-cache auto-init interactive point &amp; box cutout studio with live edge feathering, Color Pop, and transparent PNG download.</p>
+          </a>
+          <a class="sam3-ladder-card" href="./practical/">
+            <h3>2. Practical · Multi-Frame Tracker</h3>
+            <p>6-frame object tracking &amp; privacy anonymizer queue with Pause / Resume / Cancel, optical motion propagation, and PNG Sequence ZIP export.</p>
+          </a>
+          <a class="sam3-ladder-card" href="./wild/">
+            <h3>3. Wild · Ambiguity &amp; Occlusion Audit</h3>
+            <p>Compare 1-point vs multi-point vs negative-point vs tight-box prompts and 18% synthetic occlusion frames with exact mask IoU scoring.</p>
+          </a>
+          <a class="sam3-ladder-card" href="./multi-model/">
+            <h3>4. Multi-Model · RT-DETRv2 → SAM 3</h3>
+            <p>Zero-click instance segmentation: built RT-DETRv2 proposes COCO boxes automatically and feeds them straight into SAM 3's cached decoder.</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="panel sam3-deferred" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="./worker.js" data-lines="368-500">
+          <summary>Show the code — worker.js: segmentFrame() (cached 3-level FPN prompt decoding &amp; NaN-checked 3-mask output)</summary>
+        </details>
+      </section>
+
+      <section class="panel sam3-deferred" aria-labelledby="ref-h">
+        <h2 id="ref-h" style="margin-top:0;border:0;padding:0">References</h2>
+        <ul>
+          <li><a href="https://huggingface.co/onnx-community/sam3-tracker-ONNX" target="_blank" rel="noopener">Model card — onnx-community/sam3-tracker-ONNX</a></li>
+          <li><a href="https://huggingface.co/facebook/sam3" target="_blank" rel="noopener">Upstream checkpoint — facebook/sam3 (Meta SAM License)</a></li>
+          <li><a href="https://huggingface.co/docs/transformers.js/index" target="_blank" rel="noopener">Transformers.js documentation (Sam3TrackerModel in v4.3.2)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>SAM 3 Tracker · Overview</strong> ·
+      <a href="../../">All models</a> ·
+      <a href="./basics/">Next: Basics (Cutout Studio) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import {
+        extractMaskMetrics,
+        formatExportJson,
+        getStarterScene,
+        MAX_STAGE_EDGE,
+        STARTER_SCENES,
+        WASM_SIZE_MB,
+        WEBGPU_SIZE_MB,
+      } from "./sam3-core.mjs";
+      import {
+        canvasToPngBytes,
+        drawStageComposite,
+        eventToNorm,
+        extractBoundedRgba,
+        loadImageElement,
+        loadUploadedImageFile,
+        probeWebGpuCapability,
+        renderMetricBars,
+        resolveRootAssetUrl,
+        revokePendingDownloads,
+        rgbaToCanvas,
+        Sam3TrackerEngine,
+        triggerBlobDownload,
+        wireDropZone,
+        wirePasteImage,
+      } from "./sam3.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Sam3TrackerEngine();
+
+      const capSummary = $("capSummary");
+      const backendSelect = $("backendSelect");
+      const applyBackendBtn = $("applyBackendBtn");
+      const dropZone = $("dropZone");
+      const fileInput = $("fileInput");
+      const sampleStrip = $("sampleStrip");
+      const presetMultiBtn = $("presetMultiBtn");
+      const presetBoxBtn = $("presetBoxBtn");
+      const clearPromptBtn = $("clearPromptBtn");
+      const effectSelect = $("effectSelect");
+      const modePointBtn = $("modePointBtn");
+      const modeBoxBtn = $("modeBoxBtn");
+      const labelFgBtn = $("labelFgBtn");
+      const labelBgBtn = $("labelBgBtn");
+      const undoPointBtn = $("undoPointBtn");
+      const runStatus = $("runStatus");
+      const stageCanvas = $("stageCanvas");
+      const stageImageMeta = $("stageImageMeta");
+      const stagePromptMeta = $("stagePromptMeta");
+      const kbdUpBtn = $("kbdUpBtn");
+      const kbdDownBtn = $("kbdDownBtn");
+      const kbdLeftBtn = $("kbdLeftBtn");
+      const kbdRightBtn = $("kbdRightBtn");
+      const kbdDropBtn = $("kbdDropBtn");
+      const candGrid = $("candGrid");
+      const iouBars = $("iouBars");
+      const exportPngBtn = $("exportPngBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let currentObjectUrl = null;
+
+      let activeSceneId = STARTER_SCENES[0].id;
+      let activeLabel = STARTER_SCENES[0].label;
+      let activeAttribution = STARTER_SCENES[0].attribution;
+      let activeFrameKey = `scene:${STARTER_SCENES[0].id}`;
+      let activeFrame = null; // { rgba, width, height }
+      let encodedKeys = new Set();
+      let lastEncodeInfo = null;
+      let lastSegResult = null;
+      let lastExportRgba = null;
+      let selectedMaskIdx = 0;
+
+      let promptMode = "point";
+      let nextLabel = 1;
+      let points = [{ ...STARTER_SCENES[0].defaultPoint }];
+      let box = null;
+      let crosshair = { x: 0.5, y: 0.5 };
+      let dragStart = null;
+      let previewBox = null;
+
+      function setStatus(text, isErr = false) {
+        runStatus.textContent = text;
+        runStatus.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (runStatus.classList.contains("err")) {
+          runStatus.classList.remove("err");
+        }
+        syncControls();
+      }
+
+      function syncControls() {
+        const usable = modelReady && !busy && !readingFile && !hasInputError && Boolean(activeFrame);
+        applyBackendBtn.disabled = !modelReady || busy;
+        presetMultiBtn.disabled = !usable;
+        presetBoxBtn.disabled = !usable;
+        clearPromptBtn.disabled = busy || (!points.length && !box && !lastSegResult);
+        undoPointBtn.disabled = busy || points.length === 0;
+        kbdUpBtn.disabled = !usable;
+        kbdDownBtn.disabled = !usable;
+        kbdLeftBtn.disabled = !usable;
+        kbdRightBtn.disabled = !usable;
+        kbdDropBtn.disabled = !usable;
+        fileInput.disabled = busy;
+        exportPngBtn.disabled = !lastSegResult || !activeFrame;
+        exportJsonBtn.disabled = !lastSegResult;
+      }
+
+      function describePrompt() {
+        const parts = [];
+        if (points.length) {
+          parts.push(
+            points.map((p) => `(${p.x.toFixed(2)},${p.y.toFixed(2)})${p.label ? "+" : "−"}`).join(" "),
+          );
+        }
+        if (box) {
+          parts.push(`box[${box.map((v) => v.toFixed(2)).join(",")}]`);
+        }
+        return parts.length ? parts.join(" · ") : "none";
+      }
+
+      function renderSampleStrip() {
+        const frag = document.createDocumentFragment();
+        for (const scene of STARTER_SCENES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sam3-sample-btn";
+          btn.dataset.sceneId = scene.id;
+          btn.setAttribute("aria-pressed", String(scene.id === activeSceneId));
+
+          const img = document.createElement("img");
+          img.className = "sam3-sample-thumb";
+          img.src = resolveRootAssetUrl("../..", scene.assetPath);
+          img.alt = scene.alt;
+          img.loading = "eager";
+          img.decoding = "async";
+
+          const name = document.createElement("span");
+          name.textContent = scene.label;
+
+          const sub = document.createElement("span");
+          sub.className = encodedKeys.has(`scene:${scene.id}`) ? "sam3-sub-badge is-done" : "sam3-sub-badge";
+          sub.textContent = encodedKeys.has(`scene:${scene.id}`) ? "✓ FPN cached" : scene.subtitle;
+
+          btn.append(img, name, sub);
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            void selectStarterScene(scene.id, { autoSegment: modelReady });
+          });
+          frag.append(btn);
+        }
+        sampleStrip.replaceChildren(frag);
+      }
+
+      function renderCandidateButtons() {
+        if (!lastSegResult || !lastSegResult.scores?.length) {
+          candGrid.replaceChildren();
+          iouBars.replaceChildren();
+          return;
+        }
+        const totalPx = Math.max(1, lastSegResult.width * lastSegResult.height);
+        const frag = document.createDocumentFragment();
+        const scaleLabels = ["Candidate 1 (Fine)", "Candidate 2 (Mid)", "Candidate 3 (Whole)"];
+        lastSegResult.scores.forEach((score, idx) => {
+          const area = lastSegResult.areas?.[idx] || 0;
+          const pct = ((100 * area) / totalPx).toFixed(1);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sam3-cand-btn";
+          btn.dataset.maskIdx = String(idx);
+          btn.setAttribute("aria-pressed", String(idx === selectedMaskIdx));
+
+          const title = document.createElement("span");
+          title.className = "sam3-cand-title";
+          title.textContent = `${scaleLabels[idx] || `Mask ${idx + 1}`}${idx === lastSegResult.bestIndex ? " ★" : ""}`;
+
+          const meta = document.createElement("span");
+          meta.className = "sam3-cand-meta";
+          meta.textContent = `IoU ${score.toFixed(3)} · ${pct}% area`;
+
+          btn.append(title, meta);
+          btn.addEventListener("click", () => {
+            selectedMaskIdx = idx;
+            renderCandidateButtons();
+            redrawStage();
+            renderReadouts();
+          });
+          frag.append(btn);
+        });
+        candGrid.replaceChildren(frag);
+
+        renderMetricBars(
+          iouBars,
+          lastSegResult.scores.map((score, idx) => ({
+            label: `Mask #${idx + 1}${idx === lastSegResult.bestIndex ? " (best)" : ""}`,
+            ratio: Math.max(0, Math.min(1, score)),
+            displayValue: score.toFixed(3),
+            tone: idx === selectedMaskIdx ? "good" : "",
+          })),
+        );
+      }
+
+      function redrawStage() {
+        if (!activeFrame) return;
+        const activeMask = lastSegResult?.masks?.[selectedMaskIdx] || null;
+        lastExportRgba = drawStageComposite(stageCanvas, activeFrame.rgba, activeFrame.width, activeFrame.height, {
+          maskU8: activeMask,
+          effect: effectSelect.value,
+          points,
+          box: previewBox || box,
+          crosshair: promptMode === "point" ? crosshair : null,
+          showContour: true,
+        });
+      }
+
+      function renderReadouts() {
+        stageImageMeta.textContent = activeFrame
+          ? `Scene: ${activeLabel} (${activeFrame.width}×${activeFrame.height} px)`
+          : `Scene: ${activeLabel}`;
+        stagePromptMeta.textContent = `Prompt: ${describePrompt()}`;
+
+        $("mBackend").textContent = modelReady ? engine.dtypeLabel : "–";
+        $("mEncodeMs").textContent = lastEncodeInfo
+          ? (lastEncodeInfo.cached ? "0 ms (cached)" : `${lastEncodeInfo.ms} ms`)
+          : "–";
+        $("mDecodeMs").textContent = lastSegResult ? `${lastSegResult.ms} ms` : "–";
+        $("mCacheHit").textContent = lastEncodeInfo
+          ? (lastEncodeInfo.cached ? "HIT (FPN reused)" : "COLD (encoded)")
+          : "–";
+
+        if (lastSegResult) {
+          const score = lastSegResult.scores?.[selectedMaskIdx] ?? 0;
+          const area = lastSegResult.areas?.[selectedMaskIdx] ?? 0;
+          const totalPx = Math.max(1, lastSegResult.width * lastSegResult.height);
+          $("mIou").textContent = `${score.toFixed(3)} (#${selectedMaskIdx + 1})`;
+          $("mObjLogit").textContent = lastSegResult.objScore != null
+            ? lastSegResult.objScore.toFixed(2)
+            : "n/a";
+          $("mCoverage").textContent = `${((100 * area) / totalPx).toFixed(1)}%`;
+          $("mNanCount").textContent = String(lastSegResult.nanCount || 0);
+        } else {
+          $("mIou").textContent = "–";
+          $("mObjLogit").textContent = "–";
+          $("mCoverage").textContent = "–";
+          $("mNanCount").textContent = "–";
+        }
+
+        const sessEntries = Object.entries(engine.sessions || {});
+        $("iSessions").textContent = sessEntries.length
+          ? sessEntries.map(([k, v]) => `${k} (${v.inputNames.length} in / ${v.outputNames.length} out)`).join(" · ")
+          : "Load model to inspect live ONNX sessions";
+
+        const fpnShapes = lastSegResult?.embeddingShapes || lastEncodeInfo?.embeddingShapes || {};
+        const fpnList = Object.entries(fpnShapes).map(([k, dims]) => `${k}[${dims.join("×")}]`);
+        $("iFpnShapes").textContent = fpnList.length ? fpnList.join(" · ") : "–";
+        if (fpnList.length) {
+          $("archEncMeta").textContent = fpnList.join(" · ");
+        }
+
+        $("iPredDims").textContent = lastSegResult?.predMaskDims
+          ? `[${lastSegResult.predMaskDims.join(", ")}] → post-processed ${lastSegResult.width}×${lastSegResult.height}`
+          : "–";
+        if (lastSegResult) {
+          $("archDecMeta").textContent =
+            `[${lastSegResult.predMaskDims.join(", ")}] · decoded in ${lastSegResult.ms} ms`;
+        }
+        $("iPromptText").textContent = describePrompt();
+        $("iTimingSplit").textContent = lastEncodeInfo && lastSegResult
+          ? `Vision ${lastEncodeInfo.cached ? "0 ms (cache hit)" : `${lastEncodeInfo.ms} ms`} · Decoder ${lastSegResult.ms} ms`
+          : "–";
+        $("iAttribution").textContent = activeAttribution;
+      }
+
+      async function selectStarterScene(sceneId, { autoSegment = false } = {}) {
+        const scene = getStarterScene(sceneId);
+        activeSceneId = scene.id;
+        activeLabel = scene.label;
+        activeAttribution = scene.attribution;
+        activeFrameKey = `scene:${scene.id}`;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        points = [{ ...scene.defaultPoint }];
+        box = null;
+        previewBox = null;
+        lastSegResult = null;
+        selectedMaskIdx = 0;
+        renderSampleStrip();
+
+        try {
+          const img = await loadImageElement(
+            resolveRootAssetUrl("../..", scene.assetPath),
+            resolveRootAssetUrl("../..", scene.fallbackPath),
+          );
+          activeFrame = extractBoundedRgba(img, MAX_STAGE_EDGE);
+          redrawStage();
+          renderCandidateButtons();
+          renderReadouts();
+          syncControls();
+          if ((autoSegment || (modelReady && !lastSegResult)) && modelReady) {
+            await encodeAndSegment();
+          }
+        } catch (err) {
+          setStatus(`Could not load starter scene "${scene.label}": ${err?.message || err}`, true);
+        }
+      }
+
+      async function encodeAndSegment() {
+        if (!modelReady || busy || readingFile || hasInputError || !activeFrame) return;
+        if (points.length === 0 && !box) {
+          setStatus("Click a point on the image or drag a box to decode masks.", false);
+          return;
+        }
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        try {
+          const alreadyEncoded = encodedKeys.has(activeFrameKey);
+          setStatus(
+            alreadyEncoded
+              ? `Re-decoding cached FPN embeddings for "${activeLabel}"…`
+              : `Encoding "${activeLabel}" (${activeFrame.width}×${activeFrame.height}) with SAM 3 vision_encoder (${engine.dtypeLabel})…`,
+          );
+
+          const enc = await engine.encodeFrame({
+            frameKey: activeFrameKey,
+            rgba: activeFrame.rgba,
+            width: activeFrame.width,
+            height: activeFrame.height,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          encodedKeys.add(activeFrameKey);
+          lastEncodeInfo = enc;
+          renderSampleStrip();
+
+          const seg = await engine.segmentFrame({
+            frameKey: activeFrameKey,
+            points,
+            box,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          lastSegResult = seg;
+          selectedMaskIdx = seg.bestIndex;
+
+          renderCandidateButtons();
+          redrawStage();
+          renderReadouts();
+
+          const bestIou = seg.scores?.[seg.bestIndex] ?? 0;
+          setStatus(
+            `${enc.cached ? "Cached FPN hit (0 ms encode)" : `Encoded in ${enc.ms} ms`} → decoded 3 masks in ${seg.ms} ms ` +
+              `(best IoU ${bestIou.toFixed(3)}, ${seg.nanCount} NaN, ${engine.dtypeLabel}).`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`SAM 3 Tracker error: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const f = Array.from(files || [])[0];
+        if (!f || busy) return;
+        const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = true;
+        clearInputError();
+        setStatus(`Decoding "${f.name || "uploaded image"}"…`);
+
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(f);
+          if (myUploadSeq !== uploadSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          if (currentObjectUrl) {
+            try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          }
+          currentObjectUrl = objectUrl;
+          activeSceneId = null;
+          activeLabel = name;
+          activeAttribution = "Local user-supplied image (stays strictly on-device)";
+          activeFrameKey = `upload:${myUploadSeq}:${name}`;
+          activeFrame = extractBoundedRgba(img, MAX_STAGE_EDGE);
+          points = [{ x: 0.5, y: 0.5, label: 1 }];
+          box = null;
+          previewBox = null;
+          lastSegResult = null;
+          selectedMaskIdx = 0;
+          renderSampleStrip();
+          renderCandidateButtons();
+          redrawStage();
+          renderReadouts();
+
+          if (modelReady) {
+            readingFile = false;
+            await encodeAndSegment();
+          } else {
+            setStatus(`Loaded "${name}" (${activeFrame.width}×${activeFrame.height}). Initialise SAM 3 Tracker above.`);
+          }
+        } catch (err) {
+          if (myUploadSeq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, true);
+        } finally {
+          if (myUploadSeq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      function setMode(nextMode) {
+        promptMode = nextMode;
+        modePointBtn.setAttribute("aria-pressed", String(nextMode === "point"));
+        modeBoxBtn.setAttribute("aria-pressed", String(nextMode === "box"));
+        redrawStage();
+      }
+
+      modePointBtn.addEventListener("click", () => setMode("point"));
+      modeBoxBtn.addEventListener("click", () => setMode("box"));
+      labelFgBtn.addEventListener("click", () => {
+        nextLabel = 1;
+        labelFgBtn.setAttribute("aria-pressed", "true");
+        labelBgBtn.setAttribute("aria-pressed", "false");
+      });
+      labelBgBtn.addEventListener("click", () => {
+        nextLabel = 0;
+        labelFgBtn.setAttribute("aria-pressed", "false");
+        labelBgBtn.setAttribute("aria-pressed", "true");
+      });
+
+      undoPointBtn.addEventListener("click", () => {
+        if (busy || points.length === 0) return;
+        clearInputError();
+        points = points.slice(0, -1);
+        redrawStage();
+        renderReadouts();
+        syncControls();
+        if (modelReady && (points.length > 0 || box)) {
+          void encodeAndSegment();
+        }
+      });
+
+      clearPromptBtn.addEventListener("click", () => {
+        if (busy) return;
+        clearInputError();
+        points = [];
+        box = null;
+        previewBox = null;
+        lastSegResult = null;
+        selectedMaskIdx = 0;
+        renderCandidateButtons();
+        redrawStage();
+        renderReadouts();
+        syncControls();
+        setStatus("Prompts cleared. Click the image or drag a box to decode from cached FPN embeddings.");
+      });
+
+      presetMultiBtn.addEventListener("click", () => {
+        if (busy || !modelReady) return;
+        clearInputError();
+        const scene = activeSceneId ? getStarterScene(activeSceneId) : null;
+        points = scene
+          ? scene.negativePoints.map((p) => ({ ...p }))
+          : [
+            { x: 0.5, y: 0.48, label: 1 },
+            { x: 0.35, y: 0.55, label: 1 },
+            { x: 0.12, y: 0.15, label: 0 },
+          ];
+        box = null;
+        void encodeAndSegment();
+      });
+
+      presetBoxBtn.addEventListener("click", () => {
+        if (busy || !modelReady) return;
+        clearInputError();
+        const scene = activeSceneId ? getStarterScene(activeSceneId) : null;
+        box = scene ? [...scene.defaultBox] : [0.15, 0.15, 0.85, 0.85];
+        points = scene ? [{ ...scene.defaultPoint }] : [{ x: 0.5, y: 0.5, label: 1 }];
+        void encodeAndSegment();
+      });
+
+      effectSelect.addEventListener("change", () => {
+        redrawStage();
+      });
+
+      // Pointer interaction: Point click OR Box drag
+      stageCanvas.addEventListener("pointerdown", (e) => {
+        if (!activeFrame || busy) return;
+        clearInputError();
+        const pt = eventToNorm(stageCanvas, e);
+        if (promptMode === "box") {
+          dragStart = pt;
+          previewBox = [pt.x, pt.y, pt.x, pt.y];
+          stageCanvas.setPointerCapture?.(e.pointerId);
+          redrawStage();
+        } else {
+          crosshair = pt;
+          points = [...points, { x: pt.x, y: pt.y, label: nextLabel }];
+          redrawStage();
+          renderReadouts();
+          syncControls();
+          if (modelReady) void encodeAndSegment();
+        }
+      });
+
+      stageCanvas.addEventListener("pointermove", (e) => {
+        if (!dragStart || !activeFrame) return;
+        const pt = eventToNorm(stageCanvas, e);
+        previewBox = [
+          Math.min(dragStart.x, pt.x),
+          Math.min(dragStart.y, pt.y),
+          Math.max(dragStart.x, pt.x),
+          Math.max(dragStart.y, pt.y),
+        ];
+        redrawStage();
+      });
+
+      stageCanvas.addEventListener("pointerup", (e) => {
+        if (!dragStart || !activeFrame) return;
+        const pt = eventToNorm(stageCanvas, e);
+        const x1 = Math.min(dragStart.x, pt.x);
+        const y1 = Math.min(dragStart.y, pt.y);
+        const x2 = Math.max(dragStart.x, pt.x);
+        const y2 = Math.max(dragStart.y, pt.y);
+        dragStart = null;
+        previewBox = null;
+        if (x2 - x1 >= 0.02 && y2 - y1 >= 0.02) {
+          box = [Number(x1.toFixed(4)), Number(y1.toFixed(4)), Number(x2.toFixed(4)), Number(y2.toFixed(4))];
+          redrawStage();
+          renderReadouts();
+          syncControls();
+          if (modelReady) void encodeAndSegment();
+        } else {
+          redrawStage();
+        }
+      });
+
+      function nudgeCrosshair(dx, dy) {
+        crosshair = {
+          x: Number(Math.max(0.02, Math.min(0.98, crosshair.x + dx)).toFixed(4)),
+          y: Number(Math.max(0.02, Math.min(0.98, crosshair.y + dy)).toFixed(4)),
+        };
+        redrawStage();
+      }
+
+      function dropCrosshairPoint() {
+        if (!activeFrame || busy) return;
+        clearInputError();
+        points = [...points, { x: crosshair.x, y: crosshair.y, label: nextLabel }];
+        redrawStage();
+        renderReadouts();
+        syncControls();
+        if (modelReady) void encodeAndSegment();
+      }
+
+      kbdUpBtn.addEventListener("click", () => nudgeCrosshair(0, -0.05));
+      kbdDownBtn.addEventListener("click", () => nudgeCrosshair(0, 0.05));
+      kbdLeftBtn.addEventListener("click", () => nudgeCrosshair(-0.05, 0));
+      kbdRightBtn.addEventListener("click", () => nudgeCrosshair(0.05, 0));
+      kbdDropBtn.addEventListener("click", dropCrosshairPoint);
+
+      stageCanvas.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp") { e.preventDefault(); nudgeCrosshair(0, -0.04); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); nudgeCrosshair(0, 0.04); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); nudgeCrosshair(-0.04, 0); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); nudgeCrosshair(0.04, 0); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); dropCrosshairPoint(); }
+      });
+
+      applyBackendBtn.addEventListener("click", async () => {
+        if (!modelReady || busy) return;
+        const requested = backendSelect.value;
+        busy = true;
+        syncControls();
+        clearInputError();
+        setStatus(`Switching SAM 3 Tracker backend to "${requested}"…`);
+        try {
+          await engine.load(null, { preferredDevice: requested, forceReload: true });
+          encodedKeys.clear();
+          lastEncodeInfo = null;
+          lastSegResult = null;
+          busy = false;
+          renderSampleStrip();
+          renderReadouts();
+          syncControls();
+          setStatus(`Backend switched to ${engine.dtypeLabel} (${engine.sizeMB} MB). Re-encoding active scene…`);
+          await encodeAndSegment();
+        } catch (err) {
+          busy = false;
+          syncControls();
+          setStatus(`Backend switch failed: ${err?.message || err}`, true);
+        }
+      });
+
+      exportPngBtn.addEventListener("click", async () => {
+        if (!lastSegResult || !activeFrame) return;
+        const mask = lastSegResult.masks?.[selectedMaskIdx];
+        if (!mask) return;
+        const cutRgba = drawStageComposite(
+          document.createElement("canvas"),
+          activeFrame.rgba,
+          activeFrame.width,
+          activeFrame.height,
+          { maskU8: mask, effect: "cutout", featherPx: 1, showContour: false },
+        );
+        const bytes = await canvasToPngBytes(rgbaToCanvas(cutRgba, activeFrame.width, activeFrame.height));
+        triggerBlobDownload(new Blob([bytes], { type: "image/png" }), `sam3-${activeSceneId || "custom"}-cutout.png`);
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!lastSegResult || !activeFrame) return;
+        const mask = lastSegResult.masks?.[selectedMaskIdx];
+        const metrics = mask ? extractMaskMetrics(mask, activeFrame.width, activeFrame.height) : null;
+        const json = formatExportJson({
+          route: "models/sam3-tracker-onnx/",
+          scene: activeLabel,
+          device: engine.device,
+          dtype: engine.dtype,
+          sizeMB: engine.sizeMB,
+          encodeMs: lastEncodeInfo?.ms ?? null,
+          encodeCached: Boolean(lastEncodeInfo?.cached),
+          decodeMs: lastSegResult.ms,
+          selectedMaskIndex: selectedMaskIdx,
+          iouScores: lastSegResult.scores,
+          objectScoreLogit: lastSegResult.objScore,
+          predMaskDims: lastSegResult.predMaskDims,
+          embeddingShapes: lastSegResult.embeddingShapes,
+          nanCount: lastSegResult.nanCount,
+          prompt: { points, box },
+          maskGeometry: metrics,
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "sam3-tracker-telemetry.json");
+      });
+
+      wireDropZone({
+        dropZone,
+        fileInput,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+
+      wirePasteImage({
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SAM 3 Tracker (onnx-community/sam3-tracker-ONNX)",
+        model: {
+          modelId: "onnx-community/sam3-tracker-ONNX",
+          runtime: "transformers.js",
+          dtype: "q4f16",
+          sizeMB: WEBGPU_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { preferredDevice: backendSelect.value || "auto" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          renderReadouts();
+          if (activeFrame && !busy && !readingFile && !hasInputError) {
+            void encodeAndSegment();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load error: ${err?.message || err}`, true);
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("SAM 3 Tracker released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          encodedKeys.clear();
+          lastEncodeInfo = null;
+          lastSegResult = null;
+          renderSampleStrip();
+          renderCandidateButtons();
+          redrawStage();
+          renderReadouts();
+          syncControls();
+          setStatus("SAM 3 Tracker released from memory. Cached weights stay on your device for instant reload.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      probeWebGpuCapability().then((cap) => {
+        capSummary.textContent = cap.description;
+      });
+
+      hydrateShowCode();
+      renderSampleStrip();
+      void selectStarterScene(STARTER_SCENES[0].id, { autoSegment: false });
+    </script>
+  </body>
+</html>

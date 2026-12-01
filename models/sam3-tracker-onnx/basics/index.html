@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/sam3-tracker-onnx/basics/" />
+    <meta property="og:url" content="https://webai.show/models/sam3-tracker-onnx/basics/" />
+    <title>Basics: Zero-Shot Point &amp; Box Interactive Cutout Studio — SAM 3 Tracker · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-shot point and box cutout studio powered by SAM 3 Tracker (onnx-community/sam3-tracker-ONNX) running locally on WebGPU q4f16 (302.3 MB) or CPU WASM q4 (378.8 MB). Auto-initialises from warm cache, feathers mask edges, previews Transparent Cutout / Color Pop / Blur, and exports lossless PNGs."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../sam3.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✂️</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">sam3-tracker-onnx</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SAM 3 Tracker use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Basics · Zero-Shot Point &amp; Box Cutout Studio · Warm-Cache Auto-Init</p>
+      <h1>Zero-Shot Point &amp; Box Interactive Cutout Studio</h1>
+      <p class="lede">
+        Once SAM 3 Tracker's weights are cached in your browser, this studio auto-initialises directly to
+        <strong>Ready</strong> with no Download click. Click foreground/background points or drag a box on the left
+        canvas to decode 3 candidate masks in under 40 ms on cached embeddings, inspect exact pixel geometry on the
+        right, feather the silhouette edge, and export a lossless transparent RGBA PNG.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="studio-h">
+        <h2 id="studio-h" style="margin-top:0;border:0;padding:0">1. Interactive Point &amp; Box Cutout Workbench</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sampleStrip" role="group" aria-label="Rights-cleared cutout starter scenes"></div>
+
+        <div class="sam3-drop-zone" id="dropZone">
+          <div class="sam3-toolbar" style="margin:0">
+            <label class="sam3-upload-btn" for="fileInput">
+              Upload PNG/JPEG/WebP
+              <input
+                id="fileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Upload a local image into the SAM 3 Cutout Studio"
+              />
+            </label>
+            <button type="button" id="presetBoxBtn" disabled>Apply Tight Box Prompt</button>
+            <button type="button" class="secondary" id="resetPromptBtn" disabled>Reset Prompt</button>
+            <div class="sam3-field">
+              <label for="featherRange">Edge feather: <output id="featherOut" for="featherRange">1 px</output></label>
+              <input id="featherRange" type="range" min="0" max="6" step="1" value="1" />
+            </div>
+            <label class="sam3-check-label" for="invertCheck">
+              <input type="checkbox" id="invertCheck" />
+              Invert mask
+            </label>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin:0.45rem 0 0">
+            Drop an image here or paste (<code>Ctrl/⌘+V</code>). Left canvas captures point/box prompts; right canvas
+            renders real-time compositing (Cutout, Color Pop, Privacy Blur, or Mask Overlay).
+          </p>
+        </div>
+
+        <div class="sam3-chips" role="group" aria-label="Cutout prompt tools and preview mode">
+          <button type="button" class="sam3-chip" id="modePointBtn" aria-pressed="true">Point Tool</button>
+          <button type="button" class="sam3-chip" id="modeBoxBtn" aria-pressed="false">Box Tool</button>
+          <button type="button" class="sam3-chip" id="fgBtn" aria-pressed="true">+1 Foreground</button>
+          <button type="button" class="sam3-chip" id="bgBtn" aria-pressed="false">−1 Background</button>
+          <button type="button" class="sam3-chip" data-effect="cutout" aria-pressed="true">Transparent Cutout</button>
+          <button type="button" class="sam3-chip" data-effect="color-pop" aria-pressed="false">Color Pop</button>
+          <button type="button" class="sam3-chip" data-effect="privacy-blur" aria-pressed="false">Privacy Blur</button>
+          <button type="button" class="sam3-chip" data-effect="mask-overlay" aria-pressed="false">Mask Overlay</button>
+        </div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Checking local cache for SAM 3 Tracker…
+        </p>
+
+        <div class="sam3-metrics" aria-label="Cutout studio performance and geometry metrics">
+          <div class="sam3-metric"><span>Backend</span><strong id="mBackend">–</strong></div>
+          <div class="sam3-metric"><span>Vision Encode</span><strong id="mEncodeMs">–</strong></div>
+          <div class="sam3-metric"><span>Mask Decode</span><strong id="mDecodeMs">–</strong></div>
+          <div class="sam3-metric"><span>Predicted IoU</span><strong id="mIou">–</strong></div>
+          <div class="sam3-metric"><span>Mask Area</span><strong id="mAreaPx">–</strong></div>
+          <div class="sam3-metric"><span>Coverage</span><strong id="mCoverage">–</strong></div>
+          <div class="sam3-metric"><span>Bounding Box</span><strong id="mBbox">–</strong></div>
+          <div class="sam3-metric"><span>Centroid (px)</span><strong id="mCentroid">–</strong></div>
+        </div>
+
+        <div class="sam3-stage-grid">
+          <div class="sam3-card">
+            <h3>Prompt Input Canvas (Click / Drag Box / Arrows)</h3>
+            <div class="sam3-canvas-wrap">
+              <canvas
+                id="inputCanvas"
+                tabindex="0"
+                aria-label="Prompt input canvas for SAM 3 Tracker cutout studio"
+              ></canvas>
+            </div>
+            <div class="sam3-caption-row">
+              <span id="inputMeta">Scene: Sofa Cat</span>
+              <span id="promptSummary">Prompt: default</span>
+            </div>
+            <div class="sam3-kbd-controls" aria-label="Keyboard point placement">
+              <button type="button" class="secondary" id="upBtn" aria-label="Move crosshair up" disabled>↑ Up</button>
+              <button type="button" class="secondary" id="downBtn" aria-label="Move crosshair down" disabled>↓ Down</button>
+              <button type="button" class="secondary" id="leftBtn" aria-label="Move crosshair left" disabled>← Left</button>
+              <button type="button" class="secondary" id="rightBtn" aria-label="Move crosshair right" disabled>→ Right</button>
+              <button type="button" class="secondary" id="addPtBtn" disabled>Add Point</button>
+            </div>
+          </div>
+
+          <div class="sam3-card">
+            <h3>Live Cutout &amp; Effect Output</h3>
+            <div class="sam3-canvas-wrap">
+              <canvas
+                id="outputCanvas"
+                aria-label="Live composited cutout preview rendered from SAM 3 Tracker mask"
+              ></canvas>
+            </div>
+            <div class="sam3-caption-row">
+              <span id="outputMeta">Preview: Transparent Cutout (feather 1 px)</span>
+            </div>
+            <h3 style="margin-top:0.85rem">3-Mask Candidates (<code>iou_scores</code>)</h3>
+            <div class="sam3-cand-grid" id="candGrid" role="group" aria-label="Candidate masks for cutout"></div>
+          </div>
+        </div>
+
+        <div class="sam3-toolbar">
+          <button type="button" id="downloadPngBtn" disabled>Download Transparent PNG</button>
+          <button type="button" class="secondary" id="downloadJsonBtn" disabled>Export Cutout Geometry JSON</button>
+        </div>
+      </section>
+
+      <section class="panel sam3-deferred" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../sam3-core.mjs" data-lines="488-574">
+          <summary>Show the code — sam3-core.mjs: extractMaskMetrics() (exact pixel area, centroid, bounding box, and interior anchors)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>SAM 3 Tracker · Basics</strong> ·
+      <a href="../">← Overview</a> ·
+      <a href="../practical/">Next: Practical (Multi-Frame Tracking Queue) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        extractMaskMetrics,
+        formatExportJson,
+        getStarterScene,
+        MAX_STAGE_EDGE,
+        STARTER_SCENES,
+        WEBGPU_SIZE_MB,
+      } from "../sam3-core.mjs";
+      import {
+        canvasToPngBytes,
+        drawStageComposite,
+        eventToNorm,
+        extractBoundedRgba,
+        loadImageElement,
+        loadUploadedImageFile,
+        resolveRootAssetUrl,
+        revokePendingDownloads,
+        rgbaToCanvas,
+        Sam3TrackerEngine,
+        triggerBlobDownload,
+        wireDropZone,
+        wirePasteImage,
+      } from "../sam3.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Sam3TrackerEngine();
+
+      const sampleStrip = $("sampleStrip");
+      const dropZone = $("dropZone");
+      const fileInput = $("fileInput");
+      const presetBoxBtn = $("presetBoxBtn");
+      const resetPromptBtn = $("resetPromptBtn");
+      const featherRange = $("featherRange");
+      const featherOut = $("featherOut");
+      const invertCheck = $("invertCheck");
+      const modePointBtn = $("modePointBtn");
+      const modeBoxBtn = $("modeBoxBtn");
+      const fgBtn = $("fgBtn");
+      const bgBtn = $("bgBtn");
+      const effectButtons = Array.from(document.querySelectorAll("[data-effect]"));
+      const statusEl = $("statusEl");
+      const inputCanvas = $("inputCanvas");
+      const outputCanvas = $("outputCanvas");
+      const inputMeta = $("inputMeta");
+      const promptSummary = $("promptSummary");
+      const outputMeta = $("outputMeta");
+      const candGrid = $("candGrid");
+      const upBtn = $("upBtn");
+      const downBtn = $("downBtn");
+      const leftBtn = $("leftBtn");
+      const rightBtn = $("rightBtn");
+      const addPtBtn = $("addPtBtn");
+      const downloadPngBtn = $("downloadPngBtn");
+      const downloadJsonBtn = $("downloadJsonBtn");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let currentObjectUrl = null;
+
+      // Default to Sofa Cat (fur/whiskers cutout contrast)
+      let activeSceneId = STARTER_SCENES[1].id;
+      let activeLabel = STARTER_SCENES[1].label;
+      let activeFrameKey = `scene:${STARTER_SCENES[1].id}`;
+      let activeFrame = null;
+      let encodedKeys = new Set();
+      let lastEncode = null;
+      let lastSeg = null;
+      let lastMetrics = null;
+      let lastExportRgba = null;
+      let selectedMaskIdx = 0;
+
+      let promptMode = "point";
+      let nextLabel = 1;
+      let activeEffect = "cutout";
+      let points = [{ ...STARTER_SCENES[1].defaultPoint }];
+      let box = [...STARTER_SCENES[1].defaultBox];
+      let crosshair = { x: 0.52, y: 0.44 };
+      let dragStart = null;
+      let previewBox = null;
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) statusEl.classList.remove("err");
+        syncControls();
+      }
+
+      function syncControls() {
+        const usable = modelReady && !busy && !readingFile && !hasInputError && Boolean(activeFrame);
+        presetBoxBtn.disabled = !usable;
+        resetPromptBtn.disabled = busy || (!points.length && !box && !lastSeg);
+        upBtn.disabled = !usable;
+        downBtn.disabled = !usable;
+        leftBtn.disabled = !usable;
+        rightBtn.disabled = !usable;
+        addPtBtn.disabled = !usable;
+        fileInput.disabled = busy;
+        downloadPngBtn.disabled = !lastSeg || !lastExportRgba;
+        downloadJsonBtn.disabled = !lastSeg;
+      }
+
+      function renderSampleStrip() {
+        const frag = document.createDocumentFragment();
+        for (const scene of STARTER_SCENES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sam3-sample-btn";
+          btn.dataset.sceneId = scene.id;
+          btn.setAttribute("aria-pressed", String(scene.id === activeSceneId));
+
+          const img = document.createElement("img");
+          img.className = "sam3-sample-thumb";
+          img.src = resolveRootAssetUrl("../../..", scene.assetPath);
+          img.alt = scene.alt;
+          img.loading = "eager";
+          img.decoding = "async";
+
+          const name = document.createElement("span");
+          name.textContent = scene.label;
+
+          const sub = document.createElement("span");
+          sub.className = encodedKeys.has(`scene:${scene.id}`) ? "sam3-sub-badge is-done" : "sam3-sub-badge";
+          sub.textContent = encodedKeys.has(`scene:${scene.id}`) ? "✓ Cached" : scene.subtitle;
+
+          btn.append(img, name, sub);
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            void selectScene(scene.id, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        sampleStrip.replaceChildren(frag);
+      }
+
+      function renderCandidates() {
+        if (!lastSeg?.scores?.length) {
+          candGrid.replaceChildren();
+          return;
+        }
+        const total = Math.max(1, lastSeg.width * lastSeg.height);
+        const frag = document.createDocumentFragment();
+        lastSeg.scores.forEach((score, idx) => {
+          const area = lastSeg.areas?.[idx] || 0;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sam3-cand-btn";
+          btn.setAttribute("aria-pressed", String(idx === selectedMaskIdx));
+          const title = document.createElement("span");
+          title.className = "sam3-cand-title";
+          title.textContent = `Mask #${idx + 1}${idx === lastSeg.bestIndex ? " ★" : ""}`;
+          const meta = document.createElement("span");
+          meta.className = "sam3-cand-meta";
+          meta.textContent = `IoU ${score.toFixed(3)} · ${((100 * area) / total).toFixed(1)}%`;
+          btn.append(title, meta);
+          btn.addEventListener("click", () => {
+            selectedMaskIdx = idx;
+            renderCandidates();
+            redrawCanvases();
+            renderMetrics();
+          });
+          frag.append(btn);
+        });
+        candGrid.replaceChildren(frag);
+      }
+
+      function redrawCanvases() {
+        if (!activeFrame) return;
+        const mask = lastSeg?.masks?.[selectedMaskIdx] || null;
+        const featherPx = Number(featherRange.value) || 0;
+        const invertMask = Boolean(invertCheck.checked);
+
+        drawStageComposite(inputCanvas, activeFrame.rgba, activeFrame.width, activeFrame.height, {
+          maskU8: mask,
+          effect: "mask-overlay",
+          invertMask,
+          featherPx: 0,
+          points,
+          box: previewBox || box,
+          crosshair: promptMode === "point" ? crosshair : null,
+          showContour: true,
+        });
+
+        lastExportRgba = drawStageComposite(outputCanvas, activeFrame.rgba, activeFrame.width, activeFrame.height, {
+          maskU8: mask,
+          effect: activeEffect,
+          invertMask,
+          featherPx,
+          showContour: activeEffect === "mask-overlay",
+        });
+
+        outputMeta.textContent =
+          `Preview: ${activeEffect} · feather ${featherPx} px${invertMask ? " · inverted" : ""}`;
+      }
+
+      function renderMetrics() {
+        inputMeta.textContent = activeFrame
+          ? `Scene: ${activeLabel} (${activeFrame.width}×${activeFrame.height})`
+          : `Scene: ${activeLabel}`;
+        promptSummary.textContent = `${points.length} pt(s)${box ? " + box" : ""}`;
+
+        $("mBackend").textContent = modelReady ? engine.dtypeLabel : "–";
+        $("mEncodeMs").textContent = lastEncode
+          ? (lastEncode.cached ? "0 ms (cached)" : `${lastEncode.ms} ms`)
+          : "–";
+        $("mDecodeMs").textContent = lastSeg ? `${lastSeg.ms} ms` : "–";
+
+        const mask = lastSeg?.masks?.[selectedMaskIdx] || null;
+        if (mask && activeFrame) {
+          lastMetrics = extractMaskMetrics(mask, activeFrame.width, activeFrame.height);
+          $("mIou").textContent = `${(lastSeg.scores?.[selectedMaskIdx] ?? 0).toFixed(3)}`;
+          $("mAreaPx").textContent = `${lastMetrics.areaPx.toLocaleString()} px`;
+          $("mCoverage").textContent = `${(lastMetrics.areaRatio * 100).toFixed(1)}%`;
+          $("mBbox").textContent = lastMetrics.bbox
+            ? `[${lastMetrics.bbox[0]}, ${lastMetrics.bbox[1]}, ${lastMetrics.bbox[2]}, ${lastMetrics.bbox[3]}]`
+            : "–";
+          $("mCentroid").textContent = lastMetrics.centroid
+            ? `(${lastMetrics.centroid[0]}, ${lastMetrics.centroid[1]})`
+            : "–";
+        } else {
+          lastMetrics = null;
+          $("mIou").textContent = "–";
+          $("mAreaPx").textContent = "–";
+          $("mCoverage").textContent = "–";
+          $("mBbox").textContent = "–";
+          $("mCentroid").textContent = "–";
+        }
+      }
+
+      async function selectScene(sceneId, { autoRun = false } = {}) {
+        const scene = getStarterScene(sceneId);
+        activeSceneId = scene.id;
+        activeLabel = scene.label;
+        activeFrameKey = `scene:${scene.id}`;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        points = [{ ...scene.defaultPoint }];
+        box = [...scene.defaultBox];
+        crosshair = { ...scene.defaultPoint };
+        previewBox = null;
+        lastSeg = null;
+        selectedMaskIdx = 0;
+        renderSampleStrip();
+        try {
+          const img = await loadImageElement(
+            resolveRootAssetUrl("../../..", scene.assetPath),
+            resolveRootAssetUrl("../../..", scene.fallbackPath),
+          );
+          activeFrame = extractBoundedRgba(img, MAX_STAGE_EDGE);
+          renderCandidates();
+          redrawCanvases();
+          renderMetrics();
+          syncControls();
+          if ((autoRun || (modelReady && !lastSeg)) && modelReady) await runCutout();
+        } catch (err) {
+          setStatus(`Could not load "${scene.label}": ${err?.message || err}`, true);
+        }
+      }
+
+      async function runCutout() {
+        if (!modelReady || busy || readingFile || hasInputError || !activeFrame) return;
+        if (!points.length && !box) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+
+        try {
+          const cached = encodedKeys.has(activeFrameKey);
+          setStatus(
+            cached
+              ? `Decoding cutout from cached FPN embeddings for "${activeLabel}"…`
+              : `Encoding "${activeLabel}" (${activeFrame.width}×${activeFrame.height}) with SAM 3 Tracker…`,
+          );
+          const enc = await engine.encodeFrame({
+            frameKey: activeFrameKey,
+            rgba: activeFrame.rgba,
+            width: activeFrame.width,
+            height: activeFrame.height,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          encodedKeys.add(activeFrameKey);
+          lastEncode = enc;
+          renderSampleStrip();
+
+          const seg = await engine.segmentFrame({ frameKey: activeFrameKey, points, box });
+          if (mySeq !== runSeq || !modelReady) return;
+          lastSeg = seg;
+          selectedMaskIdx = seg.bestIndex;
+          renderCandidates();
+          redrawCanvases();
+          renderMetrics();
+          setStatus(
+            `Cutout ready: ${enc.cached ? "0 ms cached encode" : `${enc.ms} ms encode`} + ${seg.ms} ms decode ` +
+              `(IoU ${(seg.scores?.[seg.bestIndex] ?? 0).toFixed(3)}, ${seg.nanCount} NaN).`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Cutout error: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const f = Array.from(files || [])[0];
+        if (!f || busy) return;
+        const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = true;
+        clearInputError();
+        setStatus(`Decoding "${f.name || "uploaded image"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(f);
+          if (myUploadSeq !== uploadSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          if (currentObjectUrl) {
+            try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          }
+          currentObjectUrl = objectUrl;
+          activeSceneId = null;
+          activeLabel = name;
+          activeFrameKey = `upload:${myUploadSeq}:${name}`;
+          activeFrame = extractBoundedRgba(img, MAX_STAGE_EDGE);
+          points = [{ x: 0.5, y: 0.5, label: 1 }];
+          box = null;
+          lastSeg = null;
+          selectedMaskIdx = 0;
+          renderSampleStrip();
+          renderCandidates();
+          redrawCanvases();
+          renderMetrics();
+          if (modelReady) {
+            readingFile = false;
+            await runCutout();
+          } else {
+            setStatus(`Loaded "${name}". Initialise SAM 3 Tracker above to generate cutout.`);
+          }
+        } catch (err) {
+          if (myUploadSeq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, true);
+        } finally {
+          if (myUploadSeq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      modePointBtn.addEventListener("click", () => {
+        promptMode = "point";
+        modePointBtn.setAttribute("aria-pressed", "true");
+        modeBoxBtn.setAttribute("aria-pressed", "false");
+        redrawCanvases();
+      });
+      modeBoxBtn.addEventListener("click", () => {
+        promptMode = "box";
+        modePointBtn.setAttribute("aria-pressed", "false");
+        modeBoxBtn.setAttribute("aria-pressed", "true");
+        redrawCanvases();
+      });
+      fgBtn.addEventListener("click", () => {
+        nextLabel = 1;
+        fgBtn.setAttribute("aria-pressed", "true");
+        bgBtn.setAttribute("aria-pressed", "false");
+      });
+      bgBtn.addEventListener("click", () => {
+        nextLabel = 0;
+        fgBtn.setAttribute("aria-pressed", "false");
+        bgBtn.setAttribute("aria-pressed", "true");
+      });
+      for (const btn of effectButtons) {
+        btn.addEventListener("click", () => {
+          activeEffect = btn.dataset.effect;
+          for (const b of effectButtons) b.setAttribute("aria-pressed", String(b === btn));
+          redrawCanvases();
+        });
+      }
+      featherRange.addEventListener("input", () => {
+        featherOut.textContent = `${featherRange.value} px`;
+        redrawCanvases();
+      });
+      invertCheck.addEventListener("change", () => redrawCanvases());
+
+      presetBoxBtn.addEventListener("click", () => {
+        if (!modelReady || busy) return;
+        clearInputError();
+        const scene = activeSceneId ? getStarterScene(activeSceneId) : null;
+        box = scene ? [...scene.defaultBox] : [0.15, 0.15, 0.85, 0.85];
+        points = scene ? [{ ...scene.defaultPoint }] : [{ x: 0.5, y: 0.5, label: 1 }];
+        void runCutout();
+      });
+
+      resetPromptBtn.addEventListener("click", () => {
+        if (busy) return;
+        clearInputError();
+        points = [];
+        box = null;
+        lastSeg = null;
+        renderCandidates();
+        redrawCanvases();
+        renderMetrics();
+        syncControls();
+        setStatus("Prompt cleared. Click or drag a box on the left canvas.");
+      });
+
+      inputCanvas.addEventListener("pointerdown", (e) => {
+        if (!activeFrame || busy) return;
+        clearInputError();
+        const pt = eventToNorm(inputCanvas, e);
+        if (promptMode === "box") {
+          dragStart = pt;
+          previewBox = [pt.x, pt.y, pt.x, pt.y];
+          inputCanvas.setPointerCapture?.(e.pointerId);
+          redrawCanvases();
+        } else {
+          crosshair = pt;
+          points = [...points, { x: pt.x, y: pt.y, label: nextLabel }];
+          redrawCanvases();
+          renderMetrics();
+          syncControls();
+          if (modelReady) void runCutout();
+        }
+      });
+
+      inputCanvas.addEventListener("pointermove", (e) => {
+        if (!dragStart) return;
+        const pt = eventToNorm(inputCanvas, e);
+        previewBox = [
+          Math.min(dragStart.x, pt.x),
+          Math.min(dragStart.y, pt.y),
+          Math.max(dragStart.x, pt.x),
+          Math.max(dragStart.y, pt.y),
+        ];
+        redrawCanvases();
+      });
+
+      inputCanvas.addEventListener("pointerup", (e) => {
+        if (!dragStart) return;
+        const pt = eventToNorm(inputCanvas, e);
+        const x1 = Math.min(dragStart.x, pt.x);
+        const y1 = Math.min(dragStart.y, pt.y);
+        const x2 = Math.max(dragStart.x, pt.x);
+        const y2 = Math.max(dragStart.y, pt.y);
+        dragStart = null;
+        previewBox = null;
+        if (x2 - x1 >= 0.02 && y2 - y1 >= 0.02) {
+          box = [Number(x1.toFixed(4)), Number(y1.toFixed(4)), Number(x2.toFixed(4)), Number(y2.toFixed(4))];
+          redrawCanvases();
+          renderMetrics();
+          syncControls();
+          if (modelReady) void runCutout();
+        } else {
+          redrawCanvases();
+        }
+      });
+
+      function nudge(dx, dy) {
+        crosshair = {
+          x: Number(Math.max(0.02, Math.min(0.98, crosshair.x + dx)).toFixed(4)),
+          y: Number(Math.max(0.02, Math.min(0.98, crosshair.y + dy)).toFixed(4)),
+        };
+        redrawCanvases();
+      }
+      function addCrosshair() {
+        if (!activeFrame || busy) return;
+        clearInputError();
+        points = [...points, { x: crosshair.x, y: crosshair.y, label: nextLabel }];
+        redrawCanvases();
+        renderMetrics();
+        syncControls();
+        if (modelReady) void runCutout();
+      }
+
+      upBtn.addEventListener("click", () => nudge(0, -0.05));
+      downBtn.addEventListener("click", () => nudge(0, 0.05));
+      leftBtn.addEventListener("click", () => nudge(-0.05, 0));
+      rightBtn.addEventListener("click", () => nudge(0.05, 0));
+      addPtBtn.addEventListener("click", addCrosshair);
+      inputCanvas.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowUp") { e.preventDefault(); nudge(0, -0.04); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); nudge(0, 0.04); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); nudge(-0.04, 0); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); nudge(0.04, 0); }
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); addCrosshair(); }
+      });
+
+      downloadPngBtn.addEventListener("click", async () => {
+        if (!lastSeg || !activeFrame) return;
+        const mask = lastSeg.masks?.[selectedMaskIdx];
+        if (!mask) return;
+        const cutRgba = drawStageComposite(
+          document.createElement("canvas"),
+          activeFrame.rgba,
+          activeFrame.width,
+          activeFrame.height,
+          {
+            maskU8: mask,
+            effect: "cutout",
+            invertMask: Boolean(invertCheck.checked),
+            featherPx: Number(featherRange.value) || 0,
+            showContour: false,
+          },
+        );
+        const png = await canvasToPngBytes(rgbaToCanvas(cutRgba, activeFrame.width, activeFrame.height));
+        triggerBlobDownload(new Blob([png], { type: "image/png" }), `sam3-basics-${activeSceneId || "custom"}.png`);
+      });
+
+      downloadJsonBtn.addEventListener("click", () => {
+        if (!lastSeg || !activeFrame) return;
+        const json = formatExportJson({
+          route: "models/sam3-tracker-onnx/basics/",
+          scene: activeLabel,
+          device: engine.device,
+          dtype: engine.dtype,
+          encodeMs: lastEncode?.ms ?? null,
+          decodeMs: lastSeg.ms,
+          selectedMaskIdx,
+          iouScores: lastSeg.scores,
+          nanCount: lastSeg.nanCount,
+          geometry: lastMetrics,
+          prompt: { points, box },
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "sam3-cutout-geometry.json");
+      });
+
+      wireDropZone({
+        dropZone,
+        fileInput,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+      wirePasteImage({
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SAM 3 Tracker (onnx-community/sam3-tracker-ONNX)",
+        model: {
+          modelId: "onnx-community/sam3-tracker-ONNX",
+          runtime: "transformers.js",
+          dtype: "q4f16",
+          sizeMB: WEBGPU_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { preferredDevice: "auto" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          renderMetrics();
+          if (activeFrame && !busy && !readingFile && !hasInputError) {
+            void runCutout();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load error: ${err?.message || err}`, true);
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("SAM 3 Tracker released");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          encodedKeys.clear();
+          lastEncode = null;
+          lastSeg = null;
+          renderSampleStrip();
+          renderCandidates();
+          redrawCanvases();
+          renderMetrics();
+          syncControls();
+          setStatus("SAM 3 Tracker released from memory. Reload from local cache anytime.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderSampleStrip();
+      void selectScene(STARTER_SCENES[1].id, { autoRun: false });
+    </script>
+  </body>
+</html>

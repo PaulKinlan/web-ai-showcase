@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/sam3-tracker-onnx/wild/" />
+    <meta property="og:url" content="https://webai.show/models/sam3-tracker-onnx/wild/" />
+    <title>Wild: Prompt Ambiguity &amp; IoU Robustness Audit — SAM 3 Tracker · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test SAM 3 Tracker (onnx-community/sam3-tracker-ONNX) locally across 5 prompt and occlusion regimes: 1-point center, multi-point (+3 FG), negative-point refinement (+FG/-BG), tight box reference, and a synthetic occlusion bar frame with exact Mask IoU, Dice, and predicted IoU spread telemetry."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../sam3.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧪</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">sam3-tracker-onnx</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="SAM 3 Tracker use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="./" aria-current="page">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Wild · Prompt Ambiguity &amp; Occlusion Robustness Lab · Cached FPN Sweep</p>
+      <h1>Prompt Ambiguity &amp; IoU Robustness Audit</h1>
+      <p class="lede">
+        How much does a single ambiguous click diverge from a multi-point, negative-point, or tight bounding-box
+        prompt — and what happens when a vertical occluder slices right across the subject? This audit encodes the
+        clean scene <strong>once</strong>, sweeps four distinct prompt regimes off the cached 3-level FPN embeddings
+        in milliseconds each, then re-encodes a synthetic occlusion bar frame and scores every mask's exact binary
+        <strong>IoU</strong> &amp; <strong>Dice</strong> against the tight-box reference.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="audit-h">
+        <h2 id="audit-h" style="margin-top:0;border:0;padding:0">1. 5-Regime Prompt &amp; Occlusion Stress Suite</h2>
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sampleStrip" role="group" aria-label="Starter scenes for ambiguity and occlusion audit"></div>
+
+        <div class="sam3-drop-zone" id="dropZone">
+          <div class="sam3-toolbar" style="margin:0">
+            <button type="button" id="runAuditBtn" disabled>Run 5-Regime Audit</button>
+            <button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button>
+            <div class="sam3-field">
+              <label for="occWidthRange">Occluder bar width: <output id="occWidthOut" for="occWidthRange">18%</output></label>
+              <input id="occWidthRange" type="range" min="10" max="34" step="2" value="18" />
+            </div>
+            <label class="sam3-upload-btn" for="fileInput">
+              Upload Custom Plate
+              <input
+                id="fileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Upload a local image for SAM 3 prompt ambiguity and occlusion audit"
+              />
+            </label>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin:0.45rem 0 0">
+            Drop an image or paste (<code>Ctrl/⌘+V</code>). Regimes 1–4 reuse the cached vision embedding (0 ms
+            re-encode); Regime 5 synthesizes a vertical occluder bar over the target and re-encodes cleanly.
+          </p>
+        </div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Initialising SAM 3 Tracker… the 5-regime ambiguity &amp; occlusion audit will run once ready.
+        </p>
+
+        <div class="sam3-metrics" aria-label="Prompt ambiguity and occlusion summary metrics">
+          <div class="sam3-metric"><span>Backend</span><strong id="mBackend">–</strong></div>
+          <div class="sam3-metric"><span>Clean Encode</span><strong id="mCleanEnc">–</strong></div>
+          <div class="sam3-metric"><span>Mean Cached Decode</span><strong id="mCachedDec">–</strong></div>
+          <div class="sam3-metric"><span>1-Pt Ambiguity Spread</span><strong id="mSpread1Pt">–</strong></div>
+          <div class="sam3-metric"><span>Box Ambiguity Spread</span><strong id="mSpreadBox">–</strong></div>
+          <div class="sam3-metric"><span>1-Pt vs Box IoU</span><strong id="mIou1Pt">–</strong></div>
+          <div class="sam3-metric"><span>Occluded vs Box IoU</span><strong id="mIouOcc">–</strong></div>
+          <div class="sam3-metric"><span>Total NaN Count</span><strong id="mNanCount">–</strong></div>
+        </div>
+
+        <div class="sam3-audit-grid" id="auditGrid" aria-label="Five prompt and occlusion mask results"></div>
+
+        <div class="sam3-card" style="margin-top:0.85rem">
+          <h3>Mask IoU vs Tight-Box Reference (Higher = Closer Agreement)</h3>
+          <div class="sam3-bars" id="agreementBars"></div>
+        </div>
+
+        <div class="sam3-table-wrap">
+          <table class="sam3-table">
+            <caption>Detailed SAM 3 Tracker prompt ambiguity and occlusion audit table</caption>
+            <thead>
+              <tr>
+                <th scope="col">Regime</th>
+                <th scope="col">Encode ms</th>
+                <th scope="col">Decode ms</th>
+                <th scope="col">Pred IoU (3 masks)</th>
+                <th scope="col">Spread</th>
+                <th scope="col">Obj Logit</th>
+                <th scope="col">Coverage</th>
+                <th scope="col">IoU vs Box</th>
+                <th scope="col">Dice vs Box</th>
+              </tr>
+            </thead>
+            <tbody id="auditTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="sam3-toolbar">
+          <button type="button" class="secondary" id="exportCsvBtn" disabled>Export Audit CSV</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Audit JSON</button>
+        </div>
+      </section>
+
+      <section class="panel sam3-deferred" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../sam3-core.mjs" data-lines="609-635">
+          <summary>Show the code — sam3-core.mjs: computeMaskIoU() (exact binary mask Intersection-over-Union and Dice coefficient)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>SAM 3 Tracker · Wild</strong> ·
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-Model (RT-DETRv2 → SAM 3 Tracker) →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        computeAmbiguitySpread,
+        computeMaskIoU,
+        formatExportCsv,
+        formatExportJson,
+        getStarterScene,
+        MAX_STAGE_EDGE,
+        PROMPT_AUDIT_SPECS,
+        STARTER_SCENES,
+        WEBGPU_SIZE_MB,
+      } from "../sam3-core.mjs";
+      import {
+        buildOccludedFrameRgba,
+        drawStageComposite,
+        extractBoundedRgba,
+        loadImageElement,
+        loadUploadedImageFile,
+        renderMetricBars,
+        resolveRootAssetUrl,
+        revokePendingDownloads,
+        Sam3TrackerEngine,
+        triggerBlobDownload,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../sam3.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Sam3TrackerEngine();
+
+      const sampleStrip = $("sampleStrip");
+      const dropZone = $("dropZone");
+      const fileInput = $("fileInput");
+      const runAuditBtn = $("runAuditBtn");
+      const cancelBtn = $("cancelBtn");
+      const occWidthRange = $("occWidthRange");
+      const occWidthOut = $("occWidthOut");
+      const statusEl = $("statusEl");
+      const auditGrid = $("auditGrid");
+      const agreementBars = $("agreementBars");
+      const auditTableBody = $("auditTableBody");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let currentObjectUrl = null;
+
+      let activeSceneId = STARTER_SCENES[0].id;
+      let activeLabel = STARTER_SCENES[0].label;
+      let activeFrame = null;
+      let frameRevision = 0;
+      let auditRows = [];
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) statusEl.classList.remove("err");
+        syncControls();
+      }
+
+      function syncControls() {
+        runAuditBtn.disabled = !modelReady || busy || readingFile || hasInputError || !activeFrame;
+        cancelBtn.disabled = !busy;
+        fileInput.disabled = busy;
+        exportCsvBtn.disabled = busy || auditRows.length === 0;
+        exportJsonBtn.disabled = busy || auditRows.length === 0;
+      }
+
+      function renderSampleStrip() {
+        const frag = document.createDocumentFragment();
+        for (const scene of STARTER_SCENES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sam3-sample-btn";
+          btn.dataset.sceneId = scene.id;
+          btn.setAttribute("aria-pressed", String(scene.id === activeSceneId));
+
+          const img = document.createElement("img");
+          img.className = "sam3-sample-thumb";
+          img.src = resolveRootAssetUrl("../../..", scene.assetPath);
+          img.alt = scene.alt;
+          img.loading = "eager";
+          img.decoding = "async";
+
+          const lbl = document.createElement("span");
+          lbl.textContent = scene.label;
+          const sub = document.createElement("span");
+          sub.className = "sam3-sub-badge";
+          sub.textContent = scene.subtitle;
+
+          btn.append(img, lbl, sub);
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            void selectScene(scene.id, { autoRun: modelReady });
+          });
+          frag.append(btn);
+        }
+        sampleStrip.replaceChildren(frag);
+      }
+
+      function buildRegimePrompts(sceneId) {
+        const scene = sceneId ? getStarterScene(sceneId) : null;
+        if (scene) {
+          return {
+            "single-point": { points: [{ ...scene.defaultPoint }], box: null },
+            "multi-point": { points: scene.multiPoints.map((p) => ({ ...p })), box: null },
+            "negative-point": { points: scene.negativePoints.map((p) => ({ ...p })), box: null },
+            "tight-box": { points: [{ ...scene.defaultPoint }], box: [...scene.defaultBox] },
+            "occluded-frame": { points: [{ ...scene.defaultPoint }], box: [...scene.defaultBox] },
+          };
+        }
+        return {
+          "single-point": { points: [{ x: 0.5, y: 0.5, label: 1 }], box: null },
+          "multi-point": {
+            points: [
+              { x: 0.5, y: 0.5, label: 1 },
+              { x: 0.36, y: 0.52, label: 1 },
+              { x: 0.64, y: 0.52, label: 1 },
+            ],
+            box: null,
+          },
+          "negative-point": {
+            points: [
+              { x: 0.5, y: 0.5, label: 1 },
+              { x: 0.12, y: 0.12, label: 0 },
+              { x: 0.88, y: 0.88, label: 0 },
+            ],
+            box: null,
+          },
+          "tight-box": { points: [{ x: 0.5, y: 0.5, label: 1 }], box: [0.16, 0.16, 0.84, 0.84] },
+          "occluded-frame": { points: [{ x: 0.5, y: 0.5, label: 1 }], box: [0.16, 0.16, 0.84, 0.84] },
+        };
+      }
+
+      function renderAuditResults() {
+        const gridFrag = document.createDocumentFragment();
+        const tblFrag = document.createDocumentFragment();
+
+        for (const row of auditRows) {
+          const card = document.createElement("article");
+          card.className = "sam3-audit-card";
+
+          const h4 = document.createElement("h4");
+          h4.textContent = row.label;
+
+          const canvas = document.createElement("canvas");
+          drawStageComposite(canvas, row.rgba, row.width, row.height, {
+            maskU8: row.mask,
+            effect: "mask-overlay",
+            points: row.prompt.points,
+            box: row.prompt.box,
+            showContour: true,
+          });
+
+          const meta = document.createElement("p");
+          meta.className = "sam3-audit-meta";
+          meta.textContent =
+            `Pred IoU ${row.bestPredIou.toFixed(3)} (spread ${row.spread.toFixed(3)}) · ` +
+            `IoU vs Box ${row.iouVsBox.toFixed(3)} · encode ${row.encodeMs} ms · decode ${row.decodeMs} ms`;
+
+          card.append(h4, canvas, meta);
+          gridFrag.append(card);
+
+          const tr = document.createElement("tr");
+          const vals = [
+            row.label,
+            row.encodeCached ? "0 (cached)" : String(row.encodeMs),
+            String(row.decodeMs),
+            row.scores.map((s) => s.toFixed(3)).join(" / "),
+            row.spread.toFixed(3),
+            row.objScore != null ? row.objScore.toFixed(2) : "n/a",
+            `${(row.coverage * 100).toFixed(1)}%`,
+            row.iouVsBox.toFixed(3),
+            row.diceVsBox.toFixed(3),
+          ];
+          for (const v of vals) {
+            const td = document.createElement("td");
+            td.textContent = v;
+            tr.append(td);
+          }
+          tblFrag.append(tr);
+        }
+
+        auditGrid.replaceChildren(gridFrag);
+        auditTableBody.replaceChildren(tblFrag);
+
+        renderMetricBars(
+          agreementBars,
+          auditRows.map((row) => ({
+            label: row.label,
+            ratio: row.iouVsBox,
+            displayValue: `IoU ${row.iouVsBox.toFixed(3)}`,
+            tone: row.id === "tight-box" ? "good" : row.iouVsBox >= 0.75 ? "good" : "warn",
+          })),
+        );
+
+        $("mBackend").textContent = modelReady ? engine.dtypeLabel : "–";
+        const r1 = auditRows.find((r) => r.id === "single-point");
+        const rBox = auditRows.find((r) => r.id === "tight-box");
+        const rOcc = auditRows.find((r) => r.id === "occluded-frame");
+        const cachedRows = auditRows.filter((r) => r.encodeCached);
+        $("mCleanEnc").textContent = r1 ? `${r1.encodeMs} ms` : "–";
+        $("mCachedDec").textContent = cachedRows.length
+          ? `${Math.round(cachedRows.reduce((a, r) => a + r.decodeMs, 0) / cachedRows.length)} ms`
+          : "–";
+        $("mSpread1Pt").textContent = r1 ? r1.spread.toFixed(3) : "–";
+        $("mSpreadBox").textContent = rBox ? rBox.spread.toFixed(3) : "–";
+        $("mIou1Pt").textContent = r1 ? r1.iouVsBox.toFixed(3) : "–";
+        $("mIouOcc").textContent = rOcc ? rOcc.iouVsBox.toFixed(3) : "–";
+        $("mNanCount").textContent = auditRows.length
+          ? String(auditRows.reduce((a, r) => a + r.nanCount, 0))
+          : "–";
+      }
+
+      async function selectScene(sceneId, { autoRun = false } = {}) {
+        const scene = getStarterScene(sceneId);
+        activeSceneId = scene.id;
+        activeLabel = scene.label;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        renderSampleStrip();
+        try {
+          const img = await loadImageElement(
+            resolveRootAssetUrl("../../..", scene.assetPath),
+            resolveRootAssetUrl("../../..", scene.fallbackPath),
+          );
+          activeFrame = extractBoundedRgba(img, MAX_STAGE_EDGE);
+          frameRevision += 1;
+          auditRows = [];
+          renderAuditResults();
+          syncControls();
+          if ((autoRun || (modelReady && auditRows.length === 0)) && modelReady) await runAudit();
+        } catch (err) {
+          setStatus(`Could not load scene "${scene.label}": ${err?.message || err}`, true);
+        }
+      }
+
+      async function runAudit() {
+        if (!modelReady || busy || readingFile || hasInputError || !activeFrame) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        auditRows = [];
+        syncControls();
+
+        const t0 = performance.now();
+        const prompts = buildRegimePrompts(activeSceneId);
+        const occFrac = (Number(occWidthRange.value) || 18) / 100;
+        const cleanKey = `wild:clean:${frameRevision}:${activeSceneId || "custom"}`;
+        const occKey = `wild:occ:${frameRevision}:${occFrac.toFixed(2)}`;
+
+        try {
+          const results = [];
+          for (const spec of PROMPT_AUDIT_SPECS) {
+            if (mySeq !== runSeq || !modelReady) return;
+            setStatus(`Running regime "${spec.label}" on "${activeLabel}"…`);
+            await yieldToMain();
+
+            let frameRgba = activeFrame.rgba;
+            let frameKey = cleanKey;
+            if (spec.kind === "occluded-reencode") {
+              const occ = buildOccludedFrameRgba(activeFrame.rgba, activeFrame.width, activeFrame.height, 0.5, occFrac);
+              frameRgba = occ.rgba;
+              frameKey = occKey;
+            }
+
+            const enc = await engine.encodeFrame({
+              frameKey,
+              rgba: frameRgba,
+              width: activeFrame.width,
+              height: activeFrame.height,
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            const pr = prompts[spec.id];
+            const seg = await engine.segmentFrame({
+              frameKey,
+              points: pr.points,
+              box: pr.box,
+            });
+            if (mySeq !== runSeq || !modelReady) return;
+
+            const mask = seg.masks[seg.bestIndex];
+            const spreadInfo = computeAmbiguitySpread(seg.scores);
+            const area = seg.areas?.[seg.bestIndex] || 0;
+            const totalPx = Math.max(1, seg.width * seg.height);
+
+            results.push({
+              id: spec.id,
+              label: spec.label,
+              rgba: frameRgba,
+              width: activeFrame.width,
+              height: activeFrame.height,
+              prompt: pr,
+              encodeMs: enc.ms,
+              encodeCached: enc.cached,
+              decodeMs: seg.ms,
+              scores: seg.scores,
+              bestPredIou: spreadInfo.best,
+              spread: spreadInfo.spread,
+              objScore: seg.objScore,
+              coverage: area / totalPx,
+              nanCount: seg.nanCount || 0,
+              mask,
+              iouVsBox: 0,
+              diceVsBox: 0,
+            });
+          }
+
+          if (mySeq !== runSeq || !modelReady) return;
+          const refRow = results.find((r) => r.id === "tight-box") || results[results.length - 1];
+          for (const row of results) {
+            const cmp = computeMaskIoU(row.mask, refRow.mask);
+            row.iouVsBox = cmp.iou;
+            row.diceVsBox = cmp.dice;
+          }
+
+          auditRows = results;
+          renderAuditResults();
+          const totalMs = Math.round(performance.now() - t0);
+          setStatus(
+            `5-regime ambiguity & occlusion audit complete in ${totalMs} ms (${engine.dtypeLabel}, ` +
+              `${results.reduce((a, r) => a + r.nanCount, 0)} NaN).`,
+          );
+        } catch (err) {
+          if (mySeq !== runSeq || err?.isDisposed) return;
+          setStatus(`Audit error: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const f = Array.from(files || [])[0];
+        if (!f || busy) return;
+        const myUploadSeq = ++uploadSeq;
+        runSeq += 1;
+        busy = false;
+        readingFile = true;
+        clearInputError();
+        setStatus(`Decoding "${f.name || "uploaded image"}"…`);
+        try {
+          const { img, objectUrl, name } = await loadUploadedImageFile(f);
+          if (myUploadSeq !== uploadSeq) {
+            try { URL.revokeObjectURL(objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          if (currentObjectUrl) {
+            try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          }
+          currentObjectUrl = objectUrl;
+          activeSceneId = null;
+          activeLabel = name;
+          activeFrame = extractBoundedRgba(img, MAX_STAGE_EDGE);
+          frameRevision += 1;
+          auditRows = [];
+          renderSampleStrip();
+          renderAuditResults();
+          if (modelReady) {
+            readingFile = false;
+            await runAudit();
+          } else {
+            setStatus(`Loaded "${name}". Initialise SAM 3 Tracker above to run the 5-regime audit.`);
+          }
+        } catch (err) {
+          if (myUploadSeq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`Upload error: ${err?.message || err}`, true);
+        } finally {
+          if (myUploadSeq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      runAuditBtn.addEventListener("click", () => {
+        clearInputError();
+        void runAudit();
+      });
+      cancelBtn.addEventListener("click", () => {
+        if (!busy) return;
+        runSeq += 1;
+        busy = false;
+        syncControls();
+        setStatus("5-regime prompt audit cancelled cleanly.", false);
+      });
+      occWidthRange.addEventListener("input", () => {
+        occWidthOut.textContent = `${occWidthRange.value}%`;
+      });
+
+      exportCsvBtn.addEventListener("click", () => {
+        if (!auditRows.length) return;
+        const rows = auditRows.map((r) => ({
+          scene: activeLabel,
+          regime: r.label,
+          encodeMs: r.encodeMs,
+          encodeCached: r.encodeCached,
+          decodeMs: r.decodeMs,
+          bestPredIou: r.bestPredIou.toFixed(4),
+          ambiguitySpread: r.spread.toFixed(4),
+          objectLogit: r.objScore != null ? r.objScore.toFixed(4) : "",
+          coverageRatio: r.coverage.toFixed(4),
+          iouVsBox: r.iouVsBox.toFixed(4),
+          diceVsBox: r.diceVsBox.toFixed(4),
+          nanCount: r.nanCount,
+        }));
+        const csv = formatExportCsv(rows, [
+          "scene",
+          "regime",
+          "encodeMs",
+          "encodeCached",
+          "decodeMs",
+          "bestPredIou",
+          "ambiguitySpread",
+          "objectLogit",
+          "coverageRatio",
+          "iouVsBox",
+          "diceVsBox",
+          "nanCount",
+        ]);
+        triggerBlobDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), "sam3-ambiguity-audit.csv");
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        if (!auditRows.length) return;
+        const json = formatExportJson({
+          route: "models/sam3-tracker-onnx/wild/",
+          scene: activeLabel,
+          occluderBarPercent: Number(occWidthRange.value) || 18,
+          device: engine.device,
+          dtype: engine.dtype,
+          regimes: auditRows.map((r) => ({
+            id: r.id,
+            label: r.label,
+            encodeMs: r.encodeMs,
+            encodeCached: r.encodeCached,
+            decodeMs: r.decodeMs,
+            scores: r.scores,
+            spread: r.spread,
+            objScore: r.objScore,
+            coverage: Number(r.coverage.toFixed(4)),
+            iouVsBox: r.iouVsBox,
+            diceVsBox: r.diceVsBox,
+            nanCount: r.nanCount,
+          })),
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "sam3-ambiguity-audit.json");
+      });
+
+      wireDropZone({
+        dropZone,
+        fileInput,
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+      wirePasteImage({
+        onFiles: (files) => void handleFiles(files),
+        onReject: (msg, info) => {
+          if (info?.locked) { setStatus(msg, false); return; }
+          hasInputError = true;
+          setStatus(msg, true);
+          syncControls();
+        },
+        isLocked: () => busy,
+        multiple: false,
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "SAM 3 Tracker (onnx-community/sam3-tracker-ONNX)",
+        model: {
+          modelId: "onnx-community/sam3-tracker-ONNX",
+          runtime: "transformers.js",
+          dtype: "q4f16",
+          sizeMB: WEBGPU_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress, { preferredDevice: "auto" });
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (activeFrame && !busy && !readingFile && !hasInputError) {
+            void runAudit();
+          }
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus(`Model load error: ${err?.message || err}`, true);
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("SAM 3 Tracker released");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          syncControls();
+          setStatus("SAM 3 Tracker released from memory. Reload from local cache anytime.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderSampleStrip();
+      void selectScene(STARTER_SCENES[0].id, { autoRun: false });
+    </script>
+  </body>
+</html>
