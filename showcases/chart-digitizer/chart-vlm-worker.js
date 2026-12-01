@@ -346,7 +346,7 @@ async function runExtract(data, reqDisposeEpoch) {
     throw new Error("Missing chart RGBA pixel buffer for Stage 2 VLM extraction.");
   }
 
-  const maxNewTokens = Math.max(64, Math.min(512, Math.round(Number(data.maxNewTokens) || 280)));
+  const maxNewTokens = Math.max(64, Math.min(512, Math.round(Number(data.maxNewTokens) || 448)));
   const messages = [
     {
       role: "system",
@@ -477,6 +477,7 @@ async function runExtract(data, reqDisposeEpoch) {
   }
 
   const stoppedEarly = Boolean(stopper?.interrupted || cancelledRunIds.has(id));
+  const hitTokenLimit = !stoppedEarly && generatedTokens >= maxNewTokens;
   cancelledRunIds.delete(id);
   const decodeMs = ttftMs != null && ms > ttftMs ? ms - ttftMs : ms;
   const tokPerSec = decodeMs > 0 ? Number(((generatedTokens / decodeMs) * 1000).toFixed(1)) : 0;
@@ -490,6 +491,8 @@ async function runExtract(data, reqDisposeEpoch) {
     visionTokens,
     textTokens,
     generatedTokens,
+    maxNewTokens,
+    hitTokenLimit,
     ttftMs: ttftMs ?? ms,
     ms,
     tokPerSec,

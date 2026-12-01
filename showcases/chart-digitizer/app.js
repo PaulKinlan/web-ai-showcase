@@ -851,6 +851,10 @@ export function initChartDigitizer({
   const diagStage2 = $("diagStage2");
   const diagResidual = $("diagResidual");
   const diagDevice = $("diagDevice");
+  const vlmRawDetails = $("vlmRawDetails");
+  const vlmRawSummary = $("vlmRawSummary");
+  const vlmRawMeta = $("vlmRawMeta");
+  const vlmRawPre = $("vlmRawPre");
   const exportDialog = $("exportDialog");
   const exportDialogTabs = $("exportDialogTabs");
   const exportDialogTitle = $("exportDialogTitle");
@@ -883,6 +887,7 @@ export function initChartDigitizer({
     dataset: null,
     extractionStage: "none",
     vlmRawOutput: "",
+    vlmParseStatus: "",
     invalidCells: new Set(),
     webgpu: { checked: false, supported: false, hasF16: false, vendor: "", architecture: "" },
     ready: { ocr: false, vlm: false },
@@ -895,6 +900,9 @@ export function initChartDigitizer({
       vlmTokPerSec: null,
       vlmDtype: "q4f16",
       vlmVisionTokens: 0,
+      vlmGeneratedTokens: 0,
+      vlmMaxNewTokens: 448,
+      vlmHitTokenLimit: false,
       nanCount: 0,
     },
   };
@@ -1286,12 +1294,38 @@ export function initChartDigitizer({
     if (state.webgpu.checked && !state.webgpu.supported) {
       diagStage2.textContent = "Needs WebGPU (honestly gated)";
     } else if (state.ready.vlm) {
+      const capTag = state.diagnostics.vlmHitTokenLimit
+        ? ` · hit ${state.diagnostics.vlmMaxNewTokens} tok cap`
+        : "";
       diagStage2.textContent =
         state.diagnostics.vlmMs != null
-          ? `${state.diagnostics.vlmMs} ms · ${state.diagnostics.vlmTokPerSec} tok/s (TTFT ${state.diagnostics.vlmTtftMs} ms)`
+          ? `${state.diagnostics.vlmMs} ms · ${state.diagnostics.vlmTokPerSec} tok/s (TTFT ${state.diagnostics.vlmTtftMs} ms${capTag})`
           : `Ready · WebGPU ${state.diagnostics.vlmDtype}`;
     } else {
       diagStage2.textContent = `Not loaded (${vlmSize} MB ${vlmDtype})`;
+    }
+
+    // Keep Stage 2 raw output panel synced strictly via .textContent
+    if (state.vlmRawOutput || state.vlmParseStatus) {
+      const genTok = state.diagnostics.vlmGeneratedTokens || 0;
+      const maxTok = state.diagnostics.vlmMaxNewTokens || 448;
+      const stopNote = state.diagnostics.vlmHitTokenLimit
+        ? `Stopped at maxNewTokens limit (${genTok}/${maxTok} tokens — output may be truncated)`
+        : `Completed cleanly at EOS (${genTok}/${maxTok} tokens)`;
+      vlmRawSummary.textContent = `Inspect Stage 2 Qwen3.5 Raw Output (${genTok}/${maxTok} tokens${state.diagnostics.vlmHitTokenLimit ? " · truncated" : ""})`;
+      vlmRawMeta.textContent = `${state.vlmParseStatus || "Captured"} · ${stopNote} · 0 NaN`;
+      vlmRawMeta.dataset.tone = state.diagnostics.vlmHitTokenLimit
+        ? "warn"
+        : state.vlmParseStatus.startsWith("JSON parse failed")
+          ? "bad"
+          : "good";
+      vlmRawPre.textContent = state.vlmRawOutput || "(Empty output returned by Stage 2 VLM.)";
+    } else {
+      vlmRawSummary.textContent = "Inspect Stage 2 Qwen3.5 Raw Output (awaiting WebGPU pass)";
+      vlmRawMeta.textContent =
+        "No Stage 2 VLM generation yet. Run Qwen3.5 VLM Fuse on a WebGPU browser to inspect exact raw tokens and truncation status.";
+      delete vlmRawMeta.dataset.tone;
+      vlmRawPre.textContent = "(No Stage 2 output yet.)";
     }
 
     if (state.dataset) {
@@ -1325,6 +1359,10 @@ export function initChartDigitizer({
     state.dataset = null;
     state.extractionStage = "none";
     state.vlmRawOutput = "";
+    state.vlmParseStatus = "";
+    state.diagnostics.vlmHitTokenLimit = false;
+    state.diagnostics.vlmGeneratedTokens = 0;
+    vlmRawDetails.open = false;
     state.sortMode = "original";
     state.invalidCells.clear();
 
@@ -1374,6 +1412,11 @@ export function initChartDigitizer({
       state.lastExtractedDataset = null;
       state.dataset = null;
       state.extractionStage = "none";
+      state.vlmRawOutput = "";
+      state.vlmParseStatus = "";
+      state.diagnostics.vlmHitTokenLimit = false;
+      state.diagnostics.vlmGeneratedTokens = 0;
+      vlmRawDetails.open = false;
       state.sortMode = "original";
       state.invalidCells.clear();
 
@@ -1525,6 +1568,7 @@ export function initChartDigitizer({
         stage1Dataset: state.stage1Dataset,
       });
 
+      const vlmMaxTokens = 448;
       setStatus("Streaming structured JSON series from Qwen3.5-0.8B on WebGPU…");
       const res = await vlmClient.request(
         {
@@ -1533,13 +1577,13 @@ export function initChartDigitizer({
           width: dims.width,
           height: dims.height,
           prompt,
-          maxNewTokens: 280,
+          maxNewTokens: vlmMaxTokens,
         },
         {
           transfer: [rgbaBuffer],
           onToken: (tok) => {
             setStatus(
-              `Stage 2 Qwen3.5-0.8B streaming JSON (${tok.tokenCount} tokens · TTFT ${tok.ttftMs ?? "…"} ms)…`,
+              `Stage 2 Qwen3.5-0.8B streaming JSON (${tok.tokenCount}/${vlmMaxTokens} tokens · TTFT ${tok.ttftMs ?? "…"} ms)…`,
             );
           },
         },
@@ -1551,21 +1595,33 @@ export function initChartDigitizer({
       state.diagnostics.vlmTokPerSec = res.tokPerSec;
       state.diagnostics.vlmDtype = res.dtype || state.diagnostics.vlmDtype;
       state.diagnostics.vlmVisionTokens = res.visionTokens || 0;
+      state.diagnostics.vlmGeneratedTokens = res.generatedTokens || 0;
+      state.diagnostics.vlmMaxNewTokens = res.maxNewTokens || vlmMaxTokens;
+      state.diagnostics.vlmHitTokenLimit = Boolean(
+        res.hitTokenLimit || (res.generatedTokens && res.generatedTokens >= (res.maxNewTokens || vlmMaxTokens)),
+      );
       state.diagnostics.nanCount = Math.max(state.diagnostics.nanCount, res.nanCount || 0);
 
       const parsed = parseVlmChartDataset(state.vlmRawOutput, state.stage1Dataset);
       if (parsed.ok && parsed.dataset) {
+        state.vlmParseStatus = "Valid structured JSON";
         state.stage2Dataset = parsed.dataset;
         applyDataset(parsed.dataset, { stage: "stage2-vlm-fused", preserveExtracted: true });
         const stats = computeDatasetDiagnostics(state.dataset, state.stage1Dataset);
         const maeNote = stats.residual ? ` · Stage 2 vs Stage 1 MAE ${stats.residual.mae}` : "";
+        const capNote = state.diagnostics.vlmHitTokenLimit ? ` · stopped at ${state.diagnostics.vlmMaxNewTokens}-token limit` : "";
         setStatus(
-          `Stage 2 Qwen3.5-0.8B fused ${parsed.dataset.categories.length} categories × ${parsed.dataset.series.length} series in ${res.ms} ms (${res.tokPerSec} tok/s, TTFT ${res.ttftMs} ms${maeNote}, 0 NaN).`,
+          `Stage 2 Qwen3.5-0.8B fused ${parsed.dataset.categories.length} categories × ${parsed.dataset.series.length} series in ${res.ms} ms (${res.tokPerSec} tok/s, TTFT ${res.ttftMs} ms${maeNote}${capNote}, 0 NaN).`,
           "ok",
         );
       } else {
+        state.vlmParseStatus = `JSON parse failed: ${parsed.error}`;
+        vlmRawDetails.open = true;
+        const capNote = state.diagnostics.vlmHitTokenLimit
+          ? ` (stopped at maxNewTokens=${state.diagnostics.vlmMaxNewTokens})`
+          : "";
         setStatus(
-          `Qwen3.5-0.8B completed in ${res.ms} ms (${res.tokPerSec} tok/s), but JSON parse fell back to Stage 1 geometry (${parsed.error}).`,
+          `Qwen3.5-0.8B completed in ${res.ms} ms (${res.tokPerSec} tok/s)${capNote}, but JSON parse fell back to Stage 1 geometry (${parsed.error}). Inspect raw output in Local AI Engine below.`,
           "err",
         );
       }

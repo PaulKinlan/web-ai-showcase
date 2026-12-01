@@ -451,6 +451,23 @@ function buildExcludeMask(width, height, ocrRegions) {
   return mask;
 }
 
+function isAntiAliasBlend(candRgb, baseRgb, targetRgb, maxPerpDist = 28) {
+  const vx = targetRgb[0] - baseRgb[0];
+  const vy = targetRgb[1] - baseRgb[1];
+  const vz = targetRgb[2] - baseRgb[2];
+  const lenSq = vx * vx + vy * vy + vz * vz;
+  if (lenSq < 400) return false;
+  const wx = candRgb[0] - baseRgb[0];
+  const wy = candRgb[1] - baseRgb[1];
+  const wz = candRgb[2] - baseRgb[2];
+  const t = (wx * vx + wy * vy + wz * vz) / lenSq;
+  if (t <= 0.05 || t >= 0.96) return false;
+  const px = baseRgb[0] + t * vx;
+  const py = baseRgb[1] + t * vy;
+  const pz = baseRgb[2] + t * vz;
+  return rgbDistance(candRgb, [px, py, pz]) <= maxPerpDist;
+}
+
 function clusterChromaticColors(pixels, maxClusters = 6, mergeDist = 56) {
   // Quantize RGB into 16-level buckets, sort by popularity, merge nearby buckets into distinct series colors.
   const buckets = new Map();
@@ -495,13 +512,29 @@ function clusterChromaticColors(pixels, maxClusters = 6, mergeDist = 56) {
     }
   }
 
-  return clusters
-    .filter((c) => c.count >= 45)
-    .map((c) => ({
-      rgb: c.rgb.map((v) => Math.round(v)),
-      color: rgbTupleToCss(c.rgb),
-      count: c.count,
-    }));
+  clusters.sort((a, b) => b.count - a.count);
+  const topCount = clusters[0]?.count || 0;
+  const minCount = Math.max(45, topCount * 0.08);
+  const WHITE_BG = [255, 255, 255];
+  const DARK_BG = [25, 24, 22];
+
+  const kept = [];
+  for (const c of clusters) {
+    if (c.count < minCount) continue;
+    const isAaEdgeOfStronger = kept.some(
+      (stronger) =>
+        isAntiAliasBlend(c.rgb, stronger.rgb, WHITE_BG) ||
+        isAntiAliasBlend(c.rgb, stronger.rgb, DARK_BG),
+    );
+    if (isAaEdgeOfStronger) continue;
+    kept.push(c);
+  }
+
+  return kept.map((c) => ({
+    rgb: c.rgb.map((v) => Math.round(v)),
+    color: rgbTupleToCss(c.rgb),
+    count: c.count,
+  }));
 }
 
 function findCartesianPlotRect(rgba, width, height, mask, ocrRegions) {
@@ -877,6 +910,24 @@ function probeCartesianChart({ rgba, width, height, mask, ocrRegions }) {
   const categories = xLabels.map((l) => l.text);
   const marks = [];
 
+  const pruneZeroSeries = (seriesList, markList) => {
+    if (seriesList.length <= 1) return { series: seriesList, marks: markList };
+    const hasNonZero = seriesList.some((s) => s.values.some((v) => Math.abs(v) > 1e-6));
+    if (!hasNonZero) return { series: seriesList, marks: markList };
+    const indexMap = new Map();
+    const filteredSeries = [];
+    seriesList.forEach((s, oldIdx) => {
+      if (s.values.some((v) => Math.abs(v) > 1e-6)) {
+        indexMap.set(oldIdx, filteredSeries.length);
+        filteredSeries.push(s);
+      }
+    });
+    const filteredMarks = markList
+      .filter((m) => indexMap.has(m.seriesIndex))
+      .map((m) => ({ ...m, seriesIndex: indexMap.get(m.seriesIndex) }));
+    return { series: filteredSeries, marks: filteredMarks };
+  };
+
   if (isLineChart) {
     const stepX =
       xLabels.length >= 2
@@ -930,16 +981,17 @@ function probeCartesianChart({ rgba, width, height, mask, ocrRegions }) {
       return { name: proto.name, color: proto.color, values };
     });
 
+    const prunedLine = pruneZeroSeries(seriesOut, marks);
     return {
       title: ocrRegions.title,
       unit: ocrRegions.unit,
       chartType: "line",
       categories,
-      series: seriesOut,
+      series: prunedLine.series,
       overlays: {
         plotRect: plot,
         ocrBoxes: ocrRegions.allBoxes,
-        marks,
+        marks: prunedLine.marks,
       },
       calibration: {
         rSquared: cal.rSquared,
@@ -1045,17 +1097,18 @@ function probeCartesianChart({ rgba, width, height, mask, ocrRegions }) {
     return { name: proto.name, color: proto.color, values };
   });
 
-  const chartType = seriesOut.length > 1 ? "grouped-bar" : "bar";
+  const prunedBar = pruneZeroSeries(seriesOut, marks);
+  const chartType = prunedBar.series.length > 1 ? "grouped-bar" : "bar";
   return {
     title: ocrRegions.title,
     unit: ocrRegions.unit,
     chartType,
     categories,
-    series: seriesOut,
+    series: prunedBar.series,
     overlays: {
       plotRect: plot,
       ocrBoxes: ocrRegions.allBoxes,
-      marks,
+      marks: prunedBar.marks,
     },
     calibration: {
       rSquared: cal.rSquared,
@@ -1357,7 +1410,7 @@ export function buildChartVlmPrompt({ ocrLines = [], stage1Dataset = null } = {}
   return [
     "Digitize this chart into strict JSON ONLY (no markdown, no explanation).",
     'Required JSON schema: {"title":"string","chartType":"bar|grouped-bar|line|donut","unit":"string","categories":["..."],"series":[{"name":"string","values":[number]}]}',
-    "Verify all category labels, series names, units, and numeric values against the image and Stage 1 OCR/geometry anchors below.",
+    "Inspect the chart image directly to correct any OCR spelling or spacing typos in category or legend names, and verify all units and numeric values against Stage 1 geometry.",
     ocrAnchorText ? `OCR text labels: ${ocrAnchorText}` : "",
     s1Summary ? `Stage 1 geometry table: ${s1Summary}` : "",
   ]

@@ -240,6 +240,60 @@ test("parseNumericTick, fitAxisCalibration, and extractChartFromOcrAndPixels rec
   assert.ok(overlayCtx.ops.some((o) => Array.isArray(o) && o[0] === "strokeRect"));
 });
 
+test("single-series uploaded chart with anti-aliased bar edges never spawns phantom zero series", () => {
+  // Exact 800x520 reproduction: values 37/81/55/22, y ticks 0..100, single bar color + AA blend edges toward white
+  const W = 800;
+  const H = 520;
+  const { rgba, fillRect } = createRasterBuffer(W, H);
+  const plotLeft = 100;
+  const plotTop = 80;
+  const plotBottom = 420; // height = 340 px => 3.4 px per unit
+  const barRgb = [37, 99, 235];
+  const aaMid = [124, 161, 243]; // ~40% blend toward white (distant enough from barRgb to form its own cluster)
+  const aaLight = [189, 208, 249]; // ~70% blend toward white
+
+  // Axes & horizontal gridlines
+  fillRect(plotLeft, plotTop, 2, plotBottom - plotTop + 2, [42, 42, 42]);
+  fillRect(plotLeft, plotBottom, 640, 2, [42, 42, 42]);
+  for (const t of [25, 50, 75, 100]) {
+    const gy = Math.round(plotBottom - (t / 100) * (plotBottom - plotTop));
+    fillRect(plotLeft + 2, gy, 638, 1, [225, 225, 225]);
+  }
+
+  const values = [37, 81, 55, 22];
+  const xs = [190, 340, 490, 640];
+  for (let i = 0; i < values.length; i++) {
+    const bh = Math.round((values[i] / 100) * (plotBottom - plotTop));
+    const y0 = plotBottom - bh;
+    const x0 = xs[i] - 32;
+    // Left & right anti-aliased edge strips (2px each of mid & light white-blended tints)
+    fillRect(x0 - 4, y0, 2, bh, aaLight);
+    fillRect(x0 - 2, y0, 2, bh, aaMid);
+    fillRect(x0, y0, 64, bh, barRgb);
+    fillRect(x0 + 64, y0, 2, bh, aaMid);
+    fillRect(x0 + 66, y0, 2, bh, aaLight);
+  }
+
+  const ocrLines = [
+    { text: "Regional Latency (ms)", box: { x0: 80, y0: 14, x1: 360, y1: 42 } },
+    ...[0, 25, 50, 75, 100].map((v) => {
+      const cy = Math.round(plotBottom - (v / 100) * (plotBottom - plotTop));
+      return { text: String(v), box: { x0: 44, y0: cy - 8, x1: 84, y1: cy + 8 } };
+    }),
+    ...["North", "South", "East", "West"].map((lbl, idx) => ({
+      text: lbl,
+      box: { x0: xs[idx] - 28, y0: plotBottom + 14, x1: xs[idx] + 28, y1: plotBottom + 34 },
+    })),
+  ];
+
+  const res = extractChartFromOcrAndPixels({ rgba, width: W, height: H, ocrLines });
+  assert.equal(res.chartType, "bar", "single-series chart must not become grouped-bar");
+  assert.equal(res.series.length, 1, `expected 1 series, got ${res.series.length}`);
+  assert.deepEqual(res.categories, ["North", "South", "East", "West"]);
+  assert.deepEqual(res.series[0].values, [37, 81, 55, 22]);
+  assert.equal(res.nanCount, 0);
+});
+
 // ── 3. Stage 2 VLM Parsing, Residuals, 4 SVG Modes, Sort & OWASP Exports ─────
 
 test("Stage 2 VLM JSON fusion, residual checks, 4-mode SVG re-plotting, sorting, and OWASP formula-safe exports", () => {
@@ -417,8 +471,13 @@ test("showcases/chart-digitizer static invariants: zero hex, zero innerHTML, loc
   assert.match(html, /hydrateShowCode/);
   assert.match(html, /data-no-media-enhance/);
   assert.match(html, /id="exportDialog"[^>]*closedby="any"/);
+  assert.match(html, /id="vlmRawDetails"/);
+  assert.match(html, /id="vlmRawPre"/);
   assert.match(appJs, /tuckIndividual:\s*true/);
   assert.match(appJs, /triggerPrimaryAction\(\)/);
+  assert.match(appJs, /vlmRawPre\.textContent\s*=/);
+  assert.match(appJs, /vlmHitTokenLimit/);
+  assert.match(appJs, /vlmMaxTokens\s*=\s*448/);
 
   // Zero camera/mic/geolocation APIs
   for (const [name, src] of [
