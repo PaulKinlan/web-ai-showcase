@@ -1,0 +1,879 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/pipecat-backchannel-detector/" />
+    <meta property="og:url" content="https://webai.show/models/pipecat-backchannel-detector/" />
+    <title>Pipecat Backchannel Detector (3.87 MB) — Streaming Turn-Taking &amp; Barge-In Classifier · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Run Pipecat Backchannel Detector (pipecat-ai/backchannel-detector, 3.87 MB fp32 CPU WASM, BSD-2-Clause) locally in your browser. Classify Backchannel vs Floor Barge-In vs Silence/Pause ahead of ASR with 20 ms probability timelines, raw intent/VAD/VAP head telemetry, decision threshold tuning, and OWASP-safe export."
+    />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="./bc.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🎧</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">pipecat-backchannel-detector</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">
+        audio-classification · 734K causal Conv1D + 2-layer GRU · 40 ms streaming · WASM fp32 · 3.87 MB · BSD-2-Clause
+      </p>
+      <h1>Pipecat Backchannel Detector: <em>Streaming Turn-Taking &amp; Barge-In Classifier</em></h1>
+      <p class="lede">
+        While a voice agent is speaking, <code>pipecat-ai/backchannel-detector</code> (<strong>3.87 MB</strong>
+        <code>fp32</code> ONNX, <strong>BSD-2-Clause</strong>) streams 40 ms audio chunks directly on CPU WASM to
+        distinguish a brief <strong>Backchannel</strong> (<code>continuer</code> / <code>assessment</code> — keep
+        talking) from a <strong>Floor Barge-In</strong> (<code>negative</code> / <code>floor_take</code> — stop the
+        agent) or <strong>Silence / Pause</strong> (<code>non_speech</code>) before a transcript even arrives.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Pipecat Backchannel Detector use-case ladder">
+      <a href="./" aria-current="page">Overview</a>
+      <a href="./basics/">Basics · Threshold &amp; Duration</a>
+      <a href="./practical/">Practical · Turn Event Logger</a>
+      <a href="./wild/">Wild · Acoustic Stress Suite</a>
+      <a href="./multi-model/">Multi-model · Silero VAD → Pipecat</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="glance-h">
+        <h2 id="glance-h" style="margin-top:0">At a glance</h2>
+        <div class="bc-table-wrap">
+          <table class="bc-table">
+            <caption class="bc-sr-only">Pipecat Backchannel Detector model specifications and browser runtime contract</caption>
+            <tbody>
+              <tr>
+                <th scope="row">Hugging Face model</th>
+                <td>
+                  <a href="https://huggingface.co/pipecat-ai/backchannel-detector" target="_blank" rel="noopener">pipecat-ai/backchannel-detector</a>
+                  (revision <code>4896f477</code> · <strong>734K params</strong> · causal 80-mel + dilated Conv1D encoder
+                  <code>[1, 2, 4, 8]</code>, <code>d_model: 128</code> → 2-layer GRU <code>hidden: 192</code> +
+                  8-dim <code>bot_state</code>)
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Task &amp; runtime</th>
+                <td>
+                  <code>audio-classification</code> · <code>onnxruntime-web</code> via isolated
+                  <code>onnxruntime-web@1.21.0</code> worker · CPU <code>wasm</code>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Browser artifact &amp; dtype</th>
+                <td>
+                  <code>backchannel-fp32.onnx</code> (<code>fp32</code> · <strong>3.87 MB</strong> = 3,869,783 B ·
+                  catalogue <code>3.9 MB</code>) · License: <strong>BSD-2-Clause</strong> (<code>bsd-2-clause</code>)
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Streaming I/O contract</th>
+                <td>
+                  Inputs: <code>chunk [1, 640]</code> (40 ms @ 16 kHz mono), <code>bot_state [1, 2, 8]</code>, + 7 causal
+                  state caches · Outputs per 20 ms frame: <code>intent [1, 2, 5]</code> softmax
+                  (<code>continuer</code>, <code>assessment</code>, <code>negative</code>, <code>floor_take</code>,
+                  <code>non_speech</code>), auxiliary <code>vad [1, 2]</code>, and 8-bin <code>vap [1, 2, 8]</code>
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Web APIs</th>
+                <td>
+                  WebAssembly, Module Web Workers, Cache Storage, Web Audio / <code>OfflineAudioContext</code>,
+                  MediaRecorder (optional mic), Canvas 2D — all Baseline widely available
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bc-callout" aria-label="Precision selection and model scope note">
+          <p>
+            <strong>Why <code>backchannel-fp32.onnx</code> (3.87 MB) instead of <code>backchannel-int8.onnx</code> (2.33 MB):</strong>
+            The Hub repo's INT8 graph emits a <code>ConvInteger(10)</code> node (<code>/Conv_quant</code>) that
+            <code>onnxruntime-web@1.21.0</code> WASM EP does not implement. The full <code>fp32</code> artifact is only
+            3.87 MB, initializes in milliseconds, and streams 40 ms chunks at ~80× real time on CPU WASM with zero quantization drift.
+          </p>
+          <p class="muted">
+            <strong>Honest model scope (from HF model card):</strong> Trained on English full-duplex human conversations
+            (Open Yap 1K + otoSpeech-full-duplex-280h). Decision grouping follows the model card directly:
+            <code>p(backchannel) = continuer + assessment</code> and <code>p(floor) = negative + floor_take</code>.
+          </p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="run-h">
+        <h2 id="run-h" style="margin-top:0">1 · Live Streaming Turn-Taking Classifier</h2>
+        <div id="model-loader"></div>
+
+        <div class="bc-row" id="presetBar" role="group" aria-label="Starter conversational audio clips"></div>
+        <p class="bc-note">
+          Reuses ledgered repository fixtures only (zero duplicate binary audio committed): LibriSpeech
+          <code>test-clean</code> <code>61-70968-0000</code> (Paul-Gabriel Wiener,
+          <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> ·
+          <a href="../whisper-speech-to-text/CREDITS.md" target="_blank" rel="noopener">credits</a>) and JFK inaugural
+          address (20 Jan 1961, public domain, via <code>models/whisper-speech-to-text/jfk.wav</code>), plus deterministic
+          in-memory JS PCM probes, local file drop/upload, and optional user-initiated mic recording.
+        </p>
+
+        <div class="bc-row">
+          <button id="micBtn" type="button" class="secondary">● Record turn sample (mic)</button>
+          <label class="bc-file-zone" id="fileDropZone">
+            <input
+              id="fileInput"
+              class="bc-file-input"
+              type="file"
+              accept="audio/*,.wav,.mp3,.ogg,.webm,.m4a,.flac"
+              aria-label="Upload or drop an audio clip"
+            />
+            <span id="fileDropLabel">Upload or drop audio clip</span>
+          </label>
+          <button id="runBtn" type="button" disabled>Classify turn intent</button>
+        </div>
+
+        <div class="bc-row">
+          <label for="thresholdSlider">
+            Floor Barge-In threshold (<strong id="thresholdVal">0.70</strong>)
+            <input
+              id="thresholdSlider"
+              type="range"
+              min="0.30"
+              max="0.90"
+              step="0.05"
+              value="0.70"
+              aria-label="Floor barge-in decision threshold"
+            />
+          </label>
+          <label>
+            <input id="agentSpeakingChk" type="checkbox" checked />
+            <span><code>bot_state</code>: Agent currently speaking</span>
+          </label>
+          <label>
+            <input id="fillerPlayingChk" type="checkbox" />
+            <span><code>bot_state</code>: Filler audio playing</span>
+          </label>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Pipecat Backchannel Detector (3.87 MB fp32 WASM) above to run local 40 ms turn-taking classification.
+        </p>
+
+        <div class="bc-audio-bar">
+          <audio id="player" class="bc-audio" controls preload="metadata" aria-label="Selected audio clip playback"></audio>
+          <span class="muted mono" id="clipMeta">Loading sample…</span>
+        </div>
+
+        <div id="verdictBanner" class="bc-verdict-banner" aria-live="polite">
+          <div>
+            <p class="bc-verdict-kicker">Turn-taking verdict</p>
+            <p id="verdictTitle" class="bc-verdict-title">Awaiting inference</p>
+            <p id="verdictAction" class="bc-note">Initialise the model to classify Backchannel vs Floor Barge-In vs Silence/Pause.</p>
+          </div>
+          <div>
+            <p class="bc-verdict-kicker">Active window peaks</p>
+            <p id="verdictPeaks" class="mono" style="margin:0.25rem 0 0">p(Backchannel) – · p(Floor) – · VAD –</p>
+            <p id="verdictEvents" class="bc-note">Events detected: –</p>
+          </div>
+        </div>
+
+        <h3>Window-level 20 ms probability timeline</h3>
+        <div class="bc-legend" aria-label="Timeline curve legend">
+          <span><i class="bc-swatch is-bad" aria-hidden="true"></i>p(Floor Barge-In) = negative + floor_take</span>
+          <span><i class="bc-swatch is-good" aria-hidden="true"></i>p(Backchannel) = continuer + assessment</span>
+          <span><i class="bc-swatch is-accent" aria-hidden="true"></i>Auxiliary VAD</span>
+          <span><i class="bc-swatch is-warn" aria-hidden="true"></i>Decision threshold</span>
+        </div>
+        <canvas
+          id="timelineCanvas"
+          class="bc-canvas bc-canvas-seek"
+          width="760"
+          height="190"
+          role="img"
+          aria-label="20 ms probability timeline for Floor Barge-In, Backchannel, and auxiliary VAD — click to seek playback"
+        ></canvas>
+
+        <h3>5-Class Streaming Intent Distribution</h3>
+        <div id="barsBox" aria-live="polite">
+          <p class="muted">Run classification above to inspect all 5 intent heads.</p>
+        </div>
+
+        <div class="bc-row" style="margin-top:0.75rem">
+          <button id="exportCsvBtn" type="button" class="secondary" disabled>Download Frame Trace CSV</button>
+          <button id="exportJsonBtn" type="button" class="secondary" disabled>Download Analysis JSON</button>
+        </div>
+
+        <div class="bc-metrics" aria-label="Live inference telemetry">
+          <div class="bc-metric"><span>Verdict</span><strong id="mVerdict">–</strong></div>
+          <div class="bc-metric"><span>Peak p(Backchannel)</span><strong id="mPeakBc" class="good">–</strong></div>
+          <div class="bc-metric"><span>Peak p(Floor)</span><strong id="mPeakFl" class="bad">–</strong></div>
+          <div class="bc-metric"><span>Trigger latency</span><strong id="mTrigger">–</strong></div>
+          <div class="bc-metric"><span>Compute · Chunks</span><strong id="mMs">–</strong></div>
+          <div class="bc-metric"><span>NaN audit</span><strong id="mNan" class="good">–</strong></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="inside-h">
+        <h2 id="inside-h" style="margin-top:0">2 · See inside: 5-class temporal strip, raw head logits &amp; VAP projection</h2>
+        <p class="muted" style="margin-top:0">
+          Every 40 ms chunk (640 samples) advances seven causal cache tensors (<code>audio_cache</code>,
+          <code>stem_cache</code>, four dilated conv blocks, and a 2-layer 192-unit <code>gru_state</code>) to emit
+          two 20 ms frames across three heads: 5-way <code>intent</code> softmax, auxiliary user <code>vad</code>,
+          and 8-bin Voice Activity Projection (<code>vap</code>) forecasting user vs. bot speech up to 2.0 s ahead.
+        </p>
+
+        <h3>5-head temporal activation strip</h3>
+        <canvas
+          id="heatmapCanvas"
+          class="bc-canvas"
+          width="760"
+          height="145"
+          role="img"
+          aria-label="5-row temporal activation heatmap for continuer, assessment, negative, floor_take, and non_speech"
+        ></canvas>
+
+        <h3>Raw head probabilities &amp; log-odds logits (0 NaN check)</h3>
+        <div class="bc-table-wrap">
+          <table class="bc-table">
+            <caption class="bc-sr-only">Per-class peak probabilities and derived log-odds logits</caption>
+            <thead>
+              <tr>
+                <th scope="col">Intent head</th>
+                <th scope="col">Turn group</th>
+                <th scope="col">Peak prob</th>
+                <th scope="col">Peak log-odds (logit)</th>
+                <th scope="col">Active-mean log-odds</th>
+              </tr>
+            </thead>
+            <tbody id="logitTbody">
+              <tr>
+                <td colspan="5" class="muted">Run inference above to inspect raw head probabilities and log-odds logits.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p id="tensorAuditNote" class="bc-note mono">Raw tensor audit: awaiting live ONNX run…</p>
+
+        <h3>Auxiliary VAP future activity projection (0–2.0 s lookahead)</h3>
+        <div id="vapGrid" class="bc-vap-grid" aria-live="polite"></div>
+      </section>
+
+      <section class="bc-deferred" aria-labelledby="why-h">
+        <h2 id="why-h">Why Pipecat Backchannel Detector matters</h2>
+        <p>
+          Naive voice-agent barge-in cuts off the assistant the moment VAD hears <em>any</em> sound — even a polite
+          "mm-hmm" or "right" meant to keep the bot talking. Waiting for a full ASR transcript adds 400–800 ms of awkward
+          collision. Running a 3.87 MB causal GRU directly in the browser classifies conversational intent in ~0.5 ms per
+          40 ms frame with zero server round-trip.
+        </p>
+        <ul>
+          <li><strong>Full-duplex voice agents</strong> — keep TTS flowing through user continuers while halting in ~280 ms on real floor interruptions.</li>
+          <li><strong>Edge-first privacy</strong> — evaluate user mic frames locally on CPU WASM before streaming audio to cloud endpoints.</li>
+          <li><strong>Composable VAD gating</strong> — pair with 2.24 MB Silero VAD so turn-taking classification runs only on voiced turns (6.1 MB total).</li>
+        </ul>
+      </section>
+
+      <section class="bc-deferred" aria-labelledby="ladder-h">
+        <h2 id="ladder-h">3 · Use-case ladder</h2>
+        <div class="model-grid">
+          <a class="model-card" href="./basics/">
+            <h3>Basics · Threshold &amp; Slice Duration Tuner</h3>
+            <p class="muted">Compare short 350 ms acknowledgments against 1.8 s sustained turn grabs across decision thresholds to locate your clean separation band.</p>
+          </a>
+          <a class="model-card" href="./practical/">
+            <h3>Practical · Call-Turn Event Logger Batch Queue</h3>
+            <p class="muted">Queue multi-turn call slices with Pause, Resume, and Cancel mid-batch controls and export OWASP formula-safe CSV / JSON turn-taking traces.</p>
+          </a>
+          <a class="model-card" href="./wild/">
+            <h3>Wild · Noise, Speed &amp; Clip-Overlap Stress Suite</h3>
+            <p class="muted">Quantify Backchannel vs Floor Barge-In decision flip rate across 5 acoustic degradations (babble noise, 1.30×/0.78× speed, -3 dB overlap, phone bandpass).</p>
+          </a>
+          <a class="model-card" href="./multi-model/">
+            <h3>Multi-model · 6.1 MB Silero VAD → Pipecat Pipeline</h3>
+            <p class="muted">Chain Stage 1 Silero VAD v5 (2.24 MB, MIT) speech-segment triggers directly into Stage 2 Pipecat Backchannel Detector (3.87 MB, BSD-2-Clause).</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="panel bc-deferred" aria-labelledby="api-h">
+        <h2 id="api-h" style="margin-top:0">4 · How the streaming ONNX API works</h2>
+        <pre><code>import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs";
+
+const session = await ort.InferenceSession.create(modelBytes, {
+  executionProviders: ["wasm"],
+});
+
+// Feed 40 ms (640 samples @ 16 kHz) + [1, 2, 8] bot_state + 7 causal state tensors
+const out = await session.run({ chunk, bot_state, ...states });
+// out.intent [1, 2, 5] => [continuer, assessment, negative, floor_take, non_speech]
+// p(backchannel) = continuer + assessment;  p(floor) = negative + floor_take</code></pre>
+
+        <details class="show-code" data-src="./worker.js" data-lines="232-378">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>worker.js</code> — <code>analyzeStream()</code> (40 ms streaming loop + 7 causal states + NaN audit)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="./bc-core.mjs" data-lines="650-676">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>bc-core.mjs</code> — <code>buildBotStateTensorData()</code> (<code>[1, 2, 8]</code> bot_state framing)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="./bc-core.mjs" data-lines="687-970">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>bc-core.mjs</code> — <code>classifyTurnFrames()</code> (3-way Backchannel / Floor Barge-In / Silence policy)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+
+      <section class="bc-deferred" aria-labelledby="refs-h">
+        <h2 id="refs-h">References</h2>
+        <ul>
+          <li><a href="https://huggingface.co/pipecat-ai/backchannel-detector" target="_blank" rel="noopener">Hugging Face model card: pipecat-ai/backchannel-detector</a> (BSD-2-Clause)</li>
+          <li><a href="https://github.com/pipecat-ai/pipecat-vap" target="_blank" rel="noopener">Pipecat VAP &amp; Backchannel Detector source repository (pipecat-ai/pipecat-vap)</a></li>
+          <li><a href="https://arxiv.org/abs/2205.09812" target="_blank" rel="noopener">Ekstedt &amp; Skantze (Interspeech 2022) — Voice Activity Projection: Self-supervised Learning of Turn-taking Events</a></li>
+          <li><a href="../silero-vad/">Related built model: Silero VAD v5 (onnx-community/silero-vad, MIT)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model <a href="https://huggingface.co/pipecat-ai/backchannel-detector" target="_blank" rel="noopener">pipecat-ai/backchannel-detector</a>
+      (<strong>BSD-2-Clause</strong>) ·
+      <a href="../../">← All models</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../lib/model-loader.js";
+      import "../../lib/show-code.js";
+      import {
+        classifyTurnFrames,
+        computeAudioStats,
+        formatCsvRows,
+        formatJsonExport,
+        HF_MODEL_ID,
+        MODEL_DTYPE,
+        MODEL_LICENSE,
+        MODEL_SIZE_MB,
+        PRESET_CLIPS,
+        SAMPLE_RATE,
+      } from "./bc-core.mjs";
+      import {
+        BackchannelEngine,
+        bindDropZone,
+        createMicRecorder,
+        decodeAudioToMono16k,
+        drawIntentHeatmapCanvas,
+        drawTimelineCanvas,
+        el,
+        fetchPresetPcm,
+        formatDisposeStatus,
+        isDisposedError,
+        pcmToWavUrl,
+        renderIntentBars,
+        renderLogitTable,
+        renderVapGrid,
+        revokeAudioUrl,
+        revokePendingDownloads,
+        triggerBlobDownload,
+      } from "./bc.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new BackchannelEngine();
+      const recorder = createMicRecorder({ maxDurationSec: 10 });
+
+      let modelReady = false;
+      let busy = false;
+      let readingSource = false;
+      let micPending = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let sourceSeq = 0;
+      let lastDisposeReason = "";
+      let activePresetId = PRESET_CLIPS[0].id;
+      let currentPcm = null;
+      let currentLabel = PRESET_CLIPS[0].shortLabel;
+      let currentAudioUrl = null;
+      let lastRawResult = null;
+      let lastPolicy = null;
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function getThreshold() {
+        return Number($("thresholdSlider").value) || 0.65;
+      }
+
+      function syncControls() {
+        const rec = recorder.isRecording;
+        const micActive = rec || micPending || recorder.isPending;
+        const locked = busy || micActive || readingSource;
+        const hasAudio = Boolean(currentPcm && currentPcm.length > 0);
+        $("runBtn").disabled = !modelReady || locked || !hasAudio;
+        $("micBtn").disabled = (busy && !rec) || micPending || recorder.isPending || readingSource;
+        $("fileInput").disabled = locked;
+        $("agentSpeakingChk").disabled = locked;
+        $("fillerPlayingChk").disabled = locked;
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.disabled = locked;
+        }
+        const hasRes = Boolean(lastRawResult && lastPolicy);
+        $("exportCsvBtn").disabled = !hasRes;
+        $("exportJsonBtn").disabled = !hasRes;
+      }
+
+      function renderPresets() {
+        const frag = document.createDocumentFragment();
+        for (const preset of PRESET_CLIPS) {
+          const btn = el("button", {
+            type: "button",
+            className: "bc-chip",
+            dataset: { preset: preset.id },
+            "aria-pressed": String(preset.id === activePresetId),
+            textContent: preset.label,
+          });
+          btn.addEventListener("click", () => void loadPreset(preset));
+          frag.append(btn);
+        }
+        $("presetBar").replaceChildren(frag);
+      }
+
+      function clearResults() {
+        lastRawResult = null;
+        lastPolicy = null;
+        const banner = $("verdictBanner");
+        banner.classList.remove("is-good", "is-bad");
+        $("verdictTitle").textContent = "Awaiting inference";
+        $("verdictAction").textContent = "Run classification above to inspect turn-taking intent.";
+        $("verdictPeaks").textContent = "p(Backchannel) – · p(Floor) – · VAD –";
+        $("verdictEvents").textContent = "Events detected: –";
+        $("mVerdict").textContent = "–";
+        $("mVerdict").className = "";
+        $("mPeakBc").textContent = "–";
+        $("mPeakFl").textContent = "–";
+        $("mTrigger").textContent = "–";
+        $("mMs").textContent = "–";
+        $("mNan").textContent = "–";
+        $("tensorAuditNote").textContent = "Raw tensor audit: awaiting live ONNX run…";
+        renderIntentBars($("barsBox"), []);
+        renderLogitTable($("logitTbody"), []);
+        renderVapGrid($("vapGrid"), null);
+        drawTimelineCanvas($("timelineCanvas"), currentPcm, null, { decisionThreshold: getThreshold() });
+        drawIntentHeatmapCanvas($("heatmapCanvas"), null);
+      }
+
+      function renderPolicyOutput() {
+        if (!lastRawResult) return;
+        const th = getThreshold();
+        const policy = classifyTurnFrames(lastRawResult.frames, { decisionThreshold: th });
+        lastPolicy = policy;
+
+        const banner = $("verdictBanner");
+        banner.classList.toggle("is-good", policy.verdict === "backchannel");
+        banner.classList.toggle("is-bad", policy.verdict === "barge-in");
+        $("verdictTitle").textContent = `${policy.verdictLabel} (${(policy.confidence * 100).toFixed(1)}%)`;
+        $("verdictAction").textContent = `${policy.actionLabel} · Decision threshold ${th.toFixed(2)} · Active speech ${policy.activeSpeechSec.toFixed(2)} s`;
+        $("verdictPeaks").textContent =
+          `p(Backchannel) ${(policy.peakBackchannel * 100).toFixed(1)}% · p(Floor) ${(policy.peakFloor * 100).toFixed(1)}% · VAD ${(policy.peakVad * 100).toFixed(1)}%`;
+        $("verdictEvents").textContent = policy.events.length
+          ? `Events (${policy.events.length}): ` +
+            policy.events
+              .slice(0, 4)
+              .map((ev) => `${ev.label} @ ${ev.triggerSec.toFixed(2)}s (${ev.triggerLatencyMs} ms)`)
+              .join(" · ")
+          : "Events detected: 0 active turn events above gate";
+
+        const mv = $("mVerdict");
+        mv.textContent = policy.verdictLabel;
+        mv.className = policy.verdict === "barge-in" ? "bad" : policy.verdict === "backchannel" ? "good" : "";
+        $("mPeakBc").textContent = `${(policy.peakBackchannel * 100).toFixed(1)}%`;
+        $("mPeakFl").textContent = `${(policy.peakFloor * 100).toFixed(1)}%`;
+        $("mTrigger").textContent =
+          policy.firstTriggerMs != null ? `${policy.firstTriggerMs} ms` : "no trigger";
+        $("mMs").textContent = `${lastRawResult.totalMs} ms · ${lastRawResult.chunks}×40ms`;
+        const nanEl = $("mNan");
+        nanEl.textContent = `${lastRawResult.nanCount} NaN / ${lastRawResult.totalOutputsChecked} vals`;
+        nanEl.className = lastRawResult.nanCount === 0 ? "good" : "bad";
+
+        const r = lastRawResult.rawRanges;
+        $("tensorAuditNote").textContent =
+          `Raw tensor audit (${lastRawResult.totalOutputsChecked} outputs, ${lastRawResult.nanCount} NaN): ` +
+          `intent [${r.intent[0].toFixed(4)}, ${r.intent[1].toFixed(4)}] · ` +
+          `vad [${r.vad[0].toFixed(4)}, ${r.vad[1].toFixed(4)}] · ` +
+          `vap [${r.vap[0].toFixed(4)}, ${r.vap[1].toFixed(4)}] · avg ${lastRawResult.avgChunkMs} ms/chunk`;
+
+        renderIntentBars($("barsBox"), policy.classSummary);
+        renderLogitTable($("logitTbody"), policy.classSummary);
+        renderVapGrid($("vapGrid"), policy.vapMean);
+
+        const player = $("player");
+        const ratio = player.duration > 0 ? player.currentTime / player.duration : null;
+        drawTimelineCanvas($("timelineCanvas"), currentPcm, lastRawResult.frames, {
+          decisionThreshold: th,
+          playheadRatio: ratio,
+        });
+        drawIntentHeatmapCanvas($("heatmapCanvas"), lastRawResult.frames);
+        syncControls();
+      }
+
+      function setAudioClip(pcm, label) {
+        currentPcm = pcm;
+        currentLabel = label;
+        clearResults();
+        if (currentAudioUrl) revokeAudioUrl(currentAudioUrl);
+        currentAudioUrl = pcmToWavUrl(pcm, SAMPLE_RATE);
+        $("player").src = currentAudioUrl;
+        const stats = computeAudioStats(pcm, SAMPLE_RATE);
+        $("clipMeta").textContent = `${label} · ${stats.durationSec.toFixed(2)} s · RMS ${stats.rmsDb} dBFS`;
+        drawTimelineCanvas($("timelineCanvas"), currentPcm, null, { decisionThreshold: getThreshold() });
+        syncControls();
+      }
+
+      async function runInference() {
+        if (
+          !modelReady || busy || readingSource || micPending || recorder.isRecording ||
+          recorder.isPending || !currentPcm || !currentPcm.length
+        ) {
+          return;
+        }
+        const mySeq = ++runSeq;
+        busy = true;
+        hasInputError = false;
+        syncControls();
+        setStatus(`Streaming ${currentLabel} through Pipecat Backchannel Detector (40 ms chunks)…`);
+        try {
+          const res = await engine.analyze(currentPcm, {
+            agentSpeaking: $("agentSpeakingChk").checked,
+            fillerPlaying: $("fillerPlayingChk").checked,
+          });
+          if (mySeq !== runSeq || !modelReady) return;
+          lastRawResult = res;
+          renderPolicyOutput();
+          setStatus(
+            `Classified ${currentLabel} in ${res.totalMs} ms (${res.chunks} chunks, ${res.avgChunkMs} ms/chunk, ${res.nanCount} NaN) → ${lastPolicy.verdictLabel}.`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq === runSeq && !isDisposedError(err)) {
+            setStatus(`Inference failed: ${err?.message ?? err}`, "err");
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function loadPreset(preset) {
+        if (busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        activePresetId = preset.id;
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", String(b.dataset.preset === activePresetId));
+        }
+        syncControls();
+        try {
+          const pcm = await fetchPresetPcm(preset);
+          if (mySource !== sourceSeq) return;
+          readingSource = false;
+          setAudioClip(pcm, preset.shortLabel);
+          if (modelReady) {
+            void runInference();
+          } else {
+            setStatus(`Loaded ${preset.shortLabel} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s) — initialise Pipecat Backchannel Detector above to classify.`);
+          }
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not load preset: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || busy || readingSource || micPending || recorder.isRecording || recorder.isPending) return;
+        const mySource = ++sourceSeq;
+        readingSource = true;
+        hasInputError = false;
+        activePresetId = "";
+        for (const b of $("presetBar").querySelectorAll("button")) {
+          b.setAttribute("aria-pressed", "false");
+        }
+        syncControls();
+        try {
+          const pcm = await decodeAudioToMono16k(file);
+          if (mySource !== sourceSeq) return;
+          if (!pcm.length) throw new Error("Decoded clip contained 0 audio samples.");
+          readingSource = false;
+          setAudioClip(pcm, file.name);
+          if (modelReady) {
+            void runInference();
+          } else {
+            setStatus(`Decoded ${file.name} (${(pcm.length / SAMPLE_RATE).toFixed(2)} s) — initialise the model above to classify.`);
+          }
+        } catch (err) {
+          if (mySource !== sourceSeq) return;
+          hasInputError = true;
+          setStatus(`Could not decode ${file.name}: ${err?.message ?? err}`, "err");
+        } finally {
+          if (mySource === sourceSeq) {
+            readingSource = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("runBtn").addEventListener("click", () => {
+        hasInputError = false;
+        void runInference();
+      });
+
+      $("thresholdSlider").addEventListener("input", () => {
+        $("thresholdVal").textContent = getThreshold().toFixed(2);
+        if (lastRawResult) renderPolicyOutput();
+        else drawTimelineCanvas($("timelineCanvas"), currentPcm, null, { decisionThreshold: getThreshold() });
+      });
+
+      $("agentSpeakingChk").addEventListener("change", () => {
+        if (modelReady && !busy && currentPcm) void runInference();
+      });
+      $("fillerPlayingChk").addEventListener("change", () => {
+        if (modelReady && !busy && currentPcm) void runInference();
+      });
+
+      $("fileInput").addEventListener("change", (e) => {
+        if (e.target.files?.length) void handleFiles(e.target.files);
+        e.target.value = "";
+      });
+      const unbindDrop = bindDropZone($("fileDropZone"), (files) => void handleFiles(files));
+
+      // Interactive seek on timeline canvas
+      $("timelineCanvas").addEventListener("click", (e) => {
+        const player = $("player");
+        if (!player.duration || !Number.isFinite(player.duration)) return;
+        const rect = $("timelineCanvas").getBoundingClientRect();
+        const padL = 42 * (rect.width / $("timelineCanvas").width);
+        const padR = 14 * (rect.width / $("timelineCanvas").width);
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR)));
+        player.currentTime = frac * player.duration;
+        drawTimelineCanvas($("timelineCanvas"), currentPcm, lastRawResult?.frames || null, {
+          decisionThreshold: getThreshold(),
+          playheadRatio: frac,
+        });
+      });
+
+      $("player").addEventListener("timeupdate", () => {
+        const player = $("player");
+        const ratio = player.duration > 0 ? player.currentTime / player.duration : null;
+        drawTimelineCanvas($("timelineCanvas"), currentPcm, lastRawResult?.frames || null, {
+          decisionThreshold: getThreshold(),
+          playheadRatio: ratio,
+        });
+      });
+
+      function resetMicButton() {
+        $("micBtn").textContent = "● Record turn sample (mic)";
+        $("micBtn").setAttribute("aria-pressed", "false");
+      }
+
+      $("micBtn").addEventListener("click", async () => {
+        if (micPending || recorder.isPending) return;
+        if (recorder.isRecording) {
+          await recorder.stop();
+          resetMicButton();
+          syncControls();
+          return;
+        }
+        micPending = true;
+        hasInputError = false;
+        syncControls();
+        try {
+          const started = await recorder.start({
+            onTick: (sec, maxSec) => {
+              setStatus(`Recording turn sample… ${sec.toFixed(1)} s / ${maxSec} s`);
+            },
+            onFinish: (pcm) => {
+              micPending = false;
+              resetMicButton();
+              if (!pcm || !pcm.length) {
+                setStatus("Microphone stopped with no captured audio.");
+                syncControls();
+                return;
+              }
+              sourceSeq += 1;
+              readingSource = false;
+              activePresetId = "";
+              for (const b of $("presetBar").querySelectorAll("button")) {
+                b.setAttribute("aria-pressed", "false");
+              }
+              setAudioClip(pcm, `Mic sample (${(pcm.length / SAMPLE_RATE).toFixed(2)} s)`);
+              if (modelReady && !busy) void runInference();
+            },
+            onError: (err) => {
+              micPending = false;
+              hasInputError = true;
+              resetMicButton();
+              setStatus(`Microphone error: ${err?.message ?? err}`, "err");
+              syncControls();
+            },
+          });
+          micPending = false;
+          if (started) {
+            $("micBtn").textContent = "■ Stop recording";
+            $("micBtn").setAttribute("aria-pressed", "true");
+          }
+          syncControls();
+        } catch (err) {
+          micPending = false;
+          hasInputError = true;
+          resetMicButton();
+          setStatus(err?.message ?? String(err), "err");
+          syncControls();
+        }
+      });
+
+      $("exportCsvBtn").addEventListener("click", () => {
+        if (!lastRawResult || !lastPolicy) return;
+        const rows = lastRawResult.frames.map((f, idx) => ({
+          clip: currentLabel,
+          time_sec: f.t.toFixed(3),
+          frame_label: lastPolicy.frameLabels[idx] || "silence",
+          p_backchannel: f.pBackchannel.toFixed(4),
+          p_floor: f.pFloor.toFixed(4),
+          continuer: f.continuer.toFixed(4),
+          assessment: f.assessment.toFixed(4),
+          negative: f.negative.toFixed(4),
+          floor_take: f.floorTake.toFixed(4),
+          non_speech: f.nonSpeech.toFixed(4),
+          vad: f.vad.toFixed(4),
+        }));
+        const csv = formatCsvRows(rows, [
+          "clip",
+          "time_sec",
+          "frame_label",
+          "p_backchannel",
+          "p_floor",
+          "continuer",
+          "assessment",
+          "negative",
+          "floor_take",
+          "non_speech",
+          "vad",
+        ]);
+        triggerBlobDownload("pipecat-backchannel-frames.csv", csv, "text/csv;charset=utf-8");
+      });
+
+      $("exportJsonBtn").addEventListener("click", () => {
+        if (!lastRawResult || !lastPolicy) return;
+        const json = formatJsonExport({
+          schema: "webai.pipecat-backchannel.overview.v1",
+          repoId: HF_MODEL_ID,
+          license: MODEL_LICENSE,
+          dtype: MODEL_DTYPE,
+          clip: currentLabel,
+          botState: {
+            agentSpeaking: $("agentSpeakingChk").checked,
+            fillerPlaying: $("fillerPlayingChk").checked,
+          },
+          metrics: {
+            totalMs: lastRawResult.totalMs,
+            chunks: lastRawResult.chunks,
+            avgChunkMs: lastRawResult.avgChunkMs,
+            nanCount: lastRawResult.nanCount,
+            totalOutputsChecked: lastRawResult.totalOutputsChecked,
+            rawRanges: lastRawResult.rawRanges,
+          },
+          verdict: lastPolicy,
+        });
+        triggerBlobDownload("pipecat-backchannel-analysis.json", json, "application/json;charset=utf-8");
+      });
+
+      renderPresets();
+      renderVapGrid($("vapGrid"), null);
+      void loadPreset(PRESET_CLIPS[0]);
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "pipecat-ai/backchannel-detector",
+          runtime: "onnxruntime-web",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (!busy && !readingSource && !hasInputError && currentPcm && !lastRawResult) {
+            void runInference();
+          } else if (!busy && !hasInputError) {
+            setStatus("Pipecat Backchannel Detector ready (3.87 MB fp32 WASM) — choose a clip or press Classify.", "ok");
+          }
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose(reason || "Pipecat Backchannel Detector released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          syncControls();
+          const msg = formatDisposeStatus("Pipecat Backchannel Detector", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        sourceSeq += 1;
+        busy = false;
+        readingSource = false;
+        micPending = false;
+        unbindDrop();
+        recorder.abort();
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
