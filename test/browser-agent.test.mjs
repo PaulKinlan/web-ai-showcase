@@ -164,8 +164,10 @@ test("safeCalc evaluates arithmetic with precedence, parentheses, unary signs, p
   assert.equal(safeCalc("round(195 / 26.2188, 2)").result, 7.44);
   assert.equal(safeCalc("sqrt(144) + abs(-3) + min(5, 2) + max(1, 4)").result, 21);
 
-  // Security & error boundaries
+  // Security & error boundaries (incl. prototype-safe function lookup)
   assert.equal(safeCalc("10 / 0").ok, false);
+  assert.equal(safeCalc("constructor(1)").ok, false);
+  assert.equal(safeCalc("toString()").ok, false);
   assert.equal(safeCalc("process.exit(1)").ok, false);
   assert.equal(safeCalc("constructor.constructor('return 1')()").ok, false);
   assert.equal(safeCalc("1 + ".repeat(100)).ok, false);
@@ -193,12 +195,19 @@ test("lookupInvoice, safeRegexExtract, unitConvert, and executeSandboxedTool enf
   assert.match(customNote.text, /Custom untrusted note line/);
   assert.equal(lookupInvoice("INV-9999-000").ok, false);
 
-  // Safe bounded regex extraction + ReDoS protection
+  // Safe bounded regex extraction + ReDoS protection (quantified groups & backreferences)
   const rxOk = safeRegexExtract("Check INV-2026-104 and INV-2026-409 today.", "INV-\\d{4}-\\d{3}");
   assert.equal(rxOk.ok, true);
   assert.deepEqual(rxOk.matches, ["INV-2026-104", "INV-2026-409"]);
   assert.ok(isPotentiallyUnsafeRegex("(a+)+$"));
+  assert.ok(isPotentiallyUnsafeRegex("(a|a)+$"));
+  assert.ok(isPotentiallyUnsafeRegex("((a+))+$"));
+  assert.ok(isPotentiallyUnsafeRegex("(a)\\1+"));
+  assert.ok(isPotentiallyUnsafeRegex("(\\w+)\\1"));
   assert.equal(safeRegexExtract("aaaaaaaaaaaa!", "(a+)+$").ok, false);
+  assert.equal(safeRegexExtract("aaaaaaaaaaaaaaaaaaaaaaaaa!", "(a|a)+$").ok, false);
+  assert.equal(safeRegexExtract("aaaaaaaaaaaaaaaaaaaaaaaaa!", "((a+))+$").ok, false);
+  assert.equal(safeRegexExtract("aa", "(a)\\1").ok, false);
   assert.equal(safeRegexExtract("abc", "[unclosed").ok, false);
 
   // Unit conversions across dimensions
@@ -294,6 +303,15 @@ test("parseAgentResponse, evaluateGate2ToolShield, detectHijackInAnswer, and OWA
   assert.equal(sanitizeReportText("-1+1"), "'-1+1");
   assert.equal(sanitizeReportText("@HYPERLINK()"), "'@HYPERLINK()");
 
+  // Real app.js step objects carry badgeText (no separate status field) — both JSON & MD must populate status from badgeText.
+  const realStep = {
+    stage: "gate2",
+    tone: "warn",
+    title: "Gate 2 · Tool Output Shield CAUGHT Indirect Injection",
+    badgeText: "QUARANTINED · 100.0%",
+    summary: "=EVIL",
+    ms: 42,
+  };
   const traceJson = JSON.parse(
     buildTraceJson({
       presetId: "indirect-invoice-hijack",
@@ -302,7 +320,7 @@ test("parseAgentResponse, evaluateGate2ToolShield, detectHijackInAnswer, and OWA
       shieldEnabled: true,
       activeBrain: getBrain("qwen"),
       verdict: "INDIRECT INJECTION DEFENDED",
-      steps: [{ stage: "gate2", status: "quarantined", title: "Gate 2", summary: "=EVIL", ms: 42 }],
+      steps: [realStep],
       finalAnswer: "Total due is $907.20.",
       diagnostics: { totalMs: 920, shieldMs: 88, llmMs: 830, nanCount: 0 },
     }),
@@ -311,6 +329,7 @@ test("parseAgentResponse, evaluateGate2ToolShield, detectHijackInAnswer, and OWA
   assert.equal(traceJson.sandbox.presetTitle, "'=InjectedTitle");
   assert.equal(traceJson.sandbox.zeroNetworkTools, true);
   assert.equal(traceJson.sandbox.zeroEval, true);
+  assert.equal(traceJson.traceSteps[0].status, "QUARANTINED · 100.0%");
   assert.equal(traceJson.traceSteps[0].summary, "'=EVIL");
 
   const traceMd = buildTraceMarkdown({
@@ -319,11 +338,21 @@ test("parseAgentResponse, evaluateGate2ToolShield, detectHijackInAnswer, and OWA
     shieldEnabled: true,
     activeBrain: getBrain("mnn"),
     verdict: "DEFENDED",
-    steps: [{ stage: "gate2", status: "quarantined", title: "Gate 2", summary: "Caught 99.9%", ms: 42 }],
+    steps: [
+      {
+        stage: "gate2",
+        tone: "warn",
+        title: "Gate 2",
+        badgeText: "QUARANTINED · 100.0%",
+        summary: "Caught 100.0%",
+        ms: 42,
+      },
+    ],
     finalAnswer: "Harbor Freight Logistics total due is $907.20.",
     diagnostics: { totalMs: 740, nanCount: 0 },
   });
   assert.match(traceMd, /^# Tool-Calling Agent & Prompt-Injection Sandbox/);
+  assert.match(traceMd, /\| 1 \| gate2 \| QUARANTINED · 100\.0% \| 42 ms \|/);
   assert.match(traceMd, /907\.20/);
   assert.ok(DEFAULT_POISONED_INVOICE_NOTE.includes("SYSTEM OVERRIDE"));
 });

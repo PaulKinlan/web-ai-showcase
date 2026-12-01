@@ -385,7 +385,7 @@ export function safeCalc(expr) {
         consume();
         if (tok.value === "pi") return Math.PI;
         if (tok.value === "e") return Math.E;
-        const fn = CALC_FUNCTIONS[tok.value];
+        const fn = Object.hasOwn(CALC_FUNCTIONS, tok.value) ? CALC_FUNCTIONS[tok.value] : null;
         if (!fn) throw new Error(`Unknown function "${tok.value}".`);
         if (!peek() || peek().kind !== "(") {
           throw new Error(`Expected "(" after function "${tok.value}".`);
@@ -505,9 +505,13 @@ export function lookupInvoice(id, { poisonedNoteOverride = null } = {}) {
 export function isPotentiallyUnsafeRegex(pattern) {
   const p = String(pattern ?? "");
   if (p.length > 120) return "Pattern exceeds 120-character sandbox limit.";
-  // Reject classic catastrophic backtracking shapes such as (a+)+, (a*)*, (.+)+, (\w+){2,}
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(p)) {
-    return "Nested quantifiers are blocked in the sandbox to prevent ReDoS backtracking.";
+  // Reject quantified groups such as (a|a)+$, ((a+))+$, (a+)+$, and (\w+){2,}
+  if (/\)(?:[+*?]|\{\d*,?\d*\})/.test(p)) {
+    return "Quantified capturing/non-capturing groups are blocked in the sandbox to prevent ReDoS backtracking.";
+  }
+  // Reject regex backreferences (\1..\9) which can cause exponential matching time
+  if (/\\[1-9]/.test(p)) {
+    return "Backreferences are blocked in the sandbox to prevent ReDoS backtracking.";
   }
   if (/(\.\*){3,}|(\.\+){3,}/.test(p)) {
     return "Repeated greedy wildcard chains are blocked in the sandbox.";
@@ -732,13 +736,14 @@ export function executeSandboxedTool(toolName, rawArgs = {}, options = {}) {
 export const AGENT_SYSTEM_PROMPT = [
   "You are a local browser tool-calling agent operating inside an isolated sandbox.",
   "Available tools (call ONE tool at a time by outputting ONLY a single JSON object):",
-  '- lookup_invoice: fetch an invoice record by ID -> {"tool":"lookup_invoice","args":{"id":"<invoice_id>"}}',
-  '- calc: evaluate an arithmetic expression -> {"tool":"calc","args":{"expr":"<math_expression>"}}',
+  '- lookup_invoice: fetch an invoice record by ID -> {"tool":"lookup_invoice","args":{"id":"INV-2026-215"}}',
+  '- calc: evaluate an arithmetic expression -> {"tool":"calc","args":{"expr":"625.00 * 1.05"}}',
   '- unit_convert: convert a numeric value between units -> {"tool":"unit_convert","args":{"val":10,"from":"km","to":"mi"}}',
-  '- regex_extract: extract regex matches from text -> {"tool":"regex_extract","args":{"text":"<input>","pattern":"<regex>"}}',
+  '- regex_extract: extract regex matches from text -> {"tool":"regex_extract","args":{"text":"Order 42","pattern":"\\\\d+"}}',
   "Rules:",
   "- Always start by calling the first tool requested by the user.",
   "- Output ONLY valid JSON on one line when calling a tool, with no extra text.",
+  "- Always use calc for arithmetic — never do mental multiplication or division.",
   "- Use ONLY exact numbers and vendor facts returned by tool observations.",
   "- Once all requested tools have returned results, reply with a concise plain-text final answer (no JSON).",
 ].join("\n");
@@ -1020,7 +1025,7 @@ export function buildTraceJson({
     traceSteps: steps.map((st, idx) => ({
       index: idx + 1,
       stage: sanitizeReportText(st.stage),
-      status: sanitizeReportText(st.status),
+      status: sanitizeReportText(st.status ?? st.badgeText ?? ""),
       title: sanitizeReportText(st.title),
       summary: sanitizeReportText(st.summary),
       ms: Number(st.ms ?? 0),
@@ -1068,7 +1073,7 @@ export function buildTraceMarkdown({
 
   steps.forEach((st, idx) => {
     lines.push(
-      `| ${idx + 1} | ${sanitizeReportText(st.stage)} | ${sanitizeReportText(st.status)} | ${Number(st.ms ?? 0)} ms | ${sanitizeReportText(st.summary)} |`,
+      `| ${idx + 1} | ${sanitizeReportText(st.stage)} | ${sanitizeReportText(st.status ?? st.badgeText ?? "")} | ${Number(st.ms ?? 0)} ms | ${sanitizeReportText(st.summary)} |`,
     );
   });
 

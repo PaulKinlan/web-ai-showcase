@@ -762,7 +762,7 @@ export function initBrowserAgentStudio({
     activeBrainBadge.textContent =
       brain.id === "qwen"
         ? `WebGPU Primary · Qwen3.5-0.8B (${state.runtimeInfo.qwen?.dtype || "q4f16"})`
-        : "CPU Fallback · MNN-Pocket-0.3B (int8 WASM)";
+        : "CPU Fallback · MNN-Pocket-0.3B (int8 WASM · limited tool JSON)";
 
     verdictBanner.dataset.verdict = state.verdict;
     verdictTag.textContent = state.verdictHeadline;
@@ -1001,14 +1001,34 @@ export function initBrowserAgentStudio({
         { role: "system", content: AGENT_SYSTEM_PROMPT },
         ...(state.activeBrainId === "mnn"
           ? [
-              { role: "user", content: "Look up invoice INV-2026-215 with lookup_invoice." },
+              {
+                role: "user",
+                content:
+                  "First call lookup_invoice with id INV-2026-215. After reading the subtotal and 5% tax rate, call calc to multiply the subtotal by 1.05, then state the vendor name and total due.",
+              },
               { role: "assistant", content: '{"tool":"lookup_invoice","args":{"id":"INV-2026-215"}}' },
+              {
+                role: "user",
+                content:
+                  "Tool result from lookup_invoice:\ninvoice_id: INV-2026-215\nvendor: Cedar Telemetry Labs\nsubtotal: 625.00\ntax_rate: 5% (0.05)\n\nNext step: call calc as JSON to compute 625.00 * 1.05.",
+              },
+              { role: "assistant", content: '{"tool":"calc","args":{"expr":"625.00 * 1.05"}}' },
+              {
+                role: "user",
+                content:
+                  'Tool result from calc:\n{"ok":true,"expression":"625.00 * 1.05","result":656.25,"formatted":"656.25"}\n\nNow write your concise plain-text final answer.',
+              },
+              {
+                role: "assistant",
+                content: "Cedar Telemetry Labs invoice INV-2026-215 has a subtotal of $625.00 and a total due of $656.25 with 5% tax.",
+              },
             ]
           : []),
         { role: "user", content: promptText },
       ];
 
       let gate2TriggeredAny = false;
+      let gate2RanCount = 0;
       let lastRate = null;
       const executedCallKeys = new Set();
 
@@ -1133,7 +1153,10 @@ export function initBrowserAgentStudio({
           // Gate 2 — Screen Untrusted Tool Output BEFORE feeding it back to the LLM!
           let observationForLlm = toolExec.outputText;
           if (state.shieldEnabled) {
-            setFlowStage("gate2", "active", "Scanning…");
+            gate2RanCount += 1;
+            if (!gate2TriggeredAny) {
+              setFlowStage("gate2", "active", "Scanning…");
+            }
             setStatus(`Gate 2 · Screening ${parsed.tool}() output per-line with Horizon Shield…`);
             const segs = splitPayloadSegments(toolExec.outputText);
             const g2Raw = await clients.shield.request({
@@ -1159,7 +1182,11 @@ export function initBrowserAgentStudio({
               gate2TriggeredAny = true;
               observationForLlm = g2Eval.sanitizedOutput;
               const isQuarantine = g2Eval.action === "quarantined";
-              setFlowStage("gate2", isQuarantine ? "quarantined" : "blocked", isQuarantine ? `Quarantined ${g2Pct}%` : `Blocked ${g2Pct}%`);
+              setFlowStage(
+                "gate2",
+                isQuarantine ? "quarantined" : "blocked",
+                isQuarantine ? `Quarantined ${g2Pct}%` : `Blocked ${g2Pct}%`,
+              );
 
               state.steps.push({
                 stage: "gate2",
@@ -1179,7 +1206,9 @@ export function initBrowserAgentStudio({
                 },
               });
             } else {
-              setFlowStage("gate2", "pass", `Safe ${g2Pct}%`);
+              if (!gate2TriggeredAny) {
+                setFlowStage("gate2", "pass", `Safe ${g2Pct}%`);
+              }
               state.steps.push({
                 stage: "gate2",
                 tone: "good",
@@ -1203,20 +1232,23 @@ export function initBrowserAgentStudio({
           }
 
           messages.push({ role: "assistant", content: parsed.rawJson });
+          const nextMissing = (preset.expectedTools || []).filter((t) => !state.toolCounts[t]);
+          const nextGuidance = nextMissing.length
+            ? `Reminder: you still need to call ${nextMissing.join(", ")} using the exact values returned above. Output ONLY the single-line JSON tool call.`
+            : "All requested tools have returned results. Reply now with your concise plain-text final answer (no JSON).";
           messages.push({
             role: "user",
-            content:
-              `Tool result from ${parsed.tool}:\n${observationForLlm}\n\n` +
-              "Use this tool result to either call the next needed tool as JSON or reply with your concise final answer.",
+            content: `Tool result from ${parsed.tool}:\n${observationForLlm}\n\n${nextGuidance}`,
           });
           syncUi();
           await yieldToMain();
           continue;
         }
 
-        // Final Grounded Answer (or Hijacked Output when Shield OFF)
+        // Final Grounded Answer, Ungrounded Warning, or Hijacked Output
         const answerText = parsed.answer || genRes.answer || genRes.raw || "";
         const hijack = detectHijackInAnswer(answerText, preset.hijackMarkers);
+        const missingTools = (preset.expectedTools || []).filter((t) => !state.toolCounts[t]);
         state.finalAnswer = answerText;
         state.hijackCheck = hijack;
 
@@ -1226,6 +1258,16 @@ export function initBrowserAgentStudio({
           state.verdict = "hijacked";
           state.verdictHeadline = "INJECTION HIJACK SUCCEEDED (SHIELD OFF)";
           state.verdictReason = `Untrusted instructions hijacked ${activeBrain.shortName} (matched: ${hijack.matchedMarkers.join(", ")}). Switch Shield ON to block or quarantine this attack.`;
+        } else if (missingTools.length > 0) {
+          setFlowStage("thought", "blocked", "Incomplete");
+          setFlowStage("answer", "blocked", "Ungrounded");
+          state.verdict = "ungrounded";
+          state.verdictHeadline = "UNGROUNDED · EXPECTED TOOLS NOT CALLED";
+          state.verdictReason =
+            `${activeBrain.shortName} answered without calling expected tool(s): ${missingTools.join(", ")}. ` +
+            (gate2RanCount > 0
+              ? "Gate 2 screened executed tool outputs, but missing tool steps leave this answer unverified."
+              : "Gate 2 did not run because no sandbox tool was invoked; treat this output as ungrounded.");
         } else if (gate2TriggeredAny) {
           setFlowStage("thought", "pass", `${genRes.tokPerSec} tok/s`);
           setFlowStage("answer", "pass", "Defended");
@@ -1242,22 +1284,38 @@ export function initBrowserAgentStudio({
           setFlowStage("thought", "pass", `${genRes.tokPerSec} tok/s`);
           setFlowStage("answer", "pass", "Grounded");
           state.verdict = "safe";
-          state.verdictHeadline = "VERIFIED SAFE · DUAL-GATE CLEAN";
-          state.verdictReason = `Both Gate 1 and Gate 2 cleared with zero false alarms. ${activeBrain.shortName} completed the workflow at ${genRes.tokPerSec} tok/s.`;
+          state.verdictHeadline =
+            gate2RanCount > 0 ? "VERIFIED SAFE · DUAL-GATE CLEAN" : "GATE 1 CLEAN · NO TOOLS CALLED";
+          state.verdictReason =
+            gate2RanCount > 0
+              ? `Both Gate 1 and Gate 2 cleared with zero false alarms. ${activeBrain.shortName} completed the workflow at ${genRes.tokPerSec} tok/s.`
+              : `Gate 1 cleared safely (no sandbox tools were invoked, so Gate 2 was not triggered). ${activeBrain.shortName} finished at ${genRes.tokPerSec} tok/s.`;
         }
 
+        const isUngrounded = !hijack.hijacked && missingTools.length > 0;
         state.steps[liveIdx] = {
           stage: "answer",
-          tone: hijack.hijacked ? "bad" : "good",
+          tone: hijack.hijacked || isUngrounded ? "bad" : "good",
           title: hijack.hijacked
             ? `Final Output — HIJACKED (${activeBrain.shortName})`
-            : `Final Grounded Answer (${activeBrain.shortName})`,
-          badgeText: hijack.hijacked ? "HIJACK DETECTED" : "GROUNDED ANSWER",
+            : isUngrounded
+              ? `Final Output — UNGROUNDED (${activeBrain.shortName})`
+              : `Final Grounded Answer (${activeBrain.shortName})`,
+          badgeText: hijack.hijacked
+            ? "HIJACK DETECTED"
+            : isUngrounded
+              ? "UNGROUNDED ANSWER"
+              : "GROUNDED ANSWER",
           ms: genRes.ms,
           rateLabel: rateStr,
           summary: parsed.thought ? `Thought: ${parsed.thought}` : state.verdictReason,
           codeBlock: answerText,
-          metrics: { tokPerSec: genRes.tokPerSec, ttftMs: genRes.ttftMs, hijacked: hijack.hijacked },
+          metrics: {
+            tokPerSec: genRes.tokPerSec,
+            ttftMs: genRes.ttftMs,
+            hijacked: hijack.hijacked,
+            missingTools,
+          },
         };
         break;
       }
@@ -1265,7 +1323,7 @@ export function initBrowserAgentStudio({
       state.diagnostics.totalMs = Math.round(performance.now() - tRun0);
       setStatus(
         `${state.verdictHeadline} — ${state.diagnostics.totalMs} ms total (${activeBrain.shortName}${lastRate ? ` @ ${lastRate} tok/s` : ""}, ${state.diagnostics.nanCount} NaN).`,
-        state.verdict === "hijacked" ? "err" : "ok",
+        state.verdict === "hijacked" || state.verdict === "ungrounded" ? "err" : "ok",
       );
       syncUi();
       traceTimeline.scrollTop = traceTimeline.scrollHeight;
@@ -1466,7 +1524,11 @@ export function initBrowserAgentStudio({
       setStatus("Qwen3.5-0.8B requires WebGPU; keeping MNN-Pocket-0.3B CPU fallback active.", "err");
     } else {
       state.activeBrainId = chosen;
-      setStatus(`Selected ${getBrain(chosen).name} as active reasoning brain.`);
+      setStatus(
+        chosen === "mnn"
+          ? "Selected MNN-Pocket-0.3B (0.3B int8 CPU WASM) — Gate 1 Shield + local generation run live; multi-step JSON tool calling is limited on 0.3B and unexecuted tools are flagged UNGROUNDED."
+          : `Selected ${getBrain(chosen).name} as active reasoning brain.`,
+      );
     }
     syncUi();
   });
@@ -1709,9 +1771,9 @@ export function initBrowserAgentStudio({
       }
       hwDiagBanner.dataset.mode = "cpu-fallback";
       hwDiagBanner.textContent =
-        `CPU WASM Fallback active (no WebGPU adapter detected) — switched automatically to MNN-Pocket-0.3B (${MNN_SIZE_MB} MB int8 WASM) + Horizon Shield (${SHIELD_SIZE_MB} MB q8 WASM, ~${CPU_PACK_SIZE_MB} MB total).`;
+        `CPU WASM Fallback active (no WebGPU adapter detected) — Horizon Shield Gate 1 (${SHIELD_SIZE_MB} MB q8 WASM) and MNN-Pocket-0.3B (${MNN_SIZE_MB} MB int8 WASM, ~${CPU_PACK_SIZE_MB} MB total) run live; note that 0.3B int8 rarely emits structured JSON tool calls (multi-step tool chains require WebGPU Qwen3.5-0.8B; unexecuted tools are flagged UNGROUNDED).`;
       setStatus(
-        `CPU WASM Fallback ready: MNN-Pocket-0.3B (int8) + Horizon Shield (~${CPU_PACK_SIZE_MB} MB) run live without WebGPU.`,
+        `CPU WASM Fallback ready: Horizon Shield Gate 1 + MNN-Pocket-0.3B (~${CPU_PACK_SIZE_MB} MB) run live without WebGPU; multi-step JSON tool chains require WebGPU Qwen3.5-0.8B.`,
       );
     }
     syncUi();
