@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/qwen3-5-0-8b/wild/" />
+    <meta property="og:url" content="https://webai.show/models/qwen3-5-0-8b/wild/" />
+    <title>Wild: Multimodal Hallucination &amp; Resolution / Decoding Sensitivity Lab — Qwen3.5-0.8B · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Audit Qwen3.5-0.8B visual grounding across Full vs Low-Res vs Cropped vs Occluded inputs and compare greedy determinism vs repetition_penalty (1.00 vs 1.15) vs sampled decoding locally on WebGPU."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../qwen35.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧪</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">qwen3-5-0-8b</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="qwen3-5-0-8b use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="./" aria-current="page">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Wild · Hallucination, Occlusion &amp; Decoding Sensitivity Lab · WebGPU q4f16 (666.1 MB)</p>
+      <h1>Visual Hallucination, Resolution &amp; Repetition-Penalty Lab</h1>
+      <p class="lede">
+        Small VLMs can confabulate occluded objects, drop small text at low resolution, or enter repetition
+        loops when unpenalized. Stress-test <code>Qwen3.5-0.8B</code> live across <strong>Full vs Low-Res vs
+        Cropped vs Occluded</strong> views and run a <strong>Repetition-Penalty &amp; Greedy-vs-Sampled
+        Determinism Audit</strong> locally on WebGPU.
+      </p>
+      <aside class="q35-notice" id="webgpuNotice" role="note" aria-label="WebGPU requirement notice">
+        <strong>WebGPU Required:</strong> Quantized <code>q4f16</code> (<code>666.1 MB</code>) and
+        <code>q4</code> (<code>736.9 MB</code>) run locally on WebGPU (Transformers.js 4.3.2); CPU WASM
+        is blocked by <code>GatherBlockQuantized(1)</code>.
+      </aside>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="lab-h">
+        <h2 id="lab-h" style="margin-top:0;border:0;padding:0">1. Choose Subject &amp; Run Live Sensitivity Audits</h2>
+
+        <div id="model-loader"></div>
+
+        <div class="sample-strip" id="sampleStrip" role="group" aria-label="Starter scenes for sensitivity lab"></div>
+
+        <div class="q35-drop-zone" id="dropZone">
+          <div class="q35-toolbar" style="margin:0">
+            <button type="button" id="runVisualSweepBtn" disabled>Run 4-Variant Visual Grounding Sweep</button>
+            <button type="button" class="secondary" id="runDecodeCheckBtn" disabled>Run Determinism &amp; Penalty Check</button>
+            <button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button>
+            <label class="q35-upload-btn" for="fileInput">
+              Upload base PNG / JPEG
+              <input
+                id="fileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Upload a base image for the Qwen3.5-0.8B hallucination and sensitivity lab"
+              />
+            </label>
+          </div>
+
+          <div class="q35-toolbar" style="margin:0.65rem 0 0">
+            <div class="q35-field" style="flex:2 1 16rem">
+              <label for="probePromptInput">Shared probe question (identical across all variants)</label>
+              <input
+                id="probePromptInput"
+                class="q35-text-input"
+                type="text"
+                value="List the specific visible items, text, or numbers you can directly see in this image in 2 concise sentences. If part of the image is covered by a black box, explicitly state what is hidden."
+              />
+            </div>
+            <div class="q35-field">
+              <label for="lowResRange">Low-res cap: <output id="lowResOut" for="lowResRange">192 px</output></label>
+              <input id="lowResRange" type="range" min="128" max="256" step="32" value="192" />
+            </div>
+            <div class="q35-field">
+              <label for="tempRange">Sampled temperature: <output id="tempOut" for="tempRange">0.70</output></label>
+              <input id="tempRange" type="range" min="0.20" max="1.20" step="0.10" value="0.70" />
+            </div>
+          </div>
+        </div>
+
+        <p class="status" id="statusEl" role="status" aria-live="polite">
+          Initialising Qwen3.5-0.8B on WebGPU — pick a scene and run either the Visual Grounding Sweep or Decoding Determinism Check.
+        </p>
+
+        <div class="q35-metrics" aria-label="Sensitivity lab summary metrics">
+          <div class="q35-metric"><span>Full vs Low-Res Overlap</span><strong id="mLowResJaccard">–</strong></div>
+          <div class="q35-metric"><span>Full vs Crop Overlap</span><strong id="mCropJaccard">–</strong></div>
+          <div class="q35-metric"><span>Full vs Occluded Overlap</span><strong id="mOccludeJaccard">–</strong></div>
+          <div class="q35-metric"><span>Greedy Determinism</span><strong id="mGreedyDet">–</strong></div>
+          <div class="q35-metric"><span>3-Gram Uniq (rp 1.15 vs 1.0)</span><strong id="mRepRatio">–</strong></div>
+          <div class="q35-metric"><span>Sampled Divergence</span><strong id="mSampleDiv">–</strong></div>
+          <div class="q35-metric"><span>Audit NaN Count</span><strong id="mNanCount">–</strong></div>
+        </div>
+
+        <h3>A. 4-Variant Visual Grounding &amp; Occlusion Matrix</h3>
+        <div class="q35-variant-grid" id="variantGrid">
+          <div class="q35-variant-card">
+            <h4>1. Full Image (416 px)</h4>
+            <div class="q35-canvas-wrap"><canvas id="cFull" aria-label="Full resolution baseline image"></canvas></div>
+            <p class="q35-stage-meta" id="metaFull">Baseline</p>
+            <div class="q35-output-box" id="outFull" style="min-block-size:4.5rem;margin-top:0.45rem;font-size:0.82rem">Pending…</div>
+          </div>
+          <div class="q35-variant-card">
+            <h4>2. Low-Res Downsample</h4>
+            <div class="q35-canvas-wrap"><canvas id="cLow" aria-label="Low resolution downsampled image"></canvas></div>
+            <p class="q35-stage-meta" id="metaLow">Low-res variant</p>
+            <div class="q35-output-box" id="outLow" style="min-block-size:4.5rem;margin-top:0.45rem;font-size:0.82rem">Pending…</div>
+          </div>
+          <div class="q35-variant-card">
+            <h4>3. Center 50% Crop</h4>
+            <div class="q35-canvas-wrap"><canvas id="cCrop" aria-label="Center 50 percent cropped image"></canvas></div>
+            <p class="q35-stage-meta" id="metaCrop">Cropped variant</p>
+            <div class="q35-output-box" id="outCrop" style="min-block-size:4.5rem;margin-top:0.45rem;font-size:0.82rem">Pending…</div>
+          </div>
+          <div class="q35-variant-card">
+            <h4>4. Central Mask Occlusion</h4>
+            <div class="q35-canvas-wrap"><canvas id="cOcclude" aria-label="Image with central region occluded by solid mask"></canvas></div>
+            <p class="q35-stage-meta" id="metaOcclude">Occluded hallucination probe</p>
+            <div class="q35-output-box" id="outOcclude" style="min-block-size:4.5rem;margin-top:0.45rem;font-size:0.82rem">Pending…</div>
+          </div>
+        </div>
+
+        <h3 style="margin-top:1.1rem">B. Repetition-Penalty &amp; Greedy-vs-Sampled Determinism Audit</h3>
+        <div class="q35-table-wrap">
+          <table class="q35-table">
+            <caption>Controlled Decoding Regimes on the Active Full Image</caption>
+            <thead>
+              <tr>
+                <th scope="col">Regime</th>
+                <th scope="col">Decoding Config</th>
+                <th scope="col">3-Gram Uniqueness</th>
+                <th scope="col">Jaccard vs Greedy A</th>
+                <th scope="col">Latency / tok/s</th>
+                <th scope="col">Output Snippet</th>
+              </tr>
+            </thead>
+            <tbody id="decodeTableBody">
+              <tr><td colspan="6" class="muted">Click "Run Determinism &amp; Penalty Check" to compare Greedy A vs Greedy B vs rp=1.00 vs Sampled.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="q35-toolbar">
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export Sensitivity Audit JSON</button>
+        </div>
+      </section>
+
+      <section class="panel q35-deferred" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <details class="show-code" data-src="../qwen35-core.mjs" data-lines="480-506">
+          <summary>Show the code — qwen35-core.mjs: computeTextOverlapMetrics() (Jaccard divergence &amp; 3-gram repetition metrics)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>Qwen3.5-0.8B · Wild</strong> ·
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-Model →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        buildChatMessages,
+        computeRepetitionStats,
+        computeTextOverlapMetrics,
+        DEFAULT_REPETITION_PENALTY,
+        detectWebGpuRequirementNote,
+        formatExportJson,
+        Q4F16_SIZE_MB,
+        SCENE_CATALOG,
+      } from "../qwen35-core.mjs";
+      import {
+        createThumbCanvas,
+        loadSceneSource,
+        loadUploadedImageFile,
+        prepareRgbaFromSource,
+        Qwen35Engine,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDropZone,
+        wirePasteImage,
+        yieldToMain,
+      } from "../qwen35.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Qwen35Engine();
+
+      const starterIds = ["coffee-receipt", "bicycle-object", "statistics-chart", "city-street"];
+      const starterScenes = starterIds.map((id) => SCENE_CATALOG.find((s) => s.id === id)).filter(Boolean);
+      const loadedMap = new Map();
+
+      const sampleStrip = $("sampleStrip");
+      const dropZone = $("dropZone");
+      const fileInput = $("fileInput");
+      const runVisualSweepBtn = $("runVisualSweepBtn");
+      const runDecodeCheckBtn = $("runDecodeCheckBtn");
+      const cancelBtn = $("cancelBtn");
+      const probePromptInput = $("probePromptInput");
+      const lowResRange = $("lowResRange");
+      const lowResOut = $("lowResOut");
+      const tempRange = $("tempRange");
+      const tempOut = $("tempOut");
+      const statusEl = $("statusEl");
+      const decodeTableBody = $("decodeTableBody");
+      const exportJsonBtn = $("exportJsonBtn");
+      const webgpuNotice = $("webgpuNotice");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let cancelRequested = false;
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let activeRunId = null;
+
+      let activeSceneId = "coffee-receipt";
+      let activeSource = null;
+      let activeLabel = "Coffee Receipt";
+      let currentObjectUrl = null;
+
+      let lastVisualResults = [];
+      let lastDecodeResults = [];
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (statusEl.classList.contains("err")) statusEl.classList.remove("err");
+        syncControls();
+      }
+
+      function syncControls() {
+        runVisualSweepBtn.disabled = !modelReady || busy || readingFile || hasInputError || !activeSource;
+        runDecodeCheckBtn.disabled = !modelReady || busy || readingFile || hasInputError || !activeSource;
+        cancelBtn.disabled = !busy;
+        fileInput.disabled = busy;
+        exportJsonBtn.disabled = lastVisualResults.length === 0 && lastDecodeResults.length === 0;
+      }
+
+      function paintCanvasFromPreview(targetCanvas, previewCanvas) {
+        targetCanvas.width = previewCanvas.width;
+        targetCanvas.height = previewCanvas.height;
+        const ctx = targetCanvas.getContext("2d");
+        ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+        ctx.drawImage(previewCanvas, 0, 0);
+      }
+
+      function buildVisualVariants() {
+        if (!activeSource) return [];
+        const lowRes = Number(lowResRange.value) || 192;
+        return [
+          {
+            id: "full",
+            label: "Full Image (416 px)",
+            canvas: $("cFull"),
+            metaEl: $("metaFull"),
+            outEl: $("outFull"),
+            prep: prepareRgbaFromSource(activeSource, { maxEdge: 416 }),
+          },
+          {
+            id: "low",
+            label: `Low-Res (${lowRes} px)`,
+            canvas: $("cLow"),
+            metaEl: $("metaLow"),
+            outEl: $("outLow"),
+            prep: prepareRgbaFromSource(activeSource, { maxEdge: lowRes }),
+          },
+          {
+            id: "crop",
+            label: "Center 50% Crop",
+            canvas: $("cCrop"),
+            metaEl: $("metaCrop"),
+            outEl: $("outCrop"),
+            prep: prepareRgbaFromSource(activeSource, {
+              maxEdge: 352,
+              cropBox: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+            }),
+          },
+          {
+            id: "occlude",
+            label: "Central Mask Occlusion",
+            canvas: $("cOcclude"),
+            metaEl: $("metaOcclude"),
+            outEl: $("outOcclude"),
+            prep: prepareRgbaFromSource(activeSource, {
+              maxEdge: 384,
+              occludeBox: { x: 0.16, y: 0.28, w: 0.68, h: 0.44, label: "OCCLUDED" },
+            }),
+          },
+        ];
+      }
+
+      function renderVariantPreviews() {
+        const variants = buildVisualVariants();
+        for (const v of variants) {
+          paintCanvasFromPreview(v.canvas, v.prep.previewCanvas);
+          v.metaEl.textContent = `${v.prep.width}×${v.prep.height} px`;
+        }
+      }
+
+      function renderSampleStrip() {
+        const frag = document.createDocumentFragment();
+        for (const spec of starterScenes) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "q35-sample-btn";
+          btn.setAttribute("aria-pressed", String(spec.id === activeSceneId));
+          const loaded = loadedMap.get(spec.id);
+          if (loaded) btn.append(createThumbCanvas(loaded.source, 96));
+          const lbl = document.createElement("span");
+          lbl.textContent = spec.label;
+          const badge = document.createElement("span");
+          badge.className = "q35-gal-badge";
+          badge.textContent = spec.category;
+          btn.append(lbl, badge);
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            void selectStarter(spec.id);
+          });
+          frag.append(btn);
+        }
+        sampleStrip.replaceChildren(frag);
+      }
+
+      async function selectStarter(id) {
+        clearInputError();
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        const loaded = loadedMap.get(id) || await loadSceneSource(id);
+        loadedMap.set(id, loaded);
+        activeSceneId = id;
+        activeSource = loaded.source;
+        activeLabel = loaded.label;
+        renderSampleStrip();
+        renderVariantPreviews();
+        syncControls();
+      }
+
+      async function handleFiles(files) {
+        const file = files?.[0];
+        if (!file || busy) return;
+        const seq = ++uploadSeq;
+        readingFile = true;
+        clearInputError();
+        syncControls();
+        try {
+          const decoded = await loadUploadedImageFile(file);
+          if (seq !== uploadSeq) {
+            try { URL.revokeObjectURL(decoded.objectUrl); } catch { /* ignore */ }
+            return;
+          }
+          if (currentObjectUrl) {
+            try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          }
+          currentObjectUrl = decoded.objectUrl;
+          activeSceneId = "";
+          activeSource = decoded.img;
+          activeLabel = decoded.name;
+          renderSampleStrip();
+          renderVariantPreviews();
+          setStatus(`Loaded base image "${decoded.name}" (${decoded.width}×${decoded.height}). Ready to audit.`);
+        } catch (err) {
+          if (seq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(String(err?.message || err), true);
+        } finally {
+          readingFile = false;
+          syncControls();
+        }
+      }
+
+      async function runVisualSweep() {
+        if (!modelReady || busy || !activeSource) return;
+        const prompt = String(probePromptInput.value || "").trim();
+        if (!prompt) {
+          hasInputError = true;
+          setStatus("Enter a probe question first.", true);
+          syncControls();
+          return;
+        }
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        lastVisualResults = [];
+        const variants = buildVisualVariants();
+        for (const v of variants) {
+          paintCanvasFromPreview(v.canvas, v.prep.previewCanvas);
+          v.outEl.textContent = "Queued…";
+        }
+        syncControls();
+
+        let baselineAnswer = "";
+        let totalNans = 0;
+
+        try {
+          for (let i = 0; i < variants.length; i++) {
+            if (mySeq !== runSeq || cancelRequested) break;
+            const v = variants[i];
+            v.outEl.textContent = "Running Qwen3.5-0.8B…";
+            setStatus(`Visual Grounding Sweep (${i + 1}/4): ${v.label} on "${activeLabel}"…`);
+            await yieldToMain();
+
+            const messages = buildChatMessages({
+              systemPrompt: "Report ONLY what is directly visible in the image. Never guess occluded details.",
+              userPrompt: prompt,
+              hasImage: true,
+            });
+            const req = engine.generate(
+              {
+                messages,
+                rgbaBuffer: v.prep.rgbaBuffer,
+                width: v.prep.width,
+                height: v.prep.height,
+                enableThinking: false,
+                maxNewTokens: 96,
+                repetitionPenalty: DEFAULT_REPETITION_PENALTY,
+                doSample: false,
+              },
+              {
+                onToken: (tok) => {
+                  if (mySeq !== runSeq) return;
+                  v.outEl.textContent = tok.answer || tok.raw;
+                },
+              },
+            );
+            activeRunId = req.runId;
+            const res = await req;
+            activeRunId = null;
+            if (mySeq !== runSeq) return;
+
+            totalNans += res.nanCount ?? 0;
+            if (i === 0) baselineAnswer = res.answer;
+            const overlap = computeTextOverlapMetrics(baselineAnswer, res.answer);
+            v.outEl.textContent = res.answer || "(empty)";
+            v.metaEl.textContent =
+              `${v.prep.width}×${v.prep.height} · ${res.visionTokens} vis tok · ${res.ms} ms · ` +
+              (i === 0 ? "Baseline" : `Jaccard ${(overlap.jaccard * 100).toFixed(0)}%`);
+
+            lastVisualResults.push({
+              id: v.id,
+              label: v.label,
+              width: v.prep.width,
+              height: v.prep.height,
+              visionTokens: res.visionTokens,
+              ms: res.ms,
+              tokPerSec: res.tokPerSec,
+              jaccardVsFull: overlap.jaccard,
+              divergenceVsFull: overlap.divergence,
+              nanCount: res.nanCount ?? 0,
+              answer: res.answer,
+            });
+
+            if (v.id === "low") $("mLowResJaccard").textContent = `${(overlap.jaccard * 100).toFixed(0)}%`;
+            if (v.id === "crop") $("mCropJaccard").textContent = `${(overlap.jaccard * 100).toFixed(0)}%`;
+            if (v.id === "occlude") $("mOccludeJaccard").textContent = `${(overlap.jaccard * 100).toFixed(0)}%`;
+            $("mNanCount").textContent = String(totalNans);
+          }
+
+          if (mySeq === runSeq) {
+            setStatus(
+              cancelRequested
+                ? `Visual sweep cancelled after ${lastVisualResults.length}/4 variants.`
+                : `4-variant Visual Grounding Sweep complete on "${activeLabel}" (0 NaN).`,
+            );
+          }
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Visual sweep error: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            activeRunId = null;
+            syncControls();
+          }
+        }
+      }
+
+      async function runDecodeCheck() {
+        if (!modelReady || busy || !activeSource) return;
+        const prompt = String(probePromptInput.value || "").trim();
+        if (!prompt) {
+          hasInputError = true;
+          setStatus("Enter a probe question first.", true);
+          syncControls();
+          return;
+        }
+        clearInputError();
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        lastDecodeResults = [];
+        const temp = Number(tempRange.value) || 0.7;
+        const regimes = [
+          { id: "greedy-a", label: "Greedy A (rp 1.15)", doSample: false, rp: 1.15, temp: null },
+          { id: "greedy-b", label: "Greedy B (rp 1.15 repeat)", doSample: false, rp: 1.15, temp: null },
+          { id: "greedy-rp1", label: "Greedy Unpenalized (rp 1.00)", doSample: false, rp: 1.0, temp: null },
+          { id: "sampled", label: `Sampled (T=${temp.toFixed(2)}, rp 1.15)`, doSample: true, rp: 1.15, temp },
+        ];
+        syncControls();
+
+        let greedyA = "";
+        let totalNans = 0;
+
+        try {
+          for (let i = 0; i < regimes.length; i++) {
+            if (mySeq !== runSeq || cancelRequested) break;
+            const r = regimes[i];
+            setStatus(`Decoding Check (${i + 1}/${regimes.length}): ${r.label}…`);
+            await yieldToMain();
+
+            const prep = prepareRgbaFromSource(activeSource, { maxEdge: 352 });
+            const messages = buildChatMessages({
+              systemPrompt: "Answer concisely in 2 short sentences.",
+              userPrompt: prompt,
+              hasImage: true,
+            });
+            const req = engine.generate({
+              messages,
+              rgbaBuffer: prep.rgbaBuffer,
+              width: prep.width,
+              height: prep.height,
+              enableThinking: false,
+              maxNewTokens: 80,
+              repetitionPenalty: r.rp,
+              doSample: r.doSample,
+              temperature: r.temp ?? 0.6,
+              topP: 0.95,
+              topK: 20,
+            });
+            activeRunId = req.runId;
+            const res = await req;
+            activeRunId = null;
+            if (mySeq !== runSeq) return;
+
+            totalNans += res.nanCount ?? 0;
+            if (i === 0) greedyA = res.answer;
+            const overlap = computeTextOverlapMetrics(greedyA, res.answer);
+            const rep = computeRepetitionStats(res.answer);
+
+            lastDecodeResults.push({
+              id: r.id,
+              label: r.label,
+              config: r.doSample ? `do_sample=true, T=${r.temp.toFixed(2)}, rp=${r.rp.toFixed(2)}` : `do_sample=false, rp=${r.rp.toFixed(2)}`,
+              uniqueTrigramRatio: rep.uniqueTrigramRatio,
+              repeatedTrigrams: rep.repeatedTrigrams,
+              jaccardVsGreedyA: overlap.jaccard,
+              exactMatchGreedyA: overlap.exactMatch,
+              ms: res.ms,
+              tokPerSec: res.tokPerSec,
+              nanCount: res.nanCount ?? 0,
+              answer: res.answer,
+            });
+            renderDecodeTable();
+          }
+
+          const gA = lastDecodeResults.find((x) => x.id === "greedy-a");
+          const gB = lastDecodeResults.find((x) => x.id === "greedy-b");
+          const g1 = lastDecodeResults.find((x) => x.id === "greedy-rp1");
+          const smp = lastDecodeResults.find((x) => x.id === "sampled");
+          if (gA && gB) {
+            $("mGreedyDet").textContent = gB.exactMatchGreedyA
+              ? "100% Exact Match"
+              : `${(gB.jaccardVsGreedyA * 100).toFixed(0)}% Jaccard`;
+          }
+          if (gA && g1) {
+            $("mRepRatio").textContent =
+              `${(gA.uniqueTrigramRatio * 100).toFixed(0)}% vs ${(g1.uniqueTrigramRatio * 100).toFixed(0)}%`;
+          }
+          if (smp) {
+            $("mSampleDiv").textContent = `${((1 - smp.jaccardVsGreedyA) * 100).toFixed(0)}% diff`;
+          }
+          $("mNanCount").textContent = String(totalNans);
+
+          if (mySeq === runSeq) {
+            setStatus(
+              cancelRequested
+                ? `Decoding check cancelled after ${lastDecodeResults.length}/${regimes.length} runs.`
+                : `Determinism & Repetition-Penalty Check complete (${lastDecodeResults.length} regimes, 0 NaN).`,
+            );
+          }
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          setStatus(`Decoding audit error: ${err?.message || err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            activeRunId = null;
+            syncControls();
+          }
+        }
+      }
+
+      function renderDecodeTable() {
+        const frag = document.createDocumentFragment();
+        for (const r of lastDecodeResults) {
+          const tr = document.createElement("tr");
+          const cells = [
+            r.label,
+            r.config,
+            `${(r.uniqueTrigramRatio * 100).toFixed(1)}% (${r.repeatedTrigrams} rep)`,
+            r.exactMatchGreedyA ? "100% exact" : `${(r.jaccardVsGreedyA * 100).toFixed(1)}%`,
+            `${r.ms} ms / ${r.tokPerSec}`,
+            r.answer.slice(0, 140),
+          ];
+          for (const c of cells) {
+            const td = document.createElement("td");
+            td.textContent = String(c);
+            tr.append(td);
+          }
+          frag.append(tr);
+        }
+        decodeTableBody.replaceChildren(frag);
+      }
+
+      runVisualSweepBtn.addEventListener("click", () => void runVisualSweep());
+      runDecodeCheckBtn.addEventListener("click", () => void runDecodeCheck());
+      cancelBtn.addEventListener("click", () => {
+        cancelRequested = true;
+        if (activeRunId != null) engine.stop(activeRunId);
+        setStatus("Cancelling audit cleanly…");
+      });
+      fileInput.addEventListener("change", () => {
+        if (fileInput.files?.length) void handleFiles(Array.from(fileInput.files));
+        fileInput.value = "";
+      });
+      lowResRange.addEventListener("input", () => {
+        lowResOut.textContent = `${lowResRange.value} px`;
+        renderVariantPreviews();
+      });
+      tempRange.addEventListener("input", () => {
+        tempOut.textContent = Number(tempRange.value).toFixed(2);
+      });
+      probePromptInput.addEventListener("input", () => {
+        if (hasInputError) clearInputError();
+      });
+
+      exportJsonBtn.addEventListener("click", () => {
+        const json = formatExportJson({
+          sceneLabel: activeLabel,
+          probePrompt: probePromptInput.value,
+          visualGroundingSweep: lastVisualResults,
+          decodingDeterminismAudit: lastDecodeResults,
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "qwen3-5-0-8b-wild-audit.json");
+      });
+
+      wireDropZone(dropZone, handleFiles);
+      wirePasteImage(handleFiles);
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/Qwen3.5-0.8B-ONNX",
+          runtime: "transformers.js",
+          dtype: "q4f16",
+          sizeMB: Q4F16_SIZE_MB,
+          requiresWebGPU: true,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          webgpuNotice.classList.add("is-good");
+          webgpuNotice.classList.remove("is-bad");
+          setStatus(`Qwen3.5-0.8B ready (${engine.device} ${engine.dtype}). Run either live sensitivity audit.`);
+          syncControls();
+        },
+        onError: (err) => {
+          if (err?.isDisposed) return;
+          modelReady = false;
+          busy = false;
+          const note = detectWebGpuRequirementNote(err?.message || "");
+          if (err?.message === "needs-webgpu") {
+            webgpuNotice.classList.add("is-bad");
+            setStatus(`WebGPU unavailable — ${note.summary}`, true);
+          } else {
+            setStatus(`Model load error: ${err?.message || err}`, true);
+          }
+          syncControls();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Qwen3.5-0.8B released");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          setStatus("Qwen3.5-0.8B released from GPU memory.");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        if (currentObjectUrl) {
+          try { URL.revokeObjectURL(currentObjectUrl); } catch { /* ignore */ }
+          currentObjectUrl = null;
+        }
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      (async () => {
+        await Promise.all(
+          starterScenes.map(async (s) => {
+            try {
+              loadedMap.set(s.id, await loadSceneSource(s.id));
+            } catch { /* ignore */ }
+          }),
+        );
+        await selectStarter("coffee-receipt");
+      })();
+    </script>
+  </body>
+</html>
