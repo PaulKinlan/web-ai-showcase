@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/marqo-fashionsiglip/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/marqo-fashionsiglip/multi-model/" />
+    <title>Multi-model: SegFormer-B0 Clothes → Marqo-FashionSigLIP Background-Stripped Tagging · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Chain two on-device workers: Stage 1 Xenova/segformer_b0_clothes (4.4 MB q8 CPU WASM, MIT, reusing the built segformer-b0-clothes worker) isolates the garment pixel mask, Stage 2 Marqo/marqo-fashionSigLIP (Apache-2.0, WebGPU q4f16 165.0 MB / CPU WASM int8 207.5 MB) compares whole-image vs background-stripped tag scores and target-apparel margin."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../fashion.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🧩</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">Marqo-FashionSigLIP</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Multi-model</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Marqo-FashionSigLIP use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Calibration &amp; Attributes</a>
+      <a href="../practical/">Practical: SKU Facet Auto-Tagger</a>
+      <a href="../wild/">Wild: 5-Regime Stress Suite</a>
+      <a href="./" aria-current="page">Multi-model: SegFormer → FashionSigLIP</a>
+    </nav>
+
+    <header class="fs-header">
+      <p class="eyebrow">Multi-model · 2 independent Web Workers · SegFormer-B0 Clothes 4.4 MB q8 (MIT) → Marqo-FashionSigLIP 165.0 / 207.5 MB (Apache-2.0)</p>
+      <h1>SegFormer-B0 Clothes → Marqo-FashionSigLIP: does stripping the background lift the tag?</h1>
+      <p class="lede">
+        <strong>Stage 1</strong> — <code>Xenova/segformer_b0_clothes</code> (4.4 MB q8 CPU WASM on the shared
+        Transformers.js 3.7.5, reusing the built <code>models/segformer-b0-clothes/worker.js</code>) labels every pixel and
+        isolates the garment mask. <strong>Stage 2</strong> — <code>Marqo/marqo-fashionSigLIP</code> scores the
+        <strong>raw whole image</strong> and the <strong>background-stripped garment</strong> against the same tagbank,
+        so you can measure exactly how much the clutter was costing the target apparel margin.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="fs-loader-bar">
+        <div data-model-pack></div>
+        <p id="status" class="status" role="status" aria-live="polite" style="margin-top: 0.45rem">Loading starter apparel scene…</p>
+      </div>
+
+      <section class="fs-studio-wrap" aria-labelledby="stage-h">
+        <div class="fs-studio">
+          <div class="fs-col">
+            <div class="fs-card" id="drop-zone">
+              <h2 id="stage-h">Raw whole image vs Stage-1 garment-isolated input</h2>
+              <div class="fs-two">
+                <div class="fs-pane">
+                  <h3>Raw input + Stage-1 kept mask</h3>
+                  <canvas id="raw-canvas" width="384" height="384" role="img" aria-label="Raw input image with the Stage 1 garment mask highlighted"></canvas>
+                </div>
+                <div class="fs-pane">
+                  <h3>Background stripped (neutral gray fill)</h3>
+                  <canvas id="iso-canvas" width="320" height="320" role="img" aria-label="Garment isolated by Stage 1 with the background replaced by neutral gray"></canvas>
+                </div>
+              </div>
+              <div class="fs-toolbar">
+                <button type="button" id="run-btn" disabled>Run 2-stage pipeline</button>
+                <button type="button" id="bench-btn" class="secondary" disabled>Benchmark all 5 scenes</button>
+                <button type="button" id="export-csv-btn" class="secondary" disabled>Export CSV</button>
+                <button type="button" id="export-json-btn" class="secondary" disabled>Export JSON</button>
+              </div>
+            </div>
+
+            <div class="fs-card">
+              <h2>Target-apparel margin</h2>
+              <div class="fs-metrics">
+                <div class="fs-metric"><span>Target tag</span><strong id="m-target">–</strong></div>
+                <div class="fs-metric"><span>Raw margin</span><strong id="m-raw">–</strong></div>
+                <div class="fs-metric"><span>Isolated margin</span><strong id="m-iso">–</strong></div>
+                <div class="fs-metric"><span>Margin lift</span><strong id="m-lift">–</strong></div>
+                <div class="fs-metric"><span>Target cosine Δ</span><strong id="m-cos">–</strong></div>
+                <div class="fs-metric"><span>NaN count</span><strong id="m-nan">–</strong></div>
+              </div>
+              <div class="fs-two" style="margin-top: 0.75rem">
+                <div class="fs-pane">
+                  <h3>Raw whole-image scores</h3>
+                  <div class="fs-bars" id="raw-bars"><p class="muted fs-empty">Run the pipeline.</p></div>
+                </div>
+                <div class="fs-pane">
+                  <h3>Garment-isolated scores</h3>
+                  <div class="fs-bars" id="iso-bars"><p class="muted fs-empty">Run the pipeline.</p></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="fs-col" aria-label="Scene, context and isolation controls">
+            <div class="fs-card">
+              <h2>Scene &amp; context</h2>
+              <div class="sample-strip" id="sample-strip" role="group" aria-label="Rights-cleared starter apparel scenes"></div>
+              <div class="fs-toolbar">
+                <label class="fs-upload-btn" id="upload-label">
+                  <span>Upload local photo…</span>
+                  <input id="file-input" type="file" accept="image/*" data-no-media-enhance aria-label="Upload a local outfit photo" />
+                </label>
+              </div>
+              <div class="fs-field-grid" style="margin-top: 0.65rem">
+                <div class="fs-field">
+                  <label for="context-select">Background context</label>
+                  <select id="context-select">
+                    <option value="street" selected>Busy street plate (58% paste)</option>
+                    <option value="none">Original photo only</option>
+                  </select>
+                </div>
+                <div class="fs-field">
+                  <label for="iso-select">Stage-1 isolation</label>
+                  <select id="iso-select">
+                    <option value="target" selected>Target garment classes</option>
+                    <option value="all">All garment classes</option>
+                  </select>
+                </div>
+                <div class="fs-field">
+                  <label for="target-select">Target apparel tag</label>
+                  <select id="target-select"></select>
+                </div>
+              </div>
+              <figure style="margin: 0.75rem 0 0">
+                <img id="street-plate" src="../../../media/assets/city-street.webp" width="160" height="240" alt="Busy Evora street scene used only as the cluttered background plate (no identifiable people)" style="inline-size: 110px; block-size: auto; border-radius: 4px; border: 1px solid var(--border)" />
+                <figcaption class="muted fs-mono" style="margin-top: 0.3rem">Background plate (ledgered media asset).</figcaption>
+              </figure>
+            </div>
+            <div class="fs-card">
+              <h2>Stage telemetry</h2>
+              <dl class="fs-kv">
+                <dt>Stage 1</dt><dd id="t-s1">–</dd>
+                <dt>Mask</dt><dd id="t-mask">–</dd>
+                <dt>Stage 2</dt><dd id="t-s2">–</dd>
+                <dt>Total</dt><dd id="t-total">–</dd>
+              </dl>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="bench-h" style="margin-top: 1rem">
+        <h2 id="bench-h" style="margin-top: 0; border: 0; padding: 0">Does it always help? Lift across every starter scene</h2>
+        <p class="muted" style="max-inline-size: 76ch">
+          Background stripping is not free: a tight class mask can also throw away context the tag depends on. The
+          benchmark runs the same 2-stage pipeline on all five scenes with the current context and isolation settings
+          and reports the measured margin lift for each — wins and losses alike.
+        </p>
+        <div id="bench-table"><p class="muted fs-empty">Press “Benchmark all 5 scenes” once both stages are ready.</p></div>
+      </section>
+
+      <section class="panel" aria-labelledby="pack-h" style="margin-top: 1rem">
+        <h2 id="pack-h" style="margin-top: 0; border: 0; padding: 0">Pipeline stage models</h2>
+        <div class="fs-stage-grid">
+          <div class="fs-stage-card">
+            <h3>Stage 1 · SegFormer-B0 Clothes</h3>
+            <p class="muted fs-mono" style="margin: 0 0 0.45rem">Xenova/segformer_b0_clothes · image-segmentation · 4.4 MB q8 · CPU WASM · MIT</p>
+            <div id="loader-s1"></div>
+            <p id="meta-s1" class="muted fs-mono" style="margin: 0.4rem 0 0">Waiting to initialise Stage 1…</p>
+          </div>
+          <div class="fs-stage-card">
+            <h3>Stage 2 · Marqo-FashionSigLIP</h3>
+            <p class="muted fs-mono" style="margin: 0 0 0.45rem" id="s2-plan">Marqo/marqo-fashionSigLIP · zero-shot-image-classification · Apache-2.0</p>
+            <div id="loader-s2"></div>
+            <p id="meta-s2" class="muted fs-mono" style="margin: 0.4rem 0 0">Waiting to initialise Stage 2…</p>
+          </div>
+        </div>
+        <details class="show-code" data-src="../fashion-core.mjs" data-lines="716-764">
+          <summary>Show the code — Component-filtered garment mask from the Stage-1 class map (garmentComponentMask)</summary>
+        </details>
+        <details class="show-code" data-src="../fashion-core.mjs" data-lines="840-852">
+          <summary>Show the code — Raw vs isolated target-apparel margin lift (computeMarginLift)</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../wild/">← Wild</a> ·
+      <a href="../">Back to the Marqo-FashionSigLIP overview</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../../lib/model-loader.js";
+      import {
+        APPAREL_SCENES,
+        applyFashionStress,
+        calibrateScores,
+        computeMarginLift,
+        formatMultiCsv,
+        GARMENT_TAGS,
+        garmentComponentMask,
+        MODEL_REVISION,
+        SEG_CLASS_LABELS,
+        SEG_DTYPE,
+        SEG_REVISION,
+        SEG_SIZE_MB,
+        segClassesForTarget,
+        stripBackground,
+      } from "../fashion-core.mjs";
+      import {
+        buildSceneStrip,
+        detectBackendPlan,
+        exportTextFile,
+        FashionSigLIPEngine,
+        isDisposedError,
+        loadSceneBundle,
+        loadStreetBackground,
+        loadUploadedImageFile,
+        markActiveScene,
+        prepareWorkingCanvas,
+        renderBars,
+        renderRgbaToCanvas,
+        renderTable,
+        revokePendingDownloads,
+        SegFormerStageClient,
+        wireImageDropAndPaste,
+        yieldToMain,
+      } from "../fashion.js";
+
+      const $ = (id) => document.getElementById(id);
+      const segEngine = new SegFormerStageClient();
+      const sigEngine = new FashionSigLIPEngine();
+      const statusEl = $("status");
+      const prompts = GARMENT_TAGS.map((t) => t.prompt);
+
+      let s1Ready = false;
+      let s2Ready = false;
+      let busy = false;
+      let imgSeq = 0;
+      let runSeq = 0;
+      let source = null;
+      let scene = APPAREL_SCENES[3];
+      let currentName = scene.id;
+      let street = null;
+      let last = null;
+
+      function setStatus(text, isError = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", Boolean(isError));
+      }
+
+      function syncControls() {
+        $("run-btn").disabled = !(s1Ready && s2Ready) || busy || !source;
+        $("bench-btn").disabled = !(s1Ready && s2Ready) || busy;
+        $("export-csv-btn").disabled = !last || busy;
+        $("export-json-btn").disabled = !last || busy;
+        $("file-input").disabled = busy;
+        $("upload-label").setAttribute("aria-disabled", String(busy));
+      }
+
+      $("target-select").replaceChildren(
+        ...GARMENT_TAGS.map((t) => {
+          const o = document.createElement("option");
+          o.value = t.id;
+          o.textContent = t.label;
+          return o;
+        }),
+      );
+
+      function composedInput() {
+        if (!source) return null;
+        if ($("context-select").value === "street") {
+          return applyFashionStress(source.rgba, source.width, source.height, "street", { background: street });
+        }
+        return { rgba: source.rgba, width: source.width, height: source.height };
+      }
+
+      function drawRaw(input, mask = null) {
+        const out = new Uint8ClampedArray(input.rgba);
+        if (mask) {
+          for (let p = 0; p < mask.length; p++) {
+            if (!mask[p]) {
+              const o = p * 4;
+              out[o] = out[o] * 0.35 + 90;
+              out[o + 1] = out[o + 1] * 0.35 + 90;
+              out[o + 2] = out[o + 2] * 0.35 + 90;
+            }
+          }
+        }
+        renderRgbaToCanvas($("raw-canvas"), out, input.width, input.height);
+      }
+
+      function bars(cal, targetId) {
+        return cal.ranked.map((r) => ({
+          label: `${r.rank}. ${r.label}${r.id === targetId ? " (target)" : ""}`,
+          value: r.softmax,
+          detail: `${(r.softmax * 100).toFixed(1)}% · cos ${r.cosine.toFixed(4)}`,
+          emphasis: r.id === targetId,
+          tone: r.id === targetId ? "alt" : undefined,
+        }));
+      }
+
+      async function computePipeline(src, targetId, isoMode, contextMode) {
+        const input = contextMode === "street"
+          ? applyFashionStress(src.rgba, src.width, src.height, "street", { background: street })
+          : { rgba: src.rgba, width: src.width, height: src.height };
+        const seg = await segEngine.segment({ rgba: input.rgba, width: input.width, height: input.height, inputSize: 512 });
+        await yieldToMain();
+        let classes = segClassesForTarget(targetId, isoMode);
+        let m = garmentComponentMask(seg.classMap, seg.width, seg.height, classes, 0.25);
+        let fellBack = false;
+        if (m.keptPixels < input.width * input.height * 0.005 && isoMode === "target") {
+          classes = segClassesForTarget(targetId, "all");
+          m = garmentComponentMask(seg.classMap, seg.width, seg.height, classes, 0.25);
+          fellBack = true;
+        }
+        if (m.keptPixels === 0) throw new Error("Stage 1 found no garment pixels — try another scene, target or isolation mode.");
+        const iso = stripBackground({ rgba: input.rgba, width: input.width, height: input.height, mask: m.mask });
+        await yieldToMain();
+        const out = await sigEngine.score(
+          [
+            { rgba: input.rgba, width: input.width, height: input.height },
+            { rgba: iso.rgba, width: iso.width, height: iso.height },
+          ],
+          prompts,
+        );
+        const rawCal = calibrateScores(out.results[0].cosines, GARMENT_TAGS);
+        const isoCal = calibrateScores(out.results[1].cosines, GARMENT_TAGS);
+        const lift = computeMarginLift(rawCal, isoCal, targetId);
+        const nan = seg.nanCount + out.nanCount + rawCal.nanCount + isoCal.nanCount;
+        return { input, seg, m, iso, out, rawCal, isoCal, lift, nan, classes, fellBack };
+      }
+
+      async function runPipeline() {
+        if (!(s1Ready && s2Ready) || !source || busy) return;
+        const myRun = ++runSeq;
+        const myImg = imgSeq;
+        busy = true;
+        syncControls();
+        const t0 = performance.now();
+        try {
+          const targetId = $("target-select").value;
+          const isoMode = $("iso-select").value;
+          const contextMode = $("context-select").value;
+          drawRaw(composedInput());
+          setStatus("Stage 1 → Stage 2: segmenting the garment, then scoring raw vs isolated…");
+          const r = await computePipeline(source, targetId, isoMode, contextMode);
+          if (myRun !== runSeq || myImg !== imgSeq) return;
+          const { input, seg, m, iso, out, rawCal, isoCal, lift, nan, classes, fellBack } = r;
+          drawRaw(input, m.mask);
+          renderRgbaToCanvas($("iso-canvas"), iso.rgba, iso.width, iso.height);
+          $("t-s1").textContent = `${seg.elapsedMs} ms · ${seg.device} ${seg.dtype} · logits ${JSON.stringify(seg.logitsDims)} · nanCount=${seg.nanCount}`;
+          $("t-mask").textContent = `${classes.map((c) => SEG_CLASS_LABELS[c]).join(" + ")}${fellBack ? " (no target pixels → all garments)" : ""} · kept ${iso.keptPct.toFixed(1)}% of frame · ${m.keptComponents}/${m.components} components`;
+          last = { lift, rawCal, isoCal, seg, out, targetId, isoMode, context: contextMode, keptPct: iso.keptPct, nan };
+          renderBars($("raw-bars"), bars(rawCal, targetId));
+          renderBars($("iso-bars"), bars(isoCal, targetId));
+          $("m-target").textContent = lift.targetLabel;
+          $("m-raw").textContent = `${lift.raw.marginPp.toFixed(1)} pp (#${lift.raw.rank})`;
+          $("m-iso").textContent = `${lift.isolated.marginPp.toFixed(1)} pp (#${lift.isolated.rank})`;
+          const liftEl = $("m-lift");
+          liftEl.textContent = `${lift.liftPp >= 0 ? "+" : ""}${lift.liftPp.toFixed(1)} pp`;
+          liftEl.className = lift.lifted ? "fs-good" : "fs-warn";
+          $("m-cos").textContent = `${lift.cosineLift >= 0 ? "+" : ""}${lift.cosineLift.toFixed(4)}`;
+          $("m-nan").textContent = String(nan);
+          $("t-s2").textContent = `${out.results[0].visionMs} + ${out.results[1].visionMs} ms vision · ${out.device} ${out.dtype} · text ${out.textEncoded ? `${out.textMs} ms` : "cached"}`;
+          const total = Math.round(performance.now() - t0);
+          $("t-total").textContent = `${total} ms end-to-end`;
+          setStatus(
+            `${lift.lifted ? "Background removal lifted" : "Background removal did not lift"} the ${lift.targetLabel} margin: ${lift.raw.marginPp.toFixed(1)} → ${lift.isolated.marginPp.toFixed(1)} pp (${lift.liftPp >= 0 ? "+" : ""}${lift.liftPp.toFixed(1)} pp) · ${total} ms · nanCount=${nan}.`,
+          );
+        } catch (err) {
+          if (isDisposedError(err)) return;
+          setStatus(`Pipeline failed: ${err?.message || err}`, true);
+        } finally {
+          if (myRun === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runBenchmark() {
+        if (!(s1Ready && s2Ready) || busy) return;
+        const myRun = ++runSeq;
+        busy = true;
+        syncControls();
+        const isoMode = $("iso-select").value;
+        const contextMode = $("context-select").value;
+        const rows = [];
+        let lifted = 0;
+        let nan = 0;
+        try {
+          for (const [i, sc] of APPAREL_SCENES.entries()) {
+            setStatus(`Benchmark ${i + 1}/${APPAREL_SCENES.length}: ${sc.label}…`);
+            const b = await loadSceneBundle(sc, 3, 384);
+            const r = await computePipeline(b, sc.target, isoMode, contextMode);
+            if (myRun !== runSeq) return;
+            nan += r.nan;
+            if (r.lift.lifted) lifted += 1;
+            rows.push([
+              sc.label,
+              r.lift.targetLabel,
+              `${r.lift.raw.marginPp.toFixed(1)} pp (#${r.lift.raw.rank})`,
+              `${r.lift.isolated.marginPp.toFixed(1)} pp (#${r.lift.isolated.rank})`,
+              `${r.lift.liftPp >= 0 ? "+" : ""}${r.lift.liftPp.toFixed(1)} pp`,
+              `${r.iso.keptPct.toFixed(1)}%`,
+            ]);
+            renderTable($("bench-table"), {
+              caption: `Raw vs garment-isolated target margin (${contextMode === "street" ? "busy street context" : "original photo"}, ${isoMode === "target" ? "target classes" : "all garments"})`,
+              columns: ["Scene", "Target", "Raw margin", "Isolated margin", "Lift", "Kept"],
+              rows,
+            });
+            await yieldToMain();
+          }
+          setStatus(`Benchmark done: background removal lifted the target margin on ${lifted} of ${rows.length} scenes · nanCount=${nan}.`);
+        } catch (err) {
+          if (isDisposedError(err)) return;
+          setStatus(`Benchmark failed: ${err?.message || err}`, true);
+        } finally {
+          if (myRun === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function applyBundle(b, name, sc) {
+        imgSeq += 1;
+        runSeq += 1;
+        busy = false;
+        source = b;
+        scene = sc;
+        currentName = name;
+        last = null;
+        if (sc?.target) $("target-select").value = sc.target;
+        markActiveScene($("sample-strip"), sc?.id || "");
+        drawRaw(composedInput());
+        syncControls();
+        if (s1Ready && s2Ready) await runPipeline();
+        else setStatus(`Loaded ${sc ? sc.label : name}. Initialise both stages in the pack bar above to run the pipeline.`);
+      }
+
+      async function selectScene(sc) {
+        const my = ++imgSeq;
+        try {
+          const b = await loadSceneBundle(sc, 3, 384);
+          if (my !== imgSeq) return;
+          await applyBundle(b, sc.id, sc);
+        } catch (err) {
+          setStatus(`Could not load starter scene: ${err?.message || err}`, true);
+        }
+      }
+
+      $("run-btn").addEventListener("click", () => runPipeline());
+      $("bench-btn").addEventListener("click", () => runBenchmark());
+      for (const id of ["context-select", "iso-select", "target-select"]) {
+        $(id).addEventListener("change", () => {
+          if (id === "context-select") drawRaw(composedInput());
+          if (s1Ready && s2Ready) runPipeline();
+        });
+      }
+      $("export-csv-btn").addEventListener("click", () => {
+        if (!last) return;
+        const bytes = exportTextFile(formatMultiCsv(last.lift, last.rawCal, last.isoCal), `${currentName}-segformer-fashionsiglip.csv`, "text/csv;charset=utf-8");
+        setStatus(`Exported formula-safe raw-vs-isolated CSV (${bytes} bytes).`);
+      });
+      $("export-json-btn").addEventListener("click", () => {
+        if (!last) return;
+        const payload = {
+          pipeline: ["Xenova/segformer_b0_clothes", "Marqo/marqo-fashionSigLIP"],
+          stage1: { model: "Xenova/segformer_b0_clothes", revision: SEG_REVISION, dtype: SEG_DTYPE, license: "mit", elapsedMs: last.seg.elapsedMs, nanCount: last.seg.nanCount },
+          stage2: { model: "Marqo/marqo-fashionSigLIP", revision: MODEL_REVISION, license: "apache-2.0", device: last.out.device, dtype: last.out.dtype },
+          source: currentName,
+          context: last.context,
+          isolation: last.isoMode,
+          keptPct: last.keptPct,
+          lift: last.lift,
+          raw: last.rawCal.ranked.map((r) => ({ tag: r.label, softmax: r.softmax, cosine: r.cosine })),
+          isolated: last.isoCal.ranked.map((r) => ({ tag: r.label, softmax: r.softmax, cosine: r.cosine })),
+          nanCount: last.nan,
+        };
+        const bytes = exportTextFile(JSON.stringify(payload, null, 2), `${currentName}-segformer-fashionsiglip.json`, "application/json;charset=utf-8");
+        setStatus(`Exported pipeline JSON (${(bytes / 1024).toFixed(1)} KB).`);
+      });
+
+      wireImageDropAndPaste({
+        dropZone: $("drop-zone"),
+        fileInput: $("file-input"),
+        onFiles: async (files) => {
+          try {
+            const { img, name } = await loadUploadedImageFile(files[0]);
+            await applyBundle(prepareWorkingCanvas(img, 384), name.replace(/\.[^.]+$/, ""), null);
+          } catch (err) {
+            setStatus(err?.message || String(err), true);
+          }
+        },
+      });
+
+      buildSceneStrip($("sample-strip"), { activeId: scene.id, depthFromRoot: 3, onPick: (s) => selectScene(s) });
+      try {
+        street = await loadStreetBackground(3, 384);
+      } catch (err) {
+        setStatus(`Street plate unavailable (${err?.message || err}); using a procedural stripe plate.`, true);
+      }
+      selectScene(scene);
+
+      const plan = await detectBackendPlan();
+      sigEngine.setPlan(plan);
+      $("s2-plan").textContent = `Marqo/marqo-fashionSigLIP · zero-shot-image-classification · ${plan.label} · ${plan.sizeMB.toFixed(1)} MB · Apache-2.0`;
+
+      const loaderS1 = createModelLoader({
+        mount: $("loader-s1"),
+        label: "Stage 1 · SegFormer-B0 Clothes",
+        group: false,
+        model: {
+          modelId: "Xenova/segformer_b0_clothes",
+          runtime: "transformers.js",
+          dtype: SEG_DTYPE,
+          revision: SEG_REVISION,
+          sizeMB: SEG_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => segEngine.load(onProgress),
+        onReady: () => {
+          s1Ready = true;
+          $("meta-s1").textContent = "Ready · shared Transformers.js 3.7.5 · CPU WASM · q8 · 4.4 MB";
+          syncControls();
+          if (s2Ready && source && !busy) runPipeline();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          s1Ready = false;
+          busy = false;
+          segEngine.dispose("Stage 1 SegFormer-B0 released");
+        },
+        onDispose: () => {
+          s1Ready = false;
+          $("meta-s1").textContent = "Released from memory (weights cached locally; Stage 2 unaffected).";
+          syncControls();
+          setStatus(s2Ready ? "Stage 1 (SegFormer-B0 Clothes) released from memory. Stage 2 (Marqo-FashionSigLIP) remains Ready." : "Stage 1 (SegFormer-B0 Clothes) released from memory.");
+        },
+      });
+
+      const loaderS2 = createModelLoader({
+        mount: $("loader-s2"),
+        label: "Stage 2 · Marqo-FashionSigLIP",
+        group: false,
+        model: {
+          modelId: "Marqo/marqo-fashionSigLIP",
+          runtime: "transformers.js",
+          dtype: plan.dtype,
+          revision: MODEL_REVISION,
+          sizeMB: plan.sizeMB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => sigEngine.load(onProgress),
+        onReady: () => {
+          s2Ready = true;
+          $("meta-s2").textContent = `Ready · local Transformers.js 4.3.2 · ${plan.label} · ${plan.sizeMB.toFixed(1)} MB`;
+          syncControls();
+          if (s1Ready && source && !busy) runPipeline();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          s2Ready = false;
+          busy = false;
+          sigEngine.dispose("Stage 2 Marqo-FashionSigLIP released");
+        },
+        onDispose: () => {
+          s2Ready = false;
+          $("meta-s2").textContent = "Released from memory (weights cached locally; Stage 1 unaffected).";
+          syncControls();
+          setStatus(s1Ready ? "Stage 2 (Marqo-FashionSigLIP) released from memory. Stage 1 (SegFormer-B0 Clothes) remains Ready." : "Stage 2 (Marqo-FashionSigLIP) released from memory.");
+        },
+      });
+
+      createModelPack({
+        mount: document.querySelector("[data-model-pack]"),
+        loaders: [loaderS1, loaderS2],
+        tuckIndividual: true,
+        title: "SegFormer-B0 Clothes + Marqo-FashionSigLIP Pipeline Pack",
+      });
+
+      window.addEventListener("pagehide", () => {
+        segEngine.dispose("Page unloading");
+        sigEngine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+    </script>
+  </body>
+</html>
