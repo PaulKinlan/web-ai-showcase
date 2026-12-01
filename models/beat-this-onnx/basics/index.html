@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/beat-this-onnx/basics/" />
+    <meta property="og:url" content="https://webai.show/models/beat-this-onnx/basics/" />
+    <title>Basics: 3/4 vs 4/4 vs 5/4 Meter &amp; Peak-Picking Ablation — Beat This! ONNX · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare Beat This! ONNX (musetric/beat-this-onnx, MIT) across 3/4 Waltz, 4/4 Groove, and 5/4 Odd-Meter downbeat grouping, and ablate peak-picking logit threshold and refractory-window width live on 50 fps logits."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../beat-this.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🎼</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">beat-this-onnx</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">basics</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">use case · basics · 3/4 vs 4/4 vs 5/4 downbeat grouping &amp; refractory-window ablation · WebGPU + CPU WASM</p>
+      <h1>Basics: <em>Meter Grouping &amp; Peak-Picking Ablation</em></h1>
+      <p class="lede">
+        Beat This! ships with <strong>no HMM post-processor</strong>: it predicts sharp 50 fps logits and relies on a
+        local-maximum peak picker (<code>threshold = 0.0</code>, <code>peakRadius = 3</code> frames = 60 ms refractory
+        window). Run <strong>3/4 Waltz</strong>, <strong>4/4 Groove</strong>, and <strong>5/4 Odd-Meter</strong> side by
+        side and interactively sweep threshold &amp; min-distance on the live logits.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Beat This! ONNX use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics · Meter &amp; Peak Picking</a>
+      <a href="../practical/">Practical · DJ Stem Indexer</a>
+      <a href="../wild/">Wild · Rhythm Stress Suite</a>
+      <a href="../multi-model/">Multi-model · Beat This! → Basic Pitch</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="loader-h">
+        <h2 id="loader-h" style="margin-top:0">1 · Beat This! ONNX worker (warm Cache Storage auto-init)</h2>
+        <div id="model-loader"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="meter-h">
+        <h2 id="meter-h" style="margin-top:0">2 · 3/4 Waltz vs 4/4 Groove vs 5/4 Odd-Meter Downbeat Grouping</h2>
+        <div class="bt-row">
+          <button id="sweepBtn" type="button" disabled>Run 3/4 vs 4/4 vs 5/4 Comparison Sweep</button>
+          <div class="bt-row" id="meterBar" role="group" aria-label="Select meter groove to inspect peak picking" style="margin:0"></div>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite">
+          Initialise Beat This! ONNX above (auto-inits from Cache Storage on returning visits) to compare meters.
+        </p>
+
+        <div class="bt-legend" aria-hidden="true">
+          <span class="bt-legend-item"><span class="bt-swatch"></span>Bar-1 Downbeat</span>
+          <span class="bt-legend-item"><span class="bt-swatch good"></span>Regular Beat</span>
+        </div>
+
+        <canvas
+          id="groupingCanvas"
+          class="bt-canvas-tall"
+          width="820"
+          height="200"
+          role="img"
+          aria-label="Bar-grouping timeline comparing 3/4 Waltz, 4/4 Groove, and 5/4 Odd-Meter downbeat positions"
+        ></canvas>
+
+        <div class="bt-table-wrap" style="margin-block-start:0.8rem">
+          <table class="bt-table">
+            <caption class="bt-sr-only">3/4 vs 4/4 vs 5/4 meter detection results from Beat This! ONNX</caption>
+            <thead>
+              <tr>
+                <th scope="col">Groove</th>
+                <th scope="col">True Meter / BPM</th>
+                <th scope="col">Detected Meter</th>
+                <th scope="col">Detected BPM</th>
+                <th scope="col">Beats / Downbeats</th>
+                <th scope="col">Bar Grouping</th>
+                <th scope="col">Infer · NaN</th>
+              </tr>
+            </thead>
+            <tbody id="meterTableBody">
+              <tr>
+                <td colspan="7" class="muted">Run the 3/4 vs 4/4 vs 5/4 sweep above to inspect live downbeat grouping.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="ablation-h">
+        <h2 id="ablation-h" style="margin-top:0">3 · Peak-Picking Threshold &amp; Refractory-Window (Min-Distance) Ablation</h2>
+        <p class="muted" style="margin-top:0">
+          Re-runs <code>postprocessBeatLogits()</code> instantaneously on the live cached <code>[1, 1500]</code> logits of
+          the selected groove — proving why <code>threshold = 0.0</code> and <code>radius = 3 frames (60 ms)</code> prevent
+          both double-triggering and missed offbeats.
+        </p>
+
+        <div class="bt-sliders">
+          <div class="bt-slider-box">
+            <div class="bt-slider-head">
+              <label for="thrSlider">Logit Threshold</label>
+              <strong id="thrVal">0.0 (σ=0.50)</strong>
+            </div>
+            <input id="thrSlider" type="range" min="-8.0" max="8.0" step="0.5" value="0.0" />
+          </div>
+          <div class="bt-slider-box">
+            <div class="bt-slider-head">
+              <label for="radSlider">Refractory Radius (Min-Distance)</label>
+              <strong id="radVal">3 frames (60 ms · k=7)</strong>
+            </div>
+            <input id="radSlider" type="range" min="1" max="12" step="1" value="3" />
+          </div>
+          <div class="bt-slider-box">
+            <div class="bt-slider-head">
+              <label for="dedupSlider">Peak Deduplicate Width</label>
+              <strong id="dedupVal">1 frame (20 ms)</strong>
+            </div>
+            <input id="dedupSlider" type="range" min="0" max="4" step="1" value="1" />
+          </div>
+        </div>
+
+        <div class="bt-row">
+          <button id="presetDefaultBtn" type="button" class="secondary">Default (0.0 · 60 ms)</button>
+          <button id="presetPermissiveBtn" type="button" class="secondary">Permissive (-5.5 · 20 ms)</button>
+          <button id="presetStrictBtn" type="button" class="secondary">Strict (+6.5 · 200 ms)</button>
+        </div>
+
+        <canvas
+          id="ablationLogitsCanvas"
+          class="bt-canvas-tall"
+          width="820"
+          height="210"
+          role="img"
+          aria-label="50 fps beat and downbeat logits with live interactive threshold line"
+        ></canvas>
+
+        <div id="beatCellStrip" class="bt-bar-strip" aria-label="Detected beat sequence with highlighted Bar-1 downbeats"></div>
+
+        <div class="bt-table-wrap" style="margin-block-start:0.8rem">
+          <table class="bt-table">
+            <caption class="bt-sr-only">Peak-picking refractory-window ablation metrics on live logits</caption>
+            <thead>
+              <tr>
+                <th scope="col">Setting</th>
+                <th scope="col">Threshold / Refractory</th>
+                <th scope="col">Beats</th>
+                <th scope="col">Downbeats</th>
+                <th scope="col">BPM</th>
+                <th scope="col">Meter</th>
+                <th scope="col">IBI Jitter</th>
+              </tr>
+            </thead>
+            <tbody id="ablationBody">
+              <tr>
+                <td colspan="7" class="muted">Select or run a groove above to compare peak-picking settings.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">4 · Inspect peak picking &amp; refractory-window ablation code</h2>
+        <details class="show-code" data-src="../beat-this-core.mjs" data-lines="751-890">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>beat-this-core.mjs</code> — <code>postprocessBeatLogits()</code> (parabolic peak picking &amp; bar grouping)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../beat-this-core.mjs" data-lines="892-920">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>beat-this-core.mjs</code> — <code>runPeakPickingAblation()</code> (threshold &amp; min-distance comparison)</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      <a href="https://huggingface.co/musetric/beat-this-onnx" target="_blank" rel="noopener">musetric/beat-this-onnx</a>
+      (<strong>MIT</strong>) ·
+      <a href="../">← Back to Overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        FPS,
+        MODEL_DTYPE,
+        MODEL_SIZE_MB,
+        postprocessBeatLogits,
+        runPeakPickingAblation,
+        synthesizeGroovePreset,
+      } from "../beat-this-core.mjs";
+      import {
+        BeatThisEngine,
+        drawBarGroupingCanvas,
+        drawLogitsCanvas,
+        el,
+        formatDisposeStatus,
+        isDisposedError,
+        yieldToMain,
+      } from "../beat-this.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new BeatThisEngine();
+
+      const METER_SPECS = [
+        { id: "waltz-110", shortLabel: "3/4 Waltz (110)" },
+        { id: "house-120", shortLabel: "4/4 Groove (120)" },
+        { id: "odd-5-4-116", shortLabel: "5/4 Odd-Meter (116)" },
+      ];
+
+      let modelReady = false;
+      let busy = false;
+      let runSeq = 0;
+      let lastDisposeReason = "";
+      let activeMeterId = "waltz-110";
+      const cachedRuns = new Map();
+
+      function setStatus(msg, kind = "") {
+        const s = $("status");
+        s.textContent = msg;
+        s.classList.toggle("ok", kind === "ok");
+        s.classList.toggle("err", kind === "err");
+      }
+
+      function syncControls() {
+        $("sweepBtn").disabled = !modelReady || busy;
+        for (const b of $("meterBar").querySelectorAll("button")) b.disabled = busy;
+      }
+
+      function renderMeterButtons() {
+        const frag = document.createDocumentFragment();
+        for (const spec of METER_SPECS) {
+          const btn = el("button", {
+            type: "button",
+            className: "bt-chip",
+            dataset: { meter: spec.id },
+            "aria-pressed": String(spec.id === activeMeterId),
+            textContent: spec.shortLabel,
+          });
+          btn.addEventListener("click", () => {
+            if (busy) return;
+            activeMeterId = spec.id;
+            for (const b of $("meterBar").querySelectorAll("button")) {
+              b.setAttribute("aria-pressed", String(b.dataset.meter === activeMeterId));
+            }
+            if (cachedRuns.has(spec.id)) {
+              renderAblation();
+            } else if (modelReady) {
+              void runSingleMeter(spec.id);
+            }
+          });
+          frag.append(btn);
+        }
+        $("meterBar").replaceChildren(frag);
+      }
+
+      function renderMeterTable() {
+        const rows = METER_SPECS.map((s) => cachedRuns.get(s.id)).filter(Boolean);
+        drawBarGroupingCanvas(
+          $("groupingCanvas"),
+          rows.map((r) => ({
+            label: r.shortLabel,
+            meterLabel: r.res.analysis.meterLabel,
+            bpm: r.res.analysis.bpm.toFixed(1),
+            beats: r.res.analysis.beats,
+            downbeats: r.res.analysis.downbeats,
+            durationSec: r.res.durationSec,
+          })),
+        );
+
+        const tbody = $("meterTableBody");
+        if (!rows.length) {
+          tbody.replaceChildren(
+            el("tr", {}, el("td", { colspan: 7, className: "muted", textContent: "Run the 3/4 vs 4/4 vs 5/4 sweep above to inspect live downbeat grouping." })),
+          );
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const item of rows) {
+          const a = item.res.analysis;
+          const groupStr = a.barCounts.length ? `[${a.barCounts.join(", ")}]` : "–";
+          frag.append(
+            el(
+              "tr",
+              {},
+              el("th", { scope: "row", textContent: item.built.preset.label }),
+              el("td", { className: "mono", textContent: `${item.built.preset.meter}/4 · ${item.built.preset.bpm} BPM` }),
+              el("td", { className: "mono", textContent: a.meterLabel }),
+              el("td", { className: "mono", textContent: `${a.bpm.toFixed(1)} BPM` }),
+              el("td", { className: "mono", textContent: `${a.beats.length} / ${a.downbeats.length}` }),
+              el("td", { className: "mono", textContent: groupStr }),
+              el("td", { className: "mono", textContent: `${item.res.inferMs} ms (${item.res.device}) · ${item.res.nanCount} NaN` }),
+            ),
+          );
+        }
+        tbody.replaceChildren(frag);
+      }
+
+      function renderAblation() {
+        const thr = Number($("thrSlider").value);
+        const rad = Number($("radSlider").value);
+        const dedup = Number($("dedupSlider").value);
+        const sig = (1 / (1 + Math.exp(-thr))).toFixed(2);
+        $("thrVal").textContent = `${thr.toFixed(1)} (σ=${sig})`;
+        $("radVal").textContent = `${rad} frames (${Math.round((rad * 1000) / FPS)} ms · k=${2 * rad + 1})`;
+        $("dedupVal").textContent = `${dedup} frame${dedup === 1 ? "" : "s"} (${Math.round((dedup * 1000) / FPS)} ms)`;
+
+        const entry = cachedRuns.get(activeMeterId);
+        if (!entry) {
+          drawLogitsCanvas($("ablationLogitsCanvas"), { threshold: thr });
+          $("beatCellStrip").replaceChildren();
+          return;
+        }
+
+        const { res } = entry;
+        drawLogitsCanvas($("ablationLogitsCanvas"), {
+          beatLogits: res.beatLogits,
+          downbeatLogits: res.downbeatLogits,
+          nFrames: res.nFrames,
+          durationSec: res.durationSec,
+          threshold: thr,
+          showMel: true,
+          melData: res.displayMelData,
+          melCols: res.displayMelCols,
+          melBins: res.displayMelBins,
+        });
+
+        const customAnalysis = postprocessBeatLogits(res.beatLogits, res.downbeatLogits, res.nFrames, {
+          durationSec: res.durationSec,
+          peakThreshold: thr,
+          peakRadius: rad,
+          deduplicateWidth: dedup,
+        });
+
+        const stripFrag = document.createDocumentFragment();
+        let barNum = 0;
+        let beatInBar = 0;
+        for (const ev of customAnalysis.beatEvents.slice(0, 32)) {
+          if (ev.isDownbeat) {
+            barNum += 1;
+            beatInBar = 1;
+          } else {
+            beatInBar += 1;
+          }
+          stripFrag.append(
+            el("span", {
+              className: ev.isDownbeat ? "bt-beat-cell is-downbeat" : "bt-beat-cell",
+              textContent: ev.isDownbeat ? `B${barNum}.1` : `${barNum || 1}.${beatInBar}`,
+              title: `${ev.timeSec.toFixed(2)}s (σ=${ev.confidence})`,
+            }),
+          );
+        }
+        $("beatCellStrip").replaceChildren(stripFrag);
+
+        const ablationRows = runPeakPickingAblation(res.beatLogits, res.downbeatLogits, res.nFrames, res.durationSec, {
+          peakThreshold: thr,
+          peakRadius: rad,
+          deduplicateWidth: dedup,
+        });
+
+        const frag = document.createDocumentFragment();
+        for (const row of ablationRows) {
+          frag.append(
+            el(
+              "tr",
+              {},
+              el("th", { scope: "row", textContent: row.label }),
+              el("td", { className: "mono", textContent: `thr ${row.peakThreshold.toFixed(1)} · r=${row.peakRadius} (${row.result.refractoryMs} ms) · d=${row.deduplicateWidth}` }),
+              el("td", { className: "mono", textContent: String(row.result.beats.length) }),
+              el("td", { className: "mono", textContent: String(row.result.downbeats.length) }),
+              el("td", { className: "mono", textContent: row.result.bpm > 0 ? `${row.result.bpm.toFixed(1)} BPM` : "–" }),
+              el("td", { className: "mono", textContent: row.result.meterLabel }),
+              el("td", { className: "mono", textContent: `${row.result.ibiJitterMs} ms` }),
+            ),
+          );
+        }
+        $("ablationBody").replaceChildren(frag);
+      }
+
+      async function runSingleMeter(id) {
+        if (!modelReady || busy) return;
+        const spec = METER_SPECS.find((s) => s.id === id) || METER_SPECS[0];
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        setStatus(`Running Beat This! ONNX on ${spec.shortLabel}…`);
+        try {
+          const built = synthesizeGroovePreset(spec.id);
+          const res = await engine.analyze(built.pcm);
+          if (mySeq !== runSeq || !modelReady) return;
+          cachedRuns.set(spec.id, { ...spec, built, res });
+          renderMeterTable();
+          renderAblation();
+          setStatus(
+            `Tracked ${spec.shortLabel}: ${res.analysis.meterLabel} · ${res.analysis.bpm.toFixed(1)} BPM (${res.inferMs} ms, ${res.nanCount} NaN).`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq === runSeq && !isDisposedError(err)) {
+            setStatus(`Meter run failed: ${err?.message ?? err}`, "err");
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function runComparisonSweep() {
+        if (!modelReady || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        syncControls();
+        let totalNan = 0;
+        let totalMs = 0;
+        try {
+          for (let i = 0; i < METER_SPECS.length; i++) {
+            const spec = METER_SPECS[i];
+            setStatus(`Comparing meters (${i + 1}/${METER_SPECS.length}): running ${spec.shortLabel}…`);
+            const built = synthesizeGroovePreset(spec.id);
+            const res = await engine.analyze(built.pcm);
+            if (mySeq !== runSeq || !modelReady) return;
+            cachedRuns.set(spec.id, { ...spec, built, res });
+            totalNan += res.nanCount || 0;
+            totalMs += res.inferMs || 0;
+            renderMeterTable();
+            if (spec.id === activeMeterId) renderAblation();
+            await yieldToMain();
+          }
+          renderAblation();
+          const summary = METER_SPECS.map((s) => {
+            const r = cachedRuns.get(s.id)?.res?.analysis;
+            return `${s.shortLabel.split(" ")[0]}→${r?.meterLabel || "?"} (${r?.bpm?.toFixed(1) || 0} BPM)`;
+          }).join(" · ");
+          setStatus(
+            `3/4 vs 4/4 vs 5/4 comparison complete in ${totalMs} ms (${totalNan} NaN): ${summary}.`,
+            "ok",
+          );
+        } catch (err) {
+          if (mySeq === runSeq && !isDisposedError(err)) {
+            setStatus(`Meter comparison failed: ${err?.message ?? err}`, "err");
+          }
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("sweepBtn").addEventListener("click", () => void runComparisonSweep());
+      for (const id of ["thrSlider", "radSlider", "dedupSlider"]) {
+        $(id).addEventListener("input", () => renderAblation());
+      }
+      $("presetDefaultBtn").addEventListener("click", () => {
+        $("thrSlider").value = "0.0";
+        $("radSlider").value = "3";
+        $("dedupSlider").value = "1";
+        renderAblation();
+      });
+      $("presetPermissiveBtn").addEventListener("click", () => {
+        $("thrSlider").value = "-5.5";
+        $("radSlider").value = "1";
+        $("dedupSlider").value = "0";
+        renderAblation();
+      });
+      $("presetStrictBtn").addEventListener("click", () => {
+        $("thrSlider").value = "6.5";
+        $("radSlider").value = "10";
+        $("dedupSlider").value = "2";
+        renderAblation();
+      });
+
+      renderMeterButtons();
+      renderAblation();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        label: "Beat This! ONNX (WebGPU / CPU WASM)",
+        model: {
+          modelId: "musetric/beat-this-onnx",
+          runtime: "onnxruntime-web",
+          dtype: MODEL_DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (cachedRuns.size === 0 && !busy) void runComparisonSweep();
+        },
+        onError: (err) => {
+          modelReady = false;
+          syncControls();
+          if (!isDisposedError(err)) setStatus(`Model load failed: ${err?.message ?? err}`, "err");
+        },
+        dispose: async (_inst, reason) => {
+          lastDisposeReason = reason || "";
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose(reason || "Beat This! ONNX released from memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          syncControls();
+          const msg = formatDisposeStatus("Beat This! ONNX", lastDisposeReason);
+          if (msg) setStatus(msg);
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        engine.dispose("Page unloading");
+      });
+    </script>
+  </body>
+</html>
