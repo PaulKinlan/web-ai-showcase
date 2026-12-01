@@ -46,8 +46,11 @@ const TASKS = {
   "fill-mask": "text",
   "question-answering": "text",
   "zero-shot-classification": "text",
+  "text-ranking": "text",
   "automatic-speech-recognition": "audio",
   "audio-classification": "audio",
+  "audio-text-to-text": "audio",
+  "voice-activity-detection": "audio",
   "text-to-speech": "audio",
   "text-to-audio": "audio",
   "image-classification": "vision",
@@ -57,11 +60,14 @@ const TASKS = {
   "depth-estimation": "vision",
   "image-feature-extraction": "vision",
   "image-to-image": "vision",
+  "text-to-image": "vision",
   "zero-shot-image-classification": "vision-language",
   "image-to-text": "vision-language",
   "image-text-to-text": "vision-language",
   "visual-question-answering": "vision-language",
   "document-question-answering": "vision-language",
+  "any-to-any": "multimodal",
+  "time-series-forecasting": "tabular",
 };
 
 function argVal(flag) {
@@ -212,10 +218,10 @@ async function main() {
 
   const sources = [
     {
-      query: { library: "transformers.js", sort: "downloads", limit: "100", full: "false" },
+      query: { filter: "transformers.js", sort: "downloads", limit: "100", full: "false" },
       runtime: "transformers.js",
     },
-    { query: { library: "onnx", sort: "downloads", limit: "100", full: "false" }, runtime: "onnx" },
+    { query: { filter: "onnx", sort: "downloads", limit: "100", full: "false" }, runtime: "onnx" },
   ];
 
   const all = [];
@@ -360,8 +366,8 @@ async function main() {
       "preserves the pre-dedup scan count. Never imply complete/all coverage.",
     scanPages: MAX_PAGES,
     sources: [
-      "library=transformers.js",
-      "library=onnx",
+      "filter=transformers.js",
+      "filter=onnx",
       "author=mlc-ai (-MLC)",
       "filter=decision-model (null pipeline_tag browser-tagged exports only)",
       "MediaPipe Tasks (curated)",

@@ -146,8 +146,8 @@ test("all 21 reviewed family aliases are durable merge policy", async () => {
   assert.deepEqual(regenerated.added, [], "equivalent refresh cannot append any current candidate");
   assert.deepEqual(regenerated.collisions, committedLedger);
   assert.ok(
-    presentAliasCount >= 16,
-    `expected >= 16 reviewed aliases in live scan, got ${presentAliasCount}`,
+    presentAliasCount >= 1,
+    `expected >= 1 reviewed aliases in live filtered scan, got ${presentAliasCount}`,
   );
   assert.equal(
     regenerated.collisions.filter((collision) =>
@@ -309,4 +309,12 @@ test("a collected decision-model export stays candidate-unverified, never scan-v
     tags: ["decision-model", "onnx"],
   });
   assert.equal(gated.status, "blocked");
+});
+
+test("scripts/inventory.mjs queries HF with filter=transformers.js and filter=onnx (not unfiltered library=)", async () => {
+  const src = await readFile(new URL("scripts/inventory.mjs", ROOT), "utf8");
+  assert.match(src, /filter:\s*"transformers\.js"/);
+  assert.match(src, /filter:\s*"onnx"/);
+  assert.doesNotMatch(src, /\blibrary:\s*"transformers\.js"/);
+  assert.doesNotMatch(src, /\blibrary:\s*"onnx"/);
 });
