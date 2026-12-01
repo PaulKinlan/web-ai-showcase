@@ -598,6 +598,10 @@ const LOCAL_ICON_SVG_HOSTS = new Set([
   "captions.webai.show",
   "arena.webai.show",
   "arcade.webai.show",
+  "omni.webai.show",
+  "speechllm.webai.show",
+  "scripts.webai.show",
+  "firewall.webai.show",
 ]);
 
 const EXPECTED_SUBDOMAINS = Object.freeze({
@@ -965,6 +969,34 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["text/plain", "text/markdown", "application/json"],
     sampleLocalFile: "app.js",
   },
+  "omni.webai.show": {
+    mount: "/showcases/omni-desk",
+    name: "Multimodal Omni Desk — Gemma 4 E2B Local Text, Vision & Audio Assistant · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["image/*", "audio/*", "text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
+  "speechllm.webai.show": {
+    mount: "/showcases/speech-llm",
+    name: "Speech-to-Text Conversational LLM — Direct Audio-to-LLM Workbench · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "app.js",
+  },
+  "scripts.webai.show": {
+    mount: "/showcases/global-ocr",
+    name: "Global Script & Multi-Orientation OCR Workbench — PP-LCNet + LightOnOCR-2-1B · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "firewall.webai.show": {
+    mount: "/showcases/ai-firewall",
+    name: "Local AI Safety & Privacy Firewall — Pre-Inference Security Gateway · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -1084,8 +1116,10 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
       "foley.webai.show",
       "isolate.webai.show",
       "melody.webai.show",
+      "omni.webai.show",
       "radio.webai.show",
       "scribe.webai.show",
+      "speechllm.webai.show",
       "stems.webai.show",
       "studio.webai.show",
       "tone.webai.show",

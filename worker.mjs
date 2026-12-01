@@ -193,6 +193,19 @@ const FORM_XRAY_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const OMNI_DESK_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "image/*": Object.freeze([".png", ".jpg", ".jpeg", ".webp", ".avif"]),
+      "audio/*": Object.freeze([".wav", ".mp3", ".ogg", ".webm", ".m4a", ".flac"]),
+      "text/plain": Object.freeze([".txt"]),
+      "text/markdown": Object.freeze([".md", ".markdown"]),
+      "application/json": Object.freeze([".json"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -922,6 +935,62 @@ export const SUBDOMAIN_APPS = Object.freeze({
     themeColor: "#3f35e8",
     backgroundColor: "#f9f8f4",
     iconGlyph: "🕹️",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: DOCUMENT_FILE_HANDLERS,
+  }),
+  "omni.webai.show": Object.freeze({
+    host: "omni.webai.show",
+    slug: "omni-desk",
+    mount: "/showcases/omni-desk",
+    name: "Multimodal Omni Desk — Gemma 4 E2B Local Text, Vision & Audio Assistant · Web AI Showcase",
+    shortName: "Omni Desk",
+    description:
+      "100% client-side unified multimodal assistant running Gemma 4 E2B Instruct QAT Mobile ONNX (~2,603.9 MB, Apache-2.0, Transformers.js 4.3.2 on WebGPU) combining live token-streaming chat, interactive Canvas sketch VQA, direct audio and microphone understanding, collapsible <|channel>thought reasoning traces, modality token telemetry, and OWASP-safe Markdown/JSON export.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "✦",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: OMNI_DESK_FILE_HANDLERS,
+  }),
+  "speechllm.webai.show": Object.freeze({
+    host: "speechllm.webai.show",
+    slug: "speech-llm",
+    mount: "/showcases/speech-llm",
+    name: "Speech-to-Text Conversational LLM — Direct Audio-to-LLM Workbench · Web AI Showcase",
+    shortName: "Speech LLM",
+    description:
+      "Zero-upload voice-native conversational LLM powered by Ultravox v0.5 Llama-3.2-1B ONNX (~1,382.7 MB on Transformers.js 4.3.2 WebGPU + threaded WASM audio encoder, MIT): feed raw 16 kHz audio straight into Llama-3.2-1B without a separate Whisper or Moonshine ASR front-end for direct Q&A, prosody reads, structured JSON action items, and acoustic-vs-intent checks — plus optional 2.2 MB CPU Silero VAD.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎙️",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
+  "scripts.webai.show": Object.freeze({
+    host: "scripts.webai.show",
+    slug: "global-ocr",
+    mount: "/showcases/global-ocr",
+    name: "Global Script & Multi-Orientation OCR Workbench — PP-LCNet + LightOnOCR-2-1B · Web AI Showcase",
+    shortName: "Global Script OCR",
+    description:
+      "Zero-egress 100% Apache-2.0 multi-script and multi-orientation document OCR workbench: PP-LCNet (6.8 MB CPU WASM) classifies 0/90/180/270-degree page rotation and auto-deskews scans before LightOnOCR-2-1B (713.2 MB mixed q4/q4f16 WebGPU, Transformers.js 4.3.2) extracts Latin, CJK, Arabic RTL, Cyrillic, Devanagari, semantic tables, and math — with a 21.5 MB PP-OCRv5 Mobile CPU WASM fallback.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🌐",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
+  "firewall.webai.show": Object.freeze({
+    host: "firewall.webai.show",
+    slug: "ai-firewall",
+    mount: "/showcases/ai-firewall",
+    name: "Local AI Safety & Privacy Firewall — Pre-Inference Security Gateway · Web AI Showcase",
+    shortName: "AI Firewall",
+    description:
+      "Zero-egress client-side pre-inference AI security firewall chaining Horizon Prompt Injection Guard Small (302.8 MB ModernBERT q8), ZLM v1 Moderation Edge (186.9 MB DeBERTa v6 13-category isotonic calibration), and BERT-Small 49-Label PII (28.75 MB) + secret prefix guard with Allow/Sanitize/Block policy gates, scrubbed safe payload preview, and OWASP-safe audit exports.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🛡",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: DOCUMENT_FILE_HANDLERS,
   }),
