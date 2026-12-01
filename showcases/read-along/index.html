@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/read-along/" />
+    <meta property="og:url" content="https://webai.show/showcases/read-along/" />
+    <title>Read-Along &amp; Karaoke TTS Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="On-device read-along and karaoke speech workstation: stream local 24 kHz neural audio via Phonon-31M (Transformers.js 4.3.2, 35.0 MB WebGPU q4f16 / 64.4 MB CPU WASM int8) or Kokoro-82M Timestamped (92.9 MB CPU WASM q8 with native phoneme durations), track every spoken word live with the CSS Custom Highlight API, click any word to seek, and export .wav, word-synced .vtt karaoke captions, and timestamp .json."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        highlight-text-ranges (TreeWalker + Range objects registered on CSS.highlights across 4 priority layers — sentence, spoken, bionic, active — with zero DOM mutation during 60fps playback and allowed ::highlight() properties only + progressive fallback),
+        accessibility (semantic header/nav/main/aside/footer landmarks, sequential h1-h3, skip link, >= 44x44px tap targets on all interactive controls including range slider, underline + contrast pair never relying on color alone, keyboard word/sentence navigation, polite role="status" live region, safe DOM construction only),
+        css-layout (@container studio 2-col desktop reading desk + voice/timestamp inspector, min-inline-size: 0, logical properties, 0px horizontal overflow across 1280x800, 390x844, 360x740),
+        dark-mode (meta color-scheme: light dark + public/styles.css semantic tokens exclusively, zero raw hex literals, theme-reactive canvas redraws),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + initStudioBar progressive fallback),
+        break-up-long-tasks (2 isolated FIFO module Web Workers with transferable Float32Array PCM buffers + yieldToMain() between stitching and UI updates),
+        agentic-javascript-tools (feature-detected imperative WebMCP registration via document.modelContext.registerTool with AbortController cleanup on pagehide).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Read-Along Studio</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Read-Along Studio</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/read-along/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Read-Along Studio</strong> from its dedicated origin as an offline reading workstation with
+        direct OS <code>.txt</code>, <code>.md</code>, and <code>.json</code> file handling and zero cloud uploads.
+      </p>
+      <a class="button studio-popover-cta" href="https://readalong.webai.show" rel="noopener">
+        Open readalong.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>readalong.webai.show</code> caches its
+        own ONNX weights (35.0 MB Phonon WebGPU / 64.4 MB CPU WASM, or 92.9 MB Kokoro Timestamped). Staying on
+        <strong>webai.show</strong> keeps cached weights shared across showcase tabs.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Read-Along Reading Sheet, Karaoke Transport & Voice Deck Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Read-Along Studio passage presets, live karaoke reading sheet, audio transport, and voice engine controls"
+      >
+        <div class="ra-top-bar">
+          <div class="ra-preset-strip" id="presetStrip" role="group" aria-label="Sample reading passages"></div>
+          <div class="ra-top-actions" role="group" aria-label="Open local text file or synthesize speech">
+            <label class="file-btn" id="openDocLabel" for="docFileInput">
+              <span>Open .txt / .md</span>
+              <input
+                type="file"
+                id="docFileInput"
+                accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json"
+                data-no-media-enhance
+                aria-label="Open a local text, Markdown, or JSON document to read aloud"
+              />
+            </label>
+            <button type="button" class="ra-primary-btn" id="synthesizeBtn">
+              Download &amp; Read Aloud (~35.0 MB)
+            </button>
+          </div>
+        </div>
+
+        <div class="ra-panes">
+          <!-- Left Column: Editorial Reading Sheet, CSS.highlights Karaoke Sweep & Audio Scrubber -->
+          <div class="ra-col">
+            <article class="ra-sheet" aria-labelledby="sheetTitle">
+              <header class="ra-sheet-masthead">
+                <div class="ra-masthead-left">
+                  <span class="ra-kicker" id="sheetKicker">SYSTEMS ARCHITECTURE · 01</span>
+                  <h2 class="ra-sheet-title" id="sheetTitle">How Browser Neural Codecs Stream Speech</h2>
+                </div>
+                <span class="ra-sync-badge" id="syncModeBadge">0 words ready</span>
+              </header>
+
+              <div class="ra-comfort-bar">
+                <div class="ra-toggle-group" role="group" aria-label="Reading comfort display modes">
+                  <button type="button" class="ra-toggle-btn" id="rulerToggleBtn" aria-pressed="true">
+                    Reading Ruler
+                  </button>
+                  <button type="button" class="ra-toggle-btn" id="dyslexiaToggleBtn" aria-pressed="false">
+                    Dyslexia Spacing
+                  </button>
+                  <button type="button" class="ra-toggle-btn" id="bionicToggleBtn" aria-pressed="false">
+                    Bionic Focus
+                  </button>
+                </div>
+                <span class="ra-active-word-readout">
+                  <span>Active:</span>
+                  <span class="ra-active-word-chip" id="activeWordChip">—</span>
+                </span>
+              </div>
+
+              <div class="ra-surface-wrap" id="readingSurfaceWrap" data-dyslexia="false">
+                <div class="ra-ruler-band" id="readingRulerBand" aria-hidden="true"></div>
+                <div
+                  class="ra-reading-surface"
+                  id="readingSurface"
+                  tabindex="0"
+                  role="region"
+                  aria-label="Synchronized read-along passage. Click any word to seek audio to that timestamp, or press Left and Right Arrow keys to step words and Space to play or pause."
+                ></div>
+              </div>
+
+              <div class="ra-surface-hint">
+                <span>Click any word to seek · Arrow keys step word/sentence · Space play/pause</span>
+                <span id="activeWordMeta">0 words · 0 sentences</span>
+              </div>
+
+              <div class="ra-editor-wrap">
+                <details class="ra-editor-details" id="editorDetails">
+                  <summary>
+                    <span class="ra-editor-title">Paste or Edit Any Article, Docs, or Story</span>
+                    <span class="ra-editor-hint">Or drop .txt / .md anywhere above</span>
+                  </summary>
+                  <div class="ra-editor-body">
+                    <label for="passageEditor" class="muted">
+                      Your text stays 100% on-device (up to 8,000 characters):
+                    </label>
+                    <textarea id="passageEditor" class="ra-textarea" rows="5" spellcheck="true"></textarea>
+                    <div class="ra-editor-actions">
+                      <span class="ra-card-meta" id="editorCharMeta">0 chars</span>
+                      <button type="button" class="secondary" id="applyEditorBtn">
+                        Apply Passage
+                      </button>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </article>
+
+            <!-- Audio Transport, Speed Slider & Interactive 24 kHz Waveform Scrubber -->
+            <section class="ra-card" aria-labelledby="transport-h">
+              <div class="ra-card-head">
+                <h2 class="ra-card-title" id="transport-h">Karaoke Playback &amp; Waveform Scrubber</h2>
+                <output class="ra-timecode" id="timecodeOut" aria-live="off">00:00.0 / 00:00.0</output>
+              </div>
+
+              <div class="ra-canvas-frame">
+                <canvas
+                  id="waveformCanvas"
+                  class="ra-canvas"
+                  width="640"
+                  height="86"
+                  tabindex="0"
+                  role="slider"
+                  aria-label="Interactive 24 kHz synthesized speech waveform scrubber. Click or drag to seek, or use Left and Right Arrow keys."
+                  aria-valuemin="0"
+                  aria-valuemax="10"
+                  aria-valuenow="0"
+                  aria-valuetext="00:00.0 of 00:00.0"
+                >
+                  <p id="waveformFallback">
+                    24 kHz synthesized speech waveform timeline with sentence dividers and active word marker.
+                  </p>
+                </canvas>
+              </div>
+
+              <div class="ra-transport-row">
+                <div class="ra-transport-btns" role="group" aria-label="Playback transport controls">
+                  <button type="button" id="playPauseBtn" disabled aria-pressed="false">Play</button>
+                  <button type="button" class="secondary" id="stopBtn" disabled>Stop</button>
+                  <button type="button" class="secondary" id="prevSentBtn" disabled>Prev Sentence</button>
+                  <button type="button" class="secondary" id="nextSentBtn" disabled>Next Sentence</button>
+                </div>
+              </div>
+
+              <div class="ra-slider-row">
+                <label for="speedRange">Speed</label>
+                <input
+                  type="range"
+                  id="speedRange"
+                  min="0.75"
+                  max="1.50"
+                  step="0.05"
+                  value="1.00"
+                  aria-label="Playback speed from 0.75x to 1.50x"
+                />
+                <output id="speedOut" for="speedRange">1.00×</output>
+              </div>
+
+              <audio id="studioAudio" preload="auto" hidden></audio>
+            </section>
+
+            <div class="ra-status-strip">
+              <div class="ra-status-top">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Passage loaded. Choose Phonon-31M or Kokoro-82M Timestamped and click Download &amp; Read Aloud to synthesize locally.
+                </p>
+                <progress id="pipelineProgress" class="ra-progress" max="100" value="0" hidden></progress>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Dual Voice Engine Deck, Word Timestamp Ledger & Export Dock -->
+          <aside class="ra-col" aria-label="Voice engine selector, word timestamp ledger, and media exports">
+            <section class="ra-card" aria-labelledby="voice-deck-h">
+              <div class="ra-card-head">
+                <h2 class="ra-card-title" id="voice-deck-h">Voice Engine &amp; Speaker</h2>
+                <span class="ra-card-meta">24 kHz · 100% Local</span>
+              </div>
+
+              <div class="ra-engine-switch" role="group" aria-label="Select local speech synthesis engine">
+                <button type="button" class="ra-engine-btn" id="enginePhononBtn" aria-pressed="true">
+                  <strong>Phonon-31M Streaming</strong>
+                  <span>35 MB WebGPU / 64 MB CPU · 102 voices</span>
+                </button>
+                <button type="button" class="ra-engine-btn" id="engineKokoroBtn" aria-pressed="false">
+                  <strong>Kokoro-82M Timestamped</strong>
+                  <span>92.9 MB CPU WASM · Native durations</span>
+                </button>
+              </div>
+
+              <div class="ra-field">
+                <label for="voiceSelect">Speaker Voice</label>
+                <select id="voiceSelect"></select>
+              </div>
+              <p class="ra-voice-desc" id="voiceDesc"></p>
+
+              <div class="ra-stat-grid" aria-label="Live synthesis and alignment metrics">
+                <div class="ra-stat-cell">
+                  <span>Backend &amp; Dtype</span>
+                  <strong id="statBackend">Awaiting load</strong>
+                </div>
+                <div class="ra-stat-cell">
+                  <span>Speed (RTF)</span>
+                  <strong id="statRtf">Not run</strong>
+                </div>
+                <div class="ra-stat-cell">
+                  <span>Word Alignment</span>
+                  <strong id="statAlignment">Awaiting audio</strong>
+                </div>
+                <div class="ra-stat-cell">
+                  <span>Tensor Integrity</span>
+                  <strong id="statIntegrity">0 NaN · idle</strong>
+                </div>
+              </div>
+            </section>
+
+            <section class="ra-card" aria-labelledby="ledger-h">
+              <div class="ra-card-head">
+                <h2 class="ra-card-title" id="ledger-h">Word Timestamp Ledger</h2>
+                <span class="ra-card-meta" id="ledgerCountMeta">0/0 synced</span>
+              </div>
+              <ul
+                class="ra-ledger-list"
+                id="wordLedgerList"
+                role="list"
+                aria-label="Synchronized words and timestamps; click any row to seek audio"
+              >
+                <li class="ra-ledger-empty">
+                  Synthesize this passage to populate clickable word-level timestamps and WebVTT karaoke cues.
+                </li>
+              </ul>
+            </section>
+
+            <section class="ra-card" aria-labelledby="exports-h">
+              <div class="ra-card-head">
+                <h2 class="ra-card-title" id="exports-h">Audio &amp; Karaoke Exports</h2>
+                <span class="ra-card-meta">.WAV · .VTT · .JSON</span>
+              </div>
+              <div class="ra-export-grid" role="group" aria-label="Export audio, karaoke captions, and timestamps">
+                <button
+                  type="button"
+                  class="secondary"
+                  id="inspectExportBtn"
+                  commandfor="exportDialog"
+                  command="show-modal"
+                  disabled
+                >
+                  Inspect .VTT / .JSON
+                </button>
+                <button type="button" id="quickWavBtn" disabled>Download .wav</button>
+                <button type="button" class="secondary" id="quickVttBtn" disabled>Karaoke .vtt</button>
+                <button type="button" class="secondary" id="quickJsonBtn" disabled>Timestamps .json</button>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local Speech Engines & Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="ra-engine-head">
+          <h2 id="engine-h">Local AI Speech Engines</h2>
+          <p class="ra-engine-sub">
+            Both neural TTS engines run strictly off the main thread in isolated FIFO Web Workers and cache privately in
+            your browser. Download just the engine you pick above, or preload both via the pack bar.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Two local neural speech model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Engine 1 · Phonon-31M Streaming TTS (35.0 MB WebGPU / 64.4 MB CPU · Apache-2.0)</p>
+            <div id="loader-phonon"></div>
+            <p class="ra-stage-sub">
+              <code>onnx-community/phonon-31m-en-ONNX</code> · isolated Transformers.js 4.3.2 in
+              <code>worker-phonon.js</code> · <code>q4f16</code> WebGPU (0.29× RTF) &amp; <code>int8</code> CPU WASM (0.29× RTF)
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Engine 2 · Kokoro-82M Timestamped (92.9 MB CPU WASM q8 · Apache-2.0)</p>
+            <div id="loader-kokoro"></div>
+            <p class="ra-stage-sub">
+              <code>onnx-community/Kokoro-82M-v1.0-ONNX-timestamped</code> · <code>kokoro-js</code> 1.2.1 · native ONNX
+              <code>waveform</code> + <code>durations</code> (~600 samples / 25 ms per frame)
+            </p>
+          </div>
+        </div>
+
+        <div class="ra-diag-row" aria-label="Runtime diagnostics and highlight capability">
+          <div class="ra-diag-cell">
+            <span>Engine 1 · Phonon-31M</span>
+            <strong id="diagPhonon">Not loaded</strong>
+          </div>
+          <div class="ra-diag-cell">
+            <span>Engine 2 · Kokoro-82M TS</span>
+            <strong id="diagKokoro">Not loaded</strong>
+          </div>
+          <div class="ra-diag-cell">
+            <span>Karaoke Renderer</span>
+            <strong id="diagHighlights">CSS.highlights</strong>
+          </div>
+          <div class="ra-diag-cell">
+            <span>Output Integrity</span>
+            <strong id="diagIntegrity">0 NaN · 0 words</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture Notes & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Read-Along Studio Works</h2>
+          <p class="lede">
+            Instead of wrapping every word in heavy DOM spans or paying a server for cloud TTS, Read-Along Studio runs
+            two Apache-2.0 neural voice engines locally and sweeps live highlights across plain text nodes using the
+            browser's native CSS Custom Highlight API.
+          </p>
+        </div>
+
+        <div class="ra-model-grid">
+          <article class="ra-model-card">
+            <h3>1. Phonon-31M Streaming Mimi Codec</h3>
+            <p>
+              <strong>Phonon-31M</strong> (<code>onnx-community/phonon-31m-en-ONNX</code>, Apache-2.0,
+              <code>gradium_phonon_tts</code>) pairs a 6-layer flow LM (8 latent frames per step at 12.5 Hz) with a Mimi
+              neural codec decoding 24 kHz mono PCM. Isolated inside <code>worker-phonon.js</code> on Transformers.js
+              4.3.2 (<code>lib/webai.js</code> stays pinned at 3.7.5), it runs at ~0.29× RTF on both Metal WebGPU
+              (<code>q4f16</code>, 35.0 MB) and CPU WASM (<code>int8</code>, 64.4 MB) with real 10 ms RMS energy-valley
+              word alignment.
+            </p>
+          </article>
+          <article class="ra-model-card">
+            <h3>2. Kokoro-82M Native Phoneme Durations</h3>
+            <p>
+              <strong>Kokoro-82M Timestamped</strong> (<code>onnx-community/Kokoro-82M-v1.0-ONNX-timestamped</code>,
+              Apache-2.0, 92.9 MB CPU WASM <code>q8</code>) exposes a second ONNX output tensor,
+              <code>durations</code>, alongside 24 kHz <code>waveform</code> (~600 samples / 25 ms per frame). By
+              intercepting the single forward pass inside <code>worker-kokoro.js</code>, we extract exact neural phoneme
+              durations for every IPA word group with zero double inference.
+            </p>
+          </article>
+          <article class="ra-model-card">
+            <h3>3. Zero-DOM-Mutation Karaoke &amp; Exports</h3>
+            <p>
+              A cached <code>TreeWalker</code> maps each paragraph's plain text node into precomputed <code>Range</code>
+              objects painted on <code>CSS.highlights</code> (<code>read-along-sentence</code>,
+              <code>read-along-spoken</code>, <code>read-along-bionic</code>, and <code>read-along-active</code>).
+              Click any word to seek via <code>Range.getClientRects()</code>, toggle Reading Ruler or Dyslexia Spacing,
+              and export 24 kHz <code>.wav</code>, W3C karaoke <code>.vtt</code>, or OWASP-safe <code>.json</code>.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./read-along-core.mjs" data-lines="584-655">
+          <summary>Show the code — alignPhononAcousticToWords() 10 ms RMS envelope &amp; syllable valley snapping</summary>
+        </details>
+        <details class="show-code" data-src="./read-along-core.mjs" data-lines="727-812">
+          <summary>Show the code — alignKokoroDurationsToWords() native neural phoneme-duration alignment</summary>
+        </details>
+        <details class="show-code" data-src="./read-along-core.mjs" data-lines="968-1002">
+          <summary>Show the code — buildKaraokeVtt() W3C WebVTT inline word-timestamp caption generator</summary>
+        </details>
+        <details class="show-code" data-src="./worker-phonon.js" data-lines="184-309">
+          <summary>Show the code — Phonon-31M 8-frame flow LM &amp; Mimi codec worker loop (Transformers.js 4.3.2)</summary>
+        </details>
+        <details class="show-code" data-src="./worker-kokoro.js" data-lines="55-144">
+          <summary>Show the code — Kokoro-82M Timestamped single-pass waveform + durations streaming worker</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="69-295">
+          <summary>Show the code — StageWorkerClient FIFO streaming worker queue &amp; lifecycle management</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Karaoke & Timestamp Export Dialog -->
+    <dialog id="exportDialog" class="ra-export-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="ra-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Karaoke Captions &amp; Word Timestamps</h2>
+          <p class="ra-dialog-sub" id="exportDialogSub">Inspect word-synced WebVTT karaoke cues or JSON timestamp data.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close export dialog"
+        >
+          ×
+        </button>
+      </div>
+      <div class="ra-dialog-tabs" role="group" aria-label="Export format preview">
+        <button type="button" class="ra-toggle-btn" id="exportTabVttBtn" aria-pressed="true">
+          WebVTT Karaoke (.vtt)
+        </button>
+        <button type="button" class="ra-toggle-btn" id="exportTabJsonBtn" aria-pressed="false">
+          Word Timestamps (.json)
+        </button>
+      </div>
+      <div class="ra-dialog-body">
+        <pre class="ra-export-pre" id="exportPreviewPre"></pre>
+      </div>
+      <div class="ra-dialog-actions">
+        <button type="button" class="secondary" id="dialogCopyVttBtn">Copy .vtt</button>
+        <button type="button" class="secondary" id="dialogJsonBtn">Download .json</button>
+        <button type="button" class="secondary" id="dialogVttBtn">Download .vtt</button>
+        <button type="button" id="dialogWavBtn">Download .wav</button>
+        <button type="button" class="secondary" commandfor="exportDialog" command="close" id="exportDialogDoneBtn">
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        Phonon-31M &amp; Kokoro-82M Timestamped (Apache-2.0)
+      </span>
+      <span>100% client-side WebGPU + CPU WASM · Zero cloud calls · Zero text uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initReadAlongStudio } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initReadAlongStudio({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
