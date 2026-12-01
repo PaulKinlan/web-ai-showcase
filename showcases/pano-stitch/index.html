@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/pano-stitch/" />
+    <meta property="og:url" content="https://webai.show/showcases/pano-stitch/" />
+    <title>Panorama &amp; Stitch Studio — Neural Feature Matching &amp; Homography Workbench · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress CPU WebAssembly panorama stitching workbench (~51.4 MB pack): ALIKED keypoint extraction + LightGlue neural correspondence matching (51 MB), deterministic 8-DOF RANSAC projective homographies, optional IAT low-light exposure leveling (0.42 MB), interactive seam modes, and full-res PNG/WebP + Homography JSON export."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic landmarks, sequential h1-h3, skip link, >= 44x44px hit targets on every button/slider/select/link across desktop and mobile, keyboard Arrow scrubbing in Hard Cut Wipe mode, polite role="status", WCAG AA semantic tokens only, safe DOM construction only),
+        css-layout (@container studio 2-col desktop optical workbench + single-column mobile stack, min-inline-size: 0, logical properties, verified 0px overflow at 1280x800, 390x844, and 360x740),
+        dark-mode (meta color-scheme: light dark + public/styles.css semantic tokens exclusively, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + progressive fallbacks),
+        expose-canvas-content-to-browser-features (live-synced accessible fallback descriptions inside #panoCanvas and #corrCanvas paired with crisp vector SVG overlays and keyboard scrubbing),
+        break-up-long-tasks (off-main-thread Web Workers for ALIKED+LightGlue and IAT + chunked inverse-bilinear panorama warping yielding via scheduler.yield() with setTimeout(0) fallback),
+        agentic-javascript-tools (imperative document.modelContext / navigator.modelContext WebMCP tool registration with 2-arg AbortSignal lifecycle cleanup).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Panorama &amp; Stitch Studio</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Panorama &amp; Stitch Studio</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/pano-stitch/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Panorama &amp; Stitch Studio</strong> from its dedicated origin as an offline desktop or
+        mobile PWA with OS <code>image/*</code> <code>file_handlers</code> support for 2–4 local photo bursts and
+        zero camera or microphone permissions.
+      </p>
+      <a class="button studio-popover-cta" href="https://stitch.webai.show" rel="noopener">
+        Open stitch.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>stitch.webai.show</code> caches its own
+        ~51.4 MB ONNX weights (~51 MB ALIKED+LightGlue + 0.42 MB IAT). Staying on <strong>webai.show</strong> shares
+        cached weights directly with the ALIKED+LightGlue and IAT model pages.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Neural Panorama & Correspondence Workbench Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Panorama and Stitch Studio optical workbench, correspondence threads, RANSAC homography controls, IAT exposure leveling, and export dock"
+      >
+        <!-- Top Preset Strip & Stitch / Export Actions -->
+        <div class="ps-command-bar">
+          <div class="ps-preset-strip" id="presetStrip" role="group" aria-label="Curated multi-shot panorama presets"></div>
+          <div class="ps-cta-row" role="group" aria-label="Stitch panorama or open full-resolution export dialog">
+            <button type="button" class="ps-primary-btn" id="stitchPrimaryBtn">
+              Download &amp; Stitch (~51.4 MB)
+            </button>
+            <button
+              type="button"
+              class="secondary"
+              id="openExportBtn"
+              commandfor="exportDialog"
+              command="show-modal"
+              disabled
+            >
+              Export Panorama &amp; JSON
+            </button>
+          </div>
+        </div>
+
+        <div class="ps-panes">
+          <!-- Left Column: Stitched Panorama Stage + Side-by-Side Correspondence Thread Workbench -->
+          <div class="ps-col">
+            <section class="ps-stage-card" aria-labelledby="stage-h">
+              <div class="ps-card-head">
+                <h2 class="ps-card-title" id="stage-h">Stitched Panorama &amp; Seam Stage</h2>
+                <span class="ps-card-meta" id="stageMeta">Preparing overlapping shots…</span>
+              </div>
+
+              <div class="ps-stage-shell" id="stageShell">
+                <canvas
+                  id="panoCanvas"
+                  class="ps-pano-canvas"
+                  width="960"
+                  height="400"
+                  tabindex="0"
+                  role="img"
+                  aria-label="Panorama stitch canvas. In Hard Cut Wipe mode, drag across the canvas or press Left and Right Arrow keys to move the seam boundary."
+                >
+                  <p id="panoCanvasFallback">
+                    Panorama stage ready to display overlapping input shots and warp them via ALIKED + LightGlue
+                    correspondences and 8-DOF RANSAC homographies.
+                  </p>
+                </canvas>
+                <svg id="meshOverlaySvg" class="ps-mesh-svg" aria-hidden="true"></svg>
+              </div>
+
+              <div class="ps-stage-legend">
+                <span id="stageLegendNote">Previewing raw overlapping shots (zero synthetic stitch)</span>
+                <div class="ps-legend-items" aria-label="Visual overlay color legend">
+                  <span class="ps-swatch-item"><span class="ps-dot ps-dot-good" aria-hidden="true"></span>Inlier</span>
+                  <span class="ps-swatch-item"><span class="ps-dot ps-dot-bad" aria-hidden="true"></span>Outlier</span>
+                  <span class="ps-swatch-item"><span class="ps-dot ps-dot-accent" aria-hidden="true"></span>Ref / Mesh</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="ps-corr-card" aria-labelledby="corr-h">
+              <div class="ps-card-head">
+                <h2 class="ps-card-title" id="corr-h">Side-by-Side Correspondence Threads</h2>
+                <div class="ps-pair-tabs" id="pairTabs" role="group" aria-label="Adjacent shot pair selector"></div>
+              </div>
+              <span class="ps-card-meta" id="corrMeta">Awaiting ALIKED + LightGlue correspondence match</span>
+
+              <div class="ps-corr-viewport">
+                <canvas
+                  id="corrCanvas"
+                  class="ps-corr-canvas"
+                  width="900"
+                  height="340"
+                  role="img"
+                  aria-label="Side-by-side view of two adjacent shots overlaid with ALIKED keypoints and LightGlue RANSAC inlier and outlier correspondence threads"
+                >
+                  <p id="corrCanvasFallback">
+                    Side-by-side pair comparison awaiting ALIKED keypoint detection and LightGlue matching.
+                  </p>
+                </canvas>
+                <svg id="corrOverlaySvg" class="ps-corr-svg" aria-hidden="true"></svg>
+              </div>
+            </section>
+
+            <div class="ps-status-strip">
+              <p class="status" id="studioStatus" role="status" aria-live="polite">
+                Slicing overlapping multi-shot panorama frames locally in your browser…
+              </p>
+              <progress id="studioProgress" class="ps-progress" max="100" value="0" hidden></progress>
+              <p class="ps-credit" id="creditLine">
+                ALIKED (BSD-3-Clause) + LightGlue (Apache-2.0) + IAT (Apache-2.0) · 100% client-side CPU WASM.
+              </p>
+            </div>
+          </div>
+
+          <!-- Right Column: Filmstrip, Seam Switcher, RANSAC Sliders & Stage 2 IAT Exposure -->
+          <div class="ps-col">
+            <section class="ps-card" aria-labelledby="shots-h">
+              <div class="ps-card-head">
+                <h2 class="ps-card-title" id="shots-h">Shot Filmstrip (2–4 Photos)</h2>
+                <span class="ps-card-meta" id="filmstripMeta">3 shots</span>
+              </div>
+              <div class="ps-filmstrip" id="shotFilmstrip" aria-label="Ordered panorama input shots"></div>
+              <div class="ps-upload-row">
+                <label class="file-btn" for="photoFileInput">
+                  <span>Open / Drop 2–4 Photos</span>
+                  <input
+                    type="file"
+                    id="photoFileInput"
+                    accept="image/png,image/jpeg,image/webp,image/avif,image/*"
+                    multiple
+                    data-no-media-enhance
+                    aria-label="Choose 2 to 4 overlapping local photos to stitch into a panorama"
+                  />
+                </label>
+                <button type="button" class="secondary" id="resetPresetBtn">Reset Sample</button>
+              </div>
+            </section>
+
+            <section class="ps-card" aria-labelledby="seam-h">
+              <div class="ps-card-head">
+                <h2 class="ps-card-title" id="seam-h">Seam Mode &amp; Blending</h2>
+                <span class="ps-card-meta">Instant re-composite</span>
+              </div>
+              <div class="ps-seam-grid" id="seamModeGrid" role="group" aria-label="Panorama seam visualization mode"></div>
+              <div class="ps-slider-row" id="seamParamRow">
+                <label for="seamParamInput" id="seamParamLabel">Feather Width</label>
+                <input type="range" id="seamParamInput" min="10" max="100" step="5" value="70" />
+                <output id="seamParamOut" for="seamParamInput">70%</output>
+              </div>
+              <div class="ps-toggle-grid" role="group" aria-label="Overlap gain compensation and inner crop options">
+                <button type="button" class="ps-toggle-btn" id="gainMatchBtn" aria-pressed="true">
+                  <span>Overlap Gain</span>
+                  <span class="ps-toggle-state">ON</span>
+                </button>
+                <button type="button" class="ps-toggle-btn" id="cropInnerBtn" aria-pressed="false">
+                  <span>Auto-Crop Edge</span>
+                  <span class="ps-toggle-state">OFF</span>
+                </button>
+              </div>
+            </section>
+
+            <section class="ps-card" aria-labelledby="solver-h">
+              <div class="ps-card-head">
+                <h2 class="ps-card-title" id="solver-h">LightGlue &amp; RANSAC Solver</h2>
+                <span class="ps-card-meta">8-DOF Projective DLT</span>
+              </div>
+              <div class="ps-sliders">
+                <div class="ps-slider-row">
+                  <label for="confInput">LightGlue Conf</label>
+                  <input type="range" id="confInput" min="5" max="95" step="5" value="35" />
+                  <output id="confOut" for="confInput">0.35</output>
+                </div>
+                <div class="ps-slider-row">
+                  <label for="ransacInput">RANSAC Thresh</label>
+                  <input type="range" id="ransacInput" min="2" max="40" step="1" value="12" />
+                  <output id="ransacOut" for="ransacInput">3.00 px</output>
+                </div>
+              </div>
+              <div class="ps-toggle-grid" role="group" aria-label="Correspondence thread overlay filters">
+                <button type="button" class="ps-toggle-btn" id="showKpBtn" aria-pressed="false">
+                  <span>All Keypoints</span>
+                  <span class="ps-toggle-state">OFF</span>
+                </button>
+                <button type="button" class="ps-toggle-btn" id="showOutliersBtn" aria-pressed="true">
+                  <span>Outlier Threads</span>
+                  <span class="ps-toggle-state">ON</span>
+                </button>
+              </div>
+              <div class="ps-metric-grid" aria-label="Selected pair RANSAC geometry telemetry">
+                <div class="ps-metric-cell">
+                  <span>Pair Inliers</span>
+                  <strong id="metricInliers">Not run</strong>
+                </div>
+                <div class="ps-metric-cell">
+                  <span>Reproj RMS</span>
+                  <strong id="metricRms">—</strong>
+                </div>
+                <div class="ps-metric-cell">
+                  <span>Overlap ΔRGB</span>
+                  <strong id="metricOverlapDiff">—</strong>
+                </div>
+                <div class="ps-metric-cell">
+                  <span>Pair Roll / Scale</span>
+                  <strong id="metricTransform">—</strong>
+                </div>
+              </div>
+            </section>
+
+            <section class="ps-card" aria-labelledby="iat-h">
+              <div class="ps-card-head">
+                <h2 class="ps-card-title" id="iat-h">Stage 2 · IAT Exposure Leveling</h2>
+                <span class="ps-card-meta">0.42 MB CPU WASM</span>
+              </div>
+              <div class="ps-iat-row">
+                <button type="button" class="ps-iat-toggle" id="iatToggleBtn" aria-pressed="false">
+                  <span>Auto-Level Dark Shots (IAT)</span>
+                  <span class="ps-toggle-state">OFF</span>
+                </button>
+              </div>
+              <p class="ps-card-note" id="iatStatusNote">
+                Off — toggle on to recover dark or underexposed shots with IAT (0.42 MB CPU WASM) before matching.
+              </p>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local AI Engine & 2-Stage Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="ps-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="ps-engine-sub">
+            Tier 1 CPU WebAssembly pack (~51.4 MB total · Cache Storage backed): Stage 1 ALIKED-N16rot + LightGlue
+            (51 MB fp32) + Stage 2 IAT Illumination Adaptive Transformer (0.42 MB fp32). Runs anywhere without WebGPU.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="On-device CPU WebAssembly model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · ALIKED + LightGlue Matcher (51 MB fp32 · BSD-3 / Apache-2.0)</p>
+            <div id="loader-aliked"></div>
+            <p class="ps-stage-sub">
+              <code>bukuroo/ALIKED-LightGlue-ONNX</code> · onnxruntime-web 1.21.0 · shared worker
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · IAT Low-Light Exposure (0.42 MB fp32 · Apache-2.0)</p>
+            <div id="loader-iat"></div>
+            <p class="ps-stage-sub">
+              <code>Pezhgorski/IAT-ONNX</code> (<code>iat_lol_v1</code>) · onnxruntime-web 1.21.0 · shared worker
+            </p>
+          </div>
+        </div>
+
+        <div class="ps-diag-row" aria-label="Pipeline inference timings and geometry telemetry">
+          <div class="ps-diag-cell">
+            <span>Stage 1 · ALIKED+LightGlue</span>
+            <strong id="diagAliked">Not loaded</strong>
+          </div>
+          <div class="ps-diag-cell">
+            <span>Stage 2 · IAT Exposure</span>
+            <strong id="diagIat">Optional (0.42 MB)</strong>
+          </div>
+          <div class="ps-diag-cell">
+            <span>Total RANSAC Inliers</span>
+            <strong id="diagInliers">—</strong>
+          </div>
+          <div class="ps-diag-cell">
+            <span>Mean Reprojection RMS</span>
+            <strong id="diagRms">—</strong>
+          </div>
+          <div class="ps-diag-cell">
+            <span>Stitched Canvas</span>
+            <strong id="diagCanvas">Unstitched</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Panorama &amp; Stitch Studio Works</h2>
+          <p class="lede">
+            Two neural ONNX Runtime Web workers extract rotation-robust ALIKED keypoints, match correspondences with
+            LightGlue attention, optionally recover dark frames with IAT, and feed an exact 8-DOF Hartley-normalized
+            DLT + RANSAC homography warper entirely inside your browser tab.
+          </p>
+        </div>
+
+        <div class="ps-model-grid">
+          <article class="ps-model-card">
+            <h3>1. ALIKED + LightGlue Matching</h3>
+            <p>
+              <a href="../../models/aliked-lightglue-matching/">bukuroo/ALIKED-LightGlue-ONNX</a> (51 MB fp32,
+              onnxruntime-web 1.21.0, ALIKED BSD-3-Clause / LightGlue Apache-2.0) extracts up to 1,000 keypoints and
+              128-d descriptors per shot, then predicts attention-filtered correspondences and confidence scores.
+            </p>
+          </article>
+          <article class="ps-model-card">
+            <h3>2. 8-DOF Projective RANSAC</h3>
+            <p>
+              Deterministic RANSAC fits Hartley-normalized 3×3 projective homographies on every adjacent pair, rejects
+              parallax outliers, chains left and right frames onto the center reference shot, and guards against
+              projective horizon blow-up.
+            </p>
+          </article>
+          <article class="ps-model-card">
+            <h3>3. Stage 2 IAT Exposure Recovery</h3>
+            <p>
+              <a href="../../models/iat-low-light-enhancement/">Pezhgorski/IAT-ONNX</a> (0.42 MB fp32,
+              <code>iat_lol_v1</code>, Apache-2.0) predicts per-pixel illumination gain and offset to lift underexposed
+              shots before matching, paired with overlap RGB gain compensation for invisible seams.
+            </p>
+          </article>
+          <article class="ps-model-card">
+            <h3>4. Chunked Warper &amp; Exports</h3>
+            <p>
+              Inverse bilinear warping yields every 48 rows via <code>scheduler.yield()</code> to keep INP responsive,
+              rendering Feather Blend, interactive Hard Cut Wipe, Difference Heatmap, and Overlay Mesh views plus
+              full-resolution <code>.png</code>/<code>.webp</code> and 3×3 Homography <code>.json</code> exports.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="../../models/aliked-lightglue-matching/worker.js" data-lines="119-183">
+          <summary>Show the code — Stage 1 ALIKED keypoint extraction &amp; LightGlue matching ONNX worker pass</summary>
+        </details>
+        <details class="show-code" data-src="../../models/iat-low-light-enhancement/worker.js" data-lines="116-203">
+          <summary>Show the code — Stage 2 IAT Illumination Adaptive Transformer low-light recovery worker pass</summary>
+        </details>
+        <details class="show-code" data-src="./pano-core.mjs" data-lines="283-338">
+          <summary>Show the code — fitHomographyDLT() Hartley isotropic normalization &amp; 8-DOF linear solver</summary>
+        </details>
+        <details class="show-code" data-src="./pano-core.mjs" data-lines="363-571">
+          <summary>Show the code — estimateHomographyRansac() deterministic RANSAC inlier/outlier refinement</summary>
+        </details>
+        <details class="show-code" data-src="./pano-core.mjs" data-lines="580-728">
+          <summary>Show the code — chainPanoramaHomographies() center-anchored multi-shot chaining &amp; bounds</summary>
+        </details>
+        <details class="show-code" data-src="./pano-core.mjs" data-lines="946-1123">
+          <summary>Show the code — compositePanoramaBuffers() chunked inverse-bilinear warper &amp; 4 seam modes</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="73-246">
+          <summary>Show the code — StageWorkerClient FIFO lifecycle orchestration &amp; memory release</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Full-Resolution Panorama & Homography JSON Export Dialog -->
+    <dialog id="exportDialog" class="ps-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="ps-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Export Panorama &amp; Homography Matrix</h2>
+          <p class="ps-dialog-sub" id="exportDialogMeta">Full-resolution panorama and 3×3 projective JSON</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close export dialog"
+        >
+          ×
+        </button>
+      </div>
+      <div class="ps-dialog-preview">
+        <canvas
+          id="exportDialogPreview"
+          class="ps-dialog-canvas"
+          width="600"
+          height="240"
+          role="img"
+          aria-label="Preview of stitched panorama ready for PNG or WebP export"
+        ></canvas>
+      </div>
+      <div class="ps-dialog-grid">
+        <div class="ps-dialog-field">
+          <label for="exportWebpQuality">WebP Quality</label>
+          <select id="exportWebpQuality" aria-label="WebP export encoding quality">
+            <option value="0.86">Balanced (0.86)</option>
+            <option value="0.92" selected>High (0.92)</option>
+            <option value="0.98">Archival (0.98)</option>
+          </select>
+        </div>
+      </div>
+      <pre class="ps-json-pre"><code id="exportJsonPre">{}</code></pre>
+      <div class="ps-dialog-actions">
+        <button type="button" id="downloadPngBtn">Download Full-Res .PNG</button>
+        <button type="button" class="secondary" id="downloadWebpBtn">Download .WebP</button>
+        <button type="button" class="secondary" id="downloadJsonBtn">Homography .JSON</button>
+        <button type="button" class="secondary" id="copyJsonBtn">Copy JSON</button>
+        <button type="button" class="secondary" commandfor="exportDialog" command="close" id="exportDialogDoneBtn">
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>
+      </span>
+      <span>100% client-side CPU WASM · Zero uploads · ALIKED BSD-3 + LightGlue &amp; IAT Apache-2.0</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initPanoStitch } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initPanoStitch({
+        createModelLoader,
+        createModelPack,
+        initStudioBar,
+        hydrateShowCode,
+      });
+    </script>
+  </body>
+</html>
