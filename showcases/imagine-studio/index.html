@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/imagine-studio/" />
+    <meta property="og:url" content="https://webai.show/showcases/imagine-studio/" />
+    <title>Imagine Studio — Emoji &amp; Compact Text-to-Image Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress on-device emoji, Slack-moji, and compact text-to-image studio combining Tessera-small ONNX (117.13 MB int8, CC BY-NC 4.0) 16x16 pixel diffusion, MiniT2I-B-16-MF Compact (313.95 MB int8, MIT) 512x512 4-step Mean-Flow synthesis, and U-2-Netp (4.57 MB fp32, Apache-2.0) transparent sticker cutout with PNG, WebP, SVG, .ICO favicon, and reproducible JSON recipe exports."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic landmarks, sequential h1-h3, skip link, >= 44x44px hit targets across all visible buttons, links, selects, inputs, and range sliders on desktop and mobile, polite role="status" live region, WCAG AA semantic tokens only, safe DOM construction only),
+        css-layout (@container studio 2-col desktop workbench + inspector, min-inline-size: 0, logical properties, 0px horizontal overflow at 1280x800, 390x844, and 360x740),
+        dark-mode (meta color-scheme: light dark + public/styles.css semantic tokens only, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + progressive fallbacks),
+        expose-canvas-content-to-browser-features (live-synced accessible fallback markup inside <canvas id="stageCanvas"> describing active engine, prompt, seed, dimensions, cutout status, and feature-detected HTML-in-Canvas readiness),
+        break-up-long-tasks (three dedicated off-main-thread Web Workers for Tessera, MiniT2I, and U-2-Netp with transferable ArrayBuffers, live step/tile streaming, and yieldToMain() via scheduler.yield() + setTimeout fallback before multi-format export encoding),
+        agentic-javascript-tools (imperative WebMCP registration via document.modelContext / navigator.modelContext with AbortController cleanup).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Imagine Studio</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Imagine Studio</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/imagine-studio/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Imagine Studio</strong> as an offline desktop or mobile PWA with OS
+        <code>image/*</code> <code>file_handlers</code> for 1-click U-2-Netp sticker cutout and zero
+        camera, microphone, or geolocation permissions.
+      </p>
+      <a class="button studio-popover-cta" href="https://imagine.webai.show" rel="noopener">
+        Open imagine.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate OPFS and Cache Storage per origin, so <code>imagine.webai.show</code>
+        caches its own ~121.7 MB core pack (Tessera 117.13 MB + U-2-Netp 4.57 MB) plus optional MiniT2I (313.95 MB).
+        Staying on <strong>webai.show</strong> shares cached U-2-Netp weights with its model page.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Imagine Studio emoji generator, compact text-to-image studio, transparent sticker cutout, and export bench"
+      >
+        <!-- Honest CPU-only capability notice (hidden automatically when a WebGPU adapter is detected) -->
+        <div class="im-cap-banner" id="capBanner" role="note" hidden>
+          <div class="im-cap-copy">
+            <strong>Running on CPU WebAssembly (no WebGPU adapter detected)</strong>
+            <p>
+              All three models still run locally with 0 NaN: Tessera Emoji (~9.8 s per sprite) and U-2-Netp Sticker
+              Cutout (~0.8 s) run smoothly on CPU, while MiniT2I 512×512 runs in ~36 s on CPU (vs ~1.5 s on WebGPU).
+              Default batch size adjusts to 1 sprite on CPU for snappier previews; use 4-Up Sheet anytime.
+            </p>
+          </div>
+        </div>
+
+        <!-- Top Prompt Studio Command Bar -->
+        <div class="im-command-bar">
+          <div class="im-segmented" id="engineGroup" role="group" aria-label="Text-to-image synthesis engine">
+            <button type="button" class="im-seg-btn" data-engine="tessera" aria-pressed="true">
+              Emoji · Tessera 16×16
+            </button>
+            <button type="button" class="im-seg-btn" data-engine="minit2i" aria-pressed="false">
+              Visual · MiniT2I 512²
+            </button>
+          </div>
+
+          <div class="im-prompt-box">
+            <label class="visually-hidden" for="promptInput">Visual or emoji prompt</label>
+            <input
+              type="text"
+              id="promptInput"
+              class="im-prompt-input"
+              value="rubber duck"
+              placeholder="rubber duck, astronaut cat, coffee cup, retro rocket…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <span class="im-token-badge" id="tokenBadge">CLIP · 24t max</span>
+          </div>
+
+          <div class="im-cta-group" role="group" aria-label="Generate visuals or stop active run">
+            <button type="button" class="im-primary-btn" id="generateBtn">
+              Download &amp; Paint Emoji (~117.1 MB)
+            </button>
+            <button type="button" class="secondary im-tool-btn" id="generate4UpBtn">
+              4-Up Sheet
+            </button>
+            <button type="button" class="secondary im-tool-btn" id="cancelBtn" hidden>Stop</button>
+          </div>
+        </div>
+
+        <!-- 8 Curated Zero-People Prompt Presets -->
+        <div class="im-preset-rail" id="presetRail" role="group" aria-label="Curated emoji and studio prompt presets"></div>
+
+        <div class="im-panes">
+          <!-- Left Column: Tactile Canvas Stage, Actual-Size Previews, 4-Up Contact Sheet & Status -->
+          <div class="im-col">
+            <div class="im-stage-toolbar">
+              <div class="im-segmented" id="backdropGroup" role="group" aria-label="Stage preview background">
+                <button type="button" class="im-seg-btn" data-backdrop="checker" aria-pressed="true">Checker</button>
+                <button type="button" class="im-seg-btn" data-backdrop="light" aria-pressed="false">Light</button>
+                <button type="button" class="im-seg-btn" data-backdrop="dark" aria-pressed="false">Dark</button>
+              </div>
+              <div class="im-stage-toggles" role="group" aria-label="Pixel grid, sticker cutout, and export dialog">
+                <button type="button" class="secondary im-tool-btn" id="gridToggleBtn" aria-pressed="false">
+                  Pixel Grid
+                </button>
+                <button type="button" class="secondary im-tool-btn" id="quickCutoutBtn" disabled>
+                  Sticker Cutout
+                </button>
+                <button
+                  type="button"
+                  class="secondary im-tool-btn"
+                  id="openExportBtn"
+                  commandfor="exportDialog"
+                  command="show-modal"
+                  disabled
+                >
+                  Export…
+                </button>
+              </div>
+            </div>
+
+            <div class="im-stage-frame" id="stageFrame">
+              <div class="im-stage-meta">
+                <span id="stageMetaLeft">Tessera 16×16 → 256×256 crisp · Seed 7</span>
+                <span id="stageMetaRight">0 NaN · Ready</span>
+              </div>
+
+              <div class="im-stage-inner">
+                <div class="im-canvas-shell">
+                  <canvas
+                    id="stageCanvas"
+                    class="im-stage-canvas is-pixelated"
+                    width="512"
+                    height="512"
+                    tabindex="0"
+                    role="img"
+                    aria-label="Imagine Studio output preview canvas"
+                  >
+                    <p id="canvasFallbackDesc">
+                      Imagine Studio preview canvas ready to generate 16 by 16 pixel emojis with Tessera-small ONNX or
+                      512 by 512 visuals with MiniT2I-B-16-MF Compact locally on your device.
+                    </p>
+                  </canvas>
+                </div>
+
+                <!-- Live Slack-Moji / Decal / Favicon Actual-Size Preview Rail -->
+                <div class="im-scale-rail" aria-label="Actual-size Slack-moji, decal, and favicon previews">
+                  <div class="im-scale-card">
+                    <span class="im-scale-tag">128² Slack-Moji</span>
+                    <div class="im-scale-well is-light">
+                      <canvas id="previewSlack" class="im-mini-canvas is-pixelated" width="64" height="64" aria-hidden="true"></canvas>
+                    </div>
+                  </div>
+                  <div class="im-scale-card">
+                    <span class="im-scale-tag">Dark Discord</span>
+                    <div class="im-scale-well is-dark">
+                      <canvas id="previewDiscord" class="im-mini-canvas is-pixelated" width="64" height="64" aria-hidden="true"></canvas>
+                    </div>
+                  </div>
+                  <div class="im-scale-card">
+                    <span class="im-scale-tag">32² Favicon</span>
+                    <div class="im-scale-well is-checker">
+                      <canvas id="previewFavicon" class="im-mini-canvas is-pixelated" width="32" height="32" aria-hidden="true"></canvas>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4-Up Variation Contact Sheet -->
+            <section class="im-card" aria-labelledby="sheet-h">
+              <div class="im-card-head">
+                <h2 class="im-card-title" id="sheet-h">4-Up Variation Contact Sheet</h2>
+                <span class="im-card-meta" id="contactMeta">Select any slot to inspect or export</span>
+              </div>
+              <div class="im-contact-grid" id="contactSheetGrid" role="group" aria-label="Four generated image variations"></div>
+            </section>
+
+            <!-- Polite Status, Inline Progress & Explicit CC-BY-NC-4.0 / MIT Attribution -->
+            <div class="im-status-strip">
+              <div class="im-status-top">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Ready to paint crisp 16×16 Slack-moji decals (Tessera, 117.13 MB) or 512×512 illustrations (MiniT2I,
+                  313.95 MB) locally in your browser. Zero server uploads.
+                </p>
+                <progress id="runProgress" class="im-progress" max="100" value="0" hidden></progress>
+              </div>
+              <p class="im-credit" id="creditLine">
+                Licenses: Tessera-small weights © Jagrat Patel (TheJagStudio), <strong>CC BY-NC 4.0</strong>
+                (non-commercial with attribution); CLIP ViT-B/32 &amp; MiniT2I-B-16-MF: <strong>MIT</strong>; U-2-Netp:
+                <strong>Apache-2.0</strong>.
+              </p>
+            </div>
+          </div>
+
+          <!-- Right Column: Style/Negative Chips, Sampler Sliders & U-2-Netp Transparent Sticker Cutout -->
+          <div class="im-col">
+            <!-- Card 1: Style & Avoidance Chips -->
+            <section class="im-card" aria-labelledby="chips-h">
+              <div class="im-card-head">
+                <h2 class="im-card-title" id="chips-h">Prompt Style &amp; Avoidance Chips</h2>
+                <span class="im-card-meta" id="chipsMeta">0 chips active</span>
+              </div>
+
+              <div class="im-chip-section">
+                <span class="im-chip-heading">Style Modifiers</span>
+                <div class="im-chip-grid" id="styleChipGrid" role="group" aria-label="Style modifier prompt chips"></div>
+              </div>
+
+              <div class="im-chip-section">
+                <span class="im-chip-heading">Negative / Avoidance Clauses (MiniT2I T5)</span>
+                <div class="im-chip-grid" id="negativeChipGrid" role="group" aria-label="Negative and avoidance prompt chips"></div>
+              </div>
+
+              <p class="im-composed-preview" id="composedPromptPreview">Effective prompt: rubber duck</p>
+            </section>
+
+            <!-- Card 2: Seed Lock, Steps, CFG & Render Finish -->
+            <section class="im-card" aria-labelledby="sampler-h">
+              <div class="im-card-head">
+                <h2 class="im-card-title" id="sampler-h">Sampler &amp; Seed Controls</h2>
+                <span class="im-card-meta" id="samplerMeta">Masked Diffusion · 16 steps · CFG 3.0</span>
+              </div>
+
+              <div class="im-seed-row">
+                <label for="seedInput">Seed</label>
+                <input type="number" id="seedInput" class="im-seed-input" min="0" max="999999" step="1" value="7" />
+                <button type="button" class="secondary im-tool-btn" id="seedLockBtn" aria-pressed="false">
+                  Lock Seed
+                </button>
+                <button type="button" class="secondary im-tool-btn" id="rollSeedBtn">Randomize</button>
+              </div>
+
+              <!-- Tessera Live Diffusion Sliders -->
+              <div class="im-sliders" id="tesseraSamplerGroup">
+                <div class="im-slider-row">
+                  <label for="stepsInput">Steps</label>
+                  <input type="range" id="stepsInput" min="6" max="24" step="2" value="16" />
+                  <output id="stepsOut" for="stepsInput">16</output>
+                </div>
+                <div class="im-slider-row">
+                  <label for="guidanceInput">CFG Scale</label>
+                  <input type="range" id="guidanceInput" min="10" max="60" step="5" value="30" />
+                  <output id="guidanceOut" for="guidanceInput">3.0</output>
+                </div>
+                <div class="im-slider-row">
+                  <label for="tempInput">Choice Temp</label>
+                  <input type="range" id="tempInput" min="5" max="30" step="1" value="20" />
+                  <output id="tempOut" for="tempInput">2.0</output>
+                </div>
+                <div class="im-render-row">
+                  <span class="im-render-label">Decal Finish</span>
+                  <div class="im-segmented" id="renderModeGroup" role="group" aria-label="Emoji upscale rendering style">
+                    <button type="button" class="im-seg-btn" data-render="pixel" aria-pressed="true">Crisp Pixel</button>
+                    <button type="button" class="im-seg-btn" data-render="vector" aria-pressed="false">Vector SVG</button>
+                    <button type="button" class="im-seg-btn" data-render="smooth" aria-pressed="false">Smooth</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- MiniT2I Compact Mean-Flow Sliders -->
+              <div class="im-sliders" id="miniT2ISamplerGroup" hidden>
+                <p class="im-card-note">
+                  MiniT2I-B-16-MF fuses T5-base and 4 Mean-Flow steps (baked CFG 12.0, guidance interval 0.2–0.8) into
+                  one ONNX graph. Tune initial Gaussian noise σ and seed below.
+                </p>
+                <div class="im-slider-row">
+                  <label for="noiseScaleInput">Noise σ</label>
+                  <input type="range" id="noiseScaleInput" min="150" max="250" step="5" value="200" />
+                  <output id="noiseScaleOut" for="noiseScaleInput">2.00</output>
+                </div>
+              </div>
+            </section>
+
+            <!-- Card 3: 1-Click U-2-Netp Transparent Sticker Cutout & Die-Cut Border -->
+            <section class="im-card" aria-labelledby="cutout-h">
+              <div class="im-card-head">
+                <h2 class="im-card-title" id="cutout-h">Transparent Sticker Cutout (U-2-Netp)</h2>
+                <span class="im-card-meta" id="cutoutMeta">4.57 MB CPU WASM</span>
+              </div>
+              <p class="im-card-note">
+                Lift any MiniT2I visual or local image off its backdrop with U-2-Netp saliency matting and a crisp
+                die-cut white sticker border.
+              </p>
+              <div class="im-inline-actions" role="group" aria-label="Transparent sticker cutout and local image upload">
+                <button type="button" class="secondary im-tool-btn" id="applyCutoutBtn" disabled>
+                  1-Click Cutout
+                </button>
+                <button type="button" class="secondary im-tool-btn" id="restoreRawBtn" disabled>
+                  Restore Raw
+                </button>
+                <label class="file-btn" for="imageFileInput">
+                  <span>Open Image</span>
+                  <input
+                    type="file"
+                    id="imageFileInput"
+                    accept="image/png,image/jpeg,image/webp,image/avif,image/*"
+                    data-no-media-enhance
+                    aria-label="Open a local image for transparent sticker cutout and decal export"
+                  />
+                </label>
+              </div>
+              <div class="im-sliders">
+                <div class="im-slider-row">
+                  <label for="cutoutThresholdInput">Cutout Cut</label>
+                  <input type="range" id="cutoutThresholdInput" min="20" max="80" step="5" value="45" />
+                  <output id="cutoutThresholdOut" for="cutoutThresholdInput">0.45</output>
+                </div>
+                <div class="im-slider-row">
+                  <label for="outlinePxInput">Die-Cut Rim</label>
+                  <input type="range" id="outlinePxInput" min="0" max="16" step="1" value="6" />
+                  <output id="outlinePxOut" for="outlinePxInput">6 px</output>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local AI Engine & 3-Model Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="im-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="im-engine-sub">
+            Core Emoji + Cutout Pack (~121.7 MB, OPFS / Cache backed): Tessera-small ONNX (117.13 MB int8, CC BY-NC 4.0)
+            + U-2-Netp Sticker Cutout (4.57 MB fp32, Apache-2.0). Switch to Visual mode anytime to download MiniT2I-B-16-MF
+            Compact (313.95 MB int8, MIT) for 512×512 4-step Mean-Flow synthesis.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Core emoji and cutout model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1A · Tessera-small ONNX (117.13 MB int8 · CC BY-NC 4.0)</p>
+            <div id="loader-tessera"></div>
+            <p class="im-stage-sub">
+              <code>cfahlgren1/tessera-small-onnx</code> · onnxruntime-web 1.21.0 · WebGPU self-test + CPU WASM fallback · OPFS cached
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · U-2-Netp Sticker Cutout (4.57 MB fp32 · Apache-2.0)</p>
+            <div id="loader-u2netp"></div>
+            <p class="im-stage-sub">
+              <code>BritishWerewolf/U-2-Netp</code> · onnxruntime-web 1.21.0 CPU WASM · shared audited worker
+            </p>
+          </div>
+        </div>
+
+        <div class="im-optional-loader-card" aria-label="MiniT2I compact text-to-image studio loader">
+          <p class="loader-slot-title">
+            Stage 1B · MiniT2I-B-16-MF Compact 512×512 (313.95 MB int8 · MIT)
+          </p>
+          <div id="loader-minit2i"></div>
+          <p class="im-stage-sub">
+            <code>cfahlgren1/MiniT2I-B-16-MF-compact-webgpu-int8</code> · onnxruntime-web 1.21.0 · WebGPU (~1.5 s) +
+            CPU WASM fallback (~36 s) · T5-base + 4-step Mean-Flow DiT in one ONNX graph
+          </p>
+        </div>
+
+        <div class="im-diag-row" aria-label="Pipeline inference timings and integrity telemetry">
+          <div class="im-diag-cell">
+            <span>Stage 1A · Tessera</span>
+            <strong id="diagTessera">Not run</strong>
+          </div>
+          <div class="im-diag-cell">
+            <span>Stage 1B · MiniT2I</span>
+            <strong id="diagMiniT2i">Not run</strong>
+          </div>
+          <div class="im-diag-cell">
+            <span>Stage 2 · U-2-Netp</span>
+            <strong id="diagU2net">Standby</strong>
+          </div>
+          <div class="im-diag-cell">
+            <span>Active Output</span>
+            <strong id="diagActive">No output yet</strong>
+          </div>
+          <div class="im-diag-cell">
+            <span>Integrity &amp; Store</span>
+            <strong id="diagIntegrity">0 NaN · OPFS</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Architecture, Explicit License Attribution & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Imagine Studio Works</h2>
+          <p class="lede">
+            Two distinct browser-native text-to-image architectures run side-by-side inside dedicated ONNX Runtime Web
+            1.21.0 workers — discrete masked-diffusion pixel emojis and continuous 4-step Mean-Flow 512×512
+            illustrations — chained directly into U-2-Netp transparent sticker matting and multi-format decal exports.
+          </p>
+        </div>
+
+        <div class="im-license-box" role="note" aria-label="Model weights license and attribution notice">
+          <h3>Model Weights Licenses &amp; Non-Commercial Attribution (CC BY-NC 4.0 &amp; MIT)</h3>
+          <p>
+            <strong>Tessera-small ONNX</strong> (<code>cfahlgren1/tessera-small-onnx</code>, commit
+            <code>aff5ff78</code>, <code>tessera_w8.onnx</code>) is based on
+            <code>thejagstudio/tessera-small</code> by Jagrat Patel (TheJagStudio) and licensed under
+            <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>
+            (non-commercial use with attribution). Its companion CLIP text encoder
+            (<code>openai/clip-vit-base-patch32</code>) is MIT licensed.
+            <strong>MiniT2I-B-16-MF Compact</strong> (<code>cfahlgren1/MiniT2I-B-16-MF-compact-webgpu-int8</code>,
+            commit <code>cfdc0d1e</code>, based on <code>lox9973/MiniT2I-B-16-MF-compact</code> / MiniT2I by Xianbang
+            Wang et al.) is licensed under the <strong>MIT License</strong>.
+            <strong>U-2-Netp</strong> (<code>BritishWerewolf/U-2-Netp</code>) is licensed under
+            <strong>Apache-2.0</strong>.
+          </p>
+        </div>
+
+        <div class="im-model-grid">
+          <article class="im-model-card">
+            <h3>1. Tessera Masked Diffusion</h3>
+            <p>
+              <a href="https://huggingface.co/cfahlgren1/tessera-small-onnx" target="_blank" rel="noopener">cfahlgren1/tessera-small-onnx</a>
+              (117.13 MB int8, CC BY-NC 4.0) encodes prompts via CLIP ViT-B/32 and unmasks a 16×16 grid of 512
+              transparent-aware palette tokens using cosine scheduling, classifier-free guidance, and 3×3 spatial NMS.
+            </p>
+          </article>
+          <article class="im-model-card">
+            <h3>2. MiniT2I Mean-Flow DiT</h3>
+            <p>
+              <a href="https://huggingface.co/cfahlgren1/MiniT2I-B-16-MF-compact-webgpu-int8" target="_blank" rel="noopener">MiniT2I-B-16-MF Compact</a>
+              (313.95 MB int8, MIT) merges a T5 Unigram encoder and all 4 Mean-Flow DiT steps into one ONNX graph,
+              painting 512×512 images in ~1.5 s on WebGPU (or ~36 s on CPU WASM) from seeded Gaussian noise.
+            </p>
+          </article>
+          <article class="im-model-card">
+            <h3>3. U-2-Netp Sticker Cutout</h3>
+            <p>
+              <a href="../../models/u-2-netp/">BritishWerewolf/U-2-Netp</a> (4.57 MB fp32, Apache-2.0) generates a
+              320×320 foreground saliency map that lifts subjects into transparent stickers with live threshold tuning
+              and an optional crisp white die-cut outline.
+            </p>
+          </article>
+          <article class="im-model-card">
+            <h3>4. Decal, Favicon &amp; Recipe Export</h3>
+            <p>
+              Export 128×128 Slack-moji or 256×256/512×512 PNG and WebP assets, run-length vectorized crisp pixel SVGs,
+              multi-size binary 16+32+48 px <code>.ico</code> favicons, 4-up contact sheets, and reproducible JSON
+              recipes.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./worker-tessera.js" data-lines="155-327">
+          <summary>Show the code — Tessera OPFS fetch, WebGPU selftest.json check &amp; automatic WASM fallback</summary>
+        </details>
+        <details class="show-code" data-src="./worker-tessera.js" data-lines="329-568">
+          <summary>Show the code — Tessera 4-up masked-diffusion CFG sampler with live step streaming</summary>
+        </details>
+        <details class="show-code" data-src="./worker-minit2i.js" data-lines="142-230">
+          <summary>Show the code — MiniT2I-B-16-MF OPFS external-data loading &amp; WebGPU/WASM session init</summary>
+        </details>
+        <details class="show-code" data-src="./worker-minit2i.js" data-lines="232-338">
+          <summary>Show the code — MiniT2I T5 encoding, seeded Box-Muller noise &amp; 4-up tile streaming</summary>
+        </details>
+        <details class="show-code" data-src="./imagine-core.mjs" data-lines="576-707">
+          <summary>Show the code — applyU2NetCutout() bilinear saliency alpha matting &amp; die-cut sticker rim</summary>
+        </details>
+        <details class="show-code" data-src="./imagine-core.mjs" data-lines="732-821">
+          <summary>Show the code — buildCrispPixelSvg() run-length SVG decal &amp; buildFaviconIcoBytes() binary ICO</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Multi-Format Export & Recipe Dialog -->
+    <dialog id="exportDialog" class="im-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="im-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Export Decal, Favicon &amp; Recipe</h2>
+          <p class="im-dialog-sub" id="exportDialogSub">
+            Save crisp 128×128 Slack-moji, 256×256/512×512 PNG/WebP, multi-size .ico favicon, or reproducible JSON recipe.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close export dialog"
+        >
+          ×
+        </button>
+      </div>
+
+      <div class="im-dialog-body">
+        <div class="im-dialog-preview-wrap">
+          <canvas
+            id="exportPreviewCanvas"
+            class="im-export-preview-canvas is-pixelated"
+            width="256"
+            height="256"
+            role="img"
+            aria-label="Export preview of the active decal or illustration"
+          ></canvas>
+          <span class="im-card-meta" id="exportPreviewMeta">256×256 ready</span>
+        </div>
+
+        <div class="im-dialog-controls">
+          <div class="im-select-row">
+            <label for="exportSizeSelect">Output Size</label>
+            <select id="exportSizeSelect" aria-label="Export image dimensions">
+              <option value="128">128×128 (Slack-Moji / Emoji)</option>
+              <option value="256" selected>256×256 (Hi-DPI Sticker Decal)</option>
+              <option value="512">512×512 (Studio Master)</option>
+            </select>
+          </div>
+
+          <div class="im-export-btn-grid" role="group" aria-label="Download image, vector, favicon, and recipe files">
+            <button type="button" id="downloadPngBtn">Download .png</button>
+            <button type="button" class="secondary" id="downloadWebpBtn">Download .webp</button>
+            <button type="button" class="secondary" id="downloadIcoBtn">Favicon .ico</button>
+            <button type="button" class="secondary" id="downloadSvgBtn">Vector .svg</button>
+            <button type="button" class="secondary" id="downloadSheetBtn">4-Up Sheet .png</button>
+            <button type="button" class="secondary" id="downloadRecipeBtn">Recipe .json</button>
+          </div>
+        </div>
+      </div>
+
+      <pre class="im-recipe-pre"><code id="recipePreviewCode">{}</code></pre>
+
+      <div class="im-dialog-actions">
+        <button type="button" class="secondary" id="copyRecipeBtn">Copy Recipe JSON</button>
+        <button type="button" commandfor="exportDialog" command="close" id="exportDialogDoneBtn">Done</button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>
+      </span>
+      <span>100% client-side WebGPU &amp; CPU WASM · Tessera weights CC BY-NC 4.0 · MiniT2I MIT</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { deleteOpfsEntries } from "../../lib/model-store.mjs";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initImagineStudio } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initImagineStudio({
+        createModelLoader,
+        createModelPack,
+        deleteOpfsEntries,
+        initStudioBar,
+        hydrateShowCode,
+      });
+    </script>
+  </body>
+</html>
