@@ -291,6 +291,67 @@ export function fitAxisCalibration(rawTicks) {
   };
 }
 
+function detectAxisLinesFromPixels(rgba, width, height) {
+  if (!rgba) return { axisLeftX: null, baselineY: null };
+
+  // Find strongest dark vertical Y-axis spine in the left quarter of the image
+  const vTop = Math.floor(height * 0.12);
+  const vBot = Math.ceil(height * 0.92);
+  let bestX = null;
+  let bestVScore = 0;
+  for (let x = Math.floor(width * 0.04); x <= Math.ceil(width * 0.26); x++) {
+    let dark = 0;
+    for (let y = vTop; y <= vBot; y++) {
+      const i = (y * width + x) * 4;
+      if (isDarkNeutralPixel(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])) dark += 1;
+    }
+    if (dark > bestVScore && dark > height * 0.25) {
+      bestVScore = dark;
+      bestX = x;
+    }
+  }
+
+  // Find strongest dark horizontal X-axis baseline in the lower half of the image
+  const hStart = bestX != null ? bestX : Math.floor(width * 0.08);
+  const hEnd = width - 16;
+  let bestY = null;
+  let bestHScore = 0;
+  for (let y = Math.floor(height * 0.55); y <= Math.ceil(height * 0.94); y++) {
+    let dark = 0;
+    const rowOff = y * width * 4;
+    for (let x = hStart; x < hEnd; x++) {
+      const i = rowOff + x * 4;
+      if (isDarkNeutralPixel(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])) dark += 1;
+    }
+    if (dark > bestHScore && dark > width * 0.32) {
+      bestHScore = dark;
+      bestY = y;
+    }
+  }
+
+  return { axisLeftX: bestX, baselineY: bestY };
+}
+
+function selectAlignedTickColumn(candidates) {
+  if (candidates.length <= 2) return candidates;
+  // Cluster candidates sharing a tight right-edge (x1) or left-edge (x0) margin column
+  let bestGroup = [];
+  let bestMinX1 = Infinity;
+  for (const anchor of candidates) {
+    const group = candidates.filter(
+      (c) =>
+        Math.abs(c.box.x1 - anchor.box.x1) <= 30 ||
+        Math.abs(c.box.x0 - anchor.box.x0) <= 30,
+    );
+    const minX1 = Math.min(...group.map((g) => g.box.x1));
+    if (group.length > bestGroup.length || (group.length === bestGroup.length && minX1 < bestMinX1)) {
+      bestGroup = group;
+      bestMinX1 = minX1;
+    }
+  }
+  return bestGroup;
+}
+
 export function classifyOcrRegions(ocrLines, width, height, rgba = null) {
   const normalized = (Array.isArray(ocrLines) ? ocrLines : [])
     .filter((l) => l && typeof l.text === "string" && l.text.trim() && l.box)
@@ -313,6 +374,7 @@ export function classifyOcrRegions(ocrLines, width, height, rgba = null) {
       };
     });
 
+  const axisHints = detectAxisLinesFromPixels(rgba, width, height);
   const used = new Set();
   const legendItems = [];
 
@@ -350,14 +412,15 @@ export function classifyOcrRegions(ocrLines, width, height, rgba = null) {
   }
   titleLines.sort((a, b) => a.cy - b.cy || a.cx - b.cx);
 
-  // 3. Detect left-column numeric Y-axis ticks
-  const yTickCandidates = [];
+  // 3. Detect left-column numeric Y-axis ticks (strictly left of detected Y-axis spine + aligned column)
+  const yTickMaxX1 = axisHints.axisLeftX != null ? axisHints.axisLeftX + 6 : width * 0.28;
+  const rawYTickCandidates = [];
   for (const line of normalized) {
     if (used.has(line.idx)) continue;
-    if (line.box.x1 <= width * 0.28 && line.cy >= height * 0.14 && line.cy <= height * 0.92) {
+    if (line.box.x1 <= yTickMaxX1 && line.cy >= height * 0.12 && line.cy <= height * 0.94) {
       const parsed = parseNumericTick(line.text);
       if (parsed) {
-        yTickCandidates.push({
+        rawYTickCandidates.push({
           ...line,
           value: parsed.value,
           unit: parsed.unit,
@@ -366,7 +429,8 @@ export function classifyOcrRegions(ocrLines, width, height, rgba = null) {
     }
   }
 
-  const calibration = fitAxisCalibration(yTickCandidates);
+  const alignedYTickCandidates = selectAlignedTickColumn(rawYTickCandidates);
+  const calibration = fitAxisCalibration(alignedYTickCandidates);
   if (calibration) {
     for (const t of calibration.inliers) {
       const orig = normalized.find((n) => n.idx === t.idx);
@@ -375,16 +439,41 @@ export function classifyOcrRegions(ocrLines, width, height, rgba = null) {
     }
   }
 
-  // 4. Detect bottom X-axis category labels below calibrated plot baseline
-  const xLabels = [];
-  const bottomThreshold = calibration ? calibration.bottomY - 2 : height * 0.78;
-  const leftThreshold = calibration
-    ? Math.max(...calibration.inliers.map((t) => t.box.x1)) - 12
-    : width * 0.08;
+  // 3b. Mark numeric boxes sitting inside the plot body above the baseline as data callouts (never y-ticks or x-labels)
+  const effectiveBaselineY =
+    axisHints.baselineY != null
+      ? axisHints.baselineY
+      : calibration
+        ? calibration.bottomY
+        : height * 0.78;
+  const plotLeftBound =
+    axisHints.axisLeftX != null
+      ? axisHints.axisLeftX
+      : calibration
+        ? Math.max(...calibration.inliers.map((t) => t.box.x1))
+        : width * 0.08;
 
   for (const line of normalized) {
     if (used.has(line.idx)) continue;
-    if (line.cy >= bottomThreshold && line.box.x0 >= leftThreshold && line.cy <= height * 0.98) {
+    if (
+      line.box.x0 >= plotLeftBound - 4 &&
+      line.cy < effectiveBaselineY - 2 &&
+      line.cy > height * 0.14 &&
+      parseNumericTick(line.text)
+    ) {
+      line.role = "callout";
+      used.add(line.idx);
+    }
+  }
+
+  // 4. Detect bottom X-axis category labels strictly below the plot baseline
+  const xLabels = [];
+  const bottomThreshold = effectiveBaselineY + 2;
+  const leftCenterThreshold = plotLeftBound - 12;
+
+  for (const line of normalized) {
+    if (used.has(line.idx)) continue;
+    if (line.cy >= bottomThreshold && line.cx >= leftCenterThreshold && line.cy <= height * 0.98) {
       line.role = "x-label";
       used.add(line.idx);
       xLabels.push(line);
@@ -1004,18 +1093,122 @@ function probeCartesianChart({ rgba, width, height, mask, ocrRegions }) {
     };
   }
 
-  // Bar / Grouped Bar extraction per category window
-  const windows = xLabels.map((lbl, idx) => {
-    const prevCx = idx > 0 ? xLabels[idx - 1].cx : plot.left;
-    const nextCx = idx < xLabels.length - 1 ? xLabels[idx + 1].cx : plot.right;
-    const left = idx === 0 ? plot.left + 2 : Math.round((prevCx + lbl.cx) / 2);
-    const right = idx === xLabels.length - 1 ? plot.right - 2 : Math.round((lbl.cx + nextCx) / 2);
+  // Bar / Grouped Bar extraction: detect ALL measured bar clusters first so no bar column is ever dropped!
+  const scanLeft = plot.left + 2;
+  const scanRight = plot.right - 2;
+  const anyBarCol = new Uint8Array(Math.max(0, scanRight - scanLeft + 1));
+  for (let x = scanLeft; x <= scanRight; x++) {
+    let hits = 0;
+    let maxY = -1;
+    for (let y = plot.top; y < plot.bottom; y++) {
+      if (mask[y * width + x]) continue;
+      const i = (y * width + x) * 4;
+      if (!isChromaticPixel(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3])) continue;
+      const px = [rgba[i], rgba[i + 1], rgba[i + 2]];
+      if (seriesProtos.some((p) => rgbDistance(px, p.rgb) <= 64)) {
+        hits += 1;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (hits >= 4 && maxY >= plot.bottom - 18) {
+      anyBarCol[x - scanLeft] = 1;
+    }
+  }
+
+  // Extract raw contiguous bar runs across the plot width
+  const rawBarRuns = [];
+  let runStart = -1;
+  for (let k = 0; k <= anyBarCol.length; k++) {
+    if (k < anyBarCol.length && anyBarCol[k]) {
+      if (runStart < 0) runStart = k;
+    } else if (runStart >= 0) {
+      const len = k - runStart;
+      if (len >= 4) {
+        rawBarRuns.push({
+          x0: scanLeft + runStart,
+          x1: scanLeft + k - 1,
+          w: len,
+          cx: scanLeft + runStart + (len - 1) / 2,
+        });
+      }
+      runStart = -1;
+    }
+  }
+
+  // Merge adjacent bars inside the same multi-series group into category column clusters
+  const barClusters = [];
+  if (rawBarRuns.length > 0) {
+    const avgBarW = rawBarRuns.reduce((acc, r) => acc + r.w, 0) / rawBarRuns.length;
+    const intraGroupGap = seriesProtos.length > 1 ? Math.min(30, Math.max(8, avgBarW * 0.72)) : 3;
+    let cur = { ...rawBarRuns[0] };
+    for (let rIdx = 1; rIdx < rawBarRuns.length; rIdx++) {
+      const nxt = rawBarRuns[rIdx];
+      if (nxt.x0 - cur.x1 <= intraGroupGap) {
+        cur.x1 = nxt.x1;
+        cur.w = cur.x1 - cur.x0 + 1;
+        cur.cx = (cur.x0 + cur.x1) / 2;
+      } else {
+        barClusters.push(cur);
+        cur = { ...nxt };
+      }
+    }
+    barClusters.push(cur);
+  }
+
+  // Reconcile detected bar clusters with OCR xLabels — NEVER drop a measured bar column
+  const warnings = [];
+  let resolvedAnchors = [];
+  const rawXLabels = ocrRegions.xLabels || [];
+
+  if (barClusters.length > 0 && barClusters.length >= rawXLabels.length) {
+    const usedLabels = new Set();
+    const pitch =
+      barClusters.length >= 2
+        ? Math.min(...barClusters.slice(1).map((c, idx) => Math.max(24, c.cx - barClusters[idx].cx)))
+        : (plot.right - plot.left) / Math.max(1, barClusters.length);
+    const maxMatchDist = Math.max(48, pitch * 0.52);
+
+    let matchedLabelCount = 0;
+    resolvedAnchors = barClusters.map((cluster, idx) => {
+      let bestLabelIdx = -1;
+      let bestDist = maxMatchDist;
+      for (let li = 0; li < rawXLabels.length; li++) {
+        if (usedLabels.has(li)) continue;
+        const d = Math.abs(rawXLabels[li].cx - cluster.cx);
+        if (d < bestDist) {
+          bestDist = d;
+          bestLabelIdx = li;
+        }
+      }
+      if (bestLabelIdx >= 0) {
+        usedLabels.add(bestLabelIdx);
+        matchedLabelCount += 1;
+        return { text: rawXLabels[bestLabelIdx].text, cx: cluster.cx, x0: cluster.x0, x1: cluster.x1 };
+      }
+      return { text: `Item ${idx + 1}`, cx: cluster.cx, x0: cluster.x0, x1: cluster.x1 };
+    });
+
+    if (matchedLabelCount < barClusters.length) {
+      warnings.push(
+        `Detected ${barClusters.length} bar columns but only ${matchedLabelCount} X-axis label${matchedLabelCount === 1 ? "" : "s"} matched; unlabeled column(s) assigned Item n.`,
+      );
+    }
+  } else {
+    resolvedAnchors = xLabels.map((lbl) => ({ text: lbl.text, cx: lbl.cx }));
+  }
+
+  const resolvedCategories = resolvedAnchors.map((a) => a.text);
+  const windows = resolvedAnchors.map((anchor, idx) => {
+    const prevCx = idx > 0 ? resolvedAnchors[idx - 1].cx : plot.left;
+    const nextCx = idx < resolvedAnchors.length - 1 ? resolvedAnchors[idx + 1].cx : plot.right;
+    const left = idx === 0 ? plot.left + 2 : Math.round((prevCx + anchor.cx) / 2);
+    const right = idx === resolvedAnchors.length - 1 ? plot.right - 2 : Math.round((anchor.cx + nextCx) / 2);
     return { left: Math.max(plot.left + 2, left), right: Math.min(plot.right - 2, right) };
   });
 
   const seriesOut = seriesProtos.map((proto, sIdx) => {
     const values = [];
-    for (let cIdx = 0; cIdx < xLabels.length; cIdx++) {
+    for (let cIdx = 0; cIdx < resolvedAnchors.length; cIdx++) {
       const win = windows[cIdx];
       // Identify columns in this category window that carry this series near the baseline
       const colActive = [];
@@ -1103,7 +1296,7 @@ function probeCartesianChart({ rgba, width, height, mask, ocrRegions }) {
     title: ocrRegions.title,
     unit: ocrRegions.unit,
     chartType,
-    categories,
+    categories: resolvedCategories,
     series: prunedBar.series,
     overlays: {
       plotRect: plot,
@@ -1117,6 +1310,7 @@ function probeCartesianChart({ rgba, width, height, mask, ocrRegions }) {
       tickCount: cal.tickCount,
       method: "y-tick-regression-bar-top",
     },
+    warnings,
     nanCount: 0,
   };
 }
@@ -1233,6 +1427,7 @@ function normalizeDatasetResult(res) {
     chartType: norm.chartType,
     categories: norm.categories,
     series: norm.series,
+    warnings: Array.isArray(res?.warnings) ? res.warnings : [],
     nanCount: norm.nanCount,
   };
 }

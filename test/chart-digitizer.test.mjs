@@ -294,6 +294,76 @@ test("single-series uploaded chart with anti-aliased bar edges never spawns phan
   assert.equal(res.nanCount, 0);
 });
 
+test("value labels above bars never corrupt y-ticks or drop leftmost bar, and missing x-labels fall back to Item n with warning", () => {
+  // Exact 800x520 red bar chart (North=37, South=81, East=55, West=22) with dark 20px value callouts 4px above each bar
+  const W = 800;
+  const H = 520;
+  const { rgba, fillRect } = createRasterBuffer(W, H);
+  const plotLeft = 100;
+  const plotTop = 80;
+  const plotBottom = 420;
+  const barRgb = [214, 48, 49];
+
+  fillRect(plotLeft, plotTop, 2, plotBottom - plotTop + 2, [35, 35, 35]);
+  fillRect(plotLeft, plotBottom, 640, 2, [35, 35, 35]);
+
+  const values = [37, 81, 55, 22];
+  const labels = ["North", "South", "East", "West"];
+  const xs = [180, 330, 480, 630];
+  const calloutBoxes = [];
+
+  for (let i = 0; i < values.length; i++) {
+    const bh = Math.round((values[i] / 100) * (plotBottom - plotTop));
+    const y0 = plotBottom - bh;
+    fillRect(xs[i] - 32, y0, 64, bh, barRgb);
+    // Value callout 4px above bar top — leftmost "37" sits at x=166..194 (within 28% width!)
+    calloutBoxes.push({
+      text: String(values[i]),
+      box: { x0: xs[i] - 14, y0: y0 - 24, x1: xs[i] + 14, y1: y0 - 4 },
+    });
+  }
+
+  const baseOcr = [
+    { text: "Quarterly Errors", box: { x0: 80, y0: 14, x1: 310, y1: 42 } },
+    ...[0, 25, 50, 75, 100].map((v) => {
+      const cy = Math.round(plotBottom - (v / 100) * (plotBottom - plotTop));
+      return { text: String(v), box: { x0: 44, y0: cy - 8, x1: 84, y1: cy + 8 } };
+    }),
+    ...calloutBoxes,
+  ];
+
+  // Case A: All 4 X-labels + 4 above-bar value callouts -> strictly 4 bars, North/37 preserved, callouts kept out of y-ticks!
+  const withAllX = [
+    ...baseOcr,
+    ...labels.map((lbl, idx) => ({
+      text: lbl,
+      box: { x0: xs[idx] - 28, y0: plotBottom + 14, x1: xs[idx] + 28, y1: plotBottom + 34 },
+    })),
+  ];
+  const resAll = extractChartFromOcrAndPixels({ rgba, width: W, height: H, ocrLines: withAllX });
+  assert.equal(resAll.chartType, "bar");
+  assert.equal(resAll.series.length, 1);
+  assert.deepEqual(resAll.categories, ["North", "South", "East", "West"]);
+  assert.deepEqual(resAll.series[0].values, [37, 81, 55, 22]);
+  assert.equal(resAll.warnings.length, 0);
+  const northCallout = resAll.overlays.ocrBoxes.find((b) => b.text === "37");
+  assert.equal(northCallout?.role, "callout", "above-bar value label must be classified as callout, never y-tick");
+
+  // Case B: Missing leftmost X-label (only 3 X-labels for 4 rendered bars) -> never drops bar 1; falls back to "Item 1" + warning!
+  const withMissingX = [
+    ...baseOcr,
+    ...labels.slice(1).map((lbl, idx) => ({
+      text: lbl,
+      box: { x0: xs[idx + 1] - 28, y0: plotBottom + 14, x1: xs[idx + 1] + 28, y1: plotBottom + 34 },
+    })),
+  ];
+  const resMissing = extractChartFromOcrAndPixels({ rgba, width: W, height: H, ocrLines: withMissingX });
+  assert.equal(resMissing.series.length, 1);
+  assert.deepEqual(resMissing.categories, ["Item 1", "South", "East", "West"]);
+  assert.deepEqual(resMissing.series[0].values, [37, 81, 55, 22]);
+  assert.ok(resMissing.warnings.length >= 1, "must warn when fewer x-labels than measured bar columns");
+});
+
 // ── 3. Stage 2 VLM Parsing, Residuals, 4 SVG Modes, Sort & OWASP Exports ─────
 
 test("Stage 2 VLM JSON fusion, residual checks, 4-mode SVG re-plotting, sorting, and OWASP formula-safe exports", () => {

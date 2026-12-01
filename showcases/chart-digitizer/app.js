@@ -886,6 +886,7 @@ export function initChartDigitizer({
     lastExtractedDataset: null,
     dataset: null,
     extractionStage: "none",
+    stage1Warnings: [],
     vlmRawOutput: "",
     vlmParseStatus: "",
     invalidCells: new Set(),
@@ -924,8 +925,8 @@ export function initChartDigitizer({
 
   function setStatus(text, tone = "") {
     studioStatus.textContent = text;
-    studioStatus.classList.remove("ok", "err");
-    if (tone === "ok" || tone === "err") {
+    studioStatus.classList.remove("ok", "err", "warn");
+    if (tone === "ok" || tone === "err" || tone === "warn") {
       studioStatus.classList.add(tone);
     }
   }
@@ -1055,6 +1056,9 @@ export function initChartDigitizer({
           ? `Stage 2 vs Stage 1 MAE ${stats.residual.mae} (max Δ ${stats.residual.maxDelta})`
           : `Edit Δ MAE ${stats.residual.mae} (max Δ ${stats.residual.maxDelta})`;
       mkChip(resLabel, stats.residual.mae === 0 ? "good" : "");
+    }
+    for (const w of state.stage1Warnings || []) {
+      mkChip(`Warning: ${w}`, "warn");
     }
     residualStrip.replaceChildren(frag);
   }
@@ -1358,6 +1362,7 @@ export function initChartDigitizer({
     state.lastExtractedDataset = null;
     state.dataset = null;
     state.extractionStage = "none";
+    state.stage1Warnings = [];
     state.vlmRawOutput = "";
     state.vlmParseStatus = "";
     state.diagnostics.vlmHitTokenLimit = false;
@@ -1412,6 +1417,7 @@ export function initChartDigitizer({
       state.lastExtractedDataset = null;
       state.dataset = null;
       state.extractionStage = "none";
+      state.stage1Warnings = [];
       state.vlmRawOutput = "";
       state.vlmParseStatus = "";
       state.diagnostics.vlmHitTokenLimit = false;
@@ -1480,6 +1486,7 @@ export function initChartDigitizer({
       state.ocrLines = Array.isArray(ocrRes.lines) ? ocrRes.lines : [];
       state.overlays = extracted.overlays;
       state.calibration = extracted.calibration;
+      state.stage1Warnings = Array.isArray(extracted.warnings) ? extracted.warnings : [];
       state.stage1Dataset = {
         title: extracted.title,
         unit: extracted.unit,
@@ -1499,10 +1506,17 @@ export function initChartDigitizer({
       applyDataset(state.stage1Dataset, { stage: "stage1-ocr-geometry", preserveExtracted: true });
 
       if (!quiet) {
-        setStatus(
-          `Stage 1 digitized ${extracted.categories.length} categories × ${extracted.series.length} series (${extracted.chartType}) via PP-OCRv5 (${state.ocrLines.length} labels) + pixel geometry in ${state.diagnostics.ocrMs} ms (0 NaN).`,
-          "ok",
-        );
+        if (state.stage1Warnings.length > 0) {
+          setStatus(
+            `Stage 1 digitized ${extracted.categories.length} categories × ${extracted.series.length} series (${extracted.chartType}) in ${state.diagnostics.ocrMs} ms (0 NaN) — Warning: ${state.stage1Warnings[0]}`,
+            "warn",
+          );
+        } else {
+          setStatus(
+            `Stage 1 digitized ${extracted.categories.length} categories × ${extracted.series.length} series (${extracted.chartType}) via PP-OCRv5 (${state.ocrLines.length} labels) + pixel geometry in ${state.diagnostics.ocrMs} ms (0 NaN).`,
+            "ok",
+          );
+        }
       }
       return extracted;
     } catch (err) {
