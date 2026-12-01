@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/voice-lock/" />
+    <meta property="og:url" content="https://webai.show/showcases/voice-lock/" />
+    <title>Voice Lock Booth — Target-Speaker Isolation &amp; Barge-In Console · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-upload CPU WebAssembly pocket hardware console (~54.3 MB across 3 models): enroll a 5-second target voiceprint with VoxLock v2 fp16 (49.84 MB), separate backchannels from floor barge-ins with Pipecat Backchannel Detector (3.87 MB), and polish residual room tone with GTCRN (0.54 MB)."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic landmarks, sequential h1-h3, skip link, >= 44x44px tap targets, keyboard-scrubbable role="slider" oscilloscope, polite role="status", WCAG AA tokens only, icon+text turn verdicts),
+        css-layout (@container studio 2-col desktop pocket hardware console + single-column mobile stack, min-inline-size: 0, logical properties, 0px horizontal overflow at 1280x800, 390x844, and 360x740),
+        dark-mode (meta color-scheme: light dark + ../../public/styles.css semantic tokens, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + commandfor/command invokers + initStudioBar fallback),
+        expose-canvas-content-to-browser-features (accessible live-synced fallback inside <canvas id="scopeCanvas"> + keyboard Arrow/Space operation),
+        break-up-long-tasks (3 isolated FIFO module Web Workers with transferable Float32Array buffers + yieldToMain() between stages),
+        agentic-javascript-tools (document.modelContext.registerTool with AbortController lifecycle teardown),
+        html (semantic landmarks, clean resource loading, native form controls without fake headings or headings in summary).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Voice Lock Booth</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Voice Lock Booth</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/voice-lock/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Voice Lock Booth</strong> on its dedicated origin as an offline desktop or mobile PWA with
+        direct OS <code>audio/*</code> file handlers and self-scoped microphone enrollment permission.
+      </p>
+      <a class="button studio-popover-cta" href="https://isolate.webai.show" rel="noopener">
+        Open isolate.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>isolate.webai.show</code> stores its own
+        ~54.3 MB ONNX weights. Staying on <strong>webai.show</strong> shares the GTCRN cache with the catalogue and
+        Podcast Studio.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Above-the-Fold Pocket Hardware Console -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Voice Lock Booth pocket target-speaker isolation and barge-in console"
+      >
+        <div class="vl-top-rail">
+          <div class="vl-scenario-strip" id="scenarioStrip" role="group" aria-label="Multi-speaker test cartridges"></div>
+          <div class="vl-top-actions" role="group" aria-label="Upload custom room audio and run target-speaker lock">
+            <label class="file-btn" id="roomFileLabel" for="roomFileInput">
+              <span>Load Room Audio</span>
+              <input
+                type="file"
+                id="roomFileInput"
+                accept="audio/*,.wav,.mp3,.ogg,.webm,.flac,.m4a"
+                data-no-media-enhance
+                aria-label="Upload local multi-speaker room audio (.wav, .mp3, .ogg, .webm, .flac, or .m4a)"
+              />
+            </label>
+            <button type="button" class="vl-primary-cta" id="runLockBtn">
+              Download &amp; Lock Voice (~54.3 MB)
+            </button>
+          </div>
+        </div>
+
+        <div class="vl-console-grid">
+          <!-- Left Console Deck: Dual-Trace Oscilloscope, A/B Spectrogram, Tactile Crossfader & Export -->
+          <div class="vl-col">
+            <section class="vl-bay" aria-labelledby="scope-h">
+              <div class="vl-bay-head">
+                <div class="vl-bay-title-group">
+                  <span class="vl-kicker">Deck A · Signal Monitor</span>
+                  <h2 class="vl-bay-title" id="scope-h">Oscilloscope &amp; A/B Spectrogram</h2>
+                </div>
+                <div class="vl-segmented" id="viewModeGroup" role="group" aria-label="Oscilloscope display mode">
+                  <button type="button" class="vl-seg-btn" data-view="waveform" aria-pressed="true">
+                    Dual Waveform
+                  </button>
+                  <button type="button" class="vl-seg-btn" data-view="spectrogram" aria-pressed="false">
+                    A/B Spectrogram
+                  </button>
+                  <button type="button" class="vl-seg-btn" data-view="turn" aria-pressed="false">
+                    Turn Timeline
+                  </button>
+                </div>
+              </div>
+
+              <div class="vl-scope-well">
+                <div class="vl-scope-meta">
+                  <span id="scopeModeReadout">Dual-Trace Oscilloscope · 16 kHz Mono</span>
+                  <span id="scopeSignalReadout">Preparing starter scenario…</span>
+                </div>
+                <canvas
+                  id="scopeCanvas"
+                  class="vl-canvas"
+                  width="680"
+                  height="272"
+                  tabindex="0"
+                  role="slider"
+                  aria-label="Interactive dual-trace waveform, A/B spectrogram, and Pipecat turn timeline. Click or drag to scrub playhead, use Left and Right Arrow keys to seek, or press Space to play or pause."
+                  aria-valuemin="0"
+                  aria-valuemax="6"
+                  aria-valuenow="0"
+                  aria-valuetext="0:00.0 of 0:06.0"
+                >
+                  <p id="scopeFallbackDesc">
+                    Interactive Voice Lock Booth oscilloscope comparing multi-speaker Room Mix against VoxLock Locked Voice.
+                  </p>
+                </canvas>
+                <div class="vl-scope-meta">
+                  <div class="vl-scope-legend" id="scopeLegend" aria-label="Chart legend"></div>
+                  <span>Click or drag trace to scrub · Space plays</span>
+                </div>
+              </div>
+
+              <!-- Tactile Room Mix <-> Locked Voice Crossfader Deck -->
+              <div class="vl-blend-deck">
+                <div class="vl-blend-head">
+                  <label for="blendRange">Room Mix ↔ Locked Voice Blend</label>
+                  <output id="blendOut" class="vl-readout-tag is-accent" for="blendRange">
+                    Room Mix (Lock to blend)
+                  </output>
+                </div>
+                <div class="vl-blend-slider-wrap">
+                  <span class="vl-blend-end">0% Room Mix</span>
+                  <input
+                    type="range"
+                    id="blendRange"
+                    class="vl-blend-range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="100"
+                    aria-label="Blend crossfader from 0 percent Room Mix to 100 percent Locked Voice"
+                  />
+                  <span class="vl-blend-end is-locked">100% Locked</span>
+                </div>
+                <div class="vl-blend-snaps" id="blendSnapGroup" role="group" aria-label="Quick A/B blend positions">
+                  <button type="button" class="secondary vl-snap-btn" data-blend="0" aria-pressed="false">
+                    A · 0% Room
+                  </button>
+                  <button type="button" class="secondary vl-snap-btn" data-blend="50" aria-pressed="false">
+                    50% Split
+                  </button>
+                  <button type="button" class="secondary vl-snap-btn" data-blend="100" aria-pressed="true">
+                    B · 100% Locked
+                  </button>
+                </div>
+              </div>
+
+              <!-- Transport & Stage 3 GTCRN Polish Switch -->
+              <div class="vl-transport-row">
+                <div class="vl-transport-group" role="group" aria-label="Audio transport and monitor switches">
+                  <button type="button" id="playBtn" disabled aria-pressed="false">Play Blend</button>
+                  <button type="button" class="secondary vl-tool-btn" id="stopBtn" disabled>Stop</button>
+                  <button type="button" class="secondary vl-tool-btn" id="loopBtn" aria-pressed="false">Loop</button>
+                  <button type="button" class="secondary vl-tool-btn" id="auditionEnrollBtn" disabled aria-pressed="false">
+                    Hear Voiceprint
+                  </button>
+                </div>
+                <div class="vl-transport-group">
+                  <button
+                    type="button"
+                    class="secondary vl-tool-btn"
+                    id="polishSwitchBtn"
+                    role="switch"
+                    aria-checked="true"
+                  >
+                    GTCRN Polish: On
+                  </button>
+                  <output id="timeReadout" class="vl-time-readout" aria-live="off">0:00.0 / 0:00.0</output>
+                </div>
+              </div>
+
+              <!-- Status & Direct Exports -->
+              <div class="vl-status-strip">
+                <div class="vl-status-top">
+                  <p class="status" id="boothStatus" role="status" aria-live="polite">
+                    Loading ledgered multi-speaker fixtures… Every audio sample stays strictly on your device.
+                  </p>
+                  <progress id="pipelineProgress" class="vl-progress" max="100" value="0" hidden></progress>
+                </div>
+                <p class="vl-credit" id="sourceCredit"></p>
+              </div>
+
+              <div class="vl-export-row">
+                <span class="vl-kicker">Direct 16 kHz Export</span>
+                <div class="vl-export-actions" role="group" aria-label="Export isolated WAV audio and telemetry JSON">
+                  <button type="button" id="exportWavBtn" disabled>Export Locked .WAV</button>
+                  <button type="button" class="secondary" id="exportJsonBtn" disabled>Telemetry .JSON</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Console Rack: 5s Speaker Enrollment Bay, Backchannel vs Barge-In Indicator & Metrics -->
+          <div class="vl-col">
+            <!-- Module 1: 5s Speaker Enrollment Bay -->
+            <section class="vl-bay" aria-labelledby="enroll-h">
+              <div class="vl-bay-head">
+                <div class="vl-bay-title-group">
+                  <span class="vl-kicker">Module 01 · VoxLock Voiceprint</span>
+                  <h2 class="vl-bay-title" id="enroll-h">5s Speaker Enrollment</h2>
+                </div>
+                <span class="vl-readout-tag" id="enrollStatusTag">Awaiting Sample</span>
+              </div>
+
+              <div class="vl-meter-box">
+                <div class="vl-meter-head">
+                  <span id="enrollFillReadout">0.0s / 5.0s</span>
+                  <span id="enrollRmsReadout">— dBFS</span>
+                </div>
+                <div
+                  class="vl-led-bar"
+                  id="enrollLedBar"
+                  role="img"
+                  aria-label="5-second speaker enrollment fill meter highlighting the 3-second active voiceprint slice"
+                ></div>
+                <div class="vl-meter-foot">
+                  <span id="enrollWindowMeta">Select a scenario, record 5s mic, or upload a voiceprint</span>
+                </div>
+                <div class="vl-meter-foot">
+                  <span id="enrollVectorMeta">Target voiceprint not yet extracted</span>
+                </div>
+              </div>
+
+              <div class="vl-enroll-actions" role="group" aria-label="Voiceprint enrollment controls">
+                <button type="button" class="secondary vl-mic-btn" id="recordMicBtn" aria-pressed="false">
+                  Record 5s Mic
+                </button>
+                <label class="file-btn" id="enrollFileLabel" for="enrollFileInput">
+                  <span>Enroll Clip</span>
+                  <input
+                    type="file"
+                    id="enrollFileInput"
+                    accept="audio/*,.wav,.mp3,.ogg,.webm,.flac,.m4a"
+                    data-no-media-enhance
+                    aria-label="Upload a 3 to 5 second voiceprint clip of the target speaker"
+                  />
+                </label>
+                <button type="button" class="secondary" id="swapTargetBtn" disabled>
+                  Swap A ↔ B
+                </button>
+              </div>
+            </section>
+
+            <!-- Module 2: Real-Time Backchannel vs Barge-In Indicator -->
+            <section class="vl-bay" aria-labelledby="barge-h">
+              <div class="vl-bay-head">
+                <div class="vl-bay-title-group">
+                  <span class="vl-kicker">Module 02 · Pipecat Turn-Taking</span>
+                  <h2 class="vl-bay-title" id="barge-h">Backchannel vs. Barge-In</h2>
+                </div>
+                <span class="vl-readout-tag" id="bargeHeaderTag">Awaiting Stage 2</span>
+              </div>
+
+              <div class="vl-compare-lamps">
+                <div class="vl-lamp-card" id="mixLampCard" data-verdict="listening">
+                  <span class="vl-lamp-label">Before Lock · Room Mix</span>
+                  <span class="vl-lamp-state" id="mixLampState">Not analyzed</span>
+                  <span class="vl-lamp-sub" id="mixLampSub">Run Lock Voice to audit Room Mix</span>
+                </div>
+                <div class="vl-lamp-card" id="lockedLampCard" data-verdict="listening">
+                  <span class="vl-lamp-label">After Lock · Locked Voice</span>
+                  <span class="vl-lamp-state" id="lockedLampState">Not analyzed</span>
+                  <span class="vl-lamp-sub" id="lockedLampSub">Run Lock Voice to audit Locked Voice</span>
+                </div>
+              </div>
+
+              <ul class="vl-prob-list" id="probList" aria-label="Pipecat 5-class turn intent and user voice activity probabilities"></ul>
+
+              <div class="vl-policy-controls">
+                <label class="vl-check-row" for="agentSpeakingCheck">
+                  <input type="checkbox" id="agentSpeakingCheck" checked />
+                  <span>Voice agent currently speaking (bot_state = 1)</span>
+                </label>
+                <div class="vl-slider-row">
+                  <label for="floorThreshInput">Floor Gate</label>
+                  <input
+                    type="range"
+                    id="floorThreshInput"
+                    min="0.40"
+                    max="0.90"
+                    step="0.05"
+                    value="0.70"
+                    aria-label="Floor interruption threshold probability"
+                  />
+                  <output id="floorThreshOut" for="floorThreshInput">0.70</output>
+                </div>
+              </div>
+            </section>
+
+            <!-- Module 3: Isolation Metrics & Stage 3 GTCRN Polish -->
+            <section class="vl-bay" aria-labelledby="metrics-h">
+              <div class="vl-bay-head">
+                <div class="vl-bay-title-group">
+                  <span class="vl-kicker">Module 03 · Acoustic Audit</span>
+                  <h2 class="vl-bay-title" id="metrics-h">Isolation Telemetry</h2>
+                </div>
+              </div>
+              <div class="vl-metrics-grid" aria-label="Measured acoustic isolation and barge-in protection telemetry">
+                <div class="vl-metric-cell">
+                  <span>Bystander Cut</span>
+                  <strong id="metricCutVal">Awaiting lock</strong>
+                </div>
+                <div class="vl-metric-cell">
+                  <span>Target Corr</span>
+                  <strong id="metricCorrVal">—</strong>
+                </div>
+                <div class="vl-metric-cell">
+                  <span>False Barge-Ins</span>
+                  <strong id="metricSavedVal">—</strong>
+                </div>
+                <div class="vl-metric-cell">
+                  <span>Stage 3 GTCRN</span>
+                  <strong id="metricPolishVal">Armed (0.54 MB)</strong>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local CPU WASM Models & Pipeline Diagnostics -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="vl-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="vl-engine-sub">
+            Three CPU WebAssembly ONNX models (~54.25 MB total) running in isolated FIFO Web Workers via
+            onnxruntime-web 1.21.0 — zero WebGPU required, zero server round-trips.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" id="loadersStrip" aria-label="Three CPU WebAssembly model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · VoxLock v2 fp16 Speaker Isolator (49.84 MB · Apache-2.0)</p>
+            <div id="loader-voxlock"></div>
+            <p class="vl-stage-sub">
+              <code>arbazsiddiqui/voxlock</code> (<code>onnx/v2/enroll_fp16.onnx</code> + <code>chunk_fp16.onnx</code>) · onnxruntime-web 1.21.0
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · Pipecat Backchannel &amp; Barge-In Detector (3.87 MB fp32 · BSD-2-Clause)</p>
+            <div id="loader-backchannel"></div>
+            <p class="vl-stage-sub">
+              <code>pipecat-ai/backchannel-detector</code> (<code>backchannel-fp32.onnx</code>) · onnxruntime-web 1.21.0
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 3 · GTCRN Speech Enhancement Polish (0.54 MB fp32 · Apache-2.0)</p>
+            <div id="loader-gtcrn"></div>
+            <p class="vl-stage-sub">
+              <code>bitsydarel/gtcrn-onnx</code> (<code>gtcrn_simple.onnx</code>) · reuses shared sibling worker
+            </p>
+          </div>
+        </div>
+
+        <div class="vl-diag-row" aria-label="Pipeline timings and numerical integrity telemetry">
+          <div class="vl-diag-cell">
+            <span>Stage 1 · VoxLock</span>
+            <strong id="diagVoxlock">Not loaded</strong>
+          </div>
+          <div class="vl-diag-cell">
+            <span>Stage 2 · Pipecat</span>
+            <strong id="diagBackchannel">Not loaded</strong>
+          </div>
+          <div class="vl-diag-cell">
+            <span>Stage 3 · GTCRN</span>
+            <strong id="diagGtcrn">Not loaded</strong>
+          </div>
+          <div class="vl-diag-cell">
+            <span>Integrity</span>
+            <strong id="diagIntegrity">0 NaN · 16 kHz mono</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Model Architecture, License Decisions & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Voice Lock Booth Works</h2>
+          <p class="lede">
+            Voice agents break down in noisy rooms when a nearby bystander triggers false barge-ins. Voice Lock Booth
+            chains target-speaker extraction, conversational turn-taking classification, and neural denoising strictly
+            inside your browser tab.
+          </p>
+        </div>
+
+        <div class="vl-model-grid">
+          <article class="vl-model-card">
+            <h3>1. VoxLock v2 Target-Speaker Isolation</h3>
+            <p>
+              <code>arbazsiddiqui/voxlock</code> (Apache-2.0, 27M causal band-split RNN, <code>onnx/v2/enroll_fp16.onnx</code>
+              10.89 MB + <code>onnx/v2/chunk_fp16.onnx</code> 38.95 MB) encodes the loudest 3.0 s (48,000-sample) window
+              of your 5 s enrollment capture into speaker key/value tensors (<code>enroll_n</code>, <code>k</code>, <code>v</code>),
+              then streams causal 512-pt STFT frames with persistent 6-layer LSTM states (<code>[6, 32, 256]</code>) and
+              <code>-0.5</code> phase/level restoration.
+            </p>
+          </article>
+          <article class="vl-model-card">
+            <h3>2. Pipecat Backchannel &amp; Barge-In</h3>
+            <p>
+              <code>pipecat-ai/backchannel-detector</code> (BSD-2-Clause, 734k causal conv + 2-layer GRU,
+              <code>backchannel-fp32.onnx</code> 3.87 MB) streams 40 ms chunks (<code>[1, 640]</code>) plus
+              <code>bot_state</code> (<code>[1, 2, 8]</code>) and 7 recurrent caches to output 20 ms probabilities over
+              <em>continuer</em>, <em>assessment</em>, <em>negative</em>, <em>floor_take</em>, and <em>non_speech</em>
+              alongside auxiliary <code>vad</code> and <code>vap</code>. Uses <code>fp32</code> because the <code>int8</code>
+              graph relies on <code>ConvInteger(10)</code> absent from ORT Web 1.21.0 WASM.
+            </p>
+          </article>
+          <article class="vl-model-card">
+            <h3>3. GTCRN Room-Tone Polish</h3>
+            <p>
+              Reuses <a href="../../models/gtcrn-speech-enhancement/">GTCRN Speech Enhancement</a>
+              (<code>bitsydarel/gtcrn-onnx</code>, 0.54 MB fp32, Apache-2.0) directly via its audited sibling Web Worker
+              to suppress residual HVAC hum and café hiss on the isolated target track at 16 kHz mono.
+            </p>
+          </article>
+        </div>
+
+        <p class="vl-policy-note">
+          <strong>License &amp; runtime transparency:</strong> We audited <code>desert-ant-labs/clear</code> for Stage 3
+          and intentionally excluded it because the Desert Ant Labs Source-Available License v1.2 prohibits running
+          Clear ONNX files outside a Desert Ant Labs SDK and requires a commercial API key for production use. Reusing
+          Apache-2.0 GTCRN keeps the entire 3-stage console permissively licensed, open, and 24 MB lighter.
+        </p>
+
+        <details class="show-code" data-src="./voxlock-worker.js" data-lines="149-253">
+          <summary>Show the code — isolateSpeaker() VoxLock v2 fp16 enrollment &amp; causal BSRNN streaming loop</summary>
+        </details>
+        <details class="show-code" data-src="./backchannel-worker.js" data-lines="128-242">
+          <summary>Show the code — analyzeStream() Pipecat 40 ms streaming backchannel &amp; floor-take detector</summary>
+        </details>
+        <details class="show-code" data-src="./voice-lock-core.mjs" data-lines="303-371">
+          <summary>Show the code — fitVoxLockEnrollment() loudest 3.0 s voiced window extraction from 5.0 s capture</summary>
+        </details>
+        <details class="show-code" data-src="./voice-lock-core.mjs" data-lines="594-750">
+          <summary>Show the code — evaluateTurnTakingPolicy() VAD-gated backchannel vs barge-in state machine</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="69-287">
+          <summary>Show the code — StageWorkerClient FIFO queue &amp; lifecycle-safe multi-worker orchestration</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a>
+      </span>
+      <span>100% client-side CPU WASM · Optional local mic enrollment · Zero audio uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initVoiceLockBooth } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initVoiceLockBooth({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
