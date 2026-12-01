@@ -182,6 +182,17 @@ const VIDEO_NARRATOR_FILE_HANDLERS = Object.freeze([
   }),
 ]);
 
+const FORM_XRAY_FILE_HANDLERS = Object.freeze([
+  Object.freeze({
+    action: "/",
+    accept: Object.freeze({
+      "text/html": Object.freeze([".html", ".htm"]),
+      "text/plain": Object.freeze([".txt"]),
+      "application/json": Object.freeze([".json"]),
+    }),
+  }),
+]);
+
 // Fail-closed allowlist of Signature Showcase apps exposed as standalone installable PWAs on
 // dedicated subdomains. Any *.webai.show hostname absent from this map fails closed with 404.
 // Least-privilege Permissions-Policy: camera=(self) ONLY on lens.webai.show; microphone=(self)
@@ -605,6 +616,118 @@ export const SUBDOMAIN_APPS = Object.freeze({
     iconGlyph: "🪪",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
+  "sprites.webai.show": Object.freeze({
+    host: "sprites.webai.show",
+    slug: "sprite-forge",
+    mount: "/showcases/sprite-forge",
+    name: "Sprite Forge — Pixel-Art Cartridge Studio · Web AI Showcase",
+    shortName: "Sprite Forge",
+    description:
+      "Zero-egress CPU WebAssembly pixel-art cartridge studio (~84.87 MB core pack): PixelSprite Canvas v2 (80.30 MB autoregressive transformer, CC BY-NC 4.0) + U-2-Netp silhouette extraction (4.57 MB, Apache-2.0) + optional MiniLM-L12-v2 custom captions (+118.31 MB q8) with Game Boy / PICO-8 / NES palette quantization, pixel touch-up, and PNG, sprite-sheet, CSS, and favicon .ICO exports.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "👾",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
+  "redpen.webai.show": Object.freeze({
+    host: "redpen.webai.show",
+    slug: "redpen",
+    mount: "/showcases/redpen",
+    name: "Redpen Desk — AI-Slop Linter & Contextual Autocorrect Copy Desk · Web AI Showcase",
+    shortName: "Redpen Desk",
+    description:
+      "Zero-egress CPU WebAssembly editorial newsprint copy desk (~48.1 MB total): dempfi/redpen-slop-11m (44.52 MB fp32 BERT token classifier) underlines AI-slop clichés word-by-word while paperweight/tinyfix (3.55 MB bidirectional GRU + 80k lexicon) fixes real-word contextual typos locally.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "✎",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: DOCUMENT_FILE_HANDLERS,
+  }),
+  "isolate.webai.show": Object.freeze({
+    host: "isolate.webai.show",
+    slug: "voice-lock",
+    mount: "/showcases/voice-lock",
+    name: "Voice Lock Booth — Target-Speaker Isolation & Barge-In Console · Web AI Showcase",
+    shortName: "Voice Lock Booth",
+    description:
+      "Zero-upload CPU WebAssembly pocket hardware console (~54.3 MB across 3 models): enroll a 5-second target speaker voiceprint with VoxLock v2 fp16 (49.84 MB), separate conversational backchannels from floor barge-ins with Pipecat Backchannel Detector (3.87 MB fp32), and polish room tone with GTCRN (0.54 MB).",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎙️",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: AUDIO_FILE_HANDLERS,
+  }),
+  "forms.webai.show": Object.freeze({
+    host: "forms.webai.show",
+    slug: "form-xray",
+    mount: "/showcases/form-xray",
+    name: "Form X-Ray — Browser Autofill Inspector & Zero-Egress PII Scrubber · Web AI Showcase",
+    shortName: "Form X-Ray",
+    description:
+      "Zero-egress CPU WebAssembly HTML form-autofill inspector and submission payload PII scrubber: Mozilla TinyBERT 66-class Firefox autofill classifier (16.24 MB int8) paired with Nym Multilingual ModernBERT 81-label PII redactor (195.27 MB q4, 8192-token context) for semantic HTML export and shadow PII leak detection.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🩻",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: FORM_XRAY_FILE_HANDLERS,
+  }),
+  "sam3.webai.show": Object.freeze({
+    host: "sam3.webai.show",
+    slug: "motion-mask",
+    mount: "/showcases/motion-mask",
+    name: "Motion Mask — SAM 3 Video Tracker & BiRefNet Cutout Studio · Web AI Showcase",
+    shortName: "Motion Mask",
+    description:
+      "Click an object on Frame 1 to segment and propagate SAM 3 Tracker masks across video and animation frames (WebGPU q4f16 ~302.3 MB / CPU WASM q4 ~378.8 MB, Transformers.js 4.3.2), refine fine edges with BiRefNet-lite 512 (~98.5 MB fp16 MIT), apply Color Pop, Privacy Blur, or Transparent Cutout, and export lossless PNG sequence ZIPs or WebM video strictly on device.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎞️",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MOTION_FILE_HANDLERS,
+  }),
+  "papers.webai.show": Object.freeze({
+    host: "papers.webai.show",
+    slug: "paper-reader",
+    mount: "/showcases/paper-reader",
+    name: "Pocket Paper & Math Reader — GLM-OCR + Qwen3.5 Equation Lab · Web AI Showcase",
+    shortName: "Paper Reader",
+    description:
+      "Zero-egress 2-pane academic paper and equation reader on WebGPU (Transformers.js 4.3.2): GLM-OCR (658.1 MB q4f16, MIT) extracts Markdown, LaTeX formulas, and tables, and Qwen3.5-0.8B (666.1 MB q4f16, Apache-2.0) explains equations step-by-step, converts math to JS/Python code, or checks SI units — with an optional 21.5 MB PP-OCRv5 Mobile CPU WASM text fallback.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "📐",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
+  "where.webai.show": Object.freeze({
+    host: "where.webai.show",
+    slug: "geo-detective",
+    mount: "/showcases/geo-detective",
+    name: "Photo Geo-Detective — Visual Privacy & Geolocation Audit Studio · Web AI Showcase",
+    shortName: "Geo-Detective",
+    description:
+      "Zero-egress visual privacy and neural geolocation audit studio: strip every EXIF and GPS byte client-side, run GeoCLIP ViT-L/14 (q4 + int8, ~208.1 MB CPU WASM) against 180 world coordinates on an interactive zero-network SVG world map, and optionally audit visual clues with Qwen3.5-0.8B on WebGPU.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🌐",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
+  "dub.webai.show": Object.freeze({
+    host: "dub.webai.show",
+    slug: "voice-director",
+    mount: "/showcases/voice-director",
+    name: "Voice Director — Screenplay Cue-Sheet & Zero-Shot Voice Cloning Studio · Web AI Showcase",
+    shortName: "Voice Director",
+    description:
+      "On-device screenplay cue-sheet and ADR voice-directing studio: instant ~13.5 MB CPU WASM draft read-through via Kitten TTS 2 Pico int8, 2.2 MB Silero VAD reference trimming, and ~561.8 MB WebGPU zero-shot voice cloning via Chatterbox Turbo (Transformers.js 4.3.2) with inline [sigh], [chuckle], [laugh], and [cough] cues plus stitched 24 kHz .wav and .srt export.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🎙️",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    fileHandlers: VOICE_COPILOT_FILE_HANDLERS,
   }),
 });
 

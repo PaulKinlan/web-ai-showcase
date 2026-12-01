@@ -572,6 +572,20 @@ test("wrangler.jsonc wires worker.mjs, ./dist assets, build command, and minimal
   );
 });
 
+const LOCAL_ICON_SVG_HOSTS = new Set([
+  "sql.webai.show",
+  "room.webai.show",
+  "portrait.webai.show",
+  "sprites.webai.show",
+  "redpen.webai.show",
+  "isolate.webai.show",
+  "forms.webai.show",
+  "sam3.webai.show",
+  "papers.webai.show",
+  "where.webai.show",
+  "dub.webai.show",
+]);
+
 const EXPECTED_SUBDOMAINS = Object.freeze({
   "lens.webai.show": {
     mount: "/showcases/ai-lens",
@@ -783,6 +797,62 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/*"],
     sampleLocalFile: "app.js",
   },
+  "sprites.webai.show": {
+    mount: "/showcases/sprite-forge",
+    name: "Sprite Forge — Pixel-Art Cartridge Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "redpen.webai.show": {
+    mount: "/showcases/redpen",
+    name: "Redpen Desk — AI-Slop Linter & Contextual Autocorrect Copy Desk · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
+  "isolate.webai.show": {
+    mount: "/showcases/voice-lock",
+    name: "Voice Lock Booth — Target-Speaker Isolation & Barge-In Console · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/wav", "audio/mpeg", "audio/ogg", "audio/webm"],
+    sampleLocalFile: "app.js",
+  },
+  "forms.webai.show": {
+    mount: "/showcases/form-xray",
+    name: "Form X-Ray — Browser Autofill Inspector & Zero-Egress PII Scrubber · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/html", "text/plain", "application/json"],
+    sampleLocalFile: "app.js",
+  },
+  "sam3.webai.show": {
+    mount: "/showcases/motion-mask",
+    name: "Motion Mask — SAM 3 Video Tracker & BiRefNet Cutout Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*", "video/*"],
+    sampleLocalFile: "app.js",
+  },
+  "papers.webai.show": {
+    mount: "/showcases/paper-reader",
+    name: "Pocket Paper & Math Reader — GLM-OCR + Qwen3.5 Equation Lab · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "where.webai.show": {
+    mount: "/showcases/geo-detective",
+    name: "Photo Geo-Detective — Visual Privacy & Geolocation Audit Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
+    sampleLocalFile: "app.js",
+  },
+  "dub.webai.show": {
+    mount: "/showcases/voice-director",
+    name: "Voice Director — Screenplay Cue-Sheet & Zero-Shot Voice Cloning Studio · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(self), geolocation=()",
+    expectedMimes: ["audio/*", "audio/wav", "audio/mpeg", "audio/webm", "audio/ogg"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -894,7 +964,18 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   );
   assert.deepEqual(
     micSelfHosts.sort(),
-    ["copilot.webai.show", "foley.webai.show", "melody.webai.show", "radio.webai.show", "scribe.webai.show", "stems.webai.show", "studio.webai.show", "voice.webai.show"],
+    [
+      "copilot.webai.show",
+      "dub.webai.show",
+      "foley.webai.show",
+      "isolate.webai.show",
+      "melody.webai.show",
+      "radio.webai.show",
+      "scribe.webai.show",
+      "stems.webai.show",
+      "studio.webai.show",
+      "voice.webai.show",
+    ],
     "microphone=(self) granted only to audio apps",
   );
 
@@ -977,7 +1058,7 @@ test("every allowlisted subdomain serves its real showcase HTML at / and /index.
         `${host} preserves existing <link rel="canonical">`,
       );
       // Inline SVG data URI icons (with ">" inside quotes) and local icon.svg must remain intact.
-      if (host === "sql.webai.show" || host === "room.webai.show" || host === "portrait.webai.show") {
+      if (LOCAL_ICON_SVG_HOSTS.has(host)) {
         assert.match(
           html,
           /<link\b[^>]*rel="icon"[^>]*href="\/icon\.svg"/,
