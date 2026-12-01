@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/4x-apisr-grl-gan-generator-onnx/basics/" />
+    <meta property="og:url" content="https://webai.show/models/4x-apisr-grl-gan-generator-onnx/basics/" />
+    <title>Basics: Resampler Ablation &amp; Tile-Seam Check — 4× APISR GRL-GAN · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Compare 1x Bilinear vs 4x Bicubic vs live 4x APISR GRL-GAN edge acutance and ringing overshoot, and run a live 0 px vs 8 px overlap tile-size seam check on CPU WASM."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../apisr.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📐</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">4× APISR GRL-GAN</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Basics</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="4× APISR GRL-GAN use-case ladder">
+      <a href="../">Overview</a>
+      <a href="./" aria-current="page">Basics: Resampler &amp; Seam Check</a>
+      <a href="../practical/">Practical: Batch Tiled Queue</a>
+      <a href="../wild/">Wild: 5-Degradation Stress</a>
+      <a href="../multi-model/">Multi-model: U-2-Netp → 4× APISR</a>
+    </nav>
+
+    <header class="sr-header">
+      <p class="eyebrow">Basics · Edge-Acutance &amp; Ringing Ablation + Tile-Seam Check · 6.49 MB fp32 WASM · GPL-3.0</p>
+      <h1>1× Bilinear vs 4× Bicubic vs 4× APISR GRL-GAN &amp; Tile-Seam Check</h1>
+      <p class="lede">
+        Measure why neural super-resolution beats analytical interpolation on edges and fine strokes: compare
+        <strong>4× Bilinear</strong>, <strong>4× Bicubic (Catmull-Rom)</strong>, and live
+        <strong>4× APISR GRL-GAN</strong> (<code>Xenova/4x_APISR_GRL_GAN_generator-onnx</code>, GPL-3.0) on
+        Laplacian sharpness, Sobel edge acutance, and overshoot ringing — then sweep tile size and overlap
+        (<code>0 px</code> vs <code>8 px</code>) to inspect boundary seam continuity.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="sr-loader-bar" id="model-loader"></div>
+
+      <section class="sr-studio-wrap" aria-labelledby="ablation-h">
+        <div class="sr-studio">
+          <div class="sr-stage-col">
+            <div class="sr-card">
+              <h2 id="ablation-h">3-Way Visual Resampler Comparison</h2>
+              <div class="sr-compare-grid-3">
+                <div class="sr-pane">
+                  <h3>1. 1× → 4× Bilinear</h3>
+                  <canvas
+                    id="bil-canvas"
+                    width="384"
+                    height="288"
+                    role="img"
+                    aria-label="4x bilinear interpolation baseline showing softened diagonal edges"
+                  ></canvas>
+                  <p id="bil-meta" class="muted sr-mono" style="margin:0.4rem 0 0">Awaiting preset…</p>
+                </div>
+                <div class="sr-pane">
+                  <h3>2. 4× Bicubic (Catmull-Rom)</h3>
+                  <canvas
+                    id="bic-canvas"
+                    width="384"
+                    height="288"
+                    role="img"
+                    aria-label="4x Catmull-Rom bicubic interpolation baseline"
+                  ></canvas>
+                  <p id="bic-meta" class="muted sr-mono" style="margin:0.4rem 0 0">Awaiting preset…</p>
+                </div>
+                <div class="sr-pane">
+                  <h3>3. 4× APISR GRL-GAN (Live)</h3>
+                  <canvas
+                    id="apisr-canvas"
+                    width="384"
+                    height="288"
+                    role="img"
+                    aria-label="Live 4x APISR GRL-GAN neural super-resolution output with optional tile grid overlay"
+                  ></canvas>
+                  <p id="apisr-meta" class="muted sr-mono" style="margin:0.4rem 0 0">Awaiting 4× APISR run…</p>
+                </div>
+              </div>
+
+              <div class="sr-toolbar" style="margin-top:0.65rem">
+                <button type="button" id="run-ablation-btn" disabled>Run Resampler Ablation</button>
+                <button type="button" id="run-seam-btn" class="secondary" disabled>Run 0 px vs 8 px Tile-Seam Check</button>
+                <button type="button" id="grid-toggle" role="switch" aria-checked="true">
+                  Tile Grid: On
+                </button>
+                <button type="button" id="export-csv-btn" class="secondary" disabled>Export CSV</button>
+                <button type="button" id="export-json-btn" class="secondary" disabled>Export JSON</button>
+              </div>
+              <p id="status" class="status" role="status" aria-live="polite" style="margin-top:0.55rem">
+                Loading starter preset…
+              </p>
+            </div>
+
+            <div class="sr-card">
+              <h2>Edge-acutance, ringing &amp; tile-seam measurements</h2>
+              <div id="acutance-bars" style="margin-bottom:0.75rem" aria-live="polite"></div>
+              <div class="sr-table-wrap">
+                <table class="sr-table">
+                  <caption>Live analytical vs neural 4× APISR edge acutance, ringing overshoot, and internal tile seam ratio</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Method / Tile Config</th>
+                      <th scope="col">Laplacian Var</th>
+                      <th scope="col">Edge Acutance</th>
+                      <th scope="col">Ringing Index</th>
+                      <th scope="col">Seam Ratio</th>
+                      <th scope="col">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ablation-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <aside class="sr-side-col" aria-label="Preset picker and tile-size configuration">
+            <div class="sr-card">
+              <h2>Test plate &amp; photo presets</h2>
+              <div class="sample-strip" id="sample-strip" role="group" aria-label="Presets for resampler ablation"></div>
+            </div>
+
+            <div class="sr-card">
+              <h2>Tile-size &amp; overlap parameters</h2>
+              <div class="sr-field">
+                <div class="sr-field-head">
+                  <label for="tile-size-select">Tile core size (triggers multi-tile seams)</label>
+                  <output id="tile-size-out" for="tile-size-select">64 px</output>
+                </div>
+                <select id="tile-size-select">
+                  <option value="48">48×48 tiles (dense 3×2 / 3×3 grid)</option>
+                  <option value="64" selected>64×64 tiles (2×2 seam grid)</option>
+                  <option value="96">96×96 tiles (larger context)</option>
+                </select>
+              </div>
+              <div class="sr-field" style="margin-bottom:0">
+                <div class="sr-field-head">
+                  <label for="overlap-select">Tile overlap border (px)</label>
+                  <output id="overlap-out" for="overlap-select">8 px</output>
+                </div>
+                <select id="overlap-select">
+                  <option value="0">0 px (no overlap — exposes seams)</option>
+                  <option value="8" selected>8 px (default seamless crop)</option>
+                  <option value="16">16 px (extra halo context)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="sr-card">
+              <h2>Live ablation summary</h2>
+              <div class="sr-metrics" aria-label="Ablation summary metrics">
+                <div class="sr-metric is-good"><span>Acutance vs Bilinear</span><strong id="m-acut-gain">–</strong></div>
+                <div class="sr-metric"><span>APISR Ringing</span><strong id="m-ring">–</strong></div>
+                <div class="sr-metric"><span>0 px Seam Ratio</span><strong id="m-seam0">–</strong></div>
+                <div class="sr-metric is-good"><span>8 px Seam Ratio</span><strong id="m-seam8">–</strong></div>
+                <div class="sr-metric"><span>Grid Tiles</span><strong id="m-grid">–</strong></div>
+                <div class="sr-metric is-good"><span>NaN count</span><strong id="m-nan">–</strong></div>
+              </div>
+              <p class="muted sr-mono" style="margin:0.55rem 0 0">
+                Seam ratio ≈ 1.00 indicates internal tile edges match natural neighboring pixel transitions.
+              </p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="code-h" style="margin-top:1rem">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">How tile-seam continuity is measured</h2>
+        <details class="show-code" data-src="../apisr-core.mjs" data-lines="715-771">
+          <summary>Show the code — computeTileSeamDiscontinuity() measuring boundary jump vs interior pixel transitions</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../">← Overview</a> ·
+      <span>4× APISR GRL-GAN (GPL-3.0)</span> ·
+      <a href="../practical/">Next: Practical Batch Tiled Queue →</a>
+    </footer>
+
+    <script type="module" src="../../../public/image-credit.js"></script>
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import {
+        computeDetailGainRgba,
+        computeEdgeAcutance,
+        computeLaplacianVariance,
+        computeRingingIndex,
+        DTYPE,
+        formatBasicsAblationCsv,
+        getPreset,
+        LICENSE_DISPLAY,
+        MODEL_SIZE_MB,
+        planTiles,
+        resampleRgbaBicubic,
+        resampleRgbaBilinear,
+        SAMPLE_PRESETS,
+        SCALE_FACTOR,
+      } from "../apisr-core.mjs";
+      import {
+        ApisrEngine,
+        drawRgbaToCanvas,
+        exportTextFile,
+        extractWorkingBundle,
+        isCancelledError,
+        loadPresetSource,
+        renderProceduralPresetToCanvas,
+        resolveMediaUrl,
+        revokePendingDownloads,
+        yieldToMain,
+      } from "../apisr.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new ApisrEngine();
+      const statusEl = $("status");
+
+      let modelReady = false;
+      let busy = false;
+      let seq = 0;
+
+      // Default to Cel Line-Art procedural plate so edge acutance & ringing differences are unmistakable
+      let activePreset = getPreset("proc-cel-crest");
+      let workingBundle = null;
+      let tileSize = 64;
+      let overlap = 8;
+      let showGrid = true;
+      let ablationRows = [];
+      let lastNeuralRgba = null;
+      let lastPlan = null;
+
+      function setStatus(text, isErr = false) {
+        statusEl.textContent = text;
+        statusEl.classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        $("run-ablation-btn").disabled = !modelReady || busy || !workingBundle;
+        $("run-seam-btn").disabled = !modelReady || busy || !workingBundle;
+        $("export-csv-btn").disabled = !ablationRows.length || busy;
+        $("export-json-btn").disabled = !ablationRows.length || busy;
+      }
+
+      function drawApisrWithOptionalGrid() {
+        if (!lastNeuralRgba || !workingBundle) return;
+        const canvas = $("apisr-canvas");
+        drawRgbaToCanvas(canvas, lastNeuralRgba, workingBundle.outW, workingBundle.outH);
+        if (showGrid && lastPlan && (lastPlan.cols > 1 || lastPlan.rows > 1)) {
+          const ctx = canvas.getContext("2d");
+          ctx.save();
+          ctx.strokeStyle = "rgb(242 196 100 / 0.9)";
+          ctx.lineWidth = 2;
+          const step = lastPlan.tileSize * SCALE_FACTOR;
+          for (let x = step; x < workingBundle.outW; x += step) {
+            ctx.beginPath();
+            ctx.moveTo(x + 0.5, 0);
+            ctx.lineTo(x + 0.5, workingBundle.outH);
+            ctx.stroke();
+          }
+          for (let y = step; y < workingBundle.outH; y += step) {
+            ctx.beginPath();
+            ctx.moveTo(0, y + 0.5);
+            ctx.lineTo(workingBundle.outW, y + 0.5);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      function renderTableAndBars() {
+        const tbody = $("ablation-tbody");
+        tbody.replaceChildren(
+          ...ablationRows.map((r) => {
+            const tr = document.createElement("tr");
+            const cells = [
+              r.method,
+              String(r.sharpness),
+              String(r.acutance),
+              String(r.ringingIndex),
+              String(r.seamRatio),
+              `${r.inferMs} ms`,
+            ];
+            for (const text of cells) {
+              const td = document.createElement("td");
+              td.textContent = text;
+              tr.append(td);
+            }
+            return tr;
+          }),
+        );
+
+        const barsHost = $("acutance-bars");
+        const maxAcut = Math.max(1, ...ablationRows.map((r) => r.acutance));
+        barsHost.replaceChildren(
+          ...ablationRows.map((r) => {
+            const row = document.createElement("div");
+            row.className = "sr-bar-row";
+            const lbl = document.createElement("span");
+            lbl.textContent = r.shortLabel;
+            const track = document.createElement("div");
+            track.className = "sr-bar-track";
+            const fill = document.createElement("div");
+            fill.className = r.isNeural ? "sr-bar-fill" : "sr-bar-fill sr-bar-fill-muted";
+            fill.style.inlineSize = `${Math.round((r.acutance / maxAcut) * 100)}%`;
+            track.append(fill);
+            const val = document.createElement("span");
+            val.className = "sr-mono";
+            val.textContent = `${r.acutance}`;
+            row.append(lbl, track, val);
+            return row;
+          }),
+        );
+      }
+
+      function renderSamples() {
+        const strip = $("sample-strip");
+        strip.replaceChildren(
+          ...SAMPLE_PRESETS.map((p) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "sample-btn";
+            btn.dataset.preset = p.id;
+            btn.setAttribute("aria-pressed", p.id === activePreset.id ? "true" : "false");
+            if (p.kind === "photo") {
+              const img = document.createElement("img");
+              img.src = resolveMediaUrl(p.file, 3);
+              img.alt = p.alt;
+              img.loading = "lazy";
+              btn.append(img);
+            } else {
+              const thumb = document.createElement("canvas");
+              renderProceduralPresetToCanvas(thumb, p.id, 160, 120);
+              thumb.setAttribute("aria-hidden", "true");
+              btn.append(thumb);
+            }
+            const lbl = document.createElement("span");
+            lbl.className = "sample-lbl";
+            lbl.textContent = p.label;
+            btn.append(lbl);
+            btn.addEventListener("click", () => selectPreset(p.id));
+            return btn;
+          }),
+        );
+      }
+
+      function computeAnalyticalBaselines() {
+        const { inRgba, inW, inH, outW, outH } = workingBundle;
+        const tBil0 = performance.now();
+        const bilRgba = resampleRgbaBilinear(inRgba, inW, inH, outW, outH);
+        const bilMs = Math.max(1, Math.round(performance.now() - tBil0));
+
+        const tBic0 = performance.now();
+        const bicRgba = resampleRgbaBicubic(inRgba, inW, inH, outW, outH);
+        const bicMs = Math.max(1, Math.round(performance.now() - tBic0));
+
+        drawRgbaToCanvas($("bil-canvas"), bilRgba, outW, outH);
+        drawRgbaToCanvas($("bic-canvas"), bicRgba, outW, outH);
+
+        const bilSharp = computeLaplacianVariance(bilRgba, outW, outH);
+        const bilAcut = computeEdgeAcutance(bilRgba, outW, outH);
+        const bilRing = computeRingingIndex(bilRgba, bicRgba, outW, outH);
+        const bilDelta = computeDetailGainRgba(bicRgba, bilRgba, outW, outH).meanAbsDelta;
+
+        const bicSharp = computeLaplacianVariance(bicRgba, outW, outH);
+        const bicAcut = computeEdgeAcutance(bicRgba, outW, outH);
+
+        $("bil-meta").textContent = `Lap ${bilSharp} · Acut ${bilAcut} · Ring ${bilRing}`;
+        $("bic-meta").textContent = `Lap ${bicSharp} · Acut ${bicAcut} · Ring 0.00`;
+
+        return [
+          {
+            method: "1× → 4× Bilinear",
+            shortLabel: "4× Bilinear",
+            isNeural: false,
+            outW,
+            outH,
+            tileSize: null,
+            overlap: null,
+            sharpness: bilSharp,
+            acutance: bilAcut,
+            ringingIndex: bilRing,
+            seamRatio: 1.0,
+            meanAbsDelta: bilDelta,
+            inferMs: bilMs,
+            nanCount: 0,
+          },
+          {
+            method: "4× Bicubic (Catmull-Rom)",
+            shortLabel: "4× Bicubic",
+            isNeural: false,
+            outW,
+            outH,
+            tileSize: null,
+            overlap: null,
+            sharpness: bicSharp,
+            acutance: bicAcut,
+            ringingIndex: 0,
+            seamRatio: 1.0,
+            meanAbsDelta: 0,
+            inferMs: bicMs,
+            nanCount: 0,
+          },
+        ];
+      }
+
+      async function runAblation({ includeSeamPair = false } = {}) {
+        if (!modelReady || !workingBundle || busy) return;
+        const mySeq = ++seq;
+        busy = true;
+        syncControls();
+        try {
+          const baseRows = computeAnalyticalBaselines();
+          const configs = includeSeamPair
+            ? [
+                { ts: tileSize, ov: 0, tag: `4× APISR (${tileSize}px, 0px overlap)`, short: `APISR 0px` },
+                { ts: tileSize, ov: 8, tag: `4× APISR (${tileSize}px, 8px overlap)`, short: `APISR 8px` },
+              ]
+            : [
+                {
+                  ts: tileSize,
+                  ov: overlap,
+                  tag: `4× APISR (${tileSize}px, ${overlap}px overlap)`,
+                  short: `APISR ${overlap}px`,
+                },
+              ];
+
+          const neuralRows = [];
+          let totalNan = 0;
+          let seam0 = null;
+          let seam8 = null;
+
+          for (const cfg of configs) {
+            if (mySeq !== seq) return;
+            setStatus(`Running ${cfg.tag} on ${activePreset.label}…`);
+            const res = await engine.upscale({
+              rgba: workingBundle.inRgba,
+              width: workingBundle.inW,
+              height: workingBundle.inH,
+              tileSize: cfg.ts,
+              overlap: cfg.ov,
+            });
+            if (mySeq !== seq) return;
+            totalNan += res.metrics.nanCount;
+            lastNeuralRgba = res.outRgba;
+            lastPlan = planTiles(workingBundle.inW, workingBundle.inH, cfg.ts, cfg.ov);
+            if (cfg.ov === 0) seam0 = res.metrics.seamRatio;
+            if (cfg.ov === 8) seam8 = res.metrics.seamRatio;
+
+            neuralRows.push({
+              method: cfg.tag,
+              shortLabel: cfg.short,
+              isNeural: true,
+              outW: res.outW,
+              outH: res.outH,
+              tileSize: cfg.ts,
+              overlap: cfg.ov,
+              sharpness: res.metrics.sharpNeural,
+              acutance: res.metrics.acutanceNeural,
+              ringingIndex: res.metrics.ringingIndex,
+              seamRatio: res.metrics.seamRatio,
+              meanAbsDelta: res.meanAbsDelta,
+              inferMs: res.infMs,
+              nanCount: res.metrics.nanCount,
+            });
+            $("apisr-meta").textContent =
+              `Lap ${res.metrics.sharpNeural} · Acut ${res.metrics.acutanceNeural} · Seam ${res.metrics.seamRatio} (${res.tilesCompleted} tiles, ${res.infMs} ms)`;
+            drawApisrWithOptionalGrid();
+            await yieldToMain();
+          }
+
+          ablationRows = [...baseRows, ...neuralRows];
+          renderTableAndBars();
+
+          const lastN = neuralRows[neuralRows.length - 1];
+          const bilRow = baseRows[0];
+          const acutRatio = bilRow.acutance > 0.01 ? (lastN.acutance / bilRow.acutance).toFixed(2) : "1.00";
+          $("m-acut-gain").textContent = `${acutRatio}×`;
+          $("m-ring").textContent = String(lastN.ringingIndex);
+          if (seam0 != null) $("m-seam0").textContent = String(seam0);
+          else if (overlap === 0) $("m-seam0").textContent = String(lastN.seamRatio);
+          if (seam8 != null) $("m-seam8").textContent = String(seam8);
+          else if (overlap === 8) $("m-seam8").textContent = String(lastN.seamRatio);
+          $("m-grid").textContent = `${lastPlan.cols}×${lastPlan.rows} (${lastPlan.tiles.length})`;
+          $("m-nan").textContent = String(totalNan);
+
+          setStatus(
+            includeSeamPair
+              ? `Completed 0 px vs 8 px tile-seam ablation on ${activePreset.label}: seam ratio ${seam0} (0 px) → ${seam8} (8 px), acutance ${acutRatio}× vs bilinear, ${totalNan} NaN.`
+              : `Ablation complete on ${activePreset.label}: 4× APISR edge acutance ${lastN.acutance} (${acutRatio}× vs bilinear), ringing ${lastN.ringingIndex}, seam ratio ${lastN.seamRatio}, ${totalNan} NaN.`,
+          );
+        } catch (err) {
+          if (!isCancelledError(err)) {
+            setStatus(`Ablation error: ${err?.message || err}`, true);
+          }
+        } finally {
+          if (mySeq === seq) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      async function selectPreset(id) {
+        activePreset = getPreset(id);
+        for (const btn of $("sample-strip").querySelectorAll("button[data-preset]")) {
+          btn.setAttribute("aria-pressed", btn.dataset.preset === id ? "true" : "false");
+        }
+        try {
+          const src = await loadPresetSource(activePreset, 3);
+          workingBundle = extractWorkingBundle(src, { maxSide: 120, crop: activePreset.crop });
+          const base = computeAnalyticalBaselines();
+          ablationRows = base;
+          renderTableAndBars();
+          syncControls();
+          if (modelReady && !busy) await runAblation({ includeSeamPair: false });
+          else setStatus(`Loaded ${activePreset.label}. Initialise 4× APISR above (auto-initialises if cached).`);
+        } catch (err) {
+          setStatus(`Preset load error: ${err?.message || err}`, true);
+        }
+      }
+
+      $("tile-size-select").addEventListener("change", (e) => {
+        tileSize = Number(e.target.value);
+        $("tile-size-out").textContent = `${tileSize} px`;
+      });
+
+      $("overlap-select").addEventListener("change", (e) => {
+        overlap = Number(e.target.value);
+        $("overlap-out").textContent = `${overlap} px`;
+      });
+
+      $("grid-toggle").addEventListener("click", (e) => {
+        showGrid = !showGrid;
+        e.currentTarget.setAttribute("aria-checked", String(showGrid));
+        e.currentTarget.textContent = showGrid ? "Tile Grid: On" : "Tile Grid: Off";
+        drawApisrWithOptionalGrid();
+      });
+
+      $("run-ablation-btn").addEventListener("click", () => runAblation({ includeSeamPair: false }));
+      $("run-seam-btn").addEventListener("click", () => runAblation({ includeSeamPair: true }));
+
+      $("export-csv-btn").addEventListener("click", () => {
+        const csv = formatBasicsAblationCsv(ablationRows);
+        const bytes = exportTextFile(csv, "4x-apisr-basics-ablation.csv", "text/csv;charset=utf-8");
+        setStatus(`Exported ablation CSV (${bytes} bytes).`);
+      });
+
+      $("export-json-btn").addEventListener("click", () => {
+        const payload = {
+          schema: "webai.apisr-4x-basics-ablation.v1",
+          exportedAt: new Date().toISOString(),
+          hfId: "Xenova/4x_APISR_GRL_GAN_generator-onnx",
+          license: LICENSE_DISPLAY,
+          preset: activePreset.id,
+          rows: ablationRows,
+        };
+        const bytes = exportTextFile(
+          JSON.stringify(payload, null, 2),
+          "4x-apisr-basics-ablation.json",
+          "application/json;charset=utf-8",
+        );
+        setStatus(`Exported ablation JSON (${(bytes / 1024).toFixed(1)} KB).`);
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Xenova/4x_APISR_GRL_GAN_generator-onnx",
+          runtime: "transformers.js · WASM",
+          dtype: DTYPE,
+          sizeMB: MODEL_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          if (workingBundle && !busy) runAblation({ includeSeamPair: false });
+        },
+        dispose: async () => {
+          seq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Model released from memory (cached locally).");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose();
+        revokePendingDownloads();
+      });
+
+      renderSamples();
+      selectPreset(activePreset.id);
+    </script>
+  </body>
+</html>
