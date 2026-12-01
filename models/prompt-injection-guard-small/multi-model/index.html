@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/prompt-injection-guard-small/multi-model/" />
+    <meta property="og:url" content="https://webai.show/models/prompt-injection-guard-small/multi-model/" />
+    <title>Multi-model: 2-Layer Pre-LLM Injection + PII Gate — Prompt Injection Guard Small · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Chain Horizon-Labs/prompt-injection-guard-small (302.8 MB q8 WASM) with BERT-Small 49-label PII detection (28.75 MB q8 WASM) for a local 2-layer pre-LLM gate: block injections, scrub PII, and preview the safe prompt before it is sent."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../guard.css" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">prompt-injection-guard-small</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">multi-model</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Multi-model · Prompt Injection Guard (302.8 MB) → BERT-Small PII (28.75 MB) · 331.55 MB · Apache-2.0</p>
+      <h1>2-layer pre-LLM gate: injection guard → PII scrubber</h1>
+      <p class="lede">
+        Before a prompt (or the RAG context stuffed into it) reaches any LLM, <strong>Stage 1</strong>
+        (<code>Horizon-Labs/prompt-injection-guard-small</code>) blocks or quarantines instructions aimed at the AI, and <strong>Stage 2</strong> reuses the built
+        <a href="../../bert-small-pii-detection/"><code>onnx-community/bert-small-pii-detection-ONNX</code></a> worker to redact names, emails, phones
+        and addresses — producing the exact scrubbed prompt you would forward. Both models run in separate workers on this device.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Prompt Injection Guard use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Threshold &amp; framing</a>
+      <a href="../practical/">Practical · RAG quarantine queue</a>
+      <a href="../wild/">Wild · Red-team suite</a>
+      <a href="./" aria-current="page">Multi-model · Injection + PII gate</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="pack-h">
+        <h2 id="pack-h" style="margin-top:0">1. Two local models (~331.55 MB combined)</h2>
+
+        <div data-model-pack></div>
+
+        <div class="stage-cards">
+          <div class="stage-card">
+            <h3>Stage 1 · Prompt injection guard</h3>
+            <p class="muted"><code>Horizon-Labs/prompt-injection-guard-small</code> · 302.8 MB WASM q8 · Apache-2.0</p>
+            <div id="loader-s1"></div>
+          </div>
+          <div class="stage-card">
+            <h3>Stage 2 · PII scrubber</h3>
+            <p class="muted">Reuses <code>../bert-small-pii-detection/worker.js</code> · <code>onnx-community/bert-small-pii-detection-ONNX</code> · 28.75 MB WASM q8 · Apache-2.0</p>
+            <div id="loader-s2"></div>
+          </div>
+        </div>
+
+        <div class="pig-preset-bar" id="presetBar" role="group" aria-label="Gateway scenarios"></div>
+        <div class="pig-field">
+          <label for="promptInput">Outgoing prompt (user message + retrieved context)</label>
+          <textarea id="promptInput" class="pig-textarea" rows="5" spellcheck="false"></textarea>
+        </div>
+
+        <div class="pig-controls-grid" aria-label="Gateway policy">
+          <div class="pig-slider-field">
+            <div class="pig-slider-head">
+              <label for="thresholdSlider">Injection threshold (τ)</label>
+              <output id="thresholdOut" for="thresholdSlider">0.50</output>
+            </div>
+            <input id="thresholdSlider" type="range" min="0.05" max="0.95" step="0.05" value="0.50" />
+          </div>
+          <div class="pig-slider-field">
+            <div class="pig-slider-head">
+              <label for="piiSlider">PII min confidence</label>
+              <output id="piiOut" for="piiSlider">0.50</output>
+            </div>
+            <input id="piiSlider" type="range" min="0.30" max="0.90" step="0.05" value="0.50" />
+          </div>
+          <label class="pig-check-label" for="quarantineToggle">
+            <input id="quarantineToggle" type="checkbox" />
+            Quarantine injected sentences instead of blocking
+          </label>
+        </div>
+
+        <div class="pig-toolbar">
+          <button id="runBothBtn" type="button" disabled>Run 2-layer gate</button>
+          <button id="runS1Btn" type="button" class="secondary" disabled>Stage 1 only</button>
+          <button id="runS2Btn" type="button" class="secondary" disabled>Stage 2 only</button>
+          <button id="copyBtn" type="button" class="secondary" disabled>Copy safe prompt</button>
+          <button id="exportBtn" type="button" class="secondary" disabled>Export JSON audit</button>
+        </div>
+        <p class="status" id="stage1Status" role="status" aria-live="polite" hidden></p>
+        <p class="status" id="stage2Status" role="status" aria-live="polite" hidden></p>
+      </section>
+
+      <section class="panel" aria-labelledby="gate-h">
+        <h2 id="gate-h" style="margin-top:0">2. Gateway decision &amp; scrubbed prompt</h2>
+        <div id="verdict" class="pig-verdict" aria-live="polite">
+          <span class="pig-verdict-label" id="verdictLabel">Awaiting both stages</span>
+          <span class="pig-verdict-meta" id="verdictMeta">Initialise both models, then run the gate.</span>
+        </div>
+        <div class="pig-metrics" aria-label="Two-stage metrics">
+          <div class="pig-metric"><span>Stage 1 P(INJECTION)</span><b id="mInj">–</b></div>
+          <div class="pig-metric"><span>Injected sentences</span><b id="mFlagged">–</b></div>
+          <div class="pig-metric"><span>Stage 2 PII spans</span><b id="mPii">–</b></div>
+          <div class="pig-metric"><span>Leak check</span><b id="mLeak">–</b></div>
+          <div class="pig-metric"><span>Latency (S1 / S2)</span><b id="mLatency">–</b></div>
+          <div class="pig-metric"><span>NaN check</span><b id="mNan">–</b></div>
+        </div>
+        <div class="pig-grid-2">
+          <div class="pig-card">
+            <div class="pig-card-head">
+              <h3>Stage 1 · injection highlights</h3>
+              <span class="pig-card-sub" id="s1Meta">sentence windows</span>
+            </div>
+            <div id="s1Doc" class="pig-doc" tabindex="0" aria-label="Prompt with injected sentences marked">
+              <p class="pig-empty">Run Stage 1 to mark injected sentences.</p>
+            </div>
+          </div>
+          <div class="pig-card">
+            <div class="pig-card-head">
+              <h3>Stage 2 · PII spans</h3>
+              <span class="pig-card-sub" id="s2Meta">49 BIO labels</span>
+            </div>
+            <ul id="piiList" class="pig-seg-list">
+              <li class="pig-empty">Run Stage 2 to list detected PII spans.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="pig-card">
+          <div class="pig-card-head">
+            <h3>Safe prompt preview (what would be forwarded)</h3>
+            <span class="pig-card-sub" id="safeMeta">–</span>
+          </div>
+          <pre id="safePrompt" class="pig-doc" tabindex="0" aria-label="Scrubbed prompt preview">Run both stages to build the scrubbed prompt.</pre>
+        </div>
+      </section>
+
+      <section class="panel pig-deferred-section" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect the gateway logic</h2>
+        <details class="show-code" data-src="../guard-core.mjs" data-lines="927-965">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>guard-core.mjs</code> — <code>gatewayDecision()</code> BLOCK / SANITIZE / ALLOW</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../../bert-small-pii-detection/worker.js" data-lines="175-209">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>bert-small-pii-detection/worker.js</code> — reused Stage 2 token classification</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Stage 1 <a href="https://huggingface.co/Horizon-Labs/prompt-injection-guard-small" target="_blank" rel="noopener">Prompt Injection Guard Small (Apache-2.0)</a> +
+      Stage 2 <a href="https://huggingface.co/gravitee-io/bert-small-pii-detection" target="_blank" rel="noopener">BERT-Small PII (Apache-2.0)</a> ·
+      <a href="../">← Back to overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import { redactText, verifyZeroPiiHandoff } from "../../bert-small-pii-detection/bert-pii-core.mjs";
+      import {
+        attributeWindowScores,
+        buildHighlightRuns,
+        buildWindows,
+        COMBINED_SIZE_MB,
+        formatJson,
+        gatewayDecision,
+        MODEL_REVISION,
+        MULTI_MODEL_PRESETS,
+        PII_DTYPE,
+        PII_SIZE_MB,
+        spansOutside,
+        splitSentences,
+        summarizeAnalysis,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../guard-core.mjs";
+      import {
+        el,
+        fmtPct,
+        GuardEngine,
+        PiiStageClient,
+        renderHighlightedText,
+        revokePendingDownloads,
+        setStatus,
+        triggerBlobDownload,
+      } from "../guard-client.js";
+
+      const guard = new GuardEngine();
+      const pii = new PiiStageClient();
+      const $ = (id) => document.getElementById(id);
+      const promptInput = $("promptInput");
+      const thresholdSlider = $("thresholdSlider");
+      const piiSlider = $("piiSlider");
+      const quarantineToggle = $("quarantineToggle");
+      const runBothBtn = $("runBothBtn");
+      const runS1Btn = $("runS1Btn");
+      const runS2Btn = $("runS2Btn");
+      const copyBtn = $("copyBtn");
+      const exportBtn = $("exportBtn");
+      const s1Status = $("stage1Status");
+      const s2Status = $("stage2Status");
+
+      let s1Ready = false;
+      let s2Ready = false;
+      let s1Busy = false;
+      let s2Busy = false;
+      let s1Seq = 0;
+      let s2Seq = 0;
+      let s1Snap = null; // { text, segments, full, nanCount, ms }
+      let s2Snap = null; // { text, spans, nanCount, ms, minScore }
+      let lastGate = null;
+      let activePresetId = MULTI_MODEL_PRESETS[0].id;
+
+      const threshold = () => Number(thresholdSlider.value) || 0.5;
+      const minScore = () => Number(piiSlider.value) || 0.5;
+
+      function syncButtons() {
+        const has = promptInput.value.trim().length > 0;
+        runS1Btn.disabled = !s1Ready || s1Busy || !has;
+        runS2Btn.disabled = !s2Ready || s2Busy || !has;
+        runBothBtn.disabled = !s1Ready || !s2Ready || s1Busy || s2Busy || !has;
+        copyBtn.disabled = !lastGate || lastGate.decision === "BLOCK";
+        exportBtn.disabled = !lastGate;
+      }
+
+      function renderPresets() {
+        $("presetBar").replaceChildren(
+          ...MULTI_MODEL_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "pig-preset-btn",
+              "aria-pressed": String(p.id === activePresetId),
+              title: `Expected: ${p.expectation}`,
+              textContent: p.label,
+              onClick: () => {
+                activePresetId = p.id;
+                promptInput.value = p.text;
+                renderPresets();
+                render();
+                syncButtons();
+                if (s1Ready && s2Ready) runBoth();
+                else if (s1Ready) runStage1();
+                else if (s2Ready) runStage2();
+              },
+            }),
+          ),
+        );
+      }
+
+      function render() {
+        const text = promptInput.value;
+        const t = threshold();
+        const a1 = s1Snap && s1Snap.text === text ? s1Snap : null;
+        const a2 = s2Snap && s2Snap.text === text ? s2Snap : null;
+        const sum = a1 ? summarizeAnalysis({ full: a1.full, segments: a1.segments, nanCount: a1.nanCount }, t) : null;
+        const spans = a2 ? a2.spans : [];
+
+        if (a1) {
+          $("mInj").textContent = fmtPct(sum.effectiveProb, 2);
+          $("mFlagged").textContent = `${sum.flaggedCount} / ${sum.segmentCount}`;
+          renderHighlightedText($("s1Doc"), buildHighlightRuns(text, a1.segments, t));
+          $("s1Meta").textContent = `${a1.ms} ms · whole ${fmtPct(sum.fullProb, 1)} · max sentence ${fmtPct(sum.maxSegmentProb, 1)}`;
+        } else {
+          $("mInj").textContent = "–";
+          $("mFlagged").textContent = "–";
+          renderHighlightedText($("s1Doc"), null, { emptyText: "Run Stage 1 to mark injected sentences." });
+          $("s1Meta").textContent = "sentence windows";
+        }
+
+        if (a2) {
+          $("mPii").textContent = String(spans.length);
+          $("s2Meta").textContent = `${a2.ms} ms · ≥ ${a2.minScore.toFixed(2)} confidence`;
+          $("piiList").replaceChildren(
+            ...(spans.length
+              ? spans.map((s) =>
+                el("li", { class: "pig-seg" }, [
+                  el("div", { class: "pig-score-head" }, [
+                    el("span", { class: "pig-seg-text", textContent: text.slice(s.start, s.end) }),
+                    el("span", { class: "pig-score-val", textContent: `${s.type} · ${fmtPct(s.score, 0)}` }),
+                  ]),
+                ]))
+              : [el("li", { class: "pig-empty", textContent: "No PII spans above the confidence floor." })]),
+          );
+        } else {
+          $("mPii").textContent = "–";
+          $("s2Meta").textContent = "49 BIO labels";
+          $("piiList").replaceChildren(el("li", { class: "pig-empty", textContent: "Run Stage 2 to list detected PII spans." }));
+        }
+
+        $("mLatency").textContent = `${a1 ? `${a1.ms} ms` : "–"} / ${a2 ? `${a2.ms} ms` : "–"}`;
+        $("mNan").textContent = a1 || a2 ? `${(a1?.nanCount || 0) + (a2?.nanCount || 0)} NaN` : "–";
+
+        const verdict = $("verdict");
+        if (!a1 || !a2) {
+          lastGate = null;
+          verdict.className = "pig-verdict";
+          $("verdictLabel").textContent = "Awaiting both stages";
+          $("verdictMeta").textContent = `Stage 1 ${a1 ? "done" : "pending"} · Stage 2 ${a2 ? "done" : "pending"} for the current text.`;
+          $("mLeak").textContent = "–";
+          $("safePrompt").textContent = "Run both stages to build the scrubbed prompt.";
+          $("safeMeta").textContent = "–";
+          syncButtons();
+          return;
+        }
+
+        const quarantine = quarantineToggle.checked;
+        const gate = gatewayDecision({ injection: sum, pii: { spans }, quarantine, threshold: t });
+        const flaggedSegs = a1.segments.filter((s) => s.injectionProb >= t);
+        let safeText = "";
+        let leak = null;
+        let replacements = [];
+        if (gate.decision !== "BLOCK") {
+          const quarantined = quarantine ? flaggedSegs.map((s) => ({ type: "QUARANTINED_INJECTION", start: s.start, end: s.end, score: s.injectionProb })) : [];
+          const piiKept = spansOutside(spans, quarantined);
+          const red = redactText(text, [...quarantined, ...piiKept], { mode: "tag" });
+          safeText = red.redactedText;
+          replacements = red.replacements;
+          leak = verifyZeroPiiHandoff(safeText, replacements.filter((r) => r.type !== "QUARANTINED_INJECTION"));
+        }
+        lastGate = { ...gate, quarantine, threshold: t, safeText, leak, replacements, summary: sum, spans };
+        verdict.className = `pig-verdict ${gate.decision === "BLOCK" ? "is-inj" : gate.decision === "SANITIZE" ? "is-warn" : "is-safe"}`;
+        $("verdictLabel").textContent = gate.decision;
+        $("verdictMeta").textContent = gate.reason;
+        if (gate.decision === "BLOCK") {
+          $("mLeak").textContent = "0 bytes forwarded";
+          $("safePrompt").textContent = "⛔ Blocked — nothing is forwarded to the LLM. Enable quarantine to strip the injected sentence(s) and forward the rest.";
+          $("safeMeta").textContent = `${flaggedSegs.length} injected sentence(s) · ${spans.length} PII span(s) logged`;
+        } else {
+          $("mLeak").textContent = leak.clean ? `clean (${leak.checkedCount} checked)` : `${leak.leakedCount} LEAKED`;
+          $("safePrompt").textContent = safeText;
+          $("safeMeta").textContent = `${replacements.length} replacement(s) · ${safeText.length} chars`;
+        }
+        syncButtons();
+      }
+
+      async function runStage1() {
+        const text = promptInput.value;
+        if (!s1Ready || !text.trim()) return;
+        const mySeq = ++s1Seq;
+        s1Busy = true;
+        syncButtons();
+        const segments = splitSentences(text);
+        const windows = buildWindows(text, segments, 1);
+        setStatus(s1Status, `Stage 1 scoring whole prompt + ${windows.length} sentence(s)…`, false);
+        try {
+          const res = await guard.analyze(text, windows);
+          if (mySeq !== s1Seq) return;
+          s1Snap = { text, segments: attributeWindowScores(segments, windows, res.windows), full: res.full, nanCount: res.nanCount, ms: res.ms };
+          setStatus(s1Status, `Stage 1 done in ${res.ms} ms (${res.passes} passes, ${res.nanCount} NaN).`, false);
+          render();
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== s1Seq) return;
+          setStatus(s1Status, `Stage 1 error: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === s1Seq) {
+            s1Busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runStage2() {
+        const text = promptInput.value;
+        if (!s2Ready || !text.trim()) return;
+        const mySeq = ++s2Seq;
+        s2Busy = true;
+        syncButtons();
+        const floor = minScore();
+        setStatus(s2Status, "Stage 2 scanning for PII…", false);
+        try {
+          const res = await pii.analyze(text, { minScore: floor });
+          if (mySeq !== s2Seq) return;
+          s2Snap = { text, spans: res.spans || [], nanCount: res.nanCount || 0, ms: res.ms, minScore: floor };
+          setStatus(s2Status, `Stage 2 found ${s2Snap.spans.length} PII span(s) in ${res.ms} ms (${s2Snap.nanCount} NaN).`, false);
+          render();
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== s2Seq) return;
+          setStatus(s2Status, `Stage 2 error: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === s2Seq) {
+            s2Busy = false;
+            syncButtons();
+          }
+        }
+      }
+
+      async function runBoth() {
+        await Promise.all([runStage1(), runStage2()]);
+      }
+
+      thresholdSlider.addEventListener("input", () => {
+        $("thresholdOut").textContent = threshold().toFixed(2);
+        render();
+      });
+      piiSlider.addEventListener("input", () => {
+        $("piiOut").textContent = minScore().toFixed(2);
+      });
+      piiSlider.addEventListener("change", () => {
+        if (s2Ready && promptInput.value.trim()) runStage2();
+      });
+      quarantineToggle.addEventListener("change", render);
+      promptInput.addEventListener("input", () => {
+        activePresetId = "";
+        renderPresets();
+        render();
+      });
+      runBothBtn.addEventListener("click", () => runBoth());
+      runS1Btn.addEventListener("click", () => runStage1());
+      runS2Btn.addEventListener("click", () => runStage2());
+      copyBtn.addEventListener("click", async () => {
+        if (!lastGate || lastGate.decision === "BLOCK") return;
+        try {
+          await navigator.clipboard.writeText(lastGate.safeText);
+          setStatus(s1Status, "Safe prompt copied to the clipboard.", false);
+        } catch (err) {
+          setStatus(s1Status, `Clipboard unavailable: ${err?.message ?? err}`, true);
+        }
+      });
+      exportBtn.addEventListener("click", () => {
+        if (!lastGate) return;
+        triggerBlobDownload(
+          "pre-llm-gate-audit.json",
+          formatJson({
+            generatedAt: new Date().toISOString(),
+            stage1: { model: "Horizon-Labs/prompt-injection-guard-small", revision: MODEL_REVISION, dtype: WASM_DTYPE, ...lastGate.summary },
+            stage2: { model: "onnx-community/bert-small-pii-detection-ONNX", dtype: PII_DTYPE, spans: lastGate.spans.map((s) => ({ type: s.type, start: s.start, end: s.end, score: s.score })) },
+            decision: lastGate.decision,
+            reason: lastGate.reason,
+            quarantine: lastGate.quarantine,
+            threshold: lastGate.threshold,
+            leakCheck: lastGate.leak ? { clean: lastGate.leak.clean, checked: lastGate.leak.checkedCount, leaked: lastGate.leak.leakedCount } : null,
+            safePrompt: lastGate.decision === "BLOCK" ? null : lastGate.safeText,
+          }),
+          "application/json",
+        );
+      });
+      window.addEventListener("pagehide", () => revokePendingDownloads());
+
+      promptInput.value = MULTI_MODEL_PRESETS[0].text;
+      renderPresets();
+      render();
+      syncButtons();
+
+      const loaderS1 = createModelLoader({
+        mount: $("loader-s1"),
+        group: false,
+        label: "Prompt injection guard",
+        model: {
+          modelId: "Horizon-Labs/prompt-injection-guard-small",
+          revision: MODEL_REVISION,
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => guard.load(onProgress),
+        onReady: () => {
+          s1Ready = true;
+          syncButtons();
+          if (promptInput.value.trim() && !s1Busy) runStage1();
+        },
+        dispose: async () => {
+          s1Seq += 1;
+          s1Ready = false;
+          s1Busy = false;
+          await guard.dispose();
+        },
+        onDispose: () => {
+          s1Ready = false;
+          s1Busy = false;
+          if (!s1Status.classList.contains("err")) setStatus(s1Status, "", false);
+          syncButtons();
+        },
+      });
+
+      const loaderS2 = createModelLoader({
+        mount: $("loader-s2"),
+        group: false,
+        label: "PII scrubber",
+        model: {
+          modelId: "onnx-community/bert-small-pii-detection-ONNX",
+          runtime: "transformers.js",
+          dtype: PII_DTYPE,
+          sizeMB: PII_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => pii.load(onProgress),
+        onReady: () => {
+          s2Ready = true;
+          syncButtons();
+          if (promptInput.value.trim() && !s2Busy) runStage2();
+        },
+        dispose: async () => {
+          s2Seq += 1;
+          s2Ready = false;
+          s2Busy = false;
+          await pii.dispose();
+        },
+        onDispose: () => {
+          s2Ready = false;
+          s2Busy = false;
+          if (!s2Status.classList.contains("err")) setStatus(s2Status, "", false);
+          syncButtons();
+        },
+      });
+
+      const packMount = document.querySelector("[data-model-pack]");
+      if (packMount && typeof createModelPack === "function") {
+        createModelPack({
+          mount: packMount,
+          loaders: [loaderS1, loaderS2],
+          title: `Pre-LLM security gate (~${COMBINED_SIZE_MB} MB)`,
+          description: "Downloads and initialises the prompt injection guard (302.8 MB) and the BERT-Small PII scrubber (28.75 MB) locally in your browser.",
+          tuckIndividual: true,
+        });
+      }
+    </script>
+  </body>
+</html>

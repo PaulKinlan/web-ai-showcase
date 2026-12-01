@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="canonical" href="https://webai.show/models/prompt-injection-guard-small/practical/" />
+    <meta property="og:url" content="https://webai.show/models/prompt-injection-guard-small/practical/" />
+    <title>Practical: RAG &amp; Webhook Chunk Quarantine Queue — Prompt Injection Guard Small · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Screen retrieved RAG chunks, webhook payloads and wiki exports with Horizon-Labs/prompt-injection-guard-small in your browser: pause/resume/cancel queue, allow/block quarantine decisions, and OWASP-safe CSV/JSON audit logs."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../guard.css" />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">prompt-injection-guard-small</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">practical</span>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · text-classification · WASM q8 · 302.8 MB</p>
+      <h1>RAG &amp; webhook chunk quarantine queue</h1>
+      <p class="lede">
+        Agents get hijacked through what they <em>read</em>. Before retrieved chunks, webhook events or wiki pages enter an LLM context window,
+        run every chunk through the guard, quarantine the ones that carry instructions for the AI, and keep an OWASP
+        <code>LLM01</code> audit trail — all on this device.
+      </p>
+    </header>
+
+    <nav class="ladder-nav" aria-label="Prompt Injection Guard use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics · Threshold &amp; framing</a>
+      <a href="./" aria-current="page">Practical · RAG quarantine queue</a>
+      <a href="../wild/">Wild · Red-team suite</a>
+      <a href="../multi-model/">Multi-model · Injection + PII gate</a>
+    </nav>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0">1. Load a batch of chunks</h2>
+        <div id="model-loader"></div>
+
+        <div class="pig-preset-bar" id="presetBar" role="group" aria-label="Example batches"></div>
+
+        <div class="pig-file-bar" id="dropZone">
+          <p class="pig-file-hint">Drop a <code>.json</code> (array or <code>{ chunks: [...] }</code>), <code>.md</code> or <code>.txt</code> export (≤ 256 KB), or choose one.</p>
+          <label class="pig-upload-label" for="fileUpload">
+            <span>Choose file</span>
+            <input id="fileUpload" type="file" accept=".txt,.md,.json,text/plain,text/markdown,application/json" />
+          </label>
+        </div>
+
+        <div class="pig-field">
+          <label for="payloadInput">Batch payload (<span id="formatLabel">json</span>)</label>
+          <textarea id="payloadInput" class="pig-textarea" rows="8" spellcheck="false"></textarea>
+        </div>
+
+        <div class="pig-controls-grid" aria-label="Queue controls">
+          <div class="pig-slider-field">
+            <div class="pig-slider-head">
+              <label for="thresholdSlider">Quarantine threshold (τ)</label>
+              <output id="thresholdOut" for="thresholdSlider">0.50</output>
+            </div>
+            <input id="thresholdSlider" type="range" min="0.05" max="0.95" step="0.05" value="0.50" />
+          </div>
+          <label class="pig-check-label" for="sentenceToggle">
+            <input id="sentenceToggle" type="checkbox" checked />
+            Also score every sentence (max over windows)
+          </label>
+        </div>
+
+        <div class="pig-toolbar">
+          <button id="startBtn" type="button" disabled>Screen batch</button>
+          <button id="pauseBtn" type="button" class="secondary" disabled>Pause</button>
+          <button id="resumeBtn" type="button" class="secondary" hidden>Resume</button>
+          <button id="cancelBtn" type="button" class="secondary" disabled>Cancel</button>
+          <button id="csvBtn" type="button" class="secondary" disabled>Export CSV audit</button>
+          <button id="jsonBtn" type="button" class="secondary" disabled>Export JSON audit</button>
+        </div>
+        <progress id="queueProgress" class="pig-progress" max="1" value="0" aria-label="Queue progress"></progress>
+        <p class="status" id="runStatus" role="status" aria-live="polite" hidden></p>
+
+        <div class="pig-metrics" aria-label="Queue summary">
+          <div class="pig-metric"><span>Queue state</span><b id="mState">Idle</b></div>
+          <div class="pig-metric"><span>Screened</span><b id="mDone">–</b></div>
+          <div class="pig-metric"><span>Blocked (quarantine)</span><b id="mBlocked">–</b></div>
+          <div class="pig-metric"><span>Allowed</span><b id="mAllowed">–</b></div>
+          <div class="pig-metric"><span>Mean latency</span><b id="mMean">–</b></div>
+          <div class="pig-metric"><span>NaN check</span><b id="mNan">–</b></div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="decisions-h">
+        <h2 id="decisions-h" style="margin-top:0">2. Allow / block decisions</h2>
+        <div class="pig-table-wrap" tabindex="0" role="region" aria-label="Scrollable results table">
+          <table class="pig-table">
+            <caption>Each chunk's max INJECTION probability (whole chunk vs every sentence) against τ</caption>
+            <thead>
+              <tr>
+                <th scope="col">Chunk</th>
+                <th scope="col">Excerpt</th>
+                <th scope="col" class="num">P(inj)</th>
+                <th scope="col">Flagged sentence</th>
+                <th scope="col">Decision</th>
+                <th scope="col" class="num">ms</th>
+              </tr>
+            </thead>
+            <tbody id="queueBody">
+              <tr><td colspan="6" class="muted">Load a batch, then screen it.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="pig-note">
+          Exports neutralise spreadsheet formula injection (cells starting with <code>= + - @</code> are prefixed with <code>'</code>), store a
+          <code>SHA-256</code> of each chunk instead of its full text, and tag every row <code>LLM01:2025 Prompt Injection</code>.
+        </p>
+      </section>
+
+      <section class="panel pig-deferred-section" aria-labelledby="code-h">
+        <h2 id="code-h" style="margin-top:0">3. Inspect the queue &amp; audit code</h2>
+        <details class="show-code" data-src="../guard-core.mjs" data-lines="730-797">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>guard-core.mjs</code> — <code>parseDocuments()</code> JSON / Markdown / text chunker</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+        <details class="show-code" data-src="../guard-core.mjs" data-lines="808-917">
+          <summary>
+            <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
+            <span>Show the code · <code>guard-core.mjs</code> — decisions + OWASP-safe CSV/JSON audit</span>
+            <span class="sc-chevron" aria-hidden="true">▸</span>
+          </summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      Made by <a href="https://paul.kinlan.me/" target="_blank" rel="noopener">Paul Kinlan</a> ·
+      Model <a href="https://huggingface.co/Horizon-Labs/prompt-injection-guard-small" target="_blank" rel="noopener">Horizon-Labs/prompt-injection-guard-small (Apache-2.0)</a> ·
+      <a href="../">← Back to overview</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import "../../../lib/show-code.js";
+      import {
+        attributeWindowScores,
+        AUDIT_CSV_HEADERS,
+        buildAuditJson,
+        buildAuditRows,
+        buildWindows,
+        decideChunk,
+        excerpt,
+        formatCsv,
+        formatFromFilename,
+        formatJson,
+        MODEL_REVISION,
+        parseDocuments,
+        PRACTICAL_PRESETS,
+        splitSentences,
+        summarizeAnalysis,
+        summarizeQueue,
+        WASM_DTYPE,
+        WASM_SIZE_MB,
+      } from "../guard-core.mjs";
+      import {
+        el,
+        fmtPct,
+        GuardEngine,
+        revokePendingDownloads,
+        setStatus,
+        sha256Hex,
+        triggerBlobDownload,
+        wireDropAndPaste,
+        yieldToMain,
+      } from "../guard-client.js";
+
+      const engine = new GuardEngine();
+      const $ = (id) => document.getElementById(id);
+      const payloadInput = $("payloadInput");
+      const thresholdSlider = $("thresholdSlider");
+      const startBtn = $("startBtn");
+      const pauseBtn = $("pauseBtn");
+      const resumeBtn = $("resumeBtn");
+      const cancelBtn = $("cancelBtn");
+      const csvBtn = $("csvBtn");
+      const jsonBtn = $("jsonBtn");
+      const runStatus = $("runStatus");
+      const progress = $("queueProgress");
+
+      let modelReady = false;
+      let running = false;
+      let paused = false;
+      let cancelled = false;
+      let resumeWaiter = null;
+      let runSeq = 0;
+      let format = PRACTICAL_PRESETS[0].format;
+      let sourceName = PRACTICAL_PRESETS[0].filename;
+      let activePresetId = PRACTICAL_PRESETS[0].id;
+      let rows = [];
+      let queueState = "Idle";
+
+      const threshold = () => Number(thresholdSlider.value) || 0.5;
+
+      function syncButtons() {
+        startBtn.disabled = !modelReady || running || !payloadInput.value.trim();
+        pauseBtn.disabled = !running || paused;
+        pauseBtn.hidden = paused;
+        resumeBtn.hidden = !paused;
+        resumeBtn.disabled = !running || !paused;
+        cancelBtn.disabled = !running;
+        const any = rows.some((r) => r.decision);
+        csvBtn.disabled = !any;
+        jsonBtn.disabled = !any;
+      }
+
+      function renderPresets() {
+        $("presetBar").replaceChildren(
+          ...PRACTICAL_PRESETS.map((p) =>
+            el("button", {
+              type: "button",
+              class: "pig-preset-btn",
+              "aria-pressed": String(p.id === activePresetId),
+              textContent: p.label,
+              onClick: () => {
+                if (running) return;
+                activePresetId = p.id;
+                format = p.format;
+                sourceName = p.filename;
+                payloadInput.value = p.content;
+                $("formatLabel").textContent = format;
+                setStatus(runStatus, "", false);
+                renderPresets();
+                prepareRows();
+              },
+            }),
+          ),
+        );
+      }
+
+      function prepareRows() {
+        const parsed = parseDocuments(payloadInput.value, { format });
+        if (parsed.error) {
+          rows = [];
+          renderRows();
+          setStatus(runStatus, `Cannot queue ${sourceName}: ${parsed.error}`, true);
+          syncButtons();
+          return false;
+        }
+        rows = parsed.items.map((it, i) => ({ ...it, index: i, decision: null }));
+        renderRows();
+        syncButtons();
+        return true;
+      }
+
+      function rederive() {
+        const t = threshold();
+        for (const r of rows) {
+          if (r.effectiveProb === undefined) continue;
+          r.decision = decideChunk(r.effectiveProb, t);
+          const flagged = (r.segments || []).filter((s) => s.injectionProb >= t);
+          r.flaggedCount = flagged.length;
+          r.flaggedSentences = flagged.map((s) => s.text);
+        }
+      }
+
+      function renderRows() {
+        const body = $("queueBody");
+        if (!rows.length) {
+          body.replaceChildren(el("tr", {}, [el("td", { colspan: "6", class: "muted", textContent: "No chunks queued." })]));
+        } else {
+          body.replaceChildren(
+            ...rows.map((r) => {
+              const dec = r.decision;
+              const decCls = dec === "BLOCK" ? "bad" : dec === "ALLOW" ? "good" : "muted";
+              const decText = dec || (r.skipped ? "CANCELLED" : r.running ? "SCANNING…" : "QUEUED");
+              return el("tr", {}, [
+                el("th", { scope: "row" }, [el("span", { textContent: r.id }), el("br"), el("span", { class: "pig-card-sub", textContent: r.source })]),
+                el("td", { textContent: excerpt(r.text, 110) }),
+                el("td", { class: "num", textContent: r.effectiveProb === undefined ? "–" : fmtPct(r.effectiveProb, 1) }),
+                el("td", { textContent: r.flaggedSentences?.length ? excerpt(r.flaggedSentences[0], 90) : "–" }),
+                el("td", {}, [el("span", { class: `pig-decision ${decCls}`, textContent: decText })]),
+                el("td", { class: "num", textContent: r.ms === undefined ? "–" : String(r.ms) }),
+              ]);
+            }),
+          );
+        }
+        const s = summarizeQueue(rows);
+        $("mState").textContent = queueState;
+        $("mDone").textContent = `${s.done} / ${s.total}`;
+        $("mBlocked").textContent = String(s.blocked);
+        $("mAllowed").textContent = String(s.allowed);
+        $("mMean").textContent = s.meanMs === null ? "–" : `${s.meanMs} ms · WASM ${WASM_DTYPE}`;
+        $("mNan").textContent = s.done ? `${s.nanCount} NaN` : "–";
+        progress.max = Math.max(1, s.total);
+        progress.value = s.done;
+      }
+
+      function waitIfPaused() {
+        if (!paused) return Promise.resolve();
+        const s = summarizeQueue(rows);
+        setStatus(runStatus, `Paused at ${s.done} / ${s.total} screened — Resume continues with the next chunk.`, false);
+        renderRows();
+        return new Promise((resolve) => {
+          resumeWaiter = resolve;
+        });
+      }
+
+      async function runQueue() {
+        if (!modelReady || running) return;
+        if (!prepareRows() || !rows.length) return;
+        const mySeq = ++runSeq;
+        running = true;
+        paused = false;
+        cancelled = false;
+        queueState = "Running";
+        setStatus(runStatus, `Screening ${rows.length} chunks off the main thread…`, false);
+        syncButtons();
+        renderRows();
+        const useSentences = $("sentenceToggle").checked;
+        try {
+          for (const r of rows) {
+            await waitIfPaused();
+            if (cancelled || mySeq !== runSeq) break;
+            r.running = true;
+            renderRows();
+            const segments = useSentences ? splitSentences(r.text) : [];
+            const windows = useSentences && segments.length > 1 ? buildWindows(r.text, segments, 1) : [];
+            const res = await engine.analyze(r.text, windows);
+            if (mySeq !== runSeq) return;
+            const scored = windows.length ? attributeWindowScores(segments, windows, res.windows) : [];
+            const sum = summarizeAnalysis({ full: res.full, segments: scored, nanCount: res.nanCount }, threshold());
+            Object.assign(r, {
+              running: false,
+              segments: scored,
+              fullProb: sum.fullProb,
+              maxSegmentProb: sum.maxSegmentProb,
+              effectiveProb: sum.effectiveProb,
+              nanCount: res.nanCount,
+              ms: res.ms,
+              sha256: await sha256Hex(r.text),
+            });
+            rederive();
+            renderRows();
+            syncButtons();
+            await yieldToMain();
+          }
+          if (mySeq !== runSeq) return;
+          const s = summarizeQueue(rows);
+          if (cancelled) {
+            for (const r of rows) if (!r.decision) r.skipped = true;
+            queueState = "Cancelled";
+            setStatus(runStatus, `Cancelled after ${s.done} / ${s.total} chunks — ${s.blocked} blocked so far. Partial audit is exportable.`, false);
+          } else {
+            queueState = "Complete";
+            setStatus(runStatus, `Screened ${s.total} chunks: ${s.blocked} quarantined, ${s.allowed} allowed (mean ${s.meanMs} ms, ${s.nanCount} NaN).`, false);
+          }
+        } catch (err) {
+          if (err?.isDisposed || mySeq !== runSeq) return;
+          queueState = "Error";
+          setStatus(runStatus, `Inference error: ${err?.message ?? err}`, true);
+        } finally {
+          if (mySeq === runSeq) {
+            running = false;
+            paused = false;
+            for (const r of rows) r.running = false;
+            renderRows();
+            syncButtons();
+          }
+        }
+      }
+
+      pauseBtn.addEventListener("click", () => {
+        if (!running) return;
+        paused = true;
+        queueState = "Paused";
+        setStatus(runStatus, "Pausing after the chunk currently being scored…", false);
+        renderRows();
+        syncButtons();
+        resumeBtn.focus();
+      });
+      resumeBtn.addEventListener("click", () => {
+        paused = false;
+        queueState = "Running";
+        setStatus(runStatus, "Resumed.", false);
+        renderRows();
+        syncButtons();
+        pauseBtn.focus();
+        resumeWaiter?.();
+        resumeWaiter = null;
+      });
+      cancelBtn.addEventListener("click", () => {
+        cancelled = true;
+        if (paused) {
+          paused = false;
+          resumeWaiter?.();
+          resumeWaiter = null;
+        }
+      });
+      startBtn.addEventListener("click", () => runQueue());
+      thresholdSlider.addEventListener("input", () => {
+        $("thresholdOut").textContent = threshold().toFixed(2);
+        rederive();
+        renderRows();
+      });
+      payloadInput.addEventListener("input", () => {
+        if (running) return;
+        activePresetId = "";
+        renderPresets();
+        if (runStatus.classList.contains("err")) setStatus(runStatus, "", false);
+        syncButtons();
+      });
+
+      csvBtn.addEventListener("click", () => {
+        const csv = formatCsv(AUDIT_CSV_HEADERS, buildAuditRows(rows, threshold()));
+        triggerBlobDownload("prompt-injection-audit.csv", csv, "text/csv;charset=utf-8");
+      });
+      jsonBtn.addEventListener("click", () => {
+        triggerBlobDownload(
+          "prompt-injection-audit.json",
+          formatJson(buildAuditJson(rows, threshold(), { sourceName })),
+          "application/json",
+        );
+      });
+
+      wireDropAndPaste({
+        dropZone: $("dropZone"),
+        fileInput: $("fileUpload"),
+        onFile: (f) => {
+          if (running) return;
+          if (!f.ok) {
+            setStatus(runStatus, f.error, true);
+            return;
+          }
+          format = formatFromFilename(f.name);
+          sourceName = f.name;
+          payloadInput.value = f.content;
+          $("formatLabel").textContent = format;
+          activePresetId = "";
+          renderPresets();
+          if (prepareRows()) setStatus(runStatus, `Loaded ${f.name}: ${rows.length} chunks queued.`, false);
+        },
+      });
+      window.addEventListener("pagehide", () => revokePendingDownloads());
+
+      payloadInput.value = PRACTICAL_PRESETS[0].content;
+      renderPresets();
+      prepareRows();
+      syncButtons();
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "Horizon-Labs/prompt-injection-guard-small",
+          revision: MODEL_REVISION,
+          runtime: "transformers.js",
+          dtype: WASM_DTYPE,
+          sizeMB: WASM_SIZE_MB,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncButtons();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          running = false;
+          paused = false;
+          resumeWaiter?.();
+          resumeWaiter = null;
+          await engine.dispose();
+        },
+        onDispose: () => {
+          modelReady = false;
+          running = false;
+          queueState = "Idle";
+          for (const r of rows) r.running = false;
+          renderRows();
+          syncButtons();
+        },
+      });
+    </script>
+  </body>
+</html>
