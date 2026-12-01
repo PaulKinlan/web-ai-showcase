@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/motion-mask/" />
+    <meta property="og:url" content="https://webai.show/showcases/motion-mask/" />
+    <title>Motion Mask — SAM 3 Video Tracker &amp; BiRefNet Cutout Studio · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Multi-frame video and burst segmentation studio powered by SAM 3 Tracker (Transformers.js 4.3.2, WebGPU q4f16 ~302.3 MB or CPU WASM q4 ~378.8 MB) and optional BiRefNet-lite 512x512 edge polish (~98.5 MB fp16 MIT, shared Transformers.js 3.7.5). Click an object on Frame 1, propagate tracked masks across timeline frames, apply Color Pop, Privacy Blur, or Transparent Cutout, and export lossless PNG sequences or WebM video strictly on device."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic header/nav/main/section/footer landmarks, sequential h1-h3, skip link, >= 44x44px hit targets, keyboard Arrow/Space/Enter canvas controls, polite role="status" live region, WCAG AA tokens only, safe DOM construction only),
+        css-layout (@container studio 2-col desktop cinema stage + inspector, min-inline-size: 0, logical properties, 0px horizontal overflow across 1280x800, 390x844, and 360x740),
+        dark-mode (meta color-scheme: light dark + ../../public/styles.css semantic tokens exclusively, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + progressive fallback when commandForElement is absent),
+        expose-canvas-content-to-browser-features (accessible live-synced fallback content inside <canvas id="stageCanvas"> + keyboard operability),
+        break-up-long-tasks (3 off-main-thread module Web Workers — SAM 3 worker.js, BiRefNet birefnet-worker.js, pixel compositor-worker.js — plus scheduler.yield()/setTimeout yieldToMain() between timeline frames and ZIP PNG packing),
+        export-html-media-from-canvas (canvas toBlob PNG sequence ZIP + canvas.captureStream() MediaRecorder WebM export with honest feature-detection fallback).
+      file-handlers note: queried modern-web-guidance CLI (no guide in catalog); applied standard Web App Manifest file_handlers (image/* + video/*) + window.launchQueue.setConsumer with graceful feature detection.
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Motion Mask Studio</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Motion Mask</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/motion-mask/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Motion Mask</strong> from its dedicated origin as an offline desktop or mobile PWA with direct
+        OS <code>video/*</code> and <code>image/*</code> <code>file_handlers</code> support and zero camera or
+        microphone permissions.
+      </p>
+      <a class="button studio-popover-cta" href="https://sam3.webai.show" rel="noopener">
+        Open sam3.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage per origin, so <code>sam3.webai.show</code> caches its own
+        SAM 3 Tracker (~302.3 MB WebGPU q4f16 / ~378.8 MB CPU WASM q4) and optional BiRefNet-lite 512 (~98.5 MB)
+        weights. Staying on <strong>webai.show</strong> shares Cache Storage across the catalogue.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Above-the-Fold Video Roto & Effect Studio -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Motion Mask SAM 3 multi-frame video tracker, timeline filmstrip, BiRefNet edge polish, and export studio"
+      >
+        <div class="mm-clip-bar">
+          <div class="mm-clip-presets" id="clipPresetRow" role="group" aria-label="Rights-cleared zero-person starter frame bursts"></div>
+          <div class="mm-clip-actions" role="group" aria-label="Open local video or frame burst and run SAM 3 tracking">
+            <label class="file-btn" id="uploadDropLabel" for="mediaFileInput">
+              <span>Open Video / Frames</span>
+              <input
+                type="file"
+                id="mediaFileInput"
+                accept="video/mp4,video/webm,video/quicktime,video/*,image/png,image/jpeg,image/webp,image/avif,image/*"
+                multiple
+                data-no-media-enhance
+                aria-label="Open a local MP4 or WebM video, a multi-image frame burst, or a photo"
+              />
+            </label>
+            <button type="button" class="mm-primary-btn" id="trackPrimaryBtn">
+              Download &amp; Track SAM 3 (~302.3 MB WebGPU)
+            </button>
+          </div>
+        </div>
+
+        <div class="mm-panes">
+          <!-- Left Column: Cinema Roto Stage, Filmstrip Timeline & Capability Strip -->
+          <div class="mm-col mm-stage-col">
+            <div class="mm-stage-toolbar">
+              <div class="mm-segmented" id="promptToolGroup" role="group" aria-label="SAM 3 canvas prompt tool">
+                <button type="button" class="mm-seg-btn" data-tool="pos" aria-pressed="true">+ Include</button>
+                <button type="button" class="mm-seg-btn" data-tool="neg" aria-pressed="false">− Exclude</button>
+                <button type="button" class="mm-seg-btn" data-tool="box" aria-pressed="false">Box Drag</button>
+              </div>
+              <div class="mm-stage-toggles" role="group" aria-label="Timeline playback, prompt overlay, and prompt reset">
+                <button type="button" class="secondary mm-tool-btn" id="promptsToggleBtn" aria-pressed="true">
+                  Prompts
+                </button>
+                <button type="button" class="secondary mm-tool-btn" id="playToggleBtn" aria-pressed="false">
+                  Play Loop
+                </button>
+                <button type="button" class="secondary mm-tool-btn" id="clearPointsBtn">
+                  Clear Frame
+                </button>
+              </div>
+            </div>
+
+            <div class="mm-stage-frame">
+              <div class="mm-stage-meta">
+                <span id="stageFrameReadout">Frame 1 / 6 · 640×400</span>
+                <span id="stageMaskReadout">Pending SAM 3</span>
+              </div>
+              <div class="mm-viewport">
+                <div class="mm-canvas-box">
+                  <canvas
+                    id="stageCanvas"
+                    class="mm-canvas"
+                    width="640"
+                    height="400"
+                    tabindex="0"
+                    role="application"
+                    aria-label="Motion Mask Interactive Video Canvas — click to place positive include points (Shift+click for negative exclude), drag in Box mode to frame a subject, or press Left and Right Arrow keys to scrub timeline frames and Space to toggle playback."
+                  >
+                    <p id="canvasFallbackDesc">
+                      Interactive Motion Mask canvas showing the current timeline frame and SAM 3 tracking mask.
+                    </p>
+                  </canvas>
+                </div>
+              </div>
+              <p class="mm-canvas-hint">
+                <span>Click to include (+), Shift+click to exclude (−), or switch to Box Drag.</span>
+                <span>Keys: ←/→ scrub · Space play · Enter place point</span>
+              </p>
+            </div>
+
+            <!-- Interactive Multi-Frame Filmstrip Timeline -->
+            <section class="mm-timeline-card" aria-labelledby="timeline-h">
+              <div class="mm-transport-row">
+                <h2 class="mm-card-title" id="timeline-h">Timeline Filmstrip</h2>
+                <div class="mm-transport-btns" role="group" aria-label="Frame stepping and playback rate">
+                  <button type="button" class="secondary mm-tool-btn" id="prevFrameBtn" aria-label="Previous frame">
+                    ← Prev
+                  </button>
+                  <button type="button" class="secondary mm-tool-btn" id="transportPlayBtn" aria-pressed="false">
+                    Play
+                  </button>
+                  <button type="button" class="secondary mm-tool-btn" id="nextFrameBtn" aria-label="Next frame">
+                    Next →
+                  </button>
+                  <label class="mm-fps-wrap" for="fpsSelect">
+                    <span>FPS</span>
+                    <select id="fpsSelect" aria-label="Playback and WebM export frame rate">
+                      <option value="4">4 fps</option>
+                      <option value="6" selected>6 fps</option>
+                      <option value="8">8 fps</option>
+                      <option value="12">12 fps</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+              <div class="mm-filmstrip" id="filmstrip" role="group" aria-label="Timeline frames"></div>
+            </section>
+
+            <!-- Live Status, Honest Hardware Diagnostics & Asset Attribution -->
+            <div class="mm-status-strip">
+              <div class="mm-status-top">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Loading Snow Bike Dolly burst… Every pixel stays strictly on your device.
+                </p>
+                <progress id="pipelineProgress" class="mm-progress" max="100" value="0" hidden></progress>
+              </div>
+              <p class="mm-hw-banner" id="hwDiagBanner">Detecting WebGPU &amp; CPU WASM capabilities…</p>
+              <p class="mm-credit" id="clipCredit"></p>
+            </div>
+          </div>
+
+          <!-- Right Column: Compositor Effects, Stage 2 BiRefNet Edge Polish & Exports -->
+          <div class="mm-col mm-inspector-col">
+            <!-- Card 1: Pixel Effects & SAM 3 Candidate Selector -->
+            <section class="mm-card" aria-labelledby="effects-h">
+              <div class="mm-card-head">
+                <h2 class="mm-card-title" id="effects-h">Tracked Video Effect</h2>
+                <span class="mm-card-meta" id="effectMeta">Color Pop</span>
+              </div>
+
+              <div class="mm-effect-grid" id="effectGrid" role="group" aria-label="Tracked mask compositing effect"></div>
+
+              <label class="mm-check-row" for="invertMaskCheck">
+                <input type="checkbox" id="invertMaskCheck" />
+                <span>Invert mask (apply effect to background instead of subject)</span>
+              </label>
+
+              <div class="mm-sliders">
+                <div class="mm-slider-row">
+                  <label for="blurRadiusInput">Blur Radius</label>
+                  <input type="range" id="blurRadiusInput" min="4" max="28" step="2" value="14" />
+                  <output id="blurRadiusOut" for="blurRadiusInput">14 px</output>
+                </div>
+                <div class="mm-slider-row">
+                  <label for="featherInput">Mask Feather</label>
+                  <input type="range" id="featherInput" min="0" max="6" step="1" value="1" />
+                  <output id="featherOut" for="featherInput">1 px</output>
+                </div>
+              </div>
+
+              <div class="mm-card-head">
+                <span class="mm-card-meta">SAM 3 Multi-Mask Candidates (3 outputs, 0 re-inference)</span>
+              </div>
+              <div class="mm-candidate-row" id="candidateRow" role="group" aria-label="Select among SAM 3 candidate masks">
+                <button type="button" class="mm-cand-btn" data-cand="auto" aria-pressed="true" disabled>Auto Best</button>
+                <button type="button" class="mm-cand-btn" data-cand="0" aria-pressed="false" disabled>Mask #1</button>
+                <button type="button" class="mm-cand-btn" data-cand="1" aria-pressed="false" disabled>Mask #2</button>
+                <button type="button" class="mm-cand-btn" data-cand="2" aria-pressed="false" disabled>Mask #3</button>
+              </div>
+            </section>
+
+            <!-- Card 2: Stage 2 Optional 512x512 BiRefNet-lite Edge Polish -->
+            <section class="mm-card" aria-labelledby="polish-h">
+              <div class="mm-card-head">
+                <h2 class="mm-card-title" id="polish-h">Stage 2 · BiRefNet Edge Polish</h2>
+                <span class="mm-card-meta">512×512 · 98.5 MB MIT</span>
+              </div>
+              <p class="mm-polish-note">
+                Tightly crops the SAM 3 bounding box and runs <code>studioludens/birefnet-lite-512</code> (CPU WASM
+                <code>fp16</code> via shared Transformers.js 3.7.5) to recover fine spokes, fur, whiskers, and soft
+                edges without out-of-memory errors.
+              </p>
+              <div class="mm-polish-actions" role="group" aria-label="Run BiRefNet keyframe edge polish">
+                <button type="button" class="secondary mm-tool-btn" id="polishKeyframeBtn" disabled>
+                  Download &amp; Polish Keyframe (~98.5 MB)
+                </button>
+                <button type="button" class="secondary mm-tool-btn" id="polishAllBtn" disabled>
+                  Polish All Tracked
+                </button>
+              </div>
+              <label class="mm-check-row" for="usePolishCheck">
+                <input type="checkbox" id="usePolishCheck" checked disabled />
+                <span>Apply BiRefNet continuous alpha (uncheck to compare raw SAM 3)</span>
+              </label>
+              <div class="mm-sliders">
+                <div class="mm-slider-row">
+                  <label for="polishBlendInput">Edge Blend</label>
+                  <input type="range" id="polishBlendInput" min="20" max="100" step="5" value="85" disabled />
+                  <output id="polishBlendOut" for="polishBlendInput">85%</output>
+                </div>
+              </div>
+              <div class="mm-polish-readout" id="polishReadout" aria-live="polite">
+                Run Stage 1 SAM 3 Tracker first to locate the subject ROI.
+              </div>
+            </section>
+
+            <!-- Card 3: Lossless PNG Sequence & WebM Video Exports -->
+            <section class="mm-card" aria-labelledby="export-h">
+              <div class="mm-card-head">
+                <h2 class="mm-card-title" id="export-h">Sequence &amp; Video Export</h2>
+                <span class="mm-card-meta">100% On-Device</span>
+              </div>
+              <div class="mm-export-grid" role="group" aria-label="Export rendered frames, PNG sequence ZIP, WebM video, or JSON report">
+                <button type="button" class="secondary" id="exportFramePngBtn">
+                  Current Frame PNG
+                </button>
+                <button type="button" id="exportZipBtn">
+                  PNG Sequence (.zip)
+                </button>
+                <button type="button" class="secondary" id="exportWebmBtn">
+                  Export WebM Video
+                </button>
+                <button
+                  type="button"
+                  class="secondary"
+                  id="previewSequenceBtn"
+                  commandfor="exportDialog"
+                  command="show-modal"
+                >
+                  Inspect All Frames
+                </button>
+              </div>
+              <button type="button" class="secondary mm-tool-btn" id="exportReportBtn">
+                Download Telemetry JSON
+              </button>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local Models & Pipeline Telemetry -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="mm-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="mm-engine-sub">
+            Two browser-runnable ONNX segmentation models running in isolated FIFO Web Workers — Stage 1 SAM 3 Tracker
+            on a local Transformers.js 4.3.2 worker pin, plus Stage 2 BiRefNet-lite 512 on the shared 3.7.5 runtime.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" aria-label="Motion Mask local ONNX model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · SAM 3 Tracker (302.3 MB WebGPU q4f16 / 378.8 MB WASM q4)</p>
+            <div id="loader-sam3"></div>
+            <p class="mm-stage-sub">
+              <code>onnx-community/sam3-tracker-ONNX</code> · upstream <code>facebook/sam3</code> (Meta SAM License) ·
+              local <code>@huggingface/transformers@4.3.2</code> in <code>worker.js</code>
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · BiRefNet-lite 512×512 Edge Polish (98.5 MB CPU WASM fp16 · MIT)</p>
+            <div id="loader-birefnet"></div>
+            <p class="mm-stage-sub">
+              <code>studioludens/birefnet-lite-512</code> · upstream <code>ZhengPeng7/BiRefNet_lite</code> (MIT) ·
+              shared <code>../../lib/webai.js</code> (Transformers.js 3.7.5)
+            </p>
+          </div>
+        </div>
+
+        <div class="mm-diag-row" aria-label="Pipeline inference timings and integrity telemetry">
+          <div class="mm-diag-cell">
+            <span>Stage 1 · SAM 3</span>
+            <strong id="diagSam3">Not downloaded</strong>
+          </div>
+          <div class="mm-diag-cell">
+            <span>Stage 2 · BiRefNet 512</span>
+            <strong id="diagBirefnet">Optional · Off</strong>
+          </div>
+          <div class="mm-diag-cell">
+            <span>Timeline Tracking</span>
+            <strong id="diagPropagate">0/6 frames</strong>
+          </div>
+          <div class="mm-diag-cell">
+            <span>Numeric Integrity</span>
+            <strong id="diagIntegrity">0 NaN · 640×400</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Architecture & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Motion Mask Works</h2>
+          <p class="lede">
+            All neural inference, optical block-matching propagation, alpha fusion, and video effect compositing run off
+            the main thread inside three dedicated module Web Workers with zero server uploads.
+          </p>
+        </div>
+
+        <div class="mm-model-grid">
+          <article class="mm-model-card">
+            <h3>1. SAM 3 Tracker Vision Encoder + Prompt Decoder</h3>
+            <p>
+              <code>onnx-community/sam3-tracker-ONNX</code> (<code>model_type: sam3_tracker</code>, local
+              Transformers.js 4.3.2 pin inside <code>worker.js</code>) ships two ONNX subgraphs:
+              <code>vision_encoder</code> (1008×1008 input → 3-level pyramid <code>image_embeddings.0/1/2</code>) and
+              <code>prompt_encoder_mask_decoder</code> (points + boxes → 3 candidate masks <code>[1,1,3,288,288]</code>
+              + <code>iou_scores</code>). Because this ONNX export omits the PyTorch-only temporal memory bank,
+              multi-frame tracking pairs SAM 3 with coarse-to-fine SAD optical displacement to carry boxes and interior
+              anchors across frames while caching up to 12 encoded frame pyramids for ~21–44 ms click refinement.
+            </p>
+          </article>
+          <article class="mm-model-card">
+            <h3>2. BiRefNet-lite 512×512 Crop-Level Edge Polish</h3>
+            <p>
+              <code>studioludens/birefnet-lite-512</code> (MIT, 98.48 MB <code>fp16</code> <code>swin</code>, shared
+              Transformers.js 3.7.5) solves the 1024×1024 browser OOM wall by re-exporting deformable convolutions at
+              512×512. Stage 2 crops tightly around the SAM 3 subject ROI (+22% padding), runs CPU WASM
+              <code>fp16</code> (avoiding the 3.7.5 WebGPU WGSL <code>computeSliceOffsets</code> compiler bug), applies
+              sigmoid to <code>output_image</code>, and blends continuous alpha back inside a soft-dilated SAM 3 gate.
+            </p>
+          </article>
+          <article class="mm-model-card">
+            <h3>3. Off-Thread VFX Compositor &amp; Zero-Dep Exports</h3>
+            <p>
+              <code>compositor-worker.js</code> executes 2-pass separable Gaussian privacy blur, Color Pop background
+              desaturation, checkerboard cutout previews, and SAD motion estimation on transferable
+              <code>ArrayBuffer</code>s. Export individual lossless RGBA PNGs, a pure-JS Store-mode <code>.zip</code>
+              PNG sequence, or a recorded <code>video/webm</code> clip directly from canvas.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./worker.js" data-lines="238-433">
+          <summary>Show the code — SAM 3 Tracker 12-frame cached image_embeddings &amp; point/box decoder (Transformers.js 4.3.2)</summary>
+        </details>
+        <details class="show-code" data-src="./birefnet-worker.js" data-lines="65-205">
+          <summary>Show the code — BiRefNet-lite 512×512 CPU WASM fp16 edge-polish worker (shared lib/webai.js 3.7.5)</summary>
+        </details>
+        <details class="show-code" data-src="./motion-core.mjs" data-lines="254-340">
+          <summary>Show the code — estimateFrameMotionShift() coarse-to-fine SAD optical motion tracker</summary>
+        </details>
+        <details class="show-code" data-src="./motion-core.mjs" data-lines="495-548">
+          <summary>Show the code — fuseBirefnetAlphaIntoMask() ROI-gated 512×512 alpha fusion</summary>
+        </details>
+        <details class="show-code" data-src="./motion-core.mjs" data-lines="703-816">
+          <summary>Show the code — compositeEffectFrame() Color Pop, Privacy Blur &amp; Transparent Cutout</summary>
+        </details>
+        <details class="show-code" data-src="./compositor-worker.js" data-lines="1-98">
+          <summary>Show the code — Off-main-thread transferable pixel compositor &amp; motion worker</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Declarative Sequence Frame Inspector & Download Dialog -->
+    <dialog id="exportDialog" class="mm-export-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="mm-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Rendered Frame Sequence</h2>
+          <p class="mm-dialog-sub" id="exportDialogSub">6 frames · 640×400 lossless PNGs</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close rendered frame sequence dialog"
+        >
+          ×
+        </button>
+      </div>
+      <div class="mm-dialog-grid" id="exportDialogGrid"></div>
+      <div class="mm-dialog-actions">
+        <button type="button" id="exportDialogZipBtn">Download All as PNG Sequence (.zip)</button>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogDoneBtn"
+        >
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        <a href="../../image-credits/">Image Credits</a>
+      </span>
+      <span>100% client-side WebGPU &amp; CPU WASM · Zero camera/mic · Zero bytes uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initMotionMaskStudio } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initMotionMaskStudio({ createModelLoader, createModelPack, initStudioBar, hydrateShowCode });
+    </script>
+  </body>
+</html>
