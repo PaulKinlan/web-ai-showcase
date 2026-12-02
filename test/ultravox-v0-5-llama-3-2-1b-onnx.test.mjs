@@ -435,6 +435,7 @@ describe("ultravox static hygiene, pins, show-code, NON_LITERAL_STAGE_PATTERNS a
       assert.match(html, /lib\/show-code\.js/, rel);
       assert.match(html, /role="status"/, rel);
       assert.match(html, /isDisposedError/, rel);
+      for (const m of html.matchAll(/<input[^>]*type="file"[^>]*>/g)) assert.match(m[0], /data-no-media-enhance/, `${rel} file input opts out of media-input-enhance`);
     }
     const mm = readFileSync(join(MODEL_DIR, "multi-model/index.html"), "utf8");
     assert.match(mm, /createModelPack\s*\(/);
