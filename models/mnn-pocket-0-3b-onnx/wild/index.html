@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/mnn-pocket-0-3b-onnx/wild/" />
+    <meta property="og:url" content="https://webai.show/models/mnn-pocket-0-3b-onnx/wild/" />
+    <title>Wild: 4-Regime Edge Stress Suite — MNN-Pocket 0.3B JSON validity &amp; faithfulness · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress MNN-Pocket 0.3B (368.5 MB int8 CPU WASM) on minified noisy JSON logs, an ambiguous edge command, multi-hop distractor context and a 2k-char needle — each graded for valid JSON, schema and faithfulness, with a JSON-prefill ablation."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../mnn.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>🌪️</text></svg>"
+    />
+    <!-- modern-web-guidance consulted: break-up-long-tasks, accessibility, dark-mode, css, defer-rendering-heavy-content. -->
+  </head>
+  <body>
+    <a href="#content" class="mp-skip-link">Skip to content</a>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">MNN-Pocket 0.3B</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+    <nav class="ladder-nav" aria-label="MNN-Pocket 0.3B use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics: Decoding Lab</a>
+      <a href="../practical/">Practical: Triage Queue</a>
+      <a href="./" aria-current="page">Wild: Edge Stress Suite</a>
+      <a href="../multi-model/">Multi-model: MiniLM RAG</a>
+    </nav>
+
+    <header class="mp-header">
+      <p class="eyebrow">Wild · text-generation · robustness · CPU WASM int8 · 368.5 MB · onnx-community/MNN-Pocket-0.3B-ONNX</p>
+      <h1>Edge stress suite — where does a 0.3B model stay faithful?</h1>
+      <p class="lede">
+        Four hostile regimes an on-device assistant actually meets: a minified log stream full of noise, a command that is
+        genuinely ambiguous, a two-hop question salted with distractors, and a needle buried in ~2,000 characters. Every run is
+        graded deterministically for <strong>valid JSON</strong>, <strong>schema</strong> and <strong>faithfulness</strong> — no model grading the model.
+      </p>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <div class="mp-loader-slot" id="model-loader"></div>
+
+      <section class="mp-card" aria-labelledby="suite-h">
+        <h2 id="suite-h">Run the suite</h2>
+        <div class="mp-toolbar">
+          <button type="button" id="run-all-btn" disabled>Run all 4 regimes</button>
+          <button type="button" id="cancel-btn" class="secondary" disabled>Cancel</button>
+          <label class="mp-check"><input type="checkbox" id="prefill-toggle" checked /> JSON prefill where defined (start the answer with its first key)</label>
+          <button type="button" id="csv-btn" class="secondary" disabled>Export OWASP CSV</button>
+          <button type="button" id="json-btn" class="secondary" disabled>Export JSON</button>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite">The model initialises above (auto when cached).</p>
+        <div class="mp-metrics" id="metrics" style="margin-top:0.7rem"></div>
+      </section>
+
+      <section class="mp-grid-2" id="regimes" aria-label="Stress regimes" style="margin-top:1rem"></section>
+
+      <section class="panel mp-below-fold" aria-labelledby="code-h" style="margin-top:1rem">
+        <h2 id="code-h" style="margin-top:0;border:0;padding:0">Show the code</h2>
+        <p class="mp-muted">Prefill ablation: untick “JSON prefill” and re-run to see how often the bare model drifts into prose instead of JSON.</p>
+        <details class="show-code" data-src="../mnn-core.mjs" data-lines="635-656">
+          <summary>mnn-core.mjs buildNeedleHaystack(): deterministic ~2k-char haystack with one needle</summary>
+        </details>
+        <details class="show-code" data-src="../mnn-core.mjs" data-lines="740-744">
+          <summary>mnn-core.mjs evaluateWildRegime(): valid JSON + schema + faithfulness check</summary>
+        </details>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model MiniLM RAG →</a>
+    </footer>
+
+    <script type="module" src="../../../lib/show-code.js"></script>
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { buildWildMessages, countNonFinite, evaluateWildRegime, toCsv, WILD_REGIMES } from "../mnn-core.mjs";
+      import { badge, describeTelemetry, el, isDisposedError, MnnEngine, renderMetrics, revokePendingDownloads, triggerDownload, yieldToMain } from "../mnn.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new MnnEngine();
+      let modelReady = false;
+      let busy = false;
+      let epoch = 0;
+      const results = new Map();
+      const cards = new Map();
+
+      function setStatus(text, isErr = false) {
+        $("status").textContent = text;
+        $("status").classList.toggle("err", Boolean(isErr));
+      }
+
+      function syncControls() {
+        $("run-all-btn").disabled = !modelReady || busy;
+        $("cancel-btn").disabled = !busy;
+        $("prefill-toggle").disabled = busy;
+        for (const c of cards.values()) c.btn.disabled = !modelReady || busy;
+        $("csv-btn").disabled = busy || results.size === 0;
+        $("json-btn").disabled = busy || results.size === 0;
+      }
+
+      function paintMetrics() {
+        const rs = [...results.values()];
+        const n = rs.length;
+        const tps = rs.map((r) => r.decodeTokPerSec).filter((v) => Number.isFinite(v) && v > 0);
+        renderMetrics($("metrics"), [
+          { label: "Valid JSON", value: `${rs.filter((r) => r.jsonValid).length} / ${n || 4}`, id: "m-json" },
+          { label: "Schema pass", value: `${rs.filter((r) => r.schemaValid).length} / ${n || 4}`, id: "m-schema" },
+          { label: "Faithful", value: `${rs.filter((r) => r.faithful).length} / ${n || 4}`, id: "m-faithful" },
+          { label: "Mean decode tok/s", value: tps.length ? (tps.reduce((a, b) => a + b, 0) / tps.length).toFixed(1) : "–", id: "m-tps" },
+          { label: "Total gen ms", value: n ? String(rs.reduce((a, r) => a + (r.genMs || 0), 0)) : "–", id: "m-ms" },
+          { label: "NaN count", value: n ? String(rs.reduce((a, r) => a + r.nanCount + countNonFinite([r.ttftMs, r.genMs, r.decodeTokPerSec]), 0)) : "–", id: "m-nan" },
+        ]);
+      }
+
+      function buildCard(regime) {
+        const btn = el("button", { type: "button", className: "secondary", "data-regime": regime.id, disabled: true }, "Run this regime");
+        const out = el("pre", { className: "mp-stream is-compact", "aria-label": `${regime.label} output` }, "–");
+        const verdict = el("div", { className: "mp-badges", "aria-live": "polite" });
+        const meta = el("p", { className: "mp-muted", style: { margin: "0" } }, `${regime.input.length.toLocaleString()} chars of context`);
+        const card = el(
+          "article",
+          { className: "mp-compare", "data-card": regime.id },
+          el("h3", null, regime.label),
+          el("p", { className: "mp-muted", style: { margin: "0" } }, `Q: ${regime.question}`),
+          el("details", { className: "mp-details" }, el("summary", null, "Show context"), el("pre", { className: "mp-chatml" }, regime.input)),
+          meta,
+          el("p", { className: "mp-mono", style: { margin: "0" } }, `Expect: ${regime.expectation}`),
+          el("div", { className: "mp-toolbar" }, btn),
+          out,
+          verdict,
+        );
+        btn.addEventListener("click", () => runSuite([regime]));
+        cards.set(regime.id, { card, btn, out, verdict, meta });
+        return card;
+      }
+
+      async function runRegime(regime, my) {
+        const c = cards.get(regime.id);
+        c.card.className = "mp-compare";
+        c.out.textContent = "";
+        c.verdict.replaceChildren(badge("running…", "accent"));
+        const usePrefill = $("prefill-toggle").checked;
+        const res = await engine.generate(
+          { messages: buildWildMessages(regime), prefill: usePrefill ? regime.prefill : "", params: { temperature: 0, maxNewTokens: 128, repetitionPenalty: 1.0 } },
+          { onToken: (t) => { if (my === epoch) c.out.textContent = t.text; } },
+        );
+        if (my !== epoch) return null;
+        c.out.textContent = res.text;
+        if (res.stopReason === "interrupted") {
+          c.verdict.replaceChildren(badge("cancelled", "warn"));
+          return { cancelled: true };
+        }
+        const ev = evaluateWildRegime(regime, res.text);
+        const row = {
+          id: regime.id,
+          label: regime.label,
+          contextChars: regime.input.length,
+          prefill: usePrefill ? regime.prefill : "",
+          jsonValid: ev.jsonValid,
+          schemaValid: ev.schemaValid,
+          faithful: ev.faithful,
+          errors: ev.errors,
+          value: ev.value,
+          text: res.text,
+          inputTokens: res.inputTokens,
+          ttftMs: res.ttftMs,
+          genMs: res.genMs,
+          decodeTokPerSec: res.decodeTokPerSec,
+          generatedTokens: res.generatedTokens,
+          nanCount: res.nanCount,
+        };
+        results.set(regime.id, row);
+        c.card.className = `mp-compare ${ev.faithful ? "is-good" : ev.jsonValid ? "is-warn" : "is-bad"}`;
+        c.meta.textContent = `${regime.input.length.toLocaleString()} chars · ${res.inputTokens} prompt tokens · ${describeTelemetry(res)}`;
+        c.verdict.replaceChildren(
+          badge(ev.jsonValid ? "JSON valid" : "JSON invalid", ev.jsonValid ? "good" : "bad"),
+          badge(ev.schemaValid ? "Schema pass" : "Schema fail", ev.schemaValid ? "good" : "bad"),
+          badge(ev.faithful ? "Faithful" : "Unfaithful", ev.faithful ? "good" : "bad"),
+          ...(ev.errors.length ? [badge(ev.errors[0], "warn")] : []),
+        );
+        return row;
+      }
+
+      async function runSuite(list) {
+        if (!modelReady || busy) return;
+        busy = true;
+        const my = ++epoch;
+        syncControls();
+        const t0 = performance.now();
+        try {
+          for (const [i, regime] of list.entries()) {
+            setStatus(`Regime ${i + 1}/${list.length} — ${regime.label}…`);
+            const row = await runRegime(regime, my);
+            if (my !== epoch) return;
+            paintMetrics();
+            if (!row || row.cancelled) {
+              setStatus(`Cancelled during "${regime.label}" — earlier regime results are kept.`);
+              return;
+            }
+            await yieldToMain();
+          }
+          const rs = [...results.values()];
+          setStatus(
+            `Suite finished in ${Math.round(performance.now() - t0)} ms — valid JSON ${rs.filter((r) => r.jsonValid).length}/${rs.length}, faithful ${rs.filter((r) => r.faithful).length}/${rs.length} (prefill ${$("prefill-toggle").checked ? "on" : "off"}).`,
+          );
+        } catch (err) {
+          if (!isDisposedError(err)) setStatus(`Stress run failed: ${err?.message || err}`, true);
+        } finally {
+          if (my === epoch) {
+            busy = false;
+            syncControls();
+          }
+        }
+      }
+
+      $("run-all-btn").addEventListener("click", () => runSuite(WILD_REGIMES));
+      $("cancel-btn").addEventListener("click", () => {
+        engine.interrupt();
+        setStatus(engine.canInterruptMidGeneration ? "Cancelling at the next token…" : "Cancel requested — the current regime finishes first without cross-origin isolation.");
+      });
+      $("csv-btn").addEventListener("click", () => {
+        const rows = [...results.values()].map((r) => ({
+          regime: r.label,
+          context_chars: r.contextChars,
+          prefill: r.prefill,
+          json_valid: r.jsonValid,
+          schema_valid: r.schemaValid,
+          faithful: r.faithful,
+          output: r.text,
+          ttft_ms: r.ttftMs,
+          gen_ms: r.genMs,
+          decode_tok_s: r.decodeTokPerSec,
+        }));
+        const bytes = triggerDownload(toCsv(Object.keys(rows[0]), rows), "mnn-pocket-stress-suite.csv", "text/csv;charset=utf-8");
+        setStatus(`Exported OWASP-safe CSV (${bytes} bytes).`);
+      });
+      $("json-btn").addEventListener("click", () => {
+        const payload = { schema: "webai.mnn-pocket-stress.v1", model: "onnx-community/MNN-Pocket-0.3B-ONNX", backend: "wasm", dtype: "int8", results: [...results.values()] };
+        const bytes = triggerDownload(JSON.stringify(payload, null, 2), "mnn-pocket-stress-suite.json", "application/json;charset=utf-8");
+        setStatus(`Exported stress-suite JSON (${bytes} bytes).`);
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/MNN-Pocket-0.3B-ONNX",
+          runtime: "transformers.js",
+          dtype: "int8",
+          revision: "e16a91daf9a044ed57a28692837d20cd2a75a08f",
+          sizeMB: 368.5,
+          requiresWebGPU: false,
+        },
+        load: (onProgress) => engine.load(onProgress),
+        onReady: () => {
+          modelReady = true;
+          syncControls();
+          setStatus("MNN-Pocket ready — run the suite or a single regime.");
+        },
+        dispose: async () => {
+          epoch += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("MNN-Pocket 0.3B released by user");
+        },
+        onDispose: () => {
+          modelReady = false;
+          busy = false;
+          syncControls();
+          setStatus("Released from memory — weights stay cached. Click Load to continue.");
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        engine.dispose("Page unloading");
+        revokePendingDownloads();
+      });
+      $("regimes").replaceChildren(...WILD_REGIMES.map(buildCard));
+      paintMetrics();
+      syncControls();
+    </script>
+  </body>
+</html>
