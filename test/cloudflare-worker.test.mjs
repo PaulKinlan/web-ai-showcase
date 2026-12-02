@@ -602,6 +602,9 @@ const LOCAL_ICON_SVG_HOSTS = new Set([
   "speechllm.webai.show",
   "scripts.webai.show",
   "firewall.webai.show",
+  "code.webai.show",
+  "agent.webai.show",
+  "charts.webai.show",
 ]);
 
 const EXPECTED_SUBDOMAINS = Object.freeze({
@@ -995,6 +998,27 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     name: "Local AI Safety & Privacy Firewall — Pre-Inference Security Gateway · Web AI Showcase",
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
+  "code.webai.show": {
+    mount: "/showcases/code-architect",
+    name: "Local Code Architect & Secret Scanner — Semantic Search, Redaction & PR Review · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
+  "agent.webai.show": {
+    mount: "/showcases/browser-agent",
+    name: "Tool-Calling Agent & Prompt-Injection Sandbox — Dual-Gate Local AI Agent · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["text/plain", "text/markdown", "application/json"],
+    sampleLocalFile: "app.js",
+  },
+  "charts.webai.show": {
+    mount: "/showcases/chart-digitizer",
+    name: "Chart-to-CSV & Live SVG Re-Plotter — PP-OCRv5 + Qwen3.5-0.8B · Web AI Showcase",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    expectedMimes: ["image/*"],
     sampleLocalFile: "app.js",
   },
 });

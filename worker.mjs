@@ -994,6 +994,48 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: DOCUMENT_FILE_HANDLERS,
   }),
+  "code.webai.show": Object.freeze({
+    host: "code.webai.show",
+    slug: "code-architect",
+    mount: "/showcases/code-architect",
+    name: "Local Code Architect & Secret Scanner — Semantic Search, Redaction & PR Review · Web AI Showcase",
+    shortName: "Code Architect",
+    description:
+      "Zero-egress client-side code architect chaining Jina Code Embeddings (162 MB q8), BERT-Small 49-Label PII (28.75 MB q8) + deterministic secret guard, and Alibaba MNN-Pocket 0.3B (368.5 MB int8 CPU WASM) for semantic symbol search, scrubbed safe patches, and streamed local PR reviews.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "⌘",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: DOCUMENT_FILE_HANDLERS,
+  }),
+  "agent.webai.show": Object.freeze({
+    host: "agent.webai.show",
+    slug: "browser-agent",
+    mount: "/showcases/browser-agent",
+    name: "Tool-Calling Agent & Prompt-Injection Sandbox — Dual-Gate Local AI Agent · Web AI Showcase",
+    shortName: "Agent Sandbox",
+    description:
+      "Zero-egress client-side tool-calling AI agent pairing Horizon Prompt Injection Guard Small (302.8 MB ModernBERT q8) at both prompt ingress and tool-output gates with Qwen3.5-0.8B (666.1 MB q4f16 WebGPU) and MNN-Pocket-0.3B (368.5 MB int8 CPU WASM fallback) over deterministic in-memory browser tools.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "🛡",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: DOCUMENT_FILE_HANDLERS,
+  }),
+  "charts.webai.show": Object.freeze({
+    host: "charts.webai.show",
+    slug: "chart-digitizer",
+    mount: "/showcases/chart-digitizer",
+    name: "Chart-to-CSV & Live SVG Re-Plotter — PP-OCRv5 + Qwen3.5-0.8B · Web AI Showcase",
+    shortName: "Chart Digitizer",
+    description:
+      "Zero-egress Apache-2.0 visual chart digitizer and live vector SVG re-plotter: Stage 1 PP-OCRv5 Mobile (21.5 MB CPU WASM) + deterministic bar, grouped-bar, line, and donut pixel geometry prober runs on every browser, fused with Stage 2 Qwen3.5-0.8B (666.1 MB q4f16 WebGPU, local Transformers.js 4.3.2) into an editable table, 4-mode live SVG chart, and OWASP formula-safe CSV/SVG/JSON exports.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "📊",
+    permissionsPolicy: "camera=(), microphone=(), geolocation=()",
+    fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
