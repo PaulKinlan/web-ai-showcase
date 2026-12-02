@@ -62,7 +62,7 @@ function normalize(res) {
 // Dynamic import() works in a classic worker (it's the module loader, not importScripts). We wire the
 // shared protocol only after it resolves; WorkerClient waits for the "ready" message serveWorker posts
 // before it sends any request, so there's no lost-message race.
-import("/web-ai-showcase/lib/worker-protocol.js").then(({ serveWorker }) => {
+import("/web-ai-showcase/lib/worker-protocol.js").then(({ serveWorker, resolveMediaPipeModelAsset }) => {
   serveWorker({
     methods: {
       // Create the FaceLandmarker with the page's exact options. Runs the ~4MB .task + wasm download
@@ -74,9 +74,10 @@ import("/web-ai-showcase/lib/worker-protocol.js").then(({ serveWorker }) => {
         const resolver = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
         delegate = (await gpuAvailable()) ? "GPU" : "CPU";
         runningMode = options.runningMode || "IMAGE";
+        const modelAsset = await resolveMediaPipeModelAsset(modelUrl);
         landmarker?.close?.();
         landmarker = await vision.FaceLandmarker.createFromOptions(resolver, {
-          baseOptions: { modelAssetPath: modelUrl, delegate },
+          baseOptions: { ...modelAsset, delegate },
           runningMode,
           ...options,
         });

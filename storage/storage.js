@@ -5,6 +5,7 @@ import {
   scanCacheInventory,
   storageEstimate,
 } from "../lib/model-cache.js";
+import { getCrossOriginStorageStatus } from "../lib/cross-origin-storage.mjs";
 import { clearPartial, listResumeStates } from "../lib/model-download.js";
 import { deleteOpfsEntries, listOpfsEntries } from "../lib/model-store.mjs";
 import {
@@ -29,6 +30,7 @@ const els = {
   quotaMeter: document.querySelector("#quota-meter"),
   persistStatus: document.querySelector("#persist-status"),
   requestPersist: document.querySelector("#request-persist"),
+  cosStatus: document.querySelector("#cos-status"),
   lruBudget: document.querySelector("#lru-budget"),
   trimLru: document.querySelector("#trim-lru"),
   lruHint: document.querySelector("#lru-hint"),
@@ -73,6 +75,18 @@ function detailLine(group) {
   return parts.join(" · ");
 }
 
+function formatStoreBadgeLabel(stores = []) {
+  const hasCos = stores.includes("cos");
+  const hasOpfs = stores.includes("opfs");
+  const hasCache = stores.includes("cache-storage");
+  if (hasCos && hasOpfs) return "COS + OPFS";
+  if (hasCos && hasCache) return "COS + Cache";
+  if (hasCos) return "Cross-Origin Storage";
+  if (hasOpfs && hasCache) return "OPFS + Cache";
+  if (hasOpfs) return "OPFS";
+  return "";
+}
+
 function downloadedItem(group, index) {
   const li = document.createElement("li");
   li.className = "storage-item";
@@ -84,10 +98,11 @@ function downloadedItem(group, index) {
     link.textContent = group.title;
     title.append(link);
   } else title.textContent = group.title;
-  if (group.stores?.includes("opfs")) {
+  const badgeLabel = formatStoreBadgeLabel(group.stores);
+  if (badgeLabel) {
     const badge = document.createElement("span");
     badge.className = "store-badge";
-    badge.textContent = group.stores.length > 1 ? "OPFS + Cache" : "OPFS";
+    badge.textContent = badgeLabel;
     title.append(badge);
   }
   const id = document.createElement("p");
@@ -196,6 +211,14 @@ async function refreshPersistenceUi() {
   }
 }
 
+function refreshCosUi() {
+  if (!els.cosStatus) return;
+  const status = getCrossOriginStorageStatus();
+  els.cosStatus.textContent = status.supported
+    ? `✓ Cross-Origin Storage active (${status.method}) — model weights are shared across origins (including standalone *.webai.show apps) by SHA-256 hash without duplicating bytes.`
+    : "Cross-Origin Storage is not enabled in this browser — models are stored origin-locally in Cache Storage / OPFS.";
+}
+
 function render(estimate) {
   renderDownloadedList();
   els.partials.replaceChildren();
@@ -293,6 +316,7 @@ async function refresh(message = "") {
     });
     render(estimate);
     await refreshPersistenceUi();
+    refreshCosUi();
     els.status.textContent = message ||
       `Found ${inventory.downloaded.length} downloaded model${
         inventory.downloaded.length === 1 ? "" : "s"
@@ -352,9 +376,12 @@ els.downloaded.addEventListener("click", (event) => {
   if (!button) return;
   const group = displayedDownloaded[Number(button.dataset.modelIndex)];
   if (!group) return;
+  const cosNote = group.stores?.includes("cos")
+    ? " Shared Cross-Origin Storage files remain managed in your browser or extension settings."
+    : "";
   askDelete({
     title: "Delete model?",
-    copy: `Delete ${group.title} from this browser? Its demos will need to download it again.`,
+    copy: `Delete ${group.title} from this browser? Its demos will need to download it again.${cosNote}`,
     action: async () => {
       const files = await deleteModelGroup(group);
       return `Deleted ${group.title} (${files} cached file${files === 1 ? "" : "s"}).`;
@@ -379,21 +406,26 @@ els.partials.addEventListener("click", (event) => {
   }, button);
 });
 
-els.clearAll.addEventListener("click", () =>
+els.clearAll.addEventListener("click", () => {
+  const anyCos = inventory.downloaded.some((g) => g.stores?.includes("cos"));
+  const cosNote = anyCos
+    ? " Shared Cross-Origin Storage files remain managed in your browser or extension settings."
+    : "";
   askDelete({
     title: "Delete all model data?",
     copy: `Delete ${inventory.downloaded.length} downloaded model${
       inventory.downloaded.length === 1 ? "" : "s"
     } and ${inventory.partials.length} interrupted download${
       inventory.partials.length === 1 ? "" : "s"
-    }? App files, verified runtimes, and unrelated browser data will be kept.`,
+    }? App files, verified runtimes, and unrelated browser data will be kept.${cosNote}`,
     action: async () => {
       let files = 0;
       for (const group of inventory.downloaded) files += await deleteModelGroup(group);
       for (const partial of inventory.partials) await clearPartial(partial.url);
       return `Deleted all listed model data (${files} cached file${files === 1 ? "" : "s"}).`;
     },
-  }, els.clearAll));
+  }, els.clearAll);
+});
 
 els.trimLru.addEventListener("click", () => {
   const budgetBytes = Number(els.lruBudget.value) || 1_000_000_000;
@@ -401,9 +433,13 @@ els.trimLru.addEventListener("click", () => {
   if (!plan.evict.length) return;
   const names = plan.evict.slice(0, 6).map((g) => g.title).join(", ");
   const more = plan.evict.length > 6 ? `, plus ${plan.evict.length - 6} more` : "";
+  const evictCos = plan.evict.some((g) => g.stores?.includes("cos"));
+  const cosNote = evictCos
+    ? " Shared Cross-Origin Storage files remain managed in your browser or extension settings."
+    : "";
   askDelete({
     title: `Trim ${plan.evict.length} least-recently-used model${plan.evict.length === 1 ? "" : "s"}?`,
-    copy: `Remove ${names}${more} to reclaim ~${formatBytes(plan.reclaimBytes)} and stay under ${formatBytes(budgetBytes)}?`,
+    copy: `Remove ${names}${more} to reclaim ~${formatBytes(plan.reclaimBytes)} and stay under ${formatBytes(budgetBytes)}?${cosNote}`,
     confirmLabel: "Trim oldest models",
     action: async () => {
       let files = 0;

@@ -507,3 +507,5 @@ if (typeof self !== "undefined" && typeof self.addEventListener === "function") 
     }
   });
 }
+
+import "../../lib/cos-worker-bridge.mjs";

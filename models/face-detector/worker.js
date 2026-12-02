@@ -70,7 +70,7 @@ function serializeDetections(res) {
 
 (async () => {
   // Dynamic import works in a classic worker; it loads the ESM protocol helper + the MediaPipe ESM.
-  const { serveWorker } = await import("/web-ai-showcase/lib/worker-protocol.js");
+  const { serveWorker, resolveMediaPipeModelAsset } = await import("/web-ai-showcase/lib/worker-protocol.js");
   const vision = await import(CDN);
 
   serveWorker({
@@ -78,8 +78,9 @@ function serializeDetections(res) {
     async init() {
       const resolver = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
       delegate = (await gpuDelegateAvailable()) ? "GPU" : "CPU";
+      const modelAsset = await resolveMediaPipeModelAsset(MODEL_URL);
       detector = await vision.FaceDetector.createFromOptions(resolver, {
-        baseOptions: { modelAssetPath: MODEL_URL, delegate },
+        baseOptions: { ...modelAsset, delegate },
         runningMode: "IMAGE",
       });
     },

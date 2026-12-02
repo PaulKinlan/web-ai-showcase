@@ -28,7 +28,7 @@ async function gpuAvailable() {
   }
 }
 
-import("/web-ai-showcase/lib/worker-protocol.js").then(({ serveWorker }) => {
+import("/web-ai-showcase/lib/worker-protocol.js").then(({ serveWorker, resolveMediaPipeModelAsset }) => {
   serveWorker({
     methods: {
       // Create the ImageSegmenter with both masks requested. The ~2.8MB .tflite + wasm download is
@@ -39,9 +39,10 @@ import("/web-ai-showcase/lib/worker-protocol.js").then(({ serveWorker }) => {
         vision ??= await import(CDN);
         const resolver = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
         delegate = (await gpuAvailable()) ? "GPU" : "CPU";
+        const modelAsset = await resolveMediaPipeModelAsset(modelUrl);
         segmenter?.close?.();
         segmenter = await vision.ImageSegmenter.createFromOptions(resolver, {
-          baseOptions: { modelAssetPath: modelUrl, delegate },
+          baseOptions: { ...modelAsset, delegate },
           runningMode: "IMAGE",
           outputCategoryMask: true,
           outputConfidenceMasks: true,

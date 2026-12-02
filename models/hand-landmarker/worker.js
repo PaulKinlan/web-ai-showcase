@@ -55,7 +55,7 @@ function normalize(res) {
 // Dynamic import (allowed in a classic worker) wires the shared protocol. serveWorker installs the
 // message handler and posts "ready" after init, so no request can arrive before we're wired.
 import("/web-ai-showcase/lib/worker-protocol.js")
-  .then(({ serveWorker }) => {
+  .then(({ serveWorker, resolveMediaPipeModelAsset }) => {
     serveWorker({
       methods: {
         // Load (download + init) the HandLandmarker. Runs as a request so it is cancellable and reports
@@ -68,8 +68,9 @@ import("/web-ai-showcase/lib/worker-protocol.js")
           if (!Task) throw new Error("HandLandmarker missing from @mediapipe/tasks-vision");
           delegate = (await gpuDelegateAvailable()) ? "GPU" : "CPU";
           mode = payload.runningMode || "IMAGE";
+          const modelAsset = await resolveMediaPipeModelAsset(payload.modelUrl);
           landmarker = await Task.createFromOptions(resolver, {
-            baseOptions: { modelAssetPath: payload.modelUrl, delegate },
+            baseOptions: { ...modelAsset, delegate },
             numHands: payload.numHands ?? 2,
             runningMode: mode,
             minHandDetectionConfidence: payload.minHandDetectionConfidence ?? 0.15,

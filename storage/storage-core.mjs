@@ -142,7 +142,18 @@ export function buildStorageInventory(
     claimedUrls.add(entry.url);
   }
   const downloaded = [...groups.values()].map((group) => {
-    const unique = [...new Map(group.entries.map((entry) => [entry.url, entry])).values()];
+    const byUrl = new Map();
+    const storeSet = new Set();
+    for (const entry of group.entries) {
+      const entryStore = entry.store ||
+        (entry.cacheName === "webai-cos-hashes-v1" ? "cos" : "cache-storage");
+      storeSet.add(entryStore);
+      const prev = byUrl.get(entry.url);
+      if (!prev || (!Number.isFinite(prev.bytes) && Number.isFinite(entry.bytes))) {
+        byUrl.set(entry.url, { ...entry, store: entryStore });
+      }
+    }
+    const unique = [...byUrl.values()];
     const known = unique.filter((entry) => Number.isFinite(entry.bytes));
     return {
       ...group,
@@ -164,9 +175,7 @@ export function buildStorageInventory(
         ...unique.map((entry) => entry.lastUsedAt || entry.storedAt),
       ].filter(Boolean).map((v) => (typeof v === "number" ? new Date(v).toISOString() : String(v)))
         .sort().at(-1) || null,
-      stores: [
-        ...new Set(unique.map((entry) => entry.store || "cache-storage")),
-      ],
+      stores: [...storeSet],
     };
   }).filter((group) => group.fileCount > 0 || group.records.length > 0)
     .sort((a, b) => b.knownBytes - a.knownBytes || a.title.localeCompare(b.title));

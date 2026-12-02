@@ -237,3 +237,5 @@ self.addEventListener("message", async ({ data }) => {
     post({ type: "error", id: data?.id, message: String(error?.message || error) });
   }
 });
+
+import "../../lib/cos-worker-bridge.mjs";

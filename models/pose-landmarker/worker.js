@@ -58,9 +58,10 @@ function toPlain(res) {
 async function createTask(vision, resolver, taskClass, wantGpu, options) {
   const Task = vision[taskClass];
   if (!Task) throw new Error(`Unknown MediaPipe task: ${taskClass}`);
+  const modelAsset = options.modelAsset || { modelAssetPath: options.modelUrl };
   const build = (del) =>
     Task.createFromOptions(resolver, {
-      baseOptions: { modelAssetPath: options.modelUrl, delegate: del },
+      baseOptions: { ...modelAsset, delegate: del },
       runningMode: options.runningMode || "IMAGE",
       ...options.taskOptions,
     });
@@ -80,7 +81,7 @@ async function createTask(vision, resolver, taskClass, wantGpu, options) {
 
 // Dynamic import of the ESM protocol (allowed in a classic worker), then serve the method table.
 (async () => {
-  const { serveWorker } = await import(PROTOCOL_URL);
+  const { serveWorker, resolveMediaPipeModelAsset } = await import(PROTOCOL_URL);
   serveWorker({
     methods: {
       // Load the MediaPipe task in the worker. Returns the chosen delegate. Progress is coarse — MediaPipe
@@ -91,6 +92,7 @@ async function createTask(vision, resolver, taskClass, wantGpu, options) {
         onProgress?.({ status: "initiate", file: modelUrl });
         const vision = await import(CDN);
         const resolver = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
+        const modelAsset = await resolveMediaPipeModelAsset(modelUrl);
         // Match the original main-thread helper's delegate signal: a REAL WebGPU adapter must exist (not
         // just navigator.gpu presence) before we prefer the GPU delegate. MediaPipe itself runs on WebGL,
         // so createTask still probes-then-falls-back to CPU if the GPU delegate can't actually initialise.
@@ -104,6 +106,7 @@ async function createTask(vision, resolver, taskClass, wantGpu, options) {
         }
         task = await createTask(vision, resolver, taskClass, wantGpu, {
           modelUrl,
+          modelAsset,
           runningMode: options.runningMode || "IMAGE",
           taskOptions: options.taskOptions || {},
         });

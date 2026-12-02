@@ -313,3 +313,5 @@ self.addEventListener("message", (e) => {
     }
   });
 });
+
+import "../../lib/cos-worker-bridge.mjs";

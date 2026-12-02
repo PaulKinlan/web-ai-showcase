@@ -60,11 +60,13 @@ async function gpuDelegateAvailable() {
   }
 }
 
+let modelAsset = null;
+
 async function buildTask(del) {
   const TaskCtor = vision?.[taskClass];
   if (!TaskCtor) throw new Error(`Unknown MediaPipe task: ${taskClass}`);
   const inst = await TaskCtor.createFromOptions(resolver, {
-    baseOptions: { modelAssetPath: modelUrl, delegate: del },
+    baseOptions: { ...(modelAsset || { modelAssetPath: modelUrl }), delegate: del },
     runningMode,
     ...taskOptions,
   });
@@ -120,7 +122,7 @@ function runSyncInference(bitmap, wantMode, tsMs) {
 }
 
 import(PROTOCOL_URL)
-  .then(({ serveWorker }) => {
+  .then(({ serveWorker, resolveMediaPipeModelAsset }) => {
     serveWorker({
       methods: {
         async load(payload, { onProgress }) {
@@ -140,6 +142,7 @@ import(PROTOCOL_URL)
               resolver = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
             }
           }
+          modelAsset = await resolveMediaPipeModelAsset(modelUrl);
           try {
             task?.close?.();
           } catch {
