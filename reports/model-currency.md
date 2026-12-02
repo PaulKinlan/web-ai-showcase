@@ -1,11 +1,11 @@
 # Model + runtime currency audit
 
-Generated 2026-12-02T00:07:09.518Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-12-02T00:30:48.859Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **519** · scanned: **519** · unique HF repos health-checked: **672**
-  (515 cited · 493 weight-serving · 64 config/tokenizer-only)
+- Built routes: **525** · scanned: **525** · unique HF repos health-checked: **678**
+  (521 cited · 499 weight-serving · 67 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
-- Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s), `4.3.2` on 4 route(s)
+- Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s), `4.3.2` on 7 route(s)
 - Checkpoint/pin findings: **17**
 
 ### Recorded vocabulary equivalences (40 routes)
@@ -250,6 +250,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `pitch-detection` (raw-ort, fp32): `niobures/CREPE`
 - `speech-emotion-recognition` (transformers.js, q8): `onnx-community/wav2vec2-base-Speech_Emotion_Recognition-ONNX`
 - `roberta-base-squad2` (unknown, q8): `onnx-community/roberta-base-squad2-ONNX`
+- `marqo-fashionsiglip` (transformers.js, int8): `Marqo/marqo-fashionSigLIP` · config-only: `Marqo/marqo-fashionSigLIP`
 - `smollm2-chat` (transformers.js, q4f16): `HuggingFaceTB/SmolLM2-360M-Instruct`
 - `smollm3` (transformers.js, q4f16): `HuggingFaceTB/SmolLM3-3B-ONNX`
 - `lfm2` (transformers.js, q4f16): `onnx-community/LFM2-350M-ONNX`
@@ -578,11 +579,16 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `pp-lcnet-x1-0-doc-ori-onnx` (raw-ort, fp32): `PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx`
 - `birefnet-lite-512` (transformers.js, fp16): no explicit model id in source · config-only: `studioludens/birefnet-lite-512`
 - `segformer-b0-clothes` (unknown, q8): `Xenova/segformer_b0_clothes`
+- `prompt-injection-guard-small` (transformers.js, q8): `Horizon-Labs/prompt-injection-guard-small` · config-only: `Horizon-Labs/prompt-injection-guard-small`
+- `beat-this-onnx` (raw-ort, fp32): `musetric/beat-this-onnx`
 - `kitten-tts-2-pico` (raw-ort, int8): `KittenML/kitten-tts-2-pico`
 - `voice-reader` (raw-ort, fp32): `onnx-community/moonshine-tiny-ONNX`, `onnx-community/silero-vad`, `pipecat-ai/voice-reader`
+- `gemma-4-e2b-it-qat-mobile-onnx` (raw-ort, q2f16 / fp16): `onnx-community/gemma-4-E2B-it-qat-mobile-ONNX`
 - `sam3-tracker-onnx` (transformers.js, q4f16): `onnx-community/sam3-tracker-ONNX` · config-only: `onnx-community/sam3-tracker-ONNX`
+- `ultravox-v0-5-llama-3-2-1b-onnx` (raw-ort, q8/q4f16/q4f16): `onnx-community/ultravox-v0_5-llama-3_2-1b-ONNX`
 - `granite-timeseries-patchtsmixer` (transformers.js, int8): `onnx-community/granite-timeseries-patchtsmixer`
 - `4x-apisr-grl-gan-generator-onnx` (unknown, fp32): `Xenova/4x_APISR_GRL_GAN_generator-onnx`
+- `mnn-pocket-0-3b-onnx` (unknown, int8): `onnx-community/MNN-Pocket-0.3B-ONNX` · config-only: `onnx-community/MNN-Pocket-0.3B-ONNX`
 - `tinybert-address-autofill` (transformers.js, q8): no explicit model id in source · config-only: `rolf-mozilla/tinybert-address-autofill`
 - `pixelsprite-canvas-v2` (raw-ort, fp16): `ihor-umanets/pixelsprite-canvas-v2`
 - `qwen3-5-0-8b` (transformers.js, q4f16): `onnx-community/Qwen3.5-0.8B-ONNX` · config-only: `onnx-community/Qwen3.5-0.8B-ONNX`
