@@ -261,7 +261,7 @@ test("quick filters normalize, label, round-trip in query URLs, and filter built
 });
 
 test("modality labels and blurbs cover time-series, tabular, vision-text, protein, and every built modality cleanly", () => {
-  for (const key of ["time-series", "tabular", "vision-text", "protein", "video"]) {
+  for (const key of ["time-series", "tabular", "vision-text", "protein", "video", "multimodal"]) {
     assert.ok(MODALITY_LABEL[key], `missing MODALITY_LABEL for ${key}`);
     assert.ok(MODALITY_BLURB[key], `missing MODALITY_BLURB for ${key}`);
     assert.ok(MODALITY_ORDER.includes(key), `MODALITY_ORDER should include ${key}`);
