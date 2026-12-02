@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-12-01T15:44:21.943Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-12-02T00:07:09.518Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **513** · scanned: **513** · unique HF repos health-checked: **666**
-  (509 cited · 487 weight-serving · 64 config/tokenizer-only)
+- Built routes: **519** · scanned: **519** · unique HF repos health-checked: **672**
+  (515 cited · 493 weight-serving · 64 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s), `4.3.2` on 4 route(s)
 - Checkpoint/pin findings: **17**
@@ -574,9 +574,15 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `vitmatte-small-distinctions-646` (transformers.js, q8): no explicit model id in source · config-only: `Xenova/vitmatte-small-distinctions-646`
 - `u-2-netp` (raw-ort, fp32): `BritishWerewolf/U-2-Netp`
 - `deberta-v2-tiny-japanese-ime-web` (transformers.js, q8): `limoXD/deberta-v2-tiny-japanese-ime-web`
+- `pp-ocrv6-small-det-onnx` (raw-ort, fp32): `PaddlePaddle/PP-OCRv6_small_det_onnx`
+- `pp-lcnet-x1-0-doc-ori-onnx` (raw-ort, fp32): `PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx`
 - `birefnet-lite-512` (transformers.js, fp16): no explicit model id in source · config-only: `studioludens/birefnet-lite-512`
+- `segformer-b0-clothes` (unknown, q8): `Xenova/segformer_b0_clothes`
 - `kitten-tts-2-pico` (raw-ort, int8): `KittenML/kitten-tts-2-pico`
+- `voice-reader` (raw-ort, fp32): `onnx-community/moonshine-tiny-ONNX`, `onnx-community/silero-vad`, `pipecat-ai/voice-reader`
 - `sam3-tracker-onnx` (transformers.js, q4f16): `onnx-community/sam3-tracker-ONNX` · config-only: `onnx-community/sam3-tracker-ONNX`
+- `granite-timeseries-patchtsmixer` (transformers.js, int8): `onnx-community/granite-timeseries-patchtsmixer`
+- `4x-apisr-grl-gan-generator-onnx` (unknown, fp32): `Xenova/4x_APISR_GRL_GAN_generator-onnx`
 - `tinybert-address-autofill` (transformers.js, q8): no explicit model id in source · config-only: `rolf-mozilla/tinybert-address-autofill`
 - `pixelsprite-canvas-v2` (raw-ort, fp16): `ihor-umanets/pixelsprite-canvas-v2`
 - `qwen3-5-0-8b` (transformers.js, q4f16): `onnx-community/Qwen3.5-0.8B-ONNX` · config-only: `onnx-community/Qwen3.5-0.8B-ONNX`
