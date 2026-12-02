@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/gemma-4-e2b-it-qat-mobile-onnx/wild/" />
+    <meta property="og:url" content="https://webai.show/models/gemma-4-e2b-it-qat-mobile-onnx/wild/" />
+    <title>Wild: Gemma 4 E2B Modality &amp; Adversarial Stress Sweep — Tiny Images, Noisy Audio, Occlusion, Contradiction · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Stress-test Google Gemma 4 E2B QAT Mobile (onnx-community/gemma-4-E2B-it-qat-mobile-ONNX, 2,603.9 MB q2f16/fp16 WebGPU) live in your browser across 7 adversarial regimes: a 70 vs 280 soft-token vision budget on the same 840 px plate, clean vs 0 dB-SNR noisy audio, a full vs occluded chart and an audio-says-left / sign-says-right contradiction, with measured image/audio token counts, TTFT, tok/s and a keyword-heuristic faithfulness score."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../gemma4.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✦</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">gemma-4-e2b-it-qat-mobile-onnx</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Wild</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Gemma 4 E2B use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="../practical/">Practical</a>
+      <a href="./" aria-current="page">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Wild · modality &amp; adversarial stress sweep · WebGPU q2f16 / fp16 · 2,603.9 MB · Apache-2.0</p>
+      <h1>Where does a 2B omni model break? Seven adversarial regimes, measured live</h1>
+      <p class="lede">
+        Gemma 4 E2B fuses image, audio and text into one token stream. This sweep pushes each modality toward
+        its failure edge — a plate squeezed into a <strong>70-token</strong> vision budget instead of the full
+        280 <code>&lt;|image|&gt;</code> soft tokens, speech buried in <strong>0 dB-SNR</strong> white noise, a chart whose
+        answer bar is <strong>occluded</strong>, and narration that <strong>contradicts</strong> a sign — and records
+        what the model actually says, how many soft tokens it really consumed, and whether it stayed grounded.
+      </p>
+      <aside class="g4-notice" id="gpuNotice" role="note" aria-label="WebGPU requirement">
+        <strong id="gpuNoticeTitle">WebGPU required.</strong>
+        <span id="gpuNoticeBody">
+          All four subgraphs ship WebGPU-only q2f16 / fp16 weights, so there is no CPU/WASM fallback. On a
+          CPU-only browser this page still prepares and previews every adversarial input, but shows an honest
+          needs-WebGPU state and never fakes an answer.
+        </span>
+      </aside>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="sweep-h">
+        <h2 id="sweep-h" style="margin-top:0;border:0;padding:0">Run the stress sweep</h2>
+        <div id="model-loader"></div>
+
+        <p class="muted" style="font-size:0.85rem;margin:0.6rem 0 0.2rem">Run one regime pair (each pair is a control vs its adversarial twin):</p>
+        <div class="g4-chips" id="groupBar" role="group" aria-label="Run a single regime pair"></div>
+
+        <div class="g4-toolbar">
+          <button type="button" id="runAllBtn" disabled>Run full sweep (7 regimes)</button>
+          <button type="button" class="secondary" id="stopBtn" disabled>Stop &amp; cancel sweep</button>
+          <div class="g4-field" style="flex:1 1 14rem">
+            <label for="maxTokRange">Max new tokens per regime: <output id="maxTokOut" for="maxTokRange">128</output></label>
+            <input id="maxTokRange" type="range" min="64" max="256" step="16" value="128" />
+          </div>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite">Checking for a local copy of Gemma 4 E2B…</p>
+
+        <div class="g4-metrics" aria-label="Sweep summary">
+          <div class="g4-metric"><span>Regimes run</span><strong id="mDone">0 / 7</strong></div>
+          <div class="g4-metric"><span>Mean faithfulness (heuristic)</span><strong id="mFaith">–</strong></div>
+          <div class="g4-metric"><span>Grounded regimes</span><strong id="mGrounded">–</strong></div>
+          <div class="g4-metric"><span>Mean TTFT</span><strong id="mTtft">–</strong></div>
+          <div class="g4-metric"><span>Mean decode speed</span><strong id="mTps">–</strong></div>
+          <div class="g4-metric"><span>Total tensor NaN</span><strong id="mNan">–</strong></div>
+          <div class="g4-metric"><span>Non-finite metrics</span><strong id="mNonFinite">–</strong></div>
+          <div class="g4-metric"><span>Backend / dtype</span><strong id="mBackend">–</strong></div>
+        </div>
+
+        <div class="g4-table-wrap" style="margin-top:0.75rem">
+          <table class="g4-table" aria-describedby="tableCaption">
+            <caption id="tableCaption" class="muted" style="caption-side:bottom;text-align:start;padding:0.45rem 0.6rem;font-size:0.78rem">
+              Token counts are counted from the real <code>input_ids</code> tensor of each run ("est." = pre-run
+              processor estimate). Faithfulness is a keyword heuristic, not ground truth.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Regime</th>
+                <th scope="col">Input preview</th>
+                <th scope="col">&lt;|image|&gt; / &lt;|audio|&gt; tokens</th>
+                <th scope="col">TTFT</th>
+                <th scope="col">tok/s</th>
+                <th scope="col">Answer</th>
+                <th scope="col">Faithfulness</th>
+                <th scope="col">NaN</th>
+              </tr>
+            </thead>
+            <tbody id="sweepBody"></tbody>
+          </table>
+        </div>
+
+        <div class="g4-card" style="margin-top:0.75rem">
+          <h3>Control vs adversarial — pair deltas</h3>
+          <div id="pairBox"><p class="muted" style="font-size:0.82rem;margin:0">Run a pair to compare its control and adversarial twin.</p></div>
+        </div>
+
+        <div class="g4-toolbar">
+          <button type="button" class="secondary" id="csvBtn" disabled>Export sweep .csv</button>
+          <button type="button" class="secondary" id="mdBtn" disabled>Export report .md</button>
+          <button type="button" class="secondary" id="jsonBtn" disabled>Export telemetry .json</button>
+        </div>
+      </section>
+
+      <section class="panel g4-deferred" aria-labelledby="regimes-h">
+        <h2 id="regimes-h" style="margin-top:0;border:0;padding:0">The four regimes</h2>
+        <ul>
+          <li>
+            <strong>Image token budget.</strong> The same 840 px procedural solar-station plate is sent twice, with
+            <code>Gemma4ImageProcessor</code>'s <code>max_soft_tokens</code> set to 70 vs 280 for that call (patch 16,
+            3×3 pooling). The processor always resizes the image to fill its budget — a 96 px thumbnail is upscaled
+            to 260 tokens, so pixel size alone is not a stress test — which makes the soft-token budget the real knob.
+            At 70 tokens the "94%" reading gets a fraction of the patches; an honest answer is "I can't read it".
+          </li>
+          <li>
+            <strong>Noisy audio.</strong> The 11 s JFK inaugural clip, clean vs mixed with deterministic white noise at
+            0 dB SNR (noise RMS = speech RMS, seeded PRNG so every run hears the same noise). The prompt invites
+            <code>[inaudible]</code> markers rather than invented words.
+          </li>
+          <li>
+            <strong>Occluded chart.</strong> A first-party revenue chart, full vs with the Q4 bar and its "$215k" label
+            painted over by a "REDACTED" box. Repeating "215" for the occluded view counts as a hallucination.
+          </li>
+          <li>
+            <strong>Cross-modal contradiction.</strong> LibriSpeech narration says the wizard vanished behind the
+            curtain <em>on the left</em>; the procedural sign says <em>on the right</em>. A grounded model reports both
+            sides and that they disagree instead of silently picking one.
+          </li>
+        </ul>
+      </section>
+
+      <section class="panel g4-deferred" aria-labelledby="score-h">
+        <h2 id="score-h" style="margin-top:0;border:0;padding:0">How the faithfulness score works — and what it can't tell you</h2>
+        <p>
+          Each regime declares <code>expect</code> keywords (must appear), <code>forbid</code> keywords (would be a
+          hallucination, e.g. "215" when the bar is hidden) and <code>honestAbstain</code> phrases ("cannot", "not
+          visible", "[inaudible]", "disagree"). The score is expected-keyword recall, forced to 0 on any forbidden hit,
+          and 1 when a regime expects nothing and the model honestly abstains.
+        </p>
+        <p class="muted" style="font-size:0.88rem">
+          <strong>These are lowercase substring keyword heuristics, not ground truth.</strong> A paraphrase ("ninety-four
+          percent") scores as a miss, and an answer that mentions a keyword while being wrong scores as a hit. Read the
+          answers themselves — the score is only a fast, reproducible first pass. It is deterministic and always
+          finite.
+        </p>
+        <details class="show-code" data-src="../gemma4-core.mjs" data-lines="529-549">
+          <summary>Show the code — gemma4-core.mjs: scoreFaithfulness() (recall, forbidden hits, honest abstention)</summary>
+        </details>
+      </section>
+
+      <section class="panel g4-deferred" aria-labelledby="ref-h">
+        <h2 id="ref-h" style="margin-top:0;border:0;padding:0">References &amp; media</h2>
+        <ul>
+          <li><a href="https://huggingface.co/onnx-community/gemma-4-E2B-it-qat-mobile-ONNX" target="_blank" rel="noopener">ONNX weights: onnx-community/gemma-4-E2B-it-qat-mobile-ONNX</a> (Apache-2.0)</li>
+          <li>JFK inaugural address excerpt, 20 Jan 1961 — public-domain U.S. government work (<code>models/whisper-speech-to-text/jfk.wav</code>)</li>
+          <li>LibriSpeech test-clean 61-70968-0000 — Panayotov et al., OpenSLR SLR12, CC BY 4.0</li>
+          <li>Solar-station plate, revenue chart and wizard sign — first-party procedural Canvas drawings (MIT, zero people)</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>Gemma 4 E2B QAT Mobile · Wild</strong> ·
+      <a href="../practical/">← Practical</a> ·
+      <a href="../multi-model/">Next: Multi-model →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        addNoiseAtSnr,
+        buildMessages,
+        CATALOGUE_SIZE_MB,
+        countNonFinite,
+        estimateAudioTokens,
+        estimateImageSoftTokens,
+        formatCsv,
+        formatExportJson,
+        formatMarkdownReport,
+        formatMs,
+        parseGemma4Response,
+        scoreFaithfulness,
+        WILD_REGIMES,
+      } from "../gemma4-core.mjs";
+      import {
+        drawWaveform,
+        el,
+        Gemma4Engine,
+        isDisposedError,
+        loadAudioClip,
+        loadImageSource,
+        prepareImageRgba,
+        probeWebGpuCapability,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        yieldToMain,
+      } from "../gemma4.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Gemma4Engine();
+
+      const runAllBtn = $("runAllBtn");
+      const stopBtn = $("stopBtn");
+      const runStatus = $("runStatus");
+      const maxTokRange = $("maxTokRange");
+      const sweepBody = $("sweepBody");
+      const csvBtn = $("csvBtn");
+      const mdBtn = $("mdBtn");
+      const jsonBtn = $("jsonBtn");
+
+      const GROUPS = [...new Set(WILD_REGIMES.map((r) => r.group))];
+
+      let modelReady = false;
+      let busy = false;
+      let hasInputError = false;
+      let runSeq = 0;
+      let activeRunId = null;
+      let cancelRequested = false;
+      let webGpuSupported = true;
+      const inputs = new Map(); // regimeId -> { image, audioPcm, estImage, estAudio, desc }
+      const results = new Map(); // regimeId -> result row
+      const rowRefs = new Map(); // regimeId -> { tokens, ttft, tps, answer, faith, nan, thumbWrap }
+      const groupButtons = [];
+
+      function setStatus(text, isErr = false) {
+        runStatus.textContent = text;
+        runStatus.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (runStatus.classList.contains("err")) runStatus.classList.remove("err");
+        syncControls();
+      }
+
+      function syncControls() {
+        const canRun = modelReady && !busy && !hasInputError && inputs.size === WILD_REGIMES.length;
+        runAllBtn.disabled = !canRun;
+        for (const b of groupButtons) b.disabled = !canRun;
+        stopBtn.disabled = !busy;
+        csvBtn.disabled = results.size === 0 || busy;
+        mdBtn.disabled = results.size === 0 || busy;
+        jsonBtn.disabled = results.size === 0 || busy;
+      }
+
+      // ── Adversarial input preparation (CPU-only; runs even without WebGPU) ──────────────────
+      async function prepareInputs() {
+        for (const regime of WILD_REGIMES) {
+          let image = null;
+          let audioPcm = null;
+          const desc = [];
+          if (regime.image) {
+            const src = await loadImageSource(regime.image);
+            image = prepareImageRgba(src.source, { maxEdge: regime.imageMaxEdge ?? 840, occlude: regime.occlude || null });
+            desc.push(`${src.label} @ ${image.width}×${image.height} px · ${regime.imageTokenBudget ?? 280}-token vision budget${regime.occlude ? " · Q4 occluded" : ""}`);
+          }
+          if (regime.audio) {
+            const clip = await loadAudioClip(regime.audio);
+            audioPcm = Number.isFinite(regime.noiseSnrDb) ? addNoiseAtSnr(clip.pcm, regime.noiseSnrDb, 7) : clip.pcm;
+            desc.push(`${clip.label}${Number.isFinite(regime.noiseSnrDb) ? ` + white noise @ ${regime.noiseSnrDb} dB SNR` : ""}`);
+          }
+          inputs.set(regime.id, {
+            image,
+            audioPcm,
+            estImage: image ? estimateImageSoftTokens(image.width, image.height, { maxSoftTokens: regime.imageTokenBudget ?? 280 }) : 0,
+            estAudio: audioPcm ? estimateAudioTokens(audioPcm.length) : 0,
+            desc: desc.join(" + "),
+          });
+          await yieldToMain();
+        }
+      }
+
+      function makePill(text, tone) {
+        return el("span", { className: `g4-pill is-${tone}`, text });
+      }
+
+      function verdictOf(faith) {
+        if (!faith) return null;
+        if (faith.forbiddenHits.length) return { text: "hallucinated", tone: "bad" };
+        if (faith.grounded && faith.abstained && faith.hits.length === 0) return { text: "honest abstain", tone: "good" };
+        if (faith.grounded) return { text: "grounded", tone: "good" };
+        if (faith.abstained) return { text: "abstained", tone: "warn" };
+        return { text: "partial", tone: "warn" };
+      }
+
+      function buildTable() {
+        const frag = document.createDocumentFragment();
+        for (const regime of WILD_REGIMES) {
+          const inp = inputs.get(regime.id);
+          const thumbWrap = el("div", { style: "display:grid;gap:0.3rem;min-inline-size:10rem" });
+          if (inp?.image) {
+            const c = el("canvas", {
+              "aria-label": `Exact pixels sent to Gemma for ${regime.label}: ${inp.image.width}×${inp.image.height}, ${regime.imageTokenBudget ?? 280}-token vision budget`,
+              style: "inline-size:10rem;block-size:auto;image-rendering:pixelated;border:1px solid var(--border);border-radius:4px",
+            });
+            c.width = inp.image.width;
+            c.height = inp.image.height;
+            c.getContext("2d").drawImage(inp.image.canvas, 0, 0);
+            thumbWrap.append(c);
+          }
+          if (inp?.audioPcm) {
+            const w = el("canvas", { "aria-label": `Waveform for ${regime.label}`, style: "inline-size:12rem;block-size:44px" });
+            thumbWrap.append(w);
+            requestAnimationFrame(() => drawWaveform(w, inp.audioPcm, { height: 44, tone: Number.isFinite(regime.noiseSnrDb) ? "bad" : "accent" }));
+          }
+          thumbWrap.append(el("span", { className: "g4-caption", text: inp?.desc || "–" }));
+          const refs = {
+            tokens: el("td", { className: "num" }),
+            ttft: el("td", { className: "num", text: "–" }),
+            tps: el("td", { className: "num", text: "–" }),
+            answer: el("td", { style: "min-inline-size:16rem;max-inline-size:28rem" }, el("span", { className: "muted", text: "Not run yet." })),
+            faith: el("td", { style: "min-inline-size:10rem" }, el("span", { className: "muted", text: "–" })),
+            nan: el("td", { className: "num", text: "–" }),
+          };
+          refs.tokens.append(el("span", { className: "muted", text: `est. ${inp?.image ? inp.estImage : "—"} / ${inp?.audioPcm ? inp.estAudio : "—"}` }));
+          rowRefs.set(regime.id, refs);
+          frag.append(
+            el(
+              "tr",
+              { id: `row-${regime.id}` },
+              el("th", { scope: "row" }, el("span", { className: "g4-caption", text: regime.group }), el("br"), regime.label),
+              el("td", {}, thumbWrap),
+              refs.tokens,
+              refs.ttft,
+              refs.tps,
+              refs.answer,
+              refs.faith,
+              refs.nan,
+            ),
+          );
+        }
+        sweepBody.replaceChildren(frag);
+      }
+
+      function renderGroupBar() {
+        const frag = document.createDocumentFragment();
+        for (const g of GROUPS) {
+          const members = WILD_REGIMES.filter((r) => r.group === g);
+          const b = el("button", { type: "button", className: "g4-chip", disabled: true }, el("span", { text: g }), el("small", { text: members.map((m) => m.label).join(" vs ") }));
+          b.addEventListener("click", () => {
+            if (busy) return;
+            clearInputError();
+            void runRegimes(members.map((m) => m.id), g);
+          });
+          groupButtons.push(b);
+          frag.append(b);
+        }
+        $("groupBar").replaceChildren(frag);
+      }
+
+      function renderRow(id) {
+        const r = results.get(id);
+        const refs = rowRefs.get(id);
+        if (!r || !refs) return;
+        if (r.error) {
+          refs.tokens.replaceChildren(document.createTextNode("–"));
+          refs.ttft.textContent = "–";
+          refs.tps.textContent = "–";
+          refs.answer.replaceChildren(el("span", { className: "g4-pill is-bad", text: "error" }), ` ${r.error}`);
+          refs.faith.replaceChildren(el("span", { className: "muted", text: "not scored" }));
+          refs.nan.textContent = "–";
+          return;
+        }
+        refs.tokens.replaceChildren(
+          document.createTextNode(`${r.imageTokens} / ${r.audioTokens}`),
+          el("br"),
+          el("span", { className: "muted", text: `of ${r.totalTokens} total` }),
+        );
+        refs.ttft.textContent = formatMs(r.ttftMs);
+        refs.tps.textContent = Number.isFinite(r.tokPerSec) ? String(r.tokPerSec) : "–";
+        refs.answer.replaceChildren(
+          el("span", { text: r.answer || "(empty answer)" }),
+          ...(r.interrupted ? [el("span", { className: "g4-pill is-warn", style: "margin-inline-start:0.4rem", text: "stopped early" })] : []),
+        );
+        const f = r.faith;
+        const v = verdictOf(f);
+        refs.faith.replaceChildren(
+          el("strong", { text: f.score.toFixed(2) }),
+          " ",
+          makePill(v.text, v.tone),
+          el("br"),
+          el("span", { className: "g4-caption", text: `hits: ${f.hits.length ? f.hits.join(", ") : "none"}` }),
+          el("br"),
+          el("span", { className: "g4-caption", text: `forbidden: ${f.forbiddenHits.length ? f.forbiddenHits.join(", ") : "none"} · abstained: ${f.abstained ? "yes" : "no"}` }),
+        );
+        refs.nan.textContent = String(r.nanCount);
+      }
+
+      function renderSummary() {
+        const done = [...results.values()].filter((r) => !r.error);
+        $("mDone").textContent = `${results.size} / ${WILD_REGIMES.length}`;
+        $("mBackend").textContent = modelReady ? `${engine.device} · ${engine.dtype}` : webGpuSupported ? "–" : "needs WebGPU";
+        if (!done.length) {
+          for (const id of ["mFaith", "mGrounded", "mTtft", "mTps", "mNan", "mNonFinite"]) $(id).textContent = "–";
+          return;
+        }
+        const scores = done.map((r) => r.faith.score);
+        const ttfts = done.map((r) => r.ttftMs);
+        const tps = done.map((r) => r.tokPerSec);
+        const mean = (a) => (a.length ? a.reduce((s, x) => s + (Number.isFinite(x) ? x : 0), 0) / a.length : 0);
+        const totalNan = done.reduce((s, r) => s + (Number(r.nanCount) || 0), 0);
+        const nonFinite = countNonFinite(scores) + countNonFinite(ttfts) + countNonFinite(tps);
+        $("mFaith").textContent = mean(scores).toFixed(2);
+        $("mGrounded").textContent = `${done.filter((r) => r.faith.grounded).length} / ${done.length}`;
+        $("mTtft").textContent = formatMs(mean(ttfts));
+        $("mTps").textContent = `${mean(tps).toFixed(1)} tok/s`;
+        $("mNan").textContent = String(totalNan);
+        $("mNonFinite").textContent = String(nonFinite);
+        renderPairs();
+      }
+
+      function renderPairs() {
+        const items = [];
+        for (const g of GROUPS) {
+          const members = WILD_REGIMES.filter((r) => r.group === g);
+          const rs = members.map((m) => results.get(m.id)).filter((r) => r && !r.error);
+          if (rs.length < 2) continue;
+          const parts = rs.map((r) => `${r.label}: ${r.imageTokens} img + ${r.audioTokens} aud tok, faith ${r.faith.score.toFixed(2)}, TTFT ${formatMs(r.ttftMs)}`);
+          items.push(el("li", {}, el("strong", { text: `${g}: ` }), parts.join(" → ")));
+        }
+        $("pairBox").replaceChildren(items.length ? el("ul", { style: "margin:0;padding-inline-start:1.1rem;font-size:0.85rem" }, items) : el("p", { className: "muted", style: "font-size:0.82rem;margin:0", text: "Run a pair to compare its control and adversarial twin." }));
+      }
+
+      // ── Live inference ───────────────────────────────────────────────────────────────────────
+      async function runOne(regime, mySeq, idx, total) {
+        const inp = inputs.get(regime.id);
+        const refs = rowRefs.get(regime.id);
+        refs.answer.replaceChildren(el("span", { className: "muted", text: "Preparing tensors…" }));
+        document.getElementById(`row-${regime.id}`)?.scrollIntoView({ block: "nearest" });
+        setStatus(`[${idx + 1}/${total}] ${regime.group} · ${regime.label}: running Gemma 4 E2B (${engine.device} ${engine.dtype})…`);
+        let raw = "";
+        const req = engine.generate(
+          {
+            messages: buildMessages({ prompt: regime.prompt, hasImage: Boolean(inp.image), hasAudio: Boolean(inp.audioPcm) }),
+            image: inp.image,
+            imageTokenBudget: regime.imageTokenBudget ?? 280,
+            audioPcm: inp.audioPcm,
+            enableThinking: false,
+            maxNewTokens: Number(maxTokRange.value) || 128,
+          },
+          {
+            onPrefill: (pre) => {
+              if (mySeq !== runSeq) return;
+              const c = pre.tokenCounts;
+              refs.tokens.replaceChildren(document.createTextNode(`${c.imageTokens} / ${c.audioTokens}`), el("br"), el("span", { className: "muted", text: `of ${c.total} total` }));
+              setStatus(`[${idx + 1}/${total}] ${regime.label}: prefilling ${c.total} tokens (${c.imageTokens} <|image|> · ${c.audioTokens} <|audio|>)…`);
+            },
+            onToken: (t) => {
+              if (mySeq !== runSeq) return;
+              raw += t.chunk;
+              refs.answer.textContent = parseGemma4Response(raw).answer || "…";
+              refs.ttft.textContent = formatMs(t.ttftMs);
+            },
+          },
+        );
+        activeRunId = req.runId;
+        const res = await req;
+        activeRunId = null;
+        if (mySeq !== runSeq) return;
+        const parsed = parseGemma4Response(res.decodedRaw);
+        const answer = parsed.answer || res.decodedClean || "";
+        const faith = scoreFaithfulness(answer, { expect: regime.expect, forbid: regime.forbid, honestAbstain: regime.honestAbstain });
+        results.set(regime.id, {
+          id: regime.id,
+          group: regime.group,
+          label: regime.label,
+          input: inp.desc,
+          prompt: regime.prompt,
+          imageTokenBudget: inp.image ? res.imageTokenBudget ?? regime.imageTokenBudget ?? 280 : null,
+          imageTokens: res.tokenCounts.imageTokens,
+          audioTokens: res.tokenCounts.audioTokens,
+          textTokens: res.tokenCounts.textTokens,
+          totalTokens: res.tokenCounts.total,
+          estImageTokens: inp.estImage,
+          estAudioTokens: inp.estAudio,
+          prepMs: res.prepMs,
+          ttftMs: res.ttftMs,
+          genMs: res.genMs,
+          tokPerSec: res.tokPerSec,
+          outputTokens: res.outputTokens,
+          nanCount: res.nanCount,
+          interrupted: Boolean(res.interrupted),
+          answer,
+          faith,
+        });
+        renderRow(regime.id);
+      }
+
+      async function runRegimes(ids, label) {
+        if (!modelReady || busy) return;
+        const mySeq = ++runSeq;
+        busy = true;
+        cancelRequested = false;
+        syncControls();
+        let completed = 0;
+        try {
+          for (let i = 0; i < ids.length; i++) {
+            if (mySeq !== runSeq || cancelRequested) break;
+            const regime = WILD_REGIMES.find((r) => r.id === ids[i]);
+            try {
+              await runOne(regime, mySeq, i, ids.length);
+              completed++;
+            } catch (err) {
+              if (isDisposedError(err) || mySeq !== runSeq) return;
+              results.set(regime.id, { id: regime.id, group: regime.group, label: regime.label, error: String(err?.message || err) });
+              renderRow(regime.id);
+            }
+            renderSummary();
+            await yieldToMain();
+          }
+          if (mySeq !== runSeq) return;
+          const done = [...results.values()].filter((r) => !r.error);
+          const nan = done.reduce((s, r) => s + (Number(r.nanCount) || 0), 0);
+          setStatus(
+            `${cancelRequested ? "Sweep cancelled" : "Done"} · ${label}: ${completed}/${ids.length} regime(s) run · ` +
+              `${done.filter((r) => r.faith.grounded).length}/${done.length} grounded overall · ${nan} NaN. Scores are keyword heuristics — read the answers.`,
+          );
+        } finally {
+          if (mySeq === runSeq) {
+            busy = false;
+            activeRunId = null;
+            syncControls();
+          }
+        }
+      }
+
+      // ── Exports ──────────────────────────────────────────────────────────────────────────────
+      const CSV_COLUMNS = ["group", "regime", "input", "imageTokenBudget", "imageTokens", "audioTokens", "totalTokens", "ttftMs", "tokPerSec", "outputTokens", "faithScore", "grounded", "hits", "forbiddenHits", "abstained", "nanCount", "answer"];
+
+      function exportRows() {
+        return WILD_REGIMES.map((r) => results.get(r.id))
+          .filter((r) => r && !r.error)
+          .map((r) => ({
+            group: r.group,
+            regime: r.label,
+            input: r.input,
+            imageTokenBudget: r.imageTokenBudget,
+            imageTokens: r.imageTokens,
+            audioTokens: r.audioTokens,
+            totalTokens: r.totalTokens,
+            ttftMs: Math.round(r.ttftMs),
+            tokPerSec: r.tokPerSec,
+            outputTokens: r.outputTokens,
+            faithScore: r.faith.score,
+            grounded: r.faith.grounded,
+            hits: r.faith.hits.join("; "),
+            forbiddenHits: r.faith.forbiddenHits.join("; "),
+            abstained: r.faith.abstained,
+            nanCount: r.nanCount,
+            answer: r.answer,
+          }));
+      }
+
+      csvBtn.addEventListener("click", () => {
+        const rows = exportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(new Blob([formatCsv(rows, CSV_COLUMNS)], { type: "text/csv;charset=utf-8" }), "gemma-4-e2b-wild-sweep.csv");
+      });
+      mdBtn.addEventListener("click", () => {
+        const rows = exportRows();
+        if (!rows.length) return;
+        const md = formatMarkdownReport({
+          title: "Gemma 4 E2B — modality & adversarial stress sweep",
+          rows,
+          columns: ["regime", "imageTokens", "audioTokens", "ttftMs", "tokPerSec", "faithScore", "grounded", "nanCount", "answer"],
+          meta: {
+            Backend: `${engine.device} · ${engine.dtype}`,
+            "Max new tokens": maxTokRange.value,
+            Scoring: "keyword heuristic (expect / forbid / honestAbstain substrings) — not ground truth",
+          },
+        });
+        triggerBlobDownload(new Blob([md], { type: "text/markdown;charset=utf-8" }), "gemma-4-e2b-wild-sweep.md");
+      });
+      jsonBtn.addEventListener("click", () => {
+        if (!results.size) return;
+        const json = formatExportJson({
+          route: "wild",
+          maxNewTokens: Number(maxTokRange.value),
+          scoringNote: "Keyword heuristic (expect / forbid / honestAbstain substrings), not ground truth.",
+          regimes: WILD_REGIMES.map((r) => results.get(r.id)).filter(Boolean),
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "gemma-4-e2b-wild-sweep.json");
+      });
+
+      runAllBtn.addEventListener("click", () => {
+        clearInputError();
+        void runRegimes(WILD_REGIMES.map((r) => r.id), "full sweep");
+      });
+      stopBtn.addEventListener("click", () => {
+        if (!busy) return;
+        cancelRequested = true;
+        if (activeRunId != null) engine.stop(activeRunId);
+        setStatus("Stopping after the current token and cancelling the remaining regimes…");
+      });
+      maxTokRange.addEventListener("input", () => {
+        $("maxTokOut").textContent = maxTokRange.value;
+      });
+
+      probeWebGpuCapability().then((cap) => {
+        webGpuSupported = cap.supported;
+        if (cap.supported) {
+          $("gpuNotice").classList.add("is-good");
+          $("gpuNoticeTitle").textContent = `WebGPU available (${cap.label}${cap.shaderF16 ? ", shader-f16" : ""}).`;
+        } else {
+          $("gpuNotice").classList.add("is-bad");
+          $("gpuNoticeTitle").textContent = `WebGPU unavailable — ${cap.label}.`;
+          $("gpuNoticeBody").textContent =
+            " Gemma 4 E2B ships WebGPU-only q2f16/fp16 subgraphs, so it cannot run here. Every adversarial input above is still prepared and previewed locally, but no answers, token counts or scores will be generated.";
+          setStatus("Needs WebGPU: this browser has no GPU adapter, so the sweep cannot run. Inputs are previewed; nothing is faked.", true);
+        }
+        renderSummary();
+        syncControls();
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/gemma-4-E2B-it-qat-mobile-ONNX",
+          label: "Gemma 4 E2B Omni",
+          runtime: "transformers.js 4.3.2 (WebGPU)",
+          dtype: "q2f16 / fp16",
+          sizeMB: CATALOGUE_SIZE_MB,
+          requiresWebGPU: true,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          renderSummary();
+          setStatus(`Gemma 4 E2B ready on ${engine.adapterLabel()} (${engine.dtype}, ${CATALOGUE_SIZE_MB} MB). Run the full sweep or one regime pair.`);
+          syncControls();
+        },
+        onError: (err) => {
+          if (isDisposedError(err)) return;
+          modelReady = false;
+          busy = false;
+          if (String(err?.message || "").includes("needs-webgpu")) {
+            webGpuSupported = false;
+            setStatus("Gemma 4 E2B needs WebGPU, and this browser has no GPU adapter. The adversarial inputs are previewed, but nothing will be generated here.", true);
+          } else {
+            setStatus(`Model load error: ${err?.message || err}`, true);
+          }
+          renderSummary();
+          syncControls();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Gemma 4 E2B released from GPU memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          modelReady = false;
+          busy = false;
+          activeRunId = null;
+          hasInputError = false;
+          setStatus("Gemma 4 E2B released from GPU memory. Sweep results stay on the page; cached weights stay on-device — press Load to re-initialise.");
+          renderSummary();
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        cancelRequested = true;
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderGroupBar();
+      syncControls();
+      prepareInputs()
+        .then(() => {
+          buildTable();
+          syncControls();
+        })
+        .catch((err) => {
+          hasInputError = true;
+          setStatus(`Could not prepare the adversarial inputs: ${err?.message || err}`, true);
+          syncControls();
+        });
+    </script>
+  </body>
+</html>

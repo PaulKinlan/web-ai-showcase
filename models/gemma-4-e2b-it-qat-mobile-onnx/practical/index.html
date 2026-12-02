@@ -1,0 +1,1028 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/models/gemma-4-e2b-it-qat-mobile-onnx/practical/" />
+    <meta property="og:url" content="https://webai.show/models/gemma-4-e2b-it-qat-mobile-onnx/practical/" />
+    <title>Practical: Site Photo + Voice Memo Inspection Queue → Field JSON · Gemma 4 E2B QAT Mobile · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="A pause / resume / cancel inspection queue that sends each site photo and voice memo through one local Gemma 4 E2B omni pass (onnx-community/gemma-4-E2B-it-qat-mobile-ONNX, 2,603.9 MB WebGPU, Apache-2.0) and returns structured field-report JSON, with OWASP formula-safe CSV, Markdown and JSON export."
+    />
+    <link rel="stylesheet" href="../../../public/styles.css" />
+    <link rel="stylesheet" href="../gemma4.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>✦</text></svg>"
+    />
+  </head>
+  <body>
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../../../">← All models</a>
+      <span aria-hidden="true">/</span>
+      <a href="../">gemma-4-e2b-it-qat-mobile-onnx</a>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">Practical</span>
+    </nav>
+
+    <nav class="ladder-nav" aria-label="Gemma 4 E2B use-case ladder">
+      <a href="../">Overview</a>
+      <a href="../basics/">Basics</a>
+      <a href="./" aria-current="page">Practical</a>
+      <a href="../wild/">Wild</a>
+      <a href="../multi-model/">Multi-model</a>
+    </nav>
+
+    <header>
+      <p class="eyebrow">Practical · site photo + voice memo queue · WebGPU q2f16 / fp16 · 2,603.9 MB · Apache-2.0</p>
+      <h1>Inspection queue — a site photo and a voice memo in, field-report JSON out</h1>
+      <p class="lede">
+        Each queue item pairs a photo of a piece of equipment with a spoken memo. Gemma 4 E2B reads the plate
+        <strong>and</strong> hears the memo in one omni pass on your GPU, then returns one JSON object with
+        <code>asset_id</code>, <code>reading</code>, <code>status</code>, <code>issues</code>,
+        <code>memo_transcript</code> and <code>recommended_action</code>. Pause, resume or cancel the queue, add your
+        own photo + memo pair, and export the reports — nothing leaves this tab.
+      </p>
+      <aside class="g4-notice" id="gpuNotice" role="note" aria-label="WebGPU requirement">
+        <strong id="gpuNoticeTitle">WebGPU required.</strong>
+        <span id="gpuNoticeBody">
+          All four subgraphs ship WebGPU-only q2f16 / fp16 weights, so there is no CPU/WASM fallback. On a
+          CPU-only browser this page shows an honest needs-WebGPU state and never fakes output.
+        </span>
+      </aside>
+    </header>
+
+    <main id="content" tabindex="-1">
+      <section class="panel" aria-labelledby="queue-h">
+        <h2 id="queue-h" style="margin-top:0;border:0;padding:0">Run the inspection queue</h2>
+        <div id="model-loader"></div>
+
+        <p class="muted" style="font-size:0.85rem;margin:0.6rem 0 0.2rem" id="memoModeLabel">Memo handling:</p>
+        <div class="g4-chips" id="memoModeBar" role="group" aria-labelledby="memoModeLabel">
+          <button type="button" class="g4-chip" id="memoTwoPassBtn" aria-pressed="true">
+            <span>Transcribe → report (2 passes)</span><small>default</small>
+          </button>
+          <button type="button" class="g4-chip" id="memoSingleBtn" aria-pressed="false">
+            <span>Single omni pass</span><small>photo + memo together</small>
+          </button>
+        </div>
+        <p class="muted" style="font-size:0.8rem;margin:0 0 0.4rem">
+          Fusing the photo and the raw memo in <strong>one</strong> pass is Gemma 4's headline capability, and the
+          single-pass mode stays here so you can see it. In our runs, though, the 2-bit QAT E2B model often ignores the
+          audio when it also gets a long JSON instruction: it writes "the audio is not provided" even though hundreds of
+          <code>&lt;|audio|&gt;</code> tokens are in the prompt. So the default splits the work. Pass A gets only the memo
+          and the instruction "Transcribe the audio exactly." Pass B gets only the photo, the field-report instruction and
+          pass A's transcript, which it copies into <code>memo_transcript</code>. Both passes run on the same model.
+        </p>
+
+        <div class="g4-toolbar">
+          <button type="button" id="startBtn" disabled>Start queue</button>
+          <button type="button" class="secondary" id="pauseBtn" disabled>Pause</button>
+          <button type="button" class="secondary" id="resumeBtn" disabled>Resume</button>
+          <button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button>
+          <button type="button" class="secondary" id="resetBtn" disabled>Reset queue to presets</button>
+        </div>
+        <p class="muted" style="font-size:0.8rem;margin:0 0 0.4rem">
+          Start runs every item from the top. Pause lets the current item finish, then halts; Resume continues with
+          the items still queued. Cancel stops the current item mid-generation and clears everything left.
+        </p>
+
+        <div class="g4-field">
+          <label for="queueProgress">Queue progress: <output id="progressOut" for="queueProgress">0 / 0 processed</output></label>
+          <progress class="g4-progress" id="queueProgress" max="1" value="0">0 / 0 processed</progress>
+        </div>
+
+        <p class="status" id="runStatus" role="status" aria-live="polite">Checking for a local copy of Gemma 4 E2B…</p>
+
+        <div class="g4-card">
+          <h3 id="liveTitle">Current item — live output</h3>
+          <div class="g4-output is-mono" id="liveOut" aria-live="off">The JSON for the running item streams here.</div>
+          <h4>Prompt token mix of the current item</h4>
+          <div id="liveTokenBar"><p class="muted" style="font-size:0.82rem;margin:0">Counted from the real input_ids once an item prefills.</p></div>
+        </div>
+
+        <h3>Queue</h3>
+        <div class="g4-grid is-3" id="queueGrid" role="list" aria-label="Inspection queue items"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="add-h">
+        <h2 id="add-h" style="margin-top:0;border:0;padding:0">Add your own photo + voice memo</h2>
+        <div class="g4-drop" id="uploadZone">
+          <div class="g4-toolbar" style="margin-top:0">
+            <label class="g4-upload" for="photoInput">
+              Choose site photo
+              <input id="photoInput" type="file" accept="image/*" aria-label="Choose a site photo (PNG, JPEG or WebP)" />
+            </label>
+            <label class="g4-upload" for="memoInput">
+              Choose voice memo
+              <input id="memoInput" type="file" accept="audio/*,.wav,.mp3,.ogg,.webm,.flac,.m4a" aria-label="Choose a voice memo audio clip" />
+            </label>
+            <button type="button" id="addPairBtn" disabled>Add pair to queue</button>
+          </div>
+          <div class="g4-grid">
+            <div class="g4-card">
+              <h3>Pending photo</h3>
+              <div class="g4-canvas-wrap"><canvas id="uploadImageCanvas" aria-label="Preview of your pending site photo"></canvas></div>
+              <p class="g4-caption" id="uploadImageMeta">No photo chosen.</p>
+            </div>
+            <div class="g4-card">
+              <h3>Pending voice memo</h3>
+              <canvas class="g4-wave" id="uploadAudioCanvas" aria-label="Waveform of your pending voice memo"></canvas>
+              <p class="g4-caption" id="uploadAudioMeta">No memo chosen.</p>
+            </div>
+          </div>
+          <p class="muted" style="font-size:0.8rem;margin:0">
+            …or drop a photo and an audio clip here together. Files are decoded in this tab and never uploaded;
+            audio is resampled to 16 kHz mono and capped at 30 s (Gemma 4's audio limit).
+          </p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="reports-h">
+        <h2 id="reports-h" style="margin-top:0;border:0;padding:0">Parsed field reports</h2>
+        <div class="g4-table-wrap">
+          <table class="g4-table">
+            <caption class="muted" style="caption-side:bottom;text-align:start;font-size:0.78rem;padding:0.4rem 0.6rem">
+              Parsed with extractStructuredJson() and checked with validateFieldReport(). "Plate facts" and "Memo
+              keywords" compare the report with the known text on each preset plate and the reference transcript of
+              each ledgered clip.
+            </caption>
+            <thead>
+              <tr id="reportsHead"></tr>
+            </thead>
+            <tbody id="reportsBody"></tbody>
+          </table>
+        </div>
+        <div class="g4-toolbar">
+          <button type="button" class="secondary" id="exportCsvBtn" disabled>Export CSV (formula-safe)</button>
+          <button type="button" class="secondary" id="exportMdBtn" disabled>Export Markdown</button>
+          <button type="button" class="secondary" id="exportJsonBtn" disabled>Export JSON</button>
+        </div>
+      </section>
+
+      <section class="panel g4-deferred" aria-labelledby="why-h">
+        <h2 id="why-h" style="margin-top:0;border:0;padding:0">Why one model for photo + memo</h2>
+        <ul>
+          <li><strong>No separate ASR or OCR model:</strong> the memo goes in as raw 16 kHz PCM and the plate as image patches, both handled by the same 2.6 GB checkpoint, either in one fused prompt or as transcribe-then-report.</li>
+          <li><strong>Structured, checkable output:</strong> the page never trusts the JSON blindly — each report is parsed, every required key is checked, and missing keys or malformed output mark the item <em>failed</em> rather than inventing a value.</li>
+          <li><strong>Fits a real field workflow:</strong> pause between assets, resume later, cancel a bad batch, and hand the CSV to a spreadsheet without formula-injection risk (cells starting with <code>=</code>, <code>+</code>, <code>-</code> or <code>@</code> are prefixed).</li>
+          <li><strong>Honest limits:</strong> the preset memos are public-domain / CC BY speech that has nothing to do with the equipment, so a faithful report transcribes them as-is. A 2-bit QAT model can still misread a value — check the "Plate facts" column.</li>
+        </ul>
+      </section>
+
+      <section class="panel g4-deferred" aria-labelledby="api-h">
+        <h2 id="api-h" style="margin-top:0;border:0;padding:0">How it works</h2>
+        <p class="muted" style="font-size:0.88rem">
+          For each queued item the page rasterises the photo to RGBA (≤840 px) and calls
+          <code>Gemma4Engine.generate()</code> in a Web Worker. In the default mode, pass A sends only the memo with
+          "Transcribe the audio exactly." (<code>maxNewTokens: 96</code>). Pass B then sends only the photo, with the
+          field-report instruction and pass A's transcript (<code>maxNewTokens: 256</code>). In single-pass mode, one
+          audio → image → text message carries everything. Cancel stops whichever pass is running, and the page yields
+          to the main thread between items so it stays responsive.
+        </p>
+        <details class="show-code" data-src="../gemma4-core.mjs" data-lines="254-262">
+          <summary>Show the code — gemma4-core.mjs: buildFieldReportPrompt() (single omni pass instruction)</summary>
+        </details>
+        <details class="show-code" data-src="../gemma4-core.mjs" data-lines="265-274">
+          <summary>Show the code — gemma4-core.mjs: buildPhotoReportPrompt() (pass B: photo + pass A transcript)</summary>
+        </details>
+        <details class="show-code" data-src="../gemma4-core.mjs" data-lines="495-510">
+          <summary>Show the code — gemma4-core.mjs: extractStructuredJson() (fenced or bare JSON → object)</summary>
+        </details>
+        <details class="show-code" data-src="../gemma4-core.mjs" data-lines="512-516">
+          <summary>Show the code — gemma4-core.mjs: validateFieldReport() (required-key check)</summary>
+        </details>
+      </section>
+
+      <section class="panel g4-deferred" aria-labelledby="ref-h">
+        <h2 id="ref-h" style="margin-top:0;border:0;padding:0">References</h2>
+        <ul>
+          <li><a href="https://huggingface.co/onnx-community/gemma-4-E2B-it-qat-mobile-ONNX" target="_blank" rel="noopener">ONNX weights: onnx-community/gemma-4-E2B-it-qat-mobile-ONNX</a></li>
+          <li><a href="https://huggingface.co/google/gemma-4-E2B-it-qat-mobile-transformers" target="_blank" rel="noopener">Base model card: google/gemma-4-E2B-it-qat-mobile-transformers</a></li>
+          <li><a href="https://owasp.org/www-community/attacks/CSV_Injection" target="_blank" rel="noopener">OWASP: CSV injection</a></li>
+          <li><a href="https://ai.google.dev/gemma/docs/gemma_4_license" target="_blank" rel="noopener">Gemma 4 license (Apache-2.0)</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="byline">
+      <strong>Gemma 4 E2B QAT Mobile · Practical</strong> ·
+      <a href="../basics/">← Basics</a> ·
+      <a href="../wild/">Next: Wild →</a>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader } from "../../../lib/model-loader.js";
+      import { hydrateShowCode } from "../../../lib/show-code.js";
+      import {
+        buildFieldReportPrompt,
+        buildPhotoReportPrompt,
+        buildMessages,
+        CATALOGUE_SIZE_MB,
+        classifyUpload,
+        estimateAudioTokens,
+        extractStructuredJson,
+        formatCsv,
+        formatExportJson,
+        formatMarkdownReport,
+        formatMs,
+        getAudioClip,
+        getPlate,
+        parseGemma4Response,
+        PRACTICAL_QUEUE,
+        REPORT_FIELDS,
+        scoreFaithfulness,
+        validateFieldReport,
+      } from "../gemma4-core.mjs";
+      import {
+        drawPreview,
+        drawWaveform,
+        el,
+        Gemma4Engine,
+        isDisposedError,
+        loadAudioClip,
+        loadImageSource,
+        loadUploadedAudio,
+        loadUploadedImage,
+        prepareImageRgba,
+        probeWebGpuCapability,
+        renderTokenBar,
+        revokePendingDownloads,
+        triggerBlobDownload,
+        wireDropZone,
+        yieldToMain,
+      } from "../gemma4.js";
+
+      const $ = (id) => document.getElementById(id);
+      const engine = new Gemma4Engine();
+      const FIELD_PROMPT = buildFieldReportPrompt();
+      const MAX_NEW_TOKENS = 256;
+      const TRANSCRIBE_PROMPT = "Transcribe the audio exactly.";
+      const TRANSCRIBE_MAX_NEW_TOKENS = 96;
+      const MEMO_MODES = { "two-pass": "Transcribe → report (2 passes)", single: "Single omni pass" };
+
+      const startBtn = $("startBtn");
+      const pauseBtn = $("pauseBtn");
+      const resumeBtn = $("resumeBtn");
+      const cancelBtn = $("cancelBtn");
+      const resetBtn = $("resetBtn");
+      const addPairBtn = $("addPairBtn");
+      const photoInput = $("photoInput");
+      const memoInput = $("memoInput");
+      const runStatus = $("runStatus");
+      const liveOut = $("liveOut");
+      const liveTitle = $("liveTitle");
+      const exportCsvBtn = $("exportCsvBtn");
+      const exportMdBtn = $("exportMdBtn");
+      const exportJsonBtn = $("exportJsonBtn");
+      const memoTwoPassBtn = $("memoTwoPassBtn");
+      const memoSingleBtn = $("memoSingleBtn");
+
+      let modelReady = false;
+      let busy = false;
+      let readingFile = false;
+      let hasInputError = false;
+      let queueLoading = true;
+      let pauseRequested = false;
+      let cancelRequested = false;
+      let queueState = "idle"; // idle | running | paused | done | cancelled
+      let runSeq = 0;
+      let uploadSeq = 0;
+      let epoch = 0;
+      let uidSeq = 0;
+      let activeRunId = null;
+      let queue = [];
+      let memoMode = "two-pass"; // "two-pass" | "single"
+      const pending = { image: null, audio: null };
+
+      function setStatus(text, isErr = false) {
+        runStatus.textContent = text;
+        runStatus.classList.toggle("err", isErr);
+      }
+
+      function clearInputError() {
+        hasInputError = false;
+        if (runStatus.classList.contains("err")) runStatus.classList.remove("err");
+        syncControls();
+      }
+
+      const isFinished = (q) => q.status === "done" || q.status === "failed" || q.status === "cancelled";
+
+      function syncControls() {
+        const hasQueued = queue.some((q) => q.status === "queued");
+        const blocked = !modelReady || busy || readingFile || hasInputError || queueLoading;
+        startBtn.disabled = blocked || queue.length === 0;
+        pauseBtn.disabled = !busy || pauseRequested || cancelRequested;
+        resumeBtn.disabled = blocked || queueState !== "paused" || !hasQueued;
+        cancelBtn.disabled = !((busy && !cancelRequested) || (!busy && queueState === "paused" && hasQueued));
+        resetBtn.disabled = busy || queueLoading || readingFile;
+        photoInput.disabled = readingFile;
+        memoInput.disabled = readingFile;
+        addPairBtn.disabled = readingFile || hasInputError || !(pending.image && pending.audio);
+        memoTwoPassBtn.setAttribute("aria-pressed", String(memoMode === "two-pass"));
+        memoSingleBtn.setAttribute("aria-pressed", String(memoMode === "single"));
+        memoTwoPassBtn.disabled = busy;
+        memoSingleBtn.disabled = busy;
+        const anyRun = queue.some((q) => q.res || q.status === "failed");
+        exportCsvBtn.disabled = busy || !anyRun;
+        exportMdBtn.disabled = busy || !anyRun;
+        exportJsonBtn.disabled = busy || !anyRun;
+      }
+
+      function makeItem({ label, image, audio, imageId = null, audioId = null, custom = false }) {
+        return { uid: ++uidSeq, label, image, audio, imageId, audioId, custom, status: "queued", res: null, answer: "", report: null, validation: null, plateCheck: null, memoCheck: null, transcript: "", error: "" };
+      }
+
+      function resetItemResult(item) {
+        Object.assign(item, { status: "queued", res: null, answer: "", report: null, validation: null, plateCheck: null, memoCheck: null, transcript: "", error: "" });
+      }
+
+      function releaseItem(item) {
+        if (item?.custom && item.image?.objectUrl) {
+          try { URL.revokeObjectURL(item.image.objectUrl); } catch { /* ignore */ }
+        }
+      }
+
+      function releasePendingImage() {
+        if (pending.image?.objectUrl) {
+          try { URL.revokeObjectURL(pending.image.objectUrl); } catch { /* ignore */ }
+        }
+        pending.image = null;
+      }
+
+      async function buildPresetQueue() {
+        const items = [];
+        for (const q of PRACTICAL_QUEUE) {
+          const [image, audio] = await Promise.all([loadImageSource(q.image), loadAudioClip(q.audio)]);
+          items.push(makeItem({ label: q.label, image, audio, imageId: q.image, audioId: q.audio }));
+        }
+        return items;
+      }
+
+      function pillFor(status) {
+        const tone = { queued: "", running: "warn", done: "good", failed: "bad", cancelled: "warn" }[status] ?? "";
+        return el("span", { className: `g4-pill${tone ? ` is-${tone}` : ""}`, text: status });
+      }
+
+      function renderProgress() {
+        const done = queue.filter(isFinished).length;
+        const total = queue.length;
+        const p = $("queueProgress");
+        p.max = Math.max(1, total);
+        p.value = done;
+        p.textContent = `${done} / ${total} processed`;
+        $("progressOut").textContent = `${done} / ${total} processed`;
+      }
+
+      function renderQueue() {
+        const frag = document.createDocumentFragment();
+        const draws = [];
+        queue.forEach((item, i) => {
+          const imgCanvas = el("canvas", { "aria-label": `Site photo for item ${i + 1}: ${item.image.label}` });
+          const waveCanvas = el("canvas", { className: "g4-wave", "aria-label": `Voice memo waveform for item ${i + 1}: ${item.audio.label}` });
+          draws.push(() => {
+            drawPreview(imgCanvas, item.image.source, { maxDisplayW: 420 });
+            drawWaveform(waveCanvas, item.audio.pcm, { height: 96 });
+          });
+          const r = item.res;
+          const metrics = r ? itemMetricsText(r) : `≈${estimateAudioTokens(item.audio.pcm.length)} <|audio|> tokens · ${item.audio.durationSec.toFixed(1)} s memo`;
+          const fields = item.validation
+            ? `Fields ${item.validation.present}/${REPORT_FIELDS.length}${item.validation.missing.length ? ` (missing: ${item.validation.missing.join(", ")})` : ""}`
+            : "";
+          const rawText = item.res?.memoMode === "two-pass"
+            ? `Pass A transcript:\n${item.transcript || "(empty)"}\n\nPass B output:\n${item.answer || "(empty)"}`
+            : item.answer;
+          const raw = item.answer || item.transcript
+            ? el("details", { className: "g4-think" }, el("summary", { text: "Raw model output" }), el("pre", { text: rawText }))
+            : null;
+          frag.append(
+            el(
+              "div",
+              { className: "g4-card", role: "listitem", "aria-current": item.status === "running" ? "step" : null },
+              el("h3", {}, `${i + 1}. ${item.label} `, pillFor(item.status)),
+              el("div", { className: "g4-canvas-wrap" }, imgCanvas),
+              waveCanvas,
+              el("p", { className: "g4-caption", text: `${item.image.label} + ${item.audio.label}${item.custom ? " (your files)" : ""}` }),
+              el("p", { className: "g4-caption", text: metrics }),
+              fields ? el("p", { className: "g4-caption", text: fields }) : null,
+              item.error ? el("p", { className: "g4-caption", role: "note", text: `Error: ${item.error}` }) : null,
+              raw,
+            ),
+          );
+        });
+        $("queueGrid").replaceChildren(frag);
+        for (const d of draws) d();
+        renderProgress();
+      }
+
+      function fieldText(v) {
+        if (v == null) return "–";
+        if (Array.isArray(v)) return v.map((x) => (typeof x === "object" ? JSON.stringify(x) : String(x))).join("; ") || "–";
+        if (typeof v === "object") return JSON.stringify(v);
+        return String(v) || "–";
+      }
+
+      function checkText(c, total) {
+        return c ? `${c.hits.length}/${total}` : "–";
+      }
+
+      function renderReports() {
+        const headCells = ["#", "Item", "Status", ...REPORT_FIELDS, "Fields", "Plate facts", "Memo keywords"];
+        $("reportsHead").replaceChildren(...headCells.map((h) => el("th", { scope: "col", text: h })));
+        const frag = document.createDocumentFragment();
+        queue.forEach((item, i) => {
+          if (!isFinished(item) && item.status !== "running") return;
+          const rep = item.report || {};
+          const plate = item.imageId ? getPlate(item.imageId) : null;
+          const clip = item.audioId ? getAudioClip(item.audioId) : null;
+          frag.append(
+            el(
+              "tr",
+              {},
+              el("td", { className: "num", text: String(i + 1) }),
+              el("th", { scope: "row", text: item.label }),
+              el("td", {}, pillFor(item.status)),
+              ...REPORT_FIELDS.map((k) => el("td", { text: item.report ? fieldText(rep[k]) : "–" })),
+              el("td", { className: "num", text: item.validation ? `${item.validation.present}/${REPORT_FIELDS.length}` : "–" }),
+              el("td", { className: "num", text: plate ? checkText(item.plateCheck, Object.keys(plate.facts).length) : "n/a" }),
+              el("td", { className: "num", text: clip ? checkText(item.memoCheck, clip.keywords.length) : "n/a" }),
+            ),
+          );
+        });
+        if (!frag.childNodes.length) {
+          frag.append(el("tr", {}, el("td", { colspan: String(headCells.length), className: "muted", text: "No reports yet — start the queue." })));
+        }
+        $("reportsBody").replaceChildren(frag);
+      }
+
+      function renderAll() {
+        renderQueue();
+        renderReports();
+        syncControls();
+      }
+
+      function itemMetricsText(r) {
+        const total = `total ${formatMs(r.totalMs)}`;
+        if (r.memoMode === "two-pass" && r.passA && r.passB) {
+          return (
+            `${MEMO_MODES["two-pass"]} · Pass A (memo): TTFT ${formatMs(r.passA.ttftMs)} · ${r.passA.outputTokens} tok · ${r.passA.tokenCounts?.audioTokens ?? 0} <|audio|> · ${formatMs(r.passA.ms)} · ` +
+            `Pass B (photo): TTFT ${formatMs(r.passB.ttftMs)} · ${r.passB.outputTokens} tok @ ${r.passB.tokPerSec} tok/s · ${r.passB.tokenCounts?.imageTokens ?? 0} <|image|> · ${formatMs(r.passB.ms)} · ${total} · ${r.nanCount} NaN`
+          );
+        }
+        return `${MEMO_MODES.single} · TTFT ${formatMs(r.ttftMs)} · ${r.outputTokens} tok @ ${r.tokPerSec} tok/s · ${r.tokenCounts?.imageTokens ?? 0} <|image|> + ${r.tokenCounts?.audioTokens ?? 0} <|audio|> · ${total} · ${r.nanCount} NaN`;
+      }
+
+      function passTelemetry(res) {
+        const ms = (Number(res.prepMs) || 0) + (Number(res.genMs) || 0);
+        return {
+          ttftMs: res.ttftMs,
+          prepMs: res.prepMs,
+          genMs: res.genMs,
+          ms,
+          tokPerSec: res.tokPerSec,
+          outputTokens: res.outputTokens,
+          tokenCounts: res.tokenCounts,
+          nanCount: res.nanCount,
+          interrupted: Boolean(res.interrupted),
+        };
+      }
+
+      /** One streamed engine pass; Cancel calls engine.stop(activeRunId) on whichever pass is active. */
+      async function runPass(mySeq, { messages, image = null, audioPcm = null, maxNewTokens, statusPrefix }) {
+        let raw = "";
+        const req = engine.generate(
+          { messages, image, audioPcm, enableThinking: false, maxNewTokens },
+          {
+            onPrefill: (pre) => {
+              if (mySeq !== runSeq) return;
+              const c = pre.tokenCounts;
+              if (!c) return;
+              renderTokenBar($("liveTokenBar"), c);
+              setStatus(`${statusPrefix}: prefilling ${c.total} tokens (${c.textTokens} text · ${c.imageTokens} <|image|> · ${c.audioTokens} <|audio|>)…`);
+            },
+            onToken: (t) => {
+              if (mySeq !== runSeq) return;
+              raw += t.chunk;
+              liveOut.textContent = parseGemma4Response(raw).answer;
+            },
+          },
+        );
+        activeRunId = req.runId;
+        try {
+          return await req;
+        } finally {
+          if (mySeq === runSeq) activeRunId = null;
+        }
+      }
+
+      function buildReportFromTranscriptPrompt(transcript) {
+        return buildPhotoReportPrompt(String(transcript || "").trim() || "(pass A returned no transcript)");
+      }
+
+      async function processItem(item, index) {
+        const mySeq = ++runSeq;
+        const mode = memoMode;
+        resetItemResult(item);
+        item.status = "running";
+        renderQueue();
+        renderReports();
+        const prefix = `Item ${index + 1}/${queue.length} · ${item.label}`;
+        liveTitle.textContent = `Current item — ${index + 1}. ${item.label} (${MEMO_MODES[mode]})`;
+        liveOut.textContent = "Rasterising the photo and extracting audio features…";
+        $("liveTokenBar").replaceChildren(el("p", { className: "muted", text: "Waiting for the processor's input_ids…" }));
+        setStatus(`${prefix}: preparing…`);
+        try {
+          const prepared = prepareImageRgba(item.image.source, { maxEdge: 840 });
+          let res;
+          let passA = null;
+          if (mode === "two-pass") {
+            liveTitle.textContent = `Current item — ${index + 1}. ${item.label} · pass A: transcribe memo`;
+            const resA = await runPass(mySeq, {
+              messages: buildMessages({ prompt: TRANSCRIBE_PROMPT, hasAudio: true }),
+              audioPcm: item.audio.pcm,
+              maxNewTokens: TRANSCRIBE_MAX_NEW_TOKENS,
+              statusPrefix: `${prefix} · pass A (memo)`,
+            });
+            if (mySeq !== runSeq) return;
+            passA = passTelemetry(resA);
+            item.transcript = parseGemma4Response(resA.decodedRaw).answer || resA.decodedClean || "";
+            if (cancelRequested) {
+              item.res = { memoMode: mode, passA, passB: null, ...passA, totalMs: passA.ms };
+              item.status = "cancelled";
+              item.error = resA.interrupted ? "Stopped during pass A by Cancel." : "Cancelled after pass A (pass B not run).";
+              return;
+            }
+            liveTitle.textContent = `Current item — ${index + 1}. ${item.label} · pass B: photo → report`;
+            liveOut.textContent = "Building the field report from the photo + pass A transcript…";
+            res = await runPass(mySeq, {
+              messages: buildMessages({ prompt: buildReportFromTranscriptPrompt(item.transcript), hasImage: true, hasAudio: false }),
+              image: prepared,
+              maxNewTokens: MAX_NEW_TOKENS,
+              statusPrefix: `${prefix} · pass B (photo)`,
+            });
+          } else {
+            res = await runPass(mySeq, {
+              messages: buildMessages({ prompt: FIELD_PROMPT, hasImage: true, hasAudio: true }),
+              image: prepared,
+              audioPcm: item.audio.pcm,
+              maxNewTokens: MAX_NEW_TOKENS,
+              statusPrefix: prefix,
+            });
+          }
+          if (mySeq !== runSeq) return;
+          const parsed = parseGemma4Response(res.decodedRaw);
+          const ext = extractStructuredJson(parsed.answer);
+          const validation = validateFieldReport(ext.data);
+          const passB = passTelemetry(res);
+          if (passA) {
+            const a = passA.tokenCounts || {};
+            const b = passB.tokenCounts || {};
+            item.res = {
+              memoMode: mode,
+              passA,
+              passB,
+              ttftMs: passB.ttftMs,
+              prepMs: passB.prepMs,
+              genMs: passB.genMs,
+              tokPerSec: passB.tokPerSec,
+              outputTokens: passB.outputTokens,
+              tokenCounts: {
+                textTokens: (a.textTokens || 0) + (b.textTokens || 0),
+                imageTokens: (a.imageTokens || 0) + (b.imageTokens || 0),
+                audioTokens: (a.audioTokens || 0) + (b.audioTokens || 0),
+                total: (a.total || 0) + (b.total || 0),
+              },
+              nanCount: (passA.nanCount || 0) + (passB.nanCount || 0),
+              interrupted: passB.interrupted,
+              totalMs: passA.ms + passB.ms,
+            };
+          } else {
+            item.res = { memoMode: mode, passA: null, passB: null, ...passB, totalMs: passB.ms };
+          }
+          item.answer = parsed.answer || res.decodedClean || "";
+          liveOut.textContent = item.answer || "(empty response)";
+          item.report = ext.ok ? ext.data : null;
+          item.validation = ext.ok ? validation : null;
+          const plate = item.imageId ? getPlate(item.imageId) : null;
+          const clip = item.audioId ? getAudioClip(item.audioId) : null;
+          if (plate) item.plateCheck = scoreFaithfulness(ext.ok ? JSON.stringify(ext.data) : item.answer, { expect: Object.values(plate.facts) });
+          if (clip) item.memoCheck = scoreFaithfulness(ext.ok ? fieldText(ext.data.memo_transcript) : item.transcript || item.answer, { expect: [...clip.keywords] });
+          if (res.interrupted && cancelRequested) {
+            item.status = "cancelled";
+            item.error = `Stopped mid-generation${passA ? " in pass B" : ""} by Cancel.`;
+          } else if (!ext.ok) {
+            item.status = "failed";
+            item.error = res.outputTokens >= MAX_NEW_TOKENS
+              ? `Hit the ${MAX_NEW_TOKENS}-token limit before a complete JSON object closed.`
+              : "No parseable JSON object in the model output (see Raw model output).";
+          } else {
+            item.status = "done";
+          }
+        } catch (err) {
+          if (isDisposedError(err) || mySeq !== runSeq) return;
+          item.status = "failed";
+          item.error = err?.message || String(err);
+        }
+      }
+
+      function summary() {
+        const c = { done: 0, failed: 0, cancelled: 0, queued: 0 };
+        for (const q of queue) if (q.status in c) c[q.status] += 1;
+        return c;
+      }
+
+      async function runQueue() {
+        if (!modelReady || busy || queueLoading) return;
+        const myEpoch = epoch;
+        busy = true;
+        pauseRequested = false;
+        cancelRequested = false;
+        queueState = "running";
+        syncControls();
+        let lastLabel = "";
+        try {
+          while (myEpoch === epoch && !cancelRequested && !pauseRequested) {
+            const index = queue.findIndex((q) => q.status === "queued");
+            if (index === -1) break;
+            const item = queue[index];
+            lastLabel = item.label;
+            await processItem(item, index);
+            if (myEpoch !== epoch) return;
+            renderAll();
+            await yieldToMain();
+          }
+          if (myEpoch !== epoch) return;
+          if (cancelRequested) {
+            for (const q of queue) if (q.status === "queued") q.status = "cancelled";
+            queueState = "cancelled";
+            const c = summary();
+            setStatus(`Queue cancelled · ${c.done} done · ${c.failed} failed · ${c.cancelled} cancelled. Start re-runs every item; Reset restores the presets.`);
+          } else if (pauseRequested && queue.some((q) => q.status === "queued")) {
+            queueState = "paused";
+            const c = summary();
+            setStatus(`Paused after "${lastLabel}" · ${c.queued} item(s) still queued — press Resume to continue.`);
+          } else {
+            queueState = "done";
+            const c = summary();
+            const msg = `Queue finished on ${engine.adapterLabel()} · ${c.done} done · ${c.failed} failed${c.cancelled ? ` · ${c.cancelled} cancelled` : ""}. Export the reports below.`;
+            setStatus(c.failed ? `${msg} Failed items show their error and raw output.` : msg, c.failed > 0);
+          }
+        } finally {
+          if (myEpoch === epoch) {
+            busy = false;
+            pauseRequested = false;
+            activeRunId = null;
+            renderAll();
+          }
+        }
+      }
+
+      async function handleFiles(files, expected = null) {
+        const list = Array.from(files || []).slice(0, 2);
+        if (!list.length || readingFile) return;
+        const seq = ++uploadSeq;
+        readingFile = true;
+        clearInputError();
+        try {
+          for (const file of list) {
+            setStatus(`Decoding "${file.name}" locally…`);
+            const kind = classifyUpload({ name: file.name, type: file.type, size: file.size });
+            if (!kind.ok) throw new Error(kind.reason);
+            const want = expected === "photo" ? "image" : expected === "memo" ? "audio" : null;
+            if (want && kind.kind !== want) {
+              throw new Error(`"${file.name}" is ${kind.kind === "image" ? "an image" : "an audio clip"}, but the ${expected === "photo" ? "site photo slot needs an image" : "voice memo slot needs an audio clip"}.`);
+            }
+            if (kind.kind === "image") {
+              const item = await loadUploadedImage(file);
+              if (seq !== uploadSeq) { URL.revokeObjectURL(item.objectUrl); return; }
+              releasePendingImage();
+              pending.image = item;
+            } else {
+              const item = await loadUploadedAudio(file);
+              if (seq !== uploadSeq) return;
+              pending.audio = item;
+            }
+          }
+          renderPending();
+          if (pending.image && pending.audio) setStatus("Photo + memo ready — press Add pair to queue.");
+          else setStatus(`Attached "${list[list.length - 1].name}". Now choose the ${pending.image ? "voice memo" : "site photo"}.`);
+        } catch (err) {
+          if (seq !== uploadSeq) return;
+          hasInputError = true;
+          setStatus(`${err?.message || err} Press "Reset queue to presets" or pick another file to continue.`, true);
+        } finally {
+          if (seq === uploadSeq) {
+            readingFile = false;
+            syncControls();
+          }
+        }
+      }
+
+      function renderPending() {
+        const ic = $("uploadImageCanvas");
+        if (pending.image) {
+          drawPreview(ic, pending.image.source, { maxDisplayW: 480 });
+          $("uploadImageMeta").textContent = `${pending.image.label} · ${pending.image.width}×${pending.image.height} px · ${pending.image.attribution}`;
+        } else {
+          ic.width = 480;
+          ic.height = 90;
+          ic.getContext("2d").clearRect(0, 0, ic.width, ic.height);
+          $("uploadImageMeta").textContent = "No photo chosen.";
+        }
+        drawWaveform($("uploadAudioCanvas"), pending.audio?.pcm || null, { height: 96, emptyText: "No memo chosen" });
+        $("uploadAudioMeta").textContent = pending.audio
+          ? `${pending.audio.label} · ${pending.audio.durationSec.toFixed(2)} s · ≈${estimateAudioTokens(pending.audio.pcm.length)} <|audio|> tokens · ${pending.audio.attribution}`
+          : "No memo chosen.";
+      }
+
+      async function resetQueue({ initial = false } = {}) {
+        if (busy) return;
+        clearInputError();
+        queueLoading = true;
+        syncControls();
+        try {
+          for (const q of queue) releaseItem(q);
+          queue = await buildPresetQueue();
+          queueState = "idle";
+          renderAll();
+          if (initial) return;
+          setStatus(
+            modelReady
+              ? `Queue reset to the ${queue.length} preset inspections. Press Start queue.`
+              : `Queue reset to the ${queue.length} preset inspections. They run once Gemma 4 E2B is initialised.`,
+          );
+        } catch (err) {
+          hasInputError = true;
+          setStatus(`Could not load the preset photos / memos: ${err?.message || err}. Press Reset to retry.`, true);
+        } finally {
+          queueLoading = false;
+          syncControls();
+        }
+      }
+
+      startBtn.addEventListener("click", () => {
+        if (busy || !modelReady) return;
+        clearInputError();
+        for (const q of queue) resetItemResult(q);
+        renderAll();
+        void runQueue();
+      });
+      pauseBtn.addEventListener("click", () => {
+        if (!busy) return;
+        pauseRequested = true;
+        setStatus("Pausing — the current item will finish, then the queue halts.");
+        syncControls();
+      });
+      resumeBtn.addEventListener("click", () => {
+        if (busy || queueState !== "paused") return;
+        clearInputError();
+        void runQueue();
+      });
+      cancelBtn.addEventListener("click", () => {
+        if (busy) {
+          cancelRequested = true;
+          if (activeRunId != null) engine.stop(activeRunId);
+          setStatus("Cancelling — stopping the current item and clearing the rest of the queue…");
+          syncControls();
+          return;
+        }
+        if (queueState === "paused") {
+          for (const q of queue) if (q.status === "queued") q.status = "cancelled";
+          queueState = "cancelled";
+          const c = summary();
+          setStatus(`Queue cancelled while paused · ${c.done} done · ${c.failed} failed · ${c.cancelled} cancelled.`);
+          renderAll();
+        }
+      });
+      resetBtn.addEventListener("click", () => void resetQueue());
+      function setMemoMode(mode) {
+        if (busy || memoMode === mode) return;
+        memoMode = mode;
+        setStatus(
+          mode === "two-pass"
+            ? "Memo handling: Transcribe → report. Each item runs an audio-only transcription pass, then a photo-only report pass."
+            : "Memo handling: Single omni pass. Photo + memo + JSON instruction go in one prompt; watch memo_transcript to see whether the audio was used.",
+        );
+        syncControls();
+      }
+      memoTwoPassBtn.addEventListener("click", () => setMemoMode("two-pass"));
+      memoSingleBtn.addEventListener("click", () => setMemoMode("single"));
+      addPairBtn.addEventListener("click", () => {
+        if (!pending.image || !pending.audio || hasInputError) return;
+        const item = makeItem({ label: `${pending.image.label} + ${pending.audio.label}`, image: pending.image, audio: pending.audio, custom: true });
+        queue.push(item);
+        pending.image = null; // ownership of the object URL moves to the queue item
+        pending.audio = null;
+        renderPending();
+        if (!busy && (queueState === "done" || queueState === "cancelled")) queueState = "paused";
+        renderAll();
+        setStatus(
+          busy
+            ? `Added "${item.label}" — it runs after the items ahead of it.`
+            : queueState === "paused"
+              ? `Added "${item.label}" as item ${queue.length}. Press Resume to run just the queued items, or Start to re-run all.`
+              : `Added "${item.label}" as item ${queue.length}. Press Start queue.`,
+        );
+      });
+      photoInput.addEventListener("change", () => {
+        if (photoInput.files?.length) void handleFiles(Array.from(photoInput.files), "photo");
+        photoInput.value = "";
+      });
+      memoInput.addEventListener("change", () => {
+        if (memoInput.files?.length) void handleFiles(Array.from(memoInput.files), "memo");
+        memoInput.value = "";
+      });
+      wireDropZone($("uploadZone"), (files) => void handleFiles(files, null), () => readingFile);
+
+      function exportRows() {
+        return queue
+          .map((item, i) => ({ item, i }))
+          .filter(({ item }) => item.res || item.status === "failed")
+          .map(({ item, i }) => {
+            const rep = item.report || {};
+            const plate = item.imageId ? getPlate(item.imageId) : null;
+            const clip = item.audioId ? getAudioClip(item.audioId) : null;
+            const r = item.res;
+            const row = { item: i + 1, label: item.label, photo: item.image.label, memo: item.audio.label, status: item.status, memo_mode: r?.memoMode || "" };
+            for (const k of REPORT_FIELDS) row[k] = item.report ? rep[k] ?? "" : "";
+            Object.assign(row, {
+              fields_present: item.validation ? item.validation.present : 0,
+              plate_facts_found: plate && item.plateCheck ? `${item.plateCheck.hits.length}/${Object.keys(plate.facts).length}` : "",
+              memo_keywords_found: clip && item.memoCheck ? `${item.memoCheck.hits.length}/${clip.keywords.length}` : "",
+              pass_a_ms: Number.isFinite(r?.passA?.ms) ? Math.round(r.passA.ms) : "",
+              pass_a_ttft_ms: Number.isFinite(r?.passA?.ttftMs) ? Math.round(r.passA.ttftMs) : "",
+              pass_a_output_tokens: r?.passA?.outputTokens ?? "",
+              pass_a_audio_tokens: r?.passA?.tokenCounts?.audioTokens ?? "",
+              pass_b_ms: Number.isFinite(r?.passB?.ms) ? Math.round(r.passB.ms) : "",
+              pass_b_ttft_ms: Number.isFinite(r?.passB?.ttftMs) ? Math.round(r.passB.ttftMs) : "",
+              pass_b_image_tokens: r?.passB?.tokenCounts?.imageTokens ?? "",
+              total_ms: Number.isFinite(r?.totalMs) ? Math.round(r.totalMs) : "",
+              pass_a_transcript: item.transcript || "",
+              ttft_ms: Number.isFinite(item.res?.ttftMs) ? Math.round(item.res.ttftMs) : "",
+              gen_ms: Number.isFinite(item.res?.genMs) ? Math.round(item.res.genMs) : "",
+              tok_per_sec: item.res?.tokPerSec ?? "",
+              output_tokens: item.res?.outputTokens ?? "",
+              text_tokens: item.res?.tokenCounts?.textTokens ?? "",
+              image_tokens: item.res?.tokenCounts?.imageTokens ?? "",
+              audio_tokens: item.res?.tokenCounts?.audioTokens ?? "",
+              nan_count: item.res?.nanCount ?? "",
+              error: item.error || "",
+            });
+            return row;
+          });
+      }
+
+      const CSV_COLUMNS = [
+        "item", "label", "photo", "memo", "status", "memo_mode", ...REPORT_FIELDS, "fields_present", "plate_facts_found", "memo_keywords_found",
+        "pass_a_ms", "pass_a_ttft_ms", "pass_a_output_tokens", "pass_a_audio_tokens", "pass_b_ms", "pass_b_ttft_ms", "pass_b_image_tokens", "total_ms", "pass_a_transcript",
+        "ttft_ms", "gen_ms", "tok_per_sec", "output_tokens", "text_tokens", "image_tokens", "audio_tokens", "nan_count", "error",
+      ];
+
+      exportCsvBtn.addEventListener("click", () => {
+        const rows = exportRows();
+        if (!rows.length) return;
+        triggerBlobDownload(new Blob([formatCsv(rows, CSV_COLUMNS)], { type: "text/csv;charset=utf-8" }), "gemma-4-e2b-inspection-queue.csv");
+        setStatus(`Exported ${rows.length} report row(s) as formula-safe CSV.`);
+      });
+      exportMdBtn.addEventListener("click", () => {
+        const rows = exportRows();
+        if (!rows.length) return;
+        const md = formatMarkdownReport({
+          title: "Gemma 4 E2B site inspection queue",
+          rows,
+          columns: ["item", "label", "status", "memo_mode", ...REPORT_FIELDS, "fields_present", "plate_facts_found", "memo_keywords_found", "pass_a_ms", "pass_b_ms", "total_ms"],
+          meta: {
+            Device: `${engine.device} · ${engine.dtype} · ${engine.adapterLabel()}`,
+            "Items exported": String(rows.length),
+            "Max new tokens": String(MAX_NEW_TOKENS),
+            "Memo handling (current setting)": MEMO_MODES[memoMode],
+            Instruction: FIELD_PROMPT,
+            "Pass A instruction (2-pass mode)": TRANSCRIBE_PROMPT,
+          },
+        });
+        triggerBlobDownload(new Blob([md], { type: "text/markdown;charset=utf-8" }), "gemma-4-e2b-inspection-queue.md");
+        setStatus(`Exported ${rows.length} report row(s) as Markdown.`);
+      });
+      exportJsonBtn.addEventListener("click", () => {
+        const rows = exportRows();
+        if (!rows.length) return;
+        const json = formatExportJson({
+          route: "practical",
+          workflow: "site-photo-voice-memo-queue",
+          instruction: FIELD_PROMPT,
+          transcribeInstruction: TRANSCRIBE_PROMPT,
+          maxNewTokens: MAX_NEW_TOKENS,
+          transcribeMaxNewTokens: TRANSCRIBE_MAX_NEW_TOKENS,
+          device: engine.device,
+          dtype: engine.dtype,
+          adapter: engine.adapterLabel(),
+          items: queue
+            .filter((q) => q.res || q.status === "failed")
+            .map((q) => ({
+              label: q.label,
+              photo: { label: q.image.label, width: q.image.width, height: q.image.height, attribution: q.image.attribution },
+              memo: { label: q.audio.label, durationSec: Number(q.audio.durationSec.toFixed(2)), attribution: q.audio.attribution },
+              status: q.status,
+              memo_mode: q.res?.memoMode || null,
+              pass_a_ms: Number.isFinite(q.res?.passA?.ms) ? Math.round(q.res.passA.ms) : null,
+              pass_b_ms: Number.isFinite(q.res?.passB?.ms) ? Math.round(q.res.passB.ms) : null,
+              passATranscript: q.transcript || null,
+              error: q.error || null,
+              report: q.report,
+              validation: q.validation,
+              plateFactsFound: q.plateCheck ? q.plateCheck.hits : null,
+              memoKeywordsFound: q.memoCheck ? q.memoCheck.hits : null,
+              telemetry: q.res,
+              rawAnswer: q.answer,
+            })),
+        });
+        triggerBlobDownload(new Blob([json], { type: "application/json;charset=utf-8" }), "gemma-4-e2b-inspection-queue.json");
+        setStatus(`Exported ${rows.length} item(s) as JSON.`);
+      });
+
+      probeWebGpuCapability().then((cap) => {
+        if (cap.supported) {
+          $("gpuNotice").classList.add("is-good");
+          $("gpuNoticeTitle").textContent = `WebGPU available (${cap.label}${cap.shaderF16 ? ", shader-f16" : ""}).`;
+        } else {
+          $("gpuNotice").classList.add("is-bad");
+          $("gpuNoticeTitle").textContent = `WebGPU unavailable — ${cap.label}.`;
+          $("gpuNoticeBody").textContent =
+            " Gemma 4 E2B ships WebGPU-only q2f16/fp16 subgraphs, so the queue cannot run here. Open this page in a WebGPU-capable browser (chrome://gpu shows status). You can still inspect the queue items and stage your own files, but no reports will be generated.";
+        }
+      });
+
+      createModelLoader({
+        mount: $("model-loader"),
+        model: {
+          modelId: "onnx-community/gemma-4-E2B-it-qat-mobile-ONNX",
+          label: "Gemma 4 E2B Omni",
+          runtime: "transformers.js 4.3.2 (WebGPU)",
+          dtype: "q2f16 / fp16",
+          sizeMB: CATALOGUE_SIZE_MB,
+          requiresWebGPU: true,
+        },
+        load: async (onProgress) => {
+          await engine.load(onProgress);
+          return engine;
+        },
+        onReady: () => {
+          modelReady = true;
+          setStatus(`Gemma 4 E2B ready on ${engine.adapterLabel()} (${engine.dtype}, ${CATALOGUE_SIZE_MB} MB). Press Start queue to process ${queue.length || PRACTICAL_QUEUE.length} inspections.`);
+          syncControls();
+        },
+        onError: (err) => {
+          if (isDisposedError(err)) return;
+          modelReady = false;
+          busy = false;
+          if (String(err?.message || "").includes("needs-webgpu")) {
+            setStatus("Gemma 4 E2B needs WebGPU, and this browser has no GPU adapter. The queue will not run here — try a WebGPU-capable browser.", true);
+          } else {
+            setStatus(`Model load error: ${err?.message || err}`, true);
+          }
+          syncControls();
+        },
+        dispose: async () => {
+          runSeq += 1;
+          epoch += 1;
+          modelReady = false;
+          busy = false;
+          engine.dispose("Gemma 4 E2B released from GPU memory");
+        },
+        onDispose: () => {
+          runSeq += 1;
+          epoch += 1;
+          modelReady = false;
+          busy = false;
+          hasInputError = false;
+          pauseRequested = false;
+          cancelRequested = false;
+          activeRunId = null;
+          for (const q of queue) if (q.status === "running") resetItemResult(q);
+          queueState = queue.some((q) => q.status === "queued") && queue.some(isFinished) ? "paused" : "idle";
+          renderAll();
+          setStatus("Gemma 4 E2B released from GPU memory. Cached weights stay on-device — press Load to re-initialise; queued items wait for Resume.");
+          syncControls();
+        },
+      });
+
+      window.addEventListener("pagehide", () => {
+        runSeq += 1;
+        uploadSeq += 1;
+        epoch += 1;
+        for (const q of queue) releaseItem(q);
+        releasePendingImage();
+        revokePendingDownloads();
+        engine.dispose("Page unloading");
+      });
+
+      hydrateShowCode();
+      renderPending();
+      renderReports();
+      syncControls();
+      void resetQueue({ initial: true });
+    </script>
+  </body>
+</html>
