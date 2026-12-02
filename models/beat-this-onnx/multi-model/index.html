@@ -33,7 +33,7 @@
       </p>
       <h1>2-Stage Beat-Quantized Melodic MIDI: <em>191.2 MB Total</em></h1>
       <p class="lede">
-        <strong>Stage 1</strong> (<code>musetric/beat-this-onnx</code>, 190.91 MB fp32 WebGPU / CPU WASM, MIT) locks onto
+        <strong>Stage 1</strong> (<code>musetric/beat-this-onnx</code>, 190.91 MB fp32 CPU WASM, MIT) locks onto
         exact BPM, meter, and Bar-1 downbeats, then <strong>Stage 2</strong> (reused built
         <code>../../basic-pitch-transcription/worker.js</code>, <code>spotify/basic-pitch</code>, 0.3 MB fp32 CPU WASM,
         Apache-2.0) transcribes polyphonic musical notes at the shared 22.05 kHz sample rate and snaps them onto the detected
@@ -171,7 +171,7 @@
             <span class="sc-chevron" aria-hidden="true">▸</span>
           </summary>
         </details>
-        <details class="show-code" data-src="../beat-this-core.mjs" data-lines="1273-1338">
+        <details class="show-code" data-src="../beat-this-core.mjs" data-lines="1275-1340">
           <summary>
             <span class="sc-badge" aria-hidden="true">&lt;/&gt;</span>
             <span>Show the code · <code>beat-this-core.mjs</code> — <code>quantizeNotesToBeatGrid()</code> (bar-aligned subdivision snapping)</span>
@@ -424,17 +424,19 @@
         $("clipBar").replaceChildren(frag);
       }
 
-      async function runStage1({ seq = pipelineSeq } = {}) {
+      async function runStage1({ seq = pipelineSeq, autoChain = false } = {}) {
         if (!s1Ready || s1Busy || !currentClip) return null;
         const myS1 = ++s1Seq;
         s1Busy = true;
         activeStage = 1;
         syncControls();
         setStatus(`Stage 1 · Tracking BPM & Bar-1 downbeats on "${currentClip.label}" with Beat This! ONNX…`);
+        let completed = null;
         try {
           const res = await beatEngine.analyze(currentClip.pcm);
           if (myS1 !== s1Seq || seq !== pipelineSeq || !s1Ready) return null;
           s1Snapshot = res;
+          completed = s1Snapshot;
           recomputeAndRender();
           setStatus(
             `Stage 1 complete: ${res.analysis.bpm.toFixed(1)} BPM (${res.analysis.meterLabel}, ${res.analysis.downbeats.length} bars) in ${res.inferMs} ms on ${res.device} (${res.nanCount} NaN).`,
@@ -451,6 +453,9 @@
             s1Busy = false;
             if (activeStage === 1) activeStage = 0;
             syncControls();
+            if (autoChain && completed && seq === pipelineSeq && s2Ready && !s2Busy && !s2Snapshot) {
+              void runStage2({ seq });
+            }
           }
         }
       }
@@ -623,7 +628,7 @@
           updateReadyCopy();
           if (!s1Busy && !s2Busy && currentClip && !s1Snapshot) {
             if (s2Ready) void runFullPipeline();
-            else void runStage1({ seq: pipelineSeq });
+            else void runStage1({ seq: pipelineSeq, autoChain: true });
           }
         },
         onError: (err) => {

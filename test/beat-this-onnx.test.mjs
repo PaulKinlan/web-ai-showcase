@@ -558,10 +558,15 @@ test("all 5 Beat This! ONNX routes, worker, JS/CSS, Show the code, pin hygiene, 
   const cssSrc = fs.readFileSync(path.join(MODEL_DIR, "beat-this.css"), "utf8");
   assert.match(cssSrc, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
   assert.doesNotMatch(cssSrc, /\bdashed\b/i);
+  assert.match(cssSrc, /details\.show-code\s+\.sc-meta\s+a/);
 
-  // Worker contract
+  // Worker contract: bit-exact CPU WASM EP on allowlisted 1.21.0 (no broken 1.21.0 WebGPU path) + ORT log suppression
   const workerSrc = fs.readFileSync(path.join(MODEL_DIR, "worker.js"), "utf8");
   assert.match(workerSrc, /onnxruntime-web@1\.21\.0/);
+  assert.doesNotMatch(workerSrc, /ort\.webgpu\.min\.mjs/);
+  assert.match(workerSrc, /executionProviders:\s*\["wasm"\]/);
+  assert.match(workerSrc, /env\.logLevel\s*=\s*"error"/);
+  assert.match(workerSrc, /logSeverityLevel:\s*3/);
   assert.match(workerSrc, /musetric\/beat-this-onnx\/resolve\/main\/beat_this\.onnx/);
   assert.match(workerSrc, /musetric\/beat-this-onnx\/resolve\/main\/mel-filterbank\.bin/);
   assert.match(workerSrc, /status:\s*"initiate"/);
@@ -632,6 +637,10 @@ test("all 5 Beat This! ONNX routes, worker, JS/CSS, Show the code, pin hygiene, 
   assert.match(mmHtml, /modelId:\s*"spotify\/basic-pitch"/);
   assert.match(mmHtml, /basic-pitch-transcription\/worker\.js/);
 
+  // Practical route keeps a single Resume control (#pauseBtn never displays "Resume queue")
+  const practicalHtml = fs.readFileSync(path.join(MODEL_DIR, "practical/index.html"), "utf8");
+  assert.doesNotMatch(practicalHtml, /Resume queue/);
+
   // Conformance suite exact schema + hash + identity
   const suite = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "conformance.json"), "utf8"));
   assert.deepEqual(validateSuite(suite), []);
@@ -639,11 +648,19 @@ test("all 5 Beat This! ONNX routes, worker, JS/CSS, Show the code, pin hygiene, 
   assert.equal(suite.id, "beat-this-onnx");
   assert.equal(suite.identity.hfId, "musetric/beat-this-onnx");
   assert.equal(suite.identity.task, "audio-classification");
-  assert.equal(suite.identity.backend, "webgpu");
+  assert.equal(suite.identity.backend, "wasm");
 
   // Critique schema validation
   const critique = JSON.parse(fs.readFileSync(path.join(MODEL_DIR, "_questions.json"), "utf8"));
   assert.deepEqual(validateCritique(critique), []);
   assert.equal(critique.id, "beat-this-onnx");
   assert.ok(critique.guidanceConsulted.length >= 4);
+
+  // Parity evidence regression check in reports/m2-beat-this-onnx.json
+  const report = JSON.parse(fs.readFileSync(path.join(ROOT, "reports", "m2-beat-this-onnx.json"), "utf8"));
+  assert.equal(report.backend, "wasm");
+  assert.equal(report.modelsJsonEntry.backend, "wasm");
+  assert.equal(report.epParityMeasurement.ort121WasmVsOrt124Wasm.waltz110.beatMaxAbs, 0);
+  assert.ok(report.epParityMeasurement.ort121WasmVsOrt124WebGpu.waltz110.beatMaxAbs < 0.0001);
+  assert.ok(report.epParityMeasurement.ort121WebGpuDivergenceVsExact.waltz110.beatMaxAbs > 10);
 });

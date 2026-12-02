@@ -429,8 +429,10 @@ export function synthesizeGroovePreset(presetId) {
       addKick(tBar, 0.84, 120, 46, 12);
       addTone(tBar, [bass[bar % bass.length], bass[bar % bass.length] * 2], 0.95 * beatSec, 0.48, 2.4, 0.012, 0);
       addTone(tBar, [melody[bar % melody.length]], 1.8 * beatSec, 0.26, 1.8, 0.014, 0.16);
+      // Beat 2 (PAH): crisp acoustic triad + light brush hat
       addTone(tBar + 1 * beatSec, ch, 0.65 * beatSec, 0.36, 4.2, 0.012, -0.18);
       addHat(tBar + 1 * beatSec, 0.18, 26, -0.22);
+      // Beat 3 (PAH): crisp acoustic triad + light brush hat
       addTone(tBar + 2 * beatSec, ch, 0.6 * beatSec, 0.32, 4.5, 0.012, 0.18);
       addHat(tBar + 2 * beatSec, 0.15, 28, 0.22);
     }

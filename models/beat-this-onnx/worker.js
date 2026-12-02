@@ -1,8 +1,13 @@
 // Beat This! ONNX Beat & Downbeat Tracking Web Worker (musetric/beat-this-onnx, MIT)
-// Runs strictly off the main thread via isolated allowlisted onnxruntime-web@1.21.0
-// (WebGPU primary when an adapter is present, automatic CPU WASM universal fallback):
+// Runs strictly off the main thread via isolated allowlisted onnxruntime-web@1.21.0 (CPU WASM EP):
 //   - mel-filterbank.bin (262,656 B = 0.26 MB, float32 [513, 128] row-major torchaudio MelScale.fb)
 //   - beat_this.onnx     (190,649,026 B = 190.65 MB, static 1500-frame rewrite, spect [1, 1500, 128] -> beat, downbeat [1, 1500])
+//
+// Parity note (measured 2026-12-01 on identical [1, 1500, 128] log-mel windows):
+//   - onnxruntime-web@1.21.0 CPU WASM is bit-identical (max |delta| = 0.000000) to ORT 1.24.3 CPU WASM
+//     and agrees with ORT 1.24.3 Metal WebGPU to max |delta| <= 4.4e-5 (matching upstream musetric parity).
+//   - onnxruntime-web@1.21.0 WebGPU diverges by up to 11.88 logits due to a pre-1.24 ORT-Web WebGPU kernel defect,
+//     so this worker intentionally pins executionProviders: ["wasm"] on the allowlisted 1.21.0 runtime.
 //
 // Weights are persisted in Cache Storage under exact Hugging Face URLs so lib/model-cache.js
 // validates integrity and auto-initialises returning visits with 0 B redundant download.
@@ -24,7 +29,6 @@ import {
   summarizeRawLogits,
 } from "./beat-this-core.mjs";
 
-const ORT_WEBGPU_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.webgpu.min.mjs";
 const ORT_WASM_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs";
 const ORT_WASM_PATHS = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/";
 
@@ -36,8 +40,6 @@ let ort = null;
 let session = null;
 let melFilterbank = null;
 let activeDevice = "wasm";
-let loadedBackendPref = "auto";
-let fallbackReason = null;
 let lastSessionMs = 0;
 let loadingPromise = null;
 let loadEpoch = 0;
@@ -187,27 +189,6 @@ async function fetchCachedWeight(url, fileLabel, defaultTotal, myLoadEpoch, myDi
   return merged;
 }
 
-async function detectWebGpuAdapter() {
-  if (typeof navigator === "undefined" || !navigator.gpu || typeof navigator.gpu.requestAdapter !== "function") {
-    return { available: false, reason: "WebGPU API is unavailable in this browser; running CPU WASM fallback." };
-  }
-  try {
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter) {
-      return { available: false, reason: "No hardware WebGPU adapter detected; running CPU WASM fallback." };
-    }
-    return {
-      available: true,
-      maxStorageBufferBindingSize: adapter.limits?.maxStorageBufferBindingSize || 0,
-    };
-  } catch (err) {
-    return {
-      available: false,
-      reason: `WebGPU adapter probe failed (${String(err?.message || err)}); running CPU WASM fallback.`,
-    };
-  }
-}
-
 async function disposeSession() {
   const prev = session;
   session = null;
@@ -221,30 +202,23 @@ async function disposeSession() {
   post({ type: "disposed" });
 }
 
-export async function ensureLoaded({
-  preferredBackend = "auto",
-  emitReady = true,
-  reqDisposeEpoch = disposeEpoch,
-} = {}) {
-  const pref = preferredBackend === "wasm" || preferredBackend === "webgpu" ? preferredBackend : "auto";
+export async function ensureLoaded({ emitReady = true, reqDisposeEpoch = disposeEpoch } = {}) {
   if (reqDisposeEpoch !== disposeEpoch) {
     throw makeCancelError("Model load cancelled by dispose before start");
   }
-  if (session && melFilterbank && loadedBackendPref === pref) {
+  if (session && melFilterbank) {
     if (emitReady) {
       post({
         type: "ready",
         device: activeDevice,
         dtype: MODEL_DTYPE,
         sizeMB: MODEL_SIZE_MB,
-        preferredBackend: pref,
-        fallbackReason,
         sessionMs: lastSessionMs,
       });
     }
     return { session, melFilterbank };
   }
-  if (loadingPromise && loadedBackendPref === pref) {
+  if (loadingPromise) {
     const existing = await loadingPromise;
     if (reqDisposeEpoch !== disposeEpoch || !session || !melFilterbank) {
       throw makeCancelError("Model load cancelled by dispose while awaiting in-flight load");
@@ -255,27 +229,14 @@ export async function ensureLoaded({
         device: activeDevice,
         dtype: MODEL_DTYPE,
         sizeMB: MODEL_SIZE_MB,
-        preferredBackend: pref,
-        fallbackReason,
         sessionMs: lastSessionMs,
       });
     }
     return existing;
   }
 
-  if (session && loadedBackendPref !== pref) {
-    const prev = session;
-    session = null;
-    try {
-      await prev?.release?.();
-    } catch {
-      // Ignore previous session release error when switching EP.
-    }
-  }
-
   const myLoadEpoch = ++loadEpoch;
   const myDisposeEpoch = reqDisposeEpoch;
-  loadedBackendPref = pref;
 
   const task = (async () => {
     postProgress({
@@ -306,49 +267,17 @@ export async function ensureLoaded({
       Math.floor(melBytes.byteLength / 4),
     ).slice();
 
-    let nextFallback = null;
-    let wantWebGpu = pref === "webgpu" || pref === "auto";
-    if (wantWebGpu) {
-      const gpuProbe = await detectWebGpuAdapter();
-      if (!gpuProbe.available) {
-        wantWebGpu = false;
-        nextFallback = gpuProbe.reason;
-      }
-    }
-
-    let nextSession = null;
-    let nextOrt = null;
-    let nextDevice = "wasm";
     const tSess0 = performance.now();
+    const ortWasm = ort || (await import(ORT_WASM_URL));
+    ortWasm.env.logLevel = "error";
+    ortWasm.env.wasm.wasmPaths = ORT_WASM_PATHS;
+    ortWasm.env.wasm.numThreads = 1;
 
-    if (wantWebGpu) {
-      try {
-        const ortWebGpu = await import(ORT_WEBGPU_URL);
-        ortWebGpu.env.wasm.wasmPaths = ORT_WASM_PATHS;
-        ortWebGpu.env.wasm.numThreads = 1;
-        nextSession = await ortWebGpu.InferenceSession.create(modelBytes, {
-          executionProviders: ["webgpu"],
-          graphOptimizationLevel: "all",
-        });
-        nextOrt = ortWebGpu;
-        nextDevice = "webgpu";
-      } catch (gpuErr) {
-        nextFallback = `WebGPU session init failed (${String(gpuErr?.message || gpuErr)}); fell back to CPU WASM.`;
-        wantWebGpu = false;
-      }
-    }
-
-    if (!nextSession) {
-      const ortWasm = await import(ORT_WASM_URL);
-      ortWasm.env.wasm.wasmPaths = ORT_WASM_PATHS;
-      ortWasm.env.wasm.numThreads = 1;
-      nextSession = await ortWasm.InferenceSession.create(modelBytes, {
-        executionProviders: ["wasm"],
-        graphOptimizationLevel: "all",
-      });
-      nextOrt = ortWasm;
-      nextDevice = "wasm";
-    }
+    const nextSession = await ortWasm.InferenceSession.create(modelBytes, {
+      executionProviders: ["wasm"],
+      graphOptimizationLevel: "all",
+      logSeverityLevel: 3,
+    });
 
     if (myLoadEpoch !== loadEpoch || myDisposeEpoch !== disposeEpoch) {
       try {
@@ -360,11 +289,10 @@ export async function ensureLoaded({
     }
 
     lastSessionMs = Math.max(1, Math.round(performance.now() - tSess0));
-    ort = nextOrt;
+    ort = ortWasm;
     session = nextSession;
     melFilterbank = nextMel;
-    activeDevice = nextDevice;
-    fallbackReason = nextFallback;
+    activeDevice = "wasm";
     return { session, melFilterbank };
   })();
 
@@ -377,8 +305,6 @@ export async function ensureLoaded({
         device: activeDevice,
         dtype: MODEL_DTYPE,
         sizeMB: MODEL_SIZE_MB,
-        preferredBackend: pref,
-        fallbackReason,
         sessionMs: lastSessionMs,
       });
     }
@@ -419,7 +345,6 @@ function downsampleLogMelForDisplay(spect, nFrames, targetCols = 220, targetBins
 export async function analyzeAudio({
   id,
   audio,
-  preferredBackend = loadedBackendPref,
   peakThreshold = 0.0,
   peakRadius = 3,
   deduplicateWidth = 1,
@@ -429,9 +354,8 @@ export async function analyzeAudio({
   if (myDisposeEpoch !== disposeEpoch) {
     throw makeCancelError("Analyze cancelled by dispose before start");
   }
-  if (!session || !melFilterbank || (preferredBackend && preferredBackend !== loadedBackendPref)) {
+  if (!session || !melFilterbank) {
     await ensureLoaded({
-      preferredBackend: preferredBackend || "auto",
       emitReady: false,
       reqDisposeEpoch: myDisposeEpoch,
     });
@@ -487,7 +411,6 @@ export async function analyzeAudio({
   const rawStats = summarizeRawLogits(beat, downbeat, nFrames, chunks.length);
   const durationSec = audioPcm.length / SAMPLE_RATE;
 
-  // Sanitize any non-finite logits only after recording exact rawStats.nanCount
   if (rawStats.nanCount > 0) {
     for (let i = 0; i < nFrames; i++) {
       if (!Number.isFinite(beat[i])) beat[i] = -100;
@@ -509,7 +432,6 @@ export async function analyzeAudio({
       id,
       device: activeDevice,
       dtype: MODEL_DTYPE,
-      fallbackReason,
       nFrames,
       durationSec,
       windowCount: chunks.length,
@@ -546,7 +468,6 @@ self.addEventListener("message", (e) => {
   enqueueOp(async () => {
     if (type === "load") {
       await ensureLoaded({
-        preferredBackend: data.preferredBackend || "auto",
         emitReady: true,
         reqDisposeEpoch,
       });
@@ -554,7 +475,6 @@ self.addEventListener("message", (e) => {
       await analyzeAudio({
         id,
         audio: data.audio,
-        preferredBackend: data.preferredBackend || loadedBackendPref,
         peakThreshold: data.peakThreshold ?? 0.0,
         peakRadius: data.peakRadius ?? 3,
         deduplicateWidth: data.deduplicateWidth ?? 1,
