@@ -242,6 +242,28 @@ test("showcases/showcases-core.mjs: filters by category, search tokens, tier1/wa
   );
   assert.equal(matchesShowcaseCard(sample[0], { q: "gemma" }), false);
 
+  // Explicit data-tier="tier2" must never be overridden by a small first-stage MB mention (e.g. 6.8 MB deskew + 713 MB OCR)
+  const explicitTier2WithSmallFirstStage = {
+    href: "global-ocr/",
+    cat: "vision",
+    tier: "tier2",
+    sizeMB: 6.8,
+    backends: ["wasm", "webgpu"],
+    models: [],
+    title: "Global OCR",
+    desc: "6.8 MB deskew + 713 MB LightOnOCR-2-1B",
+  };
+  assert.equal(
+    matchesShowcaseCard(explicitTier2WithSmallFirstStage, { tier: "tier1" }),
+    false,
+    "explicit tier='tier2' must override sizeMB <= 150 fallback",
+  );
+  assert.equal(
+    matchesShowcaseCard({ href: "inferred/", cat: "vision", tier: null, sizeMB: 45, backends: ["wasm"] }, { tier: "tier1" }),
+    true,
+    "null/omitted tier should still fall back to sizeMB <= TIER1_MAX_MB",
+  );
+
   const cachedHrefs = matchCachedShowcases(sample, {
     recordModelIds: ["Xenova/yolos-tiny"],
     cacheUrls: ["https://huggingface.co/musetric/beat-this-onnx/resolve/main/model.onnx"],
@@ -323,4 +345,23 @@ test("showcases/index.html & workflows/index.html: CWV image priority, content-v
   assert.match(html, /468\+ pipelines/);
   assert.doesNotMatch(wfHtml, /\b285\+/);
   assert.match(wfHtml, /468\+/);
+
+  // Explicit data-tier="tier2" cards on showcases/index.html must never leak into tier="tier1",
+  // and 99.3 MB photo-vault/ must be classified as data-tier="tier1".
+  assert.match(html, /href="photo-vault\/"[^>]*data-tier="tier1"/);
+  for (const [, attrs, body] of cards) {
+    const href = attrs.match(/href="([^"]+)"/)?.[1] || "";
+    const cat = attrs.match(/data-cat="([^"]+)"/)?.[1] || "all";
+    const tier = attrs.match(/data-tier="([^"]+)"/)?.[1] || null;
+    const backends = parseBackendsAttr(attrs.match(/data-backend="([^"]+)"/)?.[1] || "");
+    const rawText = body.replace(/<[^>]+>/g, " ");
+    const cardDesc = { href, cat, tier, backends, sizeMB: parseCardSizeMB(rawText) };
+    if (tier === "tier2") {
+      assert.equal(
+        matchesShowcaseCard(cardDesc, { tier: "tier1" }),
+        false,
+        `data-tier="tier2" card ${href} must not match Tier 1 filter`,
+      );
+    }
+  }
 });

@@ -180,8 +180,10 @@ export function matchesShowcaseCard(card, { cat = "all", q = "", tier = "all" } 
 
   const normTier = normalizeTier(tier);
   if (normTier === "tier1") {
-    const isTier1 = card.tier === "tier1" ||
-      (typeof card.sizeMB === "number" && Number.isFinite(card.sizeMB) && card.sizeMB <= TIER1_MAX_MB);
+    const explicitTier = typeof card.tier === "string" ? card.tier.trim().toLowerCase() : "";
+    const isTier1 = explicitTier
+      ? explicitTier === "tier1"
+      : (typeof card.sizeMB === "number" && Number.isFinite(card.sizeMB) && card.sizeMB <= TIER1_MAX_MB);
     if (!isTier1) return false;
   } else if (normTier === "wasm") {
     const backends = Array.isArray(card.backends) ? card.backends : parseBackendsAttr(card.backends);
