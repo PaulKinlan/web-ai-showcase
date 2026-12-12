@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href="https://webai.show/showcases/ink-notes/" />
+    <meta property="og:url" content="https://webai.show/showcases/ink-notes/" />
+    <title>Ink Notes — Curled-Page Dewarp &amp; Handwritten Notebook Digitizer · Web AI Showcase</title>
+    <meta
+      name="description"
+      content="Zero-egress CPU WebAssembly handwritten notebook digitizer (~97.0 MB core pack, +3.55 MB optional TinyFix): flatten curled pages with UVDoc (30 MB), detect and edit handwritten line boxes with DBNet (3 MB), transcribe each line with TrOCR Small Handwritten (64 MB), proofread contextually via CSS.highlights, persist locally in OPFS, and export .md, .txt, flattened .png/.webp, and .json."
+    />
+    <meta name="theme-color" content="rgb(63 53 232)" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="../../public/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <!--
+      modern-web-guidance consulted (npx -y modern-web-guidance@latest):
+        accessibility (semantic header/nav/main/aside/footer landmarks, sequential h1-h3, skip link, >= 44x44px hit targets across all buttons/links/ranges, keyboard canvas box cycling & nudging, polite role="status" live region, wavy underlines paired with text badges, safe DOM construction only),
+        css-layout (@container studio 2-col desktop notebook desk + stacked mobile layout, CSS Subgrid on grounded model cards, min-inline-size: 0, logical properties, 0px horizontal overflow at 1280x800 and 360x740),
+        dark-mode (meta color-scheme: light dark + ../../public/styles.css semantic tokens exclusively, live canvas repaint on prefers-color-scheme changes, zero raw hex literals),
+        declarative-dialog-popover-control (popover="auto" #studio-app-popover & #proofPopover + <dialog id="cameraDialog" closedby="any"> + <dialog id="exportDialog" closedby="any"> + commandfor/command invokers + progressive fallback via initStudioBar),
+        highlight-text-ranges (native CSS.highlights TreeWalker + Range ::highlight(ink-proof-typo) & ::highlight(ink-proof-active) wavy proof underlines with semantic <mark> fallback and >= 44px proof action chips),
+        expose-canvas-content-to-browser-features (live-synced accessible fallback description #canvasFallbackDesc inside <canvas id="notebookCanvas"> + 1:1 DOM line cards & keyboard controls),
+        break-up-long-tasks (4 isolated module Web Workers via lib/worker-protocol.js WorkerClient/serveWorker with transferable ImageBitmap/ArrayBuffer payloads + yieldToMain() between stages),
+        schedule-tasks-by-priority (scheduler.postTask background priority OPFS shelf boot with setTimeout fallback),
+        defer-rendering-heavy-content (content-visibility: auto + contain-intrinsic-size on below-the-fold #engine-models and #about-code),
+        sanitize-untrusted-html (zero innerHTML anywhere; OWASP formula-neutralized JSON audit reports),
+        agentic-javascript-tools (2-arg document.modelContext.registerTool(def, { signal }) WebMCP tools with AbortController teardown on pagehide).
+    -->
+  </head>
+  <body class="app-shell">
+    <a href="#content" class="skip-link studio-skip-link">Skip to Ink Notes</a>
+
+    <header class="studio-bar" id="top-nav" data-studio-bar>
+      <nav class="studio-brand crumbs" aria-label="Breadcrumb">
+        <a class="studio-back" id="studioBack" href="../">← Showcases</a>
+        <span class="studio-sep" aria-hidden="true">/</span>
+        <h1 class="studio-title">Ink Notes</h1>
+      </nav>
+      <div class="studio-actions" role="group" aria-label="Models, documentation, and standalone app options">
+        <a class="button secondary" href="#engine-models">Models</a>
+        <a class="button secondary" href="#about-code">About &amp; Code</a>
+        <button
+          type="button"
+          class="secondary"
+          commandfor="studio-app-popover"
+          command="toggle-popover"
+          aria-expanded="false"
+          aria-controls="studio-app-popover"
+          data-studio-standalone-trigger
+        >
+          Standalone App ↗
+        </button>
+        <a
+          class="button secondary"
+          href="https://webai.show/showcases/ink-notes/"
+          rel="noopener"
+          data-studio-standalone-link
+          hidden
+        >
+          Standalone PWA · webai.show ↗
+        </a>
+      </div>
+    </header>
+
+    <div
+      id="studio-app-popover"
+      class="studio-popover"
+      popover="auto"
+      aria-labelledby="studio-app-popover-title"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="studio-app-popover-title">Standalone App &amp; PWA</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="studio-app-popover"
+          command="hide-popover"
+          aria-label="Close Standalone App dialog"
+        >
+          ×
+        </button>
+      </div>
+      <p class="studio-popover-note">
+        Install <strong>Ink Notes</strong> on its dedicated origin as an offline handwritten notebook digitizer with
+        direct OS <code>image/*</code> <code>file_handlers</code>, private OPFS notebook shelf, and local camera capture.
+      </p>
+      <a class="button studio-popover-cta" href="https://ink-notes.webai.show" rel="noopener">
+        Open ink-notes.webai.show ↗
+      </a>
+      <p class="studio-popover-meta">
+        Honest cache note: browsers isolate Cache Storage and OPFS per origin, so <code>ink-notes.webai.show</code>
+        stores its own ~97.0 MB core weights (+3.55 MB optional TinyFix). Staying on <strong>webai.show</strong>
+        shares weights across the showcase origin.
+      </p>
+    </div>
+
+    <main id="content" tabindex="-1">
+      <!-- Primary Curled-Page Dewarp & Handwritten Notebook Digitizer Above the Fold -->
+      <section
+        class="studio-workspace"
+        id="workspaceFrame"
+        aria-label="Ink Notes curled-page dewarp stage, interactive DBNet line boxes, TrOCR transcript, TinyFix contextual proof, OPFS notebook shelf, and exports"
+      >
+        <div class="in-top-rail">
+          <div class="in-plate-strip" id="plateStrip" role="group" aria-label="Bundled handwritten notebook plates"></div>
+          <div class="in-top-actions" role="group" aria-label="Open photo, paste image, scan camera, or run 3-stage digitization">
+            <label class="file-btn" id="uploadPhotoLabel" for="photoFileInput">
+              <span>Open Photo</span>
+              <input
+                type="file"
+                id="photoFileInput"
+                accept="image/png,image/jpeg,image/webp,image/avif,image/*"
+                data-no-media-enhance
+                aria-label="Open a local notebook photograph (PNG, JPEG, WebP, or AVIF)"
+              />
+            </label>
+            <button type="button" class="secondary" id="pasteImageBtn">Paste</button>
+            <button
+              type="button"
+              class="secondary"
+              id="openCameraBtn"
+              commandfor="cameraDialog"
+              command="show-modal"
+            >
+              Camera
+            </button>
+            <button type="button" class="in-primary-btn" id="digitizeBtn">
+              Download &amp; Digitize (~97.0 MB)
+            </button>
+          </div>
+        </div>
+
+        <!-- Live 4-Stage Pipeline Stepper -->
+        <div class="in-stage-rail" aria-label="On-device 4-stage pipeline status">
+          <div class="in-stage-step" id="stepDewarp" data-state="idle">
+            <strong>1. UVDoc Dewarp</strong>
+            <span>Pending</span>
+          </div>
+          <div class="in-stage-step" id="stepDet" data-state="idle">
+            <strong>2. DBNet Lines</strong>
+            <span>Pending</span>
+          </div>
+          <div class="in-stage-step" id="stepOcr" data-state="idle">
+            <strong>3. TrOCR Read</strong>
+            <span>Pending</span>
+          </div>
+          <div class="in-stage-step" id="stepProof" data-state="idle">
+            <strong>4. TinyFix Proof</strong>
+            <span>Optional</span>
+          </div>
+        </div>
+
+        <div class="in-panes">
+          <!-- Left Column: Interactive Notebook Dewarp & Line-Box Stage -->
+          <div class="in-col">
+            <section class="in-card" aria-labelledby="stage-h">
+              <div class="in-stage-toolbar">
+                <h2 class="visually-hidden" id="stage-h">Interactive Notebook Dewarp and Line-Box Stage</h2>
+                <div class="in-segmented" id="viewModeGroup" role="group" aria-label="Canvas inspection mode">
+                  <button type="button" class="in-seg-btn" data-view="boxes" aria-pressed="true">
+                    Boxes &amp; Dewarp
+                  </button>
+                  <button type="button" class="in-seg-btn" data-view="wipe" aria-pressed="false" disabled>
+                    Before / After Wipe
+                  </button>
+                  <button type="button" class="in-seg-btn" data-view="original" aria-pressed="false">
+                    Original
+                  </button>
+                  <button type="button" class="in-seg-btn" data-view="heatmap" aria-pressed="false" disabled>
+                    DBNet Heatmap
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  class="secondary in-tool-btn"
+                  id="skipDewarpBtn"
+                  role="switch"
+                  aria-checked="false"
+                >
+                  Dewarp: On
+                </button>
+              </div>
+
+              <div class="in-box-toolbar" role="group" aria-label="Direct-manipulation line box editing tools">
+                <button type="button" class="secondary in-tool-btn" id="toolSelectBtn" aria-pressed="true">
+                  Select / Resize
+                </button>
+                <button type="button" class="secondary in-tool-btn" id="toolDrawBtn" aria-pressed="false">
+                  Draw Box
+                </button>
+                <button type="button" class="secondary in-tool-btn" id="sortOrderBtn" disabled>
+                  Sort Reading Order
+                </button>
+                <button type="button" class="secondary in-tool-btn" id="mergeLinesBtn" disabled>
+                  Merge Fragments
+                </button>
+                <button type="button" class="secondary in-tool-btn" id="rereadLineBtn" disabled>
+                  Re-read Line
+                </button>
+                <button type="button" class="secondary in-tool-btn" id="deleteBoxBtn" disabled>
+                  Delete Box
+                </button>
+              </div>
+
+              <div class="in-canvas-frame">
+                <canvas
+                  id="notebookCanvas"
+                  class="in-stage-canvas"
+                  width="680"
+                  height="740"
+                  tabindex="0"
+                  role="application"
+                  aria-label="Interactive handwritten notebook stage. Click a detected line box to select it, drag inside to move or drag handles to resize, switch to Draw Box to outline new lines, or press Arrow keys to cycle boxes and Enter to re-read with TrOCR."
+                >
+                  <p id="canvasFallbackDesc">
+                    Field Journal curled handwritten notebook plate awaiting UVDoc dewarp, DBNet line detection, and TrOCR transcription.
+                  </p>
+                </canvas>
+              </div>
+
+              <div class="in-split-bar" id="splitControlBar" hidden>
+                <label for="splitRange">Before / After UVDoc Wipe</label>
+                <input
+                  type="range"
+                  id="splitRange"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="50"
+                  aria-label="Adjust Before and After UVDoc curled-versus-flattened split wipe percentage"
+                />
+                <output id="splitOutput" for="splitRange">50%</output>
+              </div>
+
+              <div class="in-stage-footer">
+                <span id="stageReadoutLeft">Preparing notebook plate…</span>
+                <span id="stageReadoutRight">Click box to select · drag edges to resize</span>
+              </div>
+
+              <div class="in-status-strip">
+                <p class="status" id="studioStatus" role="status" aria-live="polite">
+                  Preparing Field Journal (Curled) notebook plate…
+                </p>
+                <progress
+                  id="pipelineProgress"
+                  class="in-progress"
+                  max="100"
+                  value="0"
+                  hidden
+                  aria-label="Model download and digitization progress"
+                ></progress>
+                <p class="in-credit" id="plateCredit"></p>
+              </div>
+            </section>
+          </div>
+
+          <!-- Right Column: Cross-Linked Transcript, Stage 4 TinyFix Proof, OPFS Shelf & Exports -->
+          <aside class="in-col" aria-label="Handwritten transcript, TinyFix contextual proof, saved notebooks, and exports">
+            <!-- Card 1: 1:1 Cross-Linked Transcript & Stage 4 TinyFix Proof -->
+            <section class="in-card" aria-labelledby="transcript-h">
+              <div class="in-card-head">
+                <h2 class="in-card-title" id="transcript-h">Digitized Transcript &amp; Proof</h2>
+                <span class="in-card-meta" id="transcriptMeta">0 lines · 0 words</span>
+              </div>
+
+              <div class="in-stage-toolbar">
+                <div class="in-segmented" id="transcriptModeGroup" role="group" aria-label="Transcript view mode">
+                  <button type="button" class="in-seg-btn" data-tmode="cards" aria-pressed="true">
+                    Line Boxes (1:1)
+                  </button>
+                  <button type="button" class="in-seg-btn" data-tmode="proof" aria-pressed="false">
+                    Proof Sheet (CSS.highlights)
+                  </button>
+                </div>
+                <button type="button" class="secondary in-tool-btn" id="proofBtn" disabled>
+                  Proofread (+3.55 MB TinyFix)
+                </button>
+              </div>
+
+              <div class="in-proof-bar">
+                <div class="in-segmented" id="tinyfixModeGroup" role="group" aria-label="TinyFix proofreading sensitivity">
+                  <button type="button" class="in-seg-btn" data-tf-mode="careful" aria-pressed="false">
+                    Careful
+                  </button>
+                  <button type="button" class="in-seg-btn" data-tf-mode="eager" aria-pressed="true">
+                    Eager
+                  </button>
+                </div>
+                <div class="in-proof-actions" role="group" aria-label="Bulk TinyFix proof actions">
+                  <button type="button" class="secondary in-tool-btn" id="acceptAllFixesBtn" disabled>
+                    Accept All
+                  </button>
+                  <button type="button" class="secondary in-tool-btn" id="revertFixesBtn" disabled>
+                    Revert
+                  </button>
+                </div>
+              </div>
+
+              <ol
+                class="in-lines-list"
+                id="lineCardsList"
+                role="list"
+                aria-label="Ordered handwritten notebook lines linked 1 to 1 with canvas boxes"
+              ></ol>
+
+              <div id="proofSheetWrap" hidden>
+                <div
+                  class="in-proof-sheet"
+                  id="proofSheet"
+                  role="region"
+                  aria-label="Proofed notebook transcript with TinyFix contextual underlines"
+                ></div>
+                <div class="in-fix-chips" id="fixChips" role="group" aria-label="TinyFix contextual proof suggestions"></div>
+              </div>
+            </section>
+
+            <!-- Card 2: OPFS Notebook Persistence Shelf -->
+            <section class="in-card" aria-labelledby="shelf-h">
+              <div class="in-card-head">
+                <h2 class="in-card-title" id="shelf-h">Local OPFS Notebook Shelf</h2>
+                <span class="in-card-meta" id="shelfMeta">0 saved · OPFS</span>
+              </div>
+
+              <div class="in-shelf-actions">
+                <label for="notebookTitleInput" class="visually-hidden">Notebook page title</label>
+                <input
+                  type="text"
+                  id="notebookTitleInput"
+                  class="in-title-input"
+                  value="Field Journal (Curled)"
+                  maxlength="120"
+                  placeholder="Notebook page title…"
+                />
+                <button type="button" class="secondary" id="saveNotebookBtn">Save to OPFS</button>
+              </div>
+
+              <ul
+                class="in-saved-list"
+                id="savedList"
+                role="list"
+                aria-label="Saved digitized notebooks stored privately in OPFS"
+              ></ul>
+            </section>
+
+            <!-- Card 3: Export Desk -->
+            <section class="in-card" aria-labelledby="export-h">
+              <div class="in-card-head">
+                <h2 class="in-card-title" id="export-h">Export Digitized Page</h2>
+                <span class="in-card-meta">100% local · Zero upload</span>
+              </div>
+
+              <div class="in-export-grid" role="group" aria-label="Export transcript and flattened page formats">
+                <button type="button" class="secondary" id="copyMdBtn">Copy .md</button>
+                <button type="button" class="secondary" id="exportMdBtn">Export .md</button>
+                <button type="button" class="secondary" id="exportTxtBtn">Export .txt</button>
+                <button type="button" class="secondary" id="exportPngBtn">Flattened .png</button>
+                <button type="button" class="secondary" id="exportWebpBtn">Flattened .webp</button>
+                <button type="button" class="secondary" id="exportJsonBtn">Audit .json</button>
+              </div>
+
+              <button
+                type="button"
+                class="secondary"
+                id="previewExportsBtn"
+                commandfor="exportDialog"
+                command="show-modal"
+              >
+                Preview Markdown &amp; JSON Exports…
+              </button>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Cleanly Tucked Below Workspace: Local AI Engine & Diagnostics -->
+      <section class="studio-engine" id="engine-models" aria-labelledby="engine-h">
+        <div class="in-engine-head">
+          <h2 id="engine-h">Local AI Engine</h2>
+          <p class="in-engine-sub">
+            Three core CPU WebAssembly models (~97.0 MB total) plus optional Stage 4 TinyFix contextual proof (+3.55 MB)
+            execute strictly off the main thread in four isolated protocol Web Workers with atomic OPFS caching — zero
+            WebGPU required, zero bytes uploaded.
+          </p>
+        </div>
+
+        <div data-model-pack></div>
+
+        <div class="loaders-strip" id="coreLoadersStrip" aria-label="Three core CPU WebAssembly model loaders">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 1 · UVDoc Curled-Page Dewarp (30.0 MB fp32 · Apache-2.0)</p>
+            <div id="loader-uvdoc"></div>
+            <p class="in-stage-sub">
+              <code>PaddlePaddle/UVDoc_onnx</code> (<code>inference.onnx</code>) · onnxruntime-web 1.21.0 · OPFS via <code>lib/model-store.mjs</code>
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 2 · DBNet Line Detection (3.0 MB cat / 2.4 MB ONNX fp32 · Apache-2.0)</p>
+            <div id="loader-det"></div>
+            <p class="in-stage-sub">
+              <code>breezedeus/cnstd-ppocr-en_PP-OCRv3_det</code> · onnxruntime-web 1.21.0 · OPFS via <code>lib/model-store.mjs</code>
+            </p>
+          </div>
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 3 · TrOCR Small Handwritten (64.0 MB q8 · MIT)</p>
+            <div id="loader-trocr"></div>
+            <p class="in-stage-sub">
+              <code>Xenova/trocr-small-handwritten</code> · shared <code>lib/webai.js</code> Transformers.js 3.7.5 · streaming token decoder
+            </p>
+          </div>
+        </div>
+
+        <div class="loaders-strip" aria-label="Optional Stage 4 TinyFix contextual proof loader">
+          <div class="loader-slot">
+            <p class="loader-slot-title">Stage 4 (Optional) · TinyFix Contextual Proof (3.55 MB quint8 · MIT)</p>
+            <div id="loader-tinyfix"></div>
+            <p class="in-stage-sub">
+              <code>paperweight/tinyfix</code> (<code>wrong-word.onnx</code> + 80k lexicon) · onnxruntime-web 1.21.0 · OPFS via <code>lib/model-store.mjs</code>
+            </p>
+          </div>
+        </div>
+
+        <div class="in-diag-grid" aria-label="Live 4-stage inference timings and tensor integrity">
+          <div class="in-diag-cell">
+            <span>Stage 1 · UVDoc Dewarp</span>
+            <strong id="diagDewarp">Not loaded</strong>
+          </div>
+          <div class="in-diag-cell">
+            <span>Stage 2 · DBNet Detection</span>
+            <strong id="diagDet">Not loaded</strong>
+          </div>
+          <div class="in-diag-cell">
+            <span>Stage 3 · TrOCR Handwriting</span>
+            <strong id="diagOcr">Not loaded</strong>
+          </div>
+          <div class="in-diag-cell">
+            <span>Stage 4 · TinyFix Proof</span>
+            <strong id="diagProof">Optional (+3.55 MB)</strong>
+          </div>
+          <div class="in-diag-cell">
+            <span>Tensor &amp; Storage Integrity</span>
+            <strong id="diagIntegrity">0 NaN · OPFS · CPU WASM</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Below the Fold: Grounded Model Cards, Honest Limits & Show the Code -->
+      <section class="studio-about" id="about-code" aria-labelledby="about-h">
+        <div class="studio-about-head">
+          <h2 id="about-h">How Ink Notes Works</h2>
+          <p class="lede">
+            Photographed notebook pages bend along the spine, skewing handwritten baselines so single-line OCR models
+            clip ascenders and drop words. Ink Notes chains four specialized CPU WebAssembly models in your browser —
+            rectifying the page geometry first, finding editable line boxes, reading each strip with token streaming,
+            and underlining contextual OCR slips with the CSS Custom Highlight API.
+          </p>
+        </div>
+
+        <div class="in-model-grid">
+          <article class="in-model-card">
+            <h3>1. UVDoc Geometric Dewarping</h3>
+            <p>
+              <strong>UVDoc</strong> (<code>PaddlePaddle/UVDoc_onnx</code>, 30.0 MB fp32 ONNX, Apache-2.0) maps a curled
+              document tensor <code>image [1,3,H,W]</code> directly to a flattened page <code>fetch_name_0 [1,3,H,W]</code>
+              in ~0.8 s on CPU WASM. Works best when all four page corners are visible against a desk surface.
+            </p>
+          </article>
+          <article class="in-model-card">
+            <h3>2. DBNet Line Localization</h3>
+            <p>
+              <strong>PP-OCRv3 DBNet</strong> (<code>breezedeus/cnstd-ppocr-en_PP-OCRv3_det</code>, 2.4 MB ONNX / 3.0 MB
+              catalogued, Apache-2.0) outputs a per-pixel text probability heatmap decoded off-thread into oriented boxes.
+              Ink Notes merges same-baseline word fragments into clean full-line crops you can drag, resize, draw, or delete.
+            </p>
+          </article>
+          <article class="in-model-card">
+            <h3>3. TrOCR Small Handwritten</h3>
+            <p>
+              <strong>TrOCR Small Handwritten</strong> (<code>Xenova/trocr-small-handwritten</code>, 64.0 MB q8, MIT,
+              shared Transformers.js 3.7.5) pairs a ViT line encoder with a RoBERTa decoder fine-tuned on the IAM English
+              handwriting corpus. Honest limit: best on horizontal single lines of English cursive or print.
+            </p>
+          </article>
+          <article class="in-model-card">
+            <h3>4. TinyFix Contextual Proof</h3>
+            <p>
+              <strong>TinyFix</strong> (<code>paperweight/tinyfix</code>, 3.55 MB quint8 bidirectional GRU + 80k lexicon,
+              MIT) reads 16 words left and 4 words right to spot real-word OCR confusions like <em>form/from</em> or
+              <em>their/there</em>, rendering non-destructive wavy underlines via <code>CSS.highlights</code>.
+            </p>
+          </article>
+        </div>
+
+        <details class="show-code" data-src="./ink-notes-core.mjs" data-lines="191-310">
+          <summary>Show the code — mergeLineFragments() &amp; sortReadingOrder() notebook baseline geometry</summary>
+        </details>
+        <details class="show-code" data-src="./uvdoc-worker.js" data-lines="95-182">
+          <summary>Show the code — Stage 1 UVDoc curled-page dewarp &amp; off-thread ImageBitmap transfer</summary>
+        </details>
+        <details class="show-code" data-src="./det-worker.js" data-lines="182-322">
+          <summary>Show the code — Stage 2 DBNet connected-component decode &amp; zero-copy probability heatmap</summary>
+        </details>
+        <details class="show-code" data-src="./trocr-worker.js" data-lines="53-98">
+          <summary>Show the code — Stage 3 TrOCR single-line streaming handwriting recognition</summary>
+        </details>
+        <details class="show-code" data-src="./app.js" data-lines="1143-1231">
+          <summary>Show the code — Stage 4 CSS.highlights TreeWalker proof underlines &amp; click-to-accept popover</summary>
+        </details>
+      </section>
+    </main>
+
+    <!-- Click-to-Accept Proof Suggestion Popover (Native Popover API) -->
+    <div
+      id="proofPopover"
+      class="in-proof-popover"
+      popover="auto"
+      aria-labelledby="proofPopoverTitle"
+    >
+      <div class="shell-popover-head">
+        <p class="shell-popover-title" id="proofPopoverTitle">TinyFix Contextual Suggestion</p>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          id="proofPopCloseBtn"
+          aria-label="Close contextual proof suggestion"
+        >
+          ×
+        </button>
+      </div>
+      <div class="in-proof-pop-swap">
+        <del id="proofPopOriginal">form</del>
+        <span aria-hidden="true">→</span>
+        <ins id="proofPopReplacement">from</ins>
+      </div>
+      <p class="in-proof-pop-meta" id="proofPopMeta">Bidirectional GRU contextual swap</p>
+      <div class="in-proof-pop-actions">
+        <button type="button" id="proofPopAcceptBtn">Accept Fix</button>
+        <button type="button" class="secondary" id="proofPopKeepBtn">Keep Original</button>
+      </div>
+    </div>
+
+    <!-- User-Initiated Camera Scan Dialog (powered by lib/capture-ux.js) -->
+    <dialog id="cameraDialog" class="in-dialog" closedby="any" aria-labelledby="cameraDialogTitle">
+      <div class="in-dialog-head">
+        <div>
+          <h2 id="cameraDialogTitle">Scan Notebook Page with Camera</h2>
+          <p class="in-dialog-sub">Permission is requested only when you enable the camera below. Zero frames leave your browser.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="cameraDialog"
+          command="close"
+          id="cameraDialogCloseBtn"
+          aria-label="Close camera scan dialog"
+        >
+          ×
+        </button>
+      </div>
+      <div class="in-dialog-body">
+        <div id="cameraCaptureMount"></div>
+      </div>
+    </dialog>
+
+    <!-- Declarative Export Preview Dialog -->
+    <dialog id="exportDialog" class="in-dialog" closedby="any" aria-labelledby="exportDialogTitle">
+      <div class="in-dialog-head">
+        <div>
+          <h2 id="exportDialogTitle">Export Preview — Markdown, Plain Text &amp; Audit JSON</h2>
+          <p class="in-dialog-sub">Generated 100% locally from your edited line boxes and accepted TinyFix proofs.</p>
+        </div>
+        <button
+          type="button"
+          class="secondary shell-popover-close"
+          commandfor="exportDialog"
+          command="close"
+          id="exportDialogCloseBtn"
+          aria-label="Close export preview dialog"
+        >
+          ×
+        </button>
+      </div>
+      <div class="in-dialog-body">
+        <div class="in-segmented" id="exportPreviewTabs" role="group" aria-label="Export preview format">
+          <button type="button" class="in-seg-btn" data-export-tab="markdown" aria-pressed="true">Markdown (.md)</button>
+          <button type="button" class="in-seg-btn" data-export-tab="text" aria-pressed="false">Plain Text (.txt)</button>
+          <button type="button" class="in-seg-btn" data-export-tab="json" aria-pressed="false">OWASP Audit (.json)</button>
+        </div>
+        <pre class="in-dialog-pre" id="exportPreviewPre"></pre>
+      </div>
+      <div class="in-dialog-actions">
+        <button type="button" id="exportDialogCopyBtn">Copy Preview</button>
+        <button type="button" class="secondary" commandfor="exportDialog" command="close" id="exportDialogDoneBtn">
+          Close
+        </button>
+      </div>
+    </dialog>
+
+    <footer class="byline">
+      <span>
+        Part of <a href="../../">Web AI Showcase</a> ·
+        <a href="../">All Showcases</a> ·
+        UVDoc &amp; DBNet (Apache-2.0) · TrOCR &amp; TinyFix (MIT)
+      </span>
+      <span>100% client-side CPU WASM · OPFS local persistence · Zero bytes uploaded</span>
+    </footer>
+
+    <script type="module">
+      import { createModelLoader, createModelPack } from "../../lib/model-loader.js";
+      import { deleteOpfsEntries } from "../../lib/model-store.mjs";
+      import { createCapture, CAPTURE_CSS, injectOnce } from "../../lib/capture-ux.js";
+      import { initStudioBar } from "../../lib/site-shell.js";
+      import { hydrateShowCode } from "../../lib/show-code.js";
+      import { initInkNotes } from "./app.js";
+
+      if (new URLSearchParams(location.search).get("standalone") === "1") {
+        document.documentElement.dataset.hostMode = "standalone";
+      }
+      initInkNotes({
+        createModelLoader,
+        createModelPack,
+        deleteOpfsEntries,
+        createCapture,
+        CAPTURE_CSS,
+        injectOnce,
+        initStudioBar,
+        hydrateShowCode,
+      });
+    </script>
+  </body>
+</html>
