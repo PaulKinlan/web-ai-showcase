@@ -209,15 +209,20 @@ export function writeQuery({ q, filter } = {}) {
  * lexical BM25 needs no model download (the 25 MB intent model stays on /explore/ only), and
  * status:["built"] keeps homepage results to the interactive demos.
  */
-// k defaults to 500 — comfortably above the built-demo count, so a built-only homepage search returns
-// EVERY match in one page (hits.length === total ⇒ the shown count is exact, no silent truncation).
-export function homepageSearchPayload(q, { k = 500, cursor } = {}) {
+// Floor comfortably above the built-demo count; when `builtCount` is supplied, dynamically sizes
+// k above the live built catalogue so homepage search never silently truncates as built demos grow.
+export const DEFAULT_HOMEPAGE_SEARCH_K = 2000;
+
+export function homepageSearchPayload(q, { k, builtCount = 0, cursor } = {}) {
+  const effectiveK = typeof k === "number" && Number.isFinite(k) && k > 0
+    ? Math.floor(k)
+    : Math.max(DEFAULT_HOMEPAGE_SEARCH_K, Math.ceil(Number(builtCount) || 0) + 250);
   const payload = {
     q: (q || "").trim(),
     filters: { status: ["built"] },
     mode: "lexical",
     expandAliases: true,
-    k,
+    k: effectiveK,
   };
   if (cursor != null) payload.cursor = cursor;
   return payload;

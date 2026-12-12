@@ -6,7 +6,7 @@
     <title>Behind the scenes — the Web AI Showcase reference architecture</title>
     <meta
       name="description"
-      content="How every demo here runs a model entirely in your browser: static GitHub Pages hosting, dedicated module workers, a typed message protocol, the caching and resumable-download lifecycle, isolation-header limits, and the performance budgets that keep it responsive."
+      content="How every demo here runs a model entirely in your browser: Cloudflare Workers static assets at webai.show with COOP/COEP isolation, Cross-Origin Storage, OPFS caching, dedicated module workers, a typed message protocol, and the performance budgets that keep it responsive."
     />
     <link rel="stylesheet" href="../public/styles.css" />
     <link
@@ -292,11 +292,11 @@
     <nav class="toc" aria-label="On this page">
       <h2>On this page</h2>
       <ol>
-        <li><a href="#hosting">Hosting: static GitHub Pages</a></li>
+        <li><a href="#hosting">Hosting: Cloudflare Workers (webai.show)</a></li>
         <li><a href="#workers">Worker topology</a></li>
         <li><a href="#dataflow">Data flow: main ↔ worker ↔ model</a></li>
-        <li><a href="#caching">Caching &amp; resumable downloads</a></li>
-        <li><a href="#isolation">Isolation-header limits</a></li>
+        <li><a href="#caching">Caching, OPFS &amp; Cross-Origin Storage</a></li>
+        <li><a href="#isolation">COOP/COEP isolation &amp; fallback</a></li>
         <li><a href="#media">Audio / video / image pipelines</a></li>
         <li><a href="#privacy">Security &amp; privacy</a></li>
         <li><a href="#budgets">Performance budgets</a></li>
@@ -305,29 +305,35 @@
 
     <main id="content" tabindex="-1">
       <section id="hosting">
-        <h2>Hosting: a static site on GitHub Pages</h2>
+        <h2>Hosting: Cloudflare Workers with Static Assets at <code>webai.show</code></h2>
         <p>
-          The whole showcase is static files — HTML, CSS, JS, JSON, and a service worker — served
-          from GitHub Pages under a project path. There is no application server: the catalogue is a
-          <code>models.json</code> the page fetches, and each model lives at its own stable route
-          under <code>models/&lt;slug&gt;/</code>. Weights are pulled at runtime from the Hugging
-          Face CDN (cross-origin) and cached on-device; nothing round-trips through a backend.
+          The showcase is served from <strong>Cloudflare Workers with Static Assets</strong>
+          (<code>wrangler.jsonc</code>, <code>worker.mjs</code>, and
+          <code>scripts/build-cloudflare.mjs</code>) at <code>https://webai.show</code>, with
+          <strong>GitHub Pages</strong> remaining as a static compatibility mirror. There is still
+          <strong>no inference server</strong>: the staging build emits only allowlisted static
+          files into <code>dist/</code> alongside a COOP/COEP <code>_headers</code> manifest, each
+          model lives at its own durable route under <code>models/&lt;slug&gt;/</code>, and weights
+          are fetched directly from the Hugging Face / runtime CDNs into on-device storage.
         </p>
         <dl class="spec">
-          <dt>origin</dt>
-          <dd><code>https://paulkinlan.github.io</code> (a <code>*.github.io</code> project site)</dd>
-          <dt>base path</dt>
-          <dd><code>/web-ai-showcase/</code> — absolute in-app URLs are written against it</dd>
+          <dt>canonical origin</dt>
+          <dd><code>https://webai.show</code> — Cloudflare Workers with Static Assets (custom domains for flagship standalone apps like <code>lens.webai.show</code>, <code>docs.webai.show</code>, <code>rag.webai.show</code>)</dd>
+          <dt>edge routing</dt>
+          <dd><code>worker.mjs</code> handles standalone subdomain HTML/manifest rewriting, legacy <code>/web-ai-showcase/*</code> 308 redirects, 405/404 isolation headers, and open-redirect protection; static assets serve at $0 Worker CPU from Cloudflare's edge</dd>
+          <dt>compatibility mirror</dt>
+          <dd><code>https://paulkinlan.github.io/web-ai-showcase/</code> — retained as a non-isolated static mirror</dd>
           <dt>app shell</dt>
           <dd>cached by <code>sw.js</code> for offline; model blobs are <em>not</em> re-stored (see caching)</dd>
           <dt>weights host</dt>
           <dd><code>huggingface.co/.../resolve/…</code> → Xet CDN, fetched cross-origin with CORS</dd>
         </dl>
         <p>
-          Static hosting is the point, not a limitation to route around: it's free, it's CDN-backed,
-          it has no secrets to leak, and it forces the honest constraint that <em>all</em>
-          intelligence ships to the client. The trade-offs it does impose — no custom response
-          headers, best-effort storage — are called out explicitly below.
+          Static-first delivery is the point: there are no model-inference servers or user API keys,
+          and <em>all</em> intelligence ships directly to the visitor's device. Moving the primary
+          deployment to Cloudflare Workers adds the response headers that unlock threaded
+          WebAssembly (<code>SharedArrayBuffer</code>), memory diagnostics, and installable
+          subdomain PWAs without putting a backend in the inference loop.
         </p>
       </section>
 
@@ -385,8 +391,9 @@ function post(msg, transfer) {
           <code>lib/capture-ux.js</code> (upload / camera / short webcam video / mic, user-initiated,
           with full permission and cleanup states); and
           <code>lib/media-pipeline.js</code> (OffscreenCanvas/ImageBitmap and AudioWorklet
-          preprocessing off the main thread, with the non-isolated fallback that is the default on
-          GitHub Pages).
+          preprocessing off the main thread, using <code>SharedArrayBuffer</code> ring buffers on
+          cross-origin-isolated <code>webai.show</code> and falling back cleanly to
+          <code>postMessage</code> on the non-isolated GitHub Pages mirror).
         </p>
         <p>
           Large binary results are <strong>transferred, not copied</strong>. A segmentation worker
@@ -438,7 +445,7 @@ user action ──postMessage────▶ onmessage {type:"run", id, input}
       </section>
 
       <section id="caching">
-        <h2>Caching &amp; the resumable-download lifecycle</h2>
+        <h2>Caching, OPFS, Cross-Origin Storage &amp; resumable downloads</h2>
         <p>
           Model weights are the expensive part — tens to hundreds of megabytes — so cache ownership
           is deliberate. Transformers.js keeps its <em>own</em> Cache Storage bucket
@@ -447,6 +454,20 @@ user action ──postMessage────▶ onmessage {type:"run", id, input}
           therefore serves model files by matching <em>across all caches</em> and never stores a
           second copy — double-storing gigabyte blobs is exactly what pushes an origin into quota
           eviction.
+        </p>
+        <p>
+          For custom ONNX and multi-model Signature Showcases, <code>lib/model-store.mjs</code>
+          adds an atomic <strong>OPFS model store</strong> (<code>.part</code> → <code>.bin</code>
+          with O(1)-RAM streaming FIPS 180-4 SHA-256 verification and read-through migration from
+          legacy Cache Storage). Where the browser exposes the WICG
+          <strong>Cross-Origin Storage</strong> API (<code>navigator.crossOriginStorage</code>),
+          <code>lib/cross-origin-storage.mjs</code> transparently bridges shareable Hugging Face,
+          MediaPipe, and MLC model weights by content hash
+          (<code>getFileHandle({ algorithm: "SHA-256", value }, { create: true, origins: "*" })</code>)
+          so weights downloaded on <code>webai.show</code> can be reused across standalone
+          <code>&lt;app&gt;.webai.show</code> subdomains without duplicating gigabytes on disk —
+          with zero behavior change when absent (and never called inside <code>sw.js</code>, since
+          Service Workers do not expose <code>navigator.crossOriginStorage</code>).
         </p>
         <div class="codewrap">
           <pre><code>// sw.js — serve model blobs cache-first across ALL caches; never double-store
@@ -463,12 +484,13 @@ if (MODEL_HOSTS.includes(url.hostname)) {
           cached copy is treated as current so offline use keeps working.
         </p>
 
-        <h3>Resumable downloads — validated for this exact deployment</h3>
+        <h3>Resumable downloads — validated cross-origin</h3>
         <p>
           For the large models, restarting a failed download from zero is painful, so the reference
-          design is a <strong>real HTTP-Range resume</strong>. The download-resume research confirmed
-          every prerequisite holds cross-origin from a <code>*.github.io</code> page against the HF
-          CDN, on files from 23&nbsp;MB to 786&nbsp;MB:
+          design is a <strong>real HTTP-Range resume</strong> (implemented in
+          <code>lib/model-download.js</code> and <code>lib/resumable-loader.mjs</code>). Our
+          download-resume research confirmed every prerequisite holds cross-origin against the HF
+          CDN on files from 23&nbsp;MB to 786&nbsp;MB:
         </p>
         <ul>
           <li>
@@ -514,49 +536,55 @@ async function downloadResumable(resolveUrl, store /* IndexedDB */) {
 }</code></pre>
         </div>
         <div class="note warn">
-          <strong>Honest caveats.</strong> A <code>*.github.io</code> origin gets <em>best-effort</em>
-          storage: IndexedDB / Cache Storage partials can be evicted between sessions unless
-          <code>navigator.storage.persist()</code> is granted (not guaranteed here). So resume must
-          re-validate the partial with <code>If-Range</code> and be ready to fall back to a clean
-          restart, and it must verify the sha256 on completion before trusting the file. The Cache
-          API alone does <em>not</em> make a stored <code>206</code> resumable — you own the
-          offset/validator bookkeeping in IndexedDB. Transformers.js today re-downloads whole files
-          via the Cache API on failure; the Range/If-Range/sha256 lifecycle above is the researched
-          upgrade path, not a claim that the library already resumes.
+          <strong>Honest caveats.</strong> Web origins start with <em>best-effort</em> storage:
+          IndexedDB, OPFS, and Cache Storage entries can be evicted under disk pressure unless
+          <code>navigator.storage.persist()</code> is granted. So resume must re-validate partials
+          with <code>If-Range</code>, fall back honestly to a clean restart on mismatch or eviction,
+          and verify the SHA-256 before marking a model ready. The Cache API alone does <em>not</em>
+          make a stored <code>206</code> resumable — offset and validator bookkeeping live in
+          IndexedDB / OPFS. Standalone <code>&lt;app&gt;.webai.show</code> origins isolate Cache
+          Storage and OPFS from <code>webai.show</code> unless Cross-Origin Storage is active.
         </div>
       </section>
 
       <section id="isolation">
-        <h2>Isolation-header limits on GitHub Pages</h2>
+        <h2>Cross-origin isolation (COOP/COEP) &amp; non-isolated fallback</h2>
         <p>
-          A static host can't set arbitrary response headers, and GitHub Pages won't send
-          <code>Cross-Origin-Opener-Policy</code> / <code>Cross-Origin-Embedder-Policy</code>. Those
-          two headers are the switch for <strong>cross-origin isolation</strong>, and without them
-          <code>self.crossOriginIsolated</code> is <code>false</code>.
+          On <code>https://webai.show</code>, Cloudflare Workers with Static Assets emits full
+          <strong>cross-origin isolation</strong> headers via <code>dist/_headers</code> and
+          <code>worker.mjs</code> (<code>ISOLATION_HEADERS</code>), so
+          <code>self.crossOriginIsolated</code> is <code>true</code>:
         </p>
         <div class="codewrap">
-          <pre><code>// On GitHub Pages this is false — no COOP/COEP means no cross-origin isolation.
-if (!self.crossOriginIsolated) {
-  // SharedArrayBuffer is unavailable / non-shareable → multi-threaded WASM can't spin up a thread pool.
-  // The non-isolated path (single-thread WASM, or WebGPU) is the DEFAULT here, by design.
+          <pre><code>// Emitted by dist/_headers and worker.mjs on https://webai.show (and *.webai.show apps)
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+Cross-Origin-Resource-Policy: same-origin
+Origin-Agent-Cluster: ?1
+
+// Runtime feature detection inside workers — never hardcode host assumptions:
+if (self.crossOriginIsolated) {
+  // SharedArrayBuffer is available → multi-threaded ONNX Runtime Web WASM pools,
+  // SAB AudioWorklet ring buffers, and measureUserAgentSpecificMemory() unlock automatically.
+} else {
+  // Non-isolated mirrors (e.g. GitHub Pages) cleanly fall back to single-thread WASM or WebGPU.
 }</code></pre>
         </div>
         <p>
-          The practical consequence: <strong>multi-threaded</strong> WebAssembly (ONNX Runtime Web's
-          threaded backend) relies on <code>SharedArrayBuffer</code>, which requires cross-origin
-          isolation. On this deployment that isn't available, so the <em>non-isolated fallback is the
-          default</em>: models run on <strong>single-threaded WASM</strong> or, when a real adapter
-          exists, on <strong>WebGPU</strong> — which is the fast path anyway and needs no SAB. Every
-          page probes for an actual WebGPU adapter (mere <code>"gpu" in navigator</code> is not
-          enough) and falls back to WASM honestly, labelling WebGPU-only models as such rather than
-          faking a result.
+          Because <strong>multi-threaded WebAssembly</strong> relies on
+          <code>SharedArrayBuffer</code>, COOP/COEP isolation on <code>webai.show</code> lets CPU
+          WASM inference scale across worker threads and enables honest memory attribution via
+          <code>performance.measureUserAgentSpecificMemory()</code>. Every cross-origin subresource
+          (Hugging Face CDN, jsDelivr) is fetched with explicit CORS so
+          <code>COEP: require-corp</code> holds cleanly without broken assets.
         </p>
         <div class="note">
-          <strong>If you fork this to a host that can set headers</strong> (Netlify, Cloudflare
-          Pages, a Worker), sending <code>COOP: same-origin</code> + <code>COEP: require-corp</code>
-          (or <code>credentialless</code>) turns on isolation and unlocks threaded WASM — at the cost
-          of every cross-origin subresource needing CORP/CORS. On GitHub Pages that door is closed,
-          so the architecture is built to be fast <em>without</em> it.
+          <strong>Graceful non-isolated mirror support.</strong> The GitHub Pages mirror cannot
+          send custom COOP/COEP headers, so <code>self.crossOriginIsolated</code> is
+          <code>false</code> there. Workers probe <code>self.crossOriginIsolated</code> and
+          <code>navigator.gpu.requestAdapter()</code> dynamically — falling back to single-threaded
+          WASM or WebGPU (which needs no <code>SharedArrayBuffer</code>) and labelling WebGPU-only
+          models honestly rather than faking results.
         </div>
       </section>
 
@@ -688,7 +716,7 @@ for (const item of items) {
     </main>
 
     <footer class="byline">
-      <p style="margin: 0">Made by Paul Kinlan. Static hosting, dedicated module workers, and client-side inference.</p>
+      <p style="margin: 0">Made by Paul Kinlan. Cloudflare Workers static assets at webai.show, COOP/COEP isolation, dedicated module workers, and client-side inference.</p>
       <div class="byline-links">
         <a href="../">Back to the showcase →</a>
         <a href="../showcases/">Visual showcases</a>

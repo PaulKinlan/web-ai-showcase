@@ -10,7 +10,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -492,6 +492,39 @@ test("every curated showcase and hub destination in command-palette.js resolves 
   for (const item of [...SIGNATURE_SHOWCASES, ...HUB_DESTINATIONS]) {
     const target = resolve(ROOT, item.href, "index.html");
     assert.ok(existsSync(target), `missing route on disk for ${item.id}: ${item.href}`);
+  }
+});
+
+test("SIGNATURE_SHOWCASES drift guard: every showcases/<slug>/index.html on disk is registered uniquely in command-palette.js", () => {
+  const showcasesDir = resolve(ROOT, "showcases");
+  const diskSlugs = readdirSync(showcasesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== "thumbs" && existsSync(join(showcasesDir, entry.name, "index.html")))
+    .map((entry) => entry.name)
+    .sort();
+
+  const ids = new Set();
+  const registeredSlugs = new Set();
+  for (const item of SIGNATURE_SHOWCASES) {
+    assert.ok(!ids.has(item.id), `duplicate SIGNATURE_SHOWCASES id: ${item.id}`);
+    ids.add(item.id);
+    const match = item.href.match(/^showcases\/([^/]+)\/$/);
+    assert.ok(match, `unexpected SIGNATURE_SHOWCASES href format: ${item.href}`);
+    const slug = match[1];
+    assert.ok(!registeredSlugs.has(slug), `duplicate SIGNATURE_SHOWCASES slug: ${slug}`);
+    registeredSlugs.add(slug);
+  }
+
+  const missing = diskSlugs.filter((slug) => !registeredSlugs.has(slug));
+  assert.deepEqual(missing, [], `Signature Showcases on disk missing from SIGNATURE_SHOWCASES: ${missing.join(", ")}`);
+  assert.equal(registeredSlugs.size, diskSlugs.length, "SIGNATURE_SHOWCASES count must match disk Signature Showcases");
+
+  // Spot-check previously omitted showcases are directly searchable in ⌘K
+  for (const q of ["podcast-studio", "photo-3d", "stem-deck", "voice-copilot"]) {
+    const res = filterPaletteItems(SIGNATURE_SHOWCASES, q);
+    assert.ok(
+      res.items.some((it) => it.href === `showcases/${q}/`),
+      `expected ⌘K query '${q}' to surface showcases/${q}/`,
+    );
   }
 });
 
@@ -1164,4 +1197,33 @@ test("initStudioBar wires Standalone App popover fallback and adapts for data-ho
     assert.equal(unsafeLink.hidden, true, "unsafe javascript: link must remain hidden");
     standalone.destroy();
   });
+});
+
+test("explore/index.html & explore/explore.js ship responsive mobile [popover] filter drawer with Invoker fallback and token-only CSS", () => {
+  const html = readFileSync(join(ROOT, "explore", "index.html"), "utf8");
+  const js = readFileSync(join(ROOT, "explore", "explore.js"), "utf8");
+  const style = html.match(/<style>([\s\S]*?)<\/style>/i)?.[1] || "";
+
+  assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b/, "explore/index.html CSS must use design tokens only");
+  assert.match(html, /id="filters-drawer"[^>]*popover="auto"/);
+  assert.match(html, /id="mobile-filters-btn"[^>]*commandfor="filters-drawer"[\s\S]*?command="toggle-popover"/);
+  assert.match(html, /id="active-filters"/);
+  assert.match(style, /grid-template-columns:\s*260px minmax\(0,\s*1fr\)/);
+  assert.match(js, /setupInvokerFallback/);
+  assert.match(js, /Filters \(\$\{count\} active\)/);
+});
+
+test("architecture/index.html documents Cloudflare Workers webai.show hosting, COOP/COEP isolation, and Cross-Origin Storage", () => {
+  const html = readFileSync(join(ROOT, "architecture", "index.html"), "utf8");
+  const style = html.match(/<style>([\s\S]*?)<\/style>/i)?.[1] || "";
+
+  assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b/, "architecture/index.html CSS must use design tokens only");
+  assert.match(html, /Cloudflare Workers with Static Assets/);
+  assert.match(html, /https:\/\/webai\.show/);
+  assert.match(html, /Cross-Origin-Opener-Policy:\s*same-origin/);
+  assert.match(html, /Cross-Origin-Embedder-Policy:\s*require-corp/);
+  assert.match(html, /Cross-Origin Storage/);
+  assert.match(html, /navigator\.crossOriginStorage/);
+  assert.doesNotMatch(html, /<h2>Hosting: a static site on GitHub Pages<\/h2>/);
+  assert.doesNotMatch(html, /<h2>Isolation-header limits on GitHub Pages<\/h2>/);
 });

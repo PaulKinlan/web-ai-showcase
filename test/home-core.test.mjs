@@ -16,6 +16,7 @@ import {
   capabilityGroupsFor,
   CURATED,
   curatedFor,
+  DEFAULT_HOMEPAGE_SEARCH_K,
   densityLabel,
   esc,
   filterBuiltModels,
@@ -96,14 +97,18 @@ test("query URL round-trips through ?q= (bookmark/back-forward safe)", () => {
   assert.equal(readQuery("?foo=1&q=x").q, "x");
 });
 
-test("homepage search payload is always built-only + lexical (no model download)", () => {
+test("homepage search payload is always built-only + lexical and dynamically sizes k above built count", () => {
   const p = homepageSearchPayload("  transcribe  ");
   assert.equal(p.q, "transcribe");
   assert.deepEqual(p.filters, { status: ["built"] });
   assert.equal(p.mode, "lexical");
-  assert.ok(p.k > 0);
-  const p2 = homepageSearchPayload("x", { cursor: 60 });
-  assert.equal(p2.cursor, 60);
+  assert.ok(p.k >= DEFAULT_HOMEPAGE_SEARCH_K);
+  assert.ok(p.k > built.length, `default k (${p.k}) must exceed built count (${built.length}) to avoid silent truncation`);
+  const scaled = homepageSearchPayload("x", { builtCount: 2400 });
+  assert.ok(scaled.k >= 2650, `dynamic k (${scaled.k}) should scale above builtCount + headroom`);
+  const explicit = homepageSearchPayload("x", { k: 40, cursor: 60 });
+  assert.equal(explicit.k, 40);
+  assert.equal(explicit.cursor, 60);
 });
 
 test("esc neutralizes HTML/attribute injection", () => {
@@ -156,7 +161,22 @@ test("index corpus supports representative intent queries (built demos present +
   }
   const docs = index.docs || [];
   const builtDocs = docs.filter((d) => d.status === "built");
-  assert.ok(builtDocs.length > 0, "index has built docs");
+  assert.equal(
+    builtDocs.length,
+    built.length,
+    `search index built count (${builtDocs.length}) must match models.json built count (${built.length})`,
+  );
+  const indexedSlugs = new Set(builtDocs.map((d) => d.slug));
+  for (const m of built) {
+    assert.ok(indexedSlugs.has(m.slug), `built model missing from search index: ${m.slug}`);
+  }
+  const indexedModalities = new Set(builtDocs.map((d) => d.modality));
+  for (const m of built) {
+    assert.ok(indexedModalities.has(m.modality), `built modality missing from search index: ${m.modality}`);
+  }
+  for (const slug of ["gemma-4-e2b-it-qat-mobile-onnx", "beat-this-onnx", "prompt-injection-guard-small"]) {
+    assert.ok(indexedSlugs.has(slug), `Batch M2A built model missing from search index: ${slug}`);
+  }
 
   const textOf = (d) =>
     [d.name, d.blurb, d.unlocks, d.task, d.family, d.canonicalFamily, d.modality, d.hfId]

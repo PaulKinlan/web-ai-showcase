@@ -701,7 +701,7 @@ async function runSearch(replaceHistory) {
   try {
     const { result } = await client.request(
       METHOD.SEARCH,
-      homepageSearchPayload(q),
+      homepageSearchPayload(q, { builtCount: BUILT.length }),
       { channel: CHANNEL.SEARCH, signal: ac.signal },
     );
     lastSearchState = { res: result, q };

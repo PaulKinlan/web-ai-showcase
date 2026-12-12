@@ -12,9 +12,15 @@
 // modern-web-guidance retained + applied (ids): accessibility (combobox → listbox, aria-activedescendant,
 // role="status" aria-live count, ≥44px targets, :focus-visible, skip link), identify-inp-causes +
 // break-up-long-tasks (compute offloaded to the worker; input handler only posts a message; debounced),
-// performance (content-visibility on result rows; no main-thread scoring).
+// performance (content-visibility on result rows; no main-thread scoring), navigation-drawer +
+// declarative-dialog-popover-control + css-layout (responsive mobile [popover="auto"] filter drawer
+// triggered via commandfor/command Invoker Commands + setupInvokerFallback, removable active-filter chips).
 
+import { mountSiteShell, setupInvokerFallback } from "../lib/site-shell.js";
 import { QueueOverflowError, SupersededError, WorkerClient } from "../lib/worker-protocol.js";
+
+const siteShell = mountSiteShell({ active: "models", rootPrefix: "../" });
+if (!siteShell?.bar) setupInvokerFallback(document);
 
 const METHOD = {
   BUILD: "build",
@@ -40,6 +46,12 @@ const els = {
   embedBtn: $("embed-btn"),
   embedProg: $("embed-prog"),
   filters: $("filters"),
+  filtersDrawer: $("filters-drawer"),
+  filtersDrawerClose: $("filters-drawer-close"),
+  filtersDrawerApply: $("filters-drawer-apply"),
+  mobileFiltersBtn: $("mobile-filters-btn"),
+  activeFilters: $("active-filters"),
+  searchOptions: $("search-options"),
   clearFilters: $("clear-filters"),
   copyLink: $("copy-link"),
   sizeMin: $("f-size-min"),
@@ -57,6 +69,17 @@ const CHECKBOX_FACETS = [
   "relKind",
   "tier",
 ];
+
+const FACET_LABEL = {
+  status: "Availability",
+  task: "Task",
+  modality: "Modality",
+  runtime: "Runtime",
+  backend: "Backend",
+  license: "License",
+  relKind: "Lineage",
+  tier: "Priority",
+};
 
 // ── URL <-> state ───────────────────────────────────────────────────────────────────────────────────
 function readState() {
@@ -271,6 +294,9 @@ function renderResults(res) {
   els.count.textContent = `${res.total} model${res.total === 1 ? "" : "s"}${
     state.q ? ` for “${state.q}”` : ""
   }${semanticNote} · ${res.tookMs} ms`;
+  if (els.filtersDrawerApply) {
+    els.filtersDrawerApply.textContent = `Show ${res.total} result${res.total === 1 ? "" : "s"}`;
+  }
   els.q.setAttribute("aria-expanded", res.total > 0 ? "true" : "false");
 
   if (!res.hits.length) {
@@ -593,6 +619,139 @@ function updateFacetCounts(facets) {
   }
 }
 
+function collectActiveFilters(f) {
+  const active = [];
+  if (!f) return active;
+  if (f.device === "this-device") {
+    active.push({ key: "device", value: "this-device", label: "Runs on this device" });
+  }
+  for (const facet of CHECKBOX_FACETS) {
+    for (const val of f[facet] || []) {
+      active.push({ key: facet, value: val, label: `${FACET_LABEL[facet] || facet}: ${val}` });
+    }
+  }
+  if (f.sizeMinMB != null && !Number.isNaN(f.sizeMinMB)) {
+    active.push({ key: "sizeMinMB", value: f.sizeMinMB, label: `Min ${f.sizeMinMB} MB` });
+  }
+  if (f.sizeMaxMB != null && !Number.isNaN(f.sizeMaxMB)) {
+    active.push({ key: "sizeMaxMB", value: f.sizeMaxMB, label: `Max ${f.sizeMaxMB} MB` });
+  }
+  if (f.canonicalFamily) {
+    active.push({
+      key: "canonicalFamily",
+      value: f.canonicalFamily,
+      label: `Family: ${f.canonicalFamily}`,
+    });
+  }
+  return active;
+}
+
+function resetAllFilters() {
+  state.filters = {
+    status: [],
+    task: [],
+    modality: [],
+    runtime: [],
+    backend: [],
+    license: [],
+    relKind: [],
+    tier: [],
+  };
+  applyStateToControls();
+  runSearch(false);
+}
+
+function removeSingleFilter(item) {
+  if (item.key === "device") {
+    state.filters.device = undefined;
+  } else if (item.key === "sizeMinMB") {
+    state.filters.sizeMinMB = undefined;
+  } else if (item.key === "sizeMaxMB") {
+    state.filters.sizeMaxMB = undefined;
+  } else if (item.key === "canonicalFamily") {
+    state.filters.canonicalFamily = undefined;
+  } else if (Array.isArray(state.filters[item.key])) {
+    state.filters[item.key] = state.filters[item.key].filter((v) => v !== item.value);
+  }
+  applyStateToControls();
+  runSearch(false);
+}
+
+function renderActiveFilterChips() {
+  const active = collectActiveFilters(state.filters);
+  const count = active.length;
+  if (els.mobileFiltersBtn) {
+    els.mobileFiltersBtn.textContent = count > 0 ? `Filters (${count} active)` : "Filters";
+    els.mobileFiltersBtn.dataset.activeCount = String(count);
+  }
+  if (!els.activeFilters) return;
+  if (count === 0) {
+    els.activeFilters.replaceChildren();
+    els.activeFilters.hidden = true;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const item of active) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "active-chip";
+    chip.setAttribute("aria-label", `Remove filter ${item.label}`);
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = item.label;
+    const xSpan = document.createElement("span");
+    xSpan.className = "active-chip-x";
+    xSpan.setAttribute("aria-hidden", "true");
+    xSpan.textContent = "×";
+    chip.append(labelSpan, xSpan);
+    chip.addEventListener("click", () => removeSingleFilter(item));
+    frag.append(chip);
+  }
+  const clearChip = document.createElement("button");
+  clearChip.type = "button";
+  clearChip.className = "active-chip active-chip-clear";
+  clearChip.textContent = "Clear all";
+  clearChip.addEventListener("click", () => resetAllFilters());
+  frag.append(clearChip);
+  els.activeFilters.replaceChildren(frag);
+  els.activeFilters.hidden = false;
+}
+
+function setupResponsiveDrawer() {
+  const mq = window.matchMedia?.("(max-width: 760px)");
+  const syncViewport = () => {
+    const isMobile = Boolean(mq?.matches);
+    if (els.searchOptions) {
+      els.searchOptions.open = !isMobile;
+    }
+    if (!isMobile && els.filtersDrawer) {
+      try {
+        if (els.filtersDrawer.matches?.(":popover-open")) {
+          els.filtersDrawer.hidePopover?.();
+        }
+      } catch { /* fallback browser */ }
+      els.filtersDrawer.classList.remove(":popover-open");
+      els.mobileFiltersBtn?.setAttribute("aria-expanded", "false");
+    }
+  };
+  syncViewport();
+  mq?.addEventListener?.("change", syncViewport);
+
+  if (els.filtersDrawer) {
+    els.filtersDrawer.addEventListener("toggle", (event) => {
+      const isOpen = event.newState === "open";
+      els.mobileFiltersBtn?.setAttribute("aria-expanded", String(isOpen));
+      if (isOpen) {
+        els.filtersDrawerClose?.focus();
+      } else if (
+        els.filtersDrawer.contains(document.activeElement) ||
+        document.activeElement === document.body
+      ) {
+        els.mobileFiltersBtn?.focus();
+      }
+    });
+  }
+}
+
 function applyStateToControls() {
   els.q.value = state.q;
   els.mode.value = state.mode;
@@ -608,6 +767,7 @@ function applyStateToControls() {
       cb.checked = selected.has(cb.value);
     });
   }
+  renderActiveFilterChips();
 }
 
 // ── events ───────────────────────────────────────────────────────────────────────────────────────────
@@ -637,30 +797,20 @@ els.filters.addEventListener("change", (e) => {
     const set = new Set(state.filters[facet] || []);
     t.checked ? set.add(t.value) : set.delete(t.value);
     state.filters[facet] = [...set];
+    renderActiveFilterChips();
     runSearch(false);
   } else if (t === els.sizeMin || t === els.sizeMax) {
     state.filters.sizeMinMB = els.sizeMin.value === "" ? undefined : Number(els.sizeMin.value);
     state.filters.sizeMaxMB = els.sizeMax.value === "" ? undefined : Number(els.sizeMax.value);
+    renderActiveFilterChips();
     scheduleSearch();
   } else if (t === els.device) {
     state.filters.device = els.device.checked ? "this-device" : undefined;
+    renderActiveFilterChips();
     runSearch(false);
   }
 });
-els.clearFilters.addEventListener("click", () => {
-  state.filters = {
-    status: [],
-    task: [],
-    modality: [],
-    runtime: [],
-    backend: [],
-    license: [],
-    relKind: [],
-    tier: [],
-  };
-  applyStateToControls();
-  runSearch(false);
-});
+els.clearFilters.addEventListener("click", resetAllFilters);
 els.copyLink.addEventListener("click", async () => {
   writeState(true);
   try {
@@ -721,4 +871,5 @@ function showError(msg, retry) {
   }
 }
 
+setupResponsiveDrawer();
 boot();
