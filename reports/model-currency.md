@@ -1,9 +1,9 @@
 # Model + runtime currency audit
 
-Generated 2026-12-02T00:30:48.859Z by `scripts/audit-model-currency.mjs`.
+Generated 2026-12-12T20:32:33.250Z by `scripts/audit-model-currency.mjs`.
 
-- Built routes: **525** · scanned: **525** · unique HF repos health-checked: **678**
-  (521 cited · 499 weight-serving · 67 config/tokenizer-only)
+- Built routes: **526** · scanned: **526** · unique HF repos health-checked: **679**
+  (522 cited · 500 weight-serving · 67 config/tokenizer-only)
 - transformers.js shared pin: **3.7.5** · latest published: **4.3.2** (recent stable: 4.0.1, 4.1.0, 4.2.0, 4.3.0, 4.3.1, 4.3.2)
 - Local version overrides: `4.3.0` on 19 route(s), `4.2.0` on 2 route(s), `4.3.1` on 1 route(s), `4.3.2` on 7 route(s)
 - Checkpoint/pin findings: **17**
@@ -590,6 +590,7 @@ The transformers.js task a demo drives and the Hub `pipeline_tag` on the card ar
 - `4x-apisr-grl-gan-generator-onnx` (unknown, fp32): `Xenova/4x_APISR_GRL_GAN_generator-onnx`
 - `mnn-pocket-0-3b-onnx` (unknown, int8): `onnx-community/MNN-Pocket-0.3B-ONNX` · config-only: `onnx-community/MNN-Pocket-0.3B-ONNX`
 - `tinybert-address-autofill` (transformers.js, q8): no explicit model id in source · config-only: `rolf-mozilla/tinybert-address-autofill`
+- `glpn-nyu` (transformers.js, q8): `Xenova/glpn-nyu`, `onnx-community/rtdetr_v2_r18vd-ONNX`
 - `pixelsprite-canvas-v2` (raw-ort, fp16): `ihor-umanets/pixelsprite-canvas-v2`
 - `qwen3-5-0-8b` (transformers.js, q4f16): `onnx-community/Qwen3.5-0.8B-ONNX` · config-only: `onnx-community/Qwen3.5-0.8B-ONNX`
 - `chatterbox-turbo` (raw-ort, q4f16): `ResembleAI/chatterbox-turbo-ONNX` · config-only: `ResembleAI/chatterbox-turbo-ONNX`
