@@ -605,6 +605,7 @@ const LOCAL_ICON_SVG_HOSTS = new Set([
   "code.webai.show",
   "agent.webai.show",
   "charts.webai.show",
+  "ink-notes.webai.show",
 ]);
 
 const EXPECTED_SUBDOMAINS = Object.freeze({
@@ -1021,6 +1022,13 @@ const EXPECTED_SUBDOMAINS = Object.freeze({
     expectedMimes: ["image/*"],
     sampleLocalFile: "app.js",
   },
+  "ink-notes.webai.show": {
+    mount: "/showcases/ink-notes",
+    name: "Ink Notes — Curled-Page Dewarp & Handwritten Notebook Digitizer · Web AI Showcase",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    expectedMimes: ["image/png", "image/jpeg", "image/webp"],
+    sampleLocalFile: "app.js",
+  },
 });
 
 function makeSubdomainFixtureHandler(options = {}) {
@@ -1127,7 +1135,7 @@ test("SUBDOMAIN_APPS maps only the vetted Signature Showcases and enforces least
   }
   assert.deepEqual(
     cameraSelfHosts.sort(),
-    ["3d.webai.show", "coach.webai.show", "darkroom.webai.show", "erase.webai.show", "lens.webai.show", "motion.webai.show", "narrator.webai.show", "stickers.webai.show", "vault.webai.show"],
+    ["3d.webai.show", "coach.webai.show", "darkroom.webai.show", "erase.webai.show", "ink-notes.webai.show", "lens.webai.show", "motion.webai.show", "narrator.webai.show", "stickers.webai.show", "vault.webai.show"],
     "camera=(self) granted only to camera apps",
   );
   assert.deepEqual(

@@ -1036,6 +1036,20 @@ export const SUBDOMAIN_APPS = Object.freeze({
     permissionsPolicy: "camera=(), microphone=(), geolocation=()",
     fileHandlers: MAGIC_CANVAS_FILE_HANDLERS,
   }),
+  "ink-notes.webai.show": Object.freeze({
+    host: "ink-notes.webai.show",
+    slug: "ink-notes",
+    mount: "/showcases/ink-notes",
+    name: "Ink Notes — Curled-Page Dewarp & Handwritten Notebook Digitizer · Web AI Showcase",
+    shortName: "Ink Notes",
+    description:
+      "Zero-egress CPU WebAssembly handwritten notebook digitizer (~97.0 MB core pack, +3.55 MB optional TinyFix): flatten curled pages with UVDoc, edit DBNet line boxes, transcribe with TrOCR, proof with TinyFix via CSS.highlights, persist in OPFS, and export .md/.txt/.png/.webp/.json.",
+    themeColor: "#3f35e8",
+    backgroundColor: "#f9f8f4",
+    iconGlyph: "✒️",
+    permissionsPolicy: "camera=(self), microphone=(), geolocation=()",
+    fileHandlers: IMAGE_FILE_HANDLERS,
+  }),
 });
 
 const BLOCKED_SUBDOMAIN_SEGMENTS = new Set([
