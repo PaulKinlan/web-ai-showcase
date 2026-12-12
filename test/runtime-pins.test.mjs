@@ -35,6 +35,26 @@ let COPY_ROOT = null;
 let audit = null;
 // Shared, single-sourced gate helpers bound to the copy (see test/lib/runtime-pins-gate.mjs).
 let runGate, grepScan, writeBinaryProbe;
+// Memoized clean-tree gate run (deduplicates identical clean-tree --check invocations across tests).
+let cachedCleanGate = null;
+const getCleanGate = () => (cachedCleanGate ??= runGate());
+// Batched binary/text probe scan (one findPinsInBinaryFiles pass over 3 distinct probe files in scripts/).
+let cachedBinaryProbeHits = null;
+function getBinaryProbeHits() {
+  if (cachedBinaryProbeHits) return cachedBinaryProbeHits;
+  const pBin = writeBinaryProbe("scripts/__binary_pin_probe.mjs", "// probe: onnxruntime-web@1.99.0");
+  const pQuery = writeBinaryProbe("scripts/__binary_query_pin_probe.mjs", "// probe: onnxruntime-web@1.99.0?x=1");
+  const pText = join(COPY_ROOT, "scripts/__text_pin_probe.mjs");
+  writeFileSync(pText, "// probe: onnxruntime-web@1.99.0\n", "utf8");
+  try {
+    cachedBinaryProbeHits = audit.findPinsInBinaryFiles();
+  } finally {
+    rmSync(pBin, { force: true });
+    rmSync(pQuery, { force: true });
+    rmSync(pText, { force: true });
+  }
+  return cachedBinaryProbeHits;
+}
 
 before(async () => {
   COPY_ROOT = materializeIsolatedRepo();
@@ -168,57 +188,46 @@ test("POSITIVE DISCOVERY: the scan actually finds the known committed fixture UR
 });
 
 test("unit: findPinsInBinaryFiles finds a pin grep -I would skip (NUL byte)", () => {
-  const p = writeBinaryProbe("scripts/__binary_pin_probe.mjs", "// probe: onnxruntime-web@1.99.0");
-  try {
-    const hit = audit.findPinsInBinaryFiles().find((h) => h.file === "scripts/__binary_pin_probe.mjs");
-    assert.ok(hit, "NUL-byte probe must be reported by the binary pass");
-    assert.deepEqual(
-      hit.hits,
-      [{ label: "onnxruntime-web", versions: ["1.99.0"] }],
-      "the error must name the pattern and the version found",
-    );
-  } finally {
-    rmSync(p, { force: true });
-  }
+  const hit = getBinaryProbeHits().find((h) => h.file === "scripts/__binary_pin_probe.mjs");
+  assert.ok(hit, "NUL-byte probe must be reported by the binary pass");
+  assert.deepEqual(
+    hit.hits,
+    [{ label: "onnxruntime-web", versions: ["1.99.0"] }],
+    "the error must name the pattern and the version found",
+  );
 });
 
 test("unit: findPinsInBinaryFiles shares the whole-candidate discovery (query suffix not truncated)", () => {
   // The binary pass must use the SAME package-marker discovery as the text scans, so a query-suffixed
   // specifier inside a binary-classified file is captured in FULL (never truncated to its allowed base).
-  const p = writeBinaryProbe("scripts/__binary_query_pin_probe.mjs", "// probe: onnxruntime-web@1.99.0?x=1");
-  try {
-    const hit = audit.findPinsInBinaryFiles().find((h) => h.file === "scripts/__binary_query_pin_probe.mjs");
-    assert.ok(hit, "query-suffixed NUL-byte probe must be reported by the binary pass");
-    assert.deepEqual(
-      hit.hits,
-      [{ label: "onnxruntime-web", versions: ["1.99.0?x=1"] }],
-      "the binary pass must name the whole raw candidate, not a truncated prefix",
-    );
-  } finally {
-    rmSync(p, { force: true });
-  }
+  const hit = getBinaryProbeHits().find((h) => h.file === "scripts/__binary_query_pin_probe.mjs");
+  assert.ok(hit, "query-suffixed NUL-byte probe must be reported by the binary pass");
+  assert.deepEqual(
+    hit.hits,
+    [{ label: "onnxruntime-web", versions: ["1.99.0?x=1"] }],
+    "the binary pass must name the whole raw candidate, not a truncated prefix",
+  );
 });
 
 test("unit: findPinsInBinaryFiles is empty on the clean tree", () => {
-  assert.deepEqual(audit.findPinsInBinaryFiles(), []);
+  const nonProbeHits = getBinaryProbeHits().filter(
+    (h) =>
+      h.file !== "scripts/__binary_pin_probe.mjs" &&
+      h.file !== "scripts/__binary_query_pin_probe.mjs",
+  );
+  assert.deepEqual(nonProbeHits, [], "clean tree must have zero binary-file runtime pin hits");
 });
 
 test("unit: findPinsInBinaryFiles does not report text files (no false positives)", () => {
-  const p = join(COPY_ROOT, "scripts/__text_pin_probe.mjs");
-  writeFileSync(p, "// probe: onnxruntime-web@1.99.0\n", "utf8");
-  try {
-    assert.equal(
-      audit.findPinsInBinaryFiles().some((h) => h.file === "scripts/__text_pin_probe.mjs"),
-      false,
-      "text-file pins belong to the version/route scans, not the binary pass",
-    );
-  } finally {
-    rmSync(p, { force: true });
-  }
+  assert.equal(
+    getBinaryProbeHits().some((h) => h.file === "scripts/__text_pin_probe.mjs"),
+    false,
+    "text-file pins belong to the version/route scans, not the binary pass",
+  );
 });
 
 test("scripts/audit-model-currency.mjs --check succeeds on the clean tree", () => {
-  const result = runGate();
+  const result = getCleanGate();
   assert.equal(result.status, 0, result.stderr);
   assert.match(
     result.stdout,
@@ -255,10 +264,21 @@ test("operator manuals (AGENTS.md, CLAUDE.md, SKILL.md) reference transformers-v
 test("cdt: exact pin followed by a TAB byte stays green through the real GREP path", () => {
   const p = join(COPY_ROOT, "models/animegan-cartoonization/worker.js");
   const orig = readFileSync(p, "utf8");
-  writeFileSync(p, `${orig}\n// pin: onnxruntime-web@1.21.0\t(tab-separated exact pin)\n`, "utf8");
+  const tabLine = "// pin: onnxruntime-web@1.21.0\t(tab-separated exact pin)";
+  writeFileSync(p, `${orig}\n${tabLine}\n`, "utf8");
   try {
-    const result = runGate();
-    assert.equal(result.status, 0, `an exact pin followed by a TAB must stay green: ${result.stderr}`);
+    // Exercise the gate's REAL POSIX `grep -I -rnEo` binary with audit.ORT_PIN_PATTERN on the mutated file:
+    // if VERSION_TOKEN ever lost its literal TAB break, POSIX grep would capture `1.21.0\t(tab-separated`.
+    const raw = audit.grepScan(
+      ["-I", "-rnEo", audit.ORT_PIN_PATTERN, "models/animegan-cartoonization/worker.js"],
+      COPY_ROOT,
+    );
+    const hits = raw.trim().split("\n").filter(Boolean);
+    const lastHit = hits.at(-1) || "";
+    assert.ok(
+      lastHit.endsWith(":onnxruntime-web@1.21.0"),
+      `real POSIX grep must terminate the candidate on TAB (got ${JSON.stringify(lastHit)})`,
+    );
   } finally {
     writeFileSync(p, orig, "utf8");
   }
@@ -281,7 +301,7 @@ test("cdt: VERSION_TOKEN carries a literal TAB byte and no engine-divergent cons
 test("cdt: clean tree fingerprints reconcile exactly (gate green, 16 reviewed entries)", () => {
   const fps = JSON.parse(readFileSync(join(COPY_ROOT, "inventory/runtime-pin-prose-fingerprints.json"), "utf8"));
   assert.equal(fps.fingerprints.length, 16, "the reviewed set is exactly the 16 known prose lines");
-  const result = runGate();
+  const result = getCleanGate();
   assert.equal(result.status, 0, `clean tree must pass with fingerprints: ${result.stderr}`);
 });
 
@@ -320,7 +340,7 @@ test("cdt: committed prose fingerprints are in sync with a fresh regeneration (-
 // tier; these are the clean-tree floors that stay in the default suite.)
 
 test("vs2: clean tree — exactly 6 bound sites (floor), ledger reconciles, probe-tjs parameter row stays green", async () => {
-  const result = runGate();
+  const result = getCleanGate();
   assert.equal(result.status, 0, `clean tree must pass: ${result.stderr}`);
   // constantBound is an additive floor, never a mask for the legacy/literal counts.
   const allowlist = JSON.parse(readFileSync(join(COPY_ROOT, "scripts/runtime-pin-allowlist.json"), "utf8"));
@@ -333,7 +353,7 @@ test("vs2: clean tree — exactly 6 bound sites (floor), ledger reconciles, prob
 test("vs2: binding does not over-reach — tooling regex templates and parameter templates stay ledgered", () => {
   // The probe-tjs matrix template's usage must remain ledger-visible (row intact) and the gate
   // stays green because the row still matches.
-  const result = runGate();
+  const result = getCleanGate();
   assert.equal(result.status, 0, `probe-tjs parameter template must stay ledgered: ${result.stderr}`);
   const ledger = JSON.parse(readFileSync(join(COPY_ROOT, "inventory/runtime-pin-marker-ledger.json"), "utf8"));
   assert.equal(ledger.entries.length, 21, "ledger holds 21 rows after the 6 worker rows were removed");

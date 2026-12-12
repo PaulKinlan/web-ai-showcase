@@ -14,7 +14,13 @@ export function isAppShellCache(cacheName) {
 }
 
 export function isRuntimeCache(cacheName) {
-  return String(cacheName || "").startsWith("webai-runtime-");
+  const name = String(cacheName || "");
+  return (
+    name === "webai-runtime" ||
+    (name.startsWith("webai-runtime-") &&
+      name !== "webai-runtime-models" &&
+      !name.startsWith("webai-runtime-models-"))
+  );
 }
 
 export function isAppOrRuntimeCache(cacheName) {

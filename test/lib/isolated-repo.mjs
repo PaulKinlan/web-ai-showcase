@@ -31,13 +31,35 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Shell-quote a value for interpolation into a single shell pipeline. */
 export const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
+// Minimal committed-tree subset required by scripts/audit-model-currency.mjs (--check),
+// scripts/generate-prose-fingerprints.mjs, and the runtime-pin test suites. Archiving only these
+// paths skips ~118 MB of unrelated media/, reports/, showcases/, and test assets on every run.
+const ISOLATED_ARCHIVE_PATHS = [
+  "models",
+  "lib",
+  "public",
+  "scripts",
+  "search",
+  "models.json",
+  "sw.js",
+  "runtime-integrity.json",
+  "inventory/model-currency.json",
+  "inventory/runtime-pin-marker-ledger.json",
+  "inventory/runtime-pin-prose-fingerprints.json",
+  "package.json",
+  "AGENTS.md",
+  "CLAUDE.md",
+  ".agents/skills/web-ai-showcase/SKILL.md",
+];
+
 /**
- * Materialise a clean, immutable copy of the repository from the committed HEAD.
+ * Materialise a clean, immutable copy of the audit-relevant repository paths from committed HEAD.
  * The caller is responsible for removing the returned directory when done.
  */
 export function materializeIsolatedRepo() {
   const dir = mkdtempSync(join(tmpdir(), "web-ai-currency-"));
-  execSync(`git archive HEAD | tar -x -C ${shq(dir)}`, {
+  const archiveArgs = ISOLATED_ARCHIVE_PATHS.map(shq).join(" ");
+  execSync(`git archive HEAD -- ${archiveArgs} | tar -x -C ${shq(dir)}`, {
     cwd: ROOT,
     stdio: "pipe",
     maxBuffer: 64 * 1024 * 1024,

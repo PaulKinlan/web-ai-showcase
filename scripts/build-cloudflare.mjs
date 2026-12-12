@@ -299,30 +299,66 @@ export function formatSitemapXml(urls) {
   return `${lines.join("\n")}\n`;
 }
 
-export function formatLlmsTxt(payload) {
+export function formatLlmsTxt(payload, { showcases = null, subdomainApps = SUBDOMAIN_APPS } = {}) {
   const built = payload?.built || [];
   const counts = payload?.counts || { total: built.length, built: built.length, pending: 0, blocked: 0 };
   const taskCount = payload?.taskCount ?? new Set(built.map((m) => m.task).filter(Boolean)).size;
   const sections = orderedSections(built);
+
+  // Build Signature Showcase bullets dynamically from showcases/index.html cards (with fallback/completion
+  // from SUBDOMAIN_APPS when showcasesHtml is absent in minimal fixtures), instead of a stale hardcoded subset.
+  const rawShowcases = Array.isArray(showcases)
+    ? showcases
+    : Array.isArray(payload?.showcases)
+    ? payload.showcases
+    : [];
+  const signatureShowcases = [];
+  const seenShowcaseHrefs = new Set();
+  const cleanInline = (text) =>
+    String(text || "")
+      .replace(/<\/?code\b[^>]*>/gi, "`")
+      .replace(/<[^>]+>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  for (const s of rawShowcases) {
+    if (!s?.href || !String(s.path || "").startsWith("/showcases/")) continue;
+    const href = String(s.href);
+    if (seenShowcaseHrefs.has(href)) continue;
+    seenShowcaseHrefs.add(href);
+    signatureShowcases.push({
+      title: cleanInline(s.title || s.slug || href),
+      href,
+      description: cleanInline(s.description),
+      subdomain: s.subdomain || null,
+    });
+  }
+  for (const [host, app] of Object.entries(subdomainApps || {})) {
+    if (!app?.mount) continue;
+    const href = `${CANONICAL_ORIGIN}${app.mount.replace(/\/+$/, "")}/`;
+    if (seenShowcaseHrefs.has(href)) continue;
+    seenShowcaseHrefs.add(href);
+    signatureShowcases.push({
+      title: cleanInline(app.name || host),
+      href,
+      description: cleanInline(app.description),
+      subdomain: host,
+    });
+  }
+
   const lines = [
     "# Web AI Showcase",
     "",
     "> Interactive showcase of AI/ML models that run locally in a web browser via WebGPU, WebAssembly (WASM), Transformers.js, ONNX Runtime Web, WebLLM, and MediaPipe — no servers, no API keys, no uploads.",
     "",
     `- Built interactive demos: ${counts.built}`,
+    `- Signature interactive showcase apps: ${signatureShowcases.length}`,
     `- Catalogued browser-runnable model families: ${counts.total} (${counts.pending} pending, ${counts.blocked} blocked) across ${taskCount} tasks`,
     `- Canonical origin: ${CANONICAL_ORIGIN}/`,
     "",
     "## Key Endpoints",
     "",
     `- [Catalogue Home](${CANONICAL_ORIGIN}/): Grouped model browser, instant lexical search, and device-aware quick filters.`,
-    `- [Visual Showcases & Primitives](${CANONICAL_ORIGIN}/showcases/): Outcome-first 3:2 visual gallery of flagship demos plus copyable /lib/ Web AI building blocks.`,
-    `- [Interactive AI Vision Lens](${CANONICAL_ORIGIN}/showcases/ai-lens/): Tactile multi-model spotlight lens switching live between Depth Anything v2, YOLOS-Tiny, and Table Transformer.`,
-    `- [Privacy Screenshot & Document Redactor](${CANONICAL_ORIGIN}/showcases/privacy-redactor/): Local 2-stage PP-OCRv5 + DeBERTa-v3 PII screenshot redactor with pixel-destructive PNG export.`,
-    `- [Tactile Voice Memo Cassette Deck](${CANONICAL_ORIGIN}/showcases/voice-deck/): Offline 3-model audio deck chaining Silero VAD v5, Moonshine Base ASR, and Kokoro 82M TTS with physical spinning reels and analog VU/VAD meters.`,
-    `- [Document-to-Markdown & Table Scanner](${CANONICAL_ORIGIN}/showcases/doc-scanner/): Local 2-stage PP-OCRv5 Mobile + Table Transformer Structure scanner (~52 MB total) with cross-linked bounding boxes and Markdown, CSV, and JSON export.`,
-    `- [Local Hybrid Search & Rerank Workbench](${CANONICAL_ORIGIN}/showcases/rag-workbench/): Local 2-stage all-MiniLM-L6-v2 + MS MARCO MiniLM workbench (~46 MB total) featuring a 2D PCA semantic constellation canvas, 3-stage BM25-to-reranker rank-shift bump chart, and live RRF/alpha fusion.`,
-    `- [3D Parallax & Depth-Sandwiched Cutout Studio](${CANONICAL_ORIGIN}/showcases/cutout-studio/): Local 2-stage Apache-2.0 ORMBG + Depth Anything v2 studio (~71 MB WASM / ~94 MB WebGPU) for depth-sandwiched typography, click-to-focus synthetic bokeh, and die-cut PNG exports.`,
+    `- [Visual Showcases & Primitives](${CANONICAL_ORIGIN}/showcases/): Outcome-first 3:2 visual gallery of ${signatureShowcases.length} signature interactive apps plus copyable /lib/ Web AI building blocks.`,
     `- [Multi-Model Workflows Hub](${CANONICAL_ORIGIN}/workflows/): 260+ chained multi-model demos grouped by developer and business workflow.`,
     `- [Side-by-Side Model Arena](${CANONICAL_ORIGIN}/compare/): Live dual-worker in-browser model comparison on identical inputs.`,
     `- [Chrome Built-in AI (0 MB)](${CANONICAL_ORIGIN}/builtin-ai/): Browser-native Prompt, Summarizer, Translator, LanguageDetector, Writer, and Rewriter APIs with cross-browser fallbacks.`,
@@ -336,9 +372,16 @@ export function formatLlmsTxt(payload) {
     `- [Full Catalogue JSON](${CANONICAL_ORIGIN}/models.json): Complete catalogued universe (built, pending, and blocked).`,
     `- [Sitemap](${CANONICAL_ORIGIN}/sitemap.xml): XML sitemap of all staged HTML routes.`,
     "",
+    `## Signature Showcases (${signatureShowcases.length})`,
+    "",
+    ...signatureShowcases.map(
+      (s) =>
+        `- [${s.title}](${s.href})${s.description ? `: ${s.description}` : ""}`,
+    ),
+    "",
     "## Standalone Subdomain Apps",
     "",
-    ...Object.entries(SUBDOMAIN_APPS).map(
+    ...Object.entries(subdomainApps || {}).map(
       ([host, app]) =>
         `- [${app.name}](https://${host}/) (canonical: ${CANONICAL_ORIGIN}${app.mount}/): ${app.description}`,
     ),
@@ -627,7 +670,10 @@ export function buildCloudflareSite({
     stats,
   });
 
-  const llmsTxt = formatLlmsTxt(builtPayload);
+  const llmsTxt = formatLlmsTxt(builtPayload, {
+    showcases: newsletterFeed.showcases,
+    subdomainApps: SUBDOMAIN_APPS,
+  });
   stats.llmsBytes = writeGeneratedAsset({
     destPath: join(resolvedOut, "llms.txt"),
     relPosixPath: "llms.txt",

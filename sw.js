@@ -65,6 +65,16 @@ const RUNTIME_INTEGRITY = {
     "bytes": 581935,
     "policy": "verify-then-cache"
   },
+  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1": {
+    "sha256": "8d6716d9086f57c30a4bf367dba61b887593573c770c454465e8019b2703e743",
+    "bytes": 586230,
+    "policy": "verify-then-cache"
+  },
+  "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2": {
+    "sha256": "8b5a3171f8876bab2b1820a7d65eb87628e3d30bb5ea85b9dd398e76eb34decb",
+    "bytes": 587917,
+    "policy": "verify-then-cache"
+  },
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18": {
     "sha256": "e703794a5bf463579cf72ba56acc08f48d35d2b170120fcb8c20b95241ff1c6d",
     "bytes": 140244,
@@ -173,6 +183,26 @@ const RUNTIME_INTEGRITY = {
   "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.asyncify.wasm": {
     "sha256": "49871f5a4409519797e127440868a6d1923339d9185907f301a5b2a1d90af082",
     "bytes": 26861777,
+    "policy": "verify-then-cache"
+  },
+  "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.mjs": {
+    "sha256": "c57ca56328877353a575e51bbca6f18450027d6c9bf2307a2cb2c41363b4de9f",
+    "bytes": 24381,
+    "policy": "verify-then-cache"
+  },
+  "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.wasm": {
+    "sha256": "06ba057753da3847e4c24f02d91ab133455b0817c69a44993a9a53a2146df9e3",
+    "bytes": 14264838,
+    "policy": "verify-then-cache"
+  },
+  "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort.wasm.min.mjs": {
+    "sha256": "1617c813ada08592706d29a9963ab6258864dce4299bd402d2196bd648b63bfe",
+    "bytes": 50195,
+    "policy": "verify-then-cache"
+  },
+  "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort.webgpu.min.mjs": {
+    "sha256": "5dd65363be87d182ce0617665489cab4b78359cea9f04d813b2a423c9be651a1",
+    "bytes": 66543,
     "policy": "verify-then-cache"
   },
   "https://cdn.jsdelivr.net/npm/outetts@0.2.0/+esm": {

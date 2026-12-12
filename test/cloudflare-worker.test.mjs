@@ -1814,6 +1814,11 @@ test("buildCloudflareSite emits newsletter-feed.json from real showcases + model
     const llms = readFileSync(join(outDir, "llms.txt"), "utf8");
     assert.match(llms, /https:\/\/webai\.show\/newsletter\//);
     assert.doesNotMatch(llms, /\/admin\//);
+    const sigShowcases = showcases.filter((s) => s.path.startsWith("/showcases/"));
+    assert.match(llms, new RegExp(`^## Signature Showcases \\(${sigShowcases.length}\\)$`, "m"));
+    for (const s of sigShowcases) {
+      assert.ok(llms.includes(`](${s.href})`), `llms.txt must dynamically include signature showcase ${s.slug} (${s.href})`);
+    }
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

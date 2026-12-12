@@ -21,7 +21,7 @@
 // change when a pinned version changes.
 // No external import: Node's built-in node:fs/promises helpers accept import.meta.url-derived URLs directly.
 import { readFile, writeFile } from "node:fs/promises";
-const VERSIONS = ["3.7.5", "4.2.0", "4.3.0"];
+const VERSIONS = ["3.7.5", "4.2.0", "4.3.0", "4.3.1", "4.3.2"];
 // Assets the bundle needs but does NOT name through its public path, so the emitted-name scan misses
 // them. ort-wasm-simd-threaded.jsep.mjs is the Emscripten glue that loads the wasm; without it in the
 // manifest the worker treats it as unknown and never persists it, which breaks 3.7.5 routes offline.
@@ -157,7 +157,16 @@ for (const version of VERSIONS) {
 // Orthogonal third-party runtime: model workers import it directly rather than through
 // @huggingface/transformers, so the bundle scan above cannot see it. Listed explicitly, and a version
 // that grows new companion assets would fall to the unpinned path until it is added here.
-for (const asset of ORT_ASSETS) {
+// Additional 1.31.0-dev bundles loaded directly by showcases/live-captions/diarizer-worker.js
+// (Nemotron-3-Diarization ONNX uses opset 21 + MatMulNBits/RotaryEmbedding). Kept below line 126
+// so the split-marker assembly line fingerprints in inventory/runtime-pin-marker-ledger.json stay fixed.
+const EXTRA_ORT_ASSETS = [
+  "onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort.wasm.min.mjs",
+  "onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort.webgpu.min.mjs",
+  "onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.mjs",
+  "onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.wasm",
+];
+for (const asset of [...ORT_ASSETS, ...EXTRA_ORT_ASSETS]) {
   const url = `https://cdn.jsdelivr.net/npm/${asset}`;
   try {
     const assetRes = await fetch(url, { signal: AbortSignal.timeout(60000) });

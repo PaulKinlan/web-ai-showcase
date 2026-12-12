@@ -5,6 +5,8 @@ import {
   formatBytes,
   inferHuggingFaceModelId,
   inferModelId,
+  isAppOrRuntimeCache,
+  isRuntimeCache,
   matchesModelId,
   planLruEviction,
   sortDownloadedModels,
@@ -142,4 +144,42 @@ test("merges OPFS entries, sorts by LRU/recency/name, and plans least-recently-u
   assert.deepEqual(plan.evict.map((g) => g.slug), ["old-heavy"]);
   assert.equal(plan.reclaimBytes, 600_000_000);
   assert.equal(plan.remainingBytes, 700_000_000);
+});
+
+test("does not misclassify webai-runtime-models-v1 as a SW runtime cache", () => {
+  assert.equal(isRuntimeCache("webai-runtime-v1"), true);
+  assert.equal(isRuntimeCache("webai-runtime-v2"), true);
+  assert.equal(isRuntimeCache("webai-runtime"), true);
+  assert.equal(isRuntimeCache("webai-runtime-models-v1"), false);
+  assert.equal(isAppOrRuntimeCache("webai-runtime-models-v1"), false);
+  assert.equal(isAppOrRuntimeCache("webai-runtime-v1"), true);
+
+  const magicTouchUrl =
+    "https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite";
+  const ortWasmUrl =
+    "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort-wasm-simd-threaded.wasm";
+
+  const inv = buildStorageInventory({
+    records: [],
+    cacheEntries: [
+      { cacheName: "webai-runtime-models-v1", url: magicTouchUrl, bytes: 6_227_884 },
+      { cacheName: "webai-runtime-v1", url: ortWasmUrl, bytes: 12_666_427 },
+    ],
+    models: [
+      {
+        modelUrl: magicTouchUrl,
+        title: "Interactive Segmenter (MagicTouch)",
+        slug: "interactive-segmenter",
+        sizeMB: 6.2,
+      },
+    ],
+  });
+
+  assert.equal(inv.downloaded.length, 1);
+  assert.equal(inv.downloaded[0].slug, "interactive-segmenter");
+  assert.equal(inv.downloaded[0].knownBytes, 6_227_884);
+  assert.equal(inv.runtimeEntries.length, 1);
+  assert.equal(inv.runtimeEntries[0].url, ortWasmUrl);
+  assert.equal(inv.runtimeKnownBytes, 12_666_427);
+  assert.equal(inv.totalKnownBytes, 6_227_884);
 });

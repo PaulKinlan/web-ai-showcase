@@ -14,17 +14,25 @@ import { fileURLToPath } from "node:url";
 import {
   _resetCosMemoryState,
   COS_HASH_CACHE_NAME,
+  fromCosHashCacheKey,
   getCosHandle,
   getCrossOriginStorageStatus,
   installCrossOriginCacheBridge,
+  isCosHashMetadataResponse,
   isCrossOriginStorageSupported,
+  isRuntimeCacheName,
   isShareableModelCacheName,
   isShareableModelUrl,
+  listCosHashEntries,
   normalizeSha256,
+  openRawCache,
   parseGitLfsPointerSha256,
+  readCosHashRecord,
   resolveMediaPipeModelAsset,
   resolveUrlSha256,
+  toCosHashCacheKey,
   toHuggingFaceRawUrl,
+  writeCosHashRecord,
 } from "../lib/cross-origin-storage.mjs";
 import { fetchCachedModel, createTransformersCustomCache, listOpfsEntries } from "../lib/model-store.mjs";
 import { assetUrl, prefetchModel } from "../lib/model-prefetch.mjs";
@@ -175,8 +183,12 @@ function createMemoryCaches() {
         },
       };
     },
-    async match(req) {
+    async match(req, opts) {
       const key = typeof req === "string" ? req : req?.url;
+      if (opts?.cacheName) {
+        const map = buckets.get(opts.cacheName);
+        return map?.has(key) ? map.get(key).clone() : undefined;
+      }
       for (const map of buckets.values()) {
         if (map.has(key)) return map.get(key).clone();
       }
@@ -301,9 +313,13 @@ test("URL eligibility, LFS pointer parsing, and HF /raw/ Range trust boundary", 
 
   assert.equal(isShareableModelCacheName("transformers-cache"), true);
   assert.equal(isShareableModelCacheName("webllm/model"), true);
+  assert.equal(isShareableModelCacheName("webai-runtime-models-v1"), true);
   assert.equal(isShareableModelCacheName("webai-shell-v1"), false);
   assert.equal(isShareableModelCacheName("webai-runtime-v1"), false);
+  assert.equal(isShareableModelCacheName("webai-runtime-v2"), false);
   assert.equal(isShareableModelCacheName(COS_HASH_CACHE_NAME), false);
+  assert.equal(isRuntimeCacheName("webai-runtime-v1"), true);
+  assert.equal(isRuntimeCacheName("webai-runtime-models-v1"), false);
 
   const hfResolve = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx";
   assert.equal(isShareableModelUrl(hfResolve), true);
@@ -415,7 +431,8 @@ test("two-origin CacheStorage bridge shares weights via COS with zero local dupl
   assert.equal(cosStore.blobs.size, 1);
   assert.deepEqual(cosStore.blobs.get(digest).bytes, payload);
   assert.equal(cosStore.calls.creates[0].origins, "*");
-  assert.equal(cachesA._buckets.get(COS_HASH_CACHE_NAME).has(modelUrl), true);
+  assert.equal(cachesA._buckets.get(COS_HASH_CACHE_NAME).has(toCosHashCacheKey(modelUrl)), true);
+  assert.equal(cachesA._buckets.get(COS_HASH_CACHE_NAME).has(modelUrl), false, "COS index must use isolated key so raw caches.match(modelUrl) never collides");
 
   // App-shell & runtime caches are NOT bridged.
   const shellCacheA = await cachesA.open("webai-shell-v1");
@@ -441,11 +458,11 @@ test("two-origin CacheStorage bridge shares weights via COS with zero local dupl
 
   // Allow fire-and-forget writeCosHashRecord from readFromCos to settle.
   await new Promise((r) => setTimeout(r, 15));
-  assert.equal(cachesB._buckets.get(COS_HASH_CACHE_NAME).has(modelUrl), true);
+  assert.equal(cachesB._buckets.get(COS_HASH_CACHE_NAME).has(toCosHashCacheKey(modelUrl)), true);
 
   // Delete cleans local index cleanly.
   assert.equal(await cacheB.delete(modelUrl), true);
-  assert.equal(cachesB._buckets.get(COS_HASH_CACHE_NAME).has(modelUrl), false);
+  assert.equal(cachesB._buckets.get(COS_HASH_CACHE_NAME).has(toCosHashCacheKey(modelUrl)), false);
 
   // Fallback on COS QuotaExceededError / NotAllowedError -> falls back cleanly to raw local cache.
   _resetCosMemoryState();
@@ -698,6 +715,211 @@ test("model-store, model-prefetch, MediaPipe, model-cache, and storage-core inte
   // Suppress unused warning on assetUrl & mpCachesB
   assert.ok(mpCachesB);
   assert.match(assetUrl("a/b", "main", "c.onnx"), /\/resolve\/main\/c\.onnx$/);
+});
+
+test("global caches.match() resolves COS binary/JSON assets and NEVER returns webai-cos-hashes-v1 metadata", async () => {
+  _resetCosMemoryState();
+  const cosStore = createSpecCosStore({ mode: "getFileHandle" });
+  const nav = { crossOriginStorage: cosStore.cos };
+  const onnxUrl = "https://huggingface.co/minishlab/potion-base-8M/resolve/main/onnx/model.onnx";
+  const vocabUrl = "https://huggingface.co/onnx-community/mms-tts-aka-ONNX/resolve/main/vocab.json";
+  const onnxBytes = new Uint8Array([0x08, 0x09, 0x12, 0x07, 0x70, 0x79, 0x74, 0x6f, 0x72, 0x63, 0x68]);
+  const vocabJson = JSON.stringify({ a: 1, b: 2, e: 3 });
+  const vocabBytes = new TextEncoder().encode(vocabJson);
+  const onnxSha = sha256Hex(onnxBytes);
+  const vocabSha = sha256Hex(vocabBytes);
+
+  const cachesImpl = createMemoryCaches();
+  const scope = { caches: cachesImpl, navigator: nav, fetch: async () => ({ ok: false, status: 404 }) };
+  assert.equal(installCrossOriginCacheBridge(scope), true);
+
+  // Store via bridged caches.open() -> bytes live in COS, metadata in webai-cos-hashes-v1.
+  const tjsCache = await cachesImpl.open("transformers-cache");
+  await tjsCache.put(
+    onnxUrl,
+    new Response(onnxBytes, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(onnxBytes.byteLength),
+        "x-linked-etag": `"${onnxSha}"`,
+      },
+    }),
+  );
+  await tjsCache.put(
+    vocabUrl,
+    new Response(vocabBytes, {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Content-Length": String(vocabBytes.byteLength) },
+    }),
+  );
+
+  // Global caches.match(url) resolves the REAL binary ONNX & vocab JSON from COS (never JSON metadata).
+  const matchedOnnx = await cachesImpl.match(onnxUrl);
+  assert.ok(matchedOnnx);
+  assert.equal(isCosHashMetadataResponse(matchedOnnx), false);
+  assert.equal(matchedOnnx.headers.get("X-WebAI-Cache"), "cross-origin-storage");
+  assert.deepEqual(new Uint8Array(await matchedOnnx.arrayBuffer()), onnxBytes);
+
+  const matchedVocab = await cachesImpl.match(vocabUrl);
+  assert.ok(matchedVocab);
+  assert.equal(isCosHashMetadataResponse(matchedVocab), false);
+  assert.deepEqual(await matchedVocab.json(), { a: 1, b: 2, e: 3 });
+
+  // Scoped caches.match(url, { cacheName: "transformers-cache" }) also resolves COS cleanly.
+  const scopedOnnx = await cachesImpl.match(onnxUrl, { cacheName: "transformers-cache" });
+  assert.ok(scopedOnnx);
+  assert.deepEqual(new Uint8Array(await scopedOnnx.arrayBuffer()), onnxBytes);
+
+  // Evict underlying COS blobs -> global caches.match() MUST return undefined (NEVER metadata JSON!).
+  cosStore.blobs.delete(onnxSha);
+  cosStore.blobs.delete(vocabSha);
+  assert.equal(await cachesImpl.match(onnxUrl), undefined);
+  assert.equal(await cachesImpl.match(vocabUrl), undefined);
+
+  // Even if a pre-fix legacy bare-URL metadata entry exists in webai-cos-hashes-v1 AND COS is evicted,
+  // global caches.match() must skip the metadata cache and either return a real cache entry or undefined.
+  const legacyUrl = "https://huggingface.co/paperweight/tinyfix/resolve/main/model.onnx";
+  const legacySha = "c".repeat(64);
+  const rawMetaCache = await openRawCache(COS_HASH_CACHE_NAME, cachesImpl);
+  await rawMetaCache.put(
+    legacyUrl,
+    new Response(JSON.stringify({ url: legacyUrl, sha256: legacySha, bytes: 42, store: "cos" }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "X-WebAI-COS-SHA256": legacySha,
+        "X-WebAI-COS-Store": "cos",
+      },
+    }),
+  );
+  // 1) No other cache holds legacyUrl -> must return undefined, NEVER the metadata JSON.
+  assert.equal(await cachesImpl.match(legacyUrl), undefined);
+  // 2) Legacy record is still readable by readCosHashRecord / listCosHashEntries and self-heals on write.
+  const legacyRec = await readCosHashRecord(legacyUrl, cachesImpl);
+  assert.equal(legacyRec?.sha256, legacySha);
+  assert.ok((await listCosHashEntries(cachesImpl)).some((e) => e.url === legacyUrl));
+  // 3) If another real cache holds actual binary bytes for legacyUrl, global caches.match() returns the real bytes.
+  const realFallbackBytes = new Uint8Array([77, 88, 99]);
+  const rawFallbackCache = await openRawCache("tinyfix-cache", cachesImpl);
+  await rawFallbackCache.put(legacyUrl, new Response(realFallbackBytes, { status: 200 }));
+  const fallbackHit = await cachesImpl.match(legacyUrl);
+  assert.ok(fallbackHit);
+  assert.equal(isCosHashMetadataResponse(fallbackHit), false);
+  assert.deepEqual(new Uint8Array(await fallbackHit.arrayBuffer()), realFallbackBytes);
+  // 4) Writing via writeCosHashRecord self-heals by removing the legacy bare-URL key.
+  await writeCosHashRecord(legacyUrl, { sha256: legacySha, bytes: 42 }, cachesImpl);
+  assert.equal(cachesImpl._buckets.get(COS_HASH_CACHE_NAME).has(legacyUrl), false);
+  assert.equal(cachesImpl._buckets.get(COS_HASH_CACHE_NAME).has(toCosHashCacheKey(legacyUrl)), true);
+  assert.equal(fromCosHashCacheKey(toCosHashCacheKey(legacyUrl)), legacyUrl);
+
+  // Even when COS bridge is NOT installed (e.g., COS disabled on a later visit), isolated keys mean
+  // raw caches.match(url) never collides with webai-cos-hashes-v1.
+  const unbridgedCaches = createMemoryCaches();
+  await writeCosHashRecord(onnxUrl, { sha256: onnxSha, bytes: onnxBytes.byteLength }, unbridgedCaches);
+  assert.equal(await unbridgedCaches.match(onnxUrl), undefined);
+});
+
+test("webai-runtime-models-v1 is treated as a shareable model cache (not a SW runtime cache)", async () => {
+  _resetCosMemoryState();
+  const cosStore = createSpecCosStore({ mode: "getFileHandle" });
+  const nav = { crossOriginStorage: cosStore.cos };
+  const tfliteUrl =
+    "https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite";
+  const tfliteBytes = new Uint8Array([10, 20, 30, 40, 50, 60]);
+
+  const cachesImpl = createMemoryCaches();
+  installCrossOriginCacheBridge({ caches: cachesImpl, navigator: nav, fetch: async () => ({ ok: false, status: 404 }) });
+
+  // Bridging webai-runtime-models-v1 shares weights via COS while webai-runtime-v1 stays unbridged.
+  const segCache = await cachesImpl.open("webai-runtime-models-v1");
+  await segCache.put(tfliteUrl, new Response(tfliteBytes, { status: 200 }));
+  assert.equal(cachesImpl._buckets.get("webai-runtime-models-v1").size, 0, "webai-runtime-models-v1 should bridge into COS");
+  const segHit = await segCache.match(tfliteUrl);
+  assert.equal(segHit.headers.get("X-WebAI-Cache"), "cross-origin-storage");
+  assert.deepEqual(new Uint8Array(await segHit.arrayBuffer()), tfliteBytes);
+
+  // Without COS (origin-local CacheStorage): model-cache recordValidated / inspectModel / clearModelCache
+  // must recognize webai-runtime-models-v1 and ignore webai-runtime-v1.
+  const localCaches = createMemoryCaches();
+  const rawSeg = await localCaches.open("webai-runtime-models-v1");
+  await rawSeg.put(
+    tfliteUrl,
+    new Response(tfliteBytes, {
+      status: 200,
+      headers: { "content-length": String(tfliteBytes.byteLength) },
+    }),
+  );
+  const rawSwRuntime = await localCaches.open("webai-runtime-v1");
+  await rawSwRuntime.put(
+    "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.wasm.min.mjs",
+    new Response("wasm", { status: 200, headers: { "content-length": "4" } }),
+  );
+
+  const oldSelf = globalThis.self;
+  const oldCaches = globalThis.caches;
+  const oldNav = globalThis.navigator;
+  const oldIndexedDB = globalThis.indexedDB;
+  const idbRecords = new Map();
+  globalThis.self = globalThis;
+  globalThis.caches = localCaches;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  globalThis.indexedDB = {
+    open: () => {
+      const req = {};
+      queueMicrotask(() => {
+        req.result = {
+          close() {},
+          transaction: () => {
+            const tx = {
+              objectStore: () => ({
+                get: (k) => {
+                  const r = {};
+                  queueMicrotask(() => { r.result = idbRecords.get(k) ?? null; r.onsuccess?.(); queueMicrotask(() => tx.oncomplete?.()); });
+                  return r;
+                },
+                put: (rec) => { idbRecords.set(rec.key, rec); queueMicrotask(() => tx.oncomplete?.()); },
+                delete: (k) => { idbRecords.delete(k); queueMicrotask(() => tx.oncomplete?.()); },
+              }),
+            };
+            return tx;
+          },
+        };
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+  try {
+    await recordValidated({
+      key: "mediapipe::interactive_segmenter/magic_touch::fp32",
+      modelId: "interactive_segmenter/magic_touch",
+      runtime: "mediapipe",
+      dtype: "fp32",
+      revision: "gen1",
+    });
+    const inspected = await inspectModel({ key: "mediapipe::interactive_segmenter/magic_touch::fp32", timeoutMs: 250 });
+    assert.equal(inspected.state, "current");
+    assert.deepEqual(inspected.record.files, [tfliteUrl]);
+    assert.deepEqual(inspected.record.cacheNames, ["webai-runtime-models-v1"]);
+    assert.equal(inspected.record.totalBytes, tfliteBytes.byteLength);
+
+    const cleared = await clearModelCache(
+      "interactive_segmenter/magic_touch",
+      "mediapipe::interactive_segmenter/magic_touch::fp32",
+    );
+    assert.equal(cleared, 1);
+    assert.equal(localCaches._buckets.get("webai-runtime-models-v1").size, 0);
+    assert.equal(localCaches._buckets.get("webai-runtime-v1").size, 1, "clearModelCache must leave SW webai-runtime-v1 untouched");
+  } finally {
+    if (oldSelf === undefined) delete globalThis.self;
+    else globalThis.self = oldSelf;
+    if (oldCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = oldCaches;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: oldNav });
+    if (oldIndexedDB === undefined) delete globalThis.indexedDB;
+    else globalThis.indexedDB = oldIndexedDB;
+  }
 });
 
 test("100% of model workers are wired to Cross-Origin Storage, sw.js is excluded, and show-code slices stay intact", () => {

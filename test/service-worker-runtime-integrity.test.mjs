@@ -558,3 +558,26 @@ test("a library url with a query string is still verified rather than treated as
   assert.equal(networkCalls, 1);
   assert.equal(calls.fetch, 1);
 });
+
+// Drift guard: every allowlisted @huggingface/transformers version (shared + local overrides)
+// must be hashed in runtime-integrity.json so new override versions never silently fall back
+// to unverified, uncached pass-through in sw.js.
+test("every allowlisted @huggingface/transformers version (shared + allowedLocalOverrides) is hashed in runtime-integrity.json", () => {
+  const allowlist = JSON.parse(
+    readFileSync(new URL("../scripts/runtime-pin-allowlist.json", import.meta.url), "utf8"),
+  );
+  const versions = [
+    allowlist.transformers.shared,
+    ...(allowlist.transformers.allowedLocalOverrides || []).map((entry) => entry.version),
+  ];
+  assert.ok(versions.length >= 2, "expected shared + override versions in runtime-pin-allowlist.json");
+  for (const version of versions) {
+    const url = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${version}`;
+    const entry = MANIFEST.urls[url];
+    assert.ok(
+      entry && typeof entry.sha256 === "string" && /^[0-9a-f]{64}$/.test(entry.sha256),
+      `allowlisted @huggingface/transformers@${version} is missing from runtime-integrity.json — add it to scripts/runtime-integrity.mjs and regenerate`,
+    );
+    assert.equal(entry.policy, "verify-then-cache");
+  }
+});
