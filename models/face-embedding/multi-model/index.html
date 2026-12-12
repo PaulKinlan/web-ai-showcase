@@ -34,8 +34,8 @@
             <div class="face-frame" style="inline-size:64px;aspect-ratio:1/1;flex:0 0 auto"><canvas class="face-canvas" id="cropA" width="80" height="80" aria-label="Cropped face A"></canvas></div>
           </div>
           <div class="sample-strip" id="samplesA" aria-label="Choose Photo A">
-            <img class="sample-thumb active" src="../scene-a.jpg" data-src="../scene-a.jpg" alt="Scene with a person A" tabindex="0" role="button" />
-            <img class="sample-thumb" src="../scene-c.jpg" data-src="../scene-c.jpg" alt="Scene with a person C" tabindex="0" role="button" />
+            <img class="sample-thumb active" src="../person-a-1.jpg" data-src="../person-a-1.jpg" alt="Portrait of person A in a scene" tabindex="0" role="button" />
+            <img class="sample-thumb" src="../person-c.jpg" data-src="../person-c.jpg" alt="Portrait of person C" tabindex="0" role="button" />
           </div>
           <div class="dropzone" id="dropA" tabindex="0" role="button" aria-label="Upload or drop a photo for A"><span id="dropTextA">Drop / choose your own</span><input type="file" id="fileA" accept="image/*" hidden /></div>
         </div>
@@ -47,8 +47,8 @@
             <div class="face-frame" style="inline-size:64px;aspect-ratio:1/1;flex:0 0 auto"><canvas class="face-canvas" id="cropB" width="80" height="80" aria-label="Cropped face B"></canvas></div>
           </div>
           <div class="sample-strip" id="samplesB" aria-label="Choose Photo B">
-            <img class="sample-thumb active" src="../scene-c.jpg" data-src="../scene-c.jpg" alt="Scene with a person C" tabindex="0" role="button" />
-            <img class="sample-thumb" src="../scene-a.jpg" data-src="../scene-a.jpg" alt="Scene with a person A" tabindex="0" role="button" />
+            <img class="sample-thumb active" src="../person-c.jpg" data-src="../person-c.jpg" alt="Portrait of person C" tabindex="0" role="button" />
+            <img class="sample-thumb" src="../person-a-2.jpg" data-src="../person-a-2.jpg" alt="Second photo of person A in a wider scene" tabindex="0" role="button" />
           </div>
           <div class="dropzone" id="dropB" tabindex="0" role="button" aria-label="Upload or drop a photo for B"><span id="dropTextB">Drop / choose your own</span><input type="file" id="fileB" accept="image/*" hidden /></div>
         </div>
@@ -80,11 +80,10 @@
       import { cosine, FACE_EMBED_CSS, FaceEmbedEngine, renderGauge, toBitmap, urlToBitmap, verdict }
         from "../face-embed.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      import { createVisionTask } from "/web-ai-showcase/lib/mediapipe.js";
+      import { loadFaceDetectorWorker, detScore } from "/web-ai-showcase/models/face-detector/facedet.js";
       const style = document.createElement("style"); style.textContent = FACE_EMBED_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new FaceEmbedEngine();
-      const BLAZEFACE = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
       const state = { A: null, B: null };
       let detector = null, detPromise = null;
 
@@ -120,20 +119,34 @@
         onReady: () => { $("run").disabled = false; if (autoRun) $("run").click(); },
       });
 
+      // Both FaceDetector and FaceNet run OFF the main thread in dedicated workers
+      // (modern-web-guidance: break-up-long-tasks, schedule-tasks-by-priority, identify-inp-causes).
       async function ensureDetector() {
         if (detector) return detector;
-        detPromise ??= createVisionTask({ taskClass: "FaceDetector", modelUrl: BLAZEFACE, options: { runningMode: "IMAGE", minDetectionConfidence: 0.5 } });
-        $("detStatus").textContent = "Loading FaceDetector (BlazeFace, ~230 KB)…";
-        detector = await detPromise; $("detStatus").textContent = "FaceDetector ready (" + (detector.__delegate || "CPU") + ").";
-        return detector;
+        if (!detPromise) {
+          $("detStatus").classList.remove("err", "ok");
+          $("detStatus").textContent = "Loading FaceDetector (BlazeFace, ~230 KB)…";
+          detPromise = loadFaceDetectorWorker().then((d) => {
+            detector = d;
+            $("detStatus").textContent = "FaceDetector ready (" + (detector.delegate || "CPU") + ").";
+            return detector;
+          }).catch((err) => {
+            detPromise = null;
+            $("detStatus").textContent = "FaceDetector failed: " + err.message;
+            $("detStatus").classList.add("err");
+            throw err;
+          });
+        }
+        return detPromise;
       }
+      window.addEventListener("pagehide", () => { detector?.close?.(); });
 
       // Detect the largest face, crop to it (with margin), return an ImageBitmap of the crop + the box.
       async function detectCrop(side) {
         const det = await ensureDetector();
         const bmp = state[side].bmp;
-        const res = det.detect(bmp);
-        const dets = res.detections || [];
+        const res = await det.detectImage(bmp);
+        const dets = (res.detections || []).filter((d) => detScore(d) >= 0.5);
         if (!dets.length) { state[side].box = null; drawScene("scene" + side, await createImageBitmap(bmp), null); return { faces: 0, crop: null }; }
         // Largest box.
         let best = dets[0];
@@ -149,7 +162,7 @@
         // Draw the crop preview.
         const cc = $("crop" + side); cc.getContext("2d").drawImage(bmp, sx, sy, sw, sh, 0, 0, cc.width, cc.height);
         const cropBmp = await createImageBitmap(bmp, sx, sy, sw, sh);
-        return { faces: dets.length, crop: cropBmp, delegate: det.__delegate };
+        return { faces: dets.length, crop: cropBmp, delegate: det.delegate };
       }
 
       $("run").addEventListener("click", async () => {

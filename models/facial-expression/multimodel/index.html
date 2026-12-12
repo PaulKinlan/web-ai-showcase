@@ -65,8 +65,7 @@
     <script type="module">
       import { FaceEngine, fileToDataURL, renderEmotionBars, emotionEmoji, FACE_CSS } from "../face.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
-      import { createVisionTask } from "/web-ai-showcase/lib/mediapipe.js";
-      import { FaceDetectorTask, MODEL_URL, detScore } from "/web-ai-showcase/models/face-detector/facedet.js";
+      import { loadFaceDetectorWorker, detScore } from "/web-ai-showcase/models/face-detector/facedet.js";
       const style = document.createElement("style"); style.textContent = FACE_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
       const engine = new FaceEngine();
@@ -95,15 +94,16 @@
       file.addEventListener("change", () => file.files[0] && handleFile(file.files[0]));
       drop.addEventListener("drop", e => { const f = e.dataTransfer?.files?.[0]; if (f && f.type.startsWith("image/")) handleFile(f); });
 
-      // load MediaPipe FaceDetector (separate small model)
-      (async () => {
+      // Load MediaPipe FaceDetector OFF the main thread in its dedicated worker
+      // (modern-web-guidance: break-up-long-tasks, schedule-tasks-by-priority, identify-inp-causes).
+      const detReady = (async () => {
         $("detStatus").textContent = "Loading FaceDetector (BlazeFace, ~230 KB)…";
         try {
-          const task = await createVisionTask({ taskClass: "FaceDetector", modelUrl: MODEL_URL, options: { runningMode: "IMAGE" } });
-          detector = new FaceDetectorTask(task);
+          detector = await loadFaceDetectorWorker();
           $("detStatus").textContent = `FaceDetector ready (${detector.delegate}).`; $("detStatus").classList.add("ok");
         } catch (e) { $("detStatus").textContent = "FaceDetector failed: " + e.message; $("detStatus").classList.add("err"); }
       })();
+      window.addEventListener("pagehide", () => { detector?.close?.(); });
 
       createModelLoader({
         mount: $("model-loader"),
@@ -115,14 +115,15 @@
 
       $("run").addEventListener("click", async () => {
         if (!currentImg) { setStatus("Choose a photo first.", "err"); return; }
-        if (!detector) { setStatus("FaceDetector not ready yet.", "err"); return; }
         $("run").disabled = true; setStatus("Detecting face…");
         try {
+          if (!detector) await detReady;
+          if (!detector) { setStatus("FaceDetector not ready yet.", "err"); return; }
           const t0 = performance.now();
           const { detections } = await detector.detectImage(currentImg);
           const dMs = Math.round(performance.now() - t0);
           $("rFaces").textContent = detections.length; $("rDet").textContent = dMs + " ms"; $("readout").hidden = false;
-          if (!detections.length) { drawSource(currentImg, null); setStatus("No face detected — try another photo. (Emotion read skipped.)", "err"); $("run").disabled = false; return; }
+          if (!detections.length) { drawSource(currentImg, null); setStatus("No face detected — try another photo. (Emotion read skipped.)", "err"); return; }
           // pick the highest-confidence face, pad the box, crop
           const best = detections.sort((a, b) => detScore(b) - detScore(a))[0];
           const bb = best.boundingBox;

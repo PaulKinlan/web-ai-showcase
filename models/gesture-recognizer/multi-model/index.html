@@ -77,12 +77,12 @@
 
     <script type="module">
       import { createGestureWorker, HAND_CONNECTIONS, MODEL_URL as GEST_URL, gestureLabel } from "../gesture.js";
-      import { FaceTask, MODEL_URL as FACE_URL, faceConnections, drawFaces, LANDMARK_CSS } from "../../face-landmarker/face.js";
-      import { createVisionTask } from "/web-ai-showcase/lib/mediapipe.js";
+      import { FaceWorkerClient, MODEL_URL as FACE_URL, faceConnections, drawFaces, LANDMARK_CSS } from "../../face-landmarker/face.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       const style = document.createElement("style"); style.textContent = LANDMARK_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
-      // GestureRecognizer runs OFF the main thread (worker); FaceLandmarker (a separate model) stays on-thread.
+      // Both GestureRecognizer and FaceLandmarker run OFF the main thread in dedicated workers
+      // (modern-web-guidance: break-up-long-tasks, schedule-tasks-by-priority, identify-inp-causes).
       let rec = null, face = null, conns = null, currentImg = null, camOn = false, rafId = null, usingRvfc = false;
       let busy = false, imgSeq = 0, camInFlight = null;
       const uploadFile = $("uploadFile"), uploadDrop = $("uploadDrop");
@@ -101,8 +101,8 @@
         load: (op) => createGestureWorker({ onProgress: op }),
         onReady: (handle) => { rec = handle; maybeEnable(); } });
       createModelLoader({ mount: $("face-loader"), model: { modelId: FACE_URL, runtime: "mediapipe", sizeMB: 4, requiresWebGPU: false },
-        load: (op) => createVisionTask({ taskClass: "FaceLandmarker", modelUrl: FACE_URL, options: { numFaces: 1, runningMode: "IMAGE" }, onProgress: op }),
-        onReady: (t) => { face = new FaceTask(t); maybeEnable(); } });
+        load: (op) => FaceWorkerClient.create({ modelUrl: FACE_URL, options: { numFaces: 1, runningMode: "IMAGE" }, onProgress: op }),
+        onReady: (t) => { face = t; maybeEnable(); } });
       pickSample($("samples").firstElementChild);
 
       // Composite: face mesh (via drawFaces) then hand landmarks on top; label the gesture.
@@ -148,11 +148,11 @@
           if (seq !== imgSeq || busy) { abandon(); return; }
           camOn = true; $("camBtn").textContent = "Stop webcam"; $("camState").innerHTML = '<span class="rec-dot"></span>Live';
           usingRvfc = typeof v.requestVideoFrameCallback === "function"; // per-frame callback, rAF fallback
-          // Completion-paced loop: gesture recognises OFF the main thread, face on-thread, composite both.
+          // Completion-paced loop: both gesture and face run OFF the main thread in workers, composite both.
           const loop = async () => {
             if (!camOn) return;
             const t0 = performance.now(); const p = (async () => Promise.all([rec.recognizeVideo(v, performance.now()), face.detectVideo(v, performance.now())]))(); camInFlight = p;
-            try { const [gestRes, faceRes] = await p; if (!camOn) return; composite(v, faceRes, gestRes, true); update(gestRes, faceRes, Math.round(performance.now() - t0)); }
+            try { const [gestRes, faceRes] = await p; if (!camOn || !gestRes || !faceRes) return; composite(v, faceRes, gestRes, true); update(gestRes, faceRes, Math.round(performance.now() - t0)); }
             catch (e) { if (e.name !== "SupersededError" && e.name !== "AbortError") setStatus("Webcam error: " + e.message, "err"); }
             finally { if (camInFlight === p) camInFlight = null; }
             if (camOn) rafId = usingRvfc ? v.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
@@ -193,7 +193,7 @@
         const f = item?.getAsFile();
         if (f) { e.preventDefault(); handleFile(f); }
       });
-      window.addEventListener("pagehide", () => { stopCam(); rec?.close(); }); // free camera + worker on teardown
+      window.addEventListener("pagehide", () => { stopCam(); rec?.close(); face?.terminate?.(); }); // free camera + workers on teardown
     </script>
   </body>
 </html>

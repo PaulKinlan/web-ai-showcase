@@ -71,8 +71,7 @@
 
     <script type="module">
       import { loadFaceDetectorWorker, MODEL_URL as DET_URL, drawDetections } from "../facedet.js";
-      import { FaceTask, MODEL_URL as FACE_URL, faceConnections, LANDMARK_CSS } from "../../face-landmarker/face.js";
-      import { createVisionTask } from "/web-ai-showcase/lib/mediapipe.js";
+      import { FaceWorkerClient, MODEL_URL as FACE_URL, faceConnections, LANDMARK_CSS } from "../../face-landmarker/face.js";
       import { createModelLoader } from "/web-ai-showcase/lib/model-loader.js";
       const style = document.createElement("style"); style.textContent = LANDMARK_CSS; document.head.append(style);
       const $ = (id) => document.getElementById(id);
@@ -90,16 +89,16 @@
       async function pickSample(el) { if (busy) return; stopCam(); ++imgSeq; $("uploadLabel").textContent = "Upload or drop a photo"; for (const t of $("samples").children) t.classList.toggle("active", t === el); await useURL(el.dataset.src); }
       for (const thumb of $("samples").children) { thumb.addEventListener("click", () => pickSample(thumb)); thumb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickSample(thumb); } }); }
 
-      // Detector runs OFF the main thread (worker); the landmarker stays on its own main-thread task
-      // (that model belongs to the face-landmarker demo — a separate retrofit wave).
+      // Both Detector and Landmarker run OFF the main thread in dedicated workers
+      // (modern-web-guidance: break-up-long-tasks, schedule-tasks-by-priority, identify-inp-causes).
       createModelLoader({ mount: $("det-loader"), model: { modelId: DET_URL, runtime: "mediapipe", sizeMB: 0.23, requiresWebGPU: false },
         load: (op) => loadFaceDetectorWorker(op),
         onReady: (d) => { det = d; maybeEnable(); } });
       createModelLoader({ mount: $("face-loader"), model: { modelId: FACE_URL, runtime: "mediapipe", sizeMB: 4, requiresWebGPU: false },
-        load: (op) => createVisionTask({ taskClass: "FaceLandmarker", modelUrl: FACE_URL, options: { numFaces: 1, runningMode: "IMAGE" }, onProgress: op }),
-        onReady: (t) => { face = new FaceTask(t); maybeEnable(); } });
+        load: (op) => FaceWorkerClient.create({ modelUrl: FACE_URL, options: { numFaces: 1, runningMode: "IMAGE" }, onProgress: op }),
+        onReady: (t) => { face = t; maybeEnable(); } });
       pickSample($("samples").firstElementChild);
-      addEventListener("pagehide", () => { stopCam(); det?.close?.(); }, { once: true });
+      addEventListener("pagehide", () => { stopCam(); det?.close?.(); face?.terminate?.(); }, { once: true });
 
       // Contour overlay (no full tesselation) drawn on top of the detector's boxes, keeping both visible.
       function meshOverlay(ctx, w, h, faceRes, mirror) {
@@ -143,7 +142,7 @@
           const loop = async () => {
             if (!camOn) return;
             const t0 = performance.now(); const p = (async () => Promise.all([det.detectVideo(v, performance.now()), face.detectVideo(v, performance.now())]))(); camInFlight = p;
-            try { const [d, f] = await p; if (!camOn) return; composite(v, d, f, true); $("rDelegate").textContent = det.delegate; $("rBoxes").textContent = d.detections.length; $("rMesh").textContent = f.landmarks.length; $("rMs").textContent = Math.round(performance.now() - t0) + " ms"; $("readout").hidden = false; }
+            try { const [d, f] = await p; if (!camOn || !d || !f) return; composite(v, d, f, true); $("rDelegate").textContent = det.delegate; $("rBoxes").textContent = d.detections.length; $("rMesh").textContent = f.landmarks.length; $("rMs").textContent = Math.round(performance.now() - t0) + " ms"; $("readout").hidden = false; }
             catch (e) { if (e?.name === "AbortError" || e?.name === "SupersededError") return; setStatus("Webcam error: " + e.message, "err"); }
             finally { if (camInFlight === p) camInFlight = null; }
             nextFrame(loop);
